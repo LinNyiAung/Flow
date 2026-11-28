@@ -381,6 +381,11 @@ const PlansSettings = ({ token, adminRole }) => {
     () => !!(saved && draft) && JSON.stringify(draft) !== JSON.stringify(toDraft(saved)),
     [saved, draft],
   );
+  // What the confirm lists; Save needs at least one visible change (a stale quota under Locked/Included is not one).
+  const changes = useMemo(
+    () => (saved && draft ? planChanges(toDraft(saved), draft, features) : []),
+    [saved, draft, features],
+  );
 
   const setLimit = (plan, feature, lim) => setDraft((d) => ({
     ...d,
@@ -392,7 +397,6 @@ const PlansSettings = ({ token, adminRole }) => {
   const setOwner = (key, text) => setDraft((d) => ({ ...d, owner: { ...d.owner, [key]: text } }));
 
   const handleSave = async () => {
-    const changes = planChanges(toDraft(saved), draft, features);
     const groups = [...new Set(changes.map((c) => c.group))];
     const done = await askConfirm({
       title: 'Save these changes?',
@@ -615,7 +619,7 @@ const PlansSettings = ({ token, adminRole }) => {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   onClick={handleSave}
-                  disabled={busy || !dirty || problems.length > 0}
+                  disabled={busy || changes.length === 0 || problems.length > 0}
                   className="px-5 py-2.5 bg-blue-500 hover:bg-blue-600 rounded-xl text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {busy ? <RefreshCw size={15} className="animate-spin" /> : <Save size={15} />}
