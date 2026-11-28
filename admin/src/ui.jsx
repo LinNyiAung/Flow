@@ -68,14 +68,14 @@ const NOTICE_STYLE = {
 };
 
 const NoticeItem = ({ notice, onClose }) => {
-  const { kind, text } = notice;
+  const { id, kind, text } = notice;
   const { box, Icon } = NOTICE_STYLE[kind] || NOTICE_STYLE.info;
 
   useEffect(() => {
     if (kind === 'error') return undefined;
-    const timer = setTimeout(onClose, NOTICE_SECONDS * 1000);
+    const timer = setTimeout(() => onClose(id), NOTICE_SECONDS * 1000);
     return () => clearTimeout(timer);
-  }, [kind, onClose]);
+  }, [id, kind, onClose]);   // onClose is stable, so a re-render never restarts the timer
 
   return (
     <div
@@ -84,7 +84,7 @@ const NoticeItem = ({ notice, onClose }) => {
     >
       <Icon size={16} className="flex-shrink-0 mt-0.5" />
       <div className="flex-1 break-words">{text}</div>
-      <button onClick={onClose} aria-label="Close" className="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity">
+      <button onClick={() => onClose(id)} aria-label="Close" className="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity">
         <X size={14} />
       </button>
     </div>
@@ -107,7 +107,7 @@ export const NoticeProvider = ({ children }) => {
       {createPortal(
         <div className="fixed z-[90] bottom-4 left-4 right-4 sm:left-auto sm:w-96 flex flex-col gap-2 pointer-events-none">
           {notices.map((n) => (
-            <NoticeItem key={n.id} notice={n} onClose={() => close(n.id)} />
+            <NoticeItem key={n.id} notice={n} onClose={close} />
           ))}
         </div>,
         document.body,

@@ -1281,7 +1281,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const roleLabel = String(admin.role || '').replace('_', ' ');
 
   return (
-    <NoticeProvider><ConfirmProvider>
     <div className="min-h-screen bg-[#0A0F1E] font-sans text-slate-200">
 
       {/* Mobile Header */}
@@ -1904,7 +1903,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         </div>
       )}
     </div>
-    </ConfirmProvider></NoticeProvider>
   );
 };
 
@@ -1985,12 +1983,16 @@ export default function AdminApp() {
   }
 
   return (
-    <Dashboard
-      token={session.token}
-      admin={session.admin}
-      onLogout={handleLogout}
-      onUpdateAdmin={handleUpdateAdmin}
-      onTokenRotated={handleTokenRotated}
-    />
+    <NoticeProvider>
+      <ConfirmProvider>
+        <Dashboard
+          token={session.token}
+          admin={session.admin}
+          onLogout={handleLogout}
+          onUpdateAdmin={handleUpdateAdmin}
+          onTokenRotated={handleTokenRotated}
+        />
+      </ConfirmProvider>
+    </NoticeProvider>
   );
 }
