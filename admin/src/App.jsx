@@ -18,6 +18,7 @@ import FeedbackManagement from './FeedbackManagement';
 import UserActions from './UserActions';
 import AppVersions from './AppVersions';
 import Admins from './Admins';
+import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
 import ErrorBoundary from './ErrorBoundary';
 import { ConfirmDialog, ConfirmProvider, NoticeProvider } from './ui';
@@ -43,9 +44,6 @@ const api = {
   getUserStats: (token) => apiRequest('/api/admin/stats/users', { token }),
   getSystemStats: (token) => apiRequest('/api/admin/stats/system', { token }),
   deleteUser: (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token, method: 'DELETE' }),
-  getBroadcastStats: (token) => apiRequest('/api/admin/broadcast-stats', { token }),
-  sendBroadcastNotification: (token, data) =>
-    apiRequest('/api/admin/broadcast-notification', { token, method: 'POST', body: data }),
 };
 
 
@@ -240,16 +238,8 @@ const LoginPage = ({ onLogin, notice }) => {
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 // Tabs whose data is loaded by the Dashboard itself (others load their own).
-const DASHBOARD_DATA_TABS = ['overview', 'users', 'broadcast'];
-const BROADCAST_TARGETS = [
-  { value: 'all', label: 'All Users', statKey: 'total_users', sentence: 'all users' },
-  { value: 'free', label: 'Free Users', statKey: 'free_users', sentence: 'all free users' },
-  { value: 'plus', label: 'Plus Users', statKey: 'plus_users', sentence: 'all Plus users' },
-  { value: 'pro', label: 'Pro Users', statKey: 'pro_users', sentence: 'all Pro users' },
-  { value: 'paid', label: 'Paid Users', statKey: 'paid_users', sentence: 'all paid users (Plus and Pro)' },
-];
+const DASHBOARD_DATA_TABS = ['overview', 'users'];
 const PLAN_DURATIONS = [{ label: '1 Month', days: 30 }, { label: '3 Months', days: 90 }, { label: '6 Months', days: 180 }, { label: '1 Year', days: 365 }];
-const EMPTY_BROADCAST_FORM = { title: '', message: '', target_users: 'all', notification_type: 'system_broadcast' };
 
 const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) => {
   const [activeTab, setActiveTab] = useState('overview');
@@ -267,9 +257,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
   const [selectedUser, setSelectedUser] = useState(null);
   const [planPick, setPlanPick] = useState('plus');  // plan chosen in the user modal's picker
-  const [broadcastStats, setBroadcastStats] = useState(null);
-  const [broadcastForm, setBroadcastForm] = useState(EMPTY_BROADCAST_FORM);
-  const [broadcastLoading, setBroadcastLoading] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [pendingRequests, setPendingRequests] = useState(0);  // count shown on the Upgrade Requests sidebar item
 
@@ -305,10 +292,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
           });
           const items = Array.isArray(data) ? data : [];
           return () => setUsersState({ key, items, hasMore: items.length === USERS_PAGE_SIZE });
-        }
-        case 'broadcast': {
-          const data = await api.getBroadcastStats(token);
-          return () => setBroadcastStats(data);
         }
         default:
           return null;
@@ -385,25 +368,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   };
 
   const handleNavClick = (tabId) => { setActiveTab(tabId); setIsSidebarOpen(false); };
-
-  const handleSendBroadcast = async () => {
-    if (!broadcastForm.title.trim() || !broadcastForm.message.trim()) { alert('Fill in title and message'); return; }
-    if (!BROADCAST_TARGETS.some((t) => t.value === broadcastForm.target_users)) { alert('Invalid target audience'); return; }
-    if (!window.confirm(`Send to ${broadcastForm.target_users} users?`)) return;
-    setBroadcastLoading(true);
-    try {
-      const result = await api.sendBroadcastNotification(token, {
-        title: broadcastForm.title.trim(),
-        message: broadcastForm.message.trim(),
-        target_users: broadcastForm.target_users,
-        notification_type: broadcastForm.notification_type || EMPTY_BROADCAST_FORM.notification_type,
-      });
-      alert(`Sent!\n\nTotal: ${result.total_users}\nNotifications: ${result.notifications_sent}\nPush: ${result.fcm_sent} sent, ${result.fcm_failed} failed`);
-      setBroadcastForm(EMPTY_BROADCAST_FORM);
-      reload();
-    } catch (error) { alert('Failed: ' + errorMessage(error)); }
-    finally { setBroadcastLoading(false); }
-  };
 
   const handleUpdateSubscription = async (userId, subscriptionType, expiresAt) => {
     try {
@@ -793,91 +757,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         {activeTab === 'logs' && isSuper && <AdminLogs token={token} />}
 
         {/* Broadcast Tab */}
-        {activeTab === 'broadcast' && (
-          <div className="animate-slideIn">
-            <div className="mb-6 md:mb-8 mt-2 md:mt-0">
-              <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Broadcast Notifications</h1>
-              <p className="text-slate-400 font-medium text-sm md:text-base">Send notifications to all users or specific groups</p>
-            </div>
-            {broadcastStats && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 md:gap-6 mb-8">
-                {[
-                  { label: 'Total Users', value: broadcastStats.total_users, sublabel: `${fmtNum(broadcastStats.users_with_push_enabled)} with push`, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-                  { label: 'Free Users', value: broadcastStats.free_users, sublabel: `${fmtNum(broadcastStats.free_with_push)} with push`, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-                  { label: 'Plus Users', value: broadcastStats.plus_users, sublabel: `${fmtNum(broadcastStats.plus_with_push)} with push`, color: 'text-amber-500', bg: 'bg-amber-500/10' },
-                  { label: 'Pro Users', value: broadcastStats.pro_users, sublabel: `${fmtNum(broadcastStats.pro_with_push)} with push`, color: 'text-violet-400', bg: 'bg-violet-500/10' },
-                  { label: 'Paid Users', value: broadcastStats.paid_users, sublabel: `${fmtNum(broadcastStats.paid_with_push)} with push`, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-                ].map((stat) => (
-                  <div key={stat.label} className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-5 md:p-7 rounded-2xl border border-white/5 shadow-xl">
-                    <div className={`w-12 h-12 md:w-14 md:h-14 ${stat.bg} rounded-2xl flex items-center justify-center mb-5`}>
-                      <Users size={24} className={`md:w-7 md:h-7 ${stat.color}`} strokeWidth={2} />
-                    </div>
-                    <div className="text-3xl md:text-4xl font-bold text-slate-100 mb-2">{fmtNum(stat.value)}</div>
-                    <div className="text-sm text-slate-400 font-medium mb-1">{stat.label}</div>
-                    <div className="text-xs text-slate-500">{stat.sublabel}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-            {!writable ? (
-              <div className="bg-slate-500/10 border border-slate-500/30 rounded-2xl p-5 flex items-start gap-3">
-                <Lock size={20} className="text-slate-400 mt-0.5 flex-shrink-0" />
-                <div className="text-sm text-slate-300">Sending broadcast notifications requires the Admin or Super Admin role. Moderators have read-only access.</div>
-              </div>
-            ) : (
-            <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 p-6 md:p-8">
-              <h2 className="text-xl md:text-2xl font-bold mb-6 text-slate-100">Send Broadcast Notification</h2>
-              <div className="space-y-6">
-                <div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-3">Target Users</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 md:gap-4">
-                    {BROADCAST_TARGETS.map(option => (
-                      <button key={option.value} onClick={() => setBroadcastForm({...broadcastForm, target_users: option.value})}
-                        className={`p-4 rounded-xl border-2 transition-all ${broadcastForm.target_users === option.value ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
-                        <div className="text-lg font-bold mb-1">{option.label}</div>
-                        <div className="text-sm opacity-70">{fmtNum(broadcastStats?.[option.statKey])} users</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-3">Notification Type</label>
-                  <select value={broadcastForm.notification_type} onChange={(e) => setBroadcastForm({...broadcastForm, notification_type: e.target.value})}
-                    className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500">
-                    <option value="system_broadcast">System Broadcast</option>
-                    <option value="admin_announcement">Admin Announcement</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-3">Title</label>
-                  <input type="text" value={broadcastForm.title} onChange={(e) => setBroadcastForm({...broadcastForm, title: e.target.value})}
-                    placeholder="Enter notification title..." maxLength={100}
-                    className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all focus:border-blue-500 focus:bg-slate-800/80" />
-                  <div className="text-xs text-slate-500 mt-2">{broadcastForm.title.length}/100 characters</div>
-                </div>
-                <div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-3">Message</label>
-                  <textarea value={broadcastForm.message} onChange={(e) => setBroadcastForm({...broadcastForm, message: e.target.value})}
-                    placeholder="Enter notification message..." rows={6} maxLength={500}
-                    className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all focus:border-blue-500 focus:bg-slate-800/80 resize-none" />
-                  <div className="text-xs text-slate-500 mt-2">{broadcastForm.message.length}/500 characters</div>
-                </div>
-                <button onClick={handleSendBroadcast} disabled={broadcastLoading || !broadcastForm.title.trim() || !broadcastForm.message.trim()}
-                  className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg flex items-center justify-center gap-3 ${broadcastLoading || !broadcastForm.title.trim() || !broadcastForm.message.trim() ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30'}`}>
-                  {broadcastLoading ? <><RefreshCw size={20} className="animate-spin" />Sending...</> : <><Send size={20} />Send Broadcast Notification</>}
-                </button>
-                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3">
-                  <AlertCircle size={20} className="text-amber-500 mt-0.5 flex-shrink-0" />
-                  <div className="text-sm text-amber-300">
-                    <strong>Note:</strong> This will send notifications to {BROADCAST_TARGETS.find((t) => t.value === broadcastForm.target_users)?.sentence ?? 'the selected users'}.
-                    Users who have disabled this notification type will not receive it.
-                  </div>
-                </div>
-              </div>
-            </div>
-            )}
-          </div>
-        )}
+        {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}
         </ErrorBoundary>
       </div>
 
