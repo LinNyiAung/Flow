@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
-import { Ban, CheckCircle, LogOut, Mail, KeyRound, Send, Pencil, AlertCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Ban, CheckCircle, LogOut, Mail, KeyRound, Send, Pencil } from 'lucide-react';
 import {
   suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
-  sendUserResetCode, messageUser, errorMessage, canWrite, isSuperAdmin, ApiError,
+  sendUserResetCode, messageUser, canWrite, isSuperAdmin, ApiError,
 } from './api';
-import { ConfirmDialog } from './ui';
+import { useConfirm, useNotify } from './ui';
 
 const EMAIL_REMINDER = 'Only do this after checking who you are talking to (recent entries, budget names, their plan).';
 const CURRENCIES = ['usd', 'mmk', 'thb'];
@@ -42,9 +42,8 @@ const UserActions = (props) => {
   const detailLoaded = user.suspension !== undefined;
   const suspension = user.suspension || null;
 
-  const [confirm, setConfirm] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null); // { ok, text }
+  const askConfirm = useConfirm();
+  const notify = useNotify();
   const [reason, setReason] = useState('');
   const [name, setName] = useState(user.name || '');
   const [currency, setCurrency] = useState(user.default_currency || 'usd');
@@ -53,36 +52,33 @@ const UserActions = (props) => {
   const [msgBody, setMsgBody] = useState('');
   const [msgType, setMsgType] = useState('system_broadcast');
 
-  // The result notice sits at the top; after an action from a lower section it would be out of view.
-  const noticeRef = useRef(null);
-  useEffect(() => {
-    if (notice && noticeRef.current) noticeRef.current.scrollIntoView({ block: 'nearest' });
-  }, [notice]);
-
-  const ask = (c) => { setNotice(null); setConfirm(c); };
-
-  // Runs the confirmed action; `after` clears drafts on success. Errors show in the notice line.
-  const runConfirmed = async () => {
-    const c = confirm;
-    if (!c) return;
-    setBusy(true);
+  // Asks first, then runs the action (the dialog shows the wait and any error). `c.run` returns the success text;
+  // `c.after` clears drafts on success.
+  const ask = async (c) => {
+    let text = '';
+    const ok = await askConfirm({
+      title: c.title,
+      message: c.message,
+      confirmLabel: c.confirmLabel,
+      tone: c.tone,
+      run: async () => {
+        try {
+          text = await c.run();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) { // the state moved on: show it
+            try { await onChanged(); } catch { /* the error notice stays */ }
+          }
+          throw err;
+        }
+      },
+    });
+    if (!ok) return;
+    notify('success', text);
+    if (c.after) c.after();
     try {
-      const text = await c.run();
-      setNotice({ ok: true, text });
-      if (c.after) c.after();
-      try {
-        await onChanged();
-      } catch {
-        setNotice({ ok: false, text: 'Done, but the details could not be refreshed. Close and reopen this person.' });
-      }
-    } catch (err) {
-      setNotice({ ok: false, text: errorMessage(err, 'The action failed') });
-      if (err instanceof ApiError && err.status === 409) { // the state moved on: show it
-        try { await onChanged(); } catch { /* the notice above stays */ }
-      }
-    } finally {
-      setBusy(false);
-      setConfirm(null);
+      await onChanged();
+    } catch {
+      notify('error', 'Done, but the details could not be refreshed. Close and reopen this person.');
     }
   };
 
@@ -196,27 +192,19 @@ const UserActions = (props) => {
       )}
       {!detailLoaded && user.suspended && <div className="text-xs text-red-300 mb-4">Suspended (loading details…)</div>}
 
-      {notice && (
-        <div ref={noticeRef} role={notice.ok ? 'status' : 'alert'}
-          className={`mb-4 p-3 rounded-xl border text-xs flex items-start gap-2 break-words ${notice.ok ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' : 'bg-red-500/5 border-red-500/20 text-red-300'}`}>
-          {notice.ok ? <CheckCircle size={14} className="flex-shrink-0 mt-px" /> : <AlertCircle size={14} className="flex-shrink-0 mt-px" />}
-          <span className="flex-1 min-w-0">{notice.text}</span>
-        </div>
-      )}
-
       {writable && detailLoaded && (
         <div className="space-y-3">
           {suspension ? (
-            <button onClick={doUnsuspend} disabled={busy} className={neutralBtn}><CheckCircle size={16} />Unsuspend</button>
+            <button onClick={doUnsuspend}  className={neutralBtn}><CheckCircle size={16} />Unsuspend</button>
           ) : (
             <Section title="Suspend">
               <textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={2}
                 placeholder="Reason (required, shown to admins only)" aria-label="Suspension reason" className={inputCls} />
-              <button onClick={doSuspend} disabled={busy || !reason.trim()} className={dangerBtn}><Ban size={16} />Suspend</button>
+              <button onClick={doSuspend} disabled={!reason.trim()} className={dangerBtn}><Ban size={16} />Suspend</button>
             </Section>
           )}
 
-          <button onClick={doSignOut} disabled={busy} className={neutralBtn}><LogOut size={16} />Sign out everywhere</button>
+          <button onClick={doSignOut}  className={neutralBtn}><LogOut size={16} />Sign out everywhere</button>
 
           <Section title="Edit profile">
             <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
@@ -226,10 +214,10 @@ const UserActions = (props) => {
               {CURRENCIES.map((c) => <option key={c} value={c}>{c.toUpperCase()}</option>)}
             </select>
             {nameInvalid && <div className="text-xs text-amber-400">A name needs at least 2 characters.</div>}
-            <button onClick={doProfile} disabled={busy || !profileChanged || nameInvalid} className={neutralBtn}><Pencil size={16} />Save changes</button>
+            <button onClick={doProfile} disabled={!profileChanged || nameInvalid} className={neutralBtn}><Pencil size={16} />Save changes</button>
           </Section>
 
-          <button onClick={doResetCode} disabled={busy || !!suspension} className={neutralBtn}><KeyRound size={16} />Send reset code</button>
+          <button onClick={doResetCode} disabled={!!suspension} className={neutralBtn}><KeyRound size={16} />Send reset code</button>
           {suspension && <div className="text-xs text-slate-500">Suspended people get no reset codes.</div>}
 
           <Section title="Message">
@@ -240,7 +228,7 @@ const UserActions = (props) => {
             <select value={msgType} onChange={(e) => setMsgType(e.target.value)} aria-label="Message type" className={inputCls}>
               {MESSAGE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
-            <button onClick={doMessage} disabled={busy || !msgTitle.trim() || !msgBody.trim() || !!suspension} className={neutralBtn}>
+            <button onClick={doMessage} disabled={!msgTitle.trim() || !msgBody.trim() || !!suspension} className={neutralBtn}>
               <Send size={16} />Send message
             </button>
             {suspension && <div className="text-xs text-slate-500">Suspended people get no messages.</div>}
@@ -251,22 +239,10 @@ const UserActions = (props) => {
               <div className="text-xs text-amber-400">{EMAIL_REMINDER}</div>
               <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
                 aria-label="New sign-in email" placeholder="New email address" className={inputCls} />
-              <button onClick={doEmail} disabled={busy || !emailValue} className={dangerBtn}><Mail size={16} />Change email</button>
+              <button onClick={doEmail} disabled={!emailValue} className={dangerBtn}><Mail size={16} />Change email</button>
             </Section>
           )}
         </div>
-      )}
-
-      {confirm && (
-        <ConfirmDialog
-          title={confirm.title}
-          message={confirm.message}
-          confirmLabel={confirm.confirmLabel}
-          tone={confirm.tone}
-          busy={busy}
-          onConfirm={runConfirmed}
-          onCancel={() => setConfirm(null)}
-        />
       )}
     </div>
   );

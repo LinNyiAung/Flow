@@ -15,18 +15,18 @@ import Tunables from './Tunables';
 import UpgradeRequests from './UpgradeRequests';
 import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
-import UserActions from './UserActions';
+import UserDetail from './UserDetail';
 import AppVersions from './AppVersions';
 import Admins from './Admins';
 import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
 import ErrorBoundary from './ErrorBoundary';
-import { ConfirmDialog, ConfirmProvider, NoticeProvider } from './ui';
+import { ConfirmProvider, NoticeProvider, useNotify } from './ui';
 import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
-  canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserUsage, resetUserUsage,
+  canWrite, isSuperAdmin,
 } from './api';
-import { PLANS, PLAN_BADGE, planLabel, featureLabel } from './planLabels';
+import { PLANS, PLAN_BADGE, planLabel } from './planLabels';
 
 const enc = encodeURIComponent;
 const USERS_PAGE_SIZE = 50;
@@ -39,130 +39,12 @@ const api = {
   getMe: (token) => apiRequest('/api/admin/me', { token }),
   getUsers: (token, params = {}) => apiRequest('/api/admin/users', { token, params }),
   getUser: (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token }),
-  updateUserSubscription: (token, userId, data) =>
-    apiRequest(`/api/admin/users/${enc(userId)}/subscription`, { token, method: 'PUT', body: data }),
   getUserStats: (token) => apiRequest('/api/admin/stats/users', { token }),
   getSystemStats: (token) => apiRequest('/api/admin/stats/system', { token }),
-  deleteUser: (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token, method: 'DELETE' }),
 };
 
 
-// ─── User plan usage (inside the user detail modal) ───────────────────────────
 const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
-
-const usageText = (u) => {
-  if (u.mode === 'counted') return `${fmtNum(u.used)}/${fmtNum(u.limit)} this ${u.period}`;
-  return u.mode === 'included' ? 'Included' : 'Locked';
-};
-
-const UserUsagePanel = ({ token, user, writable }) => {
-  const [usage, setUsage] = useState(null);
-  const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [confirming, setConfirming] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [resetError, setResetError] = useState(null);
-
-  const load = useCallback(async () => {
-    try {
-      setUsage(await getUserUsage(token, user.id));
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err, 'Failed to load usage'));
-    } finally {
-      setLoading(false);
-    }
-  }, [token, user.id]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const doReset = async () => {
-    setResetting(true);
-    setResetError(null);
-    try {
-      await resetUserUsage(token, user.id);
-      setConfirming(false);
-      await load();
-    } catch (err) {
-      setConfirming(false);
-      setResetError(errorMessage(err, 'Failed to reset usage'));
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  return (
-    <div className="mb-8">
-      <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">AI Usage</h3>
-
-      {loading && !usage && <div className="p-6 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-blue-500" /></div>}
-
-      {error && (
-        <div role="alert" className="p-3 bg-red-500/5 border border-red-500/20 rounded-xl text-xs text-red-300 flex items-start gap-2 min-w-0">
-          <AlertCircle size={14} className="flex-shrink-0 mt-px" />
-          <span className="flex-1 min-w-0 break-words">{error}</span>
-          <button onClick={() => { setLoading(true); load(); }} className="font-semibold underline flex-shrink-0">Retry</button>
-        </div>
-      )}
-
-      {usage && (
-        <>
-          <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
-            <span className="text-slate-400">Plan now</span>
-            <span className="font-semibold text-slate-100">{planLabel(usage.plan)}</span>
-            {usage.plan !== user.subscription_type && (
-              <span className="text-xs text-slate-500">({planLabel(user.subscription_type)} has ended)</span>
-            )}
-            {usage.cost_cap_reached && (
-              <span className="px-2.5 py-1 rounded-full border text-xs font-semibold bg-red-500/15 border-red-500/30 text-red-300">Cost cap reached</span>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-            {Object.entries(usage.features).map(([feature, u]) => {
-              const atLimit = u.mode === 'counted' && u.used >= u.limit;
-              return (
-                <div key={feature} className="px-3 py-2.5 bg-slate-900/40 rounded-xl border border-white/5 min-w-0">
-                  <div className="text-xs text-slate-500 truncate">{featureLabel(feature)}</div>
-                  <div className={`text-[13px] font-semibold ${atLimit ? 'text-amber-400' : u.mode === 'locked' ? 'text-slate-500' : 'text-slate-100'}`}>
-                    {usageText(u)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="text-xs text-slate-400">
-            AI spend this month: <span className="text-slate-200 font-semibold">{fmtUsd(usage.month_spend_usd)}</span> of a {fmtUsd(usage.cost_cap_usd)} cap
-          </div>
-        </>
-      )}
-
-      {resetError && <div role="alert" className="mt-3 text-xs text-red-300 break-words">{resetError}</div>}
-
-      {writable && usage && (
-        <button
-          onClick={() => setConfirming(true)}
-          disabled={resetting}
-          className="mt-4 w-full p-3 bg-slate-500/10 border border-slate-500/30 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-500/20 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-        >
-          <RefreshCw size={14} />Reset usage
-        </button>
-      )}
-
-      {confirming && (
-        <ConfirmDialog
-          title="Reset usage?"
-          message={`${user.name || user.email} gets a fresh allowance: this week's and this month's counts go back to 0 and the cost cap restarts. The usage history for cost reports is kept.`}
-          confirmLabel="Reset usage"
-          tone="warning"
-          busy={resetting}
-          onConfirm={doReset}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
-    </div>
-  );
-};
-
 
 // ─── Login Page ───────────────────────────────────────────────────────────────
 const LoginPage = ({ onLogin, notice }) => {
@@ -239,7 +121,6 @@ const LoginPage = ({ onLogin, notice }) => {
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 // Tabs whose data is loaded by the Dashboard itself (others load their own).
 const DASHBOARD_DATA_TABS = ['overview', 'users'];
-const PLAN_DURATIONS = [{ label: '1 Month', days: 30 }, { label: '3 Months', days: 90 }, { label: '6 Months', days: 180 }, { label: '1 Year', days: 365 }];
 
 const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) => {
   const [activeTab, setActiveTab] = useState('overview');
@@ -256,8 +137,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const [statusDraft, setStatusDraft] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
   const [selectedUser, setSelectedUser] = useState(null);
-  const [planPick, setPlanPick] = useState('plus');  // plan chosen in the user modal's picker
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const notify = useNotify();
   const [pendingRequests, setPendingRequests] = useState(0);  // count shown on the Upgrade Requests sidebar item
 
   const isSuper = isSuperAdmin(admin.role);
@@ -361,7 +242,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         return { ...prev, items: [...prev.items, ...items.filter((u) => !seen.has(u.id))], hasMore: items.length === USERS_PAGE_SIZE };
       });
     } catch (error) {
-      alert(errorMessage(error, 'Failed to load more users'));
+      notify('error', errorMessage(error, 'Failed to load more users'));
     } finally {
       setLoadingMoreUsers(false);
     }
@@ -369,36 +250,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
 
   const handleNavClick = (tabId) => { setActiveTab(tabId); setIsSidebarOpen(false); };
 
-  const handleUpdateSubscription = async (userId, subscriptionType, expiresAt) => {
-    try {
-      await api.updateUserSubscription(token, userId, { subscription_type: subscriptionType, subscription_expires_at: expiresAt });
-      alert('Subscription updated!'); reload(); setSelectedUser(null);
-    } catch (error) { alert(errorMessage(error, 'Failed to update subscription')); }
-  };
-
-  const handleCustomExpiry = (userId, plan) => {
-    const di = document.getElementById(`expire-date-${userId}`);
-    if (!di || !di.value) { alert('Please select an expiry date'); return; }
-    // Parse YYYY-MM-DD as a LOCAL date, end of that day.
-    const d = parseLocalDate(di.value, true);
-    if (!d) { alert('Invalid date'); return; }
-    if (d.getTime() <= Date.now()) { alert('Expiry date must be in the future'); return; }
-    handleUpdateSubscription(userId, plan, d.toISOString());
-  };
-
-  // Put the user on `plan` for `days` more days. On the plan they already have, count from the current expiry
-  // (when it is still ahead); on a different plan, count from now.
-  const handleSetPlan = (user, plan, days) => {
-    const now = Date.now();
-    const cur = user.subscription_expires_at ? new Date(user.subscription_expires_at).getTime() : NaN;
-    const base = user.subscription_type === plan && Number.isFinite(cur) && cur > now ? cur : now;
-    handleUpdateSubscription(user.id, plan, new Date(base + days * 24 * 60 * 60 * 1000).toISOString());
-  };
-
-  const showUser = (user) => {
-    setPlanPick(user.subscription_type === 'free' ? 'plus' : user.subscription_type);
-    setSelectedUser(user);
-  };
+  const showUser = (user) => setSelectedUser(user);
 
   // The list row has no detail fields (devices, budgets...): show it at once, then fill in the detail.
   const openUser = async (user) => {
@@ -406,7 +258,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
     try {
       const detail = await api.getUser(token, user.id);
       setSelectedUser((cur) => (cur && cur.id === user.id ? { ...cur, ...detail } : cur));
-    } catch (error) { /* the row stays; the device list just stays empty */ }
+    } catch { /* the row stays; the device list just stays empty */ }
   };
 
   // After a person action: re-read the detail for the open modal and refresh that person's list row.
@@ -421,13 +273,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   // Open a user's detail panel from elsewhere (the upgrade requests list) by id.
   const openUserById = async (userId) => {
     try { showUser(await api.getUser(token, userId)); }
-    catch (error) { alert(errorMessage(error, 'Failed to load the user')); }
-  };
-
-  const handleDeleteUser = async (userId) => {
-    if (!window.confirm('Delete this user? Cannot be undone.')) return;
-    try { await api.deleteUser(token, userId); alert('User deleted'); reload(); setSelectedUser(null); }
-    catch (error) { alert(errorMessage(error, 'Failed to delete user')); }
+    catch (error) { notify('error', errorMessage(error, 'Failed to load the user')); }
   };
 
   const navItems = [
@@ -452,7 +298,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
 
   const users = usersState.items;
   const usersLoading = activeTab === 'users' && loading;
-  const todayInput = toLocalDateInput(new Date());
   const adminName = admin.name || admin.email || 'Admin';
   const roleLabel = String(admin.role || '').replace('_', ' ');
 
@@ -761,133 +606,13 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         </ErrorBoundary>
       </div>
 
-      {/* User Detail Modal */}
+      {/* User Detail Window */}
       {selectedUser && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4" onClick={() => setSelectedUser(null)}>
-          <div className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-3xl p-6 md:p-10 max-w-xl w-full max-h-[90vh] overflow-y-auto border border-white/10 shadow-2xl animate-slideIn" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center gap-4 mb-8">
-              <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-violet-500 rounded-2xl flex items-center justify-center text-2xl font-bold text-white shadow-lg flex-shrink-0">{(selectedUser.name || '?').charAt(0).toUpperCase()}</div>
-              <div className="flex-1 min-w-0">
-                <h2 className="text-2xl font-bold text-slate-100 mb-1 truncate">{selectedUser.name}</h2>
-                <div className="text-sm text-slate-400 truncate">{selectedUser.email}</div>
-              </div>
-            </div>
-
-            <div className="mb-8">
-              <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Subscription{writable ? ' Management' : ''}</h3>
-              {selectedUser.subscription_type === 'free' ? (
-                <div className="p-4 bg-slate-500/10 border border-slate-500/30 rounded-xl mb-4">
-                  <div className="flex items-center gap-2"><User size={18} className="text-slate-500" /><span className="text-sm font-semibold text-slate-400">Free User</span></div>
-                </div>
-              ) : (
-                <div className={`p-4 border rounded-xl mb-4 ${selectedUser.subscription_type === 'pro' ? 'bg-violet-500/10 border-violet-500/30' : 'bg-amber-500/10 border-amber-500/30'}`}>
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-2">
-                    <div className="flex items-center gap-2">
-                      <Crown size={18} className={selectedUser.subscription_type === 'pro' ? 'text-violet-400' : 'text-amber-500'} />
-                      <span className={`text-sm font-semibold ${selectedUser.subscription_type === 'pro' ? 'text-violet-300' : 'text-amber-400'}`}>{planLabel(selectedUser.subscription_type)} {(selectedUser.effective_plan ?? selectedUser.subscription_type) === 'free' ? 'Expired' : 'Active'}</span>
-                    </div>
-                    {selectedUser.subscription_expires_at && <div className="text-xs text-slate-300/80">Expires: {new Date(selectedUser.subscription_expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</div>}
-                  </div>
-                  {selectedUser.subscription_expires_at && (
-                    <div className="text-xs text-slate-300/70">
-                      {(selectedUser.effective_plan ?? selectedUser.subscription_type) === 'free'
-                        ? 'Now on the Free plan'
-                        : `${Math.max(0, Math.ceil((new Date(selectedUser.subscription_expires_at) - new Date()) / (1000 * 60 * 60 * 24)))} days remaining`}
-                    </div>
-                  )}
-                </div>
-              )}
-              {writable && (
-                <>
-                  <label className="block text-slate-300 text-sm font-semibold mb-2">Plan</label>
-                  <div className="grid grid-cols-3 gap-2 mb-4" role="group" aria-label="Plan">
-                    {PLANS.map((plan) => (
-                      <button key={plan} onClick={() => setPlanPick(plan)} aria-pressed={planPick === plan}
-                        className={`p-3 rounded-xl border-2 text-sm font-semibold transition-all ${planPick === plan ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
-                        {planLabel(plan)}{selectedUser.subscription_type === plan ? ' (current)' : ''}
-                      </button>
-                    ))}
-                  </div>
-                  {planPick === 'free' ? (
-                    <button disabled={selectedUser.subscription_type === 'free'}
-                      onClick={() => { if (window.confirm('Downgrade to Free?')) handleUpdateSubscription(selectedUser.id, 'free', null); }}
-                      className="w-full p-3.5 bg-slate-500/10 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold hover:bg-slate-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
-                      {selectedUser.subscription_type === 'free' ? 'Already on Free' : 'Downgrade to Free'}
-                    </button>
-                  ) : (
-                    <>
-                      <label className="block text-slate-300 text-sm font-semibold mb-2">
-                        {selectedUser.subscription_type === planPick ? `Extend ${planLabel(planPick)} Period` : `Set to ${planLabel(planPick)} for`}
-                      </label>
-                      <div className="grid grid-cols-2 gap-2 mb-3">
-                        {PLAN_DURATIONS.map((preset) => (
-                          <button key={preset.days} onClick={() => handleSetPlan(selectedUser, planPick, preset.days)}
-                            className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-500/30 rounded-xl text-amber-400 text-sm font-semibold hover:from-amber-500/30 hover:to-orange-600/30 transition-all flex items-center justify-center gap-2">
-                            {selectedUser.subscription_type === planPick ? '+' : <Crown size={14} />}{preset.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="p-4 bg-slate-900/40 rounded-xl border border-white/5 space-y-3">
-                        <label className="block text-slate-300 text-sm font-semibold">{selectedUser.subscription_type === planPick ? 'Or Set New Expiry Date' : `Or Set Custom ${planLabel(planPick)} Period`}</label>
-                        <input type="date" id={`expire-date-${selectedUser.id}`} min={todayInput}
-                          key={planPick}
-                          defaultValue={selectedUser.subscription_type === planPick && selectedUser.subscription_expires_at ? toLocalDateInput(new Date(selectedUser.subscription_expires_at)) : ''}
-                          className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 focus:bg-slate-800/80 transition-all" />
-                        <button onClick={() => handleCustomExpiry(selectedUser.id, planPick)} className="w-full p-3 bg-blue-500/15 border border-blue-500/30 rounded-xl text-blue-400 text-sm font-semibold hover:bg-blue-500/25 transition-colors flex items-center justify-center gap-2">
-                          <Crown size={16} />{selectedUser.subscription_type === planPick ? 'Update Expiry Date' : `Upgrade to ${planLabel(planPick)}`}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-
-            <UserActions key={`actions-${selectedUser.id}`} token={token} user={selectedUser} adminRole={admin.role}
-              onChanged={() => refreshUser(selectedUser.id)} />
-
-            <UserUsagePanel key={selectedUser.id} token={token} user={selectedUser} writable={writable} />
-
-            <div className="mb-8">
-              <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Statistics</h3>
-              <div className="grid grid-cols-2 gap-4">
-                {[
-                  { label: 'Transactions', value: fmtNum(selectedUser.total_transactions), icon: DollarSign },
-                  { label: 'Goals', value: fmtNum(selectedUser.total_goals), icon: Target },
-                  { label: 'Currency', value: String(selectedUser.default_currency || '—').toUpperCase(), icon: DollarSign },
-                  { label: 'Devices', value: fmtNum(selectedUser.device_count), icon: Smartphone },
-                  { label: 'Joined', value: selectedUser.created_at ? new Date(selectedUser.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '—', icon: Calendar },
-                ].map((stat) => (
-                  <div key={stat.label} className="p-4 bg-slate-900/40 rounded-xl border border-white/5">
-                    <div className="flex items-center gap-2 mb-2"><stat.icon size={16} className="text-slate-500" /><div className="text-[13px] text-slate-500 truncate">{stat.label}</div></div>
-                    <div className="text-lg md:text-xl font-bold text-slate-100 truncate">{stat.value}</div>
-                  </div>
-                ))}
-              </div>
-              {(selectedUser.devices || []).length > 0 && (
-                <div className="mt-4 rounded-xl border border-white/5 divide-y divide-white/5">
-                  {selectedUser.devices.map((dev, i) => (
-                    <div key={i} className="flex items-center justify-between gap-3 px-4 py-3 text-[13px]">
-                      <span className="text-slate-400">Added {new Date(dev.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                      <span className="text-slate-500">Last seen {new Date(dev.last_seen_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {isSuper && (
-              <div>
-                <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Danger Zone</h3>
-                <button onClick={() => handleDeleteUser(selectedUser.id)} className="w-full p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-red-500/20 transition-colors">
-                  <Trash2 size={16} />Delete User Account
-                </button>
-              </div>
-            )}
-
-            <button onClick={() => setSelectedUser(null)} className="w-full p-3.5 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold mt-4 hover:bg-slate-500/30 transition-colors">Close</button>
-          </div>
-        </div>
+        <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role}
+          onClose={() => setSelectedUser(null)}
+          onListChanged={reload}
+          onRefresh={() => refreshUser(selectedUser.id)}
+          onDeleted={() => { reload(); setSelectedUser(null); }} />
       )}
 
     </div>
