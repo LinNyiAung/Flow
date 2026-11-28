@@ -17,6 +17,8 @@ import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
 import UserActions from './UserActions';
 import AppVersions from './AppVersions';
+import Admins from './Admins';
+import ProfileSettings from './ProfileSettings';
 import ErrorBoundary from './ErrorBoundary';
 import { ConfirmDialog, ConfirmProvider, NoticeProvider } from './ui';
 import {
@@ -40,15 +42,10 @@ const api = {
     apiRequest(`/api/admin/users/${enc(userId)}/subscription`, { token, method: 'PUT', body: data }),
   getUserStats: (token) => apiRequest('/api/admin/stats/users', { token }),
   getSystemStats: (token) => apiRequest('/api/admin/stats/system', { token }),
-  getAdmins: (token) => apiRequest('/api/admin/admins', { token }),
-  createAdmin: (token, data) => apiRequest('/api/admin/admins', { token, method: 'POST', body: data }),
   deleteUser: (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token, method: 'DELETE' }),
   getBroadcastStats: (token) => apiRequest('/api/admin/broadcast-stats', { token }),
   sendBroadcastNotification: (token, data) =>
     apiRequest('/api/admin/broadcast-notification', { token, method: 'POST', body: data }),
-  deleteAdmin: (token, adminId) => apiRequest(`/api/admin/admins/${enc(adminId)}`, { token, method: 'DELETE' }),
-  updateProfile: (token, data) => apiRequest('/api/admin/me', { token, method: 'PUT', body: data }),
-  changePassword: (token, data) => apiRequest('/api/admin/change-password', { token, method: 'PUT', body: data }),
 };
 
 
@@ -241,101 +238,9 @@ const LoginPage = ({ onLogin, notice }) => {
 };
 
 
-// ─── Profile Settings ─────────────────────────────────────────────────────────
-const ProfileSettings = ({ token, admin, onUpdateAdmin, onTokenRotated, onLogout }) => {
-  const [profileForm, setProfileForm] = useState({ name: admin.name, email: admin.email });
-  const [passwordForm, setPasswordForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
-  const [loading, setLoading] = useState({ profile: false, password: false });
-
-  const handleProfileUpdate = async (e) => {
-    e.preventDefault();
-    setLoading(prev => ({ ...prev, profile: true }));
-    try {
-      const updated = await api.updateProfile(token, profileForm);
-      if (updated.email !== admin.email) {
-        alert('Email updated. Please log in again.');
-        onLogout();
-      } else {
-        onUpdateAdmin(updated);
-        alert('Profile updated successfully');
-      }
-    } catch (error) { alert(errorMessage(error, 'Failed to update profile')); }
-    finally { setLoading(prev => ({ ...prev, profile: false })); }
-  };
-
-  const handlePasswordChange = async (e) => {
-    e.preventDefault();
-    if (passwordForm.new_password !== passwordForm.confirm_password) { alert("New passwords don't match"); return; }
-    setLoading(prev => ({ ...prev, password: true }));
-    try {
-      const data = await api.changePassword(token, passwordForm);
-      // The server revokes the old session token and returns a fresh one.
-      if (data?.access_token) onTokenRotated?.(data.access_token);
-      alert('Password changed successfully');
-      setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
-    } catch (error) { alert(errorMessage(error, 'Failed to change password')); }
-    finally { setLoading(prev => ({ ...prev, password: false })); }
-  };
-
-  return (
-    <div className="animate-slideIn max-w-4xl">
-      <div className="mb-8 mt-2 md:mt-0">
-        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Admin Settings</h1>
-        <p className="text-slate-400 font-medium text-sm md:text-base">Manage your profile and security settings</p>
-      </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 p-6 md:p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 bg-blue-500/10 rounded-lg flex items-center justify-center"><Users size={20} className="text-blue-500" /></div>
-            <h2 className="text-xl font-bold text-slate-100">Profile Details</h2>
-          </div>
-          <form onSubmit={handleProfileUpdate} className="space-y-5">
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-2">Full Name</label>
-              <input type="text" value={profileForm.name} onChange={(e) => setProfileForm({...profileForm, name: e.target.value})}
-                className="w-full px-4 py-3.5 bg-slate-900/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 focus:bg-slate-900/80 transition-all" />
-            </div>
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-2">Email Address</label>
-              <input type="email" value={profileForm.email} onChange={(e) => setProfileForm({...profileForm, email: e.target.value})}
-                className="w-full px-4 py-3.5 bg-slate-900/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 focus:bg-slate-900/80 transition-all" />
-              <p className="text-xs text-amber-500/80 mt-2">Note: Changing your email will require you to log in again.</p>
-            </div>
-            <button type="submit" disabled={loading.profile}
-              className="w-full py-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-xl font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
-              {loading.profile ? <RefreshCw size={18} className="animate-spin" /> : 'Update Profile'}
-            </button>
-          </form>
-        </div>
-
-        <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 p-6 md:p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 bg-violet-500/10 rounded-lg flex items-center justify-center"><Lock size={20} className="text-violet-500" /></div>
-            <h2 className="text-xl font-bold text-slate-100">Security</h2>
-          </div>
-          <form onSubmit={handlePasswordChange} className="space-y-5">
-            {['current_password', 'new_password', 'confirm_password'].map((field) => (
-              <div key={field}>
-                <label className="block text-slate-300 text-sm font-semibold mb-2 capitalize">{field.replace(/_/g, ' ')}</label>
-                <input type="password" value={passwordForm[field]} onChange={(e) => setPasswordForm({...passwordForm, [field]: e.target.value})}
-                  className="w-full px-4 py-3.5 bg-slate-900/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-violet-500 focus:bg-slate-900/80 transition-all" />
-              </div>
-            ))}
-            <button type="submit" disabled={loading.password}
-              className="w-full py-3.5 bg-violet-500 hover:bg-violet-600 text-white rounded-xl font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
-              {loading.password ? <RefreshCw size={18} className="animate-spin" /> : 'Change Password'}
-            </button>
-          </form>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 // Tabs whose data is loaded by the Dashboard itself (others load their own).
-const DASHBOARD_DATA_TABS = ['overview', 'users', 'broadcast', 'admins'];
+const DASHBOARD_DATA_TABS = ['overview', 'users', 'broadcast'];
 const BROADCAST_TARGETS = [
   { value: 'all', label: 'All Users', statKey: 'total_users', sentence: 'all users' },
   { value: 'free', label: 'Free Users', statKey: 'free_users', sentence: 'all free users' },
@@ -354,7 +259,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const [systemStats, setSystemStats] = useState(null);
   const [usersState, setUsersState] = useState({ key: null, items: [], hasMore: false });
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
-  const [admins, setAdmins] = useState([]);
   // Draft inputs vs. filters actually applied to the users query.
   const [searchQuery, setSearchQuery] = useState('');
   const [subscriptionFilter, setSubscriptionFilter] = useState('');
@@ -366,9 +270,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const [broadcastStats, setBroadcastStats] = useState(null);
   const [broadcastForm, setBroadcastForm] = useState(EMPTY_BROADCAST_FORM);
   const [broadcastLoading, setBroadcastLoading] = useState(false);
-  const [showCreateAdmin, setShowCreateAdmin] = useState(false);
-  const [createAdminForm, setCreateAdminForm] = useState({ name: '', email: '', password: '', role: 'admin' });
-  const [createAdminLoading, setCreateAdminLoading] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [pendingRequests, setPendingRequests] = useState(0);  // count shown on the Upgrade Requests sidebar item
 
@@ -408,11 +309,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         case 'broadcast': {
           const data = await api.getBroadcastStats(token);
           return () => setBroadcastStats(data);
-        }
-        case 'admins': {
-          if (!isSuper) return null;
-          const data = await api.getAdmins(token);
-          return () => setAdmins(Array.isArray(data) ? data : []);
         }
         default:
           return null;
@@ -489,26 +385,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   };
 
   const handleNavClick = (tabId) => { setActiveTab(tabId); setIsSidebarOpen(false); };
-
-  const handleCreateAdmin = async () => {
-    if (!createAdminForm.name.trim() || !createAdminForm.email.trim() || !createAdminForm.password.trim()) { alert('Please fill in all fields'); return; }
-    if (createAdminForm.password.length < 8) { alert('Password must be at least 8 characters'); return; }
-    setCreateAdminLoading(true);
-    try {
-      await api.createAdmin(token, createAdminForm);
-      alert('Admin created successfully!');
-      setCreateAdminForm({ name: '', email: '', password: '', role: 'admin' });
-      setShowCreateAdmin(false);
-      reload();
-    } catch (error) { alert('Failed to create admin: ' + errorMessage(error)); }
-    finally { setCreateAdminLoading(false); }
-  };
-
-  const handleDeleteAdmin = async (adminId) => {
-    if (!window.confirm('Delete this admin?')) return;
-    try { await api.deleteAdmin(token, adminId); alert('Admin deleted'); reload(); }
-    catch (error) { alert('Failed: ' + errorMessage(error)); }
-  };
 
   const handleSendBroadcast = async () => {
     if (!broadcastForm.title.trim() || !broadcastForm.message.trim()) { alert('Fill in title and message'); return; }
@@ -906,69 +782,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         )}
 
         {/* Admins Tab */}
-        {activeTab === 'admins' && isSuper && (
-          <div className="animate-slideIn">
-            <div className="mb-6 md:mb-8 mt-2 md:mt-0 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Admin Management</h1>
-                <p className="text-slate-400 font-medium text-sm md:text-base">Manage administrator accounts and permissions</p>
-              </div>
-              <button onClick={() => setShowCreateAdmin(true)} className="w-full md:w-auto px-6 py-3.5 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl text-white text-[15px] font-semibold flex items-center justify-center gap-2 hover:-translate-y-0.5 transition-transform shadow-lg shadow-blue-500/30">
-                <Shield size={18} /> Create New Admin
-              </button>
-            </div>
-            <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse min-w-[900px]">
-                  <thead>
-                    <tr className="bg-slate-900/50 border-b border-white/5">
-                      {['Admin', 'Email', 'Role', 'Last Login', 'Created', 'Actions'].map((header, i) => (
-                        <th key={header} className={`px-6 py-4 text-left text-slate-400 text-xs font-semibold tracking-wider uppercase ${i === 5 ? 'text-center' : ''}`}>{header}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {admins.map((adm, index) => (
-                      <tr key={adm.id} className="border-b border-white/5 hover:bg-slate-800/50 transition-colors animate-slideIn" style={{ animationDelay: `${index * 50}ms` }}>
-                        <td className="px-6 py-5">
-                          <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 bg-gradient-to-br from-violet-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md">{(adm.name || '?').charAt(0).toUpperCase()}</div>
-                            <div className="text-[15px] font-semibold text-slate-100 flex items-center gap-2">
-                              {adm.name}
-                              {adm.role === 'super_admin' && <Crown size={16} className="text-amber-500" />}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-6 py-5 text-sm text-slate-300">{adm.email}</td>
-                        <td className="px-6 py-5">
-                          <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border capitalize ${adm.role === 'super_admin' ? 'bg-amber-500/15 border-amber-500/30 text-amber-500' : adm.role === 'admin' ? 'bg-violet-500/15 border-violet-500/30 text-violet-400' : 'bg-blue-500/15 border-blue-500/30 text-blue-400'}`}>
-                            {String(adm.role || '').replace('_', ' ')}
-                          </div>
-                        </td>
-                        <td className="px-6 py-5 text-sm text-slate-400">
-                          {adm.last_login ? new Date(adm.last_login).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never'}
-                        </td>
-                        <td className="px-6 py-5 text-sm text-slate-400">
-                          {adm.created_at ? new Date(adm.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                        </td>
-                        <td className="px-6 py-5 text-center">
-                          {adm.id !== admin.id ? (
-                            <button onClick={() => handleDeleteAdmin(adm.id)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-400 text-[13px] font-semibold hover:bg-red-500/25 transition-colors">
-                              <Trash2 size={14} /> Delete
-                            </button>
-                          ) : (
-                            <span className="text-[13px] text-slate-500 font-medium">Current User</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {admins.length === 0 && !loading && <div className="p-16 text-center text-slate-400">No admins found</div>}
-            </div>
-          </div>
-        )}
+        {activeTab === 'admins' && isSuper && <Admins token={token} currentAdmin={admin} />}
 
         {/* Settings Tab */}
         {activeTab === 'settings' && (
@@ -1196,48 +1010,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         </div>
       )}
 
-      {/* Create Admin Modal */}
-      {showCreateAdmin && isSuper && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4" onClick={() => setShowCreateAdmin(false)}>
-          <div className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-3xl p-6 md:p-10 max-w-lg w-full border border-white/10 shadow-2xl animate-slideIn max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center gap-3 mb-8">
-              <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl flex items-center justify-center flex-shrink-0"><Shield size={24} className="text-white" /></div>
-              <h2 className="text-2xl font-bold text-slate-100">Create New Admin</h2>
-            </div>
-            <div className="space-y-5 mb-8">
-              {[{ label: 'Full Name', field: 'name', type: 'text', placeholder: 'Enter admin name...' },
-                { label: 'Email Address', field: 'email', type: 'email', placeholder: 'Enter admin email...' },
-                { label: 'Password', field: 'password', type: 'password', placeholder: 'Minimum 8 characters...' }].map(({ label, field, type, placeholder }) => (
-                <div key={field}>
-                  <label className="block text-slate-300 text-sm font-semibold mb-2">{label}</label>
-                  <input type={type} value={createAdminForm[field]} placeholder={placeholder}
-                    onChange={(e) => setCreateAdminForm({...createAdminForm, [field]: e.target.value})}
-                    className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all focus:border-blue-500 focus:bg-slate-800/80" />
-                </div>
-              ))}
-              <div>
-                <label className="block text-slate-300 text-sm font-semibold mb-3">Role</label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {[{ value: 'moderator', label: 'Moderator', desc: 'Read-only access' }, { value: 'admin', label: 'Admin', desc: 'Full access' }, { value: 'super_admin', label: 'Super Admin', desc: 'All privileges' }].map(role => (
-                    <button key={role.value} onClick={() => setCreateAdminForm({...createAdminForm, role: role.value})}
-                      className={`p-3 rounded-xl border-2 transition-all text-left ${createAdminForm.role === role.value ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
-                      <div className="text-sm font-bold mb-1">{role.label}</div>
-                      <div className="text-xs opacity-70">{role.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="flex gap-3">
-              <button onClick={() => setShowCreateAdmin(false)} className="flex-1 p-3.5 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold hover:bg-slate-500/30 transition-colors">Cancel</button>
-              <button onClick={handleCreateAdmin} disabled={createAdminLoading}
-                className={`flex-1 p-3.5 rounded-xl text-white text-sm font-semibold transition-all flex items-center justify-center gap-2 ${createAdminLoading ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 shadow-lg shadow-blue-500/30'}`}>
-                {createAdminLoading ? <><RefreshCw size={16} className="animate-spin" />Creating...</> : <><Shield size={16} />Create Admin</>}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
@@ -1286,11 +1058,12 @@ export default function AdminApp() {
     setNotice('');
   };
 
-  const handleLogout = useCallback(() => {
+  // A string argument is shown on the sign-in page (e.g. after an email change); a click event is not.
+  const handleLogout = useCallback((message) => {
     clearSession();
     setSession({ token: null, admin: null });
     setVerifiedToken(null);
-    setNotice('');
+    setNotice(typeof message === 'string' ? message : '');
   }, []);
 
   // Profile edits update both the sidebar (via session state) and localStorage.
