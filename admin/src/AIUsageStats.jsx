@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Zap, DollarSign, TrendingUp, Users, Calendar, Search, RefreshCw, Eye, X, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
 import { aiUsageDetailPath, aiUsageRowKey, apiRequest, errorMessage, parseLocalDate } from './api';
+import { useNotify } from './ui';
 
 // Safe number helpers so a missing field can't crash rendering.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
@@ -26,6 +27,18 @@ const orderedProviders = (...maps) => {
     ...KNOWN_PROVIDERS.filter((p) => present.has(p)),
     ...[...present].filter((p) => !KNOWN_PROVIDERS.includes(p)).sort(),
   ];
+};
+
+const USERS_PAGE_SIZE = 50;
+
+// The date range as request parameters; the end date covers its whole day (the backend filters with $lte).
+const dateRange = (startDate, endDate) => {
+  const start = parseLocalDate(startDate);
+  const end = parseLocalDate(endDate, true);
+  return {
+    start_date: start ? start.toISOString() : undefined,
+    end_date: end ? end.toISOString() : undefined,
+  };
 };
 
 const isFeatureStats = (obj) => obj && typeof obj === 'object' && !Array.isArray(obj);
@@ -125,6 +138,8 @@ const AIUsageStats = ({ token }) => {
   const [refreshKey, setRefreshKey] = useState(0);
   // Result of the last completed load, tagged with the query it answers.
   const [result, setResult] = useState({ key: null, data: null, error: null });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const notify = useNotify();
 
   const [selectedUser, setSelectedUser] = useState(null);
   const [featureFilter, setFeatureFilter] = useState('');
@@ -142,17 +157,11 @@ const AIUsageStats = ({ token }) => {
 
   useEffect(() => {
     let cancelled = false;
-    const start = parseLocalDate(startDate);
-    // Include the whole end day (backend filters with $lte).
-    const end = parseLocalDate(endDate, true);
-    const range = {
-      start_date: start ? start.toISOString() : undefined,
-      end_date: end ? end.toISOString() : undefined,
-    };
+    const range = dateRange(startDate, endDate);
 
     Promise.all([
       apiRequest('/api/admin/ai-usage/stats', { token, params: range }),
-      apiRequest('/api/admin/ai-usage/users', { token, params: { ...range, sort_by: sortBy, limit: 50 } }),
+      apiRequest('/api/admin/ai-usage/users', { token, params: { ...range, sort_by: sortBy, skip: 0, limit: USERS_PAGE_SIZE } }),
       apiRequest('/api/admin/ai-usage/stats/budgets', { token, params: range }),
       apiRequest('/api/admin/ai-usage/stats/transactions', { token, params: range }),
     ])
@@ -164,6 +173,8 @@ const AIUsageStats = ({ token }) => {
           data: {
             stats: isFeatureStats(stats) ? stats : null,
             userUsage: Array.isArray(userUsage) ? userUsage : [],
+            hasMore: Array.isArray(userUsage) && userUsage.length === USERS_PAGE_SIZE,
+            exhausted: false,
             budgetStats: isFeatureStats(budgetStats) ? budgetStats : null,
             transactionStats: isFeatureStats(transactionStats) ? transactionStats : null,
           },
@@ -200,6 +211,37 @@ const AIUsageStats = ({ token }) => {
   }, [token, detailPath, featureFilter, detailKey]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
+
+  // The next page of people only; the summary and budget panels are not asked again.
+  const loadMore = async () => {
+    const keyAtStart = queryKey;
+    const loaded = result.data?.userUsage.length ?? 0;
+    setLoadingMore(true);
+    try {
+      const page = await apiRequest('/api/admin/ai-usage/users', {
+        token,
+        params: { ...dateRange(startDate, endDate), sort_by: sortBy, skip: loaded, limit: USERS_PAGE_SIZE },
+      });
+      const rows = Array.isArray(page) ? page : [];
+      setResult((prev) => {
+        if (prev.key !== keyAtStart || !prev.data) return prev; // the query changed meanwhile: drop the stale page
+        const seen = new Set(prev.data.userUsage.map(aiUsageRowKey));
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            userUsage: [...prev.data.userUsage, ...rows.filter((u) => !seen.has(aiUsageRowKey(u)))],
+            hasMore: rows.length === USERS_PAGE_SIZE,
+            exhausted: rows.length === 0,
+          },
+        };
+      });
+    } catch (err) {
+      notify('error', errorMessage(err, 'Failed to load more people'));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const resetFilters = () => {
     // Batched into one render → the effect runs once with cleared filters.
@@ -448,6 +490,21 @@ const AIUsageStats = ({ token }) => {
                     </table>
                   </div>
                   {userUsage.length === 0 && <div className="p-12 text-center text-slate-400">No AI usage in this period</div>}
+                  {data.hasMore && (
+                    <div className="p-4 border-t border-slate-700 flex justify-center">
+                      <button
+                        onClick={loadMore}
+                        disabled={loadingMore}
+                        className="px-5 py-2.5 bg-slate-700/60 border border-slate-600 rounded-lg text-slate-300 text-sm font-semibold hover:bg-slate-700 transition-colors flex items-center gap-2 disabled:opacity-50"
+                      >
+                        {loadingMore && <RefreshCw size={14} className="animate-spin" />}
+                        Load more
+                      </button>
+                    </div>
+                  )}
+                  {data.exhausted && !data.hasMore && (
+                    <div className="p-4 border-t border-slate-700 text-center text-sm text-slate-400">No more.</div>
+                  )}
                 </div>
               </>
             )}

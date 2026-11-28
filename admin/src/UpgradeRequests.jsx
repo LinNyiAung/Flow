@@ -7,6 +7,8 @@ import {
 import { ConfirmDialog, useConfirm, useNotify } from './ui';
 import { PLAN_BADGE, planLabel } from './planLabels';
 
+const PAGE_SIZE = 50;
+
 const STATUSES = [
   { value: 'pending', label: 'Pending' },
   { value: 'done', label: 'Done' },
@@ -45,7 +47,8 @@ const PlanBadge = ({ plan }) => (
 const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSignal = 0 }) => {
   const [status, setStatus] = useState('pending');
   const [refreshKey, setRefreshKey] = useState(0);
-  const [list, setList] = useState({ key: null, items: [], error: null });
+  const [list, setList] = useState({ key: null, items: [], hasMore: false, exhausted: false, error: null });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', error }
   const [grantBusy, setGrantBusy] = useState(false);
@@ -58,40 +61,80 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
 
   useEffect(() => {
     let cancelled = false;
-    getUpgradeRequests(token, { status, limit: 200 })
+    getUpgradeRequests(token, { status, skip: 0, limit: PAGE_SIZE })
       .then((data) => {
-        if (!cancelled) setList({ key: queryKey, items: Array.isArray(data) ? data : [], error: null });
+        if (cancelled) return;
+        const items = Array.isArray(data) ? data : [];
+        setList({ key: queryKey, items, hasMore: items.length === PAGE_SIZE, exhausted: false, error: null });
       })
       .catch((err) => {
         if (cancelled) return;
         console.error(err);
-        setList({ key: queryKey, items: [], error: errorMessage(err, 'Failed to load upgrade requests') });
+        setList({ key: queryKey, items: [], hasMore: false, exhausted: false, error: errorMessage(err, 'Failed to load upgrade requests') });
       });
     return () => { cancelled = true; };
   }, [token, status, queryKey]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
 
+  const loadMore = async () => {
+    const keyAtStart = queryKey;
+    setLoadingMore(true);
+    try {
+      const data = await getUpgradeRequests(token, { status, skip: list.items.length, limit: PAGE_SIZE });
+      const items = Array.isArray(data) ? data : [];
+      setList((prev) => {
+        if (prev.key !== keyAtStart) return prev; // filter or refresh changed meanwhile: drop the stale page
+        const seen = new Set(prev.items.map((r) => r.id));
+        return {
+          ...prev,
+          items: [...prev.items, ...items.filter((r) => !seen.has(r.id))],
+          hasMore: items.length === PAGE_SIZE,
+          exhausted: items.length === 0,
+        };
+      });
+    } catch (err) {
+      notify('error', errorMessage(err, 'Failed to load more upgrade requests'));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // A handled request leaves the Pending list; in the other lists it is updated in place from the response.
+  const applyHandled = (id, response) => {
+    setList((prev) => {
+      if (status === 'pending' || !response || typeof response !== 'object') {
+        return { ...prev, items: prev.items.filter((r) => r.id !== id) };
+      }
+      const patch = {};
+      if (response.status) patch.status = response.status;
+      if (response.handled_at) patch.handled_at = response.handled_at;
+      return { ...prev, items: prev.items.map((r) => (r.id === id ? { ...r, ...patch } : r)) };
+    });
+  };
+
   const handle = async (item, action) => {
     const who = item.name || item.email;
     const perform = async () => {
       setBusyId(item.id);
       try {
-        await (action === 'done' ? markUpgradeRequestDone : dismissUpgradeRequest)(token, item.id);
+        const response = await (action === 'done' ? markUpgradeRequestDone : dismissUpgradeRequest)(token, item.id);
+        applyHandled(item.id, response);
         notify('success', action === 'done' ? `Marked ${who}'s request as done.` : `Dismissed ${who}'s request.`);
       } catch (err) {
         // 409: someone else (or a plan change) already handled it. 404: the request or its user is gone.
-        // Either way the list is reloaded below and shows what is true now.
+        // Either way the list is reloaded from page one and shows what is true now.
         if (err instanceof ApiError && err.status === 409) {
+          refresh();
           notify('error', 'That request was already handled, so the list has been refreshed.');
         } else if (err instanceof ApiError && err.status === 404) {
+          refresh();
           notify('error', 'That request no longer exists, so the list has been refreshed.');
         } else {
           throw err;
         }
       } finally {
         setBusyId(null);
-        refresh();
         if (onChanged) onChanged();
       }
     };
@@ -124,16 +167,17 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
     if (end.getTime() <= Date.now()) { setGrant({ ...grant, error: 'The end date must be in the future.' }); return; }
     setGrantBusy(true);
     try {
-      await grantUpgradeRequest(token, item.id, end.toISOString());
+      const response = await grantUpgradeRequest(token, item.id, end.toISOString());
+      applyHandled(item.id, response);
       notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}.`);
       setGrant(null);
     } catch (err) {
       // 409 (already handled, would downgrade, no end date): the message says what to do. 404: gone.
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) refresh();
       notify('error', errorMessage(err, 'Failed to grant the plan'));
       setGrant(null);
     } finally {
       setGrantBusy(false);
-      refresh();
       if (onChanged) onChanged();
     }
   };
@@ -171,7 +215,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
               <RefreshCw size={14} /> Retry
             </button>
           </div>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && !list.hasMore ? (
           <div className="p-16 text-center text-slate-400 flex flex-col items-center gap-3">
             <ArrowUpCircle size={28} className="text-slate-500" />
             {status === 'pending' ? 'No pending upgrade requests' : `No ${status} requests`}
@@ -269,6 +313,21 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
                 ))}
               </tbody>
             </table>
+            {list.hasMore && (
+              <div className="p-4 border-t border-slate-700 flex justify-center">
+                <button
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="px-5 py-2.5 bg-slate-700/60 border border-slate-600 rounded-lg text-slate-300 text-sm font-semibold hover:bg-slate-700 transition-colors flex items-center gap-2 disabled:opacity-50"
+                >
+                  {loadingMore && <RefreshCw size={14} className="animate-spin" />}
+                  Load more
+                </button>
+              </div>
+            )}
+            {list.exhausted && !list.hasMore && (
+              <div className="p-4 border-t border-slate-700 text-center text-sm text-slate-400">No more.</div>
+            )}
           </div>
         )}
       </div>
