@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, AlertCircle, Save, CheckCircle } from 'lucide-react';
 import { getTunables, updateTunables, errorMessage, canWrite, ApiError } from './api';
+import { ConfirmDialog } from './ui';
 import { card } from './appControlShared';
 import TunableField from './TunableField';
 import { toDraft, parseDraft, sameValue, formatValue } from './tunablesShared';
@@ -10,8 +11,7 @@ const GROUP_ORDER = ['Trial and plans', 'Reminders', 'Unusual spending', 'Family
 const detailOf = (err) => (err instanceof ApiError && err.detail && typeof err.detail === 'object' && !Array.isArray(err.detail)
   ? err.detail : null);
 
-const Tunables = ({ token, adminRole, ...props }) => {
-  const { ConfirmDialog } = props; // the page's in-page confirm dialog (a var, so the lint pattern for components applies)
+const Tunables = ({ token, adminRole }) => {
   const writable = canWrite(adminRole);
   const [settings, setSettings] = useState([]);
   const [version, setVersion] = useState(0);

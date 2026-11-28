@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { Ban, CheckCircle, LogOut, Mail, KeyRound, Send, Pencil, AlertCircle } from 'lucide-react';
 import {
   suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
   sendUserResetCode, messageUser, errorMessage, canWrite, isSuperAdmin, ApiError,
 } from './api';
+import { ConfirmDialog } from './ui';
 
 const EMAIL_REMINDER = 'Only do this after checking who you are talking to (recent entries, budget names, their plan).';
 const CURRENCIES = ['usd', 'mmk', 'thb'];
@@ -36,7 +36,6 @@ const Section = ({ title, children }) => (
 /** The suspension status (everyone) and the actions on a person (admins; the email correction super admins only). */
 const UserActions = (props) => {
   const { token, user, adminRole, onChanged } = props;
-  const { ConfirmDialog } = props; // the page's in-page confirm dialog
   const writable = canWrite(adminRole);
   const isSuper = isSuperAdmin(adminRole);
   const who = `${user.name || 'This person'} (${user.email})`;
@@ -258,8 +257,7 @@ const UserActions = (props) => {
         </div>
       )}
 
-      {/* In a portal: the modal around this block is animated, which would otherwise anchor the dialog to it. */}
-      {confirm && createPortal(
+      {confirm && (
         <ConfirmDialog
           title={confirm.title}
           message={confirm.message}
@@ -268,8 +266,7 @@ const UserActions = (props) => {
           busy={busy}
           onConfirm={runConfirmed}
           onCancel={() => setConfirm(null)}
-        />,
-        document.body,
+        />
       )}
     </div>
   );

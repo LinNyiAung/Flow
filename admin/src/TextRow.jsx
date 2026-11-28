@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { RefreshCw, Save, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
 import { apiRequest, errorMessage, ApiError } from './api';
+import { ConfirmDialog } from './ui';
 import { field } from './appControlShared';
 import { Counter } from './AppControlParts';
 
@@ -19,8 +20,7 @@ const detailMessage = (err) => {
 const isConflict = (err) => err instanceof ApiError && err.status === 409;
 
 /** One language of one text: the editor, its default, and Save / Reset. */
-const LangEditor = ({ textKey, lang, label, def, override, writable, token, onChanged, onReload, ...props }) => {
-  const { ConfirmDialog } = props; // the page's in-page confirm dialog
+const LangEditor = ({ textKey, lang, label, def, override, writable, token, onChanged, onReload }) => {
   const current = override ? override.text : def;
   const [value, setValue] = useState(current);
   const [base, setBase] = useState(current); // what the box held when it was last in step with the server
@@ -172,7 +172,7 @@ const LangEditor = ({ textKey, lang, label, def, override, writable, token, onCh
   );
 };
 
-const TextRow = ({ item, writable, token, ConfirmDialog, onChanged, onReload }) => (
+const TextRow = ({ item, writable, token, onChanged, onReload }) => (
   <div className="p-4 border-b border-white/5 last:border-b-0">
     <div className="mb-3 min-w-0">
       <div className="text-sm font-bold text-slate-100 break-all">{item.key}</div>
@@ -186,7 +186,7 @@ const TextRow = ({ item, writable, token, ConfirmDialog, onChanged, onReload }) 
       {LANGS.map((l) => (
         <LangEditor key={l.id} textKey={item.key} lang={l.id} label={l.label}
           def={item.default[l.id] ?? ''} override={item.override?.[l.id] ?? null}
-          writable={writable} token={token} ConfirmDialog={ConfirmDialog}
+          writable={writable} token={token}
           onChanged={(lang, ov) => onChanged(item.key, lang, ov)}
           onReload={() => onReload()} />
       ))}

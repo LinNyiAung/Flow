@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { ArrowUpCircle, Crown, Check, X, Eye, RefreshCw } from 'lucide-react';
 import {
   getUpgradeRequests, markUpgradeRequestDone, dismissUpgradeRequest, grantUpgradeRequest,
   errorMessage, canWrite, ApiError, parseLocalDate, toLocalDateInput,
 } from './api';
+import { ConfirmDialog } from './ui';
 import { PLAN_BADGE, planLabel } from './planLabels';
 
 const STATUSES = [
@@ -42,8 +42,7 @@ const PlanBadge = ({ plan }) => (
  * refreshSignal: the dashboard's refresh counter. The list reloads whenever it changes, because a plan change or a
  * user delete from the user panel can answer or remove a request.
  */
-const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSignal = 0, ...props }) => {
-  const { ConfirmDialog } = props; // the page's in-page confirm dialog
+const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSignal = 0 }) => {
   const [status, setStatus] = useState('pending');
   const [refreshKey, setRefreshKey] = useState(0);
   const [list, setList] = useState({ key: null, items: [], error: null });
@@ -259,8 +258,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
         )}
       </div>
 
-      {/* In a portal, like the person actions: no animated ancestor should anchor the dialog. */}
-      {grant && createPortal(
+      {grant && (
         <ConfirmDialog
           title={`Grant ${planLabel(grant.item.requested_plan)}?`}
           message={(
@@ -279,8 +277,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
           busy={grantBusy}
           onConfirm={confirmGrant}
           onCancel={() => setGrant(null)}
-        />,
-        document.body,
+        />
       )}
     </div>
   );

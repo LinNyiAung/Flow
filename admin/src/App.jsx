@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Users, Shield, BarChart3, Activity, Search, LogOut, TrendingUp,
   AlertCircle, Crown, Zap, Eye, Trash2, RefreshCw, Calendar,
@@ -18,6 +17,7 @@ import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
 import UserActions from './UserActions';
 import ErrorBoundary from './ErrorBoundary';
+import { ConfirmDialog, ConfirmProvider, NoticeProvider } from './ui';
 import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
   canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserUsage, resetUserUsage,
@@ -59,46 +59,6 @@ const api = {
     apiRequest(`/api/admin/app-versions/${enc(versionId)}`, { token, method: 'DELETE' }),
 };
 
-
-// ─── Confirm Dialog (in-page, replaces window.confirm for risky actions) ──────
-const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone = 'danger', busy = false, onConfirm, onCancel }) => (
-  <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60] animate-fadeIn p-4" onClick={busy ? undefined : onCancel}>
-    <div
-      role="alertdialog"
-      aria-modal="true"
-      className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-2xl p-6 md:p-8 max-w-md w-full border border-white/10 shadow-2xl animate-slideIn"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="flex items-start gap-3 mb-4">
-        <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${tone === 'danger' ? 'bg-red-500/15' : 'bg-amber-500/15'}`}>
-          <AlertTriangle size={20} className={tone === 'danger' ? 'text-red-400' : 'text-amber-400'} />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-100 mb-1">{title}</h2>
-          <div className="text-sm text-slate-300 leading-relaxed">{message}</div>
-        </div>
-      </div>
-      <div className="flex gap-3 mt-6">
-        <button
-          onClick={onCancel}
-          disabled={busy}
-          className="flex-1 p-3 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-500/30 transition-colors disabled:opacity-50"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={onConfirm}
-          disabled={busy}
-          autoFocus
-          className={`flex-1 p-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${tone === 'danger' ? 'bg-red-500 hover:bg-red-600' : 'bg-amber-500 hover:bg-amber-600'}`}
-        >
-          {busy && <RefreshCw size={14} className="animate-spin" />}
-          {confirmLabel}
-        </button>
-      </div>
-    </div>
-  </div>
-);
 
 // ─── User plan usage (inside the user detail modal) ───────────────────────────
 const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
@@ -201,8 +161,7 @@ const UserUsagePanel = ({ token, user, writable }) => {
         </button>
       )}
 
-      {/* In a portal: the modal around this panel is animated, which would otherwise anchor the dialog to it. */}
-      {confirming && createPortal(
+      {confirming && (
         <ConfirmDialog
           title="Reset usage?"
           message={`${user.name || user.email} gets a fresh allowance: this week's and this month's counts go back to 0 and the cost cap restarts. The usage history for cost reports is kept.`}
@@ -211,8 +170,7 @@ const UserUsagePanel = ({ token, user, writable }) => {
           busy={resetting}
           onConfirm={doReset}
           onCancel={() => setConfirming(false)}
-        />,
-        document.body,
+        />
       )}
     </div>
   );
@@ -1323,6 +1281,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const roleLabel = String(admin.role || '').replace('_', ' ');
 
   return (
+    <NoticeProvider><ConfirmProvider>
     <div className="min-h-screen bg-[#0A0F1E] font-sans text-slate-200">
 
       {/* Mobile Header */}
@@ -1476,13 +1435,13 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
 
         {/* Plans Tab */}
         {activeTab === 'plans' && <PlansSettings token={token} adminRole={admin.role} />}
-        {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} ConfirmDialog={ConfirmDialog} />}
-        {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} ConfirmDialog={ConfirmDialog} />}
-        {activeTab === 'numbers' && <Tunables token={token} adminRole={admin.role} ConfirmDialog={ConfirmDialog} />}
+        {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} />}
+        {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} />}
+        {activeTab === 'numbers' && <Tunables token={token} adminRole={admin.role} />}
 
         {/* Upgrade Requests Tab */}
         {activeTab === 'upgrade-requests' && (
-          <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onChanged={reload} refreshSignal={refreshKey} ConfirmDialog={ConfirmDialog} />
+          <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onChanged={reload} refreshSignal={refreshKey} />
         )}
 
         {/* Feedback Tab */}
@@ -1856,7 +1815,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
             </div>
 
             <UserActions key={`actions-${selectedUser.id}`} token={token} user={selectedUser} adminRole={admin.role}
-              ConfirmDialog={ConfirmDialog} onChanged={() => refreshUser(selectedUser.id)} />
+              onChanged={() => refreshUser(selectedUser.id)} />
 
             <UserUsagePanel key={selectedUser.id} token={token} user={selectedUser} writable={writable} />
 
@@ -1945,6 +1904,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         </div>
       )}
     </div>
+    </ConfirmProvider></NoticeProvider>
   );
 };
 

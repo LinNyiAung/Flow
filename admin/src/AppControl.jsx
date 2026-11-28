@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, AlertCircle, AlertTriangle, Save, ToggleLeft, Wrench } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite } from './api';
+import { ConfirmDialog } from './ui';
 import Announcements from './Announcements';
 import {
   MAX_MESSAGE, card, field, isoToLocalInput, localInputToIso, errorLines,
@@ -106,8 +107,7 @@ const findProblems = (draft, nameOf) => {
 };
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
-const AppControl = ({ token, adminRole, ...props }) => {
-  const { ConfirmDialog } = props; // the page's in-page confirm dialog
+const AppControl = ({ token, adminRole }) => {
   const writable = canWrite(adminRole);
   const [saved, setSaved] = useState(null);       // the document from the server
   const [switches, setSwitches] = useState([]);   // [{key, name_en}]
@@ -295,7 +295,7 @@ const AppControl = ({ token, adminRole, ...props }) => {
           <ErrorBox lines={message?.errors} />
           <NoticeBox text={message?.notice} />
 
-          <Announcements token={token} writable={writable} ConfirmDialog={ConfirmDialog} />
+          <Announcements token={token} writable={writable} />
         </>
       )}
 

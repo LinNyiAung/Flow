@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, AlertCircle, Megaphone, Plus, Edit2, Trash2, Save } from 'lucide-react';
 import { apiRequest, errorMessage } from './api';
+import { ConfirmDialog } from './ui';
 import { PLANS, planLabel } from './planLabels';
 import {
   card, field, isoToLocalInput, localInputToIso, errorLines,
@@ -76,8 +77,7 @@ const Row = ({ a, status, writable, onEdit, onDelete }) => (
   </div>
 );
 
-const Announcements = ({ token, writable, ...props }) => {
-  const { ConfirmDialog } = props; // the page's in-page confirm dialog
+const Announcements = ({ token, writable }) => {
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [form, setForm] = useState(null);          // the create/edit form, or null

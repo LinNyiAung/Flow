@@ -15,7 +15,7 @@ const matches = (item, q) => {
 
 const isChanged = (item) => !!(item.override?.en || item.override?.my);
 
-const Texts = ({ token, adminRole, ConfirmDialog }) => {
+const Texts = ({ token, adminRole }) => {
   const writable = canWrite(adminRole);
   const [texts, setTexts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -138,7 +138,7 @@ const Texts = ({ token, adminRole, ConfirmDialog }) => {
           <div className={`${card} overflow-hidden`}>
             {area.items.map((item) => (
               <TextRow key={item.key} item={item} writable={writable}
-                token={token} ConfirmDialog={ConfirmDialog} onChanged={onChanged} onReload={reloadOne} />
+                token={token} onChanged={onChanged} onReload={reloadOne} />
             ))}
           </div>
         </div>
