@@ -54,6 +54,7 @@ const Broadcast = ({ token, writable }) => {
   const [form, setForm] = useState(EMPTY_BROADCAST_FORM);
   const [touched, setTouched] = useState(false); // the admin has typed in the form or tried to send
   const [sending, setSending] = useState(false);
+  const [preparing, setPreparing] = useState(false); // counting the audience before the confirm opens
   const askConfirm = useConfirm();
   const notify = useNotify();
 
@@ -93,7 +94,8 @@ const Broadcast = ({ token, writable }) => {
 
     // Count the audience afresh, so the confirm shows today's reach, not the page's age.
     let fresh = null;
-    try { fresh = await getBroadcastStats(token); } catch { fresh = null; }
+    setPreparing(true);
+    try { fresh = await getBroadcastStats(token); } catch { fresh = null; } finally { setPreparing(false); }
 
     const audience = target.sentence.replace(/^all /, '');
     const reach = fresh ? (
@@ -138,7 +140,7 @@ const Broadcast = ({ token, writable }) => {
     }
   };
 
-  const cannotSend = sending || !!problem;
+  const cannotSend = sending || preparing || !!problem;
 
   return (
     <div className="animate-slideIn">
@@ -218,7 +220,7 @@ const Broadcast = ({ token, writable }) => {
             {touched && problem && <p className="text-sm text-red-400">{problem}</p>}
             <button onClick={handleSend} disabled={cannotSend}
               className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg flex items-center justify-center gap-3 ${cannotSend ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30'}`}>
-              {sending ? <><RefreshCw size={20} className="animate-spin" />Sending...</> : <><Send size={20} />Send Broadcast Notification</>}
+              {sending ? <><RefreshCw size={20} className="animate-spin" />Sending...</> : preparing ? <><RefreshCw size={20} className="animate-spin" />Checking…</> : <><Send size={20} />Send Broadcast Notification</>}
             </button>
             <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3">
               <AlertCircle size={20} className="text-amber-500 mt-0.5 flex-shrink-0" />
