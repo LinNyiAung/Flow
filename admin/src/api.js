@@ -272,3 +272,12 @@ export function toLocalDateInput(date) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+// ─── App versions ────────────────────────────────────────────────────────────
+export const getAppVersions = (token, params = {}) => apiRequest('/api/admin/app-versions', { token, params });
+export const createAppVersion = (token, data) =>
+  apiRequest('/api/admin/app-versions', { token, method: 'POST', body: data });
+export const updateAppVersion = (token, versionId, data) =>
+  apiRequest(`/api/admin/app-versions/${enc(versionId)}`, { token, method: 'PUT', body: data });
+export const deleteAppVersion = (token, versionId) =>
+  apiRequest(`/api/admin/app-versions/${enc(versionId)}`, { method: 'DELETE', token });
