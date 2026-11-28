@@ -240,7 +240,13 @@ const FeedbackManagement = ({ token, adminRole }) => {
         {loading ? (
           <div className="p-12 text-center text-slate-400">Loading feedback...</div>
         ) : list.error ? (
-          <div className="p-12 text-center text-red-400">{list.error}</div>
+          <div role="alert" className="m-4 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
+            <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
+            <div className="flex-1 text-sm text-red-300">{list.error}</div>
+            <button onClick={refresh} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
+              <RefreshCw size={14} /> Retry
+            </button>
+          </div>
         ) : feedbacks.length === 0 && !list.hasMore ? (
           <div className="p-12 text-center text-slate-400">No feedback found</div>
         ) : (
