@@ -303,7 +303,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
                       value={dateValue}
                       onChange={(e) => { setDateValue(e.target.value); setDateTouched(true); }}
                       className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 focus:bg-slate-800/80 transition-all" />
-                    {dateTouched && problem && <div role="alert" className="text-xs text-amber-400">{problem}</div>}
+                    {(dateTouched || dateValue) && problem &&<div role="alert" className="text-xs text-amber-400">{problem}</div>}
                     <button onClick={applyCustomDate} disabled={!!problem || saving} className="w-full p-3 bg-blue-500/15 border border-blue-500/30 rounded-xl text-blue-400 text-sm font-semibold hover:bg-blue-500/25 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
                       <Crown size={16} />{sameAsCurrent ? 'Update Expiry Date' : `Upgrade to ${planLabel(planPick)}`}
                     </button>

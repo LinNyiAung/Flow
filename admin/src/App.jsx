@@ -258,7 +258,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
     try {
       const detail = await api.getUser(token, user.id);
       setSelectedUser((cur) => (cur && cur.id === user.id ? { ...cur, ...detail } : cur));
-    } catch { /* the row stays; the device list just stays empty */ }
+    } catch (error) { notify('error', errorMessage(error, 'Failed to load this person')); } // the row stays shown
   };
 
   // After a person action: re-read the detail for the open modal and refresh that person's list row.
