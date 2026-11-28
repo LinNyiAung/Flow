@@ -1,22 +1,19 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, AlertCircle, AlertTriangle, CheckCircle, Save, Layers } from 'lucide-react';
+import { RefreshCw, AlertCircle, AlertTriangle, Save, Layers } from 'lucide-react';
 import {
   errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans,
 } from './api';
 import {
   PLANS, MODES, PERIODS, FEATURES, planLabel, featureLabel, FAMILY_MEMBERS_LABEL, FAMILY_PLACEHOLDERS_LABEL,
 } from './planLabels';
+import { useConfirm, useNotify } from './ui';
+import { planChanges, MODE_LABELS, PERIOD_LABELS, OWNER_KEYS } from './plansDiff';
 
 const MAX_CONTACT_LENGTH = 500;
 const MAX_PRICE_MMK = 1000000000;
 const MAX_FAMILY_LIMIT = 50;
-// The owner's contact fields, as the API names them (owner_contact).
-const OWNER_KEYS = ['email', 'viber', 'telegram', 'facebook', 'messenger'];
 // Free has no price; only the paid plans get price fields.
 const PAID_PLANS = PLANS.filter((p) => p !== 'free');
-
-const MODE_LABELS = { locked: 'Locked', included: 'Included', counted: 'Counted' };
-const PERIOD_LABELS = { week: 'per week', month: 'per month' };
 
 const card = 'bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5';
 const field = 'w-full min-w-0 px-3 py-2.5 bg-slate-900/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed';
@@ -345,7 +342,9 @@ const PlansSettings = ({ token, adminRole }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null);   // { errors, notice }
+  const [message, setMessage] = useState(null);   // { errors }
+  const askConfirm = useConfirm();
+  const notify = useNotify();
 
   const fetchPlans = useCallback(async () => {
     try {
@@ -393,18 +392,42 @@ const PlansSettings = ({ token, adminRole }) => {
   const setOwner = (key, text) => setDraft((d) => ({ ...d, owner: { ...d.owner, [key]: text } }));
 
   const handleSave = async () => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await updatePlans(token, toBody(draft));
-      setSaved(res);
-      setDraft(toDraft(res));
-      setMessage({ notice: 'Saved. The app picks up the change within about a minute.' });
-    } catch (err) {
-      setMessage({ errors: errorLines(err) });
-    } finally {
-      setBusy(false);
-    }
+    const changes = planChanges(toDraft(saved), draft, features);
+    const groups = [...new Set(changes.map((c) => c.group))];
+    const done = await askConfirm({
+      title: 'Save these changes?',
+      message: (
+        <>
+          {groups.map((group) => (
+            <div key={group} className="mb-2">
+              <strong className="text-slate-100">{group}</strong>
+              {changes.filter((c) => c.group === group).map((c) => (
+                <div key={c.label} className="break-words">{c.label}: {c.from} → {c.to}</div>
+              ))}
+            </div>
+          ))}
+          <div className="mt-3">The app picks up the change within about a minute.</div>
+        </>
+      ),
+      confirmLabel: 'Save',
+      tone: 'warning',
+      run: async () => {
+        setBusy(true);
+        setMessage(null);
+        try {
+          const res = await updatePlans(token, toBody(draft));
+          setSaved(res);
+          setDraft(toDraft(res));
+        } catch (err) {
+          // The notice summarises; the inline list keeps the server's per-field detail.
+          setMessage({ errors: errorLines(err) });
+          throw err;
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+    if (done) notify('success', 'Plans saved. The app picks up the change within about a minute.');
   };
 
   if (loading && !draft) {
@@ -611,11 +634,6 @@ const PlansSettings = ({ token, adminRole }) => {
                   <span className="min-w-0 break-words">{e}</span>
                 </div>
               ))}
-            </div>
-          )}
-          {message?.notice && (
-            <div className="mb-6 p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-300 flex items-start gap-1.5">
-              <CheckCircle size={14} className="flex-shrink-0 mt-px" /> {message.notice}
             </div>
           )}
         </>
