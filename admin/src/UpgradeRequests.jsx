@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { ArrowUpCircle, Crown, Check, X, Eye, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowUpCircle, Crown, Check, X, Eye, RefreshCw } from 'lucide-react';
 import {
   getUpgradeRequests, markUpgradeRequestDone, dismissUpgradeRequest, grantUpgradeRequest,
   errorMessage, canWrite, ApiError, parseLocalDate, toLocalDateInput,
 } from './api';
-import { ConfirmDialog } from './ui';
+import { ConfirmDialog, useConfirm, useNotify } from './ui';
 import { PLAN_BADGE, planLabel } from './planLabels';
 
 const STATUSES = [
@@ -47,10 +47,11 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
   const [refreshKey, setRefreshKey] = useState(0);
   const [list, setList] = useState({ key: null, items: [], error: null });
   const [busyId, setBusyId] = useState(null);
-  const [notice, setNotice] = useState(null);
   const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', error }
   const [grantBusy, setGrantBusy] = useState(false);
 
+  const notify = useNotify();
+  const askConfirm = useConfirm();
   const writable = canWrite(adminRole);
   const queryKey = `${status}|${refreshKey}|${refreshSignal}`;
   const loading = list.key !== queryKey;
@@ -72,30 +73,46 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
   const refresh = () => setRefreshKey((k) => k + 1);
 
   const handle = async (item, action) => {
-    if (action === 'dismiss' && !window.confirm(`Dismiss ${item.name || item.email}'s request for ${planLabel(item.requested_plan)}? They will be notified that it was closed.`)) return;
-    setBusyId(item.id);
-    setNotice(null);
-    try {
-      await (action === 'done' ? markUpgradeRequestDone : dismissUpgradeRequest)(token, item.id);
-    } catch (err) {
-      // 409: someone else (or a plan change) already handled it. 404: the request or its user is gone.
-      // Either way the list is reloaded below and shows what is true now.
-      if (err instanceof ApiError && err.status === 409) {
-        setNotice({ error: true, text: 'That request was already handled, so the list has been refreshed.' });
-      } else if (err instanceof ApiError && err.status === 404) {
-        setNotice({ error: true, text: 'That request no longer exists, so the list has been refreshed.' });
-      } else {
-        alert(errorMessage(err, 'Failed to update the request'));
+    const who = item.name || item.email;
+    const perform = async () => {
+      setBusyId(item.id);
+      try {
+        await (action === 'done' ? markUpgradeRequestDone : dismissUpgradeRequest)(token, item.id);
+        notify('success', action === 'done' ? `Marked ${who}'s request as done.` : `Dismissed ${who}'s request.`);
+      } catch (err) {
+        // 409: someone else (or a plan change) already handled it. 404: the request or its user is gone.
+        // Either way the list is reloaded below and shows what is true now.
+        if (err instanceof ApiError && err.status === 409) {
+          notify('error', 'That request was already handled, so the list has been refreshed.');
+        } else if (err instanceof ApiError && err.status === 404) {
+          notify('error', 'That request no longer exists, so the list has been refreshed.');
+        } else {
+          throw err;
+        }
+      } finally {
+        setBusyId(null);
+        refresh();
+        if (onChanged) onChanged();
       }
-    } finally {
-      setBusyId(null);
-      refresh();
-      if (onChanged) onChanged();
+    };
+    if (action === 'dismiss') {
+      await askConfirm({
+        title: 'Dismiss this request?',
+        message: `Dismiss ${who}'s request for ${planLabel(item.requested_plan)}? They are told it was declined.`,
+        confirmLabel: 'Dismiss',
+        tone: 'warning',
+        run: perform,
+      });
+      return;
+    }
+    try {
+      await perform();
+    } catch (err) {
+      notify('error', errorMessage(err, 'Failed to update the request'));
     }
   };
 
   const openGrant = (item) => {
-    setNotice(null);
     const until = item.grant_until ? new Date(item.grant_until) : null;
     setGrant({ item, date: until ? toLocalDateInput(until) : '', error: null });
   };
@@ -108,11 +125,11 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
     setGrantBusy(true);
     try {
       await grantUpgradeRequest(token, item.id, end.toISOString());
-      setNotice({ error: false, text: `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}.` });
+      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}.`);
       setGrant(null);
     } catch (err) {
       // 409 (already handled, would downgrade, no end date): the message says what to do. 404: gone.
-      setNotice({ error: true, text: errorMessage(err, 'Failed to grant the plan') });
+      notify('error', errorMessage(err, 'Failed to grant the plan'));
       setGrant(null);
     } finally {
       setGrantBusy(false);
@@ -132,14 +149,6 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
         </p>
       </div>
 
-      {notice && (
-        <div role={notice.error ? 'alert' : 'status'}
-          className={`mb-4 px-4 py-3 rounded-xl border text-sm flex items-start justify-between gap-3 ${notice.error ? 'bg-red-500/5 border-red-500/20 text-red-300' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'}`}>
-          <span>{notice.text}</span>
-          <button onClick={() => setNotice(null)} aria-label="Dismiss note" className={notice.error ? 'text-red-300/70 hover:text-red-300' : 'text-amber-300/70 hover:text-amber-300'}><X size={14} /></button>
-        </div>
-      )}
-
       <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-4 md:p-6 rounded-2xl border border-white/5 mb-6 flex gap-4">
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status"
           className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
@@ -155,7 +164,13 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
         {loading ? (
           <div className="p-16 flex items-center justify-center"><RefreshCw size={28} className="animate-spin text-blue-500" /></div>
         ) : list.error ? (
-          <div role="alert" className="p-12 text-center text-red-400">{list.error}</div>
+          <div role="alert" className="m-4 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
+            <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
+            <div className="flex-1 text-sm text-red-300">{list.error}</div>
+            <button onClick={refresh} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
+              <RefreshCw size={14} /> Retry
+            </button>
+          </div>
         ) : items.length === 0 ? (
           <div className="p-16 text-center text-slate-400 flex flex-col items-center gap-3">
             <ArrowUpCircle size={28} className="text-slate-500" />

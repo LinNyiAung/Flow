@@ -197,7 +197,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const reload = () => setRefreshKey((k) => k + 1);
 
   // Pending upgrade requests (sidebar badge): the system stat is the count. Re-read when changing tab and after
-  // anything that reloads the data (a plan change answers a request by itself). A failure just leaves the old count.
+  // anything that reloads the data (a plan change answers a request by itself). A failure keeps the last count on purpose: the badge is only a hint, so it never raises an error.
   useEffect(() => {
     let cancelled = false;
     api.getSystemStats(token)

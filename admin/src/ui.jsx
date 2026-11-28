@@ -6,7 +6,7 @@ import { errorMessage } from './api';
 const NOTICE_SECONDS = 5;   // success and info notices fade after this; errors stay until closed
 const MAX_NOTICES = 4;      // the oldest goes first
 
-// ─── Confirm dialog (in-page, replaces window.confirm) ────────────────────────
+// ─── Confirm dialog (in-page, replaces the browser's confirm box) ────────────────────────
 // Always rendered in a portal: the modals around it are animated, which would otherwise anchor it to them.
 export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone = 'danger', busy = false, onConfirm, onCancel }) => {
   useEffect(() => {

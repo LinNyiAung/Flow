@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Activity, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Activity, AlertCircle, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getAdminLogs, getAdminLogFilters, errorMessage } from './api';
 
 const PAGE_SIZE = 50;
@@ -16,6 +16,8 @@ const pageBtn = 'inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-500/20 bo
  */
 const AdminLogs = ({ token }) => {
   const [filters, setFilters] = useState({ actions: [], admin_emails: [] });
+  const [filtersError, setFiltersError] = useState(false);
+  const [filtersKey, setFiltersKey] = useState(0);
   const [action, setAction] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [emailInput, setEmailInput] = useState('');
@@ -31,10 +33,18 @@ const AdminLogs = ({ token }) => {
   useEffect(() => {
     let cancelled = false;
     getAdminLogFilters(token)
-      .then((f) => { if (!cancelled) setFilters({ actions: f?.actions || [], admin_emails: f?.admin_emails || [] }); })
-      .catch((err) => console.error(err)); // the selects just stay empty
+      .then((f) => {
+        if (cancelled) return;
+        setFilters({ actions: f?.actions || [], admin_emails: f?.admin_emails || [] });
+        setFiltersError(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error(err);
+        setFiltersError(true); // the selects stay empty; the panel above them offers Retry
+      });
     return () => { cancelled = true; };
-  }, [token]);
+  }, [token, filtersKey]);
 
   // The search box applies half a second after typing stops; a new search starts at the first page.
   useEffect(() => {
@@ -73,6 +83,16 @@ const AdminLogs = ({ token }) => {
         <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Activity Logs</h1>
         <p className="text-slate-400 font-medium text-sm md:text-base">Audit trail of all admin actions, newest first. Times are in your local time.</p>
       </div>
+
+      {filtersError && (
+        <div role="alert" className="mb-4 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
+          <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
+          <div className="flex-1 text-sm text-red-300">Couldn't load the filter choices.</div>
+          <button onClick={() => setFiltersKey((k) => k + 1)} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      )}
 
       <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-4 md:p-6 rounded-2xl border border-white/5 mb-6 flex flex-wrap gap-4">
         <select value={action} onChange={changeFilter(setAction)} aria-label="Action" className={selectCls}>

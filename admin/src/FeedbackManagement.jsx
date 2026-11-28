@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import {
-  MessageSquare, Star, Trash2, Search, Bug, Lightbulb, ThumbsUp, RefreshCw
+  MessageSquare, Star, Trash2, Search, Bug, Lightbulb, ThumbsUp, RefreshCw, AlertCircle
 } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite, isSuperAdmin } from './api';
+import { useConfirm, useNotify } from './ui';
 
 const PAGE_SIZE = 25;
+const STATS_ERROR = "Couldn't load the totals.";
 
 const FeedbackManagement = ({ token, adminRole }) => {
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -14,6 +16,8 @@ const FeedbackManagement = ({ token, adminRole }) => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [stats, setStats] = useState({ data: null, error: null });
 
+  const notify = useNotify();
+  const askConfirm = useConfirm();
   const writable = canWrite(adminRole);
   const canDelete = isSuperAdmin(adminRole);
 
@@ -46,7 +50,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
     let cancelled = false;
     apiRequest('/api/admin/feedback/stats', { token })
       .then((data) => { if (!cancelled) setStats({ data, error: null }); })
-      .catch((err) => { if (!cancelled) setStats({ data: null, error: errorMessage(err, 'Failed to load stats') }); });
+      .catch(() => { if (!cancelled) setStats({ data: null, error: STATS_ERROR }); });
     return () => { cancelled = true; };
   }, [token, refreshKey]);
 
@@ -56,7 +60,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
   const reloadStats = () => {
     apiRequest('/api/admin/feedback/stats', { token })
       .then((data) => setStats({ data, error: null }))
-      .catch(() => {});
+      .catch(() => setStats((prev) => ({ ...prev, error: STATS_ERROR })));
   };
 
   const loadMore = async () => {
@@ -74,7 +78,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
         return { ...prev, items: [...prev.items, ...items.filter((f) => !seen.has(f.id))], hasMore: items.length === PAGE_SIZE };
       });
     } catch (err) {
-      alert(errorMessage(err, 'Failed to load more feedback'));
+      notify('error', errorMessage(err, 'Failed to load more feedback'));
     } finally {
       setLoadingMore(false);
     }
@@ -90,19 +94,24 @@ const FeedbackManagement = ({ token, adminRole }) => {
       setList((prev) => ({ ...prev, items: prev.items.map((fb) => (fb.id === id ? { ...fb, status: newStatus } : fb)) }));
       reloadStats();
     } catch (err) {
-      alert(errorMessage(err, 'Failed to update status'));
+      notify('error', errorMessage(err, 'Failed to update status'));
     }
   };
 
-  const deleteFeedback = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this feedback?')) return;
-    try {
-      await apiRequest(`/api/admin/feedback/${encodeURIComponent(id)}`, { token, method: 'DELETE' });
-      setList((prev) => ({ ...prev, items: prev.items.filter((fb) => fb.id !== id) }));
-      reloadStats();
-    } catch (err) {
-      alert(errorMessage(err, 'Failed to delete feedback'));
-    }
+  const deleteFeedback = async (item) => {
+    const text = String(item.message ?? '');
+    const excerpt = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+    const ok = await askConfirm({
+      title: 'Delete this feedback?',
+      message: `From ${item.user_name || item.user_email || 'Unknown'}: "${excerpt}" This can't be undone.`,
+      confirmLabel: 'Delete',
+      tone: 'danger',
+      run: () => apiRequest(`/api/admin/feedback/${encodeURIComponent(item.id)}`, { token, method: 'DELETE' }),
+    });
+    if (!ok) return;
+    setList((prev) => ({ ...prev, items: prev.items.filter((fb) => fb.id !== item.id) }));
+    reloadStats();
+    notify('success', 'Feedback deleted.');
   };
 
   // Helper to render stars
@@ -194,6 +203,15 @@ const FeedbackManagement = ({ token, adminRole }) => {
       </div>
 
       {/* Stats Cards (all feedback) */}
+      {stats.error ? (
+        <div role="alert" className="p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
+          <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
+          <div className="flex-1 text-sm text-red-300">{stats.error}</div>
+          <button onClick={reloadStats} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
           <div className="text-slate-400 text-sm mb-1">Total Feedback</div>
@@ -215,7 +233,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
           </div>
         </div>
       </div>
-      {stats.error && <div className="text-sm text-red-400 -mt-3">{stats.error}</div>}
+      )}
 
       {/* Feedback List */}
       <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
@@ -282,7 +300,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
                     {canDelete && (
                       <td className="p-4 text-right">
                         <button
-                          onClick={() => deleteFeedback(item.id)}
+                          onClick={() => deleteFeedback(item)}
                           className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
                           title="Delete Feedback"
                         >
