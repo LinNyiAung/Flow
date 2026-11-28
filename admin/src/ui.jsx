@@ -25,13 +25,13 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
         className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-2xl p-6 md:p-8 max-w-md w-full max-h-[calc(100dvh-2rem)] flex flex-col border border-white/10 shadow-2xl animate-slideIn"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start gap-3 mb-4 min-h-0">
+        <div className="flex items-start gap-3 mb-4 flex-1 min-h-0 overflow-y-auto">
           <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${tone === 'danger' ? 'bg-red-500/15' : 'bg-amber-500/15'}`}>
             <AlertTriangle size={20} className={tone === 'danger' ? 'text-red-400' : 'text-amber-400'} />
           </div>
-          <div className="min-w-0 flex flex-col min-h-0 max-h-full">
+          <div className="min-w-0 flex flex-col min-h-0">
             <h2 className="text-lg font-bold text-slate-100 mb-1">{title}</h2>
-            <div className="text-sm text-slate-300 leading-relaxed overflow-y-auto min-h-0">{message}</div>
+            <div className="text-sm text-slate-300 leading-relaxed">{message}</div>
           </div>
         </div>
         <div className="flex gap-3 mt-6 flex-shrink-0">
