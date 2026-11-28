@@ -144,6 +144,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
         message: `Dismiss ${who}'s request for ${planLabel(item.requested_plan)}? They are told it was declined.`,
         confirmLabel: 'Dismiss',
         tone: 'warning',
+        errorText: 'Failed to update the request',
         run: perform,
       });
       return;

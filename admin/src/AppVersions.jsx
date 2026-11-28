@@ -39,6 +39,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
   const [showForm, setShowForm] = useState(false);
   const [editingVersion, setEditingVersion] = useState(null); // null = create, object = edit
   const [form, setForm] = useState(EMPTY_VERSION_FORM);
+  const [touched, setTouched] = useState(false); // the admin has typed in the form
   const [saving, setSaving] = useState(false);
   const askConfirm = useConfirm();
   const notify = useNotify();
@@ -93,6 +94,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
   const openCreate = () => {
     setEditingVersion(null);
     setForm(EMPTY_VERSION_FORM);
+    setTouched(false);
     setShowForm(true);
   };
 
@@ -106,7 +108,13 @@ const AppVersionManagement = ({ token, adminRole }) => {
       is_force_update: v.is_force_update,
       min_supported_version: v.min_supported_version || '',
     });
+    setTouched(false);
     setShowForm(true);
+  };
+
+  const editForm = (patch) => {
+    setForm((f) => ({ ...f, ...patch }));
+    setTouched(true);
   };
 
   const formIncomplete = !form.version.trim() || !form.download_url.trim();
@@ -169,6 +177,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
         ),
         confirmLabel: 'Deactivate',
         tone: 'danger',
+        errorText: 'Failed to toggle version status',
         run: () => setActive(v, false),
       });
       if (done) notify('success', `Version ${v.version} deactivated.`);
@@ -195,6 +204,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
         ),
         confirmLabel: 'Force update',
         tone: 'danger',
+        errorText: 'Failed to toggle force update',
         run: () => setForce(v, true),
       });
       if (done) notify('success', `Version ${v.version} is now a forced update.`);
@@ -214,6 +224,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
       message: 'This version record will be permanently deleted. This cannot be undone.',
       confirmLabel: 'Delete',
       tone: 'danger',
+      errorText: 'Failed to delete version',
       run: async () => {
         await deleteAppVersion(token, v.id);
         reload();
@@ -528,7 +539,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                     placeholder="e.g. 2.1.0"
                     value={form.version}
                     disabled={!!editingVersion}
-                    onChange={(e) => setForm({...form, version: e.target.value})}
+                    onChange={(e) => editForm({ version: e.target.value })}
                     className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
@@ -537,7 +548,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                   <select
                     value={form.platform}
                     disabled={!!editingVersion}
-                    onChange={(e) => setForm({...form, platform: e.target.value})}
+                    onChange={(e) => editForm({ platform: e.target.value })}
                     className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <option value="all">All Platforms</option>
@@ -556,7 +567,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                   type="url"
                   placeholder="https://play.google.com/store/apps/..."
                   value={form.download_url}
-                  onChange={(e) => setForm({...form, download_url: e.target.value})}
+                  onChange={(e) => editForm({ download_url: e.target.value })}
                   className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500"
                 />
                 <p className="text-xs text-slate-500 mt-1">Play Store link, App Store link, or direct APK URL.</p>
@@ -569,7 +580,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                   type="text"
                   placeholder="e.g. 1.5.0 (optional)"
                   value={form.min_supported_version}
-                  onChange={(e) => setForm({...form, min_supported_version: e.target.value})}
+                  onChange={(e) => editForm({ min_supported_version: e.target.value })}
                   className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500"
                 />
                 <p className="text-xs text-slate-500 mt-1">
@@ -585,7 +596,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                   rows={3}
                   placeholder="What's new in this version..."
                   value={form.release_notes}
-                  onChange={(e) => setForm({...form, release_notes: e.target.value})}
+                  onChange={(e) => editForm({ release_notes: e.target.value })}
                   className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 resize-none"
                 />
               </div>
@@ -597,7 +608,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                     ? 'border-red-500/50 bg-red-500/10'
                     : 'border-slate-600/30 bg-slate-800/30 hover:border-slate-500/50'
                 }`}
-                onClick={() => setForm({...form, is_force_update: !form.is_force_update})}
+                onClick={() => editForm({ is_force_update: !form.is_force_update })}
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -626,12 +637,12 @@ const AppVersionManagement = ({ token, adminRole }) => {
               )}
             </div>
 
-            {formIncomplete && (
+            {touched && formIncomplete && (
               <p className="text-xs text-amber-400 mt-5">Version and Download URL are required.</p>
             )}
 
             {/* Modal Actions */}
-            <div className={`flex gap-3 ${formIncomplete ? 'mt-3' : 'mt-8'}`}>
+            <div className={`flex gap-3 ${touched && formIncomplete ? 'mt-3' : 'mt-8'}`}>
               <button
                 onClick={() => setShowForm(false)}
                 className="flex-1 p-3.5 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold hover:bg-slate-500/30 transition-colors"

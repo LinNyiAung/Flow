@@ -80,6 +80,7 @@ const Admins = ({ token, currentAdmin }) => {
       message: 'They can no longer sign in to the panel.',
       confirmLabel: 'Delete',
       tone: 'danger',
+      errorText: 'Failed to delete admin',
       run: async () => {
         await deleteAdmin(token, adm.id);
         reload();

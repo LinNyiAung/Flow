@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   MessageSquare, Star, Trash2, Search, Bug, Lightbulb, ThumbsUp, RefreshCw, AlertCircle
 } from 'lucide-react';
@@ -15,6 +15,8 @@ const FeedbackManagement = ({ token, adminRole }) => {
   const [list, setList] = useState({ key: null, items: [], hasMore: false, error: null });
   const [loadingMore, setLoadingMore] = useState(false);
   const [stats, setStats] = useState({ data: null, error: null });
+  const [statsBusy, setStatsBusy] = useState(false);
+  const statsReq = useRef(0);   // the latest totals request; an older answer is dropped
 
   const notify = useNotify();
   const askConfirm = useConfirm();
@@ -48,9 +50,10 @@ const FeedbackManagement = ({ token, adminRole }) => {
   // Summary stats over ALL feedback (not just the loaded page).
   useEffect(() => {
     let cancelled = false;
+    const req = ++statsReq.current;
     apiRequest('/api/admin/feedback/stats', { token })
-      .then((data) => { if (!cancelled) setStats({ data, error: null }); })
-      .catch(() => { if (!cancelled) setStats({ data: null, error: STATS_ERROR }); });
+      .then((data) => { if (!cancelled && req === statsReq.current) { setStats({ data, error: null }); setStatsBusy(false); } })
+      .catch((err) => { if (!cancelled && req === statsReq.current) { setStats({ data: null, error: errorMessage(err, STATS_ERROR) }); setStatsBusy(false); } });
     return () => { cancelled = true; };
   }, [token, refreshKey]);
 
@@ -58,9 +61,12 @@ const FeedbackManagement = ({ token, adminRole }) => {
 
   // Re-read the summary after a change without reloading the list.
   const reloadStats = () => {
+    const req = ++statsReq.current;
+    setStatsBusy(true);
     apiRequest('/api/admin/feedback/stats', { token })
-      .then((data) => setStats({ data, error: null }))
-      .catch(() => setStats((prev) => ({ ...prev, error: STATS_ERROR })));
+      .then((data) => { if (req === statsReq.current) setStats({ data, error: null }); })
+      .catch((err) => { if (req === statsReq.current) setStats((prev) => ({ ...prev, error: errorMessage(err, STATS_ERROR) })); })
+      .finally(() => { if (req === statsReq.current) setStatsBusy(false); });
   };
 
   const loadMore = async () => {
@@ -106,6 +112,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
       message: `From ${item.user_name || item.user_email || 'Unknown'}: "${excerpt}" This can't be undone.`,
       confirmLabel: 'Delete',
       tone: 'danger',
+      errorText: 'Failed to delete feedback',
       run: () => apiRequest(`/api/admin/feedback/${encodeURIComponent(item.id)}`, { token, method: 'DELETE' }),
     });
     if (!ok) return;
@@ -207,8 +214,8 @@ const FeedbackManagement = ({ token, adminRole }) => {
         <div role="alert" className="p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
           <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
           <div className="flex-1 text-sm text-red-300">{stats.error}</div>
-          <button onClick={reloadStats} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
-            <RefreshCw size={14} /> Retry
+          <button onClick={reloadStats} disabled={statsBusy} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto disabled:opacity-60">
+            <RefreshCw size={14} className={statsBusy ? 'animate-spin' : ''} /> Retry
           </button>
         </div>
       ) : (

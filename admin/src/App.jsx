@@ -125,6 +125,7 @@ const DASHBOARD_DATA_TABS = ['overview', 'users'];
 const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) => {
   const [activeTab, setActiveTab] = useState('overview');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [badgeKey, setBadgeKey] = useState(0);   // bumps the sidebar count only, so a list keeps its loaded pages
   const [tabStatus, setTabStatus] = useState({ key: null, error: null });
   const [stats, setStats] = useState(null);
   const [systemStats, setSystemStats] = useState(null);
@@ -206,7 +207,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [token, activeTab, refreshKey]);
+  }, [token, activeTab, refreshKey, badgeKey]);
 
   const handleSearch = () => {
     setUserFilters({ search: searchQuery.trim(), subscription_type: subscriptionFilter, sort: sortDraft, status: statusDraft });
@@ -461,7 +462,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
 
         {/* Upgrade Requests Tab */}
         {activeTab === 'upgrade-requests' && (
-          <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onChanged={reload} refreshSignal={refreshKey} />
+          <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onChanged={() => setBadgeKey((k) => k + 1)} refreshSignal={refreshKey} />
         )}
 
         {/* Feedback Tab */}

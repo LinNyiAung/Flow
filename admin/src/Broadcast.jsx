@@ -37,13 +37,13 @@ const formProblem = (form) => {
 
 /** A neutral phone-notification look. Title and message are plain text, never HTML. */
 const NotificationPreview = ({ title, message }) => (
-  <div className="mt-4 rounded-2xl bg-slate-100 text-slate-900 p-3 shadow-md">
-    <div className="flex items-center gap-2 mb-1.5">
+  <div className="mt-4 w-full max-w-full min-w-0 overflow-hidden rounded-2xl bg-slate-100 text-slate-900 p-3 shadow-md">
+    <div className="flex items-center gap-2 mb-1.5 min-w-0">
       <div className="w-5 h-5 rounded-md bg-gradient-to-br from-blue-500 to-violet-500 flex-shrink-0" />
       <span className="text-xs font-semibold text-slate-600">Toe Pwar</span>
       <span className="text-xs text-slate-500">· now</span>
     </div>
-    <div className="text-sm font-bold truncate">{title}</div>
+    <div className="text-sm font-bold truncate min-w-0">{title}</div>
     <div className="text-sm text-slate-700 line-clamp-3 whitespace-pre-line break-words">{message}</div>
   </div>
 );
@@ -118,6 +118,7 @@ const Broadcast = ({ token, writable }) => {
       ),
       confirmLabel: 'Send',
       tone: 'warning',
+      errorText: 'Failed to send the broadcast',
       run: async () => {
         setSending(true);
         try {
@@ -133,7 +134,7 @@ const Broadcast = ({ token, writable }) => {
       },
     });
     if (done && result) {
-      notify('success', `Sent to ${result.total_users} people: ${result.notifications_sent} in-app notices, ${result.fcm_sent} pushes (${result.fcm_failed} failed).`);
+      notify('success', `Sent to ${fmtNum(result.total_users)} people: ${fmtNum(result.notifications_sent)} in-app notices, ${fmtNum(result.fcm_sent)} pushes (${fmtNum(result.fcm_failed)} failed).`);
       setForm(EMPTY_BROADCAST_FORM);
       setTouched(false);
       reload();
@@ -190,7 +191,7 @@ const Broadcast = ({ token, writable }) => {
                   <button key={option.value} onClick={() => setForm({ ...form, target_users: option.value })}
                     className={`p-4 rounded-xl border-2 transition-all ${form.target_users === option.value ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
                     <div className="text-lg font-bold mb-1">{option.label}</div>
-                    <div className="text-sm opacity-70">{fmtNum(stats?.[option.statKey])} users</div>
+                    <div className="text-sm opacity-70">{stats ? `${fmtNum(stats[option.statKey])} users` : '–'}</div>
                   </button>
                 ))}
               </div>

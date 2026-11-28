@@ -22,19 +22,19 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
       <div
         role="alertdialog"
         aria-modal="true"
-        className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-2xl p-6 md:p-8 max-w-md w-full border border-white/10 shadow-2xl animate-slideIn"
+        className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-2xl p-6 md:p-8 max-w-md w-full max-h-[calc(100dvh-2rem)] flex flex-col border border-white/10 shadow-2xl animate-slideIn"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start gap-3 mb-4">
+        <div className="flex items-start gap-3 mb-4 min-h-0">
           <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${tone === 'danger' ? 'bg-red-500/15' : 'bg-amber-500/15'}`}>
             <AlertTriangle size={20} className={tone === 'danger' ? 'text-red-400' : 'text-amber-400'} />
           </div>
-          <div>
+          <div className="min-w-0 flex flex-col min-h-0 max-h-full">
             <h2 className="text-lg font-bold text-slate-100 mb-1">{title}</h2>
-            <div className="text-sm text-slate-300 leading-relaxed">{message}</div>
+            <div className="text-sm text-slate-300 leading-relaxed overflow-y-auto min-h-0">{message}</div>
           </div>
         </div>
-        <div className="flex gap-3 mt-6">
+        <div className="flex gap-3 mt-6 flex-shrink-0">
           <button
             onClick={onCancel}
             disabled={busy}
@@ -105,7 +105,7 @@ export const NoticeProvider = ({ children }) => {
     <NoticeContext.Provider value={notify}>
       {children}
       {createPortal(
-        <div className="fixed z-[90] bottom-4 left-4 right-4 sm:left-auto sm:w-96 flex flex-col gap-2 pointer-events-none">
+        <div className="fixed z-[90] top-4 left-4 right-4 sm:top-auto sm:bottom-4 sm:left-auto sm:w-96 flex flex-col gap-2 pointer-events-none">
           {notices.map((n) => (
             <NoticeItem key={n.id} notice={n} onClose={close} />
           ))}
@@ -158,7 +158,7 @@ export const ConfirmProvider = ({ children }) => {
       finish(true);
     } catch (err) {
       finish(false);
-      notify('error', errorMessage(err, 'Something went wrong'));
+      notify('error', errorMessage(err, dialog?.options.errorText || 'Something went wrong'));
     }
   }, [dialog, finish, notify]);
 

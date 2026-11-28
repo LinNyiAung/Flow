@@ -415,6 +415,7 @@ const PlansSettings = ({ token, adminRole }) => {
       ),
       confirmLabel: 'Save',
       tone: 'warning',
+      errorText: 'Failed to save plans',
       run: async () => {
         setBusy(true);
         setMessage(null);

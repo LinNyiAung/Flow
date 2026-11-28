@@ -212,6 +212,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
       message: `Move ${who} to Free now? Their paid features stop at once.`,
       confirmLabel: 'Move to Free',
       tone: 'danger',
+      errorText: 'Failed to update subscription',
       run: async () => { await updateUserSubscription(token, user.id, { subscription_type: 'free', subscription_expires_at: null }); },
     });
     if (!ok) return;
@@ -226,6 +227,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
       message: `Delete ${who}? Their books, entries and chats are deleted. This can't be undone.`,
       confirmLabel: 'Delete',
       tone: 'danger',
+      errorText: 'Failed to delete user',
       run: async () => { await deleteUser(token, user.id); },
     });
     if (!ok) return;
