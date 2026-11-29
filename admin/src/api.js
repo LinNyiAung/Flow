@@ -252,6 +252,15 @@ export const sendUserResetCode = (token, id) => apiRequest(userPath(id, 'reset-c
 /** body: { title, message, notification_type: 'system_broadcast' | 'admin_announcement' }. Resolves to { devices }. */
 export const messageUser = (token, id, body) => apiRequest(userPath(id, 'message'), { token, method: 'POST', body });
 
+// ─── Admin accounts (super admin) ─────────────────────────────────────────────
+/** role: 'super_admin' | 'admin' | 'moderator'. Resolves to the updated admin; 400 own_role, 409 last_super_admin. */
+export const changeAdminRole = (token, adminId, role) =>
+  apiRequest(`/api/admin/admins/${enc(adminId)}/role`, { token, method: 'PUT', body: { role } });
+
+/** Resolves to { sent: true }; 409 detail {code: 'reset_code_not_sent', reason, retry_at, message}. */
+export const sendAdminResetCode = (token, adminId) =>
+  apiRequest(`/api/admin/admins/${enc(adminId)}/reset-code`, { token, method: 'POST' });
+
 // ─── Roles ────────────────────────────────────────────────────────────────────
 /** admin and super_admin can make changes; moderators are read-only. */
 export const canWrite = (role) => role === 'admin' || role === 'super_admin';

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Shield, Crown, Trash2, RefreshCw, AlertCircle } from 'lucide-react';
-import { apiRequest, errorMessage } from './api';
+import { Shield, Crown, Trash2, RefreshCw, AlertCircle, KeyRound } from 'lucide-react';
+import { apiRequest, errorMessage, changeAdminRole, sendAdminResetCode, ApiError } from './api';
 import { useConfirm, useNotify } from './ui';
 
 const enc = encodeURIComponent;
@@ -9,6 +9,16 @@ const EMPTY_ADMIN_FORM = { name: '', email: '', password: '', role: 'admin' };
 const getAdmins = (token) => apiRequest('/api/admin/admins', { token });
 const createAdmin = (token, data) => apiRequest('/api/admin/admins', { token, method: 'POST', body: data });
 const deleteAdmin = (token, adminId) => apiRequest(`/api/admin/admins/${enc(adminId)}`, { token, method: 'DELETE' });
+
+const ROLE_LABELS = { super_admin: 'Super admin', admin: 'Admin', moderator: 'Moderator' };
+const ROLE_RANK = { super_admin: 3, admin: 2, moderator: 1 };
+const roleLabel = (role) => ROLE_LABELS[role] || String(role || '');
+const RESET_REASONS = {
+  recent: 'a code was sent a moment ago',
+  hourly_limit: 'too many codes were sent in the last hour',
+  locked: 'the account is locked after wrong codes',
+};
+const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
 /** The first reason the create-admin form can't be sent yet, or null when it can. */
 const createFormProblem = (form) => {
@@ -89,6 +99,46 @@ const Admins = ({ token, currentAdmin }) => {
     if (done) notify('success', `Admin ${adm.email} deleted.`);
   };
 
+  const handleRoleChange = async (adm, newRole) => {
+    if (newRole === adm.role) return;
+    const lower = (ROLE_RANK[newRole] || 0) < (ROLE_RANK[adm.role] || 0);
+    const done = await askConfirm({
+      title: `Change ${adm.email}'s role?`,
+      message: `${roleLabel(adm.role)} → ${roleLabel(newRole)}. It applies at once.`,
+      confirmLabel: 'Change role',
+      tone: lower ? 'danger' : 'warning',
+      errorText: 'Failed to change the role',
+      run: async () => {
+        const updated = await changeAdminRole(token, adm.id, newRole);
+        setList((l) => ({ ...l, items: l.items.map((a) => (a.id === adm.id ? { ...a, ...updated } : a)) }));
+      },
+    });
+    if (done) notify('success', `${adm.email} is now ${roleLabel(newRole)}.`);
+  };
+
+  const handleSendCode = async (adm) => {
+    const done = await askConfirm({
+      title: `Send a password reset code to ${adm.email}?`,
+      message: 'They get a code by email to set a new password; their current password keeps working until they do.',
+      confirmLabel: 'Send code',
+      tone: 'warning',
+      errorText: 'Failed to send the reset code',
+      run: async () => {
+        try {
+          await sendAdminResetCode(token, adm.id);
+        } catch (err) {
+          const d = err instanceof ApiError && err.detail && typeof err.detail === 'object' ? err.detail : null;
+          if (d && d.code === 'reset_code_not_sent') {
+            const why = RESET_REASONS[d.reason] || d.message || 'it was not allowed right now';
+            throw new Error(`Not sent: ${why}.${d.retry_at ? ` Try again after ${fmtWhen(d.retry_at)}.` : ''}`);
+          }
+          throw err;
+        }
+      },
+    });
+    if (done) notify('success', `Reset code sent to ${adm.email}.`);
+  };
+
   const admins = list.items;
 
   return (
@@ -115,53 +165,61 @@ const Admins = ({ token, currentAdmin }) => {
         )}
 
         <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse min-w-[900px]">
-              <thead>
-                <tr className="bg-slate-900/50 border-b border-white/5">
-                  {['Admin', 'Email', 'Role', 'Last Login', 'Created', 'Actions'].map((header, i) => (
-                    <th key={header} className={`px-6 py-4 text-left text-slate-400 text-xs font-semibold tracking-wider uppercase ${i === 5 ? 'text-center' : ''}`}>{header}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {admins.map((adm, index) => (
-                  <tr key={adm.id} className="border-b border-white/5 hover:bg-slate-800/50 transition-colors animate-slideIn" style={{ animationDelay: `${index * 50}ms` }}>
-                    <td className="px-6 py-5">
-                      <div className="flex items-center gap-3">
-                        <div className="w-11 h-11 bg-gradient-to-br from-violet-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md">{(adm.name || '?').charAt(0).toUpperCase()}</div>
-                        <div className="text-[15px] font-semibold text-slate-100 flex items-center gap-2">
-                          {adm.name}
-                          {adm.role === 'super_admin' && <Crown size={16} className="text-amber-500" />}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-5 text-sm text-slate-300">{adm.email}</td>
-                    <td className="px-6 py-5">
-                      <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border capitalize ${adm.role === 'super_admin' ? 'bg-amber-500/15 border-amber-500/30 text-amber-500' : adm.role === 'admin' ? 'bg-violet-500/15 border-violet-500/30 text-violet-400' : 'bg-blue-500/15 border-blue-500/30 text-blue-400'}`}>
-                        {String(adm.role || '').replace('_', ' ')}
-                      </div>
-                    </td>
-                    <td className="px-6 py-5 text-sm text-slate-400">
-                      {adm.last_login ? new Date(adm.last_login).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never'}
-                    </td>
-                    <td className="px-6 py-5 text-sm text-slate-400">
-                      {adm.created_at ? new Date(adm.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                    </td>
-                    <td className="px-6 py-5 text-center">
-                      {adm.id !== currentAdmin.id ? (
-                        <button onClick={() => handleDelete(adm)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-400 text-[13px] font-semibold hover:bg-red-500/25 transition-colors">
-                          <Trash2 size={14} /> Delete
-                        </button>
-                      ) : (
-                        <span className="text-[13px] text-slate-500 font-medium">Current User</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="hidden lg:flex items-center gap-4 px-6 py-4 bg-slate-900/50 border-b border-white/5 text-slate-400 text-xs font-semibold tracking-wider uppercase">
+            <div className="w-56">Admin</div>
+            <div className="flex-1">Email</div>
+            <div className="w-40">Role</div>
+            <div className="w-28">Last Login</div>
+            <div className="w-28">Created</div>
+            <div className="w-72 text-center">Actions</div>
           </div>
+          {admins.map((adm, index) => {
+            const own = adm.id === currentAdmin.id;
+            return (
+              <div key={adm.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 md:px-6 py-5 border-b border-white/5 hover:bg-slate-800/50 transition-colors animate-slideIn" style={{ animationDelay: `${index * 50}ms` }}>
+                <div className="flex items-center gap-3 min-w-0 lg:w-56">
+                  <div className="w-11 h-11 flex-shrink-0 bg-gradient-to-br from-violet-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md">{(adm.name || '?').charAt(0).toUpperCase()}</div>
+                  <div className="text-[15px] font-semibold text-slate-100 flex items-center gap-2 min-w-0 break-words">
+                    {adm.name}
+                    {adm.role === 'super_admin' && <Crown size={16} className="text-amber-500 flex-shrink-0" />}
+                  </div>
+                </div>
+                <div className="basis-full lg:basis-0 lg:flex-1 min-w-0 text-sm text-slate-300 break-all">{adm.email}</div>
+                <div className="lg:w-40">
+                  {own ? (
+                    <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border ${adm.role === 'super_admin' ? 'bg-amber-500/15 border-amber-500/30 text-amber-500' : adm.role === 'admin' ? 'bg-violet-500/15 border-violet-500/30 text-violet-400' : 'bg-blue-500/15 border-blue-500/30 text-blue-400'}`}>
+                      {roleLabel(adm.role)}
+                    </div>
+                  ) : (
+                    <select value={adm.role} onChange={(e) => handleRoleChange(adm, e.target.value)} aria-label={`Role of ${adm.email}`}
+                      className="px-3 py-2 bg-slate-800/60 border border-slate-600/40 rounded-lg text-slate-100 text-[13px] font-semibold outline-none focus:border-blue-500">
+                      {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  )}
+                </div>
+                <div className="text-sm text-slate-400 lg:w-28">
+                  {adm.last_login ? new Date(adm.last_login).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never'}
+                </div>
+                <div className="text-sm text-slate-400 lg:w-28">
+                  {adm.created_at ? new Date(adm.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
+                </div>
+                <div className="basis-full lg:basis-auto lg:w-72 flex flex-wrap items-center lg:justify-center gap-2">
+                  {!own ? (
+                    <>
+                      <button onClick={() => handleSendCode(adm)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-500/15 border border-blue-500/30 rounded-lg text-blue-400 text-[13px] font-semibold hover:bg-blue-500/25 transition-colors">
+                        <KeyRound size={14} /> Send reset code
+                      </button>
+                      <button onClick={() => handleDelete(adm)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-400 text-[13px] font-semibold hover:bg-red-500/25 transition-colors">
+                        <Trash2 size={14} /> Delete
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[13px] text-slate-500 font-medium">Current User</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
           {admins.length === 0 && !loading && !list.error && <div className="p-16 text-center text-slate-400">No admins found</div>}
         </div>
       </div>
