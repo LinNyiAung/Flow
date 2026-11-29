@@ -625,6 +625,12 @@ admins = Table(
     Column("password_version", Integer, nullable=False, server_default="0"),
     Column("password_changed_at", TS),
     Column("last_login", TS),
+    # Forgotten-password reset, the same shape as the users' (the code is hashed; 5 wrong codes lock for 30 minutes).
+    Column("password_reset_otp", Text),
+    Column("password_reset_otp_expiry", TS),
+    Column("password_reset_attempts", Integer),
+    Column("password_reset_attempts_since", TS),
+    Column("password_reset_locked_until", TS),
     Column("created_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("role IN ('super_admin','admin','moderator')", name="role"),
 )

@@ -7,7 +7,8 @@ import uuid
 from datetime import datetime, timedelta, UTC
 from typing import Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Request, status, Depends, Query, Path
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status, Depends, Query, Path
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 
@@ -24,6 +25,7 @@ from admin_utils import (
     require_super_admin,
     verify_password
 )
+import admin_reset
 from account_guard import is_suspended
 from admin_models import (
     SuspensionInfo,
@@ -352,6 +354,51 @@ async def get_current_admin_info(current_admin: dict = Depends(get_current_admin
     )
 
 
+class AdminForgotRequest(BaseModel):
+    email: str
+
+
+class AdminForgotReset(BaseModel):
+    email: str
+    code: str
+    new_password: str
+    confirm_password: str
+
+
+ADMIN_FORGOT_GENERIC = {"message": "If that email belongs to an admin, a code is on its way."}
+
+
+@router.post("/forgot-password/request")
+async def admin_forgot_password_request(body: AdminForgotRequest, background_tasks: BackgroundTasks):
+    """Public. E-mail an admin a reset code. Always the same 200 answer, so it never tells whether the address is an
+    admin; limits (1 a minute, 5 an hour per address) and a lock after wrong codes just mean no code is sent."""
+    email = body.email.strip().lower()
+    admin = await _find_admin_by_email(email)
+    if not admin:
+        admin_reset.use_up_request_budget(email)
+        return ADMIN_FORGOT_GENERIC
+    await admin_reset.issue_admin_reset_code(admin, background_tasks)
+    return ADMIN_FORGOT_GENERIC
+
+
+@router.post("/forgot-password/reset")
+async def admin_forgot_password_reset(body: AdminForgotReset):
+    """Public. Set a new password with the e-mailed code. The password rules are checked first and do not use up the
+    code; every failure of the code itself is the same 400. A reset signs the admin out everywhere."""
+    if len(body.new_password) < 8:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="New password must be at least 8 characters")
+    if body.new_password != body.confirm_password:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New passwords do not match")
+
+    admin = await admin_reset.reset_admin_password(body.email, body.code, body.new_password)
+    if not admin:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The code is wrong or has expired.")
+    await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="admin_password_reset",
+                           details="via emailed code")
+    return {"message": "Password changed. Sign in with your new password."}
+
+
 @router.put("/change-password")
 async def admin_change_password(
     password_data: AdminPasswordChange,
@@ -524,6 +571,30 @@ async def get_all_admins(current_admin: dict = Depends(require_super_admin)):
         )
         for admin in admins
     ]
+
+
+@router.post("/admins/{admin_id}/reset-code")
+async def send_admin_reset_code(
+    background_tasks: BackgroundTasks,
+    admin_id: str = Path(...),
+    current_admin: dict = Depends(require_super_admin)
+):
+    """E-mail another admin a reset code (super admin only); the sender never sees the code."""
+    if admin_id == current_admin["_id"]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+            "code": "own_account", "message": "Change your own password in Settings."})
+    target = await admins_db.get_admin_by_id(admin_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
+
+    result = await admin_reset.issue_admin_reset_code(target, background_tasks)
+    if not result.sent:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "reset_code_not_sent", "reason": result.reason, "message": admin_reset.NOT_SENT[result.reason],
+            "retry_at": result.retry_at.isoformat() if result.retry_at else None})
+    await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
+                           action="admin_reset_code_sent", details=target["email"])
+    return {"sent": True}
 
 
 @router.delete("/admins/{admin_id}")

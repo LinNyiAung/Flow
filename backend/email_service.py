@@ -184,3 +184,43 @@ def send_otp_email(receiver_email: str, otp: str, lang: str = "en"):
     except Exception as e:
         print(f"❌ Failed to send OTP email: {e}")
         raise  # re-raise so the caller can log it
+
+
+ADMIN_RESET_SUBJECT = "Your admin panel reset code"
+ADMIN_RESET_HEADING = "Admin panel password reset"
+ADMIN_RESET_INTRO = "Use this code to set a new password for the admin panel. It expires in 10 minutes."
+ADMIN_RESET_FOOTER = ("You get this email because someone asked to reset this admin's password on the sign-in page "
+                      "or a super admin sent it. If that wasn't you or expected, ignore it; your password stays "
+                      "the same.")
+
+
+def build_admin_reset_email(receiver_email: str, code: str) -> EmailMessage:
+    """The admin-panel reset email: English only, same card and code box as build_reset_email."""
+    msg = EmailMessage()
+    msg['Subject'] = ADMIN_RESET_SUBJECT
+    msg['From'] = os.getenv("EMAIL_SENDER")
+    msg['To'] = receiver_email
+
+    msg.set_content(f"{ADMIN_RESET_HEADING}\n\n{ADMIN_RESET_INTRO}\n\n    {code}\n\n{ADMIN_RESET_FOOTER}\n")
+
+    middle = f"""      <div style="background:#f0f0ff; border-radius:12px; padding:24px; text-align:center; margin:24px 0;">
+        <span style="font-size:40px; font-weight:bold; letter-spacing:12px;
+                     color:#667eea; font-family:monospace;">{escape(code)}</span>
+      </div>"""
+    msg.add_alternative(_card("🔐", _heading(ADMIN_RESET_HEADING), _intro(ADMIN_RESET_INTRO), middle,
+                              _footer(ADMIN_RESET_FOOTER)), subtype='html')
+    return msg
+
+
+def send_admin_reset_email(receiver_email: str, code: str) -> None:
+    """Sends an admin's reset code via Gmail; a failure is logged and re-raised like send_otp_email."""
+    try:
+        msg = build_admin_reset_email(receiver_email, code)
+        with smtplib.SMTP('smtp.gmail.com', 587) as server:
+            server.starttls()
+            server.login(os.getenv("EMAIL_SENDER"), os.getenv("EMAIL_PASSWORD"))
+            server.send_message(msg)
+            print(f"✅ Admin reset email sent to {receiver_email}")
+    except Exception as e:
+        print(f"❌ Failed to send the admin reset email: {e}")
+        raise
