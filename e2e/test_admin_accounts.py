@@ -3,6 +3,7 @@
 Sections (named on the command line, all by default):
   reset -- an admin resets a forgotten password with an e-mailed code (public request and reset routes, the super
     admin's "send reset code", the limits, the lock, and an admin sharing an address with a user).
+  roles -- a super admin changes an admin's role (rules, log, the last-super-admin guard incl. a concurrent demotion).
   clean -- no throwaway users or admins are left; keep this section last.
 
 Most checks run over HTTP against the stub. The limiter clock, the lock fields and the single-use race need the
@@ -390,6 +391,149 @@ def section_reset():
         _cleanup(made_users, made_admins)
 
 
+# -------------------------------------------------------------------------------------------------------------- roles
+def section_roles():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    parked = []  # super admins that existed before; parked as 'admin' for the last-super check, restored afterwards
+    try:
+        sh, super_id, super_email = _admin(c, "super_admin")
+        ah, admin_id, admin_email = _admin(c, "admin")
+        mh, mod_id, _ = _admin(c, "moderator")
+        bh, b_id, b_email = _admin(c, "admin")
+        made_admins += [super_id, admin_id, mod_id, b_id]
+        url = f"/api/admin/admins/{b_id}/role"
+        probe = f"/api/admin/users/{uuid.uuid4()}/reset-usage"  # needs admin or above: 404 for an admin, 403 for a moderator
+
+        check(c.post(probe, headers=bh).status_code == 404, "roles: before the change B (admin) passes the admin-only rule")
+        r = c.put(url, headers=sh, json={"role": "moderator"})
+        check(r.status_code == 200 and r.json()["id"] == b_id and r.json()["role"] == "moderator"
+              and r.json()["email"] == b_email, "roles: a super admin changes B to moderator (200, the AdminResponse)",
+              f"{r.status_code} {r.text[:200]}")
+        check(c.post(probe, headers=bh).status_code == 403, "roles: B's next request sees the moderator rules (403)")
+        check(_row(b_id)["role"] == "moderator", "roles: the role is stored")
+        logs = _logs("admin_role_changed", super_email)
+        check(len(logs) == 1 and logs[0]["details"] == f"{b_email}: admin -> moderator",
+              "roles: the change is logged once as '<email>: admin -> moderator'", str(logs))
+
+        r = c.put(url, headers=sh, json={"role": "moderator"})
+        check(r.status_code == 200 and r.json()["role"] == "moderator", "roles: the same role again is 200",
+              f"{r.status_code} {r.text[:200]}")
+        check(len(_logs("admin_role_changed", super_email)) == 1, "roles: the same role again adds no log line")
+
+        r = c.put(url, headers=sh, json={"role": "super_admin"})
+        check(r.status_code == 200 and r.json()["role"] == "super_admin", "roles: B can be made super admin",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.put(url, headers=sh, json={"role": "admin"})
+        check(r.status_code == 200 and r.json()["role"] == "admin", "roles: and back to admin (another super admin exists)",
+              f"{r.status_code} {r.text[:200]}")
+
+        r = c.put(f"/api/admin/admins/{super_id}/role", headers=sh, json={"role": "admin"})
+        check(r.status_code == 400 and _detail(r) == {"code": "own_role", "message": "You can't change your own role."},
+              "roles: changing one's own role is 400 own_role", f"{r.status_code} {r.text[:200]}")
+        check(_row(super_id)["role"] == "super_admin", "roles: one's own role is unchanged after the refusal")
+        check(c.put(url, headers=ah, json={"role": "admin"}).status_code == 403, "roles: an admin caller gets 403")
+        check(c.put(url, headers=mh, json={"role": "admin"}).status_code == 403, "roles: a moderator caller gets 403")
+        check(c.put(url, json={"role": "admin"}).status_code in (401, 403), "roles: no token is refused")
+        check(c.put(f"/api/admin/admins/{uuid.uuid4()}/role", headers=sh, json={"role": "admin"}).status_code == 404,
+              "roles: an unknown id is 404")
+        check(c.put(url, headers=sh, json={"role": "owner"}).status_code == 422, "roles: an unknown role is 422")
+        check(c.put(url, headers=sh, json={"role": "admin", "name": "x"}).status_code == 422,
+              "roles: an extra field is 422")
+        check(c.put(url, headers=sh, json={}).status_code == 422, "roles: a missing role is 422")
+        check(_row(b_id)["role"] == "admin", "roles: refused requests changed nothing")
+
+        # ---- a deleted admin
+        _, gone_id, _ = _admin(c, "admin")
+        made_admins.append(gone_id)
+        check(c.delete(f"/api/admin/admins/{gone_id}", headers=sh).status_code == 200, "roles: (setup) an admin is deleted")
+        check(c.put(f"/api/admin/admins/{gone_id}/role", headers=sh, json={"role": "moderator"}).status_code == 404,
+              "roles: the role of a deleted admin is 404")
+
+        # ---- last super admin: A and C demote each other at once
+        for row in db.sql("SELECT id FROM admins WHERE role = 'super_admin' AND id <> %s", super_id):
+            parked.append(row["id"])
+        if parked:
+            db.sql("UPDATE admins SET role = 'admin' WHERE id = ANY(%s)", parked)
+        _, c_id, _ = _admin(c, "super_admin")
+        made_admins.append(c_id)
+        check(db.sql("SELECT count(*) AS n FROM admins WHERE role = 'super_admin'")[0]["n"] == 2,
+              "roles: (setup) exactly two super admins")
+
+        async def race():
+            from sql import admins as admins_db
+            return await asyncio.gather(admins_db.set_role(super_id, "admin"), admins_db.set_role(c_id, "admin"))
+        for attempt in range(5):
+            res = _backend_async(race)
+            left = db.sql("SELECT count(*) AS n FROM admins WHERE role = 'super_admin'")[0]["n"]
+            check(sorted(res) == ["changed", "last_super"] and left == 1,
+                  f"roles: in-process, two super admins demoting each other at once -> one changed, one last_super, one left (try {attempt + 1})",
+                  f"{res} left {left}")
+            db.sql("UPDATE admins SET role = 'super_admin' WHERE id = ANY(%s)", [super_id, c_id])
+
+        async def single():
+            from sql import admins as admins_db
+            out = {}
+            db.sql("UPDATE admins SET role = 'admin' WHERE id = %s", c_id)
+            out["last"] = await admins_db.set_role(super_id, "moderator")
+            out["same"] = await admins_db.set_role(super_id, "super_admin")
+            out["missing"] = await admins_db.set_role(str(uuid.uuid4()), "admin")
+            out["promote"] = await admins_db.set_role(c_id, "super_admin")
+            out["demote"] = await admins_db.set_role(super_id, "admin")
+            return out
+        out = _backend_async(single)
+        check(out == {"last": "last_super", "same": "unchanged", "missing": "missing", "promote": "changed",
+                      "demote": "changed"}, "roles: in-process set_role answers last_super / unchanged / missing / changed", str(out))
+        db.sql("UPDATE admins SET role = 'super_admin' WHERE id = %s", super_id)
+
+        # ---- over HTTP: the only other super admin is the caller, so nobody else can be demoted to leave zero;
+        # the last super admin is the caller, who cannot change themselves (own_role) -- and an admin is refused
+        db.sql("UPDATE admins SET role = 'admin' WHERE id = %s", c_id)
+        r = c.put(f"/api/admin/admins/{super_id}/role", headers=sh, json={"role": "admin"})
+        check(r.status_code == 400, "roles: the last super admin cannot demote themselves over HTTP (own_role)", str(r.status_code))
+        check(db.sql("SELECT count(*) AS n FROM admins WHERE role = 'super_admin'")[0]["n"] == 1,
+              "roles: a super admin remains")
+
+        # ---- the 409 body and the delete guard, through the in-process route functions
+        async def guard():
+            import admin_routes
+            from fastapi import HTTPException
+            out = {}
+            try:
+                await admin_routes.set_admin_role(c_id, admin_routes.AdminRoleChange(role="moderator"),
+                                                  {"_id": str(uuid.uuid4()), "email": f"{PREFIX}x@example.com", "role": "super_admin"})
+                out["role"] = "no error"  # c_id is an admin: a plain change
+            except HTTPException as e:
+                out["role"] = e.status_code
+            db.sql("UPDATE admins SET role = 'admin' WHERE id = %s", super_id)
+            db.sql("UPDATE admins SET role = 'super_admin' WHERE id = %s", c_id)
+            try:
+                await admin_routes.set_admin_role(c_id, admin_routes.AdminRoleChange(role="admin"),
+                                                  {"_id": str(uuid.uuid4()), "email": f"{PREFIX}x@example.com", "role": "super_admin"})
+                out["demote"] = "no error"
+            except HTTPException as e:
+                out["demote"] = (e.status_code, e.detail)
+            try:
+                await admin_routes.delete_admin(c_id, {"_id": str(uuid.uuid4()), "email": f"{PREFIX}x@example.com", "role": "super_admin"})
+                out["delete"] = "no error"
+            except HTTPException as e:
+                out["delete"] = (e.status_code, e.detail)
+            return out
+        out = _backend_async(guard)
+        want = (409, {"code": "last_super_admin", "message": "There must be at least one super admin."})
+        check(out["role"] == "no error", "roles: in-process, a plain change through the route function works", str(out))
+        check(out["demote"] == want, "roles: demoting the last super admin is 409 last_super_admin", str(out["demote"]))
+        check(out["delete"] == want, "roles: deleting the last super admin is 409 last_super_admin", str(out["delete"]))
+        check(db.sql("SELECT count(*) AS n FROM admins WHERE id = %s", c_id)[0]["n"] == 1, "roles: the last super admin was not deleted")
+        check(len(_logs("admin_role_changed", f"{PREFIX}x@example.com")) == 1,
+              "roles: only the one successful change by the stand-in caller was logged")
+    finally:
+        if parked:
+            db.sql("UPDATE admins SET role = 'super_admin' WHERE id = ANY(%s)", parked)
+        _cleanup([], made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -397,7 +541,7 @@ def section_clean():
     check(n == 0 and m == 0, "clean: no throwaway users or admins are left", f"users {n}, admins {m}")
 
 
-SECTIONS = {"reset": section_reset, "clean": section_clean}
+SECTIONS = {"reset": section_reset, "roles": section_roles, "clean": section_clean}
 
 
 def main():

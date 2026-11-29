@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 from typing import Literal, Optional, List
 from datetime import datetime
 from enum import Enum
@@ -18,6 +18,11 @@ class AdminCreate(BaseModel):
     email: EmailStr
     password: str
     role: AdminRole = AdminRole.ADMIN
+
+
+class AdminRoleChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: AdminRole
 
 
 class AdminLogin(BaseModel):

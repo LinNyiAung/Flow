@@ -1,11 +1,11 @@
 """Admin accounts and the admin audit log."""
 import uuid
 from datetime import datetime, UTC
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from sqlalchemy import delete, func, insert, or_, select, update
+from sqlalchemy import delete, func, insert, literal, or_, select, update
 
-from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
+from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import row_to_doc, rows_to_docs
 from sql.tables import admin_action_logs, admins
 
@@ -38,8 +38,41 @@ async def insert_admin(doc: Dict[str, Any]) -> None:
     await execute(insert(admins).values(**_row(doc)))
 
 
-async def delete_admin(admin_id: str) -> int:
-    return await execute(delete(admins).where(admins.c.id == admin_id))
+_SUPER = "super_admin"
+# Held (transaction-level) by every change that can lower the number of super admins, so two of them never both see
+# "another super admin exists" and leave none (READ COMMITTED would let them).
+_SUPER_ADMIN_LOCK = 7_243_001
+
+
+def _other_super_admin_exists():
+    return select(func.count()).select_from(admins).where(admins.c.role == _SUPER).scalar_subquery() > 1
+
+
+async def delete_admin(admin_id: str) -> Literal["deleted", "missing", "last_super"]:
+    """Delete an admin, never the last super admin."""
+    async with transaction():
+        await execute(select(func.pg_advisory_xact_lock(_SUPER_ADMIN_LOCK)))
+        deleted = await execute(delete(admins).where(
+            admins.c.id == admin_id, or_(admins.c.role != _SUPER, _other_super_admin_exists())))
+        if deleted:
+            return "deleted"
+        return "last_super" if await fetch_one(select(admins.c.id).where(admins.c.id == admin_id)) else "missing"
+
+
+async def set_role(admin_id: str, role: str) -> Literal["changed", "unchanged", "last_super", "missing"]:
+    """Set an admin's role in one conditional UPDATE that refuses to move the last super admin out of super_admin."""
+    async with transaction():
+        await execute(select(func.pg_advisory_xact_lock(_SUPER_ADMIN_LOCK)))
+        current = await fetch_one(select(admins.c.role).where(admins.c.id == admin_id))
+        if current is None:
+            return "missing"
+        if current["role"] == role:
+            return "unchanged"
+        changed = await execute(update(admins).where(
+            admins.c.id == admin_id,
+            or_(admins.c.role != _SUPER, literal(role == _SUPER), _other_super_admin_exists()),
+        ).values(role=role))
+        return "changed" if changed else "last_super"
 
 
 async def set_last_login(admin_id: str, when: datetime) -> None:

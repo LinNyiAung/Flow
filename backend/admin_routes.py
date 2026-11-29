@@ -31,6 +31,7 @@ from admin_models import (
     SuspensionInfo,
     AdminActionLog,
     AdminCreate,
+    AdminRoleChange,
     AdminFeedbackListResponse,
     FeedbackStatsResponse,
     AdminLogin,
@@ -597,6 +598,39 @@ async def send_admin_reset_code(
     return {"sent": True}
 
 
+LAST_SUPER_ADMIN = {"code": "last_super_admin", "message": "There must be at least one super admin."}
+
+
+@router.put("/admins/{admin_id}/role", response_model=AdminResponse)
+async def set_admin_role(
+    admin_id: str = Path(...),
+    body: AdminRoleChange = ...,
+    current_admin: dict = Depends(require_super_admin)
+):
+    """Change another admin's role (super admin only); there is always at least one super admin."""
+    if admin_id == current_admin["_id"]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+            "code": "own_role", "message": "You can't change your own role."})
+    target = await admins_db.get_admin_by_id(admin_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
+
+    outcome = await admins_db.set_role(admin_id, body.role.value)
+    if outcome == "missing":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
+    if outcome == "last_super":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=LAST_SUPER_ADMIN)
+    if outcome == "changed":
+        await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
+                               action="admin_role_changed",
+                               details=f"{target['email']}: {target['role']} -> {body.role.value}")
+
+    updated = await admins_db.get_admin_by_id(admin_id) or target
+    return AdminResponse(id=updated["_id"], name=updated["name"], email=updated["email"],
+                         role=AdminRole(updated["role"]), created_at=updated["created_at"],
+                         last_login=updated.get("last_login"))
+
+
 @router.delete("/admins/{admin_id}")
 async def delete_admin(
     admin_id: str = Path(...),
@@ -616,7 +650,10 @@ async def delete_admin(
             detail="Admin not found"
         )
 
-    if await admins_db.delete_admin(admin_id) == 0:
+    outcome = await admins_db.delete_admin(admin_id)
+    if outcome == "last_super":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=LAST_SUPER_ADMIN)
+    if outcome == "missing":
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Admin not found"
