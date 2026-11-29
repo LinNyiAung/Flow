@@ -380,6 +380,18 @@ def section_reset():
         check(r.status_code == 409 and d.get("reason") == "locked" and d.get("retry_at"),
               "reset: reset-code for a locked admin is 409 locked", f"{r.status_code} {r.text[:200]}")
 
+        # ---- a reset clears the sign-in lockout of the requester
+        aid_l, email_l, code_l = _requested_admin(c, made_admins)
+        wrong = [c.post("/api/admin/login", json={"email": email_l, "password": "wrong-pass-x"}).status_code
+                 for _ in range(5)]
+        r = c.post("/api/admin/login", json={"email": email_l, "password": ADMIN_PW})
+        check(r.status_code == 429, "reset: after 5 wrong sign-ins the 6th is locked out (429)", f"{wrong} {r.status_code}")
+        r = _reset(c, email_l, code_l, "afterlock123")
+        check(r.status_code == 200, "reset: the reset works while sign-in is locked", f"{r.status_code} {r.text[:200]}")
+        r = c.post("/api/admin/login", json={"email": email_l, "password": "afterlock123"})
+        check(r.status_code == 200, "reset: sign-in with the new password works right after (lockout cleared)",
+              f"{r.status_code} {r.text[:200]}")
+
         # ---- no code or password anywhere
         logs_text = json.dumps(db.sql("SELECT admin_email, action, details, target_user_email FROM admin_action_logs "
                                       "WHERE admin_email LIKE %s", PREFIX + "%"), default=str)
@@ -465,7 +477,7 @@ def section_roles():
             from sql import admins as admins_db
             return await asyncio.gather(admins_db.set_role(super_id, "admin"), admins_db.set_role(c_id, "admin"))
         for attempt in range(5):
-            res = _backend_async(race)
+            res = [o for o, _ in _backend_async(race)]
             left = db.sql("SELECT count(*) AS n FROM admins WHERE role = 'super_admin'")[0]["n"]
             check(sorted(res) == ["changed", "last_super"] and left == 1,
                   f"roles: in-process, two super admins demoting each other at once -> one changed, one last_super, one left (try {attempt + 1})",
@@ -483,8 +495,10 @@ def section_roles():
             out["demote"] = await admins_db.set_role(super_id, "admin")
             return out
         out = _backend_async(single)
-        check(out == {"last": "last_super", "same": "unchanged", "missing": "missing", "promote": "changed",
-                      "demote": "changed"}, "roles: in-process set_role answers last_super / unchanged / missing / changed", str(out))
+        check(out == {"last": ("last_super", "super_admin"), "same": ("unchanged", "super_admin"),
+                      "missing": ("missing", None), "promote": ("changed", "admin"),
+                      "demote": ("changed", "super_admin")},
+              "roles: in-process set_role answers (last_super / unchanged / missing / changed, the role found)", str(out))
         db.sql("UPDATE admins SET role = 'super_admin' WHERE id = %s", super_id)
 
         # ---- over HTTP: the only other super admin is the caller, so nobody else can be demoted to leave zero;

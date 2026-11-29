@@ -383,7 +383,7 @@ async def admin_forgot_password_request(body: AdminForgotRequest, background_tas
 
 
 @router.post("/forgot-password/reset")
-async def admin_forgot_password_reset(body: AdminForgotReset):
+async def admin_forgot_password_reset(body: AdminForgotReset, request: Request):
     """Public. Set a new password with the e-mailed code. The password rules are checked first and do not use up the
     code; every failure of the code itself is the same 400. A reset signs the admin out everywhere."""
     if len(body.new_password) < 8:
@@ -397,6 +397,8 @@ async def admin_forgot_password_reset(body: AdminForgotReset):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The code is wrong or has expired.")
     await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="admin_password_reset",
                            details="via emailed code")
+    # The usual reason to reset is several failed sign-ins: lift the requester's own lockout so the new password works.
+    _admin_clear_failures(_admin_lock_key(admin["email"], request))
     return {"message": "Password changed. Sign in with your new password."}
 
 
@@ -615,7 +617,7 @@ async def set_admin_role(
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
 
-    outcome = await admins_db.set_role(admin_id, body.role.value)
+    outcome, old_role = await admins_db.set_role(admin_id, body.role.value)
     if outcome == "missing":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
     if outcome == "last_super":
@@ -623,7 +625,7 @@ async def set_admin_role(
     if outcome == "changed":
         await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
                                action="admin_role_changed",
-                               details=f"{target['email']}: {target['role']} -> {body.role.value}")
+                               details=f"{target['email']}: {old_role} -> {body.role.value}")
 
     updated = await admins_db.get_admin_by_id(admin_id) or target
     return AdminResponse(id=updated["_id"], name=updated["name"], email=updated["email"],

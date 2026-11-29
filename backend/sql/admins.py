@@ -1,7 +1,7 @@
 """Admin accounts and the admin audit log."""
 import uuid
 from datetime import datetime, UTC
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy import delete, func, insert, literal, or_, select, update
 
@@ -59,20 +59,22 @@ async def delete_admin(admin_id: str) -> Literal["deleted", "missing", "last_sup
         return "last_super" if await fetch_one(select(admins.c.id).where(admins.c.id == admin_id)) else "missing"
 
 
-async def set_role(admin_id: str, role: str) -> Literal["changed", "unchanged", "last_super", "missing"]:
-    """Set an admin's role in one conditional UPDATE that refuses to move the last super admin out of super_admin."""
+async def set_role(admin_id: str, role: str) -> Tuple[Literal["changed", "unchanged", "last_super", "missing"], Optional[str]]:
+    """Set an admin's role in one conditional UPDATE that refuses to move the last super admin out of super_admin.
+    Returns (outcome, the role found under the lock), so the caller logs the real "from" role."""
     async with transaction():
         await execute(select(func.pg_advisory_xact_lock(_SUPER_ADMIN_LOCK)))
         current = await fetch_one(select(admins.c.role).where(admins.c.id == admin_id))
         if current is None:
-            return "missing"
-        if current["role"] == role:
-            return "unchanged"
+            return "missing", None
+        old_role = current["role"]
+        if old_role == role:
+            return "unchanged", old_role
         changed = await execute(update(admins).where(
             admins.c.id == admin_id,
             or_(admins.c.role != _SUPER, literal(role == _SUPER), _other_super_admin_exists()),
         ).values(role=role))
-        return "changed" if changed else "last_super"
+        return ("changed" if changed else "last_super"), old_role
 
 
 async def set_last_login(admin_id: str, when: datetime) -> None:
@@ -80,7 +82,8 @@ async def set_last_login(admin_id: str, when: datetime) -> None:
 
 
 async def change_password(admin_id: str, password_hash: str) -> Optional[Dict[str, Any]]:
-    """Store the new hash and bump password_version (revokes older tokens); returns the updated admin."""
+    """Store the new hash and bump password_version (revokes older tokens); returns the updated admin.
+    Keep in step with reset_password_with_code: both set password, password_changed_at and password_version + 1."""
     stmt = (
         update(admins).where(admins.c.id == admin_id)
         .values(password=password_hash, password_changed_at=datetime.now(UTC),
@@ -114,7 +117,8 @@ async def consume_reset_attempt(admin_id: str, now: datetime, max_attempts: int)
 
 async def reset_password_with_code(admin_id: str, code_hash: str, password_hash: str) -> Optional[Dict[str, Any]]:
     """Single use: sets the new password (bumping password_version) and clears the reset fields only while the stored
-    code is still `code_hash`, so two requests with the right code can't both win. Returns the updated admin or None."""
+    code is still `code_hash`, so two requests with the right code can't both win. Returns the updated admin or None.
+    Keep in step with change_password: both set password, password_changed_at and password_version + 1."""
     stmt = (
         update(admins).where(admins.c.id == admin_id, admins.c.password_reset_otp == code_hash)
         .values(password=password_hash, password_changed_at=datetime.now(UTC),
