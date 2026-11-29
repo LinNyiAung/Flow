@@ -92,10 +92,15 @@ const LoginPage = ({ onLogin, notice }) => {
             onBack={(e) => { setEmail(e); setForgot(false); }}
           />
         ) : (<>
-        {(resetNotice || notice) && !error && (
+        {resetNotice && !error ? (
+          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 mb-6 flex items-center gap-3 animate-slideUp">
+            <CheckCircle size={18} className="text-emerald-400 flex-shrink-0" />
+            <span className="text-emerald-300 text-sm">{resetNotice}</span>
+          </div>
+        ) : notice && !error && (
           <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 mb-6 flex items-center gap-3 animate-slideUp">
             <AlertCircle size={18} className="text-amber-500" />
-            <span className="text-amber-300 text-sm">{resetNotice || notice}</span>
+            <span className="text-amber-300 text-sm">{notice}</span>
           </div>
         )}
 

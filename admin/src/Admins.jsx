@@ -18,6 +18,9 @@ const RESET_REASONS = {
   hourly_limit: 'too many codes were sent in the last hour',
   locked: 'the account is locked after wrong codes',
 };
+// From the lg breakpoint up the header and every row use this one grid, so the columns line up.
+// Columns: Admin, Email (takes the rest), Role, Last login, Created, Actions.
+const DESKTOP_GRID = 'lg:grid lg:grid-cols-[10rem_minmax(0,1fr)_8rem_6.5rem_6rem_14.5rem] lg:gap-x-3 lg:items-center';
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
 /** The first reason the create-admin form can't be sent yet, or null when it can. */
@@ -165,27 +168,27 @@ const Admins = ({ token, currentAdmin }) => {
         )}
 
         <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 overflow-hidden">
-          <div className="hidden lg:flex items-center gap-4 px-6 py-4 bg-slate-900/50 border-b border-white/5 text-slate-400 text-xs font-semibold tracking-wider uppercase">
-            <div className="w-56">Admin</div>
-            <div className="flex-1">Email</div>
-            <div className="w-40">Role</div>
-            <div className="w-28">Last Login</div>
-            <div className="w-28">Created</div>
-            <div className="w-72 text-center">Actions</div>
+          <div className={`hidden ${DESKTOP_GRID} px-6 py-4 bg-slate-900/50 border-b border-white/5 text-slate-400 text-xs font-semibold tracking-wider uppercase`}>
+            <div>Admin</div>
+            <div>Email</div>
+            <div>Role</div>
+            <div>Last Login</div>
+            <div>Created</div>
+            <div className="text-center">Actions</div>
           </div>
           {admins.map((adm, index) => {
             const own = adm.id === currentAdmin.id;
             return (
-              <div key={adm.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 md:px-6 py-5 border-b border-white/5 hover:bg-slate-800/50 transition-colors animate-slideIn" style={{ animationDelay: `${index * 50}ms` }}>
-                <div className="flex items-center gap-3 min-w-0 lg:w-56">
+              <div key={adm.id} className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${DESKTOP_GRID} px-4 md:px-6 py-5 border-b border-white/5 hover:bg-slate-800/50 transition-colors animate-slideIn`} style={{ animationDelay: `${index * 50}ms` }}>
+                <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 flex-shrink-0 bg-gradient-to-br from-violet-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md">{(adm.name || '?').charAt(0).toUpperCase()}</div>
                   <div className="text-[15px] font-semibold text-slate-100 flex items-center gap-2 min-w-0 break-words">
                     {adm.name}
                     {adm.role === 'super_admin' && <Crown size={16} className="text-amber-500 flex-shrink-0" />}
                   </div>
                 </div>
-                <div className="basis-full lg:basis-0 lg:flex-1 min-w-0 text-sm text-slate-300 break-all">{adm.email}</div>
-                <div className="lg:w-40">
+                <div className="basis-full lg:basis-auto min-w-0 text-sm text-slate-300 break-all">{adm.email}</div>
+                <div>
                   {own ? (
                     <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border ${adm.role === 'super_admin' ? 'bg-amber-500/15 border-amber-500/30 text-amber-500' : adm.role === 'admin' ? 'bg-violet-500/15 border-violet-500/30 text-violet-400' : 'bg-blue-500/15 border-blue-500/30 text-blue-400'}`}>
                       {roleLabel(adm.role)}
@@ -197,19 +200,21 @@ const Admins = ({ token, currentAdmin }) => {
                     </select>
                   )}
                 </div>
-                <div className="text-sm text-slate-400 lg:w-28">
+                <div className="text-sm text-slate-400">
+                  <span className="lg:hidden text-slate-500 mr-1">Last login</span>
                   {adm.last_login ? new Date(adm.last_login).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never'}
                 </div>
-                <div className="text-sm text-slate-400 lg:w-28">
+                <div className="text-sm text-slate-400">
+                  <span className="lg:hidden text-slate-500 mr-1">Created</span>
                   {adm.created_at ? new Date(adm.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
                 </div>
-                <div className="basis-full lg:basis-auto lg:w-72 flex flex-wrap items-center lg:justify-center gap-2">
+                <div className="basis-full lg:basis-auto flex flex-wrap lg:flex-nowrap items-center lg:justify-center gap-2">
                   {!own ? (
                     <>
-                      <button onClick={() => handleSendCode(adm)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-500/15 border border-blue-500/30 rounded-lg text-blue-400 text-[13px] font-semibold hover:bg-blue-500/25 transition-colors">
+                      <button onClick={() => handleSendCode(adm)} className="inline-flex items-center gap-1.5 px-3 py-2 whitespace-nowrap bg-blue-500/15 border border-blue-500/30 rounded-lg text-blue-400 text-[13px] font-semibold hover:bg-blue-500/25 transition-colors">
                         <KeyRound size={14} /> Send reset code
                       </button>
-                      <button onClick={() => handleDelete(adm)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-400 text-[13px] font-semibold hover:bg-red-500/25 transition-colors">
+                      <button onClick={() => handleDelete(adm)} className="inline-flex items-center gap-1.5 px-3 py-2 whitespace-nowrap bg-red-500/15 border border-red-500/30 rounded-lg text-red-400 text-[13px] font-semibold hover:bg-red-500/25 transition-colors">
                         <Trash2 size={14} /> Delete
                       </button>
                     </>
