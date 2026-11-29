@@ -261,6 +261,15 @@ export const changeAdminRole = (token, adminId, role) =>
 export const sendAdminResetCode = (token, adminId) =>
   apiRequest(`/api/admin/admins/${enc(adminId)}/reset-code`, { token, method: 'POST' });
 
+// ─── Forgot password (public, no token) ───────────────────────────────────────
+/** Always resolves to { message }; it never says whether the address is an admin. */
+export const requestAdminReset = (email) =>
+  apiRequest('/api/admin/forgot-password/request', { method: 'POST', body: { email }, auth: false });
+
+/** body: { email, code, new_password, confirm_password }. Resolves to { message }; 400 for a bad code or password. */
+export const resetAdminPassword = (body) =>
+  apiRequest('/api/admin/forgot-password/reset', { method: 'POST', body, auth: false });
+
 // ─── Roles ────────────────────────────────────────────────────────────────────
 /** admin and super_admin can make changes; moderators are read-only. */
 export const canWrite = (role) => role === 'admin' || role === 'super_admin';

@@ -18,6 +18,7 @@ import FeedbackManagement from './FeedbackManagement';
 import UserDetail from './UserDetail';
 import AppVersions from './AppVersions';
 import Admins from './Admins';
+import ForgotPassword from './ForgotPassword';
 import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
 import ErrorBoundary from './ErrorBoundary';
@@ -52,6 +53,8 @@ const LoginPage = ({ onLogin, notice }) => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [forgot, setForgot] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -82,10 +85,17 @@ const LoginPage = ({ onLogin, notice }) => {
         </h1>
         <p className="text-center text-slate-400 text-[15px] mb-8 font-medium">Flow Finance Admin Dashboard</p>
 
-        {notice && !error && (
+        {forgot ? (
+          <ForgotPassword
+            initialEmail={email}
+            onDone={(e, message) => { setEmail(e); setPassword(''); setError(''); setResetNotice(message); setForgot(false); }}
+            onBack={(e) => { setEmail(e); setForgot(false); }}
+          />
+        ) : (<>
+        {(resetNotice || notice) && !error && (
           <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 mb-6 flex items-center gap-3 animate-slideUp">
             <AlertCircle size={18} className="text-amber-500" />
-            <span className="text-amber-300 text-sm">{notice}</span>
+            <span className="text-amber-300 text-sm">{resetNotice || notice}</span>
           </div>
         )}
 
@@ -106,12 +116,19 @@ const LoginPage = ({ onLogin, notice }) => {
             <label className="block text-slate-300 text-sm font-semibold mb-2 tracking-wide">Password</label>
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required
               className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all duration-200 focus:border-blue-500 focus:bg-slate-800/80" />
+            <div className="mt-2 text-right">
+              <button type="button" onClick={() => { setError(''); setResetNotice(''); setForgot(true); }}
+                className="text-sm text-blue-400 hover:text-blue-300 transition-colors cursor-pointer">
+                Forgot password?
+              </button>
+            </div>
           </div>
           <button type="submit" disabled={loading}
             className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg tracking-wide ${loading ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30 cursor-pointer'}`}>
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+        </>)}
       </div>
     </div>
   );
