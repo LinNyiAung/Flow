@@ -1,4 +1,4 @@
-"""Money e2e (docs/superpowers/specs/2026-11-30-money-and-trends-design.md).
+﻿"""Money e2e (docs/superpowers/specs/2026-11-30-money-and-trends-design.md).
 
 Sections (named on the command line, all by default):
   grants -- a payment row is recorded with each plan grant (the plan editor and the one-click grant): the price rules,
@@ -382,10 +382,65 @@ def section_estimate():
     check(len(rows) == 1 and rows[0]["months"] == 14 and rows[0]["amount_mmk"] == 150000 + 2 * 15000,
           "estimate: amounts use the listed price rule (14 months = 1 year + 2 months)", f"{rows}")
 
-    # Migrated on an empty log: nothing estimated.
-    n = db.sql("SELECT count(*) AS n FROM payments WHERE source = 'estimated'")[0]["n"]
-    check(n == 0, "estimate: the migration on an empty log wrote no estimated rows", f"{n}")
+    # The database half, on a real connection, over log lines in the real formats.
+    import sqlalchemy as sa
+    engine = sa.create_engine(os.environ.get("E2E_PG_DSN", "postgresql://flow@127.0.0.1:54329/flow_e2e")
+                              .replace("postgresql://", "postgresql+psycopg://", 1))
+    tag = f"{PREFIX}est-{uuid.uuid4().hex[:6]}"
+    live_id, gone_id = f"{tag}-live", f"{tag}-gone"
+    live_email, gone_email = f"{tag}-live@example.com", f"{tag}-gone@example.com"
+    old_prices = db.sql("SELECT plan, price_monthly_mmk, price_yearly_mmk FROM plan_settings")
+    t_plus = datetime.now(UTC).replace(microsecond=0) - timedelta(days=10)
+    t_pro = t_plus - timedelta(days=100)
+    try:
+        db.sql("DELETE FROM payments WHERE source = 'estimated'")
+        db.sql("UPDATE plan_settings SET price_monthly_mmk = 15000, price_yearly_mmk = 150000 WHERE plan = 'plus'")
+        db.sql("UPDATE plan_settings SET price_monthly_mmk = 40000, price_yearly_mmk = NULL WHERE plan = 'pro'")
+        db.sql("INSERT INTO users (id, name, email, password, subscription_type, subscription_expires_at) "
+               "VALUES (%s, 'est', %s, 'x', 'plus', %s)", live_id, live_email, t_plus + timedelta(days=90))
+        lines = [
+            ("updated_user_subscription", live_id, live_email, "Updated subscription to plus (3 months, 45,000 Ks, list price)", t_plus),
+            ("upgrade_request_granted", live_id, live_email, f"plus until {(t_plus + timedelta(days=90)).date().isoformat()}", t_plus + timedelta(seconds=20)),
+            ("updated_user_subscription", gone_id, gone_email, "Updated subscription to pro", t_pro),
+            ("updated_user_subscription", live_id, live_email, "Updated subscription to free", t_plus - timedelta(days=50)),
+            ("updated_user_subscription", live_id, live_email, "Updated subscription to enterprise", t_plus - timedelta(days=60)),
+        ]
+        for action, uid, email, details, ts in lines:
+            db.sql("INSERT INTO admin_action_logs (id, admin_id, admin_email, action, target_user_id, target_user_email, "
+                   "details, timestamp) VALUES (%s, 'est-admin', 'est@example.com', %s, %s, %s, %s, %s)",
+                   str(uuid.uuid4()), action, uid, email, details, ts)
 
+        def run_estimate():
+            with engine.begin() as conn:
+                mig._estimate_old_grants(conn)
+        run_estimate()
+        rows = db.sql("SELECT * FROM payments WHERE user_email LIKE %s ORDER BY paid_at", tag + "%")
+        check(len(rows) == 2, "estimate: the seeded log gives one row per plus/pro line (free and other plans ignored)",
+              f"{rows}")
+        gone = next((r for r in rows if r["plan"] == "pro"), {})
+        live = next((r for r in rows if r["plan"] == "plus"), {})
+        check(gone.get("user_id") is None and gone.get("user_email") == gone_email and gone.get("months") == 1
+              and gone.get("amount_mmk") == 40000 and gone.get("source") == "estimated"
+              and gone.get("paid_at") == t_pro and gone.get("admin_id") == "est-admin",
+              "estimate: a deleted user's line keeps the logged email, no user id, 1 month at the pro price",
+              f"{gone}")
+        check(live.get("user_id") == live_id and live.get("user_email") == live_email and live.get("months") == 3
+              and live.get("amount_mmk") == 45000 and live.get("source") == "estimated"
+              and live.get("paid_at") == t_plus and live.get("list_price_mmk") == 45000,
+              "estimate: a live user's line takes the grant line's end date (3 months, 45,000 Ks)", f"{live}")
+        first = db.sql("SELECT count(*) AS n FROM payments WHERE source = 'estimated'")[0]['n']
+        run_estimate()
+        again = db.sql("SELECT count(*) AS n FROM payments WHERE source = 'estimated'")[0]["n"]
+        check(again == first and first >= 2, "estimate: running it again adds nothing", f"{first} then {again}")
+    finally:
+        db.sql("DELETE FROM payments WHERE user_email LIKE %s", tag + "%")
+        db.sql("DELETE FROM payments WHERE source = 'estimated'")
+        db.sql("DELETE FROM admin_action_logs WHERE target_user_id LIKE %s", tag + "%")
+        db.sql("DELETE FROM users WHERE id = %s", live_id)
+        for r in old_prices:
+            db.sql("UPDATE plan_settings SET price_monthly_mmk = %s, price_yearly_mmk = %s WHERE plan = %s",
+                   r["price_monthly_mmk"], r["price_yearly_mmk"], r["plan"])
+        engine.dispose()
 
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
