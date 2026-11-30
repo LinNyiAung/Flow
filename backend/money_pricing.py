@@ -15,6 +15,10 @@ from tz_utils import as_utc
 # {plan: {"monthly": int | None, "yearly": int | None}}, in whole kyat.
 Prices = Mapping[str, Mapping[str, Optional[int]]]
 
+# The limits of the payments table (ck_payments_months_range, ck_payments_amount_range).
+MAX_MONTHS = 1200
+MAX_AMOUNT_MMK = 100_000_000
+
 
 def months_from_days(days: float) -> int:
     """Time added, in whole months: days / 30 rounded to the nearest (30 days -> 1, 365 -> 12, 45 -> 2, 14 -> 0)."""
@@ -41,7 +45,7 @@ class PaymentQuote:
     amount_mmk: int = 0
     source: Optional[str] = None  # entered / list_price
     list_price_mmk: Optional[int] = None  # the listed price used; None for a typed amount
-    reason: Optional[str] = None  # why nothing is recorded: free / ended / lower_plan / no_end_date / no_time_added
+    reason: Optional[str] = None  # why nothing is recorded: free / ended / lower_plan / no_end_date / no_time_added / too_long
 
 
 def quote_payment(before: dict, plan: str, expires_at: Optional[datetime], typed: Optional[int], now: datetime,
@@ -71,6 +75,8 @@ def quote_payment(before: dict, plan: str, expires_at: Optional[datetime], typed
             base = ends if ends is not None else expires  # a plan with no end date: nothing is added
         days = max(0.0, (expires - base) / timedelta(days=1))
     months = months_from_days(days)
+    if months > MAX_MONTHS:  # more than the payments table holds (a far-future end date): the plan change still goes ahead
+        return PaymentQuote(False, reason="too_long")
 
     if typed is not None:
         return PaymentQuote(True, months, typed, "entered")
@@ -79,4 +85,6 @@ def quote_payment(before: dict, plan: str, expires_at: Optional[datetime], typed
     if months < 1:
         return PaymentQuote(False, reason="no_time_added")
     price = list_price_mmk(plan, months, prices)
+    if price > MAX_AMOUNT_MMK:
+        return PaymentQuote(False, reason="too_long")
     return PaymentQuote(True, months, price, "list_price", price)

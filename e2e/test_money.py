@@ -215,6 +215,18 @@ def section_grants():
         check(len(rows) == 1 and rows[0]["amount_mmk"] == 7000 and rows[0]["months"] == 0 and rows[0]["source"] == "entered",
               "grants: no end date with 7,000 typed records the row", f"{r.text[:200]} {rows}")
 
+        # ---- a far-future end date (more months than the table holds): the save works, no row
+        u = _person(c, made_users, "farfuture")
+        r = _put(c, h, u["id"], "plus", now + timedelta(days=365 * 150))
+        check(r.status_code == 200 and r.json().get("payment") is None and len(_payments(u["id"])) == 0,
+              "grants: an end date 150 years out is saved (200), with no payment", f"{r.status_code} {r.text[:200]}")
+        check(db.sql("SELECT subscription_type AS s FROM users WHERE id = %s", u["id"])[0]["s"] == "plus",
+              "grants: the far-future plan change itself went through")
+        big = {"plus": {"monthly": 30_000_000, "yearly": None}}
+        q = mp.quote_payment({"subscription_type": "free"}, "plus", now + timedelta(days=120), None, now, big)
+        check(q.records is False and q.reason == "too_long",
+              "grants: in-process, a list price over 100,000,000 records nothing (too_long)", str(q))
+
         # ---- a trial user counts as a purchase, from now
         u = _person(c, made_users, "trial")
         trial_end = now + timedelta(days=10)
