@@ -698,3 +698,56 @@ app_versions = Table(
     CheckConstraint("platform IN ('android','ios','all')", name="platform"),
 )
 Index("ix_app_versions_platform_active", app_versions.c.platform, app_versions.c.is_active, app_versions.c.created_at)
+
+# ---------------------------------------------------------------- money (admin Money tab)
+# One row per grant that brought money in (or was marked as a gift). The user link becomes NULL when the user is
+# deleted: the row, and the email it was taken for, stay and still count.
+payments = Table(
+    "payments", metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, ForeignKey("users.id", ondelete="SET NULL"), index=True),
+    Column("user_email", Text, nullable=False),
+    Column("plan", Text, nullable=False),
+    Column("months", SmallInteger, nullable=False),
+    Column("amount_mmk", Integer, nullable=False),  # whole kyat
+    Column("source", Text, nullable=False),
+    Column("list_price_mmk", Integer),  # the listed price used (a snapshot); NULL for a typed amount
+    Column("paid_at", TS, nullable=False),
+    Column("admin_id", Text),  # no foreign key: the record outlives a deleted admin
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("updated_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("plan IN ('plus','pro')", name="plan"),
+    CheckConstraint("source IN ('entered','list_price','estimated')", name="source"),
+    CheckConstraint("months BETWEEN 0 AND 1200", name="months_range"),
+    CheckConstraint("amount_mmk BETWEEN 0 AND 100000000", name="amount_range"),
+)
+Index("ix_payments_paid_at", payments.c.paid_at)
+
+# Regular costs other than AI (hosting, a domain and so on); counted in every month from from_month to to_month.
+bills = Table(
+    "bills", metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("amount", Numeric(12, 2), nullable=False),
+    Column("currency", Text, nullable=False),
+    Column("every", Text, nullable=False),
+    Column("from_month", Date, nullable=False),  # the 1st of the month
+    Column("to_month", Date),  # NULL: still paying
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("currency IN ('usd','mmk')", name="currency"),
+    CheckConstraint("every IN ('month','year')", name="every"),
+    CheckConstraint("amount >= 0", name="amount_non_negative"),
+    CheckConstraint("to_month IS NULL OR to_month >= from_month", name="months_order"),
+)
+
+# Kyat per US dollar, from a month until the next row's month.
+exchange_rates = Table(
+    "exchange_rates", metadata,
+    Column("id", Text, primary_key=True),
+    Column("mmk_per_usd", Numeric(12, 4), nullable=False),
+    Column("from_month", Date, nullable=False),  # the 1st of the month
+    Column("set_by", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    UniqueConstraint("from_month", name="uq_exchange_rates_from_month"),
+    CheckConstraint("mmk_per_usd > 0", name="rate_positive"),
+)

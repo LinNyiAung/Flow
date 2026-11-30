@@ -9,9 +9,9 @@ from datetime import datetime, timedelta, UTC
 from typing import Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import BaseModel, ConfigDict, StrictFloat, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
-from admin_routes import apply_plan
+from admin_routes import apply_plan, payment_summary
 from admin_utils import log_admin_action, require_admin_or_super, require_moderator_or_above
 from plans import store
 from plans.access import effective_plan, is_trial
@@ -294,6 +294,7 @@ async def dismiss_upgrade_request(request_id: str = Path(...),
 class GrantBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expires_at: Optional[datetime] = None
+    amount_received_mmk: Optional[int] = Field(None, ge=0, le=100_000_000)
 
 
 @requests_router.post("/{request_id}/grant")
@@ -331,7 +332,8 @@ async def grant_upgrade_request(request_id: str = Path(...), body: Optional[Gran
     if row is None:
         raise _already_handled()
     try:
-        await apply_plan(current_admin, user, request["plan"], expires_at)
+        applied = await apply_plan(current_admin, user, request["plan"], expires_at,
+                                   body.amount_received_mmk if body else None)
     except Exception:
         # The plan did not change: put the request back so it can be granted again, then report the real error.
         try:
@@ -348,7 +350,8 @@ async def grant_upgrade_request(request_id: str = Path(...), body: Optional[Gran
         details=f"{request['plan']} until {as_utc(expires_at).date().isoformat()}",
     )
     fresh = await users_db.get_user(user["_id"])
-    return _request_row({**row, "user_name": fresh["name"], "user_email": fresh["email"],
-                         "subscription_type": fresh["subscription_type"],
-                         "subscription_expires_at": fresh.get("subscription_expires_at"),
-                         "trial_ends_at": fresh.get("trial_ends_at")})
+    return {**_request_row({**row, "user_name": fresh["name"], "user_email": fresh["email"],
+                            "subscription_type": fresh["subscription_type"],
+                            "subscription_expires_at": fresh.get("subscription_expires_at"),
+                            "trial_ends_at": fresh.get("trial_ends_at")}),
+            "payment": payment_summary(applied["payment"])}

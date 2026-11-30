@@ -61,6 +61,8 @@ from sqlalchemy.exc import IntegrityError
 from sql import admins as admins_db
 from sql import devices as devices_db
 from sql import users as users_db
+from sql import money as money_db
+from money_pricing import quote_payment
 from sql import feedback as feedback_db
 from sql import ai_usage as ai_usage_db
 from user_zones import user_zone
@@ -785,23 +787,40 @@ async def _suspension_info(user: dict) -> Optional[SuspensionInfo]:
                           by_email=by["email"] if by else None)
 
 
-async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime]) -> dict:
-    """Set the user's plan and end date, close the upgrade requests it answers, tell the user and refresh their
-    devices, and log it. Shared by the plan editor and the one-click grant of an upgrade request."""
+async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
+                     amount_received_mmk: Optional[int] = None) -> dict:
+    """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
+    the user and refresh their devices, and log it. Shared by the plan editor and the one-click grant of an upgrade
+    request. The result has "fcm_refresh_sent" and "payment" (the inserted row, or None when nothing is recorded)."""
     user_id = user["_id"]
     # Always store timezone-aware UTC. Any admin change ends the free-trial marker (and with it the trial reminders):
     # a plan an admin sets is never shown or treated as a trial.
     expires_at = _to_aware_utc(expires_at)
-    await users_db.set_plan(user_id, plan, expires_at)
-
-    # A pending upgrade request for this plan (or a lower one) is answered by this change. Judged by the plan the
-    # user really has afterwards, so setting a plan that has already ended does not count. That includes a renewal
-    # request (the plan the user already has): setting that plan with a new end date answers it. Re-saving the plan
-    # and end date the user already had changes nothing for them, so it answers nothing.
+    now = datetime.now(UTC)
     new_plan = effective_plan({"subscription_type": plan,
                                "subscription_expires_at": expires_at})
-    unchanged = (effective_plan(user) == new_plan and not is_trial(user)
-                 and _to_aware_utc(user.get("subscription_expires_at")) == expires_at)
+    # The plan change and its payment are one unit. The user's row is locked and read again inside it, so two saves at
+    # once see each other's result and the time added is counted once.
+    payment = None
+    async with transaction():
+        await users_db.lock_user(user_id)
+        before = await users_db.get_user(user_id) or user
+        # A pending upgrade request for this plan (or a lower one) is answered by this change. Judged by the plan the
+        # user really has afterwards, so setting a plan that has already ended does not count. That includes a renewal
+        # request (the plan the user already has): setting that plan with a new end date answers it. Re-saving the plan
+        # and end date the user already had changes nothing for them, so it answers nothing.
+        unchanged = (effective_plan(before) == new_plan and not is_trial(before)
+                     and _to_aware_utc(before.get("subscription_expires_at")) == expires_at)
+        quote = None
+        if not unchanged:
+            quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices())
+        await users_db.set_plan(user_id, plan, expires_at)
+        if quote is not None and quote.records:
+            payment = await money_db.insert_payment({
+                "user_id": user_id, "user_email": before["email"], "plan": plan, "months": quote.months,
+                "amount_mmk": quote.amount_mmk, "source": quote.source, "list_price_mmk": quote.list_price_mmk,
+                "paid_at": now, "admin_id": admin["_id"]})
+
     # One conditional UPDATE (the plan test is in its WHERE), so a request that changed to a higher plan between a
     # read and the write could not be closed by mistake.
     covered = [plan for plan, rank in PLAN_RANK.items() if rank <= PLAN_RANK[new_plan]]
@@ -858,10 +877,26 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
         action="updated_user_subscription",
         target_user_id=user_id,
         target_user_email=user["email"],
-        details=f"Updated subscription to {plan}"
+        details=f"Updated subscription to {plan}{_payment_suffix(payment)}"
     )
 
-    return {"fcm_refresh_sent": fcm_sent}
+    return {"fcm_refresh_sent": fcm_sent, "payment": payment}
+
+
+def _payment_suffix(payment: Optional[dict]) -> str:
+    """The note on the plan-change log line: " (3 months, 45,000 Ks, list price)", with "typed", or "free" for a typed 0."""
+    if payment is None:
+        return ""
+    months = payment["months"]
+    how = "list price" if payment["source"] == "list_price" else ("free" if payment["amount_mmk"] == 0 else "typed")
+    return f" ({months} month{'' if months == 1 else 's'}, {payment['amount_mmk']:,} Ks, {how})"
+
+
+def payment_summary(payment: Optional[dict]) -> Optional[dict]:
+    """What the admin panel is told about the payment a plan change recorded."""
+    if payment is None:
+        return None
+    return {"months": payment["months"], "amount_mmk": payment["amount_mmk"], "source": payment["source"]}
 
 
 @router.put("/users/{user_id}/subscription")
@@ -880,10 +915,11 @@ async def update_user_subscription(
         )
 
     result = await apply_plan(current_admin, user, subscription_data.subscription_type.value,
-                              subscription_data.subscription_expires_at)
+                              subscription_data.subscription_expires_at, subscription_data.amount_received_mmk)
     return {
         "message": "User subscription updated successfully",
-        "fcm_refresh_sent": result["fcm_refresh_sent"]
+        "fcm_refresh_sent": result["fcm_refresh_sent"],
+        "payment": payment_summary(result["payment"]),
     }
 
 

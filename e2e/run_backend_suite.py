@@ -17,7 +17,7 @@ PY = sys.executable
 SUITES = ["test_api", "test_jobs", "test_jobs2", "test_regressions_all", "test_regressions2", "test_regressions3",
           "test_round3", "test_backend_r4", "test_round5", "test_sweep", "test_load", "test_burst_pooled", "test_plan_expiry", "test_money_lock", "test_app_download", "test_ai_providers", "test_books", "test_family",
           "test_plans", "test_goals_summary", "test_budget_categories", "test_devices", "test_goal_history",
-          "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts"]
+          "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_money"]
 
 # A run killed mid-check can leave the fake-AI failure control behind (stubenv.FAKE_CONTROL); the stubbed
 # server re-reads it on every fake call, so clear it before any suite starts.

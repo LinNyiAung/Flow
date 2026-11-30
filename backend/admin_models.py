@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from typing import Literal, Optional, List
 from datetime import datetime
 from enum import Enum
@@ -121,6 +121,8 @@ class UserDetailResponse(BaseModel):
 class UpdateUserSubscriptionRequest(BaseModel):
     subscription_type: SubscriptionType
     subscription_expires_at: Optional[datetime] = None
+    # Whole kyat the person paid; empty counts the listed price for the time given (0 = a gift, shown as "free").
+    amount_received_mmk: Optional[int] = Field(None, ge=0, le=100_000_000)
 
 
 class AdminActionLog(BaseModel):
