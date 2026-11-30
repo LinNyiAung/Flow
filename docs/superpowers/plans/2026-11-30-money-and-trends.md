@@ -71,8 +71,8 @@ scripts against the local stub.
    there's one payment, not two. Task 1 test: `apply_plan` run twice concurrently in-process.
 2. **A renewal on a running plan:** Plus until 1 Jan, saved until 1 Apr → 3 months from 1 Jan, not from today.
    Task 1 test.
-3. **A payment just after midnight in Yangon:** 2026-11-30 18:00 UTC is 1 Dec 00:30 in Yangon, so it counts in
-   December. Task 3 test.
+3. **A payment just after midnight in Yangon:** 2026-10-31 18:00 UTC is 1 Nov 00:30 in Yangon, so it counts in
+   November. Task 3 test.
 4. **A deleted user's payments:** they stay and still count (user_id NULL, email kept). Task 3 test.
 5. **A typed amount on a downgrade** records a row with 0 months; the same downgrade with an empty box records
    nothing. Task 1 test.
@@ -242,7 +242,8 @@ scripts against the local stub.
     `/preview`.
   - Preview for a free user, plus, now+90 days → `{records: true, months: 3, amount_mmk: 45000, source:
     "list_price"}`. For a downgrade → `records false, reason "lower_plan"`.
-  - Yangon month (Review Focus 3): a payment with paid_at 2026-11-30T18:00Z is counted in "2026-12" in `months`.
+  - Yangon month (Review Focus 3): a payment with paid_at 2026-10-31T18:00Z (1 Nov 00:30 in Yangon) is counted in
+    "2026-11" and not in "2026-10" in `months`.
   - Deleted user (Review Focus 4): a grant, then delete the user → the row stays with `user_id` null and its
     `user_email`, still counted in money in.
   - Bills and rate: a Render bill of $7 a month from 2 months ago, a domain of $12 a year, a kyat bill of 20,000 a
