@@ -1,9 +1,10 @@
-﻿"""Money e2e (docs/superpowers/specs/2026-11-30-money-and-trends-design.md).
+"""Money e2e (docs/superpowers/specs/2026-11-30-money-and-trends-design.md).
 
 Sections (named on the command line, all by default):
   grants -- a payment row is recorded with each plan grant (the plan editor and the one-click grant): the price rules,
     the typed amount, renewals, downgrades, trials, the log line, the limits, and two saves at once.
   estimate -- the one-time estimate of older grants (the migration's build_estimates, on hand-made inputs).
+  money -- the Money API (/api/admin/money): roles, preview, summary by Yangon month, payments, bills, rates, reprice.
   clean -- no throwaway users, admins or payments are left; keep this section last.
 
 Most checks run over HTTP against the stub. The pure pricing functions and the concurrent saves run in-process
@@ -442,16 +443,340 @@ def section_estimate():
                    r["price_monthly_mmk"], r["price_yearly_mmk"], r["plan"])
         engine.dispose()
 
+# ------------------------------------------------------------------------------------------------------------- money
+def _ym(offset=0):
+    """'YYYY-MM' of the Yangon month `offset` months from the real current one."""
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo("Asia/Yangon"))
+    n = now.year * 12 + now.month - 1 + offset
+    return f"{n // 12:04d}-{n % 12 + 1:02d}"
+
+
+def _pay(email, amount, paid_at, source="list_price", plan="plus", months=1, listed=None, uid=None):
+    pid = str(uuid.uuid4())
+    db.sql("INSERT INTO payments (id, user_id, user_email, plan, months, amount_mmk, source, list_price_mmk, paid_at) "
+           "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", pid, uid, email, plan, months, amount, source, listed, paid_at)
+    return pid
+
+
+def _ai_usd(month):
+    """AI cost in dollars the database holds for a Yangon month ('YYYY-MM')."""
+    rows = db.sql("SELECT COALESCE(SUM(estimated_cost_usd), 0) AS s FROM ai_usage "
+                  "WHERE to_char(created_at AT TIME ZONE 'Asia/Yangon', 'YYYY-MM') = %s", month)
+    return float(rows[0]["s"])
+
+
+def _month_row(summary, month):
+    return next(m for m in summary["months"] if m["month"] == month)
+
+
+def section_money():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    old_prices = db.sql("SELECT plan, price_monthly_mmk, price_yearly_mmk FROM plan_settings")
+    try:
+        def clear():
+            db.sql("DELETE FROM payments")
+            db.sql("DELETE FROM bills")
+            db.sql("DELETE FROM exchange_rates")
+        clear()
+        db.sql("UPDATE plan_settings SET price_monthly_mmk = 15000, price_yearly_mmk = 150000 WHERE plan = 'plus'")
+        db.sql("UPDATE plan_settings SET price_monthly_mmk = 25000, price_yearly_mmk = NULL WHERE plan = 'pro'")
+        sh, sid, super_email = _admin(c, "super_admin")
+        ah, aid, _ = _admin(c, "admin")
+        mh, mid, _ = _admin(c, "moderator")
+        made_admins += [sid, aid, mid]
+        now = datetime.now(UTC)
+        this, last = _ym(0), _ym(-1)
+
+        def logs(action):
+            return [r["details"] for r in db.sql("SELECT details FROM admin_action_logs WHERE action = %s AND admin_email = %s "
+                                                 "ORDER BY timestamp", action, super_email)]
+
+        # ---- roles
+        for who, h in (("moderator", mh), ("admin", ah)):
+            codes = [c.get(p, headers=h).status_code for p in ("/api/admin/money/summary", "/api/admin/money/payments",
+                                                                 "/api/admin/money/bills", "/api/admin/money/rates")]
+            check(codes == [403] * 4, f"money: a {who} gets 403 on summary, payments, bills and rates", str(codes))
+        r = c.post("/api/admin/money/bills", headers=ah, json={"name": "x", "amount": 1, "currency": "usd",
+                                                               "every": "month", "from_month": this})
+        check(r.status_code == 403, "money: an admin cannot add a bill (403)", str(r.status_code))
+        r = c.get("/api/admin/money/summary")
+        check(r.status_code in (401, 403), "money: no token is refused", str(r.status_code))
+
+        # ---- preview
+        u = _person(c, made_users, "prev")
+        pv = lambda h, uid, plan, ends: c.get("/api/admin/money/preview", headers=h,
+                                              params={"user_id": uid, "plan": plan, "expires_at": _iso(ends)})
+        r = pv(ah, u["id"], "plus", now + timedelta(days=90))
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and j.get("records") is True and j.get("months") == 3 and j.get("amount_mmk") == 45000
+              and j.get("source") == "list_price" and j.get("list_price_mmk") == 45000,
+              "money: an admin's preview of Plus for 90 days on a free user is 3 months, 45,000, list_price", r.text[:200])
+        r = pv(sh, "no-such-user", "plus", now + timedelta(days=90))
+        check(r.status_code == 404, "money: preview of an unknown user is 404", str(r.status_code))
+        d = _person(c, made_users, "prevdown")
+        _set_plan(d["id"], "pro", now + timedelta(days=40))
+        j = pv(ah, d["id"], "plus", now + timedelta(days=40)).json()
+        check(j.get("records") is False and j.get("reason") == "lower_plan", "money: preview of a downgrade says lower_plan",
+              str(j))
+        j = pv(ah, u["id"], "plus", now + timedelta(days=365 * 150)).json()
+        check(j.get("records") is False and j.get("reason") == "too_long", "money: preview passes too_long through", str(j))
+        r = c.get("/api/admin/money/preview", headers=ah, params={"user_id": u["id"], "plan": "gold"})
+        check(r.status_code == 422, "money: preview with an unknown plan is 422", str(r.status_code))
+        r = c.get("/api/admin/money/preview", headers=ah, params={"user_id": u["id"], "plan": "plus", "expires_at": "soon"})
+        check(r.status_code == 422, "money: preview with a bad date is 422", str(r.status_code))
+
+        # ---- Yangon month (Review Focus 3): 2026-10-31T18:00Z is 1 Nov 00:30 in Yangon
+        clear()
+        fixed = datetime(2026, 10, 31, 18, 0, tzinfo=UTC)
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        target = "2026-11"
+        if target not in [m["month"] for m in s["months"]]:
+            # The window has moved past November 2026: use 00:30 on the 1st of the current Yangon month instead.
+            target = this
+            y, mo = int(this[:4]), int(this[5:])
+            fixed = datetime(y, mo, 1, 0, 30, tzinfo=UTC) - timedelta(hours=6, minutes=30)
+        prev_month = _ym(-1) if target == this else "2026-10"
+        _pay("mn-midnight@example.com", 1234, fixed, "entered")
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        in_target = _month_row(s, target)["money_in_mmk"]
+        in_prev = next((m["money_in_mmk"] for m in s["months"] if m["month"] == prev_month), None)
+        check(in_target == 1234 and in_prev in (0, None),
+              "money: a payment at 18:00Z (00:30 the next day in Yangon) counts in the Yangon month, not the UTC one",
+              f"{target}={in_target} {prev_month}={in_prev}")
+        check(s["all_time"]["money_in_mmk"] == 1234, "money: all time holds that payment", str(s["all_time"]))
+        clear()
+
+        # ---- a deleted user's payment stays (Review Focus 4)
+        g = _person(c, made_users, "gone")
+        r = _put(c, ah, g["id"], "plus", now + timedelta(days=30), 5000)
+        db.sql("DELETE FROM users WHERE id = %s", g["id"])
+        made_users.remove(g["id"])
+        j = c.get("/api/admin/money/payments", headers=sh).json()
+        row = next((i for i in j.get("items", []) if i["user_email"] == g["email"]), None)
+        check(r.status_code == 200 and row is not None and row["user_id"] is None and row["amount_mmk"] == 5000,
+              "money: a deleted user's payment stays with user_id null and its email", f"{r.status_code} {j}")
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        check(s["this_month"]["money_in_mmk"] == 5000 and s["all_time"]["money_in_mmk"] == 5000,
+              "money: the deleted user's payment still counts as money in", str(s["this_month"]))
+        clear()
+
+        # ---- payments list: newest first, paging, shape
+        for i in range(3):
+            _pay(f"mn-list{i}@example.com", 1000 * (i + 1), now - timedelta(hours=i + 1))
+        j = c.get("/api/admin/money/payments", headers=sh, params={"skip": 1, "limit": 1}).json()
+        keys = {"id", "user_id", "user_email", "plan", "months", "amount_mmk", "source", "list_price_mmk", "paid_at"}
+        check(j.get("total") == 3 and len(j["items"]) == 1 and j["items"][0]["amount_mmk"] == 2000
+              and set(j["items"][0]) == keys, "money: payments are newest first, paged, with the fixed fields", str(j))
+        for bad in ({"skip": -1}, {"limit": 0}, {"limit": 1000}, {"skip": "x"}):
+            r = c.get("/api/admin/money/payments", headers=sh, params=bad)
+            check(r.status_code == 422, f"money: payments {bad} is 422", str(r.status_code))
+        clear()
+
+        # ---- bills and the rate
+        r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": 4000, "from_month": _ym(-2)})
+        check(r.status_code == 200 and r.json().get("from_month") == _ym(-2) and float(r.json()["mmk_per_usd"]) == 4000,
+              "money: a rate of 4,000 from 2 months ago is stored", r.text[:200])
+        render = c.post("/api/admin/money/bills", headers=sh, json={"name": "Render", "amount": 7, "currency": "usd",
+                                                                     "every": "month", "from_month": _ym(-2)})
+        domain = c.post("/api/admin/money/bills", headers=sh, json={"name": "Domain", "amount": 12, "currency": "usd",
+                                                                     "every": "year", "from_month": _ym(-2)})
+        kyat = c.post("/api/admin/money/bills", headers=sh, json={"name": "Office", "amount": 20000, "currency": "mmk",
+                                                                   "every": "month", "from_month": _ym(-2)})
+        check(render.status_code == 200 and domain.status_code == 200 and kyat.status_code == 200
+              and render.json().get("to_month") is None and render.json().get("every") == "month",
+              "money: three bills are added", f"{render.text[:150]} {domain.text[:150]} {kyat.text[:150]}")
+        rid, did = render.json()["id"], domain.json()["id"]
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        t = s["this_month"]
+        ai = _ai_usd(this)
+        want = 8 * 4000 + 20000 + ai * 4000
+        check(t["bills_usd"] == 8.0 and t["bills_mmk"] == 20000 and t["costs_mmk"] is not None
+              and abs(t["costs_mmk"] - want) <= 1 and t["profit_mmk"] == t["money_in_mmk"] - t["costs_mmk"],
+              "money: this month bills_usd 8.00, bills_mmk 20,000, costs = 8 x 4000 + 20,000 + AI", f"{t} want {want}")
+        check(s["rate"] and s["rate"]["mmk_per_usd"] == 4000 and s["rate"]["from_month"] == _ym(-2),
+              "money: the summary names the current rate", str(s["rate"]))
+        check(len(s["months"]) == 12 and s["months"][-1]["month"] == this and s["months"][-2]["month"] == last
+              and "month" not in s["this_month"] and "month" not in s["all_time"],
+              "money: 12 months, oldest first, ending this month", str([m["month"] for m in s["months"]]))
+        check(logs("bill_added") == ["Render: 7.00 usd a month from " + _ym(-2),
+                                     "Domain: 12.00 usd a year from " + _ym(-2),
+                                     "Office: 20000.00 mmk a month from " + _ym(-2)],
+              "money: each bill added is logged", str(logs("bill_added")))
+        check(len(logs("exchange_rate_set")) == 1, "money: the rate is logged", str(logs("exchange_rate_set")))
+
+        # A payment and an estimated one this month.
+        _pay("mn-in@example.com", 100000, now, "entered")
+        _pay("mn-est@example.com", 30000, now, "estimated")
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        t = s["this_month"]
+        check(t["money_in_mmk"] == 130000 and t["estimated_mmk"] == 30000 and t["profit_mmk"] == 130000 - t["costs_mmk"],
+              "money: money in adds payments, estimated_mmk sums the estimated rows, profit = in - costs", str(t))
+
+        # Change Render to $9 from this month.
+        r = c.post(f"/api/admin/money/bills/{rid}/change", headers=sh, json={"amount": 9, "currency": "usd", "every": "month"})
+        new = r.json()
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        lst = c.get("/api/admin/money/bills", headers=sh).json()
+        renders = [b for b in lst if b["name"] == "Render"]
+        check(r.status_code == 200 and new.get("id") != rid and new.get("from_month") == this and new.get("amount") == 9
+              and s["last_month"]["bills_usd"] == 8.0 and s["this_month"]["bills_usd"] == 10.0 and len(renders) == 2,
+              "money: changing Render to $9 keeps last month at 7 (8 with the domain), this month 9 (10), two Render rows",
+              f"{r.status_code} {r.text[:200]} {s['last_month']} {s['this_month']} {renders}")
+        old = next(b for b in renders if b["id"] == rid)
+        check(old["to_month"] == last and lst.index(new) < lst.index(old),
+              "money: the old Render row ends last month and the new one is listed first", str(renders))
+        check(len(logs("bill_changed")) == 1, "money: the change is logged", str(logs("bill_changed")))
+
+        # A bill that started this month is changed in place.
+        fresh = c.post("/api/admin/money/bills", headers=sh, json={"name": "Fresh", "amount": 5, "currency": "usd",
+                                                                    "every": "month", "from_month": this}).json()
+        r = c.post(f"/api/admin/money/bills/{fresh['id']}/change", headers=sh,
+                   json={"amount": 6, "currency": "usd", "every": "month"})
+        n = len([b for b in c.get("/api/admin/money/bills", headers=sh).json() if b["name"] == "Fresh"])
+        check(r.status_code == 200 and r.json()["id"] == fresh["id"] and r.json()["amount"] == 6 and n == 1,
+              "money: a bill that started this month is changed in place", f"{r.text[:200]} {n}")
+        r = c.delete(f"/api/admin/money/bills/{fresh['id']}", headers=sh)
+        check(r.status_code == 204 and len(logs("bill_removed")) == 1, "money: a bill is removed (204) and logged",
+              f"{r.status_code} {logs('bill_removed')}")
+        check(c.delete(f"/api/admin/money/bills/{fresh['id']}", headers=sh).status_code == 404,
+              "money: removing a bill twice is 404")
+
+        # Stop the domain at last month.
+        r = c.post(f"/api/admin/money/bills/{did}/stop", headers=sh, json={"to_month": last})
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        check(r.status_code == 200 and r.json().get("to_month") == last and s["this_month"]["bills_usd"] == 9.0
+              and s["last_month"]["bills_usd"] == 8.0, "money: stopping the domain at last month leaves this month at 9",
+              f"{r.status_code} {r.text[:200]} {s['this_month']}")
+        check(len(logs("bill_ended")) == 1, "money: stopping is logged", str(logs("bill_ended")))
+        r = c.post(f"/api/admin/money/bills/{did}/stop", headers=sh, json={"to_month": _ym(-5)})
+        check(r.status_code == 422, "money: stopping before the bill started is 422", str(r.status_code))
+        check(c.post(f"/api/admin/money/bills/{did}x/stop", headers=sh, json={"to_month": last}).status_code == 404,
+              "money: stopping an unknown bill is 404")
+
+        # A second rate from this month: last month keeps 4,000.
+        r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": 4500, "from_month": this})
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        ai_last, ai_this = _ai_usd(last), _ai_usd(this)
+        want_last = 8 * 4000 + 20000 + ai_last * 4000
+        want_this = 9 * 4500 + 20000 + ai_this * 4500
+        check(r.status_code == 200 and abs(s["last_month"]["costs_mmk"] - want_last) <= 1
+              and abs(s["this_month"]["costs_mmk"] - want_this) <= 1 and s["rate"]["mmk_per_usd"] == 4500,
+              "money: a rate of 4,500 from this month leaves last month on 4,000",
+              f"{r.status_code} {s['last_month']} want {want_last}; {s['this_month']} want {want_this}")
+        r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": 4600, "from_month": this})
+        rates = c.get("/api/admin/money/rates", headers=sh).json()
+        check(r.status_code == 200 and len(rates) == 2 and rates[0]["from_month"] == this
+              and float(rates[0]["mmk_per_usd"]) == 4600 and set(rates[0]) == {"id", "mmk_per_usd", "from_month"},
+              "money: a rate for the same month replaces it; the list is newest first", str(rates))
+        # All time: months before the first rate use the first rate; the sum matches the months' sum.
+        a = s["all_time"]
+        check(a["bills_mmk"] == 3 * 20000 and a["money_in_mmk"] == 130000,
+              "money: all time adds every month's kyat bills and payments", str(a))
+
+        # ---- no rate: costs and profit are null everywhere, money in is still filled
+        db.sql("DELETE FROM exchange_rates")
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        periods = [s["this_month"], s["last_month"], s["all_time"]] + s["months"]
+        check(s["rate"] is None and all(p["costs_mmk"] is None and p["profit_mmk"] is None for p in periods)
+              and s["this_month"]["money_in_mmk"] == 130000 and s["this_month"]["bills_usd"] == 9.0,
+              "money: with no rate costs and profit are null in every period, money in is filled", str(s["this_month"]))
+        clear()
+
+        # ---- edit and remove a payment
+        p1 = _pay("mn-edit@example.com", 15000, now, "list_price", listed=15000)
+        r = c.put(f"/api/admin/money/payments/{p1}", headers=sh, json={"amount_mmk": 10000})
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and j.get("source") == "entered" and j.get("amount_mmk") == 10000
+              and j.get("list_price_mmk") == 15000 and j.get("id") == p1,
+              "money: editing a list_price row makes it entered at 10,000 and keeps the listed price", r.text[:200])
+        pe = logs("payment_edited")
+        check(len(pe) == 1 and pe[0] == "mn-edit@example.com: 15000 -> 10000 Ks", "money: the edit is logged old -> new",
+              str(pe))
+        for bad in (-1, 100000001, "x"):
+            r = c.put(f"/api/admin/money/payments/{p1}", headers=sh, json={"amount_mmk": bad})
+            check(r.status_code == 422, f"money: editing to {bad!r} is 422", str(r.status_code))
+        check(c.put("/api/admin/money/payments/nope", headers=sh, json={"amount_mmk": 1}).status_code == 404,
+              "money: editing an unknown payment is 404")
+        r = c.delete(f"/api/admin/money/payments/{p1}", headers=sh)
+        gone = db.sql("SELECT count(*) AS n FROM payments WHERE id = %s", p1)[0]["n"]
+        check(r.status_code == 204 and gone == 0 and len(logs("payment_removed")) == 1,
+              "money: removing a payment is 204, gone, and logged", f"{r.status_code} {gone}")
+        check(c.delete(f"/api/admin/money/payments/{p1}", headers=sh).status_code == 404,
+              "money: removing it again is 404")
+
+        # ---- reprice estimates
+        est = _pay("mn-re@example.com", 0, now, "estimated", months=3)
+        edited = _pay("mn-re2@example.com", 777, now, "entered", months=3)
+        r = c.post("/api/admin/money/payments/reprice-estimates", headers=sh)
+        a = db.sql("SELECT amount_mmk, list_price_mmk, source FROM payments WHERE id = %s", est)[0]
+        b = db.sql("SELECT amount_mmk, source FROM payments WHERE id = %s", edited)[0]
+        check(r.status_code == 200 and r.json() == {"updated": 1} and a["amount_mmk"] == 45000
+              and a["list_price_mmk"] == 45000 and a["source"] == "estimated" and b["amount_mmk"] == 777
+              and b["source"] == "entered",
+              "money: reprice sets the estimated row to 45,000 and leaves the edited one", f"{r.text} {a} {b}")
+        check(logs("estimates_repriced") == ["Re-priced 1 estimated payment"],
+              "money: repricing is logged", str(logs("estimates_repriced")))
+        r = c.post("/api/admin/money/payments/reprice-estimates", headers=sh)
+        check(r.json() == {"updated": 0}, "money: repricing again changes nothing", r.text)
+        db.sql("UPDATE plan_settings SET price_monthly_mmk = 30000000 WHERE plan = 'pro'")
+        big = _pay("mn-big@example.com", 5, now, "estimated", plan="pro", months=12)
+        r = c.post("/api/admin/money/payments/reprice-estimates", headers=sh)
+        got = db.sql("SELECT amount_mmk FROM payments WHERE id = %s", big)[0]["amount_mmk"]
+        check(r.status_code == 200 and got == 5, "money: a row whose price would pass 100,000,000 is skipped",
+              f"{r.text} {got}")
+        clear()
+
+        # ---- validation
+        ok = {"name": "N", "amount": 5, "currency": "usd", "every": "month", "from_month": this}
+        for label, patch in (("a 61-character name", {"name": "x" * 61}), ("an empty name", {"name": "  "}),
+                             ("amount 0", {"amount": 0}), ("amount 1e9", {"amount": 1e9}), ("currency eur", {"currency": "eur"}),
+                             ("every week", {"every": "week"}), ("month 2026-13", {"from_month": "2026-13"}),
+                             ("month 0000-01", {"from_month": "0000-01"}), ("a missing month", {"from_month": None})):
+            r = c.post("/api/admin/money/bills", headers=sh, json={**ok, **patch})
+            check(r.status_code == 422, f"money: a bill with {label} is 422", str(r.status_code))
+        r = c.post("/api/admin/money/bills", headers=sh, json={k: v for k, v in ok.items() if k != "name"})
+        check(r.status_code == 422, "money: a bill with no name is 422", str(r.status_code))
+        for bad in (0, -1, 1e6, "x"):
+            r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": bad, "from_month": this})
+            check(r.status_code == 422, f"money: a rate of {bad!r} is 422", str(r.status_code))
+        r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": 4000, "from_month": "June"})
+        check(r.status_code == 422, "money: a rate with a bad month is 422", str(r.status_code))
+        r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": 4000})
+        check(r.status_code == 200 and r.json()["from_month"] == this, "money: a rate with no month starts this month",
+              r.text[:200])
+        r = c.post("/api/admin/money/bills/nope/change", headers=sh, json={"amount": 1, "currency": "usd", "every": "month"})
+        check(r.status_code == 404, "money: changing an unknown bill is 404", str(r.status_code))
+        r = c.delete("/api/admin/money/bills/nope", headers=sh)
+        check(r.status_code == 404, "money: removing an unknown bill is 404", str(r.status_code))
+        # An empty database still answers.
+        clear()
+        s = c.get("/api/admin/money/summary", headers=sh).json()
+        check(s["rate"] is None and s["all_time"]["money_in_mmk"] == 0 and len(s["months"]) == 12
+              and s["this_month"]["costs_mmk"] is None, "money: an empty summary is zeros with no rate", str(s["this_month"]))
+    finally:
+        for r in old_prices:
+            db.sql("UPDATE plan_settings SET price_monthly_mmk = %s, price_yearly_mmk = %s WHERE plan = %s",
+                   r["price_monthly_mmk"], r["price_yearly_mmk"], r["plan"])
+        db.sql("DELETE FROM payments")
+        db.sql("DELETE FROM bills")
+        db.sql("DELETE FROM exchange_rates")
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
     m = db.sql("SELECT count(*) AS n FROM admins WHERE lower(email) LIKE %s", PREFIX + "%")[0]["n"]
     p = db.sql("SELECT count(*) AS n FROM payments WHERE user_email LIKE %s", PREFIX + "%")[0]["n"]
-    check(n == 0 and m == 0 and p == 0, "clean: no throwaway users, admins or payments are left",
-          f"users {n}, admins {m}, payments {p}")
+    b = db.sql("SELECT count(*) AS n FROM bills")[0]["n"] + db.sql("SELECT count(*) AS n FROM exchange_rates")[0]["n"]
+    check(n == 0 and m == 0 and p == 0 and b == 0, "clean: no throwaway users, admins, payments, bills or rates are left",
+          f"users {n}, admins {m}, payments {p}, bills and rates {b}")
 
 
-SECTIONS = {"grants": section_grants, "estimate": section_estimate, "clean": section_clean}
+SECTIONS = {"grants": section_grants, "estimate": section_estimate, "money": section_money, "clean": section_clean}
 
 
 def main():
