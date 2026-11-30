@@ -3,6 +3,7 @@
 Sections (named on the command line, all by default):
   grants -- a payment row is recorded with each plan grant (the plan editor and the one-click grant): the price rules,
     the typed amount, renewals, downgrades, trials, the log line, the limits, and two saves at once.
+  estimate -- the one-time estimate of older grants (the migration's build_estimates, on hand-made inputs).
   clean -- no throwaway users, admins or payments are left; keep this section last.
 
 Most checks run over HTTP against the stub. The pure pricing functions and the concurrent saves run in-process
@@ -299,6 +300,93 @@ def section_grants():
         _cleanup(made_users, made_admins)
 
 
+# ----------------------------------------------------------------------------------------------------------- estimate
+def section_estimate():
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend", "alembic", "versions",
+                        "20261130_f1c3d5e7a9b2_money.py")
+    spec = importlib.util.spec_from_file_location("money_migration", path)
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+    build = mig.build_estimates
+
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    prices = {"plus": {"monthly": 15000, "yearly": 150000}, "pro": {"monthly": None, "yearly": None}}
+    t0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+
+    def ev(uid, at, plan="plus", email=None, admin="a1"):
+        return {"user_id": uid, "user_email": email or f"{uid}@x.com", "plan": plan, "at": at, "admin_id": admin}
+
+    def user(plan="plus", ends=None):
+        return {"subscription_type": plan, "subscription_expires_at": ends}
+
+    # The grant line within 60 s gives the length.
+    until = (t0 + timedelta(days=90)).date()
+    rows = build([ev("u1", t0)], [{"user_id": "u1", "until": until, "at": t0 + timedelta(seconds=30)}],
+                 {"u1": user("plus", now)}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 3 and rows[0]["amount_mmk"] == 45000
+          and rows[0]["source"] == "estimated" and rows[0]["paid_at"] == t0 and rows[0]["admin_id"] == "a1"
+          and rows[0]["user_id"] == "u1" and rows[0]["user_email"] == "u1@x.com" and rows[0]["plan"] == "plus",
+          "estimate: a grant line within a minute gives the length (until +90 days = 3 months)", f"{rows}")
+    rows = build([ev("u1", t0)], [{"user_id": "u1", "until": until, "at": t0 + timedelta(seconds=90)}],
+                 {"u1": user("plus", t0 + timedelta(days=30))}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 1, "estimate: a grant line over a minute away is not used",
+          f"{rows}")
+    rows = build([ev("u1", t0)], [{"user_id": "u2", "until": until, "at": t0}],
+                 {"u1": user("plus", t0 + timedelta(days=30))}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 1, "estimate: another user's grant line is not used", f"{rows}")
+
+    # The last event, same plan: to the current end.
+    rows = build([ev("u1", t0)], [], {"u1": user("plus", t0 + timedelta(days=61))}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 2 and rows[0]["amount_mmk"] == 30000,
+          "estimate: the user's last event runs to their current end", f"{rows}")
+    rows = build([ev("u1", t0)], [], {"u1": user("pro", t0 + timedelta(days=61))}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 1,
+          "estimate: the last event with a different plan now counts 1 month", f"{rows}")
+
+    # An earlier event: to the next event.
+    t1 = t0 + timedelta(days=60)
+    rows = build([ev("u1", t0), ev("u1", t1, "pro")], [], {"u1": user("pro", t1 + timedelta(days=30))}, prices, now)
+    rows.sort(key=lambda r: r["paid_at"])
+    check(len(rows) == 2 and rows[0]["months"] == 2 and rows[0]["plan"] == "plus" and rows[1]["months"] == 1
+          and rows[1]["plan"] == "pro" and rows[1]["amount_mmk"] == 0,
+          "estimate: an earlier event runs to the next event; a plan with no price counts 0", f"{rows}")
+
+    # Same-plan events: 10 days later is merged, 40 days later is its own row.
+    for gap, want in ((10, 1), (40, 2)):
+        rows = build([ev("u1", t0), ev("u1", t0 + timedelta(days=gap))], [],
+                     {"u1": user("plus", t0 + timedelta(days=gap + 30))}, prices, now)
+        check(len(rows) == want, f"estimate: a same-plan event {gap} days later gives {want} row(s)", f"{rows}")
+
+    # Deleted user and a plan with no end date: 1 month. The email comes from the event.
+    rows = build([ev("gone", t0, email="gone@x.com")], [], {}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 1 and rows[0]["user_id"] is None
+          and rows[0]["user_email"] == "gone@x.com",
+          "estimate: a deleted user counts 1 month, no user id, the email kept", f"{rows}")
+    rows = build([ev("u1", t0)], [], {"u1": user("plus", None)}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 1, "estimate: a plan with no end date counts 1 month", f"{rows}")
+
+    # Rounds to 0: skipped. Over the table limits: skipped.
+    rows = build([ev("u1", t0)], [], {"u1": user("plus", t0 + timedelta(days=14))}, prices, now)
+    check(rows == [], "estimate: a length that rounds to 0 months is skipped", f"{rows}")
+    far = (t0 + timedelta(days=365 * 150)).date()
+    rows = build([ev("u1", t0)], [{"user_id": "u1", "until": far, "at": t0}], {"u1": user("plus", None)}, prices, now)
+    check(rows == [], "estimate: a grant about 150 years out (over 1200 months) makes no row", f"{rows}")
+    rows = build([ev("u1", t0)], [{"user_id": "u1", "until": (t0 + timedelta(days=365 * 99)).date(), "at": t0}],
+                 {"u1": user("plus", None)}, {"plus": {"monthly": 999_999, "yearly": None}}, now)
+    check(rows == [], "estimate: an amount over 100,000,000 makes no row", f"{rows}")
+
+    # Prices: yearly rule from 12 months.
+    rows = build([ev("u1", t0)], [{"user_id": "u1", "until": (t0 + timedelta(days=365 + 62)).date(), "at": t0}],
+                 {"u1": user("plus", None)}, prices, now)
+    check(len(rows) == 1 and rows[0]["months"] == 14 and rows[0]["amount_mmk"] == 150000 + 2 * 15000,
+          "estimate: amounts use the listed price rule (14 months = 1 year + 2 months)", f"{rows}")
+
+    # Migrated on an empty log: nothing estimated.
+    n = db.sql("SELECT count(*) AS n FROM payments WHERE source = 'estimated'")[0]["n"]
+    check(n == 0, "estimate: the migration on an empty log wrote no estimated rows", f"{n}")
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -308,7 +396,7 @@ def section_clean():
           f"users {n}, admins {m}, payments {p}")
 
 
-SECTIONS = {"grants": section_grants, "clean": section_clean}
+SECTIONS = {"grants": section_grants, "estimate": section_estimate, "clean": section_clean}
 
 
 def main():
