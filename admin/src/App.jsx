@@ -12,6 +12,7 @@ import PlansSettings from './PlansSettings';
 import AppControl from './AppControl';
 import Texts from './Texts';
 import Tunables from './Tunables';
+import Trends from './Trends';
 import UpgradeRequests from './UpgradeRequests';
 import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
@@ -462,6 +463,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
                 ))}
               </div>
             </div>
+            <Trends token={token} />
           </div>
         )}
 

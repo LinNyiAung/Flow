@@ -255,6 +255,15 @@ export const paymentNote = (payment) => {
 export const getPaymentPreview = (token, { user_id, plan, expires_at }, signal) =>
   apiRequest('/api/admin/money/preview', { token, params: { user_id, plan, expires_at }, signal });
 
+// ─── Overview trends ──────────────────────────────────────────────────────────
+/**
+ * days: 30 | 90. Resolves to { days, signups: [{date 'YYYY-MM-DD', count}], active: [{date, count}], signups_total,
+ * signups_prev_total, active_total, active_prev_total }. Lists are oldest first, `days` long, zero-filled.
+ * active_total counts distinct people, so it is not the sum of the daily counts.
+ */
+export const getTrends = (token, days, signal) =>
+  apiRequest('/api/admin/stats/trends', { token, params: { days }, signal });
+
 // ─── Activity logs (super admin) ──────────────────────────────────────────────
 export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });
 export const getAdminLogFilters = (token) => apiRequest('/api/admin/logs/filters', { token });
