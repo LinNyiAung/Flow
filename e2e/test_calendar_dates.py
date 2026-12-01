@@ -1055,11 +1055,15 @@ def section_ticks():
                            "('weekly_insights_generated', 'monthly_insights_generated')", ip["id"])[0]["n"])
         next_monday = this_monday + timedelta(days=7)
         next_first = (day.replace(day=1) + timedelta(days=32)).replace(day=1)
-        ticks = _ticks([_at(next_monday, 5, 5, YANGON), _at(next_first, 6, 5, YANGON)], books={ibook},
-                       probe=insights_made)
-        check(_probes(ticks) == [(2, 0), (2, 0)] and _runs(ticks, "weekly_insights")[0] == 1
-              and _runs(ticks, "monthly_insights")[1] == 1
-              and _claimed("weekly_insights", ibook, next_monday) and _claimed("monthly_insights", ibook, next_first),
+        # Each tick deletes claims more than KEEP_CLAIMS_DAYS before its own date, so the 1st's tick can drop the
+        # Monday's claim (when the 1st is over a week after that Monday): read each claim right after its own tick.
+        monday = _ticks([_at(next_monday, 5, 5, YANGON)], books={ibook},
+                        probe=lambda: (*insights_made(), _claimed("weekly_insights", ibook, next_monday)))
+        first = _ticks([_at(next_first, 6, 5, YANGON)], books={ibook},
+                       probe=lambda: (*insights_made(), _claimed("monthly_insights", ibook, next_first)))
+        ticks = monday + first if isinstance(monday, list) and isinstance(first, list) else (monday, first)
+        check(_probes(ticks) == [(2, 0, True), (2, 0, True)] and _runs(ticks, "weekly_insights")[0] == 1
+              and _runs(ticks, "monthly_insights")[1] == 1,
               f"ticks: a book that already has the real weekly insight for {last_week} and the monthly one for "
               f"{last_month_end.replace(day=1)} gets no second one from the Monday 05:00 and 1st 06:00 ticks (no new "
               "row, no notice; the runs count as done and stay claimed)",
