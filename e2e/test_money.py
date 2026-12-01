@@ -5,6 +5,8 @@ Sections (named on the command line, all by default):
     the typed amount, renewals, downgrades, trials, the log line, the limits, and two saves at once.
   estimate -- the one-time estimate of older grants (the migration's build_estimates, on hand-made inputs).
   money -- the Money API (/api/admin/money): roles, preview, summary by Yangon month, payments, bills, rates, reprice.
+  trends -- the Overview trends (/api/admin/stats/trends): daily sign-ups and active people by Yangon day, the totals
+    and the previous period, roles and the days check.
   clean -- no throwaway users, admins or payments are left; keep this section last.
 
 Most checks run over HTTP against the stub. The pure pricing functions and the concurrent saves run in-process
@@ -766,6 +768,109 @@ def section_money():
         _cleanup(made_users, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------- trends
+def _yangon_day(ts_sql):
+    """The Yangon calendar day (a 'YYYY-MM-DD' string) of a SQL timestamp expression, as the database sees it."""
+    return str(db.sql(f"SELECT (({ts_sql}) AT TIME ZONE 'Asia/Yangon')::date AS d")[0]["d"])
+
+
+def _by_date(rows):
+    return {r["date"]: r["count"] for r in rows}
+
+
+def section_trends():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        sh, sid, _ = _admin(c, "super_admin")
+        mh, mid, _ = _admin(c, "moderator")
+        made_admins += [sid, mid]
+        url = "/api/admin/stats/trends"
+
+        # ---- access and shape
+        check(c.get(url, params={"days": 30}).status_code in (401, 403), "trends: no token is refused")
+        for bad in (7, 0, "x"):
+            r = c.get(url, params={"days": bad}, headers=mh)
+            check(r.status_code == 422, f"trends: days={bad} is 422", str(r.status_code))
+        r = c.get(url, headers=mh)
+        check(r.status_code == 200 and r.json()["days"] == 30, "trends: days defaults to 30", str(r.status_code))
+        r = c.get(url, params={"days": 30}, headers=mh)
+        check(r.status_code == 200, "trends: a moderator gets 200", str(r.status_code))
+        before30 = r.json()
+        before90 = c.get(url, params={"days": 90}, headers=sh).json()
+        for days, body in ((30, before30), (90, before90)):
+            ds = [e["date"] for e in body["signups"]]
+            check(body["days"] == days and len(body["signups"]) == days and len(body["active"]) == days,
+                  f"trends: {days} days gives exactly {days} entries for each list", f"{body['days']} {len(ds)}")
+            check(ds == sorted(ds) and len(set(ds)) == days and ds == [e["date"] for e in body["active"]],
+                  f"trends: {days} days are oldest first, one per day, the same for both lists")
+        today = _yangon_day("now()")
+        check(before30["signups"][-1]["date"] == today and before30["active"][-1]["date"] == today,
+              "trends: the lists end today in Yangon", f"{before30['signups'][-1]['date']} vs {today}")
+        check(before90["signups"][-30:] == before30["signups"] and before90["active"][-30:] == before30["active"],
+              "trends: the last 30 days of the 90-day answer match the 30-day answer")
+        keys = {"days", "signups", "active", "signups_total", "signups_prev_total", "active_total", "active_prev_total"}
+        check(set(before30) == keys, "trends: the answer has the agreed fields", str(sorted(before30)))
+
+        # ---- sign-ups, activity, and one person active on two days
+        a = _person(c, made_users, "tra")
+        b = _person(c, made_users, "trb")
+        d = _person(c, made_users, "trd")
+        book_of = lambda uid: db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+        db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
+               "VALUES (%s, %s, 'outflow', 'Food', 'Snacks', 5, 'usd', now()::timestamp)",
+               str(uuid.uuid4()), book_of(a["id"]))
+
+        def chat(uid, days_ago, role):
+            sid_ = str(uuid.uuid4())
+            db.sql("INSERT INTO chat_sessions (id, user_id, book_id) VALUES (%s, %s, %s)", sid_, uid, book_of(uid))
+            db.sql("INSERT INTO chat_messages (session_id, role, content, timestamp) "
+                   "VALUES (%s, %s, 'hi', now() - make_interval(days => %s))", sid_, role, days_ago)
+            return _yangon_day(f"now() - interval '{days_ago} days'")
+
+        day2 = chat(b["id"], 2, "user")        # B chatted 2 days ago
+        day1 = chat(a["id"], 1, "user")        # A (who added a transaction today) chatted yesterday too
+        chat(d["id"], 3, "assistant")          # an assistant reply is not activity
+        after30 = c.get(url, params={"days": 30}, headers=mh).json()
+        after90 = c.get(url, params={"days": 90}, headers=mh).json()
+        for days, bef, aft in ((30, before30, after30), (90, before90, after90)):
+            bs, as_ = _by_date(bef["signups"]), _by_date(aft["signups"])
+            check(as_[today] - bs[today] == 3, f"trends/{days}: three new people add 3 to today's sign-ups",
+                  f"{bs[today]} -> {as_[today]}")
+            check(aft["signups_total"] - bef["signups_total"] == 3, f"trends/{days}: the sign-up total gains 3")
+            ba, aa = _by_date(bef["active"]), _by_date(aft["active"])
+            check(aa[today] - ba[today] == 1, f"trends/{days}: a transaction adds 1 to today's active",
+                  f"{ba[today]} -> {aa[today]}")
+            check(aa[day2] - ba[day2] == 1, f"trends/{days}: a chat message 2 days ago adds 1 to that day",
+                  f"{ba[day2]} -> {aa[day2]}")
+            check(aa[day1] - ba[day1] == 1, f"trends/{days}: a chat message yesterday adds 1 to that day")
+            gained = sum(aa.values()) - sum(ba.values())
+            check(gained == 3, f"trends/{days}: the assistant's reply adds nothing (3 person-days in all)", str(gained))
+            check(aft["active_total"] - bef["active_total"] == 2,
+                  f"trends/{days}: a person active on two days counts once in the period total",
+                  f"{bef['active_total']} -> {aft['active_total']}")
+            check(aft["active_prev_total"] == bef["active_prev_total"] and aft["signups_prev_total"] == bef["signups_prev_total"],
+                  f"trends/{days}: the previous period's totals do not move")
+
+        # ---- the period just before: someone who signed up and chatted 35 days ago
+        e = _person(c, made_users, "tre")
+        db.sql("UPDATE users SET created_at = now() - interval '35 days' WHERE id = %s", e["id"])
+        chat(e["id"], 35, "user")
+        p30 = c.get(url, params={"days": 30}, headers=mh).json()
+        p90 = c.get(url, params={"days": 90}, headers=mh).json()
+        check(p30["signups_total"] == after30["signups_total"] and p30["active_total"] == after30["active_total"],
+              "trends/30: someone from 35 days ago is not in this period's totals",
+              f"{after30['signups_total']} -> {p30['signups_total']}")
+        check(p30["signups_prev_total"] - after30["signups_prev_total"] == 1
+              and p30["active_prev_total"] - after30["active_prev_total"] == 1,
+              "trends/30: a sign-up and a chat message 35 days ago land in the previous 30 days")
+        check(p90["signups_total"] - after90["signups_total"] == 1 and p90["active_total"] - after90["active_total"] == 1,
+              "trends/90: the same person is inside the 90 days, signed up and active")
+    finally:
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -776,7 +881,8 @@ def section_clean():
           f"users {n}, admins {m}, payments {p}, bills and rates {b}")
 
 
-SECTIONS = {"grants": section_grants, "estimate": section_estimate, "money": section_money, "clean": section_clean}
+SECTIONS = {"grants": section_grants, "estimate": section_estimate, "money": section_money,
+            "trends": section_trends, "clean": section_clean}
 
 
 def main():

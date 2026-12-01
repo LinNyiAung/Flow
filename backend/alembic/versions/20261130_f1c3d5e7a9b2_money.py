@@ -1,7 +1,7 @@
 """money
 
 payments (one row per plan grant that brought money in), bills (regular costs) and exchange_rates (kyat per US dollar
-from a month). Downgrade drops the three tables.
+from a month), and an index on chat_messages.timestamp for the admin trends. Downgrade drops them.
 
 Revision ID: f1c3d5e7a9b2
 Revises: e7b2c5a9d3f1
@@ -212,10 +212,14 @@ def upgrade() -> None:
         sa.UniqueConstraint('from_month', name='uq_exchange_rates_from_month'),
     )
 
+    # The admin trends count chat messages per day: scan them by time.
+    op.create_index('ix_chat_messages_timestamp', 'chat_messages', ['timestamp'], unique=False)
+
     _estimate_old_grants(op.get_bind())
 
 
 def downgrade() -> None:
+    op.drop_index('ix_chat_messages_timestamp', table_name='chat_messages')
     op.drop_table('exchange_rates')
     op.drop_table('bills')
     op.drop_index('ix_payments_paid_at', table_name='payments')

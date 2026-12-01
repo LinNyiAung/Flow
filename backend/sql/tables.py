@@ -449,6 +449,7 @@ chat_messages = Table(
     CheckConstraint("role IN ('user','assistant')", name="role"),
 )
 Index("ix_chat_messages_session", chat_messages.c.session_id, chat_messages.c.id)
+Index("ix_chat_messages_timestamp", chat_messages.c.timestamp)  # the admin trends' daily active counts scan by time
 
 ai_usage = Table(
     "ai_usage", metadata,

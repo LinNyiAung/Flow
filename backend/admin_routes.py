@@ -70,6 +70,7 @@ from sql import notifications as notifications_db
 from sql import chat as chat_db
 from sql import goals as goals_db
 from sql import transactions as transactions_db
+from sql import trends as trends_db
 from sql import budgets as budgets_db
 from sql import books as books_db
 from sql.db import transaction
@@ -1113,6 +1114,12 @@ async def get_system_stats(current_admin: dict = Depends(require_moderator_or_ab
         pending_upgrade_requests=await upgrade_requests_db.count_pending()
     )
 
+@router.get("/stats/trends")
+async def get_trends(days: int = Query(30), current_admin: dict = Depends(require_moderator_or_above)):
+    """Sign-ups and active people per Yangon day over the last 30 or 90 days, with totals against the period before."""
+    if days not in (30, 90):
+        raise HTTPException(status_code=422, detail="days must be 30 or 90")
+    return await trends_db.trends(days, datetime.now(UTC))
 
 
 # ==================== NOTIFICATION BROADCAST ====================
