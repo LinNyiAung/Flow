@@ -255,6 +255,47 @@ export const paymentNote = (payment) => {
 export const getPaymentPreview = (token, { user_id, plan, expires_at }, signal) =>
   apiRequest('/api/admin/money/preview', { token, params: { user_id, plan, expires_at }, signal });
 
+// ─── Money tab (super admins; every route is 403 for anyone else) ─────────────
+const MONEY = '/api/admin/money';
+
+/**
+ * { rate: {mmk_per_usd, from_month}|null, estimated_rows, this_month, last_month, all_time, months: [12, oldest first] }.
+ * A period is { month?, money_in_mmk, estimated_mmk, ai_cost_usd, bills_mmk, bills_usd, costs_mmk|null, profit_mmk|null }
+ * (costs and profit are null while no rate is set).
+ */
+export const getMoneySummary = (token, signal) => apiRequest(`${MONEY}/summary`, { token, signal });
+
+/** Newest first. Resolves to { items: [{id, user_id, user_email, plan, months, amount_mmk, source, list_price_mmk, paid_at}], total }. */
+export const getMoneyPayments = (token, skip, limit, signal) =>
+  apiRequest(`${MONEY}/payments`, { token, params: { skip, limit }, signal });
+
+export const editPaymentAmount = (token, id, amount) =>
+  apiRequest(`${MONEY}/payments/${enc(id)}`, { token, method: 'PUT', body: { amount_mmk: amount } });
+
+export const removePayment = (token, id) => apiRequest(`${MONEY}/payments/${enc(id)}`, { token, method: 'DELETE' });
+
+/** Resolves to { updated }. */
+export const repriceEstimates = (token) => apiRequest(`${MONEY}/payments/reprice-estimates`, { token, method: 'POST' });
+
+/** Bills: [{id, name, amount, currency 'usd'|'mmk', every 'month'|'year', from_month 'YYYY-MM', to_month|null}]. */
+export const getBills = (token, signal) => apiRequest(`${MONEY}/bills`, { token, signal });
+
+/** body: { name, amount, currency, every, from_month }. */
+export const addBill = (token, body) => apiRequest(`${MONEY}/bills`, { token, method: 'POST', body });
+
+/** body: { amount, currency, every }, from this month; earlier months keep the old price. */
+export const changeBillPrice = (token, id, body) =>
+  apiRequest(`${MONEY}/bills/${enc(id)}/change`, { token, method: 'POST', body });
+
+export const stopBill = (token, id, toMonth) =>
+  apiRequest(`${MONEY}/bills/${enc(id)}/stop`, { token, method: 'POST', body: { to_month: toMonth } });
+
+export const removeBill = (token, id) => apiRequest(`${MONEY}/bills/${enc(id)}`, { token, method: 'DELETE' });
+
+/** Kyat per $1, from a month ('YYYY-MM'). */
+export const setRate = (token, mmkPerUsd, fromMonth) =>
+  apiRequest(`${MONEY}/rates`, { token, method: 'POST', body: { mmk_per_usd: mmkPerUsd, from_month: fromMonth } });
+
 // ─── Overview trends ──────────────────────────────────────────────────────────
 /**
  * days: 30 | 90. Resolves to { days, signups: [{date 'YYYY-MM-DD', count}], active: [{date, count}], signups_total,

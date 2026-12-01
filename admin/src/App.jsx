@@ -4,7 +4,7 @@ import {
   AlertCircle, Crown, Zap, Eye, Trash2, RefreshCw, Calendar,
   DollarSign, Target, Send, Menu, X, Settings, Lock, User, MessageSquare,
   Smartphone, Plus, Edit2, ToggleLeft, ToggleRight, Download, CheckCircle,
-  AlertTriangle, Globe, Apple, ExternalLink, Bot, Layers, ArrowUpCircle, SlidersHorizontal, Languages, Gauge
+  AlertTriangle, Globe, Apple, ExternalLink, Bot, Layers, ArrowUpCircle, SlidersHorizontal, Languages, Gauge, Wallet
 } from 'lucide-react';
 import AIUsageStats from './AIUsageStats';
 import AISettings from './AISettings';
@@ -13,6 +13,7 @@ import AppControl from './AppControl';
 import Texts from './Texts';
 import Tunables from './Tunables';
 import Trends from './Trends';
+import Money from './Money';
 import UpgradeRequests from './UpgradeRequests';
 import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
@@ -315,6 +316,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
     { id: 'feedback', icon: MessageSquare, label: 'Feedback' },
     { id: 'settings', icon: Settings, label: 'Settings' },
     ...(isSuper ? [
+      { id: 'money', icon: Wallet, label: 'Money' },
       { id: 'admins', icon: Shield, label: 'Admins' },
       { id: 'logs', icon: Activity, label: 'Activity Logs' },
     ] : []),
@@ -614,6 +616,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
             </div>
           </div>
         )}
+
+        {/* Money Tab */}
+        {activeTab === 'money' && isSuper && <Money token={token} />}
 
         {/* Admins Tab */}
         {activeTab === 'admins' && isSuper && <Admins token={token} currentAdmin={admin} />}
