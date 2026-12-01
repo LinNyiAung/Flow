@@ -616,6 +616,7 @@ def section_money():
         t = s["this_month"]
         check(t["money_in_mmk"] == 130000 and t["estimated_mmk"] == 30000 and t["profit_mmk"] == 130000 - t["costs_mmk"],
               "money: money in adds payments, estimated_mmk sums the estimated rows, profit = in - costs", str(t))
+        check(s.get("estimated_rows") == 1, "money: the summary counts the estimated rows", str(s.get("estimated_rows")))
 
         # Change Render to $9 from this month.
         r = c.post(f"/api/admin/money/bills/{rid}/change", headers=sh, json={"amount": 9, "currency": "usd", "every": "month"})

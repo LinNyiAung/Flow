@@ -49,6 +49,10 @@ async def count_payments() -> int:
     return int(await fetch_value(select(func.count()).select_from(payments)) or 0)
 
 
+async def count_estimated() -> int:
+    return int(await fetch_value(select(func.count()).select_from(payments).where(payments.c.source == "estimated")) or 0)
+
+
 async def get_payment(payment_id: str) -> Optional[Dict[str, Any]]:
     return await fetch_one(select(payments).where(payments.c.id == payment_id))
 

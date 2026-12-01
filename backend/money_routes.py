@@ -63,8 +63,10 @@ async def preview(user_id: str = Query(...), plan: Literal["free", "plus", "pro"
 @router.get("/summary")
 async def summary(admin: dict = Depends(require_super_admin)):
     current = month_start_of(datetime.now(UTC))
-    return build_summary(current, await money_db.payment_totals_by_month(), await money_db.ai_cost_by_month(),
-                         await money_db.list_bills(), await money_db.list_rates())
+    result = build_summary(current, await money_db.payment_totals_by_month(), await money_db.ai_cost_by_month(),
+                           await money_db.list_bills(), await money_db.list_rates())
+    result["estimated_rows"] = await money_db.count_estimated()   # lets the panel offer "Re-price estimates"
+    return result
 
 
 # ---------------------------------------------------------------------------------------------------------- payments
