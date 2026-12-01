@@ -215,11 +215,45 @@ export const markUpgradeRequestDone = (token, id) =>
 export const dismissUpgradeRequest = (token, id) =>
   apiRequest(`/api/admin/upgrade-requests/${enc(id)}/dismiss`, { token, method: 'POST' });
 
-/** Admins only. Grants the requested plan for the request's length; expiresAt (ISO) overrides the end date. */
-export const grantUpgradeRequest = (token, id, expiresAt) =>
-  apiRequest(`/api/admin/upgrade-requests/${enc(id)}/grant`, {
-    token, method: 'POST', body: expiresAt ? { expires_at: expiresAt } : {},
-  });
+/**
+ * Admins only. Grants the requested plan for the request's length; expiresAt (ISO) overrides the end date.
+ * amountMmk: whole kyat received (a number), or null/undefined to let the server use the list price.
+ * Resolves to the request, with `payment` ({months, amount_mmk, source} or null) for what was recorded.
+ */
+export const grantUpgradeRequest = (token, id, expiresAt, amountMmk = null) => {
+  const body = {};
+  if (expiresAt) body.expires_at = expiresAt;
+  if (amountMmk != null) body.amount_received_mmk = amountMmk;
+  return apiRequest(`/api/admin/upgrade-requests/${enc(id)}/grant`, { token, method: 'POST', body });
+};
+
+// ─── Money: the "Amount received" box ─────────────────────────────────────────
+export const MAX_AMOUNT_MMK = 100_000_000;
+
+/** "45,000 Ks" */
+export const fmtKs = (n) => `${Number(n).toLocaleString('en-US')} Ks`;
+
+/** The box's text as { value: whole kyat | null (empty), problem: message | null }. */
+export function parseAmount(text) {
+  const t = String(text ?? '').trim();
+  if (t === '') return { value: null, problem: null };
+  if (!/^\d+$/.test(t) || Number(t) > MAX_AMOUNT_MMK) return { value: null, problem: 'Whole kyat, 0 to 100,000,000.' };
+  return { value: Number(t), problem: null };
+}
+
+/** What a save recorded, to add to the success notice: ", 45,000 Ks recorded", ", recorded as free" or "". */
+export const paymentNote = (payment) => {
+  if (!payment) return '';
+  return payment.amount_mmk === 0 ? ', recorded as free' : `, ${fmtKs(payment.amount_mmk)} recorded`;
+};
+
+/**
+ * What the plan editor would record for this person with an empty box. Admins and super admins only (moderators get
+ * 403). expires_at: ISO datetime, or empty for no end date. Resolves to
+ * { records, months, amount_mmk, source, list_price_mmk, reason }.
+ */
+export const getPaymentPreview = (token, { user_id, plan, expires_at }, signal) =>
+  apiRequest('/api/admin/money/preview', { token, params: { user_id, plan, expires_at }, signal });
 
 // ─── Activity logs (super admin) ──────────────────────────────────────────────
 export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });

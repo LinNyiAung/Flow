@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import { AlertCircle, ArrowUpCircle, Crown, Check, X, Eye, RefreshCw } from 'lucide-react';
 import {
   getUpgradeRequests, markUpgradeRequestDone, dismissUpgradeRequest, grantUpgradeRequest,
-  errorMessage, canWrite, ApiError, parseLocalDate, toLocalDateInput,
+  errorMessage, canWrite, ApiError, parseLocalDate, toLocalDateInput, parseAmount, paymentNote,
 } from './api';
-import { ConfirmDialog, useConfirm, useNotify } from './ui';
+import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui';
 import { PLAN_BADGE, planLabel } from './planLabels';
 
 const PAGE_SIZE = 50;
@@ -50,7 +50,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
   const [list, setList] = useState({ key: null, items: [], hasMore: false, exhausted: false, error: null });
   const [loadingMore, setLoadingMore] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', error }
+  const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', amount: text of the Amount received box, error }
   const [grantBusy, setGrantBusy] = useState(false);
 
   const notify = useNotify();
@@ -158,19 +158,21 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
 
   const openGrant = (item) => {
     const until = item.grant_until ? new Date(item.grant_until) : null;
-    setGrant({ item, date: until ? toLocalDateInput(until) : '', error: null });
+    setGrant({ item, date: until ? toLocalDateInput(until) : '', amount: '', error: null });
   };
 
   const confirmGrant = async () => {
-    const { item, date } = grant;
+    const { item, date, amount } = grant;
+    const received = parseAmount(amount);
+    if (received.problem) { setGrant({ ...grant, error: received.problem }); return; }
     const end = parseLocalDate(date, true); // end of that local day
     if (!end) { setGrant({ ...grant, error: 'Pick an end date.' }); return; }
     if (end.getTime() <= Date.now()) { setGrant({ ...grant, error: 'The end date must be in the future.' }); return; }
     setGrantBusy(true);
     try {
-      const response = await grantUpgradeRequest(token, item.id, end.toISOString());
+      const response = await grantUpgradeRequest(token, item.id, end.toISOString(), received.value);
       applyHandled(item.id, response);
-      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}.`);
+      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}${paymentNote(response?.payment)}.`);
       setGrant(null);
     } catch (err) {
       // 409 (already handled, would downgrade, no end date): the message says what to do. 404: gone.
@@ -184,6 +186,9 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
   };
 
   const items = list.items;
+  // The end date the grant will use is the one in the dialog (it is always sent), so the amount hint asks about it.
+  const grantEndDate = grant ? parseLocalDate(grant.date, true) : null;
+  const grantEnd = grantEndDate && grantEndDate.getTime() > Date.now() ? grantEndDate.toISOString() : null;
 
   return (
     <div className="animate-slideIn">
@@ -344,6 +349,9 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
               <input id="grant-until" type="date" value={grant.date} min={toLocalDateInput(new Date())}
                 onChange={(e) => setGrant({ ...grant, date: e.target.value, error: null })}
                 className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500" />
+              <AmountReceivedField id="grant-amount" token={token} userId={grant.item.user_id} plan={grant.item.requested_plan}
+                expiresAt={grantEnd} value={grant.amount} disabled={grantBusy}
+                onChange={(text) => setGrant({ ...grant, amount: text, error: null })} />
               {grant.error && <div role="alert" className="text-xs text-red-400">{grant.error}</div>}
             </div>
           )}

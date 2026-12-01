@@ -4,10 +4,10 @@ import {
 } from 'lucide-react';
 import UserActions from './UserActions';
 import {
-  apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserUsage, resetUserUsage,
+  apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserUsage, resetUserUsage, parseAmount, paymentNote,
 } from './api';
 import { PLANS, planLabel, featureLabel } from './planLabels';
-import { ConfirmDialog, useConfirm, useNotify } from './ui';
+import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui';
 
 const enc = encodeURIComponent;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -173,6 +173,8 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
   const [dateValue, setDateValue] = useState(() => initialDate(user, planPick));
   const [dateTouched, setDateTouched] = useState(false); // the admin has picked or typed a date
   const [saving, setSaving] = useState(false);
+  const [amountText, setAmountText] = useState(''); // "Amount received (Ks)": empty = let the server price it
+  const amount = parseAmount(amountText);
 
   const pickPlan = (plan) => {
     setPlanPick(plan);
@@ -183,18 +185,24 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
   const sameAsCurrent = user.subscription_type === planPick;
   const problem = dateProblem(dateValue);
   const todayInput = toLocalDateInput(new Date());
+  // The end date the amount hint asks about: the one typed in the date box, once it is usable.
+  const previewEnd = problem ? null : parseLocalDate(dateValue, true).toISOString();
 
   // Saves the plan and reports it; the list reloads and the window closes.
   const savePlan = async (plan, expiresAt) => {
+    if (amount.problem) return;
     setSaving(true);
+    let response;
     try {
-      await updateUserSubscription(token, user.id, { subscription_type: plan, subscription_expires_at: expiresAt });
+      const body = { subscription_type: plan, subscription_expires_at: expiresAt };
+      if (amount.value !== null) body.amount_received_mmk = amount.value;
+      response = await updateUserSubscription(token, user.id, body);
     } catch (err) {
       notify('error', errorMessage(err, 'Failed to update subscription'));
       setSaving(false);
       return;
     }
-    notify('success', plan === 'free' ? `${user.name || user.email}: Free.` : `${user.name || user.email}: ${planLabel(plan)} until ${fmtDay(new Date(expiresAt))}.`);
+    notify('success', plan === 'free' ? `${user.name || user.email}: Free.` : `${user.name || user.email}: ${planLabel(plan)} until ${fmtDay(new Date(expiresAt))}${paymentNote(response?.payment)}.`);
     onListChanged();
     onClose();
   };
@@ -288,12 +296,17 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
                 </button>
               ) : (
                 <>
+                  <div className="mb-4">
+                    <AmountReceivedField id={`amount-received-${user.id}`} token={token} userId={user.id} plan={planPick}
+                      expiresAt={previewEnd} value={amountText} onChange={setAmountText} disabled={saving}
+                      idleHint="Empty = the list price for the time you add." />
+                  </div>
                   <label className="block text-slate-300 text-sm font-semibold mb-2">
                     {sameAsCurrent ? `Extend ${planLabel(planPick)} Period` : `Set to ${planLabel(planPick)} for`}
                   </label>
                   <div className="grid grid-cols-2 gap-2 mb-3">
                     {PLAN_DURATIONS.map((preset) => (
-                      <button key={preset.days} onClick={() => setPlanFor(preset.days)} disabled={saving}
+                      <button key={preset.days} onClick={() => setPlanFor(preset.days)} disabled={saving || !!amount.problem}
                         className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-500/30 rounded-xl text-amber-400 text-sm font-semibold hover:from-amber-500/30 hover:to-orange-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
                         {sameAsCurrent ? '+' : <Crown size={14} />}{preset.label}
                       </button>
@@ -306,7 +319,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
                       onChange={(e) => { setDateValue(e.target.value); setDateTouched(true); }}
                       className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 focus:bg-slate-800/80 transition-all" />
                     {(dateTouched || dateValue) && problem &&<div role="alert" className="text-xs text-amber-400">{problem}</div>}
-                    <button onClick={applyCustomDate} disabled={!!problem || saving} className="w-full p-3 bg-blue-500/15 border border-blue-500/30 rounded-xl text-blue-400 text-sm font-semibold hover:bg-blue-500/25 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
+                    <button onClick={applyCustomDate} disabled={!!problem || !!amount.problem || saving} className="w-full p-3 bg-blue-500/15 border border-blue-500/30 rounded-xl text-blue-400 text-sm font-semibold hover:bg-blue-500/25 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
                       <Crown size={16} />{sameAsCurrent ? 'Update Expiry Date' : `Upgrade to ${planLabel(planPick)}`}
                     </button>
                   </div>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle, Info, RefreshCw, X } from 'lucide-react';
-import { errorMessage } from './api';
+import { errorMessage, fmtKs, getPaymentPreview, parseAmount } from './api';
 
 const NOTICE_SECONDS = 5;   // success and info notices fade after this; errors stay until closed
 const MAX_NOTICES = 4;      // the oldest goes first
@@ -187,4 +187,69 @@ export const useConfirm = () => {
   const askConfirm = useContext(ConfirmContext);
   if (!askConfirm) throw new Error('useConfirm needs a ConfirmProvider');
   return askConfirm;
+};
+
+// ─── "Amount received" box (plan editor and the grant dialog) ────────────────────────────
+const REASON_TEXT = {
+  free: 'plan set to Free',
+  ended: 'the end date has passed',
+  lower_plan: 'a lower plan',
+  no_end_date: 'no end date',
+  no_time_added: 'no time added',
+  too_long: 'longer than a payment can hold',
+};
+
+/**
+ * The optional "Amount received (Ks)" field. `value` is the text, `onChange(text)` updates it (the parent reads it
+ * with parseAmount). The hint under it asks the server what an empty box would record for `plan` ending at
+ * `expiresAt` (ISO; null while there is no usable date), refreshed when either changes. A preview that fails (a
+ * moderator's 403, the network) just hides the hint; it never blocks saving. `idleHint` shows while there is no date.
+ */
+export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onChange, disabled = false, idleHint = null, id }) => {
+  const [touched, setTouched] = useState(false);
+  const [preview, setPreview] = useState(null);
+
+  useEffect(() => {
+    if (!expiresAt) return undefined;
+    // Wait for the typing to settle, and drop an answer that is no longer for the current plan and date.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      getPaymentPreview(token, { user_id: userId, plan, expires_at: expiresAt }, ctrl.signal)
+        .then((p) => { if (!ctrl.signal.aborted) setPreview({ plan, expiresAt, ...p }); })
+        .catch(() => { if (!ctrl.signal.aborted) setPreview(null); });
+    }, 350);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [token, userId, plan, expiresAt]);
+
+  const { value: amount, problem } = parseAmount(value);
+  const current = preview && preview.plan === plan && preview.expiresAt === expiresAt ? preview : null;
+
+  let hint = null;
+  let tone = 'text-slate-400';
+  if (problem && (touched || value.trim() !== '')) {
+    hint = problem;
+    tone = 'text-amber-400';
+  } else if (amount === 0) {
+    hint = 'Recorded as free.';
+  } else if (amount === null && !expiresAt) {
+    hint = idleHint;
+  } else if (amount === null && current) {
+    if (current.records) {
+      hint = `Empty = list price: ${fmtKs(current.amount_mmk)} (${current.months} ${current.months === 1 ? 'month' : 'months'})`;
+    } else {
+      hint = `Nothing will be recorded (${REASON_TEXT[current.reason] ?? 'no payment due'}). Type an amount if money came in.`;
+    }
+  }
+
+  const hintId = `${id}-hint`;
+  return (
+    <div className="space-y-2">
+      <label className="block text-slate-300 text-sm font-semibold" htmlFor={id}>Amount received (Ks)</label>
+      <input id={id} type="text" inputMode="numeric" autoComplete="off" placeholder="Optional" value={value} disabled={disabled}
+        onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)}
+        aria-invalid={problem ? 'true' : undefined} aria-describedby={hint ? hintId : undefined}
+        className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 disabled:opacity-50" />
+      {hint && <div id={hintId} role={problem ? 'alert' : undefined} className={`text-xs break-words ${tone}`}>{hint}</div>}
+    </div>
+  );
 };
