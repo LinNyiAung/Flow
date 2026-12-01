@@ -766,6 +766,7 @@ async def build_user_detail(user: dict) -> UserDetailResponse:
         subscription_type=SubscriptionType(user.get("subscription_type", "free")),
         effective_plan=SubscriptionType(effective_plan(user)),
         subscription_expires_at=user.get("subscription_expires_at"),
+        trial_ends_at=user.get("trial_ends_at") if is_trial(user) else None,
         default_currency=Currency(user.get("default_currency", "usd")),
         language=user.get("language", "en"),
         created_at=user["created_at"],

@@ -215,10 +215,16 @@ def upgrade() -> None:
     # The admin trends count chat messages per day: scan them by time.
     op.create_index('ix_chat_messages_timestamp', 'chat_messages', ['timestamp'], unique=False)
 
+    # A deleted user's AI spend must stay in past months' AI cost: SET NULL instead of CASCADE.
+    op.drop_constraint('fk_ai_usage_user_id_users', 'ai_usage', type_='foreignkey')
+    op.create_foreign_key('fk_ai_usage_user_id_users', 'ai_usage', 'users', ['user_id'], ['id'], ondelete='SET NULL')
+
     _estimate_old_grants(op.get_bind())
 
 
 def downgrade() -> None:
+    op.drop_constraint('fk_ai_usage_user_id_users', 'ai_usage', type_='foreignkey')
+    op.create_foreign_key('fk_ai_usage_user_id_users', 'ai_usage', 'users', ['user_id'], ['id'], ondelete='CASCADE')
     op.drop_index('ix_chat_messages_timestamp', table_name='chat_messages')
     op.drop_table('exchange_rates')
     op.drop_table('bills')

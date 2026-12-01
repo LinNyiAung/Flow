@@ -235,15 +235,18 @@ export const fmtKs = (n) => `${Number(n).toLocaleString('en-US')} Ks`;
 
 /** The box's text as { value: whole kyat | null (empty), problem: message | null }. */
 export function parseAmount(text) {
-  const t = String(text ?? '').trim();
+  const t = String(text ?? '').replace(/[,\s]/g, ''); // "45,000" and "45 000" are fine
   if (t === '') return { value: null, problem: null };
   if (!/^\d+$/.test(t) || Number(t) > MAX_AMOUNT_MMK) return { value: null, problem: 'Whole kyat, 0 to 100,000,000.' };
   return { value: Number(t), problem: null };
 }
 
-/** What a save recorded, to add to the success notice: ", 45,000 Ks recorded", ", recorded as free" or "". */
-export const paymentNote = (payment) => {
-  if (!payment) return '';
+/**
+ * What a save recorded, to add to the success notice: ", 45,000 Ks recorded", ", recorded as free" or "". When an
+ * amount was typed (`typed` true) and nothing was recorded, ", no payment recorded".
+ */
+export const paymentNote = (payment, typed = false) => {
+  if (!payment) return typed ? ', no payment recorded' : '';
   return payment.amount_mmk === 0 ? ', recorded as free' : `, ${fmtKs(payment.amount_mmk)} recorded`;
 };
 

@@ -55,8 +55,8 @@ function Chart({ months, hasRate }) {
   const items = [];
   months.forEach((m) => {
     const label = monthText(m.month);
-    items.push({ label: `${label} money in`, value: num(m.money_in_mmk), tone: 'emerald' });
-    if (hasRate) items.push({ label: `${label} costs`, value: num(m.costs_mmk), tone: 'amber' });
+    items.push({ label: `${label} money in`, axis: label, value: num(m.money_in_mmk), tone: 'emerald' });
+    if (hasRate) items.push({ label: `${label} costs`, axis: label, value: num(m.costs_mmk), tone: 'amber' });
   });
   const profit = hasRate ? months.map((m) => ({ label: monthText(m.month), value: num(m.profit_mmk), tone: num(m.profit_mmk) >= 0 ? 'emerald' : 'rose' })) : [];
   const first = months[0] && monthText(months[0].month);

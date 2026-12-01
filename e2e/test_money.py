@@ -233,7 +233,9 @@ def section_grants():
 
         # ---- a trial user counts as a purchase, from now
         u = _person(c, made_users, "trial")
-        trial_end = now + timedelta(days=10)
+        # The trial has 25 days left and the new end is 30 days out: counted from the trial's end that is 5 days
+        # (0 months, no row); counted from now it is 1 month.
+        trial_end = now + timedelta(days=25)
         _set_plan(u["id"], "plus", trial_end, trial_end)
         r = _put(c, h, u["id"], "plus", now + timedelta(days=30))
         rows = _payments(u["id"])
@@ -564,6 +566,24 @@ def section_money():
         check(s["this_month"]["money_in_mmk"] == 5000 and s["all_time"]["money_in_mmk"] == 5000,
               "money: the deleted user's payment still counts as money in", str(s["this_month"]))
         clear()
+
+        # ---- a deleted user's AI spend stays: a past month's AI cost does not shift
+        g = _person(c, made_users, "gone-ai")
+        when = now - timedelta(days=35)
+        aid_row = str(uuid.uuid4())
+        db.sql("INSERT INTO ai_usage (id, user_id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
+               "VALUES (%s, %s, 'chat', 'openai', 'gpt-test', 0.5, %s)", aid_row, g["id"], when)
+        past = db.sql("SELECT to_char(created_at AT TIME ZONE 'Asia/Yangon', 'YYYY-MM') AS m FROM ai_usage WHERE id = %s",
+                      aid_row)[0]["m"]
+        before = _month_row(c.get("/api/admin/money/summary", headers=sh).json(), past)["ai_cost_usd"]
+        db.sql("DELETE FROM users WHERE id = %s", g["id"])
+        made_users.remove(g["id"])
+        kept = db.sql("SELECT user_id FROM ai_usage WHERE id = %s", aid_row)
+        after = _month_row(c.get("/api/admin/money/summary", headers=sh).json(), past)["ai_cost_usd"]
+        check(len(kept) == 1 and kept[0]["user_id"] is None and float(before) >= 0.5 and before == after,
+              "money: deleting a user keeps their AI usage row (user_id null) and the past month's AI cost",
+              f"{kept} before={before} after={after}")
+        db.sql("DELETE FROM ai_usage WHERE id = %s", aid_row)
 
         # ---- payments list: newest first, paging, shape
         for i in range(3):

@@ -210,19 +210,19 @@ export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onC
   const [preview, setPreview] = useState(null);
 
   useEffect(() => {
-    if (!expiresAt) return undefined;
+    // Without a date the server can still say a plan is lower than the one the person has (nothing is recorded).
     // Wait for the typing to settle, and drop an answer that is no longer for the current plan and date.
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       getPaymentPreview(token, { user_id: userId, plan, expires_at: expiresAt }, ctrl.signal)
-        .then((p) => { if (!ctrl.signal.aborted) setPreview({ plan, expiresAt, ...p }); })
+        .then((p) => { if (!ctrl.signal.aborted) setPreview({ ...p, plan, expiresAt }); })
         .catch(() => { if (!ctrl.signal.aborted) setPreview(null); });
     }, 350);
     return () => { clearTimeout(timer); ctrl.abort(); };
   }, [token, userId, plan, expiresAt]);
 
   const { value: amount, problem } = parseAmount(value);
-  const current = preview && preview.plan === plan && preview.expiresAt === expiresAt ? preview : null;
+  const current = preview && preview.plan === plan && (preview.expiresAt ?? null) === (expiresAt ?? null) ? preview : null;
 
   let hint = null;
   let tone = 'text-slate-400';
@@ -232,7 +232,9 @@ export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onC
   } else if (amount === 0) {
     hint = 'Recorded as free.';
   } else if (amount === null && !expiresAt) {
-    hint = idleHint;
+    hint = current && current.reason === 'lower_plan'
+      ? `Nothing will be recorded (${REASON_TEXT.lower_plan}). Type an amount if money came in.`
+      : idleHint;
   } else if (amount === null && current) {
     if (current.records) {
       hint = `Empty = list price: ${fmtKs(current.amount_mmk)} (${current.months} ${current.months === 1 ? 'month' : 'months'})`;

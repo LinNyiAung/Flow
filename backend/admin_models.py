@@ -105,6 +105,7 @@ class UserDetailResponse(BaseModel):
     subscription_type: SubscriptionType  # as stored
     effective_plan: SubscriptionType  # the plan the user has now
     subscription_expires_at: Optional[datetime] = None
+    trial_ends_at: Optional[datetime] = None  # set only while the person is on a free trial (the plan editor counts from now)
     default_currency: Currency
     language: str
     created_at: datetime

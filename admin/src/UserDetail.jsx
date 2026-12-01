@@ -31,11 +31,12 @@ const dateProblem = (value) => {
 };
 
 // Put the person on `plan` for `days` more days. On the plan they already have, count from the current expiry
-// (when it is still ahead); on a different plan, count from now.
+// (when it is still ahead); on a different plan, or on a free trial (unpaid time), count from now.
 const planExpiry = (user, plan, days) => {
   const now = Date.now();
   const cur = user.subscription_expires_at ? new Date(user.subscription_expires_at).getTime() : NaN;
-  const base = user.subscription_type === plan && Number.isFinite(cur) && cur > now ? cur : now;
+  const onTrial = user.trial_ends_at ? new Date(user.trial_ends_at).getTime() > now : false;
+  const base = !onTrial && user.subscription_type === plan && Number.isFinite(cur) && cur > now ? cur : now;
   return new Date(base + days * DAY_MS).toISOString();
 };
 
@@ -203,7 +204,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
       setSaving(false);
       return;
     }
-    notify('success', plan === 'free' ? `${user.name || user.email}: Free.` : `${user.name || user.email}: ${planLabel(plan)} until ${fmtDay(new Date(expiresAt))}${paymentNote(response?.payment)}.`);
+    notify('success', plan === 'free' ? `${user.name || user.email}: Free.` : `${user.name || user.email}: ${planLabel(plan)} until ${fmtDay(new Date(expiresAt))}${paymentNote(response?.payment, amount.value !== null)}.`);
     onListChanged();
     onClose();
   };

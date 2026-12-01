@@ -1,5 +1,5 @@
 // A small bar chart drawn with plain divs (no chart library).
-// items: [{ label, value, tone? }]  tone: 'blue' | 'emerald' | 'violet' | 'amber' | 'rose'. A negative value is
+// items: [{ label, value, tone?, axis? }]  axis: the text the end labels under the chart show (default: label).  tone: 'blue' | 'emerald' | 'violet' | 'amber' | 'rose'. A negative value is
 // rose unless a tone is given. Bars share one scale, so a 90-item chart still fits a phone: bars just get thin.
 // Every bar is a focusable button whose title and aria-label read "label: formatted value".
 
@@ -53,8 +53,8 @@ export default function Bars({ items, format = defaultFormat, height = 140, aria
       </div>
       {first && (
         <div className="flex justify-between gap-2 mt-1.5 text-[11px] text-slate-500" aria-hidden="true">
-          <span>{first.label}</span>
-          {items.length > 1 && <span>{last.label}</span>}
+          <span>{first.axis ?? first.label}</span>
+          {items.length > 1 && <span>{last.axis ?? last.label}</span>}
         </div>
       )}
     </div>

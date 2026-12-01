@@ -172,7 +172,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onChanged, refreshSigna
     try {
       const response = await grantUpgradeRequest(token, item.id, end.toISOString(), received.value);
       applyHandled(item.id, response);
-      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}${paymentNote(response?.payment)}.`);
+      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}${paymentNote(response?.payment, received.value !== null)}.`);
       setGrant(null);
     } catch (err) {
       // 409 (already handled, would downgrade, no end date): the message says what to do. 404: gone.

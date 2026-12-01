@@ -31,8 +31,8 @@ MONEY = Numeric(18, 2)
 CURRENCIES = "('usd','mmk','thb')"
 
 
-def _user_fk(nullable: bool = False) -> Column:
-    return Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), nullable=nullable, index=True)
+def _user_fk(nullable: bool = False, ondelete: str = "CASCADE") -> Column:
+    return Column("user_id", Text, ForeignKey("users.id", ondelete=ondelete), nullable=nullable, index=True)
 
 
 def _notice_link(name: str, table: str) -> Column:
@@ -456,7 +456,8 @@ ai_usage = Table(
     Column("id", Text, primary_key=True),
     # Who the spend is recorded under: the person (user_id), or a family book's own work (book_id, user_id NULL; it
     # counts toward the owner's cost cap). No CHECK: a deleted family's rows keep their cost with both NULL.
-    _user_fk(nullable=True),
+    # SET NULL: deleting a user must not change past AI cost (the admin Money figures).
+    _user_fk(nullable=True, ondelete="SET NULL"),
     Column("book_id", Text, ForeignKey("books.id", ondelete="SET NULL"), index=True),
     Column("feature_type", Text, nullable=False),
     Column("provider", Text, nullable=False),
