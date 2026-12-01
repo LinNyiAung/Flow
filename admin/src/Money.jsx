@@ -58,7 +58,7 @@ function Chart({ months, hasRate }) {
     items.push({ label: `${label} money in`, value: num(m.money_in_mmk), tone: 'emerald' });
     if (hasRate) items.push({ label: `${label} costs`, value: num(m.costs_mmk), tone: 'amber' });
   });
-  const profit = hasRate ? months.map((m) => ({ label: monthText(m.month), value: num(m.profit_mmk) })) : [];
+  const profit = hasRate ? months.map((m) => ({ label: monthText(m.month), value: num(m.profit_mmk), tone: num(m.profit_mmk) >= 0 ? 'emerald' : 'rose' })) : [];
   const first = months[0] && monthText(months[0].month);
   const last = months.length ? monthText(months[months.length - 1].month) : '';
 
