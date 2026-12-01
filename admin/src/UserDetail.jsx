@@ -185,8 +185,9 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
   const sameAsCurrent = user.subscription_type === planPick;
   const problem = dateProblem(dateValue);
   const todayInput = toLocalDateInput(new Date());
-  // The end date the amount hint asks about: the one typed in the date box, once it is usable.
-  const previewEnd = problem ? null : parseLocalDate(dateValue, true).toISOString();
+  // The end date the amount hint asks about: the custom date, once it is usable and the admin has changed it from the
+  // pre-filled one. Before that the buttons above it decide the end date, so the hint stays neutral.
+  const previewEnd = problem || dateValue === initialDate(user, planPick) ? null : parseLocalDate(dateValue, true).toISOString();
 
   // Saves the plan and reports it; the list reloads and the window closes.
   const savePlan = async (plan, expiresAt) => {
