@@ -5,7 +5,7 @@
   'use strict';
 
   // The backend, from <meta name="tp-api-base"> in index.html. Both endpoints used here are public (no login).
-  const API_BASE = (document.querySelector('meta[name="tp-api-base"]') || {}).content || 'https://toepwar-t9vc.onrender.com';
+  const API_BASE = (document.querySelector('meta[name="tp-api-base"]') || {}).content || 'https://api.118-27-149-56.sslip.io';
   const LANG_KEY = 'tp-lang';
   const FETCH_TIMEOUT_MS = 90000; // a sleeping Render free instance can take about a minute to wake up
 

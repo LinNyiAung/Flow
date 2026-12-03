@@ -2,7 +2,7 @@
 
 A single static page: plain HTML, CSS and a little JavaScript, with no build step. Its job is to send people to the web app.
 
-The web app's address is in every "Go to app" and "Start free" link: the `<a … data-app-link>` tags in `index.html`. It is currently `https://toepwarapp.onrender.com/`. When the domain is set up, replace it in that one file with `https://app.toepwar.com`.
+The web app's address is in every "Go to app" and "Start free" link: the `<a … data-app-link>` tags in `index.html`. It is currently the temporary VPS address `https://app.118-27-149-56.sslip.io/`. When the domain is set up, replace it in that one file with `https://app.toepwar.com`, along with the `tp-api-base` meta tag (and the fallback in `main.js`).
 
 The design is `docs/landing/toepwar-landing.design.html`; `docs/landing/HANDOFF.md` describes it. This folder is a plain-HTML version of that design, with the same markup and styles.
 
