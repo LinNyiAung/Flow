@@ -3,6 +3,7 @@ from datetime import timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler  # [CHANGED]
 from apscheduler.triggers.cron import CronTrigger
+from broadcast_service import run_due_broadcasts
 from custom_insights_service import fail_stuck_reports
 from local_jobs import DAILY_JOBS, INSIGHT_JOBS, run_due_local_jobs
 from subscription_service import expire_paid_plans, send_plan_renewal_reminders, send_trial_reminders
@@ -121,6 +122,19 @@ def start_scheduler():
         replace_existing=True,
         coalesce=True,
         misfire_grace_time=300,
+    )
+
+    # Send the scheduled admin broadcasts that are due, every minute. Each row is claimed in the database first, so it
+    # goes out once however many runs overlap; rows over 6 hours late become `missed`, interrupted ones `failed`.
+    scheduler.add_job(
+        run_due_broadcasts,
+        trigger=CronTrigger(minute="*", timezone=timezone.utc),
+        id="due_broadcasts",
+        name="Send scheduled broadcasts that are due",
+        replace_existing=True,
+        coalesce=True,
+        misfire_grace_time=60,
+        max_instances=1,
     )
 
     scheduler.start()

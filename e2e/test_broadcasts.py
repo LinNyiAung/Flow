@@ -7,6 +7,8 @@ Sections (named on the command line, all by default):
   roles -- a moderator cannot send, schedule or cancel but can read; an admin can schedule.
   schedule -- schedule, log, cancel, cancel again (409), unknown id (404).
   history -- scheduled soonest first, items newest first, total, skip and limit.
+  job -- run_due_broadcasts (in-process): sends a due row once (also two runs at once), missed, stuck, empty audience,
+         a raising delivery, not yet due, cancelled, a deleted creator, and the every-minute registration.
   clean -- no throwaway users, admins, notices or broadcasts are left; keep this section last.
 """
 import asyncio
@@ -314,6 +316,173 @@ def section_history():
         _cleanup(made_users, made_admins)
 
 
+# ---------------------------------------------------------------------------------------------------------------- job
+def _notices(title):
+    return db.sql("SELECT count(*) AS n FROM notifications WHERE title = %s", title)[0]["n"]
+
+
+def _row(row_id):
+    rows = db.sql("SELECT * FROM broadcasts WHERE id = %s", row_id)
+    return rows[0] if rows else {}
+
+
+def _run_at(now):
+    """One in-process run of the job at `now`."""
+    async def go():
+        import broadcast_service as bs
+        return await bs.run_due_broadcasts(now=now)
+    return _backend_async(go)
+
+
+def _with_deliver(fake, now):
+    """One in-process run with `bs.deliver` replaced by `fake` (restored after)."""
+    async def go():
+        import broadcast_service as bs
+        real = bs.deliver
+        bs.deliver = fake
+        try:
+            return await bs.run_due_broadcasts(now=now)
+        finally:
+            bs.deliver = real
+    return _backend_async(go)
+
+
+def section_job():
+    import httpx
+    import broadcast_service as bs
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        h, aid, admin_email = _admin(c, "admin")
+        made_admins.append(aid)
+        _person(c, made_users, "reader")  # an audience
+        ahead = datetime.now(UTC) + timedelta(days=2)
+        minute = timedelta(minutes=1)
+
+        def sched(when):
+            title = _title()
+            r = _sched(c, h, title, when)
+            return title, (r.json().get("id") if r.status_code == 201 else None)
+
+        # 1. due
+        title, rid = sched(ahead)
+        res = _run_at(ahead + minute)
+        row = _row(rid)
+        check(res.get("sent", 0) >= 1 and row.get("status") == "sent" and row.get("total_users", 0) >= 1
+              and row.get("notifications_sent") is not None and row.get("sent_at") is not None,
+              "job: a due row is sent with its counts", f"{res} {row}")
+        n1 = _notices(title)
+        check(n1 == row.get("notifications_sent") and n1 >= 1, "job: notices stored equal notifications_sent",
+              f"{n1} vs {row.get('notifications_sent')}")
+        _run_at(ahead + minute)
+        check(_notices(title) == n1 and _row(rid).get("status") == "sent",
+              "job: a second run at the same time sends nothing more", f"{_notices(title)} vs {n1}")
+
+        # 2. two runs at once
+        title, rid = sched(ahead)
+
+        async def both():
+            import broadcast_service as b
+            t = ahead + minute
+            return await asyncio.gather(b.run_due_broadcasts(now=t), b.run_due_broadcasts(now=t))
+        r1, r2 = _backend_async(both)
+        row = _row(rid)
+        n = _notices(title)
+        check(row.get("status") == "sent" and n == row.get("notifications_sent") and n >= 1
+              and r1["sent"] + r2["sent"] == 1,
+              "job: two runs at once send the row exactly once", f"{r1} {r2} {n} {row}")
+
+        # 3. missed
+        title, rid = sched(ahead)
+        _run_at(ahead + timedelta(hours=7))
+        row = _row(rid)
+        check(row.get("status") == "missed" and row.get("error") == bs.MISSED_ERROR and _notices(title) == 0,
+              "job: a row over 6 hours late is missed, not sent", f"{row}")
+
+        # 4. stuck
+        now = datetime.now(UTC)
+        old, fresh = str(uuid.uuid4()), str(uuid.uuid4())
+        for rid4, mins in ((old, 20), (fresh, 5)):
+            db.sql("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, "
+                   "created_by_email, started_at) VALUES (%s, %s, 'm', 'system_broadcast', 'all', 'sending', %s, %s, %s)",
+                   rid4, _title(), now - timedelta(minutes=mins), PREFIX + "stuck@example.com", now - timedelta(minutes=mins))
+        _run_at(now)
+        row_old, row_fresh = _row(old), _row(fresh)
+        check(row_old.get("status") == "failed" and row_old.get("error") == bs.STUCK_ERROR,
+              "job: a row stuck in sending for 20 minutes is failed", f"{row_old}")
+        check(row_fresh.get("status") == "sending", "job: a row sending for 5 minutes is left alone", f"{row_fresh}")
+        db.sql("UPDATE broadcasts SET status = 'failed', error = 'e2e' WHERE id = %s", fresh)
+
+        # 5. empty audience
+        title, rid = sched(ahead)
+
+        async def nobody(*a, **k):
+            return {"total_users": 0, "notifications_sent": 0, "fcm_sent": 0, "fcm_failed": 0}
+        _with_deliver(nobody, ahead + minute)
+        row = _row(rid)
+        check(row.get("status") == "failed" and row.get("error") == bs.EMPTY_AUDIENCE_ERROR,
+              "job: an empty audience fails the row with its error", f"{row}")
+
+        # 6. delivery raises for one row; the next row in the same run is still sent
+        bad_title, bad_id = sched(ahead)
+        good_title, good_id = sched(ahead + timedelta(seconds=30))
+        real_deliver = bs.deliver
+
+        async def picky(title, *a, **k):
+            if title == bad_title:
+                raise RuntimeError("boom")
+            return await real_deliver(title, *a, **k)
+        res = _with_deliver(picky, ahead + 2 * minute)
+        bad, good = _row(bad_id), _row(good_id)
+        check(bad.get("status") == "failed" and bad.get("error") == "RuntimeError" and good.get("status") == "sent"
+              and res.get("failed", 0) >= 1, "job: a raising delivery fails its row and the next row still goes",
+              f"{res} {bad} {good}")
+
+        # 7. not yet due
+        title, rid = sched(ahead)
+        _run_at(ahead - minute)
+        check(_row(rid).get("status") == "scheduled" and _notices(title) == 0, "job: a row not yet due stays scheduled",
+              str(_row(rid)))
+        _cancel(c, h, rid)
+
+        # 8. cancelled
+        title, rid = sched(ahead)
+        _cancel(c, h, rid)
+        _run_at(ahead + minute)
+        check(_row(rid).get("status") == "cancelled" and _notices(title) == 0,
+              "job: a cancelled row is never sent", str(_row(rid)))
+
+        # 9. deleted creator
+        h2, aid2, email2 = _admin(c, "admin")
+        title = _title()
+        r = _sched(c, h2, title, ahead)
+        rid = r.json().get("id") if r.status_code == 201 else None
+        db.sql("DELETE FROM admins WHERE id = %s", aid2)
+        res = _run_at(ahead + minute)
+        row = _row(rid)
+        logs = db.sql("SELECT details FROM admin_action_logs WHERE action = 'broadcast_notification' "
+                      "AND admin_email = %s", email2)
+        check(row.get("status") == "sent", "job: a row whose admin was deleted is still sent", f"{res} {row}")
+        check(any(x["details"].startswith("Sent scheduled '") and title in x["details"] for x in logs),
+              "job: its log line names the deleted admin's email", str(logs))
+
+        # 10. registered
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        import scheduler as sched_mod
+        real_start = AsyncIOScheduler.start
+        AsyncIOScheduler.start = lambda self, *a, **k: None
+        try:
+            sc = sched_mod.start_scheduler()
+        finally:
+            AsyncIOScheduler.start = real_start
+        jobs = {j.id: j for j in sc.get_jobs()}
+        job = jobs.get("due_broadcasts")
+        check(job is not None and "minute='*'" in str(job.trigger),
+              "job: due_broadcasts is registered to run every minute", f"{list(jobs)} {job and job.trigger}")
+    finally:
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -325,7 +494,7 @@ def section_clean():
 
 
 SECTIONS = {"send_now": section_send_now, "checks": section_checks, "empty": section_empty, "roles": section_roles,
-            "schedule": section_schedule, "history": section_history, "clean": section_clean}
+            "schedule": section_schedule, "history": section_history, "job": section_job, "clean": section_clean}
 
 
 def main():

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, insert as sa_insert, select, update
 
-from sql.db import fetch_all, fetch_one, fetch_value, write_returning
+from sql.db import fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.tables import broadcasts
 
 
@@ -52,3 +52,31 @@ async def list_done(skip: int, limit: int) -> List[Dict[str, Any]]:
 
 async def count_done() -> int:
     return await fetch_value(select(func.count()).select_from(broadcasts).where(broadcasts.c.status != "scheduled"))
+
+
+async def mark_missed(due_before: datetime, error: str, now: datetime) -> List[Dict[str, Any]]:
+    """Scheduled rows with send_at before `due_before` are never sent: `missed`, with the reason. Returns them."""
+    stmt = update(broadcasts).where(broadcasts.c.status == "scheduled", broadcasts.c.send_at < due_before).values(
+        status="missed", error=error, sent_at=now).returning(broadcasts)
+    async with transaction():
+        return await fetch_all(stmt)
+
+
+async def fail_stuck(started_before: datetime, error: str, now: datetime) -> List[Dict[str, Any]]:
+    """`sending` rows started before `started_before` (a restart cut them off) become `failed`. Never re-sent."""
+    stmt = update(broadcasts).where(broadcasts.c.status == "sending", broadcasts.c.started_at < started_before).values(
+        status="failed", error=error, sent_at=now).returning(broadcasts)
+    async with transaction():
+        return await fetch_all(stmt)
+
+
+async def claim_due(now: datetime) -> List[Dict[str, Any]]:
+    """Move every due scheduled row to `sending` in one statement and return them, earliest send_at first.
+    SKIP LOCKED: a run at the same moment claims other rows, never the same one."""
+    due = (select(broadcasts.c.id).where(broadcasts.c.status == "scheduled", broadcasts.c.send_at <= now)
+           .order_by(broadcasts.c.send_at).with_for_update(skip_locked=True))
+    stmt = update(broadcasts).where(broadcasts.c.id.in_(due)).values(status="sending", started_at=now).returning(
+        broadcasts)
+    async with transaction():
+        rows = await fetch_all(stmt)
+    return sorted(rows, key=lambda r: (r["send_at"], r["id"]))

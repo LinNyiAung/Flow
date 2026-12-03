@@ -1,13 +1,15 @@
 """Delivering an admin broadcast: the notices and the pushes. Shared by send-now and (later) the scheduled job."""
 import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Dict
 
 from starlette.concurrency import run_in_threadpool
 
+from admin_utils import log_admin_action
 from firebase_service import send_fcm_to_multiple
 from notification_service import should_send_notification
+from sql import broadcasts as broadcasts_db
 from sql import devices as devices_db
 from sql import notifications as notifications_db
 from sql import users as users_db
@@ -18,6 +20,10 @@ logger = logging.getLogger(__name__)
 MAX_TITLE = 100
 MAX_MESSAGE = 500
 EMPTY_AUDIENCE_ERROR = "Nobody matched the audience when it was due"
+MISSED_AFTER = timedelta(hours=6)
+STUCK_AFTER = timedelta(minutes=15)
+MISSED_ERROR = "The server was not running at the time; not sent over 6 hours late"
+STUCK_ERROR = "Sending was interrupted (the server restarted); some people may have got it"
 
 
 def audience_conditions(target: str) -> list:
@@ -111,3 +117,49 @@ async def deliver(title: str, message: str, notification_type: str, target: str,
         "fcm_sent": fcm_result["success"],
         "fcm_failed": fcm_result["failure"],
     }
+
+
+async def run_due_broadcasts(now: datetime | None = None) -> dict:
+    """Every minute: end missed and stuck rows, claim the due ones and send each, once.
+    Returns {"missed", "stuck", "sent", "failed"}."""
+    now = now or datetime.now(UTC)
+    result = {"missed": 0, "stuck": 0, "sent": 0, "failed": 0}
+    try:
+        result["missed"] = len(await broadcasts_db.mark_missed(now - MISSED_AFTER, MISSED_ERROR, now))
+        result["stuck"] = len(await broadcasts_db.fail_stuck(now - STUCK_AFTER, STUCK_ERROR, now))
+        claimed = await broadcasts_db.claim_due(now)
+    except Exception:  # noqa: BLE001 - a database outage must not kill the scheduler; the next run tries again
+        logger.exception("Scheduled broadcasts: could not read the due broadcasts")
+        return result
+
+    for row in claimed:
+        try:
+            counts = await deliver(row["title"], row["message"], row["notification_type"], row["target"], now)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Scheduled broadcast %s failed", row["id"])
+            await _finish(row["id"], type(e).__name__, now)
+            result["failed"] += 1
+            continue
+        if counts["total_users"] == 0:
+            await _finish(row["id"], EMPTY_AUDIENCE_ERROR, now)
+            result["failed"] += 1
+            continue
+        # People already got it: a failure from here on is logged, never turned into `failed` (that invites a re-send).
+        try:
+            await broadcasts_db.mark_sent(row["id"], counts, now)
+            await log_admin_action(
+                admin_id=row["created_by_id"], admin_email=row["created_by_email"], action="broadcast_notification",
+                details=f"Sent scheduled '{row['title']}' to {row['target']} users "
+                        f"({counts['notifications_sent']} notifications, {counts['fcm_sent']} FCM sent)")
+        except Exception:  # noqa: BLE001
+            logger.exception("Scheduled broadcast %s went out but its record could not be finished", row["id"])
+        result["sent"] += 1
+    return result
+
+
+async def _finish(broadcast_id: str, error: str, now: datetime) -> None:
+    """Mark a claimed row failed; if even that fails the row stays `sending` and the stuck sweep ends it."""
+    try:
+        await broadcasts_db.mark_failed(broadcast_id, error, now)
+    except Exception:  # noqa: BLE001
+        logger.exception("Scheduled broadcast %s: could not record the failure", broadcast_id)
