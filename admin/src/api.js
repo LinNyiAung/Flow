@@ -386,3 +386,15 @@ export const updateAppVersion = (token, versionId, data) =>
   apiRequest(`/api/admin/app-versions/${enc(versionId)}`, { token, method: 'PUT', body: data });
 export const deleteAppVersion = (token, versionId) =>
   apiRequest(`/api/admin/app-versions/${enc(versionId)}`, { method: 'DELETE', token });
+
+// ─── Broadcast history and scheduling ─────────────────────────────────────────
+/** { scheduled: [row], items: [row], total }; scheduled is every scheduled row, items the rest newest first. */
+export const getBroadcasts = (token, skip, limit, signal) =>
+  apiRequest('/api/admin/broadcasts', { token, params: { skip, limit }, signal });
+
+/** body: { title, message, notification_type, target_users, send_at } with send_at an ISO string carrying an offset. */
+export const scheduleBroadcast = (token, body) =>
+  apiRequest('/api/admin/broadcasts', { token, method: 'POST', body });
+
+export const cancelBroadcast = (token, id) =>
+  apiRequest(`/api/admin/broadcasts/${enc(id)}/cancel`, { token, method: 'POST' });

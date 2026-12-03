@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Users, Send, Lock, RefreshCw, AlertCircle } from 'lucide-react';
-import { apiRequest, errorMessage } from './api';
+import { apiRequest, errorMessage, scheduleBroadcast } from './api';
 import { useConfirm, useNotify } from './ui';
+import { field, localInputToIso } from './appControlShared';
+import { fmtYangonDateTime } from './yangonTime';
+import { BROADCAST_TARGETS } from './broadcastShared';
+import BroadcastHistory from './BroadcastHistory';
 
 const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 
@@ -9,14 +13,9 @@ const getBroadcastStats = (token) => apiRequest('/api/admin/broadcast-stats', { 
 const sendBroadcast = (token, data) =>
   apiRequest('/api/admin/broadcast-notification', { token, method: 'POST', body: data });
 
-// Each audience: its count key, the key counting those with a push-capable device, and how it reads in a sentence.
-const BROADCAST_TARGETS = [
-  { value: 'all', label: 'All Users', statKey: 'total_users', pushKey: 'users_with_push_enabled', sentence: 'all users' },
-  { value: 'free', label: 'Free Users', statKey: 'free_users', pushKey: 'free_with_push', sentence: 'all free users' },
-  { value: 'plus', label: 'Plus Users', statKey: 'plus_users', pushKey: 'plus_with_push', sentence: 'all Plus users' },
-  { value: 'pro', label: 'Pro Users', statKey: 'pro_users', pushKey: 'pro_with_push', sentence: 'all Pro users' },
-  { value: 'paid', label: 'Paid Users', statKey: 'paid_users', pushKey: 'paid_with_push', sentence: 'all paid users (Plus and Pro)' },
-];
+const MIN_AHEAD_MS = 60 * 1000;
+const MAX_AHEAD_MS = 90 * 24 * 60 * 60 * 1000;
+
 const EMPTY_BROADCAST_FORM = { title: '', message: '', target_users: 'all', notification_type: 'system_broadcast' };
 
 const STAT_CARDS = [
@@ -32,6 +31,16 @@ const formProblem = (form) => {
   if (!form.title.trim() && !form.message.trim()) return 'Fill in a title and a message';
   if (!form.title.trim()) return 'Fill in a title';
   if (!form.message.trim()) return 'Fill in a message';
+  return null;
+};
+
+/** Why a "Send later" time can't be used yet, or null when it can. `text` is the datetime-local value. */
+const whenProblem = (text) => {
+  if (!text) return 'Pick a date and time';
+  const ahead = new Date(text).getTime() - Date.now();
+  if (Number.isNaN(ahead)) return 'Pick a date and time';
+  if (ahead < MIN_AHEAD_MS) return 'Pick a time at least a minute from now';
+  if (ahead > MAX_AHEAD_MS) return 'Pick a time up to 90 days ahead';
   return null;
 };
 
@@ -53,6 +62,9 @@ const Broadcast = ({ token, writable }) => {
   const [statsState, setStatsState] = useState({ key: null, data: null, error: null });
   const [form, setForm] = useState(EMPTY_BROADCAST_FORM);
   const [touched, setTouched] = useState(false); // the admin has typed in the form or tried to send
+  const [when, setWhen] = useState('now'); // 'now' or 'later'
+  const [sendAt, setSendAt] = useState(''); // a datetime-local value, in the browser's time zone
+  const [tried, setTried] = useState(false); // the admin pressed the send button
   const [sending, setSending] = useState(false);
   const [preparing, setPreparing] = useState(false); // counting the audience before the confirm opens
   const askConfirm = useConfirm();
@@ -87,10 +99,13 @@ const Broadcast = ({ token, writable }) => {
   const target = BROADCAST_TARGETS.find((t) => t.value === form.target_users);
 
   const handleSend = async () => {
-    if (problem) { setTouched(true); return; }
+    const later = when === 'later';
+    if (problem || (later && whenProblem(sendAt))) { setTouched(true); setTried(true); return; }
     if (!target) return;
     const title = form.title.trim();
     const message = form.message.trim();
+    const sendAtIso = later ? localInputToIso(sendAt) : null;
+    const whenText = later ? fmtYangonDateTime(sendAtIso) : '';
 
     // Count the audience afresh, so the confirm shows today's reach, not the page's age.
     let fresh = null;
@@ -98,7 +113,12 @@ const Broadcast = ({ token, writable }) => {
     try { fresh = await getBroadcastStats(token); } catch { fresh = null; } finally { setPreparing(false); }
 
     const audience = target.sentence.replace(/^all /, '');
-    const reach = fresh ? (
+    const reach = fresh && later ? (
+      <p>
+        It goes to whoever is in {target.sentence} then. Right now that&apos;s <strong>{fmtNum(fresh[target.statKey])}</strong> people
+        ({fmtNum(fresh[target.pushKey])} with a device for a push).
+      </p>
+    ) : fresh ? (
       <p>
         Send to <strong>{fmtNum(fresh[target.statKey])}</strong> {audience}?{' '}
         {fmtNum(fresh[target.pushKey])} of them have a device for a push; everyone sees it in the app.
@@ -109,34 +129,42 @@ const Broadcast = ({ token, writable }) => {
 
     let result = null;
     const done = await askConfirm({
-      title: `Send to ${target.label}?`,
+      title: later ? `Schedule for ${whenText} (Yangon)?` : `Send to ${target.label}?`,
       message: (
         <div>
           {reach}
           <NotificationPreview title={title} message={message} />
         </div>
       ),
-      confirmLabel: 'Send',
+      confirmLabel: later ? 'Schedule' : 'Send',
       tone: 'warning',
-      errorText: 'Failed to send the broadcast',
+      errorText: later ? 'Failed to schedule the broadcast' : 'Failed to send the broadcast',
       run: async () => {
         setSending(true);
         try {
-          result = await sendBroadcast(token, {
+          const body = {
             title,
             message,
             target_users: form.target_users,
             notification_type: form.notification_type || EMPTY_BROADCAST_FORM.notification_type,
-          });
+          };
+          result = later
+            ? await scheduleBroadcast(token, { ...body, send_at: sendAtIso })
+            : await sendBroadcast(token, body);
         } finally {
           setSending(false);
         }
       },
     });
     if (done && result) {
-      notify('success', `Sent to ${fmtNum(result.total_users)} people: ${fmtNum(result.notifications_sent)} in-app notices, ${fmtNum(result.fcm_sent)} pushes (${fmtNum(result.fcm_failed)} failed).`);
+      notify('success', later
+        ? `Scheduled for ${whenText} (Yangon).`
+        : `Sent to ${fmtNum(result.total_users)} people: ${fmtNum(result.notifications_sent)} in-app notices, ${fmtNum(result.fcm_sent)} pushes (${fmtNum(result.fcm_failed)} failed).`);
       setForm(EMPTY_BROADCAST_FORM);
+      setWhen('now');
+      setSendAt('');
       setTouched(false);
+      setTried(false);
       reload();
     }
   };
@@ -197,6 +225,26 @@ const Broadcast = ({ token, writable }) => {
               </div>
             </div>
             <div>
+              <label className="block text-slate-300 text-sm font-semibold mb-3">When</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
+                {[{ value: 'now', label: 'Send now' }, { value: 'later', label: 'Send later' }].map((option) => (
+                  <button key={option.value} type="button" onClick={() => setWhen(option.value)}
+                    className={`p-4 rounded-xl border-2 transition-all text-lg font-bold ${when === option.value ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              {when === 'later' && (
+                <div className="mt-3">
+                  <input type="datetime-local" aria-label="Send at" value={sendAt}
+                    onChange={(e) => setSendAt(e.target.value)}
+                    className={field} />
+                  {(sendAt || tried) && whenProblem(sendAt) && <p className="text-sm text-red-400 mt-2">{whenProblem(sendAt)}</p>}
+                  <div className="text-xs text-slate-500 mt-2">Your browser&apos;s time zone. The confirm shows the Yangon time.</div>
+                </div>
+              )}
+            </div>
+            <div>
               <label className="block text-slate-300 text-sm font-semibold mb-3">Notification Type</label>
               <select value={form.notification_type} onChange={(e) => setForm({ ...form, notification_type: e.target.value })}
                 className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500">
@@ -221,18 +269,20 @@ const Broadcast = ({ token, writable }) => {
             {touched && problem && <p className="text-sm text-red-400">{problem}</p>}
             <button onClick={handleSend} disabled={cannotSend}
               className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg flex items-center justify-center gap-3 ${cannotSend ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30'}`}>
-              {sending ? <><RefreshCw size={20} className="animate-spin" />Sending...</> : preparing ? <><RefreshCw size={20} className="animate-spin" />Checking…</> : <><Send size={20} />Send Broadcast Notification</>}
+              {sending ? <><RefreshCw size={20} className="animate-spin" />{when === 'later' ? 'Scheduling...' : 'Sending...'}</> : preparing ? <><RefreshCw size={20} className="animate-spin" />Checking…</> : <><Send size={20} />{when === 'later' ? 'Schedule Broadcast' : 'Send Broadcast Notification'}</>}
             </button>
             <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3">
               <AlertCircle size={20} className="text-amber-500 mt-0.5 flex-shrink-0" />
               <div className="text-sm text-amber-300">
-                <strong>Note:</strong> This will send notifications to {target?.sentence ?? 'the selected users'}.
+                <strong>Note:</strong> {when === 'later' ? "When it's due, this goes to" : 'This will send notifications to'} {target?.sentence ?? 'the selected users'}.
                 Users who have disabled this notification type will not receive it.
               </div>
             </div>
           </div>
         </div>
       )}
+
+      <BroadcastHistory token={token} writable={writable} refreshKey={refreshKey} onChanged={reload} />
     </div>
   );
 };
