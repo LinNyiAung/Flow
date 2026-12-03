@@ -48,8 +48,7 @@ from admin_models import (
     UserListResponse,
     UserStatsResponse
 )
-from firebase_service import send_fcm_to_multiple, send_push
-from notification_service import should_send_notification
+from firebase_service import send_push
 from subscription_service import active_paid_filter, active_plan_filter, effectively_free_filter, notify_plan_activated
 from models import Currency, SubscriptionType
 from plans import periods, quota, store
@@ -1170,14 +1169,18 @@ async def broadcast_notification(
                 detail="No users found matching the criteria"
             )
 
-        await broadcasts_db.mark_sent(broadcast_id, counts, datetime.now(UTC))
-
-        await log_admin_action(
-            admin_id=current_admin["_id"],
-            admin_email=current_admin["email"],
-            action="broadcast_notification",
-            details=f"Sent '{broadcast_data.title}' to {broadcast_data.target_users} users ({counts['notifications_sent']} notifications, {counts['fcm_sent']} FCM sent)"
-        )
+        # People already got it: a failure from here on is logged, never a 500 (a retry would send it twice).
+        # A row whose mark_sent failed stays `sending`; the job's stuck sweep ends it.
+        try:
+            await broadcasts_db.mark_sent(broadcast_id, counts, datetime.now(UTC))
+            await log_admin_action(
+                admin_id=current_admin["_id"],
+                admin_email=current_admin["email"],
+                action="broadcast_notification",
+                details=f"Sent '{broadcast_data.title}' to {broadcast_data.target_users} users ({counts['notifications_sent']} notifications, {counts['fcm_sent']} FCM sent)"
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Broadcast %s went out but its record could not be finished", broadcast_id)
 
         return BroadcastNotificationResponse(
             message=f"Broadcast notification sent successfully",
@@ -1196,7 +1199,7 @@ async def broadcast_notification(
         traceback.print_exc()
         if broadcast_id:
             try:
-                await broadcasts_db.mark_failed(broadcast_id, type(e).__name__, datetime.now(UTC))
+                await broadcasts_db.mark_failed(broadcast_id, f"Sending broke ({type(e).__name__}); some people may have got it", datetime.now(UTC))
             except Exception as mark_error:
                 logger.warning(f"Could not mark broadcast {broadcast_id} as failed: {mark_error}")
         raise HTTPException(

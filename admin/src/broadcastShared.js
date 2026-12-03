@@ -12,5 +12,7 @@ export const BROADCAST_TYPES = [
   { value: 'admin_announcement', label: 'Admin Announcement' },
 ];
 
+export const fmtNum = (v) => (Number(v) || 0).toLocaleString();
+
 export const targetLabel = (value) => BROADCAST_TARGETS.find((t) => t.value === value)?.label ?? value;
 export const typeLabel = (value) => BROADCAST_TYPES.find((t) => t.value === value)?.label ?? value;

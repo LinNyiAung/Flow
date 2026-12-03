@@ -4,6 +4,7 @@ Sections (named on the command line, all by default):
   send_now -- send-now writes a `sent` broadcasts row whose counts equal the response; a suspended person gets nothing.
   checks -- the title and message length and blank checks, and a bad target, all 422.
   empty -- nobody in the audience: 400 and no row (in-process, the count patched to 0).
+  raises -- send-now with mark_sent raising (still 200, row not failed) and with delivery raising (500, row failed).
   roles -- a moderator cannot send, schedule or cancel but can read; an admin can schedule.
   schedule -- schedule, log, cancel, cancel again (409), unknown id (404).
   history -- scheduled soonest first, items newest first, total, skip and limit.
@@ -127,6 +128,77 @@ def section_send_now():
         ids = {g["user_id"] for g in got}
         check(person["id"] in ids and away["id"] not in ids,
               "send_now: the person gets the notice, the suspended person does not")
+
+        # preferences respected: someone who turned system_broadcast off gets no notice
+        quiet = _person(c, made_users, "quiet")
+        db.sql("DELETE FROM notification_preferences WHERE user_id = %s", quiet["id"])
+        db.sql("INSERT INTO notification_preferences (user_id, preferences, created_at, updated_at) "
+               "VALUES (%s, %s::jsonb, now(), now())", quiet["id"], '{"system_broadcast": false}')
+        title = _title()
+        r = c.post(SEND, headers=h, json={"title": title, "message": "hello", "target_users": "all",
+                                          "notification_type": "system_broadcast"})
+        got = {g["user_id"] for g in db.sql("SELECT user_id FROM notifications WHERE title = %s", title)}
+        check(r.status_code == 200 and quiet["id"] not in got and person["id"] in got,
+              "send_now: a person with system_broadcast turned off gets no notice, another person does",
+              f"{r.status_code} {r.text[:150]}")
+    finally:
+        db.sql("DELETE FROM notification_preferences WHERE user_id = ANY(%s)", made_users or ["none"])
+        _cleanup(made_users, made_admins)
+
+
+# ------------------------------------------------------------------------------------------------------------- raises
+def section_raises():
+    import httpx
+    import broadcast_service as bs
+    from sql import broadcasts as bsql
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+
+    def send_in_process(title, admin_id, admin_email, patch_obj, attr, fake):
+        """Call the send-now route in-process with `patch_obj.attr` replaced by `fake` (restored after)."""
+        async def go():
+            from fastapi import HTTPException
+            import admin_routes
+            from admin_models import BroadcastNotificationRequest
+            real = getattr(patch_obj, attr)
+            setattr(patch_obj, attr, fake)
+            try:
+                resp = await admin_routes.broadcast_notification(
+                    BroadcastNotificationRequest(title=title, message="m"),
+                    current_admin={"_id": admin_id, "email": admin_email})
+                return 200, resp
+            except HTTPException as e:
+                return e.status_code, e.detail
+            finally:
+                setattr(patch_obj, attr, real)
+        return _backend_async(go)
+
+    async def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    try:
+        h, aid, admin_email = _admin(c, "admin")
+        made_admins.append(aid)
+        _person(c, made_users, "reader")
+
+        # a. mark_sent raises after a good delivery: still 200 with the counts, the row is not failed
+        title = _title()
+        code, resp = send_in_process(title, aid, admin_email, bsql, "mark_sent", boom)
+        row = (db.sql("SELECT * FROM broadcasts WHERE title = %s", title) or [{}])[0]
+        check(code == 200 and getattr(resp, "total_users", 0) >= 1 and getattr(resp, "broadcast_id", None) == row.get("id")
+              and getattr(resp, "notifications_sent", 0) == _notices(title) and row.get("status") == "sending",
+              "raises: a send-now whose mark_sent raises still gives 200 with the counts and leaves the row sending",
+              f"{code} {resp} {row}")
+        db.sql("DELETE FROM broadcasts WHERE title = %s", title)
+
+        # b. delivery raises: 500, the row is failed with the new error text
+        title = _title()
+        code, resp = send_in_process(title, aid, admin_email, bs, "deliver", boom)
+        row = (db.sql("SELECT * FROM broadcasts WHERE title = %s", title) or [{}])[0]
+        check(code == 500 and row.get("status") == "failed"
+              and str(row.get("error") or "").startswith("Sending broke (RuntimeError)"),
+              "raises: a send-now whose delivery raises gives 500 and fails the row with 'Sending broke (...'",
+              f"{code} {resp} {row}")
     finally:
         _cleanup(made_users, made_admins)
 
@@ -434,9 +506,31 @@ def section_job():
             return await real_deliver(title, *a, **k)
         res = _with_deliver(picky, ahead + 2 * minute)
         bad, good = _row(bad_id), _row(good_id)
-        check(bad.get("status") == "failed" and bad.get("error") == "RuntimeError" and good.get("status") == "sent"
+        check(bad.get("status") == "failed" and bad.get("error") == "Sending broke (RuntimeError); some people may have got it"
+              and good.get("status") == "sent"
               and res.get("failed", 0) >= 1, "job: a raising delivery fails its row and the next row still goes",
               f"{res} {bad} {good}")
+
+        # 6b. delivery succeeds but mark_sent raises: the row is not failed (a re-send must not be invited)
+        from sql import broadcasts as bsql
+        title, rid = sched(ahead)
+
+        async def boom_mark(*a, **k):
+            raise RuntimeError("boom")
+
+        async def run_mark_raising():
+            import broadcast_service as b
+            real = bsql.mark_sent
+            bsql.mark_sent = boom_mark
+            try:
+                return await b.run_due_broadcasts(now=ahead + 3 * minute)
+            finally:
+                bsql.mark_sent = real
+        res = _backend_async(run_mark_raising)
+        row = _row(rid)
+        check(row.get("status") != "failed" and _notices(title) >= 1 and res.get("sent", 0) >= 1,
+              "job: a row whose mark_sent raises is not failed and still counts as sent", f"{res} {row}")
+        db.sql("DELETE FROM broadcasts WHERE id = %s", rid)
 
         # 7. not yet due
         title, rid = sched(ahead)
@@ -479,6 +573,9 @@ def section_job():
         job = jobs.get("due_broadcasts")
         check(job is not None and "minute='*'" in str(job.trigger),
               "job: due_broadcasts is registered to run every minute", f"{list(jobs)} {job and job.trigger}")
+        check(job is not None and job.max_instances == 1 and bool(job.coalesce) and job.misfire_grace_time == 60,
+              "job: due_broadcasts has max_instances 1, coalesce on and a 60 second misfire grace",
+              f"{job and (job.max_instances, job.coalesce, job.misfire_grace_time)}")
     finally:
         _cleanup(made_users, made_admins)
 
@@ -493,7 +590,8 @@ def section_clean():
           f"users {n}, admins {m}, broadcasts {b}, notices {t}")
 
 
-SECTIONS = {"send_now": section_send_now, "checks": section_checks, "empty": section_empty, "roles": section_roles,
+SECTIONS = {"send_now": section_send_now, "checks": section_checks, "empty": section_empty, "raises": section_raises,
+            "roles": section_roles,
             "schedule": section_schedule, "history": section_history, "job": section_job, "clean": section_clean}
 
 

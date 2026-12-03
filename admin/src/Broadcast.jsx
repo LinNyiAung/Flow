@@ -4,10 +4,8 @@ import { apiRequest, errorMessage, scheduleBroadcast } from './api';
 import { useConfirm, useNotify } from './ui';
 import { field, localInputToIso } from './appControlShared';
 import { fmtYangonDateTime } from './yangonTime';
-import { BROADCAST_TARGETS } from './broadcastShared';
+import { BROADCAST_TARGETS, BROADCAST_TYPES, fmtNum } from './broadcastShared';
 import BroadcastHistory from './BroadcastHistory';
-
-const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 
 const getBroadcastStats = (token) => apiRequest('/api/admin/broadcast-stats', { token });
 const sendBroadcast = (token, data) =>
@@ -248,8 +246,7 @@ const Broadcast = ({ token, writable }) => {
               <label className="block text-slate-300 text-sm font-semibold mb-3">Notification Type</label>
               <select value={form.notification_type} onChange={(e) => setForm({ ...form, notification_type: e.target.value })}
                 className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500">
-                <option value="system_broadcast">System Broadcast</option>
-                <option value="admin_announcement">Admin Announcement</option>
+                {BROADCAST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </select>
             </div>
             <div>

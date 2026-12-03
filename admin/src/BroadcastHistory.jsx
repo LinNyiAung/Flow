@@ -3,11 +3,10 @@ import { RefreshCw } from 'lucide-react';
 import { getBroadcasts, cancelBroadcast, ApiError, errorMessage } from './api';
 import { useConfirm, useNotify } from './ui';
 import { fmtYangonDateTime } from './yangonTime';
-import { targetLabel, typeLabel } from './broadcastShared';
+import { targetLabel, typeLabel, fmtNum } from './broadcastShared';
 import { cardCls, btnPlain, btnDanger, LoadError, Spinner } from './MoneyParts';
 
 const PAGE = 50;
-const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 
 const STATUS_BADGES = {
   sent: { text: 'Sent', cls: 'bg-emerald-500/15 text-emerald-300' },

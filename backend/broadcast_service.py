@@ -17,8 +17,6 @@ from subscription_service import active_paid_filter, active_plan_filter, effecti
 
 logger = logging.getLogger(__name__)
 
-MAX_TITLE = 100
-MAX_MESSAGE = 500
 EMPTY_AUDIENCE_ERROR = "Nobody matched the audience when it was due"
 MISSED_AFTER = timedelta(hours=6)
 STUCK_AFTER = timedelta(minutes=15)
@@ -137,7 +135,7 @@ async def run_due_broadcasts(now: datetime | None = None) -> dict:
             counts = await deliver(row["title"], row["message"], row["notification_type"], row["target"], now)
         except Exception as e:  # noqa: BLE001
             logger.exception("Scheduled broadcast %s failed", row["id"])
-            await _finish(row["id"], type(e).__name__, now)
+            await _finish(row["id"], f"Sending broke ({type(e).__name__}); some people may have got it", now)
             result["failed"] += 1
             continue
         if counts["total_users"] == 0:

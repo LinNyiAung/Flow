@@ -3,9 +3,11 @@ from typing import Literal, Optional, List
 from datetime import datetime
 from enum import Enum
 
-from broadcast_service import MAX_MESSAGE, MAX_TITLE
 from models import SubscriptionType, Currency
 from notification_models import NotificationType
+
+MAX_TITLE = 100  # the Broadcast form's limits
+MAX_MESSAGE = 500
 
 
 class AdminRole(str, Enum):
