@@ -1,8 +1,9 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator
 from typing import Literal, Optional, List
 from datetime import datetime
 from enum import Enum
 
+from broadcast_service import MAX_MESSAGE, MAX_TITLE
 from models import SubscriptionType, Currency
 from notification_models import NotificationType
 
@@ -164,10 +165,13 @@ class BroadcastNotificationRequest(BaseModel):
 
     @field_validator("title", "message")
     @classmethod
-    def _not_blank(cls, v: str) -> str:
+    def _not_blank(cls, v: str, info: ValidationInfo) -> str:
         v = v.strip()
         if not v:
             raise ValueError("must not be empty")
+        limit = MAX_TITLE if info.field_name == "title" else MAX_MESSAGE
+        if len(v) > limit:
+            raise ValueError(f"must be at most {limit} characters")
         return v
 
 
@@ -177,6 +181,7 @@ class BroadcastNotificationResponse(BaseModel):
     notifications_sent: int
     fcm_sent: int
     fcm_failed: int
+    broadcast_id: Optional[str] = None
     
     
 class AdminFeedbackListResponse(BaseModel):

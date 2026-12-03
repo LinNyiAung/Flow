@@ -62,6 +62,9 @@ from sql import admins as admins_db
 from sql import devices as devices_db
 from sql import users as users_db
 from sql import money as money_db
+from sql import broadcasts as broadcasts_db
+import broadcast_service
+from broadcast_service import EMPTY_AUDIENCE_ERROR
 from money_pricing import quote_payment
 from sql import feedback as feedback_db
 from sql import ai_usage as ai_usage_db
@@ -1131,101 +1134,58 @@ async def broadcast_notification(
     current_admin: dict = Depends(require_admin_or_super)
 ):
     """Broadcast notification to users based on criteria"""
+    broadcast_id = None
     try:
         notification_type = broadcast_data.notification_type.value
 
-        conditions = []
-        # Expired Plus/Pro users are effectively free: target them with the free group.
-        if broadcast_data.target_users == "free":
-            conditions.append(effectively_free_filter())
-        elif broadcast_data.target_users == "paid":
-            conditions.append(active_paid_filter())
-        elif broadcast_data.target_users in ("plus", "pro"):
-            conditions.append(active_plan_filter(broadcast_data.target_users))
-
-        # A suspended person gets no broadcast (the notice or the push).
-        conditions.append(users_db.not_suspended())
-        users = await users_db.list_fields([], *conditions)
-        total_users = len(users)
-
-        if total_users == 0:
+        # Nobody to reach: nothing is sent, so no broadcast is kept.
+        if await users_db.count_users(*broadcast_service.audience_conditions(broadcast_data.target_users)) == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No users found matching the criteria"
             )
 
-        notifications_sent = 0
-        recipients = []
-        pending_docs = []
         now = datetime.now(UTC)
+        row = await broadcasts_db.insert({
+            "title": broadcast_data.title,
+            "message": broadcast_data.message,
+            "notification_type": notification_type,
+            "target": broadcast_data.target_users,
+            "status": "sending",
+            "send_at": now,
+            "started_at": now,
+            "created_by_id": current_admin["_id"],
+            "created_by_email": current_admin["email"],
+        })
+        broadcast_id = row["id"]
 
-        for user in users:
-            user_id = user["_id"]
+        counts = await broadcast_service.deliver(
+            broadcast_data.title, broadcast_data.message, notification_type, broadcast_data.target_users, now)
 
-            if not await should_send_notification(user_id, notification_type):
-                continue
-
-            pending_docs.append({
-                "_id": str(uuid.uuid4()),
-                "user_id": user_id,
-                "type": notification_type,
-                "title": broadcast_data.title,
-                "message": broadcast_data.message,
-                "goal_name": None,
-                "currency": None,
-                "created_at": now,
-                "is_read": False
-            })
-
-            recipients.append(user_id)
-
-            if len(pending_docs) >= 500:
-                notifications_sent += await notifications_db.insert_many(pending_docs)
-                pending_docs = []
-
-        if pending_docs:
-            notifications_sent += await notifications_db.insert_many(pending_docs)
-
-        fcm_result = {"success": 0, "failure": 0}
-        # Every signed-in device of every recipient (active_tokens_for lists each token once).
-        # The notifications are already stored: a device read or clean-up that fails must not turn this into a 500
-        # (the admin would retry and every user would be notified twice).
-        try:
-            fcm_tokens = await devices_db.active_tokens_for(recipients, now)
-        except Exception as e:
-            logger.warning(f"Could not read device tokens for broadcast: {e}")
-            fcm_tokens = []
-        if fcm_tokens:
-            fcm_data = {
-                "type": notification_type,
-                "is_broadcast": "true"
-            }
-            # Blocking firebase calls (chunked by 500 inside) run in a threadpool
-            fcm_result = await run_in_threadpool(
-                send_fcm_to_multiple,
-                fcm_tokens=fcm_tokens,
-                title=broadcast_data.title,
-                body=broadcast_data.message,
-                data=fcm_data
+        if counts["total_users"] == 0:
+            # The audience emptied between the count and the delivery.
+            await broadcasts_db.mark_failed(broadcast_id, EMPTY_AUDIENCE_ERROR, datetime.now(UTC))
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No users found matching the criteria"
             )
-            try:
-                await devices_db.delete_tokens(fcm_result.get("unregistered") or [])
-            except Exception as e:
-                logger.warning(f"Could not remove dead device tokens after broadcast: {e}")
+
+        await broadcasts_db.mark_sent(broadcast_id, counts, datetime.now(UTC))
 
         await log_admin_action(
             admin_id=current_admin["_id"],
             admin_email=current_admin["email"],
             action="broadcast_notification",
-            details=f"Sent '{broadcast_data.title}' to {broadcast_data.target_users} users ({notifications_sent} notifications, {fcm_result['success']} FCM sent)"
+            details=f"Sent '{broadcast_data.title}' to {broadcast_data.target_users} users ({counts['notifications_sent']} notifications, {counts['fcm_sent']} FCM sent)"
         )
 
         return BroadcastNotificationResponse(
             message=f"Broadcast notification sent successfully",
-            total_users=total_users,
-            notifications_sent=notifications_sent,
-            fcm_sent=fcm_result["success"],
-            fcm_failed=fcm_result["failure"]
+            total_users=counts["total_users"],
+            notifications_sent=counts["notifications_sent"],
+            fcm_sent=counts["fcm_sent"],
+            fcm_failed=counts["fcm_failed"],
+            broadcast_id=broadcast_id
         )
 
     except HTTPException:
@@ -1234,6 +1194,11 @@ async def broadcast_notification(
         print(f"Error broadcasting notification: {str(e)}")
         import traceback
         traceback.print_exc()
+        if broadcast_id:
+            try:
+                await broadcasts_db.mark_failed(broadcast_id, type(e).__name__, datetime.now(UTC))
+            except Exception as mark_error:
+                logger.warning(f"Could not mark broadcast {broadcast_id} as failed: {mark_error}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to broadcast notification"

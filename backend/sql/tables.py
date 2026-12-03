@@ -581,6 +581,35 @@ announcements = Table(
     CheckConstraint("style IN ('info','warning')", name="style"),
 )
 
+# Every admin broadcast: sent now, or scheduled for later (docs/superpowers/specs/2026-12-03-broadcast-history-design.md).
+broadcasts = Table(
+    "broadcasts", metadata,
+    Column("id", Text, primary_key=True),
+    Column("title", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("notification_type", Text, nullable=False),
+    Column("target", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("send_at", TS, nullable=False),  # when it is meant to go; for send-now, the moment it was sent
+    Column("created_by_id", Text),  # no foreign key: the record outlives a deleted admin
+    Column("created_by_email", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("started_at", TS),
+    Column("sent_at", TS),
+    Column("cancelled_at", TS),
+    Column("cancelled_by_email", Text),
+    Column("total_users", Integer),
+    Column("notifications_sent", Integer),
+    Column("fcm_sent", Integer),
+    Column("fcm_failed", Integer),
+    Column("error", Text),
+    CheckConstraint("notification_type IN ('system_broadcast','admin_announcement')", name="notification_type"),
+    CheckConstraint("target IN ('all','free','plus','pro','paid')", name="target"),
+    CheckConstraint("status IN ('scheduled','sending','sent','cancelled','missed','failed')", name="status"),
+)
+Index("ix_broadcasts_status_send_at", broadcasts.c.status, broadcasts.c.send_at)
+Index("ix_broadcasts_created_at", broadcasts.c.created_at)
+
 usage_counters = Table(
     "usage_counters", metadata,
     Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
