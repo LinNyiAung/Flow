@@ -80,6 +80,7 @@ import app_control
 import tunables
 import text_overrides
 from text_admin_routes import router as text_admin_router
+from persona_admin_routes import router as persona_admin_router
 from tunables_routes import admin_router as tunables_admin_router
 from user_admin_routes import admin_router as user_admin_router
 from money_routes import router as money_router
@@ -115,6 +116,7 @@ app.include_router(plans_router)
 app.include_router(app_control_admin_router)
 app.include_router(app_control_public_router)
 app.include_router(text_admin_router)
+app.include_router(persona_admin_router)
 app.include_router(tunables_admin_router)
 app.include_router(user_admin_router)
 app.include_router(money_router)

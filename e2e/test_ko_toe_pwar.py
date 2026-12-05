@@ -3,6 +3,9 @@
 Sections:
   store -- persona defaults, validation, prompt blocks, save/reset through text_overrides, defaults() untouched,
     a stored row that no longer validates is never served and is listed as invalid.
+  prompts -- every prompt builds with the saved texts.
+  api -- HTTP against the stub: roles, save/reset, 409/422/404, the log, Myanmar round-trip, an invalid stored row
+    (waits for the stub's 60 s refresh).
 The persona rows created here are deleted in `finally`.
 """
 import asyncio
@@ -191,7 +194,143 @@ def section_prompts():
     to._cache.clear()
 
 
-SECTIONS = {"store": section_store, "prompts": section_prompts}
+BASE = "http://127.0.0.1:8765"
+
+
+def section_api():
+    import time
+    import httpx
+    import persona
+    from test_texts import _admin
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made = []
+    ah = None
+    P = "/api/admin/persona"
+    try:
+        mh, mid = _admin(c, "moderator")
+        ah, aid = _admin(c, "admin")
+        made += [mid, aid]
+
+        r = c.get(P, headers=mh)
+        b = r.json() if r.status_code == 200 else {}
+        t = b.get("texts", {})
+        check(r.status_code == 200 and b.get("max") == 1500 and set(t) == {"personality", "myanmar"}
+              and t["personality"]["default"] == persona.DEFAULT_PERSONALITY
+              and t["myanmar"]["default"] == persona.DEFAULT_MYANMAR
+              and t["personality"]["override"] is None and t["myanmar"]["override"] is None,
+              "api: a moderator sees both defaults, no overrides, max 1500", f"{r.status_code} {r.text[:200]}")
+        check(c.get(P).status_code in (401, 403), "api: no token is refused")
+        r = c.put(f"{P}/personality", headers=mh, json={"text": "Nope", "version": None})
+        check(r.status_code == 403, "api: a moderator cannot save", r.status_code)
+        r = c.delete(f"{P}/personality?version=1", headers=mh)
+        check(r.status_code == 403, "api: a moderator cannot reset", r.status_code)
+
+        new = "Be cheerful and brief."
+        r = c.put(f"{P}/personality", headers=ah, json={"text": f"  {new}  ", "version": None})
+        row = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and row.get("text") == new and row.get("version") == 1
+              and row.get("default_changed") is False and row.get("updated_by"),
+              "api: an admin saves a text", f"{r.status_code} {r.text[:200]}")
+        o = c.get(P, headers=mh).json()["texts"]["personality"]["override"] or {}
+        check(o.get("text") == new and o.get("version") == 1, "api: GET shows the override", o)
+        logs = db.sql("SELECT action, details FROM admin_action_logs WHERE admin_id = %s", aid)
+        upd = [x for x in logs if x["action"] == "persona_update"]
+        check(len(upd) == 1 and "personality" in upd[0]["details"] and new in upd[0]["details"]
+              and len(upd[0]["details"]) <= 2000, "api: the log has persona_update", upd)
+
+        r = c.put(f"{P}/personality", headers=ah, json={"text": "Again", "version": None})
+        check(r.status_code == 409 and r.json() == {"detail": {
+            "code": "text_conflict", "message": "This text was changed by someone else. Reload to see it."}},
+              "api: a stale save is 409 text_conflict", f"{r.status_code} {r.text[:200]}")
+        o = c.get(P, headers=mh).json()["texts"]["personality"]["override"] or {}
+        check(o.get("text") == new, "api: the stale save changed nothing", o)
+        r = c.put(f"{P}/personality", headers=ah, json={"text": "Again", "version": 1, "extra": 1})
+        check(r.status_code == 422, "api: an unknown body field is refused", r.status_code)
+
+        r = c.put(f"{P}/personality", headers=ah, json={"text": "   ", "version": 1})
+        check(r.status_code == 422 and "The text cannot be empty" in str(r.json().get("detail")),
+              "api: blanks are 422 'The text cannot be empty'", f"{r.status_code} {r.text[:150]}")
+        r = c.put(f"{P}/personality", headers=ah, json={"text": "x" * 1501, "version": 1})
+        check(r.status_code == 422 and isinstance(r.json().get("detail"), str), "api: 1501 characters is 422",
+              f"{r.status_code} {r.text[:150]}")
+        r = c.put(f"{P}/personality", headers=ah, json={"text": "x" * 1500, "version": 1})
+        check(r.status_code == 200 and r.json().get("version") == 2, "api: 1500 characters is accepted",
+              f"{r.status_code} {r.text[:150]}")
+
+        r = c.put(f"{P}/personality", headers=ah, json={"text": persona.DEFAULT_PERSONALITY, "version": 2})
+        check(r.status_code == 200 and r.json() is None
+              and c.get(P, headers=mh).json()["texts"]["personality"]["override"] is None
+              and not db.sql("SELECT 1 FROM text_overrides WHERE key = 'persona_personality'"),
+              "api: saving the default with the version resets it (200, null)", f"{r.status_code} {r.text[:100]}")
+        logs = db.sql("SELECT action FROM admin_action_logs WHERE admin_id = %s", aid)
+        check(any(x["action"] == "persona_reset" for x in logs), "api: that reset is logged persona_reset")
+        r = c.put(f"{P}/personality", headers=ah, json={"text": persona.DEFAULT_PERSONALITY, "version": None})
+        check(r.status_code == 200 and r.json() is None, "api: the default with no override stores nothing")
+
+        r = c.put(f"{P}/personality", headers=ah, json={"text": new, "version": None})
+        ver = r.json().get("version") if r.status_code == 200 else 0
+        r = c.put(f"{P}/personality", headers=ah, json={"text": persona.DEFAULT_PERSONALITY, "version": None})
+        check(r.status_code == 409, "api: the default with a stale 'no override' version is 409", r.status_code)
+        r = c.delete(f"{P}/personality?version={ver + 5}", headers=ah)
+        check(r.status_code == 409, "api: a reset at a stale version is 409", r.status_code)
+        r = c.delete(f"{P}/personality?version={ver}", headers=ah)
+        check(r.status_code == 200 and r.json() == {"reset": True}, "api: a reset is 200", f"{r.status_code} {r.text[:100]}")
+        r = c.delete(f"{P}/personality?version={ver}", headers=ah)
+        check(r.status_code == 404, "api: resetting again is 404", r.status_code)
+        logs = db.sql("SELECT action FROM admin_action_logs WHERE admin_id = %s", aid)
+        check(sum(x["action"] == "persona_reset" for x in logs) == 2, "api: the DELETE is logged persona_reset")
+
+        r = c.put(f"{P}/tone", headers=ah, json={"text": "x", "version": None})
+        check(r.status_code == 404, "api: an unknown text is 404", r.status_code)
+        r = c.delete(f"{P}/tone?version=1", headers=ah)
+        check(r.status_code == 404, "api: resetting an unknown text is 404", r.status_code)
+        r = c.put("/api/admin/texts/persona_personality/en", headers=ah, json={"text": "x", "version": None})
+        check(r.status_code == 404, "api: the Texts tab API refuses a persona key", r.status_code)
+        r = c.get("/api/admin/texts", headers=mh)
+        check(r.status_code == 200 and not any(x["key"].startswith("persona_") for x in r.json()["texts"]),
+              "api: the Texts tab lists no persona key")
+
+        # Review Focus 4: Myanmar round-trips identically
+        my = "ကိုတိုးပွား က ယဉ်ကျေးစွာ ပြောပါ။"
+        r = c.put(f"{P}/myanmar", headers=ah, json={"text": my, "version": None})
+        check(r.status_code == 200 and r.json().get("text") == my, "api: a Myanmar text is saved",
+              f"{r.status_code} {r.text[:100]}")
+        g = c.get(P, headers=mh).json()["texts"]["myanmar"]["override"] or {}
+        check(g.get("text") == my, "api: GET returns the Myanmar text identical", g)
+        c.delete(f"{P}/myanmar?version={g.get('version', 1)}", headers=ah)
+
+        # Review Focus 2: a stored row that no longer validates is shown with `invalid` (after the stub's 60 s reload)
+        db.sql("INSERT INTO text_overrides (key, lang, text, replaced_default, version, updated_by) "
+               "VALUES (%s, %s, %s, %s, 1, %s)", "persona_personality", "en", "y" * 1600,
+               persona.DEFAULT_PERSONALITY, "t@example.com")
+        o = None
+        for _ in range(25):
+            o = c.get(P, headers=mh).json()["texts"]["personality"]["override"]
+            if o:
+                break
+            time.sleep(3)
+        check(bool(o) and bool(o.get("invalid")) and o.get("version") == 1,
+              "api: a stored row that no longer validates is listed with invalid", o and str(o)[:150])
+        r = c.delete(f"{P}/personality?version={(o or {}).get('version', 1)}", headers=ah)
+        check(r.status_code == 200, "api: the invalid row is reset at its version", f"{r.status_code} {r.text[:100]}")
+        check(c.get(P, headers=mh).json()["texts"]["personality"]["override"] is None,
+              "api: nothing is left after that reset")
+    finally:
+        if ah is not None:
+            for which in ("personality", "myanmar"):
+                try:
+                    for ver in range(1, 5):
+                        if c.delete(f"{P}/{which}?version={ver}", headers=ah).status_code != 409:
+                            break
+                except Exception:  # noqa: BLE001
+                    pass
+        db.sql("DELETE FROM text_overrides WHERE key IN ('persona_personality', 'persona_myanmar')")
+        if made:
+            db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", made)
+            db.sql("DELETE FROM admins WHERE id = ANY(%s)", made)
+
+
+SECTIONS = {"store": section_store, "prompts": section_prompts, "api": section_api}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SECTIONS)
