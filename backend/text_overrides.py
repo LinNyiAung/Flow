@@ -90,8 +90,32 @@ def area(key: str) -> str:
     return "other"
 
 
+def _persona_which(key: str) -> Optional[str]:
+    """"personality" / "myanmar" when `key` is one of Ko Toe Pwar's two persona texts, else None."""
+    import persona
+    for which, k in persona.KEYS.items():
+        if k == key:
+            return which
+    return None
+
+
+def _default_text(key: str, lang: str) -> Optional[str]:
+    """The code default of (key, lang): a persona text (English only) or a notification/email text; None if none."""
+    which = _persona_which(key)
+    if which is not None:
+        import persona
+        return persona.default(which) if lang == persona.LANG else None
+    return defaults().get(key, {}).get(lang)
+
+
 def validate(key: str, lang: str, text: str) -> str:
     """The trimmed text; ValueError (one readable message) if it cannot be stored for (key, lang)."""
+    which = _persona_which(key)
+    if which is not None:
+        import persona
+        if lang != persona.LANG:
+            raise ValueError(f"Unknown text language: {lang}")
+        return persona.validate(text)
     known = defaults()
     if key not in known:
         raise ValueError(f"Unknown text: {key}")
@@ -131,12 +155,11 @@ def get(key: str, lang: str) -> Optional[str]:
 def rows() -> Dict[Tuple[str, str], dict]:
     """Copies of the stored rows for the admin listing, each with default_changed. A row that no longer validates is
     included with "invalid": the reason (it is not served; the editor can save over it or reset it)."""
-    known = defaults()
     out = {}
     for source in (_cache, _invalid):
         for k, row in source.items():
-            current = known.get(k[0], {}).get(k[1])
-            out[k] = {**row, "default_changed": row["replaced_default"] != current}
+            current = _default_text(k[0], k[1])
+            out[k] ={**row, "default_changed": row["replaced_default"] != current}
     return out
 
 
@@ -147,7 +170,6 @@ async def load() -> None:
     stored = await overrides_db.read_all()
     fresh: Dict[Tuple[str, str], dict] = {}
     broken: Dict[Tuple[str, str], dict] = {}
-    known = defaults()
     for row in stored:
         try:
             validate(row["key"], row["lang"], row["text"])
@@ -156,7 +178,7 @@ async def load() -> None:
             if token not in _warned:
                 _warned.add(token)
                 logger.warning("Ignoring the stored text override %s/%s: %s", row["key"], row["lang"], e)
-            if row["lang"] in known.get(row["key"], {}):
+            if _default_text(row["key"], row["lang"]) is not None:
                 broken[(row["key"], row["lang"])] = {**row, "invalid": str(e)}
             continue
         fresh[(row["key"], row["lang"])] = row
@@ -173,7 +195,7 @@ async def save(key: str, lang: str, text: str, expected_version: Optional[int], 
     `expected_version` is not the stored version (None: there must be no override yet)."""
     global _write_gen
     clean = validate(key, lang, text)
-    replaced = defaults()[key][lang]
+    replaced = _default_text(key, lang)
     _write_gen += 1
     try:
         row = await overrides_db.upsert(key, lang, clean, replaced, expected_version, admin_email)
