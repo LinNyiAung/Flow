@@ -357,6 +357,21 @@ export const requestAdminReset = (email) =>
 export const resetAdminPassword = (body) =>
   apiRequest('/api/admin/forgot-password/reset', { method: 'POST', body, auth: false });
 
+// ─── Ko Toe Pwar's personality and Myanmar style ──────────────────────────────
+/** { max, texts: { personality, myanmar } }, each { default, override: null | { text, version, default_changed, updated_by, updated_at, invalid? } }. */
+export const getPersona = (token) => apiRequest('/api/admin/persona', { token });
+
+/** which: 'personality' | 'myanmar'. Resolves to the override, or null when the text equals the default. 409 detail {code: 'text_conflict'}. */
+export const savePersona = (token, which, text, version) =>
+  apiRequest(`/api/admin/persona/${enc(which)}`, { token, method: 'PUT', body: { text, version } });
+
+/** Resolves to { reset: true }; 404 when nothing is saved; 409 detail {code: 'text_conflict'}. */
+export const resetPersona = (token, which, version) =>
+  apiRequest(`/api/admin/persona/${enc(which)}`, { token, method: 'DELETE', params: { version } });
+
+/** body: { kind: 'chat' | 'report', question, personality, myanmar }. Chat resolves to { answer }, report to { english, myanmar }. 429 try_limit, 502 ai_unavailable. */
+export const tryPersona = (token, body) => apiRequest('/api/admin/persona/try', { token, method: 'POST', body });
+
 // ─── Roles ────────────────────────────────────────────────────────────────────
 /** admin and super_admin can make changes; moderators are read-only. */
 export const canWrite = (role) => role === 'admin' || role === 'super_admin';
