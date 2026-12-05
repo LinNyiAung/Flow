@@ -8,6 +8,7 @@ import copy
 import json
 import os
 import sys
+import time
 from types import SimpleNamespace as NS
 
 # The in-process fakes only answer in fake mode (the stubbed server runs with the same flag).
@@ -4650,10 +4651,10 @@ async def usage_stats_checks():
     from datetime import UTC, datetime, timedelta
 
     import httpx
-    from sqlalchemy import delete
+    from sqlalchemy import delete, select
 
-    from sql.db import execute
-    from sql.tables import users
+    from sql.db import execute, fetch_all
+    from sql.tables import ai_usage, users
 
     c = httpx.Client(base_url="http://127.0.0.1:8765", timeout=60)
     db = __import__("pgcompat").get_db()
@@ -4695,10 +4696,23 @@ async def usage_stats_checks():
         r = chat()
         check(r.status_code == 200 and "Fake answer" in r.text, "usage_stats_include_claude: the claude chat answered",
               f"{r.status_code} {r.text[:200]}")
+        # The chat's usage row is written by its own task (runner._spawn_write) and can land after the stream ends, so
+        # wait for it in the table. The stats endpoint rounds each provider's cost to 4 decimals and one fake chat
+        # costs less than $0.0001, so the rounded total may not move: "grew" is checked on the unrounded row
+        # instead, and the endpoint only has to report claude and not go down.
+        deadline = time.monotonic() + 10
+        while True:
+            mine_rows = await fetch_all(select(ai_usage.c.estimated_cost_usd).where(
+                ai_usage.c.user_id == uid, ai_usage.c.provider == "claude"))
+            if mine_rows or time.monotonic() > deadline:
+                break
+            await asyncio.sleep(0.1)
+        added = sum(float(r["estimated_cost_usd"]) for r in mine_rows)
         after = stats().json()
         a = after.get("cost_by_provider", {})
-        check(a.get("claude", 0) > 0 and a.get("claude", 0) > b.get("claude", 0),
-              "usage_stats_include_claude: cost_by_provider['claude'] > 0 and grew", (b, a))
+        check(added > 0 and a.get("claude", 0) > 0 and a.get("claude", 0) >= b.get("claude", 0),
+              "usage_stats_include_claude: the chat's claude cost was recorded and cost_by_provider['claude'] reports it",
+              (b, a, added))
         check(all(isinstance(v, (int, float)) for v in a.values()) and abs(sum(a.values()) - after["total_cost_usd"]) < 0.001,
               "usage_stats: the provider costs add up to the total", (a, after["total_cost_usd"]))
 
