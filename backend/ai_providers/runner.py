@@ -120,10 +120,10 @@ def _rows(c: Completion, outcome: str) -> list[tuple[Completion, str]]:
 
 
 async def _track(feature: str, user_id: str | None, book_id: str | None, t: Target, c: Completion,
-                 fallback_from: str | None, outcome: str) -> None:
+                 fallback_from: str | None, outcome: str, unowned: bool = False) -> None:
     """The usage rows for this answer, recorded on the person (user_id) or a family book (book_id); nothing without
-    either."""
-    if not (user_id or book_id):
+    either, unless `unowned` (the admin panel's Try it): then with both NULL."""
+    if not (user_id or book_id or unowned):
         return
     for r, row_outcome in _rows(c, outcome):
         await track_ai_usage(user_id, FEATURES[feature].usage_type, AIProviderType(t.provider), t.model,
@@ -131,7 +131,7 @@ async def _track(feature: str, user_id: str | None, book_id: str | None, t: Targ
                              fallback_from=fallback_from, audio_seconds=r.audio_seconds,
                              audio_input_tokens=r.audio_input_tokens, cached_input_tokens=r.cached_input_tokens,
                              cache_write_tokens=r.cache_write_tokens, served_model=r.served_model,
-                             cost_estimated=r.estimated, outcome=row_outcome, book_id=book_id)
+                             cost_estimated=r.estimated, outcome=row_outcome, book_id=book_id, unowned=unowned)
 
 
 # Usage writes run as tasks so a cancelled request still completes them (the caller awaits them shielded, or, on the
@@ -155,19 +155,19 @@ def _spawn_write(coro) -> asyncio.Task:
 
 
 async def _record(feature: str, user_id: str | None, book_id: str | None, t: Target, c: Completion,
-                  fallback_from: str | None, outcome: str) -> None:
+                  fallback_from: str | None, outcome: str, unowned: bool = False) -> None:
     """Write the usage rows of this answer. If the caller is cancelled meanwhile the write still completes (shielded
     task), so a billed answer is recorded exactly once."""
-    if user_id or book_id:
-        await asyncio.shield(_spawn_write(_track(feature, user_id, book_id, t, c, fallback_from, outcome)))
+    if user_id or book_id or unowned:
+        await asyncio.shield(_spawn_write(_track(feature, user_id, book_id, t, c, fallback_from, outcome, unowned)))
 
 
 async def _rejected(feature: str, user_id: str | None, book_id: str | None, t: Target, c: Completion | None,
-                    failures: list[ProviderFailure]) -> None:
+                    failures: list[ProviderFailure], unowned: bool = False) -> None:
     """An answer that was billed but not used (refused, filtered, empty, unparseable): record what it cost, with
     the fallback_from of that attempt. No row when the answer carries no usage. Health is not touched."""
     if _billed(c):
-        await _record(feature, user_id, book_id, t, c, _fallback_from(failures), "rejected")
+        await _record(feature, user_id, book_id, t, c, _fallback_from(failures), "rejected", unowned)
 
 
 def _billed_before_error(e: BaseException) -> Completion | None:
@@ -197,14 +197,14 @@ def _record_cut_short(feature: str, user_id: str | None, book_id: str | None, t:
 
 
 async def _succeeded(feature: str, user_id: str | None, book_id: str | None, t: Target, c: Completion,
-                     failures: list[ProviderFailure]) -> str | None:
+                     failures: list[ProviderFailure], unowned: bool = False) -> str | None:
     """Clear the target's cool-off, record the usage and the success; returns fallback_from. Both writes run as
     shielded tasks: a request cancelled from here on (a client that leaves as the answer completes) still records
     the usage, once, and still saves the provider's last success."""
     health.mark_success(t)
     fallback_from = _fallback_from(failures)
     persist = _spawn_write(health.persist_success(t))
-    await _record(feature, user_id, book_id, t, c, fallback_from, "used")
+    await _record(feature, user_id, book_id, t, c, fallback_from, "used", unowned)
     await asyncio.shield(persist)
     return fallback_from
 
@@ -212,7 +212,7 @@ async def _succeeded(feature: str, user_id: str | None, book_id: str | None, t: 
 async def run(feature: str, *, user_id: str | None, book_id: str | None = None,
               call: Callable[[ProviderClient, Target], Awaitable[Completion]],
               parse: Callable[[Completion], T] = lambda c: c,
-              background: bool = False, allow_empty: bool = False) -> RunResult[T]:
+              background: bool = False, allow_empty: bool = False, unowned: bool = False) -> RunResult[T]:
     """Try each target of the feature's chain until one gives a usable answer.
 
     Provider failures (see errors.classify) cool the target off and move on; an UnusableAnswer (refusal,
@@ -222,7 +222,8 @@ async def run(feature: str, *, user_id: str | None, book_id: str | None = None,
     transcribes to ""); it is still tracked as usage. Raises AllProvidersFailed when every target failed.
 
     Whose usage it is: `user_id`, the person, or `book_id`, a family book (its insights, their translations and its
-    AI-made budgets); at most one is set, and with neither nothing is recorded.
+    AI-made budgets); at most one is set, and with neither nothing is recorded. `unowned=True` (the admin panel's
+    Try it, which has no user and no book) records the usage with both NULL instead.
     """
     failures: list[ProviderFailure] = []
     for t in _targets(feature):
@@ -239,12 +240,12 @@ async def run(feature: str, *, user_id: str | None, book_id: str | None = None,
                 value = parse(c)  # may raise UnusableAnswer
             except UnusableAnswer as e:
                 # billed even though unusable: the answer itself, or what a `call` passed with its UnusableAnswer
-                await _rejected(feature, user_id, book_id, t, c if c is not None else e.completion, failures)
+                await _rejected(feature, user_id, book_id, t, c if c is not None else e.completion, failures, unowned)
                 failures.append(_unusable(t, e))
                 break
             except Exception as e:
                 # requests a `call` was billed for before this error (e.g. translation chunks): record them
-                await _rejected(feature, user_id, book_id, t, _billed_before_error(e), failures)
+                await _rejected(feature, user_id, book_id, t, _billed_before_error(e), failures, unowned)
                 f = classify(e, t.provider, t.model)
                 if f is None:
                     raise  # request-level: no fallback, no health change
@@ -255,7 +256,7 @@ async def run(feature: str, *, user_id: str | None, book_id: str | None = None,
                 failures.append(f)
                 break
             else:
-                fallback_from = await _succeeded(feature, user_id, book_id, t, c, failures)
+                fallback_from = await _succeeded(feature, user_id, book_id, t, c, failures, unowned)
                 return RunResult(value, t, fallback_from, c)
     raise AllProvidersFailed(failures)
 

@@ -330,7 +330,131 @@ def section_api():
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", made)
 
 
-SECTIONS = {"store": section_store, "prompts": section_prompts, "api": section_api}
+def section_try():
+    import types
+    import httpx
+    import persona
+    import persona_try
+    import stubenv
+    from ai_providers.types import Completion
+    from test_texts import _admin
+
+    # the sample book is made-up text: no real person in it
+    ctx, wk = persona_try.SAMPLE_CHAT_CONTEXT, persona_try.SAMPLE_WEEKLY_CONTEXT
+    check("K845,000" in ctx and "New phone" in ctx and "K262,500" in ctx and "K1,200,000" in ctx,
+          "try: the sample chat book has the made-up figures")
+    check("K845,000" in wk and "New phone" in wk and "Food" in wk, "try: the sample week has the made-up figures")
+    emails = [r["email"] for r in db.sql("SELECT email FROM users LIMIT 50")] if db.sql(
+        "SELECT 1 FROM information_schema.tables WHERE table_name = 'users'") else []
+    names = [r["name"] for r in db.sql("SELECT name FROM users WHERE name IS NOT NULL LIMIT 50")] if emails else []
+    # (single-word names such as "budget" are ordinary words, so only full names with a space are compared)
+    check(not any(e and e in ctx + wk for e in emails) and not any(n and " " in n.strip() and n in ctx + wk for n in names),
+          "try: no test user's email or name is in the sample book")
+
+    # try_chat passes the drafts and the sample book to the runner, with no owner
+    seen = {}
+
+    class FakeClient:
+        async def complete(self, model, prompt, **kw):
+            seen["prompt"] = prompt
+            return Completion("fake answer", 1, 1, "stop")
+
+    async def fake_run(feature, **kw):
+        seen["feature"], seen["kw"] = feature, kw
+        c = await kw["call"](FakeClient(), types.SimpleNamespace(provider="openai", model="m"))
+        return types.SimpleNamespace(value=kw.get("parse", lambda x: x)(c), completion=c)
+
+    real = persona_try._runner.run
+    persona_try._runner.run = fake_run
+    try:
+        out = _backend_async(lambda: persona_try.try_chat("How am I doing?", "PX", "MY"))
+    finally:
+        persona_try._runner.run = real
+    p = seen.get("prompt")
+    check(out == "fake answer" and seen.get("feature") == "chat", "try: try_chat returns the answer text", out)
+    check(p is not None and "🐘 YOUR PERSONALITY:\nPX" in p.system and "🗣️ HOW YOU SPEAK MYANMAR:\nMY" in p.system
+          and "How am I doing?" in p.user and "K845,000" in p.user,
+          "try: try_chat sends the drafts in the system prompt and the sample book + question as the user part")
+    check(seen["kw"].get("user_id") is None and seen["kw"].get("unowned") is True,
+          "try: try_chat runs with user_id=None, unowned=True", seen["kw"])
+
+    c = httpx.Client(base_url=BASE, timeout=120)
+    made = []
+    T = "/api/admin/persona/try"
+    try:
+        mh, mid = _admin(c, "moderator")
+        ah, aid = _admin(c, "admin")
+        made += [mid, aid]
+        body = {"kind": "chat", "question": "How am I doing?", "personality": "Be cheerful.", "myanmar": "Be polite."}
+
+        r = c.post(T, headers=mh, json=body)
+        check(r.status_code == 403, "try: a moderator cannot try", r.status_code)
+        check(c.post(T, json=body).status_code in (401, 403), "try: no token is refused")
+
+        before = db.sql("SELECT count(*) AS n FROM ai_usage WHERE user_id IS NULL AND book_id IS NULL")[0]["n"]
+        r = c.post(T, headers=ah, json=body)
+        a = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and isinstance(a.get("answer"), str) and a["answer"].strip(),
+              "try: an admin's chat try answers", f"{r.status_code} {r.text[:200]}")
+        import time
+        time.sleep(1)
+        after = db.sql("SELECT count(*) AS n FROM ai_usage WHERE user_id IS NULL AND book_id IS NULL")[0]["n"]
+        check(after == before + 1, "try: the chat try is recorded with no user and no book", (before, after))
+        check(not db.sql("SELECT 1 FROM text_overrides WHERE key IN ('persona_personality', 'persona_myanmar')")
+              and c.get("/api/admin/persona", headers=mh).json()["texts"]["personality"]["override"] is None,
+              "try: nothing is stored")
+
+        r = c.post(T, headers=ah, json={"kind": "report", "question": None,
+                                        "personality": "Be cheerful.", "myanmar": "Be polite."})
+        a = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and str(a.get("english", "")).strip() and str(a.get("myanmar", "")).strip(),
+              "try: a report try gives english and myanmar", f"{r.status_code} {r.text[:200]}")
+
+        for name, bad in (("no question", {**body, "question": None}), ("blank question", {**body, "question": "   "}),
+                          ("501-char question", {**body, "question": "q" * 501}),
+                          ("empty personality", {**body, "personality": "  "}),
+                          ("long myanmar", {**body, "myanmar": "m" * 1501}),
+                          ("unknown kind", {**body, "kind": "other"}), ("extra field", {**body, "x": 1})):
+            r = c.post(T, headers=ah, json=bad)
+            check(r.status_code == 422, f"try: {name} is 422", f"{r.status_code} {r.text[:120]}")
+        r = c.post(T, headers=ah, json={**body, "question": "  hi  "})
+        check(r.status_code == 200, "try: a padded question is trimmed and accepted", r.status_code)
+
+        # Review Focus 5: every provider fails -> 502 ai_unavailable, nothing saved
+        stubenv.set_fake_ai(openai="billing", gemini="billing", claude="billing")
+        try:
+            r = c.post(T, headers=ah, json=body)
+            check(r.status_code == 502 and r.json() == {"detail": {
+                "code": "ai_unavailable",
+                "message": "Ko Toe Pwar couldn't answer just now. Try again in a moment."}},
+                  "try: every provider failing is 502 ai_unavailable", f"{r.status_code} {r.text[:200]}")
+            r = c.post(T, headers=ah, json={**body, "kind": "report"})
+            check(r.status_code == 502 and r.json()["detail"]["code"] == "ai_unavailable",
+                  "try: a failing report try is 502 ai_unavailable", f"{r.status_code} {r.text[:200]}")
+        finally:
+            stubenv.clear_fake_ai()
+        check(not db.sql("SELECT 1 FROM text_overrides WHERE key IN ('persona_personality', 'persona_myanmar')"),
+              "try: nothing saved after a failure")
+
+        # the 31st accepted try in an hour is refused (fresh admin: a clean limiter)
+        lh, lid = _admin(c, "admin")
+        made.append(lid)
+        codes = [c.post(T, headers=lh, json=body).status_code for _ in range(31)]
+        r = c.post(T, headers=lh, json=body)
+        check(codes[:30] == [200] * 30 and codes[30] == 429, "try: the 31st try within the hour is 429", codes)
+        check(r.status_code == 429 and r.json() == {"detail": {
+            "code": "try_limit", "message": "That's 30 tries in the last hour. Try again later."}},
+              "try: the limit answer", f"{r.status_code} {r.text[:200]}")
+        r = c.post(T, headers=lh, json={**body, "question": ""})
+        check(r.status_code == 422, "try: a validation failure is 422 even over the limit", r.status_code)
+    finally:
+        stubenv.clear_fake_ai()
+        if made:
+            db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", made)
+            db.sql("DELETE FROM admins WHERE id = ANY(%s)", made)
+
+
+SECTIONS = {"store": section_store, "prompts": section_prompts, "api": section_api, "try": section_try}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SECTIONS)

@@ -264,19 +264,20 @@ async def track_ai_usage(
     cost_estimated: bool = False,
     outcome: str = "used",
     book_id: str | None = None,
+    unowned: bool = False,
 ):
     """Track AI API usage and cost. `fallback_from` names the provider that failed before this one answered.
 
     Whose spend it is, exactly one of: `user_id`, the person (their own AI work, and work on their personal book), or
     `book_id`, a family book (its weekly / monthly insights, their translations and its AI-made budgets; the row's
-    user_id is then NULL).
+    user_id is then NULL). With `unowned=True` and neither set (the admin panel's Try it) the row has both NULL.
 
     The keyword-only details (see calculate_cost) are stored with the row so a later price change can be re-applied
     exactly (scripts/recalculate_ai_costs.py). `outcome`: "used" (the answer the user got), "rejected" (billed, but
     refused/empty/unparseable, so the next provider was asked) or "cancelled" (a stream that ended early after text
     started). `cost_estimated`: the tokens or the duration were estimated rather than reported by the provider.
     """
-    if bool(user_id) == bool(book_id):
+    if bool(user_id) == bool(book_id) and not (unowned and not user_id and not book_id):
         logger.error(f"Error tracking AI usage: exactly one of user_id ({user_id}) and book_id ({book_id}) must be set")
         return None
     try:
