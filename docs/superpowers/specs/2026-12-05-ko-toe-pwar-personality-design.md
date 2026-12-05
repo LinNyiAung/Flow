@@ -32,8 +32,9 @@ There is no single personality text. It is spread over the AI instructions:
 
 Two texts the owner edits in the admin panel:
 
-1. **Personality**: how he behaves in any language: warmth, encouragement, celebrating progress, honesty when unsure,
-   no shaming, how he turns down non-money questions (the manner; the rule itself stays locked).
+1. **Personality**: how he behaves in any language: warmth, encouragement, celebrating progress, no shaming.
+   (Planning call: "say so honestly when unsure", "you may say you are an AI" and the kind money-only refusal stay
+   locked, because they protect honesty and scope; the personality text cannot remove them.)
 2. **How he speaks Myanmar**: register, polite forms, how he refers to himself, and the money words he uses.
 
 Where each goes:
