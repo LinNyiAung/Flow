@@ -56,7 +56,7 @@ class AIUsageResponse(BaseModel):
 
 class UserAIUsageStats(BaseModel):
     # One spender: a person (user_id), a family book's own spend (book_id; user_name "Family · <name>") or every
-    # deleted family's spend (both None, user_name "Deleted family").
+    # deleted family's spend (both None, user_name "No owner (deleted family or admin Try it)").
     user_id: Optional[str] = None
     book_id: Optional[str] = None
     user_name: str

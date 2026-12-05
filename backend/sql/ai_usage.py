@@ -3,7 +3,7 @@
 Whose spend a row is: `user_id`, a person (their own AI work and work on their personal book), or `book_id` with
 user_id NULL, a family book's own AI work (its insights, their translations, its AI-made budgets). A person's rows go
 with their account (ON DELETE CASCADE); a deleted family's rows stay with both NULL (book_id ON DELETE SET NULL), so
-the admin totals keep their cost and the per-user report shows it as one "Deleted family" row.
+the admin totals keep their cost and the per-user report shows it as one "No owner" row (the admin's Try it spend has no owner either).
 """
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -16,7 +16,7 @@ from sql.tables import ai_usage, books, families, family_members, users
 
 c = ai_usage.c
 
-DELETED_FAMILY = "Deleted family"
+DELETED_FAMILY = "No owner (deleted family or admin Try it)"
 
 # The book whose own spend a row is (NULL for a person's spend): the report's second grouping key beside user_id.
 _BOOK_KEY = case((c.user_id.is_(None), c.book_id))
@@ -142,7 +142,7 @@ async def per_user_stats(start: Optional[datetime], end: Optional[datetime], sor
                          skip: int, limit: int) -> List[Dict[str, Any]]:
     """One row per spender, ordered by sort_by desc: a person (user_id set, book_id None), a family book's own spend
     (book_id set, user_id None, labelled as its family) and, when there is any, one row for every deleted family's
-    spend (both None, user_name "Deleted family"). Each row has user_name and user_email (see _labels)."""
+    spend (both None, user_name "No owner (deleted family or admin Try it)"). Each row has user_name and user_email (see _labels)."""
     metrics = {
         "total_requests": func.count().label("total_requests"),
         "total_tokens": func.coalesce(func.sum(c.total_tokens), 0).label("total_tokens"),

@@ -344,6 +344,38 @@ def section_try():
     check("K845,000" in ctx and "New phone" in ctx and "K262,500" in ctx and "K1,200,000" in ctx,
           "try: the sample chat book has the made-up figures")
     check("K845,000" in wk and "New phone" in wk and "Food" in wk, "try: the sample week has the made-up figures")
+    # the sample chat book adds up: all-time income minus expenses is the total balance
+    import re
+    kv = {m[0]: int(m[1].replace(",", "")) for m in re.findall(
+        r"(Total Balance|Income \(all time\)|Expenses \(all time\)): K([\d,]+)\.00", ctx)}
+    check(len(kv) == 3 and kv["Income (all time)"] - kv["Expenses (all time)"] == kv["Total Balance"],
+          "try: the sample chat book's income minus expenses equals its total balance", kv)
+
+    # the report try is bounded: a too-slow report answers 502 ai_unavailable (forced in-process with a short bound)
+    import persona_admin_routes as par
+    from fastapi import HTTPException
+
+    async def slow_report(personality, myanmar):
+        await asyncio.sleep(5)
+        return {}
+
+    real_report, real_bound = par.persona_try.try_report, par.REPORT_TRY_TIMEOUT
+    par.persona_try.try_report, par.REPORT_TRY_TIMEOUT = slow_report, 0.05
+    par._tries.pop("timeout-admin", None)
+    got = None
+    try:
+        body_t = par.TryBody(kind="report", personality="P", myanmar="M")
+        try:
+            _backend_async(lambda: par.try_persona(body_t, {"_id": "timeout-admin"}))
+        except HTTPException as e:
+            got = e
+    finally:
+        par.persona_try.try_report, par.REPORT_TRY_TIMEOUT = real_report, real_bound
+        par._tries.pop("timeout-admin", None)
+    check(got is not None and got.status_code == 502 and got.detail["code"] == "ai_unavailable",
+          "try: a report try over the time bound is 502 ai_unavailable",
+          None if got is None else (got.status_code, got.detail))
+
     emails = [r["email"] for r in db.sql("SELECT email FROM users LIMIT 50")] if db.sql(
         "SELECT 1 FROM information_schema.tables WHERE table_name = 'users'") else []
     names = [r["name"] for r in db.sql("SELECT name FROM users WHERE name IS NOT NULL LIMIT 50")] if emails else []
@@ -417,6 +449,12 @@ def section_try():
                           ("unknown kind", {**body, "kind": "other"}), ("extra field", {**body, "x": 1})):
             r = c.post(T, headers=ah, json=bad)
             check(r.status_code == 422, f"try: {name} is 422", f"{r.status_code} {r.text[:120]}")
+            if name == "empty personality":
+                check(str(r.json().get("detail", "")).startswith("Personality: "),
+                      "try: the empty-text error names the Personality box", r.text[:120])
+            if name == "long myanmar":
+                check(str(r.json().get("detail", "")).startswith("How he speaks Myanmar: "),
+                      "try: the too-long error names the Myanmar box", r.text[:120])
         r = c.post(T, headers=ah, json={**body, "question": "  hi  "})
         check(r.status_code == 200, "try: a padded question is trimmed and accepted", r.status_code)
 

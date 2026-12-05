@@ -44,6 +44,7 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null); // { message, conflict }
   const [reloading, setReloading] = useState(false);
+  const [reloaded, setReloaded] = useState(false); // after a conflict the text was refetched: show the server's text beside the draft
 
   const dirty = value !== current;
   const empty = value.trim().length === 0;
@@ -63,6 +64,7 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
       setError(null);
       try {
         const res = await savePersona(token, spec.which, value, override ? override.version : null);
+        setReloaded(false);
         onSaved(spec.which, res); // null when the text equals the original: nothing stays stored
         notify('success', `${spec.title} saved`);
       } catch (err) {
@@ -83,6 +85,7 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
       setError(null);
       try {
         await resetPersona(token, spec.which, override.version);
+        setReloaded(false);
         onSaved(spec.which, null);
         notify('success', `${spec.title} reset to the original`);
       } catch (err) {
@@ -93,11 +96,17 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
     },
   });
 
+  // The draft stays; the server's current text is shown under the box so the redo is deliberate (as in the Texts tab).
   const reloadText = async () => {
     setReloading(true);
     const failed = await onReload();
     setReloading(false);
-    setError(failed ? { message: failed, conflict: true } : null);
+    if (failed) {
+      setError({ message: failed, conflict: true });
+    } else {
+      setError(null);
+      setReloaded(true);
+    }
   };
 
   return (
@@ -126,6 +135,13 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
           <span className="min-w-0 break-words">
             The saved text no longer fits ({override.invalid}), so the original is used. Fix it and save, or reset.
           </span>
+        </div>
+      )}
+      {reloaded && dirty && (
+        <div className="mt-2 p-2.5 bg-amber-500/5 border border-amber-500/20 rounded-lg text-xs text-amber-200">
+          <div className="font-semibold mb-1">Someone else changed this. The text on the server now (your typing is kept above):</div>
+          <div lang={spec.which === 'myanmar' ? 'my' : undefined} data-testid={`${id}-server-text`}
+            className="whitespace-pre-wrap break-words text-slate-300">{current}</div>
         </div>
       )}
       {override?.default_changed && !override.invalid && (

@@ -1,4 +1,5 @@
-"""Admin overrides of the server texts (notification_service.NOTIFICATION_TRANSLATIONS and the two emails).
+"""Admin overrides of the server texts (notification_service.NOTIFICATION_TRANSLATIONS and the two emails), and of
+Ko Toe Pwar's two persona texts (persona.KEYS: personality and Myanmar style, language "en", not listed by the Texts tab).
 
 The code defaults stay the source of truth; an override replaces one (key, language) text. Overrides live in the
 text_overrides table, are cached in this process and reloaded every 60 s (like app_control). `get` reads the cache

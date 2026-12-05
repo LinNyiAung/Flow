@@ -5,6 +5,7 @@ Moderators can view; admins and super admins can change. They are stored with th
 logic is in override_routes_common): each save and reset names the version the editor saw (a mismatch is a 409),
 saving text equal to the default stores nothing, and every change is written to the admin action log.
 """
+import asyncio
 import logging
 import time
 from collections import deque
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/api/admin/persona", tags=["admin", "persona"])
 TRY_LIMIT = 30                 # accepted tries per admin ...
 TRY_WINDOW_SECONDS = 60 * 60   # ... in any rolling hour
 MAX_QUESTION_CHARS = 500
+REPORT_TRY_TIMEOUT = 90        # seconds for the whole report try (write + translate), well above a normal two-call chain
 _tries: dict[str, deque] = {}  # admin id -> times of their accepted tries (in-process, like the server itself)
 
 
@@ -76,9 +78,12 @@ async def try_persona(body: TryBody, current_admin: dict = Depends(require_admin
     """Run draft texts on a made-up sample book. Reads no user's data, saves nothing; usage has no user and no book."""
     try:
         personality = persona.validate(body.personality)
+    except ValueError as e:
+        raise _unprocessable(f"Personality: {e}")
+    try:
         myanmar = persona.validate(body.myanmar)
     except ValueError as e:
-        raise _unprocessable(str(e))
+        raise _unprocessable(f"How he speaks Myanmar: {e}")
     question = (body.question or "").strip()
     if body.kind == "chat" and not 1 <= len(question) <= MAX_QUESTION_CHARS:
         raise _unprocessable(f"The question must be 1 to {MAX_QUESTION_CHARS} characters")
@@ -86,7 +91,9 @@ async def try_persona(body: TryBody, current_admin: dict = Depends(require_admin
     try:
         if body.kind == "chat":
             return {"answer": await persona_try.try_chat(question, personality, myanmar)}
-        return await persona_try.try_report(personality, myanmar)
+        return await asyncio.wait_for(persona_try.try_report(personality, myanmar), REPORT_TRY_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("Try it: the report took longer than %s s", REPORT_TRY_TIMEOUT)
     except AllProvidersFailed:
         logger.warning("Try it: every AI provider failed")
     except Exception:

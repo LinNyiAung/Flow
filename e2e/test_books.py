@@ -1404,7 +1404,7 @@ def section_ai_spend():
         return r.json() if r.status_code == 200 else []
 
     def deleted_cost():
-        rows = [u for u in users_report() if u.get("user_name") == "Deleted family"]
+        rows = [u for u in users_report() if u.get("user_name") == "No owner (deleted family or admin Try it)"]
         check(len(rows) <= 1 and all(u.get("user_id") is None and u.get("book_id") is None for u in rows),
               "ai spend: at most one 'Deleted family' row, with no user_id and no book_id", rows)
         return rows[0]["total_cost_usd"] if rows else 0.0

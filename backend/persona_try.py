@@ -30,7 +30,7 @@ MMK:
   💎 Allocated to Goals: K600,000.00
   ✨ Available Balance: K955,000.00
   📊 Food budget (monthly): K262,500.00 of K300,000.00 spent (87%)
-  📈 Income (all time): K1,200,000.00
+  📈 Income (all time): K2,400,000.00
   📉 Expenses (all time): K845,000.00
 
 📅 THIS MONTH:

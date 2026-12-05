@@ -189,7 +189,7 @@ const AIUsageStats = ({ token }) => {
     return () => { cancelled = true; };
   }, [token, sortBy, startDate, endDate, queryKey]);
 
-  // A person's records, or a family book's own; the "Deleted family" row has none.
+  // A person's records, or a family book's own; the "No owner" row has none.
   const detailPath = selectedUser ? aiUsageDetailPath(selectedUser) : null;
   const detailKey = detailPath ? `${detailPath}|${featureFilter}` : null;
   const detailLoading = detailKey !== null && detail.key !== detailKey;
