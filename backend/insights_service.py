@@ -589,10 +589,15 @@ FORMAT:
 - Money as in the data: K150,000 (MMK) with no decimals for kyat, $12.50 (USD), ฿300.00 (THB)."""
 
 
-def _build_weekly_system_prompt():
-    """Build system prompt for weekly insights generation"""
+def _build_weekly_system_prompt(personality: Optional[str] = None):
+    """Build system prompt for weekly insights generation. personality: None means the current saved text."""
+    import persona
     return f"""You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: a financial analyst. You write
 a weekly report on one user's own money, from the data you are given for the REPORT PERIOD.
+
+{persona.personality_block(personality)}
+
+{persona.PRIORITY_LINE}
 
 SECTIONS (each only when the data has something for it):
 1. **📊 Summary**: income, spending, net and number of transactions, per currency.
@@ -894,8 +899,15 @@ Toe Pwar နဲ့ စတင်အသုံးပြုနေပုံရပါ�
 *သင့်ငွေကြေး ခရီးစဉ် ဤနေရာမှ စတင်ပါသည်။ အောင်မြင်အောင် လုပ်ကြပါစို့!* 💪"""
 
 
-_TRANSLATION_SYSTEM_PROMPT = """You are a professional translator specializing in financial content.
+def translation_system_prompt(myanmar: Optional[str] = None) -> str:
+    """The report-translation system prompt. myanmar: the admin-editable speaking style; None means the saved text."""
+    import persona
+    return f"""You are a professional translator specializing in financial content.
 Translate the following financial insights from English to Myanmar (Burmese) language.
+
+{persona.myanmar_block(myanmar)}
+
+{persona.PRIORITY_LINE}
 
 CRITICAL RULES:
 1. Maintain ALL formatting including markdown (##, **, bullets, emojis)
@@ -903,22 +915,11 @@ CRITICAL RULES:
 3. Copy every number, percentage, date and amount exactly as written, in the same digits (don't convert them to
    Myanmar digits), with its currency sign or code unchanged (K, Ks, MMK, $, USD, ฿, THB). Keep names of goals,
    budgets, categories and people as written.
-4. Use natural, conversational Myanmar that feels native
-5. Keep emojis exactly as they are
-6. Maintain the same structure and sections
-7. Output ONLY the translation, with no preamble or commentary
+4. Keep emojis exactly as they are
+5. Maintain the same structure and sections
+6. Output ONLY the translation, with no preamble or commentary
 
-For financial terms:
-- Money: ငွေ
-- Balance: လက်ကျန်ငွေ
-- Income: ဝင်ငွေ
-- Expenses: ကုန်ကျစရိတ်
-- Savings: စုဆောင်းငွေ
-- Budget: ဘတ်ဂျက်
-- Goals: ရည်မှန်းချက်များ
-- Transaction: ငွေသွင်းထုတ်
-
-Translate naturally while keeping the professional yet friendly tone."""
+Translate naturally."""
 
 # Myanmar output is token-heavy (several tokens per Burmese syllable), so give the
 # translation plenty of room. Gemini 2.5 and Claude "thinking" tokens also count toward
@@ -959,7 +960,7 @@ def _split_markdown_sections(text: str, max_chars: int = TRANSLATION_CHUNK_CHARS
     return chunks
 
 
-def _translation_call(english_content: str):
+def _translation_call(english_content: str, myanmar: Optional[str] = None):
     """A runner `call` that translates `english_content` on ONE target, cut-off retry included.
 
     The single-shot attempt and, when it is cut off at the output limit (completion finish "length",
@@ -971,9 +972,10 @@ def _translation_call(english_content: str):
     error after some chunks, every request billed so far is recorded as "rejected".
     """
     feature = "insight_translation"
+    system = translation_system_prompt(myanmar)  # built once: the first attempt and every chunk retry share it
 
     async def translate(client, t, text):
-        prompt = Prompt(system=_TRANSLATION_SYSTEM_PROMPT, user=f"Translate this to Myanmar:\n\n{text}",
+        prompt = Prompt(system=system, user=f"Translate this to Myanmar:\n\n{text}",
                         max_tokens=TRANSLATION_MAX_TOKENS[t.provider], temperature=TRANSLATION_TEMPERATURE)
         return await _runner.default_call(prompt, feature)(client, t)
 
@@ -1308,10 +1310,15 @@ Start by adding your first transaction or creating a financial goal. The more da
         return None
 
 
-def _build_monthly_system_prompt():
-    """Build system prompt for monthly insights generation"""
+def _build_monthly_system_prompt(personality: Optional[str] = None):
+    """Build system prompt for monthly insights generation. personality: None means the current saved text."""
+    import persona
     return f"""You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: a financial analyst. You write
 a monthly report on one user's own money, from the data you are given for the REPORT PERIOD.
+
+{persona.personality_block(personality)}
+
+{persona.PRIORITY_LINE}
 
 SECTIONS (each only when the data has something for it):
 1. **📊 Summary**: income, spending, net and number of transactions, per currency.

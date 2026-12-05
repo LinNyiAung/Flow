@@ -574,7 +574,7 @@ def section_insight_prompts():
           "translation check: a changed amount (K150,000 -> K100,000) is rejected", ins.translation_problem(english, changed))
     check(ins.translation_problem(english, english) == "not Myanmar",
           "translation check: the English text echoed back is rejected", ins.translation_problem(english, english))
-    prompt = ins._TRANSLATION_SYSTEM_PROMPT
+    prompt = ins.translation_system_prompt()
     check("don't convert them to\n   Myanmar digits" in prompt or "don't convert them to Myanmar digits" in prompt.replace("\n   ", " "),
           "translation prompt: figures and currency signs are copied as written")
 

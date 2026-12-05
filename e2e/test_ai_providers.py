@@ -3733,11 +3733,11 @@ async def _insight_inprocess_checks(uid):
         import custom_insights_service as cis
         persona = "You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: "
         check(ins._build_weekly_system_prompt().startswith(persona) and ins._build_monthly_system_prompt().startswith(persona)
-              and cis.CUSTOM_SYSTEM_PROMPT.startswith(persona)
+              and cis.custom_system_prompt().startswith(persona)
               and "Toe Pwar AI" not in open(ins.__file__, encoding="utf-8").read()
               and "Toe Pwar AI" not in open(cis.__file__, encoding="utf-8").read(),
               "insights persona: weekly, monthly and custom insights are written by Ko Toe Pwar",
-              (ins._build_weekly_system_prompt()[:90], cis.CUSTOM_SYSTEM_PROMPT[:90]))
+              (ins._build_weekly_system_prompt()[:90], cis.custom_system_prompt()[:90]))
         from notification_service import translate as _nt
         keys = ("weekly_insights_msg", "monthly_insights_msg", "budget_auto_created_msg_ai")
         got = {(k, lang): _nt(k, lang, budget_name="Food") for k in keys for lang in ("en", "my")}

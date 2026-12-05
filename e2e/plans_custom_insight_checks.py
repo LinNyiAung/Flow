@@ -596,7 +596,7 @@ async def generation_checks(t, h):
               "keeps it reached")
 
         # ---- the prompt and the context
-        p = cis.CUSTOM_SYSTEM_PROMPT
+        p = cis.custom_system_prompt()
         heads = [p.find(x) for x in ("## Summary", "## What I found", "## What to do next")]
         check(-1 not in heads and heads == sorted(heads) and "[[NOT_FINANCE]]" in p and "450" in p and "English" in p
               and "table" in p.lower() and "$X.XX (USD)" in p,
@@ -654,7 +654,7 @@ async def generation_checks(t, h):
               and row["completed_at"] and h.used(uid) == 1,
               "run_report_ready: stored with provider, model, tokens; the use stays counted", row)
         prompt = str(stubenv.LAST_KWARGS.get("claude"))
-        check("## What to do next" in cis.CUSTOM_SYSTEM_PROMPT and "Spending: $250.00" in prompt
+        check("## What to do next" in cis.custom_system_prompt() and "Spending: $250.00" in prompt
               and "<<<Where can I save?>>>" in prompt and "[[NOT_FINANCE]]" in prompt,
               "run_report_context: the model gets the prompt, the computed figures and the instruction")
         check([n["type"] for n in notes_for(uid, rid)] == ["custom_insight_ready"],

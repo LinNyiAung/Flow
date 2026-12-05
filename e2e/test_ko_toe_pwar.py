@@ -106,7 +106,92 @@ def section_store():
         to._invalid.clear()
 
 
-SECTIONS = {"store": section_store}
+def section_prompts():
+    import ai_chatbot as ac
+    import custom_insights_service as cis
+    import insights_service as ins
+    import persona
+    import text_overrides as to
+
+    to._cache.clear()
+    to._invalid.clear()
+    today = "Tuesday, November 24, 2026"
+    chat = ac.financial_chatbot
+    pb, mb, prio = "🐘 YOUR PERSONALITY:\nPX-MARK", "🗣️ HOW YOU SPEAK MYANMAR:\nMY-MARK", persona.PRIORITY_LINE
+
+    personas = {
+        "chat": (lambda **k: chat._build_system_prompt(today, **k), "WHO YOU ARE"),
+        "chat family": (lambda **k: chat._build_system_prompt(today, family=True, **k), "WHO YOU ARE"),
+        "weekly": (lambda **k: ins._build_weekly_system_prompt(k.get("personality")), "SECTIONS"),
+        "monthly": (lambda **k: ins._build_monthly_system_prompt(k.get("personality")), "SECTIONS"),
+        "custom": (lambda **k: cis.custom_system_prompt(k.get("personality")), "SCOPE:"),
+    }
+    for name, (build, locked) in personas.items():
+        p = build(personality="PX-MARK")
+        i, j, k = p.find(pb), p.find(prio), p.find(locked)
+        check(0 < i < j < k, f"prompts: {name}: personality block, then the priority line, then the locked rules",
+              (i, j, k))
+        check(p.startswith("You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: "),
+              f"prompts: {name}: still opens with the identity line")
+        d = build()
+        check(persona.DEFAULT_PERSONALITY in d and persona.personality_block() in d,
+              f"prompts: {name}: the default personality with an empty cache")
+        if name.startswith("chat"):
+            check(persona.DEFAULT_MYANMAR in d, f"prompts: {name}: the default Myanmar style with an empty cache")
+        else:
+            check("HOW YOU SPEAK MYANMAR" not in p, f"prompts: {name}: has no Myanmar style block")
+
+    for name, build in (("chat", lambda **k: chat._build_system_prompt(today, **k)),
+                        ("chat family", lambda **k: chat._build_system_prompt(today, family=True, **k))):
+        p = build(myanmar="MY-MARK")
+        check(0 < p.find(mb) < p.find(prio), f"prompts: {name}: Myanmar block before the priority line")
+        check(p.find(pb.split("\n")[0]) < p.find(mb.split("\n")[0]) < p.find(prio),
+              f"prompts: {name}: personality block, then Myanmar block")
+
+    tp = ins.translation_system_prompt(myanmar="MY-MARK")
+    check(0 < tp.find(mb) < tp.find(prio) < tp.find("CRITICAL RULES"),
+          "prompts: translation: Myanmar block, priority line, then the critical rules")
+    check("YOUR PERSONALITY" not in tp, "prompts: translation: has no personality block")
+    check(persona.DEFAULT_MYANMAR in ins.translation_system_prompt(),
+          "prompts: translation: the default Myanmar style with an empty cache")
+    check("Copy every number" in tp and "Output ONLY the translation" in tp
+          and "4. Keep emojis exactly as they are" in tp and "6. Output ONLY" in tp
+          and "For financial terms:" not in tp and tp.endswith("Translate naturally."),
+          "prompts: translation: figure and output rules kept, rule 4 and the term list moved out")
+
+    c = chat._build_system_prompt(today)
+    check("If asked, you can say you are an AI assistant" in c and "say so honestly" in c,
+          "prompts: chat keeps the locked AI and honesty lines")
+    check(c.count("friendly young elephant") == 1 and persona.DEFAULT_PERSONALITY in c,
+          "prompts: chat: 'friendly young elephant' only inside the personality block")
+    for gone in ("Use natural, conversational Myanmar that feels native and friendly\n- For financial",
+                 "Celebrate staying within budget limits", "Celebrate progress and provide encouragement",
+                 "Be warm and encouraging in Myanmar - ", "Use respectful Myanmar expressions naturally \n"):
+        check(gone not in c, f"prompts: chat: moved line gone from the locked part: {gone[:40]!r}")
+
+    # Review Focus 1: braces, %, backslashes and a leading # must build and appear verbatim
+    odd = 'Say {name} 100% \\n# Hi'
+    for name, (build, _) in personas.items():
+        try:
+            p = build(personality=odd)
+            check(odd in p, f"prompts: {name}: a personality with braces, % and # appears verbatim")
+        except Exception as e:  # noqa: BLE001
+            check(False, f"prompts: {name}: a personality with braces, % and # builds", repr(e))
+    for name, build in (("chat", lambda **k: chat._build_system_prompt(today, **k)),
+                        ("translation", lambda **k: ins.translation_system_prompt(k.get("myanmar")))):
+        try:
+            check(odd in build(myanmar=odd), f"prompts: {name}: a Myanmar style with braces, % and # appears verbatim")
+        except Exception as e:  # noqa: BLE001
+            check(False, f"prompts: {name}: a Myanmar style with braces, % and # builds", repr(e))
+
+    # a saved text is the one served when no argument is given
+    to._cache[("persona_personality", "en")] = {"text": "SAVED-P"}
+    check("SAVED-P" in chat._build_system_prompt(today) and "SAVED-P" in cis.custom_system_prompt()
+          and "SAVED-P" in ins._build_weekly_system_prompt(), "prompts: None means the current saved text")
+    to._cache.clear()
+
+
+SECTIONS = {"store": section_store, "prompts": section_prompts}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(SECTIONS)

@@ -187,7 +187,14 @@ async def compute_figures(book_id: str, start: date, end: date) -> dict:
 
 # ---------------------------------------------------------------- prompt and context
 
-CUSTOM_SYSTEM_PROMPT = f"""You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: a financial analyst. You write a custom insight report about one user's own finances for a date range they picked.
+def custom_system_prompt(personality: Optional[str] = None) -> str:
+    """The custom-insight system prompt. personality: the admin-editable text; None means the current saved text."""
+    import persona
+    return f"""You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: a financial analyst. You write a custom insight report about one user's own finances for a date range they picked.
+
+{persona.personality_block(personality)}
+
+{persona.PRIORITY_LINE}
 
 SCOPE:
 - Answer only about the user's own finances in the given period, using the data you are given.
@@ -402,7 +409,7 @@ async def run_report(report_id: str) -> dict | None:
         context = build_custom_context(user, row.get("figures") or {}, goals, budgets, start, end, instruction_text(row),
                                        today=local_today(tz))
         result = await asyncio.wait_for(
-            run_insight_model(FEATURE, CUSTOM_SYSTEM_PROMPT, context, "Custom Insight", user_id=asker,
+            run_insight_model(FEATURE, custom_system_prompt(), context, "Custom Insight", user_id=asker,
                               book_id=None if asker else book_id, background=True),
             timeout=MODEL_TIMEOUT.total_seconds())
         text = (result.completion.text or "").strip()
