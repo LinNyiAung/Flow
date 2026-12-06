@@ -1185,6 +1185,11 @@ class AppLocalizations {
       'upgradeBillingMonthly': 'Monthly · {price}',
       'upgradeBillingYearly': 'Yearly · {price}',
       'upgradeRequestPriceChanged': 'The price has changed. Please check it and try again.',
+      'accountSuspendedTitle': 'Your account is suspended',
+      'accountSuspendedBody': 'You can\'t use Toe Pwar with this account right now. Your data is safe and has not been deleted. If you think this is a mistake, please contact us.',
+      'accountSuspendedCheckAgain': 'Check again',
+      'accountSuspendedStill': 'Your account is still suspended.',
+      'accountSuspendedBackToSignIn': 'Back to sign in',
       'ownerContactTitle': 'Contact us directly',
       'acceptedPaymentsTitle': 'We accept',
       'acceptedPaymentsSemantics': 'We accept KPay and WavePay',
@@ -2492,6 +2497,11 @@ class AppLocalizations {
       'upgradeBillingMonthly': 'လစဉ် · {price}',
       'upgradeBillingYearly': 'နှစ်စဉ် · {price}',
       'upgradeRequestPriceChanged': 'စျေးနှုန်း ပြောင်းလဲသွားပါသည်။ ပြန်စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။',
+      'accountSuspendedTitle': 'သင့်အကောင့်ကို ရပ်ဆိုင်းထားပါသည်',
+      'accountSuspendedBody': 'ဤအကောင့်ဖြင့် တိုးပွားကို ယခု အသုံးပြု၍ မရပါ။ သင့်ဒေတာများ လုံခြုံစွာ ရှိနေပြီး ဖျက်ထားခြင်း မရှိပါ။ မှားယွင်းနေသည်ဟု ထင်ပါက ကျွန်ုပ်တို့ထံ ဆက်သွယ်ပေးပါ။',
+      'accountSuspendedCheckAgain': 'ပြန်စစ်ကြည့်ရန်',
+      'accountSuspendedStill': 'သင့်အကောင့်ကို ရပ်ဆိုင်းထားဆဲ ဖြစ်ပါသည်။',
+      'accountSuspendedBackToSignIn': 'အကောင့်ဝင်ရန် ပြန်သွားရန်',
       'ownerContactTitle': 'ကျွန်ုပ်တို့ကို တိုက်ရိုက်ဆက်သွယ်ပါ',
       'acceptedPaymentsTitle': 'လက်ခံသော ငွေပေးချေမှု',
       'acceptedPaymentsSemantics': 'KPay နှင့် WavePay ဖြင့် ငွေပေးချေနိုင်ပါသည်',
@@ -3862,6 +3872,11 @@ class AppLocalizations {
   String get upgradeRequestViberInvalid => translate('upgradeRequestViberInvalid');
   String get upgradeRequestContactLineNoEmail => translate('upgradeRequestContactLineNoEmail');
   String get upgradeRequestThanks => translate('upgradeRequestThanks');
+  String get accountSuspendedTitle => translate('accountSuspendedTitle');
+  String get accountSuspendedBody => translate('accountSuspendedBody');
+  String get accountSuspendedCheckAgain => translate('accountSuspendedCheckAgain');
+  String get accountSuspendedStill => translate('accountSuspendedStill');
+  String get accountSuspendedBackToSignIn => translate('accountSuspendedBackToSignIn');
   String get ownerContactTitle => translate('ownerContactTitle');
   String get acceptedPaymentsTitle => translate('acceptedPaymentsTitle');
   String get acceptedPaymentsSemantics => translate('acceptedPaymentsSemantics');

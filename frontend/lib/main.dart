@@ -21,6 +21,7 @@ import 'package:frontend/providers/custom_insight_provider.dart';
 import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
+import 'package:frontend/screens/auth/suspended_screen.dart';
 import 'package:frontend/screens/budgets/budgets_screen.dart';
 import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
@@ -71,6 +72,23 @@ Route<void> authWrapperRoute() => MaterialPageRoute<void>(
       builder: (_) => const AuthWrapper(),
       settings: const RouteSettings(name: '/'),
     );
+
+/// The server refused [token] as a suspended account: shows the suspended
+/// screen in place of whatever is open (clears the stack, like a session
+/// expiry). Does nothing when the suspension was ignored (an older token) or
+/// already known.
+Future<void> handleAccountSuspendedSignal(
+  AuthProvider auth,
+  GlobalKey<NavigatorState> navigator,
+  String token,
+) async {
+  if (await auth.handleAccountSuspended(token)) {
+    navigator.currentState?.pushAndRemoveUntil(
+      authWrapperRoute(),
+      (route) => false,
+    );
+  }
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -164,6 +182,8 @@ class _MyAppState extends State<MyApp> {
     _authProvider.onLanguagePreference =
         (code) => _changeLanguage(Locale(code));
     ApiService.onSessionExpired = _handleSessionExpired;
+    ApiService.onAccountSuspended = (token) =>
+        unawaited(handleAccountSuspendedSignal(_authProvider, navigatorKey, token));
     // The plan (allowances, locks, trial) loads when a user signs in, after
     // every AI action, and when an admin changes the plan; what the server
     // reports is what the rest of the app treats as the user's plan.
@@ -245,7 +265,8 @@ class _MyAppState extends State<MyApp> {
   }
 
   void _refreshOnResume() {
-    if (_authProvider.isAuthenticated) {
+    // A suspended account has nothing to refresh; Check again asks the server.
+    if (_authProvider.isAuthenticated && _authProvider.suspended == null) {
       _authProvider.refreshUserSilently();
       _planProvider.refresh();
       _notificationProvider.fetchUnreadCount();
@@ -311,6 +332,7 @@ class _MyAppState extends State<MyApp> {
     _lifecycleListener?.dispose();
     FCMService().setOpenFromPushHandler(null);
     ApiService.onSessionExpired = null;
+    ApiService.onAccountSuspended = null;
     ApiService.onPlanUsageChanged = null;
     ApiService.onAppControlSignal = null;
     _appControlProvider.removeListener(_onAppControlChanged);
@@ -523,6 +545,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
           );
         }
         _showTesterSignIn = false;
+
+        // Step 0b: the account is suspended (a stored session the server refused,
+        // or a sign-in attempt). Before the restore retry, login and home.
+        if (authProvider.suspended != null) return const SuspendedScreen();
 
         // ── Step 1: restore failed for a transient reason (timeout /
         // offline / 5xx): the token is kept, offer retry instead of login.
