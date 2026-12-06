@@ -7,6 +7,7 @@ import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/fcm_service.dart';
+import 'package:frontend/services/pending_fcm_unregister.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,12 +34,22 @@ void main() {
     Future<http.Response> suspended() async => http.Response(_suspendedBody(), 423);
     Future<http.Response> signedIn() async => http.Response(jsonEncode(userJson), 200);
 
+    late List<String> requested; // "METHOD path" of every call
+    late int fcmDeleteStatus;
+
     setUp(() {
       PlatformInfo.isWeb = false;
       SharedPreferences.setMockInitialValues({'access_token': 'tok-a'});
       meAnswers = [suspended];
+      requested = [];
+      fcmDeleteStatus = 200;
       ApiService.httpClientOverride = MockClient((request) async {
+        requested.add('${request.method} ${request.url.path}');
         switch (request.url.path) {
+          case '/api/auth/fcm-token':
+            return fcmDeleteStatus == 423
+                ? http.Response(_suspendedBody(), 423)
+                : http.Response('{}', fcmDeleteStatus);
           case '/api/auth/me':
             final answer =
                 meAnswers.length > 1 ? meAnswers.removeAt(0) : meAnswers.first;
@@ -107,6 +118,37 @@ void main() {
       expect(await auth.checkSuspendedAgain(), SuspendedCheck.cleared);
       expect(auth.suspended, isNull);
       expect(auth.isAuthenticated, isTrue);
+    });
+
+    test('check again with a user already loaded re-registers pushes and keeps trial state', () async {
+      meAnswers = [
+        () async => http.Response(jsonEncode({...userJson, 'is_trial': true, 'trial_ends_at': '2030-01-01T00:00:00Z'}), 200),
+        signedIn,
+      ];
+      final auth = await restored();
+      expect(auth.isAuthenticated, isTrue);
+      expect(await auth.handleAccountSuspended('tok-a'), isTrue);
+      expect(auth.suspended, AccountSuspension.withSession);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      requested.clear();
+
+      expect(await auth.checkSuspendedAgain(), SuspendedCheck.cleared);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(auth.suspended, isNull);
+      expect(auth.user!.isTrial, isTrue);
+      expect(requested, contains('POST /api/auth/update-fcm-token'));
+    });
+
+    test('signing out while suspended does not save an FCM unregister to retry', () async {
+      meAnswers = [signedIn];
+      final auth = await restored();
+      await auth.handleAccountSuspended('tok-a');
+      fcmDeleteStatus = 423;
+      await auth.logout();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(requested, contains('DELETE /api/auth/fcm-token'));
+      expect(await PendingFcmUnregister.load(), isNull);
     });
 
     test('check again: still suspended', () async {
@@ -178,6 +220,16 @@ void main() {
           MockClient((request) async => http.Response(_suspendedBody(code: 'locked'), 423));
       await expectLater(ApiService.getCurrentUser(), throwsA(isA<ApiException>()));
       expect(signalled, isEmpty);
+    });
+
+    test('a 423 on change-password and delete-account signals', () async {
+      for (final path in ['/api/auth/change-password', '/api/auth/delete-account']) {
+        signalled.clear();
+        final request = http.Request('POST', Uri.parse('https://x.test$path'))
+          ..headers['Authorization'] = 'Bearer tok-a';
+        await ApiService.checkAccountSuspended(request, 423, _suspendedBody());
+        expect(signalled, ['tok-a'], reason: path);
+      }
     });
 
     test('a 423 for a token that is no longer stored does not signal', () async {

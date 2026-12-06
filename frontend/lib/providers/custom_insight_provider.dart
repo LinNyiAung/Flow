@@ -230,8 +230,14 @@ class CustomInsightProvider with ChangeNotifier {
       _syncPolling();
       notifyListeners();
       if (givenBack) _onUsageChanged();
-    } catch (_) {
+    } catch (e) {
       // A missed poll is not an error to show; the next one tries again.
+      // A suspended account never finishes the report: stop calling until
+      // load() restarts polling.
+      if (e is ApiException && e.isAccountSuspended) {
+        _timer?.cancel();
+        _timer = null;
+      }
     } finally {
       // An old generation's poll must not clear the new generation's flag.
       if (gen == _generation) _polling = false;

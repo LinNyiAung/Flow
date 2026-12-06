@@ -220,7 +220,7 @@ class _MyAppState extends State<MyApp> {
         tap.type,
         subjectId: tap.subjectId,
         family: tap.family,
-        signedIn: _authProvider.isAuthenticated,
+        signedIn: _authProvider.isAuthenticated && _authProvider.suspended == null,
       );
 
   void _retryPushOpen() => FCMService().retryPendingOpen();

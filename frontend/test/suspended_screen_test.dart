@@ -44,6 +44,22 @@ class _FakeAuth extends AuthProvider {
     return check;
   }
 
+  /// Sign-in refused as suspended, like the real provider.
+  bool loginRefusedAsSuspended = false;
+
+  @override
+  Future<bool> login({required String email, required String password}) async {
+    if (!loginRefusedAsSuspended) return super.login(email: email, password: password);
+    _suspension = AccountSuspension.atSignIn;
+    notifyListeners();
+    return false;
+  }
+
+  void suspend() {
+    _suspension = AccountSuspension.withSession;
+    notifyListeners();
+  }
+
   @override
   void backToSignIn() {
     _suspension = null;
@@ -161,6 +177,39 @@ void main() {
       await tester.pumpAndSettle();
       expect(auth.logouts, 1);
       expect(find.byType(LoginScreen), findsOneWidget);
+    });
+
+    testWidgets('a snackbar left by the failing screen is cleared when the suspended screen appears',
+        (tester) async {
+      final auth = _FakeAuth(null);
+      await _pump(tester, const AuthWrapper(), auth: auth);
+      ScaffoldMessenger.of(tester.element(find.byType(LoginScreen)))
+          .showSnackBar(const SnackBar(content: Text('raw server line')));
+      await tester.pump();
+      expect(find.text('raw server line'), findsOneWidget);
+
+      auth.suspend();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SuspendedScreen), findsOneWidget);
+      expect(find.text('raw server line'), findsNothing);
+    });
+
+    testWidgets('a pushed login refused as suspended resets to the root', (tester) async {
+      final navigatorKey = GlobalKey<NavigatorState>();
+      final auth = _FakeAuth(null)..loginRefusedAsSuspended = true;
+      await _pump(tester, const Scaffold(body: Text('root-route')), auth: auth, navigatorKey: navigatorKey);
+      navigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const LoginScreen()));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoginScreen), findsOneWidget);
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'a@b.com');
+      await tester.enterText(find.byType(TextFormField).at(1), 'pw');
+      await tester.tap(find.text(en.signIn));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(find.text('root-route'), findsOneWidget);
     });
 
     testWidgets('Check again cleared moves past the suspended screen', (tester) async {

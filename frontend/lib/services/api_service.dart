@@ -467,12 +467,13 @@ class ApiService {
 
   /// Called with the request's bearer token when an authenticated request is
   /// refused with 423 `account_suspended` while that token is still the
-  /// stored one. Set by the auth provider.
+  /// stored one. Set by the app root (main.dart).
   static void Function(String token)? onAccountSuspended;
 
   /// Fires [onAccountSuspended] for a 423 `account_suspended` refusal. Like
-  /// [checkSessionInvalidated], it ignores the sign-in style auth paths and a
-  /// late answer for a token that is no longer the stored one.
+  /// [checkSessionInvalidated], it ignores a late answer for a token that is
+  /// no longer the stored one. Unlike it, it does not skip change-password and
+  /// delete-account: a 423 there is not "wrong password".
   @visibleForTesting
   static Future<void> checkAccountSuspended(
     http.BaseRequest request,
@@ -484,7 +485,6 @@ class ApiService {
     if (callback == null) return;
     final usedToken = _bearerToken(request.headers['Authorization']);
     if (usedToken == null) return;
-    if (_sessionCheckExemptPaths.any(request.url.path.startsWith)) return;
     if (ApiException.codeOf(body) != accountSuspendedCode) return;
     if (await getToken() != usedToken) return;
     callback(usedToken);

@@ -36,6 +36,11 @@ class _SuspendedScreenState extends State<SuspendedScreen> {
   void initState() {
     super.initState();
     _loadContact();
+    // The screen that got the 423 may have shown the server's line as a
+    // snackbar on the root messenger; it must not linger here.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    });
   }
 
   Future<void> _loadContact() async {

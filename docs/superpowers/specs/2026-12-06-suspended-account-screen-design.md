@@ -141,9 +141,8 @@ appeared mid-use and "Check again" could never work. The owner chose the small s
 
 ## Deploy
 
-Server deploy (the suspend change above, no migration) plus an app release (Android rebuild). Either can go first:
-the old app with the new server shows the server's line on every screen as it did before; the new app with the old
-server signs a suspended person out as before.
+Server deploy (the suspend change above, no migration) plus an app release (Android rebuild). Ship the app first, then the server.
+With the old app, the new server makes a restart while suspended land on the "can't reach the server" retry screen (the old server sent it to sign-in).
 
 ## Left to the builder
 

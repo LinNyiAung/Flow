@@ -171,7 +171,8 @@ class AuthProvider with ChangeNotifier {
           // 401/403: that session is gone server-side — nothing left to
           // unregister with it. Anything else: keep it for the next try.
           if (ApiService.isSessionRejection(e) ||
-              (e is ApiException && e.statusCode == 403)) {
+              (e is ApiException &&
+                  (e.statusCode == 403 || e.isAccountSuspended))) {
             await PendingFcmUnregister.clearIfAuthToken(pending.authToken);
           } else {
             debugPrint('Pending FCM unregister failed, will retry: $e');
@@ -593,7 +594,8 @@ class AuthProvider with ChangeNotifier {
     debugPrint('Could not unregister FCM token: $error');
     // A rejected token can never unregister anything — don't retry it.
     if (ApiService.isSessionRejection(error) ||
-        (error is ApiException && error.statusCode == 403)) {
+        (error is ApiException &&
+            (error.statusCode == 403 || error.isAccountSuspended))) {
       return;
     }
     try {
@@ -799,8 +801,17 @@ class AuthProvider with ChangeNotifier {
       if (_user == null) {
         _adoptRestoredUser(user, superseded);
       } else {
-        _user = user;
+        final previous = _user!;
+        // /api/auth/me carries no trial state (see refreshUserSilently).
+        _user = user.id == previous.id && !user.isTrial
+            ? user.copyWith(
+                isTrial: previous.isTrial,
+                trialEndsAt: previous.trialEndsAt,
+              )
+            : user;
         _suspended = null;
+        // Suspending forgot this phone's push registration: add it back.
+        unawaited(_registerFcmFor(user.id));
       }
       notifyListeners();
       return SuspendedCheck.cleared;

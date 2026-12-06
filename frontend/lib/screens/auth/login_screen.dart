@@ -247,7 +247,14 @@ class _LoginScreenState extends State<LoginScreen> {
         password: _passwordController.text,
       );
 
-      if (!success || !mounted) return;
+      if (!mounted) return;
+      // Refused as suspended: the suspended screen is showing underneath a
+      // pushed login, so reset to the root to reveal it.
+      if (!success && !widget.embedded && authProvider.suspended != null) {
+        Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
+        return;
+      }
+      if (!success) return;
       // When shown by AuthWrapper (the root route), AuthWrapper itself
       // switches to the force-update check / HomeScreen. When this login
       // screen was pushed on top of something else, go back to a single

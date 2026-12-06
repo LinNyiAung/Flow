@@ -439,6 +439,25 @@ void main() {
       p.dispose();
     });
 
+    test('polling stops when the account is suspended', () async {
+      final client = FakeClient()
+        ..createResult = CustomInsightCreateResult(report: report('r1', 'pending'), reused: false)
+        ..listError = ApiException('Suspended',
+            statusCode: 423, code: ApiService.accountSuspendedCode);
+      final p = CustomInsightProvider(
+        client: client,
+        pollInterval: const Duration(milliseconds: 10),
+        onUsageChanged: () {},
+      );
+      await p.create(anyRequest());
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final calls = client.listCalls;
+      expect(calls, greaterThan(0));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(client.listCalls, calls);
+      p.dispose();
+    });
+
     test('a report that turns ready does not refresh usage and drops its cached detail', () async {
       final client = FakeClient()
         ..createResult = CustomInsightCreateResult(
