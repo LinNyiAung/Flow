@@ -3,6 +3,8 @@
 Refused with HTTP 423 and {"detail": {"code": "account_suspended", "message": <text in the person's language>}} at
 sign-in and on every authenticated request (utils.get_current_user). Never 401 or 403, so the app can tell a
 suspension from an expired session. users.suspended_at is the one source of truth (NULL: not suspended).
+Suspending keeps the person's sessions (only their push devices are forgotten), so the app can show its suspended
+screen and come back after an unsuspend, while every request is refused.
 """
 from typing import Any, Mapping
 

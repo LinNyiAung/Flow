@@ -133,7 +133,6 @@ def section_guard():
             from sql import users as users_db
             ok1 = await users_db.suspend(p["id"], "e2e reason", admin_id, datetime.now(UTC))
             ok2 = await users_db.suspend(p["id"], "again", admin_id, datetime.now(UTC))
-            await users_db.sign_out_everywhere(p["id"])
             return ok1, ok2
         first, second = _backend_async(suspend)
         check(first is True and second is False, "guard: suspend is True once, False when already suspended",
@@ -156,8 +155,13 @@ def section_guard():
         check(r.status_code == 401 and r.json().get("detail") == "Incorrect email or password",
               "guard: a wrong password on a suspended account is still 401", f"{r.status_code} {r.text[:200]}")
 
-        r = c.get("/api/auth/me", headers=old_h)
-        check(r.status_code == 401, "guard: the old token is signed out (401, not 423)", f"{r.status_code}")
+        r1 = c.get("/api/auth/me", headers=old_h)
+        r2 = c.post("/api/auth/renew-session", headers=old_h)
+        for r, what in ((r1, "/me"), (r2, "renew-session")):
+            d = _detail(r) or {}
+            check(r.status_code == 423 and d.get("code") == "account_suspended" and d.get("message") == MY_MSG,
+                  f"guard: a token issued before the suspension is refused with 423 on {what}",
+                  f"{r.status_code} {r.text[:200]}")
 
         async def issue():
             from auth_routes import _issue_token
@@ -196,6 +200,8 @@ def section_guard():
               f"{up} {again}")
         r = c.post("/api/auth/login", json={"email": p["email"], "password": PW})
         check(r.status_code == 200, "guard: after unsuspend the person signs in", f"{r.status_code} {r.text[:200]}")
+        r = c.get("/api/auth/me", headers=old_h)
+        check(r.status_code == 200, "guard: after unsuspend the old token works again", f"{r.status_code}")
         row = db.sql("SELECT suspended_at, suspended_reason, suspended_by FROM users WHERE id = %s", p["id"])[0]
         check(row["suspended_at"] is None and row["suspended_reason"] is None and row["suspended_by"] is None,
               "guard: unsuspend clears the record", str(row))
@@ -343,7 +349,10 @@ def section_actions():
         check(r.status_code == 200 and r.json() == {"devices_removed": 0}, "actions: a second sign-out removes none",
               r.text[:200])
 
-        # suspend
+        # suspend (the person signs in again first: the sign-out above ended the old token)
+        r = c.post("/api/auth/login", json={"email": p["email"], "password": PW})
+        susp_h = {"Authorization": "Bearer " + (r.json().get("access_token", "") if r.status_code == 200 else "")}
+        check(c.get("/api/auth/me", headers=susp_h).status_code == 200, "actions: the person signed in again before suspend")
         _add_device(uid, "ua-tok-3")
         for bad in ({"reason": ""}, {"reason": "   "}, {"reason": "r" * 501}, {}):
             r = c.post(url + "/suspend", headers=ah, json=bad)
@@ -356,7 +365,10 @@ def section_actions():
         check(row["suspended_reason"] == "spam" and row["suspended_by"] == admin_id,
               "actions: the reason and admin are stored", str(row))
         check(not db.sql("SELECT 1 FROM user_devices WHERE user_id = %s", uid), "actions: suspend removes the devices")
-        check(c.get("/api/auth/me", headers=p["h"]).status_code == 401, "actions: the old token is 401 after suspend")
+        r = c.get("/api/auth/me", headers=susp_h)
+        d = _detail(r) or {}
+        check(r.status_code == 423 and d.get("code") == "account_suspended",
+              "actions: the token kept through suspend gets 423 account_suspended", f"{r.status_code} {r.text[:200]}")
         logs = _logs(uid, "user_suspended")
         check(len(logs) == 1 and "spam" in (logs[0]["details"] or ""), "actions: the suspension is logged with the reason",
               str(logs))
@@ -388,6 +400,8 @@ def section_actions():
         r = c.post(url + "/unsuspend", headers=ah)
         check(r.status_code == 200, "actions: unsuspend is 200", f"{r.status_code} {r.text[:200]}")
         check(len(_logs(uid, "user_unsuspended")) == 1, "actions: the unsuspend is logged")
+        check(c.get("/api/auth/me", headers=susp_h).status_code == 200,
+              "actions: after unsuspend that same token works again")
         r = c.post(url + "/unsuspend", headers=ah)
         d = _detail(r) or {}
         check(r.status_code == 409 and d.get("code") == "not_suspended",

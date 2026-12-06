@@ -115,7 +115,7 @@ async def suspend_user(body: SuspendBody, user_id: str = Path(...), current_admi
     now = datetime.now(UTC)
     if not await users_db.suspend(user_id, body.reason, current_admin["_id"], now):
         raise _conflict("already_suspended", "This person is already suspended.")
-    await users_db.sign_out_everywhere(user_id)
+    await devices_db.remove_all(user_id)
     await _log(current_admin, "user_suspended", user, body.reason)
     return {"suspended_at": now, "suspended_reason": body.reason}
 
