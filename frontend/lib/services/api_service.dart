@@ -23,6 +23,7 @@ import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/report.dart';
 import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/platform/streaming_client.dart';
+import 'package:frontend/utils/contact_details.dart';
 import 'package:frontend/utils/date_parsing.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
@@ -115,6 +116,10 @@ class ApiException implements Exception {
       return null;
     }
   }
+
+  /// The server refused this account because it is suspended (HTTP 423).
+  bool get isAccountSuspended =>
+      statusCode == 423 && code == ApiService.accountSuspendedCode;
 
   @override
   String toString() => 'Exception: $message';
@@ -319,9 +324,12 @@ class _ApiClient extends http.BaseClient {
 
     if (response.statusCode == 401 ||
         response.statusCode == 403 ||
+        response.statusCode == 423 ||
         response.statusCode == 503) {
       final body = utf8.decode(bytes, allowMalformed: true);
-      if (response.statusCode != 503) {
+      if (response.statusCode == 423) {
+        await ApiService.checkAccountSuspended(request, response.statusCode, body);
+      } else if (response.statusCode != 503) {
         await ApiService.checkSessionInvalidated(request, response.statusCode, body);
       }
       ApiService.checkAppControlSignal(response.statusCode, body);
@@ -452,6 +460,34 @@ class ApiService {
         (statusCode == 503 && code == 'maintenance')) {
       callback();
     }
+  }
+
+  /// The refusal code for a suspended account (HTTP 423).
+  static const String accountSuspendedCode = 'account_suspended';
+
+  /// Called with the request's bearer token when an authenticated request is
+  /// refused with 423 `account_suspended` while that token is still the
+  /// stored one. Set by the auth provider.
+  static void Function(String token)? onAccountSuspended;
+
+  /// Fires [onAccountSuspended] for a 423 `account_suspended` refusal. Like
+  /// [checkSessionInvalidated], it ignores the sign-in style auth paths and a
+  /// late answer for a token that is no longer the stored one.
+  @visibleForTesting
+  static Future<void> checkAccountSuspended(
+    http.BaseRequest request,
+    int statusCode,
+    String body,
+  ) async {
+    if (statusCode != 423) return;
+    final callback = onAccountSuspended;
+    if (callback == null) return;
+    final usedToken = _bearerToken(request.headers['Authorization']);
+    if (usedToken == null) return;
+    if (_sessionCheckExemptPaths.any(request.url.path.startsWith)) return;
+    if (ApiException.codeOf(body) != accountSuspendedCode) return;
+    if (await getToken() != usedToken) return;
+    callback(usedToken);
   }
 
   /// The book every call works on: Family mode sends `X-Book: family`, so
@@ -1085,6 +1121,19 @@ class ApiService {
     }
   }
 
+  /// The owner's contact details from the public plan endpoint (no sign-in
+  /// needed), so a suspended person can reach the owner.
+  static Future<OwnerContact> getPublicOwnerContact() async {
+    final response = await _client.get(Uri.parse('$baseUrl/api/plan/public'));
+
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(response.body);
+      return OwnerContact.fromJson(decoded is Map ? decoded['owner_contact'] : null);
+    } else {
+      throw apiError(response, 'Failed to get contact details');
+    }
+  }
+
   /// Asks the owner for [plan] (Plus or Pro); [note] and [viberNumber] (the
   /// number to reach the user on; 422 when it is not a number) are optional. A request
   /// that is already pending is replaced. The server answers 400 (with a
@@ -1486,6 +1535,7 @@ class ApiService {
           throw ApiException(timeoutMessage);
         }
         await checkSessionInvalidated(request, response.statusCode, response.body);
+        await checkAccountSuspended(request, response.statusCode, response.body);
         checkAppControlSignal(response.statusCode, response.body);
         throw apiError(response, 'Failed to start streaming chat');
       }
