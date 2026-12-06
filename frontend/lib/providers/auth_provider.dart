@@ -11,8 +11,16 @@ import '../models/plan_status.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
 
+/// Why the "account suspended" screen shows: the person holds a stored
+/// session ([withSession]) or was refused at sign-in ([atSignIn], no token).
+enum AccountSuspension { withSession, atSignIn }
+
+/// The answer of [AuthProvider.checkSuspendedAgain].
+enum SuspendedCheck { cleared, stillSuspended, unreachable }
+
 class AuthProvider with ChangeNotifier {
   User? _user;
+  AccountSuspension? _suspended;
   bool _isLoading = false;
   String? _error;
   bool _isAuthChecking = true;
@@ -67,6 +75,9 @@ class AuthProvider with ChangeNotifier {
   bool get sessionRestoreFailed => _sessionRestoreFailed;
   String? get sessionRestoreError => _sessionRestoreError;
   User? get user => _user;
+
+  /// Null unless the server refused this account as suspended (HTTP 423).
+  AccountSuspension? get suspended => _suspended;
   bool get isLoading => _isLoading;
   String? get error => _error;
   bool get isAuthenticated => _user != null;
@@ -415,6 +426,12 @@ class AuthProvider with ChangeNotifier {
       _setLoading(false);
       return false;
     } catch (e) {
+      if (e is ApiException && e.isAccountSuspended) {
+        // No token was stored; the suspended screen replaces the login form.
+        _suspended = AccountSuspension.atSignIn;
+        _setLoading(false);
+        return false;
+      }
       _setError(_cleanError(e));
       _setLoading(false);
       return false;
@@ -502,6 +519,7 @@ class AuthProvider with ChangeNotifier {
     // Drop every trace of the previous user from memory first so nothing
     // can render it again (e.g. Bob seeing Alice's AI insight).
     _user = null;
+    _suspended = null;
     _error = null;
     _pendingVerificationEmail = null;
     _sessionRestoreFailed = false;
@@ -605,6 +623,7 @@ class AuthProvider with ChangeNotifier {
     final wasSignedIn = _user != null;
     ApiService.cancelChatStream();
     _user = null;
+    _suspended = null;
     // Definitely signed out: show login, not the "can't reach server" retry.
     _sessionRestoreFailed = false;
     _sessionRestoreError = null;
@@ -696,16 +715,7 @@ class AuthProvider with ChangeNotifier {
         final user = await ApiService.getCurrentUser();
         // A login / logout may have happened while /me was in flight.
         if (!superseded() && await ApiService.getToken() == token) {
-          _onUserSignedIn(user);
-          _user = user;
-          _sessionRestoreFailed = false;
-          _sessionRestoreError = null;
-          // Renew first, so the device registers with the token it will
-          // keep using; not awaited, so the start is not held up by it.
-          unawaited(() async {
-            await _renewSessionIfDue();
-            if (!superseded()) await _registerFcmFor(user.id);
-          }());
+          _adoptRestoredUser(user, superseded);
         }
       } else {
         _sessionRestoreFailed = false;
@@ -715,7 +725,14 @@ class AuthProvider with ChangeNotifier {
       }
     } catch (e) {
       if (!superseded() && _user == null) {
-        if (ApiService.isSessionRejection(e)) {
+        if (e is ApiException && e.isAccountSuspended) {
+          // Suspended, not signed out: keep the token, no retry screen.
+          if (await ApiService.getToken() == token && !superseded()) {
+            _suspended = AccountSuspension.withSession;
+            _sessionRestoreFailed = false;
+            _sessionRestoreError = null;
+          }
+        } else if (ApiService.isSessionRejection(e)) {
           // Signed out (the global session handler also clears it).
           _sessionRestoreFailed = false;
           _sessionRestoreError = null;
@@ -732,6 +749,74 @@ class AuthProvider with ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// A successful session restore: loads [user] and, without holding the
+  /// start up, renews the token and registers this device for pushes.
+  void _adoptRestoredUser(User user, bool Function() superseded) {
+    _onUserSignedIn(user);
+    _user = user;
+    _suspended = null;
+    _sessionRestoreFailed = false;
+    _sessionRestoreError = null;
+    // Renew first, so the device registers with the token it will keep
+    // using.
+    unawaited(() async {
+      await _renewSessionIfDue();
+      if (!superseded()) await _registerFcmFor(user.id);
+    }());
+  }
+
+  /// The server refused [token] as a suspended account (HTTP 423). Only acts
+  /// if [token] is still the stored token, so a late answer for an older
+  /// session never suspends a newer one. Returns true when it newly set
+  /// [suspended]; false (and no notification) when ignored or already
+  /// suspended.
+  Future<bool> handleAccountSuspended(String token) async {
+    if (_suspended != null) return false;
+    if (await ApiService.getToken() != token) return false;
+    // The check may have run while another answer set it.
+    if (_suspended != null) return false;
+    _suspended = AccountSuspension.withSession;
+    _sessionRestoreFailed = false;
+    _sessionRestoreError = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// "Check again" on the suspended screen: asks the server who this is.
+  /// A network or server failure keeps the token and the screen.
+  Future<SuspendedCheck> checkSuspendedAgain() async {
+    final generation = _authGeneration;
+    bool superseded() => generation != _authGeneration;
+    final token = await ApiService.getToken();
+    if (token == null) return SuspendedCheck.unreachable;
+    try {
+      final user = await ApiService.getCurrentUser();
+      if (superseded() || await ApiService.getToken() != token) {
+        return SuspendedCheck.unreachable;
+      }
+      if (_user == null) {
+        _adoptRestoredUser(user, superseded);
+      } else {
+        _user = user;
+        _suspended = null;
+      }
+      notifyListeners();
+      return SuspendedCheck.cleared;
+    } catch (e) {
+      if (e is ApiException && e.isAccountSuspended) {
+        return SuspendedCheck.stillSuspended;
+      }
+      return SuspendedCheck.unreachable;
+    }
+  }
+
+  /// Leaves the suspended screen that was shown at sign-in.
+  void backToSignIn() {
+    if (_suspended != AccountSuspension.atSignIn) return;
+    _suspended = null;
+    notifyListeners();
   }
 
   Future<bool> claimFreeTrial() async {

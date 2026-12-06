@@ -1,7 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/platform/platform_info.dart';
+import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/fcm_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +17,133 @@ String _suspendedBody({String code = 'account_suspended'}) => jsonEncode({
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('auth provider', () {
+    const userJson = {
+      'id': 'u1',
+      'name': 'Test',
+      'email': 'test@example.com',
+      'created_at': '2026-01-01T00:00:00Z',
+      'is_verified': true,
+    };
+
+    /// The answers to `GET /api/auth/me`, in order (the last one repeats).
+    late List<Future<http.Response> Function()> meAnswers;
+
+    Future<http.Response> suspended() async => http.Response(_suspendedBody(), 423);
+    Future<http.Response> signedIn() async => http.Response(jsonEncode(userJson), 200);
+
+    setUp(() {
+      PlatformInfo.isWeb = false;
+      SharedPreferences.setMockInitialValues({'access_token': 'tok-a'});
+      meAnswers = [suspended];
+      ApiService.httpClientOverride = MockClient((request) async {
+        switch (request.url.path) {
+          case '/api/auth/me':
+            final answer =
+                meAnswers.length > 1 ? meAnswers.removeAt(0) : meAnswers.first;
+            return answer();
+          case '/api/auth/login':
+            return http.Response(_suspendedBody(), 423);
+          default:
+            return http.Response('{}', 200);
+        }
+      });
+      FCMService().setTokenForTest('push-1');
+    });
+
+    tearDown(() {
+      PlatformInfo.isWeb = kIsWeb;
+      ApiService.httpClientOverride = null;
+      FCMService().setTokenForTest(null);
+    });
+
+    Future<AuthProvider> restored() async {
+      final auth = AuthProvider();
+      await auth.checkAuthStatus();
+      return auth;
+    }
+
+    test('restore answered 423 suspended: withSession, token kept, no retry screen', () async {
+      final auth = await restored();
+      expect(auth.suspended, AccountSuspension.withSession);
+      expect(auth.sessionRestoreFailed, isFalse);
+      expect(auth.isAuthenticated, isFalse);
+      expect(await ApiService.getToken(), 'tok-a');
+    });
+
+    test('login answered 423 suspended: atSignIn, no error, no token', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = AuthProvider();
+      final ok = await auth.login(email: 'a@b.com', password: 'pw');
+      expect(ok, isFalse);
+      expect(auth.suspended, AccountSuspension.atSignIn);
+      expect(auth.error, isNull);
+      expect(await ApiService.getToken(), isNull);
+    });
+
+    test('handleAccountSuspended ignores a token that is not stored', () async {
+      SharedPreferences.setMockInitialValues({'access_token': 'tok-b'});
+      final auth = AuthProvider();
+      expect(await auth.handleAccountSuspended('tok-a'), isFalse);
+      expect(auth.suspended, isNull);
+    });
+
+    test('handleAccountSuspended is idempotent', () async {
+      final auth = AuthProvider();
+      var notified = 0;
+      auth.addListener(() => notified++);
+      expect(await auth.handleAccountSuspended('tok-a'), isTrue);
+      expect(auth.suspended, AccountSuspension.withSession);
+      expect(notified, 1);
+      expect(await auth.handleAccountSuspended('tok-a'), isFalse);
+      expect(notified, 1);
+    });
+
+    test('check again: cleared goes back to a signed-in user', () async {
+      meAnswers = [suspended, signedIn];
+      final auth = await restored();
+      expect(auth.suspended, AccountSuspension.withSession);
+      expect(await auth.checkSuspendedAgain(), SuspendedCheck.cleared);
+      expect(auth.suspended, isNull);
+      expect(auth.isAuthenticated, isTrue);
+    });
+
+    test('check again: still suspended', () async {
+      final auth = await restored();
+      expect(await auth.checkSuspendedAgain(), SuspendedCheck.stillSuspended);
+      expect(auth.suspended, AccountSuspension.withSession);
+    });
+
+    test('check again offline keeps the token', () async {
+      final auth = await restored();
+      meAnswers = [() async => throw const SocketException('offline')];
+      expect(await auth.checkSuspendedAgain(), SuspendedCheck.unreachable);
+      expect(auth.suspended, AccountSuspension.withSession);
+      expect(await ApiService.getToken(), 'tok-a');
+    });
+
+    test('logout clears the suspension', () async {
+      final auth = await restored();
+      await auth.logout();
+      expect(auth.suspended, isNull);
+    });
+
+    test('backToSignIn clears atSignIn', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = AuthProvider();
+      await auth.login(email: 'a@b.com', password: 'pw');
+      expect(auth.suspended, AccountSuspension.atSignIn);
+      auth.backToSignIn();
+      expect(auth.suspended, isNull);
+    });
+
+    test('backToSignIn leaves a suspension that holds a session', () async {
+      final auth = await restored();
+      auth.backToSignIn();
+      expect(auth.suspended, AccountSuspension.withSession);
+    });
+  });
 
   group('client', () {
     late List<String> signalled;
