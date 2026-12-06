@@ -19,8 +19,9 @@
 
 ## Global Constraints
 
-- App only: no server, database or admin-panel change. The 423 body is
-  `{"detail": {"code": "account_suspended", "message": ...}}` (`backend/account_guard.py`).
+- Tasks 1-3 are app only. Task 4 (added after the manual check) is the one server change; no database or
+  admin-panel change. The 423 body is `{"detail": {"code": "account_suspended", "message": ...}}`
+  (`backend/account_guard.py`).
 - Never show the admin's suspension reason. No Ko Toe Pwar mascot on the screen.
 - Every new text exists in English and Myanmar (`localization_service.dart`, both maps plus a getter).
 - A network or server failure while suspended never signs out and never removes the stored token.
@@ -193,6 +194,40 @@
   (green).
 - [ ] **Step 5: Commit.** `feat(app): suspended account screen`
 
+### Task 4: Suspend keeps the sign-in (server)
+
+Added after the controller's manual check: the admin suspend action also signed the person out everywhere, so the app
+got 401 "session expired" instead of 423 and the suspended screen could never show mid-use. The owner chose this
+change (spec section "Server change").
+
+**Files:**
+- Modify: `backend/user_admin_routes.py` `suspend_user` (around line 118): replace
+  `await users_db.sign_out_everywhere(user_id)` with forgetting the push devices only, `await devices_db.remove_all(user_id)`
+  (`from sql import devices as devices_db`). Keep the order: suspend, forget devices, log.
+- Modify: `backend/account_guard.py` module docstring: one sentence that suspending keeps the person's sessions (so
+  the app can show its suspended screen and come back after unsuspend) while every request is refused.
+- Test: `e2e/test_user_admin.py`.
+
+**Interfaces:**
+- Consumes: `devices_db.remove_all(user_id)` (existing, `backend/sql/devices.py`).
+- Produces: after `POST /api/admin/users/{id}/suspend`, a token issued before the suspension gets 423
+  `account_suspended` (not 401) on every authenticated route, and works again after unsuspend.
+
+- [ ] **Step 1: Change the e2e checks first** (they fail against today's server):
+  - `section_guard`: drop the `sign_out_everywhere` call from the inner `suspend()` helper (it mimicked the route).
+    Replace the check "the old token is signed out (401, not 423)" with: the old token gets 423 `account_suspended`
+    with the Myanmar message on `GET /api/auth/me` and on `POST /api/auth/renew-session`. After the unsuspend step,
+    add: the old token gets 200 on `GET /api/auth/me`.
+  - `section_actions`: the person's token is already ended by the "sign out" step before "suspend". Sign the person
+    in again right before "suspend" and keep that header. Replace "the old token is 401 after suspend" with: that
+    token gets 423 `account_suspended` on `GET /api/auth/me`. Keep "suspend removes the devices". After the unsuspend
+    step, add: that same token gets 200 on `GET /api/auth/me`.
+- [ ] **Step 2: Run them and see them fail.** Restart the stub, then `python run_backend_suite.py` or the single file
+  from `C:\projects\Flow\e2e` (E2E_FAKE_AI=1, PYTHONIOENCODING=utf-8). Expect the new 423/200 checks to fail.
+- [ ] **Step 3: Implement** the route change and the docstring sentence.
+- [ ] **Step 4: Run them and see them pass**, then the full backend suite (green apart from date-dependent counts).
+- [ ] **Step 5: Commit.** `fix(server): suspending keeps the sign-in so the app can show its suspended screen`
+
 ## After the tasks (controller)
 
 - Check by hand against the local e2e stub, with the app on the web (the stub's 423 is real):
@@ -201,3 +236,4 @@
   - check a sign-in attempt while suspended;
   - check 360 px in both languages.
 - Release note line for the next app version: "A suspended account now sees a clear screen with how to contact us."
+- Deploy: server (Task 4, no migration) plus the app release.

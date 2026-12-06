@@ -24,8 +24,8 @@ The owner usually suspends someone who is actively using the app, so the signed-
 3. **How to reach the owner:** tappable contacts from the owner's details on the admin Plans page (email, Viber,
    Telegram, Facebook, Messenger).
 4. **A way forward:**
-   - **"Check again":** a suspension does not sign the person out. When the owner lifts it, one tap brings them back
-     into the app without a password.
+   - **"Check again":** a suspension does not sign the person out (after the server change below). When the owner
+     lifts it, one tap brings them back into the app without a password.
    - **"Sign out":** a shared phone can then sign in with another account.
 
 **Not shown:**
@@ -84,7 +84,7 @@ English and Myanmar, following the app language as every other screen does.
 
 **Contacts:**
 - Come from the existing public endpoint `GET /api/plan/public` (`owner_contact`; no sign-in needed; the website uses
-  it). The app gains a call for it. There is no server change.
+  it). The app gains a call for it.
 - Shown with the existing `OwnerContactBlock` widget.
 - If the call fails, or the owner set no contacts, the contact block is hidden and the rest of the screen still works.
 
@@ -98,9 +98,25 @@ English and Myanmar, following the app language as every other screen does.
 - Nothing in the background keeps calling the server and failing. Home and its screens are not built.
 - An older installed app keeps today's behaviour: it shows the server's line, as before.
 
+## Server change (added after the manual check; the owner chose it)
+
+The manual check found that the admin "Suspend" action also signed the person out everywhere
+(`user_admin_routes.suspend_user` called `users_db.sign_out_everywhere`, which bumps `password_version`). The session
+check runs before the suspension check, so a signed-in person got 401 "session expired", never 423: the screen never
+appeared mid-use and "Check again" could never work. The owner chose the small server change:
+
+- Suspend keeps the person's sign-in. It still forgets their phones for push notifications (`user_devices`).
+- Every authenticated request, token renewal included, is still refused with 423 while suspended, so nothing opens up.
+- After unsuspend, the same sign-in works again; "Check again" (or the next app start) registers the phone for pushes
+  again.
+- A token that expires during a long suspension can't be renewed (renewal is refused too). The person then lands on
+  the sign-in screen after the suspension is lifted, which is fine.
+- If the owner suspends someone because the account looks taken over, they can also press "Sign out everywhere" in
+  the admin panel; unsuspend alone brings back every phone that was signed in.
+
 ## Non-goals and anti-goals
 
-- No server, database or admin-panel change.
+- No database or admin-panel change. The only server change is the one above.
 - Not showing the admin's reason. No in-app appeal form.
 - Anti-goal: a suspended person ever lands on the "can't reach the server" retry screen, or sees raw 423 errors on
   ordinary screens.
@@ -125,7 +141,9 @@ English and Myanmar, following the app language as every other screen does.
 
 ## Deploy
 
-App release only (Android rebuild). The server already sends everything needed.
+Server deploy (the suspend change above, no migration) plus an app release (Android rebuild). Either can go first:
+the old app with the new server shows the server's line on every screen as it did before; the new app with the old
+server signs a suspended person out as before.
 
 ## Left to the builder
 
