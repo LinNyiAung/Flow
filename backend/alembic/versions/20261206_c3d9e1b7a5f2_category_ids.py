@@ -104,27 +104,13 @@ class _Builder:
         self.sub_id = {}  # (type, main name, sub name) -> id
         self.next_main_pos = defaultdict(int)  # type -> next main position
         self.next_sub_pos = defaultdict(int)  # main id -> next sub position
-        self.taken = defaultdict(set)  # (type, "main"|"sub") -> lowercased names in use
         self.transfer_sub = {}  # type -> id of the transfer category
 
     def _add(self, type_, parent_id, name, position, hidden, icon, key):
         cid = str(uuid.uuid4())
         self.rows.append({"id": cid, "type": type_, "parent_id": parent_id, "name": name, "name_my": None,
                           "position": position, "hidden": hidden, "icon": icon, "key": key})
-        self.taken[(type_, "main" if parent_id is None else "sub")].add(name.lower())
         return cid
-
-    def _unique(self, type_, level, name):
-        """`name`, or with a suffix when another category of the level already has it ignoring case (the names are
-        unique per type, case-insensitively)."""
-        taken = self.taken[(type_, level)]
-        if name.lower() not in taken:
-            return name
-        n, candidate = 1, f"{name} (old)"
-        while candidate.lower() in taken:
-            n += 1
-            candidate = f"{name} (old {n})"
-        return candidate
 
     def main(self, type_, name, hidden=False, icon=None, key=None):
         found = self.main_id.get((type_, name))
@@ -132,8 +118,7 @@ class _Builder:
             return found
         pos = self.next_main_pos[type_]
         self.next_main_pos[type_] += 1
-        cid = self._add(type_, None, name if not hidden else self._unique(type_, "main", name), pos, hidden,
-                        icon, key)
+        cid = self._add(type_, None, name, pos, hidden, icon, key)
         self.main_id[(type_, name)] = cid
         return cid
 
@@ -144,8 +129,7 @@ class _Builder:
         parent = self.main(type_, main_name, hidden=True)  # an unknown main: hidden
         pos = self.next_sub_pos[parent]
         self.next_sub_pos[parent] += 1
-        cid = self._add(type_, parent, name if not hidden else self._unique(type_, "sub", name), pos, hidden, None,
-                        key)
+        cid = self._add(type_, parent, name, pos, hidden, None, key)
         self.sub_id[(type_, main_name, name)] = cid
         return cid
 
@@ -186,9 +170,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id', name=op.f('pk_categories')),
         sa.UniqueConstraint('key', name=op.f('uq_categories_key')),
     )
-    op.execute("CREATE UNIQUE INDEX uq_categories_main_name ON categories (type, lower(name)) WHERE parent_id IS NULL")
+    # Unique among visible categories only: a legacy hidden category keeps its exact name, whatever it collides with.
+    op.execute("CREATE UNIQUE INDEX uq_categories_main_name ON categories (type, lower(name)) "
+               "WHERE parent_id IS NULL AND NOT hidden")
     op.execute("CREATE UNIQUE INDEX uq_categories_sub_name ON categories (type, lower(name)) "
-               "WHERE parent_id IS NOT NULL")
+               "WHERE parent_id IS NOT NULL AND NOT hidden")
     op.create_index('ix_categories_parent', 'categories', ['parent_id'], unique=False)
 
     # ---- the old leaf rows become mains and subs, in their order, with keys and icons by today's names
@@ -226,6 +212,10 @@ def upgrade() -> None:
     op.bulk_insert(_CATEGORIES, [r for r in b.rows if r["parent_id"] is not None])
 
     # ---- the new columns
+    # the name columns stay, nullable, until the code stops using them
+    op.alter_column('transactions', 'main_category', existing_type=sa.Text(), nullable=True)
+    op.alter_column('transactions', 'sub_category', existing_type=sa.Text(), nullable=True)
+    op.alter_column('budget_allocations', 'main_category', existing_type=sa.Text(), nullable=True)
     op.add_column('transactions', sa.Column('category_id', sa.Text(), nullable=True))
     op.create_foreign_key(op.f('fk_transactions_category_id_categories'), 'transactions', 'categories',
                           ['category_id'], ['id'])
@@ -296,6 +286,9 @@ def downgrade() -> None:
         "ORDER BY s.type, m.position, s.position")).mappings().all()
     rows = [dict(r) for r in keep]
 
+    op.alter_column('transactions', 'main_category', existing_type=sa.Text(), nullable=False)
+    op.alter_column('transactions', 'sub_category', existing_type=sa.Text(), nullable=False)
+    op.alter_column('budget_allocations', 'main_category', existing_type=sa.Text(), nullable=False)
     op.drop_constraint(op.f('fk_budget_allocations_category_id_categories'), 'budget_allocations', type_='foreignkey')
     op.drop_column('budget_allocations', 'category_id')
     op.drop_index(op.f('ix_transactions_category_id'), table_name='transactions')

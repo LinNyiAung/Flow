@@ -247,6 +247,19 @@ def _one(sql, *params):
     return rows[0] if rows else {}
 
 
+def _hold_ticks(ids):
+    """Mark the fixture book's recurring-transactions run as done for the days around today, so the stub server's
+    15-minute local-jobs tick leaves it alone. Otherwise a tick landing between an upgrade and its checks (it runs
+    for every book once it is past 06:00 local) creates the occurrence due today, and the fixed fixture dates
+    (parent last created 2026-10-03) read as changed. The migration creates local_job_runs, so call this after each
+    upgrade."""
+    today = datetime.now(UTC).date()
+    for offset in (-1, 0, 1):
+        db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES "
+               "('recurring_transactions', %s, %s, now()) ON CONFLICT DO NOTHING", ids["book"],
+               today + timedelta(days=offset))
+
+
 def _check_upgraded(ids, label):
     _check_types(f"migration ({label})", NEW_TYPES)
     _check_indexes(f"migration ({label})")
@@ -414,6 +427,7 @@ def section_migration():
         check(ok, "migration: upgrade head runs on the seeded old shape", out)
         if not ok:
             return
+        _hold_ticks(ids)
         _check_upgraded(ids, "upgrade")
         _check_api_shapes(ids)
 
@@ -428,6 +442,7 @@ def section_migration():
         ok, out = t.alembic("upgrade", "head")
         check(ok, "migration: upgrade head runs again", out)
         if ok:
+            _hold_ticks(ids)
             _check_upgraded(ids, "upgrade again")
             _check_api_round_trip(ids)
     finally:

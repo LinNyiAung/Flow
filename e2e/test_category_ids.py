@@ -146,6 +146,9 @@ def section_migration():
         _entry(book2, "outflow", MAIN1, SUB1, Decimal("12.50"))
         _entry(book2, "outflow", UNKNOWN_MAIN, UNKNOWN_SUB, Decimal("7.25"))
         _entry(book2, "outflow", MAIN1, KNOWN_MAIN_UNKNOWN_SUB, Decimal("3.10"))
+        # names that collide with a visible category: a known sub under the wrong main, and a sub differing only in case
+        _entry(book2, "outflow", MAIN2, SUB1, Decimal("4.40"))
+        _entry(book2, "outflow", MAIN1, SUB1.lower(), Decimal("5.50"))
         tr = str(uuid.uuid4())
         _entry(book1, "outflow", "Transfer", "Family wallet", 40, transfer_id=tr)
         _entry(book2, "inflow", "Transfer", "Family wallet", 40, transfer_id=tr)
@@ -206,6 +209,14 @@ def section_migration():
         ms = category("outflow", "Made-up Sub", category("outflow", MAIN2)["id"])
         check(bool(mm and mm["hidden"] and ms and ms["hidden"]),
               "migration: unknown budget-line names became hidden categories too", (mm, ms))
+
+        m2 = category("outflow", MAIN2)
+        wrong = category("outflow", SUB1, m2["id"]) if m2 else None
+        lower = category("outflow", SUB1.lower(), m1["id"]) if m1 else None
+        visible = category("outflow", SUB1, m1["id"]) if m1 else None
+        check(bool(wrong and wrong["hidden"] and lower and lower["hidden"] and visible and not visible["hidden"]),
+              "migration: names colliding with a visible category (wrong main, other case) keep their exact name "
+              "as hidden categories, no suffix", (wrong, lower))
 
         # order, keys, icons
         new_list = [(r["type"], r["m"], r["s"]) for r in db.sql(

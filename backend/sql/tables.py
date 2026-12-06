@@ -113,8 +113,8 @@ transactions = Table(
     Column("id", Text, primary_key=True),
     _book_fk(),
     Column("type", Text, nullable=False),
-    Column("main_category", Text, nullable=False),
-    Column("sub_category", Text, nullable=False),
+    Column("main_category", Text),  # nullable until the name columns are dropped
+    Column("sub_category", Text),
     Column("category_id", Text, ForeignKey("categories.id"), index=True),  # a sub; NULL until the code moves to ids
     Column("amount", MONEY, nullable=False),
     Column("currency", Text, nullable=False, server_default="usd"),
@@ -303,7 +303,7 @@ budget_allocations = Table(
     "budget_allocations", metadata,
     Column("budget_id", Text, ForeignKey("budgets.id", ondelete="CASCADE"), primary_key=True),
     Column("position", SmallInteger, primary_key=True),
-    Column("main_category", Text, nullable=False),  # the main category only
+    Column("main_category", Text),  # the main category only; nullable until the name columns are dropped
     Column("sub_category", Text),  # NULL for a main-only line (never '')
     Column("category_id", Text, ForeignKey("categories.id")),  # a main (main-only line) or a sub
     Column("allocated_amount", MONEY, nullable=False),
@@ -720,11 +720,12 @@ categories = Table(
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
     UniqueConstraint("key"),
 )
-# English names are unique per type among mains, and among subs across all mains (case-insensitive).
+# English names are unique per type among visible mains, and among visible subs across all mains (case-insensitive).
+# A legacy hidden category keeps its exact name, whatever it collides with.
 Index("uq_categories_main_name", categories.c.type, func.lower(categories.c.name), unique=True,
-      postgresql_where=categories.c.parent_id.is_(None))
+      postgresql_where=categories.c.parent_id.is_(None) & ~categories.c.hidden)
 Index("uq_categories_sub_name", categories.c.type, func.lower(categories.c.name), unique=True,
-      postgresql_where=categories.c.parent_id.isnot(None))
+      postgresql_where=categories.c.parent_id.isnot(None) & ~categories.c.hidden)
 Index("ix_categories_parent", categories.c.parent_id)
 
 app_versions = Table(
