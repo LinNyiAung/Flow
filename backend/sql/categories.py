@@ -1,10 +1,14 @@
-"""Transaction categories (table `categories`), returned in the document shape callers use:
-{"_id": "outflow", "categories": [{"main_category": ..., "sub_categories": [...]}, ...]}.
+"""Transaction categories (table `categories`: mains and subs in one table, each with a permanent id).
+
+`get_categories_doc` still returns the document shape callers use until they move to ids:
+{"_id": "outflow", "categories": [{"main_category": ..., "sub_categories": [...]}, ...]}, visible categories only.
 """
-from typing import Any, Dict, Iterable, Optional
+import uuid
+from typing import Any, Dict, Optional
 
 from sqlalchemy import func, insert, select
 
+from category_defaults import DEFAULT_TREE, TRANSFER_ICON, TRANSFER_KEYS, TRANSFER_MAIN_NAME, TRANSFER_SUB_NAME
 from sql.db import fetch_all, fetch_value, transaction
 from sql.docs import categories_docs, category_rows
 from sql.tables import categories
@@ -15,11 +19,26 @@ async def get_categories_doc(tx_type: str) -> Optional[Dict[str, Any]]:
     return categories_docs(rows).get(tx_type)
 
 
-async def seed_default_categories(defaults: Iterable[Dict[str, Any]]) -> bool:
-    """Insert the default category tree if the table is empty. Returns True if seeded."""
+def _transfer_rows(type_: str, main_position: int) -> list:
+    main_id = str(uuid.uuid4())
+    main_key = TRANSFER_KEYS[type_].split("/")[0]
+    return [
+        {"id": main_id, "type": type_, "parent_id": None, "name": TRANSFER_MAIN_NAME, "position": main_position,
+         "icon": TRANSFER_ICON, "key": main_key},
+        {"id": str(uuid.uuid4()), "type": type_, "parent_id": main_id, "name": TRANSFER_SUB_NAME, "position": 0,
+         "icon": None, "key": TRANSFER_KEYS[type_]},
+    ]
+
+
+async def seed_default_categories() -> bool:
+    """Insert the default tree and the transfer categories if the table is empty. Never changes existing rows.
+    Returns True if seeded."""
     if await fetch_value(select(func.count()).select_from(categories)):
         return False
-    rows = [r for doc in defaults for r in category_rows(doc["_id"], doc["categories"])]
+    rows = []
+    for type_, mains in DEFAULT_TREE.items():
+        rows += category_rows(type_, mains)
+        rows += _transfer_rows(type_, len(mains))
     async with transaction() as conn:
         await conn.execute(insert(categories), rows)
     return True

@@ -115,6 +115,7 @@ transactions = Table(
     Column("type", Text, nullable=False),
     Column("main_category", Text, nullable=False),
     Column("sub_category", Text, nullable=False),
+    Column("category_id", Text, ForeignKey("categories.id"), index=True),  # a sub; NULL until the code moves to ids
     Column("amount", MONEY, nullable=False),
     Column("currency", Text, nullable=False, server_default="usd"),
     Column("date", WALL_CLOCK, nullable=False),
@@ -304,6 +305,7 @@ budget_allocations = Table(
     Column("position", SmallInteger, primary_key=True),
     Column("main_category", Text, nullable=False),  # the main category only
     Column("sub_category", Text),  # NULL for a main-only line (never '')
+    Column("category_id", Text, ForeignKey("categories.id")),  # a main (main-only line) or a sub
     Column("allocated_amount", MONEY, nullable=False),
     Column("spent_amount", MONEY, nullable=False, server_default="0"),
     Column("percentage_used", Numeric(9, 2), nullable=False, server_default="0"),
@@ -702,15 +704,28 @@ feedback = Table(
 )
 Index("ix_feedback_created", feedback.c.created_at.desc())
 
+# One row per category, main (parent_id NULL) or sub. The id is permanent; `key` is a fixed code word for the seeded
+# categories the code relies on (never shown or edited); name_my is the optional Myanmar name; icon is for mains.
 categories = Table(
     "categories", metadata,
-    Column("type", Text, primary_key=True),
-    Column("main_category", Text, primary_key=True),
-    Column("sub_category", Text, primary_key=True),
-    Column("main_position", SmallInteger, nullable=False),
-    Column("sub_position", SmallInteger, nullable=False),
+    Column("id", Text, primary_key=True),
+    Column("type", Text, nullable=False),
+    Column("parent_id", Text, ForeignKey("categories.id")),
+    Column("name", Text, nullable=False),
+    Column("name_my", Text),
+    Column("position", SmallInteger, nullable=False),
+    Column("hidden", Boolean, nullable=False, server_default=text("false")),
+    Column("icon", Text),
+    Column("key", Text),
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
+    UniqueConstraint("key"),
 )
+# English names are unique per type among mains, and among subs across all mains (case-insensitive).
+Index("uq_categories_main_name", categories.c.type, func.lower(categories.c.name), unique=True,
+      postgresql_where=categories.c.parent_id.is_(None))
+Index("uq_categories_sub_name", categories.c.type, func.lower(categories.c.name), unique=True,
+      postgresql_where=categories.c.parent_id.isnot(None))
+Index("ix_categories_parent", categories.c.parent_id)
 
 app_versions = Table(
     "app_versions", metadata,

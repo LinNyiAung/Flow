@@ -81,7 +81,7 @@ class PgCollection:
         self.conn, self.name = conn, name
         self.table = T.metadata.tables[name]
         self.cols = {c.name: c for c in self.table.columns}
-        self.pk = "user_id" if name == "notification_preferences" else ("type" if name == "categories" else "id")
+        self.pk = "user_id" if name == "notification_preferences" else "id"
 
     # ----------------------------------------------------------- translation
     def _book_of(self, value: Any) -> Any:

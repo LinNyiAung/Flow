@@ -6,6 +6,7 @@ shape so business logic stays unchanged while storage moves to normalized tables
 Money comes back as float (what the code and API expect) and is written as exact
 NUMERIC. Transaction dates are written as naive wall-clock datetimes and calendar dates as dates (tz_utils).
 """
+import uuid
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, Iterable, List, Optional
@@ -186,19 +187,33 @@ def insight_row(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- categories
 def categories_docs(rows: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Category rows -> {"inflow": {"_id": "inflow", "categories": [...]}, "outflow": {...}}."""
+    """Category rows -> {"inflow": {"_id": "inflow", "categories": [{"main_category", "sub_categories": [str]}]}, ...}.
+    Only what a person can pick: hidden categories, the subs of a hidden main and the built-in transfer categories are
+    left out, and so is a main left with no visible sub."""
+    from category_defaults import TRANSFER_KEYS
+    rows = list(rows)
+    transfer = set(TRANSFER_KEYS.values())
+    mains = {r["id"]: r for r in rows if r["parent_id"] is None}
     grouped: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    for r in sorted(rows, key=lambda r: (r["type"], r["main_position"], r["sub_position"])):
-        mains = grouped.setdefault(r["type"], {})
-        entry = mains.setdefault(r["main_category"], {"main_category": r["main_category"], "sub_categories": []})
-        entry["sub_categories"].append(r["sub_category"])
-    return {t: {"_id": t, "categories": list(mains.values())} for t, mains in grouped.items()}
+    for r in sorted((r for r in rows if r["parent_id"] is not None),
+                    key=lambda r: (r["type"], mains[r["parent_id"]]["position"], r["parent_id"], r["position"])):
+        main = mains[r["parent_id"]]
+        if r["hidden"] or main["hidden"] or r["key"] in transfer:
+            continue
+        entry = grouped.setdefault(r["type"], {}).setdefault(
+            main["id"], {"main_category": main["name"], "sub_categories": []})
+        entry["sub_categories"].append(r["name"])
+    return {t: {"_id": t, "categories": list(m.values())} for t, m in grouped.items()}
 
 
-def category_rows(type_: str, categories: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def category_rows(type_: str, mains: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """A default tree of one type ([{name, key, icon, subs: [{name, key}]}]) -> rows with fresh ids, mains first."""
     rows = []
-    for mi, cat in enumerate(categories):
-        for si, sub in enumerate(cat["sub_categories"]):
-            rows.append({"type": type_, "main_category": cat["main_category"], "sub_category": sub,
-                         "main_position": mi, "sub_position": si})
+    for mi, main in enumerate(mains):
+        main_id = str(uuid.uuid4())
+        rows.append({"id": main_id, "type": type_, "parent_id": None, "name": main["name"], "position": mi,
+                     "icon": main.get("icon"), "key": main.get("key")})
+        for si, sub in enumerate(main["subs"]):
+            rows.append({"id": str(uuid.uuid4()), "type": type_, "parent_id": main_id, "name": sub["name"],
+                         "position": si, "icon": None, "key": sub.get("key")})
     return rows
