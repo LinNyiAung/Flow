@@ -62,6 +62,21 @@ def calculate_report_dates(
     return start, end
 
 
+def _breakdown(row, amount, count, total):
+    """One by-category item from a row carrying category_id, main_category_id and the current names"""
+    return CategoryBreakdown(
+        category=f"{row['main_category']} > {row['sub_category']}",
+        main_category=row["main_category"],
+        category_id=row["category_id"],
+        main_category_id=row["main_category_id"],
+        main_category_my=row.get("main_category_my"),
+        sub_category_my=row.get("sub_category_my"),
+        amount=amount,
+        percentage=(amount / total * 100) if total > 0 else 0,
+        transaction_count=count,
+    )
+
+
 def generate_currency_report(transactions, currency, start_date, end_date):
     """Generate report for a specific currency"""
     inflows = [t for t in transactions if t["type"] == "inflow"]
@@ -70,55 +85,31 @@ def generate_currency_report(transactions, currency, start_date, end_date):
     total_inflow = sum(t["amount"] for t in inflows)
     total_outflow = sum(t["amount"] for t in outflows)
 
-    # Calculate category breakdowns for inflows - CHANGED to use sub_category
+    # By-category items are keyed by category id (labels are built from the current names, so two categories with
+    # the same name stay two items)
     inflow_categories = {}
     for t in inflows:
-        # Use format "Main Category -> Sub Category"
-        cat_key = f"{t['main_category']} > {t['sub_category']}"
-        if cat_key not in inflow_categories:
-            inflow_categories[cat_key] = {
-                "amount": 0, 
-                "count": 0,
-                "main_category": t['main_category']
-            }
-        inflow_categories[cat_key]["amount"] += t["amount"]
-        inflow_categories[cat_key]["count"] += 1
+        item = inflow_categories.setdefault(t["category_id"], {"amount": 0, "count": 0, "t": t})
+        item["amount"] += t["amount"]
+        item["count"] += 1
 
     inflow_by_category = [
-        CategoryBreakdown(
-            category=cat,
-            main_category=data["main_category"],  # NEW
-            amount=data["amount"],
-            percentage=(data["amount"] / total_inflow * 100) if total_inflow > 0 else 0,
-            transaction_count=data["count"]
-        )
-        for cat, data in inflow_categories.items()
+        _breakdown(data["t"], data["amount"], data["count"], total_inflow)
+        for data in inflow_categories.values()
     ]
     inflow_by_category.sort(key=lambda x: x.amount, reverse=True)
 
-    # Calculate category breakdowns for outflows - CHANGED to use sub_category
+    # By-category items are keyed by category id (labels are built from the current names, so two categories with
+    # the same name stay two items)
     outflow_categories = {}
     for t in outflows:
-        # Use format "Main Category -> Sub Category"
-        cat_key = f"{t['main_category']} > {t['sub_category']}"
-        if cat_key not in outflow_categories:
-            outflow_categories[cat_key] = {
-                "amount": 0, 
-                "count": 0,
-                "main_category": t['main_category']
-            }
-        outflow_categories[cat_key]["amount"] += t["amount"]
-        outflow_categories[cat_key]["count"] += 1
+        item = outflow_categories.setdefault(t["category_id"], {"amount": 0, "count": 0, "t": t})
+        item["amount"] += t["amount"]
+        item["count"] += 1
 
     outflow_by_category = [
-        CategoryBreakdown(
-            category=cat,
-            main_category=data["main_category"],  # NEW
-            amount=data["amount"],
-            percentage=(data["amount"] / total_outflow * 100) if total_outflow > 0 else 0,
-            transaction_count=data["count"]
-        )
-        for cat, data in outflow_categories.items()
+        _breakdown(data["t"], data["amount"], data["count"], total_outflow)
+        for data in outflow_categories.values()
     ]
     outflow_by_category.sort(key=lambda x: x.amount, reverse=True)
 
@@ -174,8 +165,7 @@ async def generate_report(
             ],
             **{
                 f"{kind}_categories": [
-                    {"_id": {"main": c["main_category"], "sub": c["sub_category"]}, "amount": c["total"], "count": c["count"]}
-                    for c in categories if c["type"] == kind
+                    c for c in categories if c["type"] == kind
                 ]
                 for kind in ("inflow", "outflow")
             },
@@ -235,26 +225,12 @@ async def generate_report(
 
         # Process inflow categories
         inflow_by_category = [
-            CategoryBreakdown(
-                category=f"{cat['_id']['main']} > {cat['_id']['sub']}",
-                main_category=cat['_id']['main'],
-                amount=cat['amount'],
-                percentage=(cat['amount'] / total_inflow * 100) if total_inflow > 0 else 0,
-                transaction_count=cat['count']
-            )
-            for cat in data["inflow_categories"]
+            _breakdown(cat, cat["total"], cat["count"], total_inflow) for cat in data["inflow_categories"]
         ]
 
         # Process outflow categories
         outflow_by_category = [
-            CategoryBreakdown(
-                category=f"{cat['_id']['main']} > {cat['_id']['sub']}",
-                main_category=cat['_id']['main'],
-                amount=cat['amount'],
-                percentage=(cat['amount'] / total_outflow * 100) if total_outflow > 0 else 0,
-                transaction_count=cat['count']
-            )
-            for cat in data["outflow_categories"]
+            _breakdown(cat, cat["total"], cat["count"], total_outflow) for cat in data["outflow_categories"]
         ]
 
         # Calculate daily averages

@@ -942,30 +942,35 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
         if len(last_month_transactions) < 5:
             continue
 
+        # Grouped by the main category's id; the notice shows the main's current name
         this_week_by_category = defaultdict(float)
         last_month_by_category = defaultdict(float)
+        main_names = {}
 
         for t in this_week_transactions:
-            this_week_by_category[t["main_category"]] += t["amount"]
+            this_week_by_category[t["main_category_id"]] += t["amount"]
+            main_names[t["main_category_id"]] = (
+                t.get("main_category_my") if lang == "my" and t.get("main_category_my") else t["main_category"])
 
         for t in last_month_transactions:
-            last_month_by_category[t["main_category"]] += t["amount"]
+            last_month_by_category[t["main_category_id"]] += t["amount"]
 
         weeks_in_last_month = 4
 
         week_multiple = tunables.get("unusual_week_multiple")
         min_diff = tunables.amount_for("unusual_week_min_diff", currency)
 
-        for category, this_week_amount in this_week_by_category.items():
-            if category not in last_month_by_category:
+        for main_id, this_week_amount in this_week_by_category.items():
+            if main_id not in last_month_by_category:
                 continue
 
-            weekly_avg = last_month_by_category[category] / weeks_in_last_month
+            weekly_avg = last_month_by_category[main_id] / weeks_in_last_month
 
             if this_week_amount > weekly_avg * week_multiple and this_week_amount - weekly_avg > min_diff:
-                # [FIX] Added await
+                # The main's id is the dedupe key (goal_name is used for that only by these notices), so a rename
+                # doesn't repeat a notice
                 existing = await notifications_db.exists(
-                    person_id, "unusual_spending", goal_name=category, currency=currency, since=recent_notification_cutoff
+                    person_id, "unusual_spending", goal_name=main_id, currency=currency, since=recent_notification_cutoff
                 )
 
                 if not existing:
@@ -974,7 +979,7 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
 
                     title = translate("unusual_spending_title", lang)
                     message = translate("unusual_spending_msg", lang, 
-                                      category=category, this_week=formatted_this_week, avg=formatted_avg)
+                                      category=main_names[main_id], this_week=formatted_this_week, avg=formatted_avg)
 
                     # [FIX] Added await
                     await create_notification(
@@ -982,7 +987,7 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
                         notification_type="unusual_spending",
                         title=title,
                         message=message,
-                        goal_name=category,
+                        goal_name=main_id,
                         currency=currency,
                         links={"book_id": book_id},
                     )
@@ -1015,11 +1020,12 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
             if not t.get("date"):
                 continue
             sub_category = t.get("sub_category") or ""
-            key = (t.get("description") or "").lower().strip()
-            if not key:
-                key = sub_category.lower().strip()
+            # The pattern is the description, else the category (by id, so a rename keeps its reminder history); the
+            # skip rule below reads the words the person sees (the description or the category's current name)
+            words = (t.get("description") or "").lower().strip() or sub_category.lower().strip()
+            key = (t.get("description") or "").lower().strip() or t["category_id"]
 
-            if len(key) < 3 or key in ["payment", "purchase", "expense"]:
+            if len(words) < 3 or words in ["payment", "purchase", "expense"]:
                 continue
 
             recurring_patterns[key].append({
@@ -1027,7 +1033,7 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
                 "amount": t.get("amount") or 0,
                 "category": t.get("main_category"),
                 "sub_category": sub_category,
-                "description": t.get("description") or sub_category or key
+                "description": t.get("description") or sub_category or words
             })
 
         for key, occurrences in recurring_patterns.items():

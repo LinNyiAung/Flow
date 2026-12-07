@@ -561,7 +561,9 @@ async def get_financial_summary(book_id, start_date, end_date):
     for c in await transactions_db.category_totals(book_id, type_="outflow", date_from=start_date, date_to=end_date):
         items = top_items.setdefault(c["currency"], [])
         if len(items) < 5:
-            items.append({"category": f"{c['main_category']} > {c['sub_category']}", "amount": c["total"]})
+            items.append({"category": f"{c['main_category']} > {c['sub_category']}", "amount": c["total"],
+                          "main_category": c["main_category"], "sub_category": c["sub_category"],
+                          "category_id": c["category_id"], "main_category_id": c["main_category_id"]})
     return {
         "summary": [
             {"_id": s["currency"], "inflow": s["total_inflow"], "outflow": s["total_outflow"], "count": s["count"]}

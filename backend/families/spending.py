@@ -105,16 +105,21 @@ async def person_month(family: Mapping[str, Any], person: Mapping[str, Any], cur
         return None
     mine = {eid: e for eid, e in by_month.get(_key(month), {}).items() if member_id in e["split"]}
 
+    # Grouped by id; the names are the current ones
     mains: Dict[str, Dict[str, Any]] = {}
     for e in mine.values():
         share, row = e["split"][member_id], e["row"]
-        main = mains.setdefault(row["main_category"], {"amount": Decimal(0), "subs": {}})
+        main = mains.setdefault(row["main_category_id"], {"amount": Decimal(0), "subs": {}, "row": row})
         main["amount"] += share
-        main["subs"][row["sub_category"]] = main["subs"].get(row["sub_category"], Decimal(0)) + share
-    categories = [{"main_category": name, "amount": float(v["amount"]),
-                   "sub_categories": [{"sub_category": s, "amount": float(a)}
-                                      for s, a in sorted(v["subs"].items(), key=lambda kv: (-kv[1], kv[0]))]}
-                  for name, v in sorted(mains.items(), key=lambda kv: (-kv[1]["amount"], kv[0]))]
+        sub = main["subs"].setdefault(row["category_id"], {"amount": Decimal(0), "row": row})
+        sub["amount"] += share
+    categories = [{"main_category": v["row"]["main_category"], "main_category_id": mid,
+                   "main_category_my": v["row"]["main_category_my"], "amount": float(v["amount"]),
+                   "sub_categories": [{"sub_category": s["row"]["sub_category"], "category_id": sid,
+                                       "sub_category_my": s["row"]["sub_category_my"], "amount": float(s["amount"])}
+                                      for sid, s in sorted(v["subs"].items(),
+                                                           key=lambda kv: (-kv[1]["amount"], kv[1]["row"]["sub_category"]))]}
+                  for mid, v in sorted(mains.items(), key=lambda kv: (-kv[1]["amount"], kv[1]["row"]["main_category"]))]
 
     trend = [{"month": _label(m), "amount": float(_sum_for(by_month.get(_key(m), {}), member_id))}
              for m in (_shift(first, i) for i in range(TREND_MONTHS))]
@@ -124,7 +129,9 @@ async def person_month(family: Mapping[str, Any], person: Mapping[str, Any], cur
     ordered.sort(key=lambda kv: kv[1]["row"]["date"], reverse=True)
     ordered.sort(key=lambda kv: kv[1]["split"][member_id], reverse=True)
     top = [{"id": eid, "date": e["row"]["date"].date().isoformat(), "main_category": e["row"]["main_category"],
-            "sub_category": e["row"]["sub_category"], "description": e["row"]["description"],
+            "sub_category": e["row"]["sub_category"], "category_id": e["row"]["category_id"],
+            "main_category_id": e["row"]["main_category_id"], "main_category_my": e["row"]["main_category_my"],
+            "sub_category_my": e["row"]["sub_category_my"], "description": e["row"]["description"],
             "amount": float(e["amount"]), "share": float(e["split"][member_id]), "split_between": len(e["for"])}
            for eid, e in ordered[:TOP_ENTRIES]]
 

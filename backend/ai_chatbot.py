@@ -459,8 +459,9 @@ class FinancialDataProcessor:
                     else currency_summaries[curr]["top_outflow_categories"]
                 )
 
-                if len(target_dict) < 10:
-                    target_dict[cat_name] = amount
+                # A hidden category and a visible one can share a name: they read as one line in the prompt
+                if cat_name in target_dict or len(target_dict) < 10:
+                    target_dict[cat_name] = target_dict.get(cat_name, 0) + amount
 
             print(f"✅ Generated summary for book {self.book_id}")
 
@@ -996,9 +997,11 @@ class FinancialDataProcessor:
             if currency not in categories_by_currency:
                 categories_by_currency[currency] = {}
 
-            cat_key = f"{t['main_category']} > {t['sub_category']}"
+            cat_key = t["category_id"]  # by id; the label is the current "Main > Sub"
             if cat_key not in categories_by_currency[currency]:
-                categories_by_currency[currency][cat_key] = {"transactions": [], "total": 0, "type": t["type"]}
+                categories_by_currency[currency][cat_key] = {
+                    "transactions": [], "total": 0, "type": t["type"],
+                    "label": f"{t['main_category']} > {t['sub_category']}"}
 
             categories_by_currency[currency][cat_key]["transactions"].append(t)
             categories_by_currency[currency][cat_key]["total"] += t["amount"]
@@ -1010,7 +1013,8 @@ class FinancialDataProcessor:
             currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
             currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
 
-            for category, data in sorted(categories.items(), key=lambda x: x[1]["total"], reverse=True)[:8]:
+            for data in sorted(categories.values(), key=lambda d: d["total"], reverse=True)[:8]:
+                category = data["label"]
                 category_text = f"─── Category: {category} ({currency_name}) ───\n\n"
                 category_text += f"Type: {data['type'].title()}\n"
                 category_text += f"Total {window_label}: {currency_symbol}{data['total']:,.2f}\n"

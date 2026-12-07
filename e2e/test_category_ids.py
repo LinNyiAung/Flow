@@ -14,6 +14,8 @@ Sections:
   extraction -- AI extraction snaps names onto pickable categories and returns the category_id (Task 2).
   budgets -- budget lines are stored and matched by category id: create by names or ids, spent for main-only and sub
     lines, renames, hidden categories, the AI suggestion and the defaults mapped to ids, rollover (Task 3).
+  readers -- notices, reports, family spending, insights and the chatbot group by id and show the current names
+    (Task 4).
 """
 import os
 import sys
@@ -1044,8 +1046,184 @@ def section_budgets():
             db.sql("DELETE FROM categories WHERE id = %s", cid)
 
 
+# --------------------------------------------------------------------------------------------------------- readers
+def _bare_entry(book, cat, amount, when, **extra):
+    """An entry stored by id (the name columns hold the names it was made with)."""
+    sub = db.sql("SELECT * FROM categories WHERE id = %s", cat)[0]
+    main = db.sql("SELECT * FROM categories WHERE id = %s", sub["parent_id"])[0]
+    return _entry(book, "outflow", main["name"], sub["name"], amount, category_id=cat, date=when, currency="usd",
+                  **extra)
+
+
+def section_readers():
+    from datetime import timezone
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, extra_cats, renamed = [], [], []
+    groc = _cat(GROC)
+    old_sub = groc["name"]
+    food = db.sql("SELECT * FROM categories WHERE id = %s", groc["parent_id"])[0]
+
+    def rename(cat, name, name_my=None):
+        if cat not in renamed:
+            renamed.append(cat)
+        db.sql("UPDATE categories SET name = %s, name_my = %s WHERE id = %s", name, name_my, cat["id"])
+
+    try:
+        # ---- an unusual-spending notice is not repeated after its main is renamed
+        import notification_service as ns
+        n = _person(c, tag, made, name="Ntc", plan="plus")
+        for back in (15, 17, 19, 21, 23):
+            _bare_entry(n["book"], groc["id"], 10, _day(back))
+        _bare_entry(n["book"], groc["id"], 900, _day(1))
+
+        def notices():
+            return db.sql("SELECT * FROM notifications WHERE user_id = %s AND type = 'unusual_spending'", n["id"])
+
+        _backend_async(lambda: ns.analyze_unusual_spending(n["book"]))
+        first = notices()
+        check(len(first) == 1 and first[0]["goal_name"] == food["id"] and food["name"] in first[0]["message"],
+              "readers: an unusual-spending notice is keyed by the main's id and names the main",
+              [(x["goal_name"], x["message"]) for x in first])
+        rename(food, f"Eating {tag}")
+        _backend_async(lambda: ns.analyze_unusual_spending(n["book"]))
+        check(len(notices()) == 1,
+              "readers: an unusual-spending notice is not repeated after its main is renamed",
+              [(x["goal_name"], x["message"]) for x in notices()])
+        db.sql("DELETE FROM notifications WHERE user_id = %s", n["id"])
+        db.sql("UPDATE users SET language = 'my' WHERE id = %s", n["id"])
+        rename(food, f"Eating {tag}", f"စားသောက် {tag}")
+        _backend_async(lambda: ns.analyze_unusual_spending(n["book"]))
+        got = notices()
+        check(len(got) == 1 and f"စားသောက် {tag}" in got[0]["message"] and f"Eating {tag}" not in got[0]["message"],
+              "readers: the notice shows the main's Myanmar name in a Myanmar person's language",
+              [x["message"] for x in got])
+        rename(food, food["name"])  # back to the seeded name for the rest
+
+        # ---- the report's by-category items carry ids and the current names; two categories of one name stay two items
+        r_user = _person(c, tag, made, name="Rdr", plan="plus")
+        twin = str(uuid.uuid4())
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', %s, %s, 97, true)", twin, food["id"], old_sub)
+        extra_cats.append(twin)
+        _bare_entry(r_user["book"], groc["id"], 10, _day(0))
+        _bare_entry(r_user["book"], groc["id"], 5, _day(0))
+        _bare_entry(r_user["book"], twin, 7, _day(0))
+        db.sql("UPDATE categories SET name = %s, name_my = %s WHERE id = %s", f"Market {tag}", f"ဈေး {tag}", groc["id"])
+        db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Market {tag}", twin)
+        renamed.append(groc)
+        main_my = f"အစား {tag}"
+        renamed.append(food)
+        db.sql("UPDATE categories SET name_my = %s WHERE id = %s", main_my, food["id"])
+        r = c.post("/api/reports/generate", headers=r_user["h"], json={"period": "month", "currency": "usd"})
+        items = r.json().get("outflow_by_category", []) if r.status_code == 200 else []
+        by_id = {i.get("category_id"): i for i in items}
+        want = f"{food['name']} > Market {tag}"
+        check(r.status_code == 200 and len(items) == 2 and set(by_id) == {groc["id"], twin}
+              and all(i["category"] == want for i in items)
+              and by_id[groc["id"]]["amount"] == 15 and by_id[groc["id"]]["transaction_count"] == 2
+              and by_id[twin]["amount"] == 7
+              and all(i["main_category_id"] == food["id"] and i["main_category"] == food["name"]
+                      and i["main_category_my"] == main_my for i in items)
+              and by_id[groc["id"]]["sub_category_my"] == f"ဈေး {tag}"
+              and {"percentage", "transaction_count", "amount"} <= set(items[0]),
+              "readers: the report's by-category items carry ids and the current names",
+              f"{r.status_code} {r.text[:500]}")
+        r = c.post("/api/reports/generate-multi-currency", headers=r_user["h"], json={"period": "month"})
+        usd = [x for x in (r.json().get("currency_reports", []) if r.status_code == 200 else [])
+               if x["currency"] == "usd"]
+        multi = usd[0]["outflow_by_category"] if usd else []
+        check(len(multi) == 2 and {i["category_id"] for i in multi} == {groc["id"], twin}
+              and all(i["category"] == want and i["main_category_id"] == food["id"] for i in multi),
+              "readers: the multi-currency report's items carry ids and the current names too",
+              f"{r.status_code} {r.text[:300]}")
+        top = c.post("/api/reports/generate", headers=r_user["h"], json={"period": "month", "currency": "usd"}
+                     ).json().get("top_expense_category")
+        check(top == want, "readers: the top expense category is the current label", top)
+
+        # ---- the chatbot context and the insight inputs use the current names
+        from ai_chatbot import FinancialChatbot, FinancialDataProcessor
+        import custom_insights_service as cis
+        import insights_service as ins
+        proc = FinancialDataProcessor(r_user["book"], timezone.utc)
+
+        async def chat_inputs():
+            return (await proc.get_period_totals(), await proc.get_financial_summary(),
+                    await proc.create_financial_documents())
+        periods, summary, docs = _backend_async(chat_inputs)
+        text = FinancialChatbot._period_totals_text(periods)
+        cats = summary["currencies"]["usd"]["top_outflow_categories"]
+        doc_text = "\n".join(d.page_content for d in docs)
+        check(want in text and old_sub not in text,
+              "readers: the chatbot's period totals use the current names", text[:300])
+        check(cats == {want: 22} and want in doc_text and old_sub not in doc_text
+              and doc_text.count(f"─── Category: {want} (USD)") == 2,
+              "readers: the chatbot context and insight input use current names (summary, category documents)",
+              (cats, doc_text[:200]))
+        today = date.today()
+        start = today - timedelta(days=13)
+        figures = _backend_async(lambda: cis.compute_figures(r_user["book"], start, today))
+        tops = figures["currencies"][0]["top_categories"] if figures["currencies"] else []
+        ctx = cis.build_custom_context({"name": "R"}, figures, [], [], start, today, None, today=today)
+        check([(t["main_category"], t["sub_category"], t["amount"]) for t in tops]
+              == [(food["name"], f"Market {tag}", 15.0), (food["name"], f"Market {tag}", 7.0)]
+              and f"{food['name']} > Market {tag}: $15.00" in ctx and old_sub not in ctx,
+              "readers: the custom insight's figures and context use current names", tops)
+        week_start = datetime.combine(today - timedelta(days=6), datetime.min.time())
+        week_end = datetime.combine(today, datetime.max.time())
+
+        async def weekly():
+            cur = await ins.get_financial_summary(r_user["book"], week_start, week_end)
+            prev = await ins.get_financial_summary(r_user["book"], week_start - timedelta(days=7), week_start)
+            return cur, ins._build_weekly_context({"name": "R"}, cur, prev, [], [], week_start, week_end, None,
+                                                  today=today)
+        cur, wctx = _backend_async(weekly)
+        items = cur["categories"][0]["top_items"] if cur["categories"] else []
+        check(wctx.count(f"{food['name']} > Market {tag}") == 2 and old_sub not in wctx
+              and {i["category_id"] for i in items} == {groc["id"], twin}
+              and all(i["main_category_id"] == food["id"] for i in items),
+              "readers: the weekly insight's input uses current names and carries the ids", items)
+
+        # ---- family spending groups by id and shows renamed names
+        fam = _person(c, tag, made, name="Fam", plan="plus")
+        r = c.post("/api/family", headers=fam["h"], json={"name": f"Readers family {tag}"})
+        fid = (r.json().get("family") or {}).get("id") if r.status_code == 200 else None
+        fbook = db.sql("SELECT id FROM books WHERE family_id = %s", fid)[0]["id"] if fid else None
+        if fbook:
+            _bare_entry(fbook, groc["id"], 40, _day(0))
+            _bare_entry(fbook, twin, 25, _day(0))
+            r = c.get("/api/family/spending/person", headers={**fam["h"], "X-Book": "family"},
+                      params={"month": date.today().strftime("%Y-%m"), "currency": "usd"})
+            j = r.json() if r.status_code == 200 else {}
+            mains = j.get("categories", [])
+            subs = mains[0]["sub_categories"] if len(mains) == 1 else []
+            check(len(mains) == 1 and mains[0]["main_category"] == food["name"]
+                  and mains[0]["main_category_id"] == food["id"] and mains[0]["main_category_my"] == main_my
+                  and mains[0]["amount"] == 65.0
+                  and [(x["sub_category"], x["category_id"], x["amount"]) for x in subs]
+                  == [(f"Market {tag}", groc["id"], 40.0), (f"Market {tag}", twin, 25.0)]
+                  and subs[0]["sub_category_my"] == f"ဈေး {tag}",
+                  "readers: family spending groups by id and shows renamed names", f"{r.status_code} {r.text[:600]}")
+            tops = j.get("top_entries", [])
+            check([(x["category_id"], x["main_category_id"], x["sub_category"], x["main_category"],
+                    x["main_category_my"], x["sub_category_my"]) for x in tops][:1]
+                  == [(groc["id"], food["id"], f"Market {tag}", food["name"], main_my, f"ဈေး {tag}")],
+                  "readers: family spending's top entries carry ids and the current names", tops)
+        else:
+            check(False, "readers: family spending groups by id and shows renamed names", "no family book")
+    finally:
+        for cat in renamed:
+            db.sql("UPDATE categories SET name = %s, name_my = %s WHERE id = %s", cat["name"], cat["name_my"], cat["id"])
+        if made:
+            db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+        for cid in extra_cats:
+            db.sql("DELETE FROM transactions WHERE category_id = %s", cid)  # the family book's entries outlive the user
+            db.sql("DELETE FROM categories WHERE id = %s", cid)
+
+
 SECTIONS = {"migration": section_migration, "seed": section_seed, "index": section_index,
-            "entries": section_entries, "extraction": section_extraction, "budgets": section_budgets}
+            "entries": section_entries, "extraction": section_extraction, "budgets": section_budgets,
+            "readers": section_readers}
 
 
 def main():

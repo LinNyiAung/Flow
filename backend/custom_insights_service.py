@@ -173,8 +173,9 @@ async def compute_figures(book_id: str, start: date, end: date) -> dict:
         prev_income, prev_spending = float(prev.get("inflow") or 0), float(prev.get("outflow") or 0)
         top = []
         for item in top_by_currency.get(code, [])[:5]:
-            main, _, sub = item["category"].partition(" > ")  # get_financial_summary joins them as "Main > Sub"
-            top.append({"main_category": main, "sub_category": sub, "amount": float(item["amount"])})
+            # The snapshot keeps the names as they are now (stored text is not renamed later)
+            top.append({"main_category": item["main_category"], "sub_category": item["sub_category"],
+                        "amount": float(item["amount"])})
         currencies.append({
             "currency": code, "income": income, "spending": spending, "net": round(income - spending, 2),
             "transactions": int(s["count"]), "top_categories": top,

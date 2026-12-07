@@ -23,6 +23,10 @@ class ReportRequest(BaseModel):
 class CategoryBreakdown(BaseModel):
     category: str
     main_category: str  # NEW - Add this field
+    category_id: Optional[str] = None  # the sub category's id
+    main_category_id: Optional[str] = None
+    main_category_my: Optional[str] = None
+    sub_category_my: Optional[str] = None
     amount: float
     percentage: float
     transaction_count: int
