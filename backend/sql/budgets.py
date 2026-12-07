@@ -7,15 +7,37 @@ same transaction as the budget row.
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import delete, exists, func, insert, or_, select, update
+from sqlalchemy import case, delete, exists, func, insert, or_, select, update
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction
 from sql.docs import allocation_rows, budget_doc, budget_row
-from sql.tables import budget_allocations as a, budgets as b
+from sql.tables import budget_allocations as a, budgets as b, categories
 from tz_utils import as_calendar_date
 
 _ANY = object()
 RUNNING_OR_UPCOMING = ("upcoming", "active", "exceeded")
+
+# A line is stored with its category's id (a main for a main-only line, else a sub); the names (English and Myanmar)
+# are read from the category list, so a rename shows on every line at once. The stored name columns are only a
+# fallback for a row with no category_id.
+_cat = categories.alias("al_cat")
+_par = categories.alias("al_par")
+_FROM = a.outerjoin(_cat, _cat.c.id == a.c.category_id).outerjoin(_par, _par.c.id == _cat.c.parent_id)
+_IS_SUB = _cat.c.parent_id.isnot(None)
+
+
+def _select_allocations():
+    """SELECT of a budget's lines: their columns, with the names, the Myanmar names and the main's id from the join (a
+    main-only line has no sub)."""
+    columns = [c for c in a.c if c.name not in ("main_category", "sub_category")]
+    columns += [
+        func.coalesce(_par.c.name, _cat.c.name, a.c.main_category).label("main_category"),
+        case((_cat.c.id.is_(None), a.c.sub_category), (_IS_SUB, _cat.c.name), else_=None).label("sub_category"),
+        func.coalesce(_par.c.id, _cat.c.id).label("main_category_id"),
+        func.coalesce(_par.c.name_my, _cat.c.name_my).label("main_category_my"),
+        case((_IS_SUB, _cat.c.name_my), else_=None).label("sub_category_my"),
+    ]
+    return select(*columns).select_from(_FROM)
 
 
 def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
@@ -29,7 +51,7 @@ async def _docs(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not rows:
         return []
     allocations: Dict[str, List[Dict[str, Any]]] = {r["id"]: [] for r in rows}
-    for alloc in await fetch_all(select(a).where(a.c.budget_id.in_(list(allocations)))):
+    for alloc in await fetch_all(_select_allocations().where(a.c.budget_id.in_(list(allocations)))):
         allocations[alloc["budget_id"]].append(alloc)
     return [budget_doc(r, allocations[r["id"]]) for r in rows]
 

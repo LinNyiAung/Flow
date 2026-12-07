@@ -12,6 +12,8 @@ Sections:
   entries -- entries are stored by category id: create/update/batch by names (old app) or by id, the errors, renames,
     hidden categories, the category list, family transfers, recurring children (Task 2).
   extraction -- AI extraction snaps names onto pickable categories and returns the category_id (Task 2).
+  budgets -- budget lines are stored and matched by category id: create by names or ids, spent for main-only and sub
+    lines, renames, hidden categories, the AI suggestion and the defaults mapped to ids, rollover (Task 3).
 """
 import os
 import sys
@@ -765,8 +767,241 @@ def section_extraction():
         db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
 
 
+# --------------------------------------------------------------------------------------------------------- budgets
+def _som():
+    return datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def _post_budget(c, user, lines, total=1000, name="CI budget", start=None, **extra):
+    body = {"name": name, "period": "monthly", "start_date": (start or _som()).isoformat(), "currency": "usd",
+            "total_budget": total, "category_budgets": lines} | extra
+    return c.post("/api/budgets", headers=user["h"], json=body)
+
+
+def _line_rows(budget_id):
+    return db.sql("SELECT * FROM budget_allocations WHERE budget_id = %s ORDER BY position", budget_id)
+
+
+def _by_id(body):
+    return {x.get("category_id"): x for x in (body or {}).get("category_budgets") or []}
+
+
+def section_budgets():
+    import budget_service as bs
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, extra_cats = [], []
+    groc, fuel = _cat(GROC), _cat(FUEL)
+    rest = _cat("outflow:food_daily_living/restaurants")
+    food = db.sql("SELECT * FROM categories WHERE id = %s", groc["parent_id"])[0]
+    main_fuel = db.sql("SELECT * FROM categories WHERE id = %s", fuel["parent_id"])[0]
+    salary = _cat(SALARY)
+    renamed = []
+    try:
+        u = _person(c, tag, made, name="Bud", plan="plus")
+        hidden_sub, hidden_sub2 = str(uuid.uuid4()), str(uuid.uuid4())
+        for cid, pos in ((hidden_sub, 97), (hidden_sub2, 98)):
+            db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+                   "(%s, 'outflow', %s, %s, %s, true)", cid, food["id"], f"Old Bud {pos} {tag}", pos)
+        extra_cats += [hidden_sub, hidden_sub2]
+
+        # ---- create by names (an older app) and by ids; responses carry both
+        r = _post_budget(c, u, [
+            {"main_category": food["name"], "sub_category": None, "allocated_amount": 300},
+            {"category_id": groc["id"], "allocated_amount": 100},
+            {"main_category": main_fuel["name"], "sub_category": fuel["name"], "allocated_amount": 50}], total=350)
+        body = r.json() if r.status_code == 200 else {}
+        lines = _by_id(body)
+        fl, gl, ul = lines.get(food["id"], {}), lines.get(groc["id"], {}), lines.get(fuel["id"], {})
+        check(r.status_code == 200 and len(lines) == 3
+              and (fl.get("main_category"), fl.get("sub_category"), fl.get("main_category_my")) == (food["name"], None, food["name_my"])
+              and (gl.get("main_category"), gl.get("sub_category"), gl.get("sub_category_my")) == (food["name"], groc["name"], groc["name_my"])
+              and (ul.get("main_category"), ul.get("sub_category")) == (main_fuel["name"], fuel["name"])
+              and "main_category_my" in ul and "sub_category_my" in ul,
+              "budgets: create by names and by ids; responses carry both", f"{r.status_code} {r.text[:400]}")
+        bid = body.get("id")
+        rows = _line_rows(bid) if bid else []
+        check([x["category_id"] for x in rows] == [food["id"], groc["id"], fuel["id"]]
+              and [(x["main_category"], x["sub_category"]) for x in rows]
+              == [(food["name"], None), (food["name"], groc["name"]), (main_fuel["name"], fuel["name"])],
+              "budgets: the stored lines hold the ids (a main id for a main-only line) and the names together", rows)
+        g = c.get(f"/api/budgets/{bid}", headers=u["h"]).json() if bid else {}
+        check(set(_by_id(g)) == {food["id"], groc["id"], fuel["id"]} and all(
+            "main_category_my" in x and "sub_category_my" in x for x in g.get("category_budgets", [])),
+              "budgets: a GET carries the ids and Myanmar names too")
+        for label, line in (("an unknown name", {"main_category": "No Such Main", "sub_category": "No Such Sub"}),
+                            ("an unknown id", {"category_id": str(uuid.uuid4())}),
+                            ("an inflow id", {"category_id": salary["id"]}),
+                            ("the transfer category", {"main_category": "Transfer", "sub_category": "Family wallet"}),
+                            ("no category at all", {})):
+            r = _post_budget(c, u, [line | {"allocated_amount": 5}])
+            check(r.status_code == 422 and _code(r) == "unknown_category",
+                  f"budgets: {label} is 422 unknown_category", f"{r.status_code} {r.text[:200]}")
+
+        # ---- spent: a main-only line counts its subs' entries, a sub line only its own sub
+        for cat, amount in ((groc, 40), (rest, 20), (fuel, 10)):
+            _new_tx(c, u, category_id=cat["id"], amount=amount)
+        c.post(f"/api/budgets/{bid}/refresh", headers=u["h"])
+        g = c.get(f"/api/budgets/{bid}", headers=u["h"]).json()
+        spent = {k: (v["spent_amount"], v["percentage_used"]) for k, v in _by_id(g).items()}
+        want = {food["id"]: (60.0, 20.0), groc["id"]: (40.0, 40.0), fuel["id"]: (10.0, 20.0)}
+        check(spent == want and abs(g["total_spent"] - 70) < 1e-9,
+              "budgets: spent for a main-only line counts its subs' entries; a sub line counts only its sub",
+              (spent, g.get("total_spent")))
+
+        # ---- renaming the main (and a sub) changes no spent or percentage
+        try:
+            for cat, name in ((food, f"Eats {tag}"), (groc, f"Market {tag}")):
+                db.sql("UPDATE categories SET name = %s WHERE id = %s", name, cat["id"])
+                renamed.append(cat)
+            c.post(f"/api/budgets/{bid}/refresh", headers=u["h"])
+            g = c.get(f"/api/budgets/{bid}", headers=u["h"]).json()
+            after = {k: (v["spent_amount"], v["percentage_used"]) for k, v in _by_id(g).items()}
+            gl = _by_id(g).get(groc["id"], {})
+            check(after == want and abs(g["total_spent"] - 70) < 1e-9
+                  and (gl.get("main_category"), gl.get("sub_category")) == (f"Eats {tag}", f"Market {tag}"),
+                  "budgets: renaming the main changes no spent or percentage (and the lines show the new names)",
+                  (after, gl))
+            # an older app sending the old name for a NEW line gets a clean 422, never a 500
+            r = _post_budget(c, u, [{"main_category": food["name"], "sub_category": groc["name"],
+                                     "allocated_amount": 5}])
+            check(r.status_code == 422 and _code(r) == "unknown_category",
+                  "budgets: a line with a renamed category's old name is 422 unknown_category",
+                  f"{r.status_code} {r.text[:200]}")
+        finally:
+            for cat in renamed:
+                db.sql("UPDATE categories SET name = %s WHERE id = %s", cat["name"], cat["id"])
+            renamed.clear()
+
+        # ---- hidden: refused for a new line, kept for an existing one
+        r = _post_budget(c, u, [{"category_id": hidden_sub, "allocated_amount": 5}])
+        check(r.status_code == 422 and _code(r) == "category_hidden",
+              "budgets: a hidden category is refused for a new budget (422 category_hidden) by id",
+              f"{r.status_code} {r.text[:200]}")
+        r = _post_budget(c, u, [{"main_category": food["name"], "sub_category": f"Old Bud 97 {tag}",
+                                 "allocated_amount": 5}])
+        check(r.status_code == 422 and _code(r) == "category_hidden", "budgets: ... and by name",
+              f"{r.status_code} {r.text[:200]}")
+        r = _post_budget(c, u, [{"category_id": groc["id"], "allocated_amount": 100}], total=100, name="hid")
+        hb = r.json().get("id") if r.status_code == 200 else None
+        check(hb is not None, "budgets: setup, a budget to carry an old hidden line", f"{r.status_code} {r.text[:200]}")
+        if hb:
+            db.sql("INSERT INTO budget_allocations (budget_id, position, main_category, sub_category, category_id, "
+                   "allocated_amount) VALUES (%s, 1, %s, %s, %s, 20)", hb, food["name"], f"Old Bud 97 {tag}", hidden_sub)
+            r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
+                {"category_id": groc["id"], "allocated_amount": 100},
+                {"main_category": food["name"], "sub_category": f"Old Bud 97 {tag}", "allocated_amount": 55}]})
+            rows = _line_rows(hb)
+            check(r.status_code == 200 and [x["category_id"] for x in rows] == [groc["id"], hidden_sub]
+                  and float(rows[1]["allocated_amount"]) == 55.0,
+                  "budgets: a hidden category is refused for a new line, but an existing budget with it still "
+                  "updates its amount (names sent)", f"{r.status_code} {r.text[:200]}")
+            r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
+                {"category_id": groc["id"], "allocated_amount": 100},
+                {"category_id": hidden_sub, "allocated_amount": 56}]})
+            check(r.status_code == 200 and float(_line_rows(hb)[1]["allocated_amount"]) == 56.0,
+                  "budgets: ... and with its own category_id sent back", f"{r.status_code} {r.text[:200]}")
+            r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
+                {"category_id": groc["id"], "allocated_amount": 100},
+                {"category_id": hidden_sub, "allocated_amount": 56},
+                {"category_id": hidden_sub2, "allocated_amount": 5}]})
+            check(r.status_code == 422 and _code(r) == "category_hidden",
+                  "budgets: adding another hidden category to an existing budget is refused",
+                  f"{r.status_code} {r.text[:200]}")
+            r = c.get(f"/api/budgets/{hb}", headers=u["h"])
+            check(r.status_code == 200 and hidden_sub in _by_id(r.json()),
+                  "budgets: a hidden line is still read back with its names")
+
+        # ---- the AI suggestion maps "Main" and "Main - Sub" answers to ids and drops unknown ones
+        import json as _json
+        from ai_providers.types import Completion
+
+        def item(text, amount=10):
+            return {"main_category": text, "allocated_amount": amount}
+
+        async def parse(answer):
+            from sql.categories import load_index
+            index = await load_index()
+            return bs._parse_budget_answer(index)(Completion(_json.dumps(answer), 1, 1, "stop"))
+        answer = {"categories": [
+            item(f"{food['name']} - {groc['name']}", 100), item("food & daily living", 300), item("Nope"),
+            item(f"{food['name']} - Nope"), item(f"{food['name']} - Old Bud 97 {tag}"), item(food["name"], 5),
+            item(f"{main_fuel['name']} - {fuel['name']}", 50)], "reasoning": "r"}
+        try:
+            got = _backend_async(lambda: parse(answer))["categories"]
+            got = [(x.category_id, x.sub_category, x.allocated_amount) for x in got]
+        except Exception as e:  # noqa: BLE001
+            got = repr(e)[:300]
+        want_lines = [(groc["id"], groc["name"], 100), (food["id"], None, 300), (fuel["id"], fuel["name"], 50)]
+        check(got == want_lines,
+              "budgets: the AI suggestion maps 'Main' and 'Main - Sub' answers to ids, drops unknown and hidden ones "
+              "and a repeated line", got)
+
+        # ---- defaults for a new user (too little data) use the keyed mains, also after one is renamed
+        from budget_models import BudgetPeriod
+        empty = _person(c, tag, made, name="Empty")
+        default_keys = list(bs._DEFAULT_MONTHLY_BUDGETS)
+        want_ids = [_cat(k)["id"] for k in default_keys if _cat(k)]
+
+        async def basic(include=None):
+            s = await bs.BudgetAnalyzer(empty["book"]).generate_ai_suggestions(
+                BudgetPeriod.MONTHLY, date.today(), None, 3, include, None, "usd")
+            return [(getattr(x, "category_id", None), x.main_category, x.sub_category) for x in s.category_budgets]
+        try:
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Eats {tag}", food["id"])
+            renamed.append(food)
+            got = _backend_async(basic)
+            check(len(want_ids) == len(default_keys) and [g[0] for g in got] == want_ids
+                  and (food["id"], f"Eats {tag}", None) in got,
+                  "budgets: defaults for a new user use the keyed mains after one is renamed", got)
+            got = _backend_async(lambda: basic([f"Eats {tag}"]))
+            check(got == [(food["id"], f"Eats {tag}", None)],
+                  "budgets: include_categories names resolve to main ids (the renamed main is found by its name)", got)
+        finally:
+            for cat in renamed:
+                db.sql("UPDATE categories SET name = %s WHERE id = %s", cat["name"], cat["id"])
+            renamed.clear()
+
+        # ---- rollover copies line ids to the next budget (also after the main is renamed)
+        last = (_som() - timedelta(days=1)).replace(day=1)
+        r = _post_budget(c, u, [
+            {"category_id": food["id"], "allocated_amount": 300}, {"category_id": groc["id"], "allocated_amount": 100},
+            {"category_id": fuel["id"], "allocated_amount": 50}], total=350, name="CI roll", start=last)
+        pid = r.json().get("id") if r.status_code == 200 else None
+        check(pid is not None, "budgets: setup, last month's budget", f"{r.status_code} {r.text[:200]}")
+        if pid:
+            db.sql("UPDATE budgets SET auto_create_enabled = true, auto_create_with_ai = false, status = 'completed' "
+                   "WHERE id = %s", pid)
+
+            async def roll():
+                from sql import budgets as budgets_db
+                stubenv.patch_loaded_modules()
+                return await bs.auto_create_next_budget(await budgets_db.get_budget(pid, u["book"]))
+            try:
+                db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Eats {tag}", food["id"])
+                renamed.append(food)
+                child = _backend_async(roll)
+            finally:
+                for cat in renamed:
+                    db.sql("UPDATE categories SET name = %s WHERE id = %s", cat["name"], cat["id"])
+                renamed.clear()
+            rows = _line_rows(child) if child else []
+            check(child and [x["category_id"] for x in rows] == [food["id"], groc["id"], fuel["id"]]
+                  and [float(x["allocated_amount"]) for x in rows] == [300.0, 100.0, 50.0]
+                  and [x["main_category"] for x in rows][0] == f"Eats {tag}",
+                  "budgets: rollover copies line ids to the next budget (names follow the rename)", (child, rows))
+    finally:
+        for cid in renamed:
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", cid["name"], cid["id"])
+        if made:
+            db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+        for cid in extra_cats:
+            db.sql("DELETE FROM budget_allocations WHERE category_id = %s", cid)
+            db.sql("DELETE FROM categories WHERE id = %s", cid)
+
+
 SECTIONS = {"migration": section_migration, "seed": section_seed, "index": section_index,
-            "entries": section_entries, "extraction": section_extraction}
+            "entries": section_entries, "extraction": section_extraction, "budgets": section_budgets}
 
 
 def main():

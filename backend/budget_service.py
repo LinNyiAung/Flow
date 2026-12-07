@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 from datetime import date, datetime, timedelta, timezone, tzinfo
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Set, Tuple
 from collections import defaultdict
 import statistics
 import uuid
@@ -19,11 +19,12 @@ from sql import books as books_db
 from sql import budgets as budgets_db
 from sql import transactions as transactions_db
 from sql import goals as goals_db
-from sql.categories import get_categories_doc
+from sql.categories import load_index
 from budget_models import (
     BudgetPeriod, CategoryBudget, CategoryBudgetIn, AIBudgetSuggestion, BudgetStatus
 )
-from budget_categories import allocation_key, allocation_label, split_legacy_label
+from budget_categories import allocation_key, allocation_label, is_main_line, line_fields, split_legacy_label
+from category_index import CategoryIndex
 from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
 from ai_providers.types import Completion, Prompt
@@ -48,17 +49,20 @@ _CURRENCY_SYMBOLS = {"usd": "$", "mmk": "K", "thb": "฿"}
 # aren't stretched into a month.
 MIN_COVERED_DAYS = 14
 
-# Monthly fallback budgets for users with too little history for analysis. Keys are
-# default outflow main categories (see database.py); amounts are set per currency as
+# Monthly fallback budgets for users with too little history for analysis. Keys are the keys of the default outflow
+# main categories (category_defaults.py), so a rename or a Myanmar name changes nothing; amounts are set per currency as
 # rough local starting points the user is expected to adjust.
 _DEFAULT_MONTHLY_BUDGETS = {
-    "Food & Daily Living": {"usd": 400, "mmk": 600_000, "thb": 9_000},
-    "Housing & Utilities": {"usd": 300, "mmk": 300_000, "thb": 6_000},
-    "Transportation": {"usd": 200, "mmk": 150_000, "thb": 3_000},
-    "Shopping & Lifestyle": {"usd": 150, "mmk": 150_000, "thb": 3_000},
-    "Entertainment & Leisure": {"usd": 100, "mmk": 80_000, "thb": 2_000},
-    "Health & Insurance": {"usd": 100, "mmk": 100_000, "thb": 2_000},
+    "outflow:food_daily_living": {"usd": 400, "mmk": 600_000, "thb": 9_000},
+    "outflow:housing_utilities": {"usd": 300, "mmk": 300_000, "thb": 6_000},
+    "outflow:transportation": {"usd": 200, "mmk": 150_000, "thb": 3_000},
+    "outflow:shopping_lifestyle": {"usd": 150, "mmk": 150_000, "thb": 3_000},
+    "outflow:entertainment_leisure": {"usd": 100, "mmk": 80_000, "thb": 2_000},
+    "outflow:health_insurance": {"usd": 100, "mmk": 100_000, "thb": 2_000},
 }
+
+# What a line carries for the stored shape but the prompts leave out (ids and Myanmar names mean nothing to the AI).
+_LINE_ID_FIELDS = ("category_id", "main_category_id", "main_category_my", "sub_category_my")
 
 
 def _append_valid_category(target: List[CategoryBudget], cat: Dict) -> None:
@@ -109,37 +113,36 @@ def _budget_call(feature: str, system: str, user: str):
     return call
 
 
-def _valid_budget_categories(raw_categories: List, categories_structure: List[Dict]) -> List[CategoryBudget]:
-    """The AI's categories that exist in the system, as (main, sub) lines. The AI answers "Main" or "Main - Sub" in
-    `main_category`; that text is split here (and only here) before validation. A main-only answer's main is matched
-    case-insensitively."""
+def _categories_list(index: CategoryIndex) -> str:
+    """The outflow categories a person can pick, one "- Main: [Sub, Sub]" line each: what the prompts offer the AI."""
+    return "\n".join(f"- {main}: [{', '.join(subs)}]" for main, subs in index.visible_tree("outflow").items())
+
+
+def _offered(index: CategoryIndex, category_id: str) -> bool:
+    """Is it in `_categories_list`: pickable, and a main only when it has a pickable sub."""
+    category = index.get(category_id)
+    if category is None or not index.selectable(category_id):
+        return False
+    return category.parent_id is not None or any(index.selectable(s.id) for s in index.subs_of(category_id))
+
+
+def _valid_budget_categories(raw_categories: List, index: CategoryIndex) -> List[CategoryBudget]:
+    """The AI's categories that exist in the system, as lines with their category ids. The AI answers "Main" or
+    "Main - Sub" in `main_category` (it only knows names); that text is split and turned into a category here (and only
+    here), case-insensitively. Anything the AI wasn't offered (unknown, hidden) is dropped."""
     valid: List[CategoryBudget] = []
-    available_main_categories = [cat["main_category"] for cat in categories_structure]
 
     for cat in raw_categories:
         if not isinstance(cat, dict) or not isinstance(cat.get("main_category"), str):
             continue
-        main_cat, sub_cat = split_legacy_label(cat["main_category"])
+        main_name, sub_name = split_legacy_label(cat["main_category"])
+        found = index.resolve("outflow", main_name, sub_name)
+        if found is None or not _offered(index, found.id):
+            logger.warning(f"AI suggested invalid category {cat['main_category']!r}, skipping")
+            continue
+        _append_valid_category(valid, {**cat, **line_fields(index, found)})
 
-        if sub_cat is not None:  # a sub-category budget
-            if main_cat not in available_main_categories:
-                logger.warning(f"AI suggested invalid main category '{main_cat}', skipping")
-                continue
-            category_struct = next((c for c in categories_structure if c["main_category"] == main_cat), None)
-            if category_struct and sub_cat in category_struct["sub_categories"]:
-                _append_valid_category(valid, {**cat, "main_category": main_cat, "sub_category": sub_cat})
-            else:
-                logger.warning(f"AI suggested invalid sub-category '{sub_cat}' for '{main_cat}', skipping")
-        elif main_cat in available_main_categories:  # a main category budget
-            _append_valid_category(valid, {**cat, "sub_category": None})
-        else:
-            match = next((a for a in available_main_categories if a.lower() == main_cat.lower()), None)
-            if match is None:
-                logger.warning(f"AI suggested invalid category '{main_cat}', skipping")
-            else:
-                _append_valid_category(valid, {**cat, "main_category": match, "sub_category": None})
-
-    # A line repeating an earlier line's (main, sub) is dropped (the first stays), so it is never counted twice.
+    # A line repeating an earlier line's category is dropped (the first stays), so it is never counted twice.
     unique: List[CategoryBudget] = []
     seen = set()
     for line in valid:
@@ -152,7 +155,26 @@ def _valid_budget_categories(raw_categories: List, categories_structure: List[Di
     return unique
 
 
-def _parse_budget_answer(categories_structure: List[Dict]):
+def _asked_ids(index: CategoryIndex, include_categories: Optional[List[str]]) -> Set[str]:
+    """The categories a budget-ideas request asked for (`include_categories`: an id, "Main", "Main - Sub" or a bare
+    sub-category name; one that matches nothing asks for nothing) as category ids."""
+    asked: Set[str] = set()
+    for text in include_categories or []:
+        text = (text or "").strip()
+        if not text:
+            continue
+        found = index.get(text)
+        if found is None:
+            found = index.resolve("outflow", *split_legacy_label(text))
+        if found is None:  # a bare sub-category name
+            found = next((s for m in index.tree("outflow", include_hidden=False) for s in index.subs_of(m.id)
+                          if s.name.strip().lower() == text.lower()), None)
+        if found is not None:
+            asked.add(found.id)
+    return asked
+
+
+def _parse_budget_answer(index: CategoryIndex):
     """A runner `parse`: the answer's JSON with `categories` replaced by its valid CategoryBudgets.
 
     Raises UnusableAnswer (the runner then tries the next provider) when the text isn't a JSON object with
@@ -168,7 +190,7 @@ def _parse_budget_answer(categories_structure: List[Dict]):
         reasoning = result.get("reasoning", "")
         if not isinstance(reasoning, str):
             raise UnusableAnswer("budget answer has a non-text reasoning")
-        valid = _valid_budget_categories(result["categories"], categories_structure)
+        valid = _valid_budget_categories(result["categories"], index)
         if not valid:
             raise UnusableAnswer("budget answer has no valid category")
         if len(valid) < len(result["categories"]):
@@ -298,26 +320,37 @@ SPENDING ANALYSIS:
 {focus}{note_text}"""
 
 
-def _subs_with_spending(lines: List[CategoryBudget], analysis: Dict,
-                        include_categories: Optional[List[str]]) -> List[CategoryBudget]:
+def _subs_with_spending(lines: List[CategoryBudget], analysis: Dict, asked: Set[str]) -> List[CategoryBudget]:
     """The model's lines without sub-category lines that have no spending behind them (BudgetAnalyzer.analysis ->
-    categories -> <main> -> sub_categories) and that the user didn't ask for (by "Main", "Main - Sub" or "Sub"). All
-    the lines if that would leave none."""
-    asked = {c.strip().lower() for c in include_categories or []}
+    categories -> <main id> -> sub_categories -> <sub id>) and that the user didn't ask for (`asked`: the ids of the
+    categories the request named; a main asked for keeps its subs). All the lines if that would leave none."""
     stats = analysis.get("categories") or {}
 
     def keep(line: CategoryBudget) -> bool:
-        if not line.sub_category:
+        if line.category_id == line.main_category_id:
             return True
-        spent = (stats.get(line.main_category) or {}).get("sub_categories") or {}
-        return line.sub_category in spent or bool(
-            asked & {line.main_category.lower(), line.sub_category.lower(),
-                     allocation_label(line.model_dump()).lower()})
+        spent = (stats.get(line.main_category_id) or {}).get("sub_categories") or {}
+        return line.category_id in spent or bool(asked & {line.category_id, line.main_category_id})
     kept = [line for line in lines if keep(line)]
     dropped = [allocation_label(line.model_dump()) for line in lines if not keep(line)]
     if dropped:
         logger.info(f"Budget suggestion: dropped sub-category lines with no spending behind them: {dropped}")
     return kept or lines
+
+
+def _prompt_spending(analysis: Dict, index: CategoryIndex) -> Dict:
+    """The spending analysis as the prompt shows it: {main name: stats} with {sub name: stats} inside, only for what a
+    person can pick (spending in a hidden sub still counts in its main's figures)."""
+    shown: Dict = {}
+    for main_id, stats in (analysis.get("categories") or {}).items():
+        main = index.get(main_id)
+        if main is None or not index.selectable(main_id):
+            continue
+        subs = {s["name"]: {k: v for k, v in s.items() if k != "name"}
+                for sub_id, s in stats["sub_categories"].items() if index.selectable(sub_id)}
+        shown[main.name] = {**{k: v for k, v in stats.items() if k not in ("name", "sub_categories")},
+                            "sub_categories": subs}
+    return shown
 
 
 class BudgetAnalyzer:
@@ -364,24 +397,28 @@ class BudgetAnalyzer:
         covered_days = min(max((now.date() - first_day).days + 1, MIN_COVERED_DAYS), window_days)
         covered_months = covered_days / 30
 
-        # Group by category
-        category_data = defaultdict(lambda: {"amounts": [], "total": 0, "count": 0, "subs": defaultdict(lambda: [0, 0])})
+        # Group by main category id (and sub-category id), keeping the current names for the prompts.
+        category_data = defaultdict(lambda: {"name": None, "amounts": [], "total": 0, "count": 0,
+                                             "subs": defaultdict(lambda: [0, 0, None])})
 
         for t in transactions:
-            cat = t["main_category"]
+            cat = t["main_category_id"]
             amount = t["amount"]
+            category_data[cat]["name"] = t["main_category"]
             category_data[cat]["amounts"].append(amount)
             category_data[cat]["total"] += amount
             category_data[cat]["count"] += 1
-            sub = category_data[cat]["subs"][t.get("sub_category") or ""]
+            sub = category_data[cat]["subs"][t["category_id"]]
             sub[0] += amount
             sub[1] += 1
+            sub[2] = t["sub_category"]
 
         # Calculate statistics per category
         category_stats = {}
         for cat, data in category_data.items():
             amounts = data["amounts"]
             category_stats[cat] = {
+                "name": data["name"],
                 "total_spent": data["total"],
                 "transaction_count": data["count"],
                 "average_per_transaction": data["total"] / data["count"],
@@ -392,8 +429,9 @@ class BudgetAnalyzer:
                 "variability": "high" if len(amounts) > 1 and statistics.stdev(amounts) > data["total"] / data["count"] else "stable",
                 # What was spent in each sub-category: the model may budget a sub-category only where there is any.
                 "sub_categories": {
-                    sub: {"total_spent": total, "monthly_average": total / covered_months, "transaction_count": n}
-                    for sub, (total, n) in sorted(data["subs"].items(), key=lambda kv: -kv[1][0]) if sub
+                    sub: {"name": name, "total_spent": total, "monthly_average": total / covered_months,
+                          "transaction_count": n}
+                    for sub, (total, n, name) in sorted(data["subs"].items(), key=lambda kv: -kv[1][0]) if sub
                 },
             }
 
@@ -492,10 +530,11 @@ class BudgetAnalyzer:
         # answer (none configured, all failing) the rule-based suggestions below are used instead.
         suggestions = None
         self.used_ai = False
+        index = await load_index()
         if analysis["sufficient_data"]:
             try:
                 suggestions = await self._generate_with_ai(
-                    analysis, period, days_in_period, include_categories, user_context, currency  # NEW parameter
+                    analysis, period, days_in_period, include_categories, user_context, currency, index=index
                 )
                 self.used_ai = True
             except AllProvidersFailed as e:
@@ -504,15 +543,13 @@ class BudgetAnalyzer:
                     warnings.append(translate("budget_ai_rules_fallback_msg", self.language))
         if suggestions is None:
             suggestions = self._generate_basic_suggestions(
-                analysis, days_in_period, include_categories, currency
+                analysis, days_in_period, include_categories, currency, index
             )
 
         # Calculate totals. Same rule as stored budgets: a sub line is part of its main
         # category's budget when that main is also listed, so it isn't added twice.
         total_budget = calculate_total_budget_excluding_subcategories(
-            [{"main_category": cat.main_category, "sub_category": cat.sub_category,
-              "allocated_amount": cat.allocated_amount}
-             for cat in suggestions["categories"]]
+            [cat.model_dump() for cat in suggestions["categories"]]
         )
 
         # Generate name if not provided
@@ -557,35 +594,21 @@ class BudgetAnalyzer:
         days_in_period: int,
         include_categories: Optional[List[str]],
         user_context: Optional[str] = None,
-        currency: str = "usd"
+        currency: str = "usd",
+        *,
+        index: CategoryIndex,
     ) -> Dict:
         """Use the budget_suggestion provider chain to generate intelligent budget suggestions.
 
         Raises AllProvidersFailed when no provider gives a usable answer."""
-        # [FIX] Added await
-        outflow_categories_doc = await get_categories_doc("outflow")
-        categories_structure = []
-
-        if outflow_categories_doc:
-            for cat in outflow_categories_doc["categories"]:
-                categories_structure.append({
-                    "main_category": cat["main_category"],
-                    "sub_categories": cat["sub_categories"]
-                })
-
-        # Create detailed categories structure for the prompt
-        categories_info = []
-        for cat_struct in categories_structure:
-            sub_cats = ", ".join(cat_struct["sub_categories"])
-            categories_info.append(f"- {cat_struct['main_category']}: [{sub_cats}]")
-
-        categories_list = "\n".join(categories_info)
+        # The categories the AI is offered: what a person can pick (English names)
+        categories_list = _categories_list(index)
 
         # Prepare analysis context
         context = {
             "period_type": period.value,
             "days_in_period": days_in_period,
-            "spending_analysis": analysis.get("categories", {}),
+            "spending_analysis": _prompt_spending(analysis, index),
             "monthly_income": analysis.get("income", {}).get("monthly_average", 0),
             "monthly_expenses": analysis.get("total_expenses", 0) / analysis.get("analysis_period_months", 1),
             "active_goals": analysis.get("goals", {})
@@ -601,7 +624,7 @@ class BudgetAnalyzer:
             result = await _runner.run(
                 "budget_suggestion", user_id=self.ai_user_id,
                 call=_budget_call("budget_suggestion", system_prompt, user_prompt),
-                parse=_parse_budget_answer(categories_structure),
+                parse=_parse_budget_answer(index),
             )
         except AllProvidersFailed:
             raise
@@ -621,32 +644,40 @@ class BudgetAnalyzer:
         reasoning = checked_reasoning(result.value["reasoning"], result.value["categories"], context, self.language,
                                       datetime.now(timezone.utc).date())
         return {"reasoning": reasoning,
-                "categories": _subs_with_spending(result.value["categories"], analysis, include_categories)}
+                "categories": _subs_with_spending(result.value["categories"], analysis,
+                                                  _asked_ids(index, include_categories))}
 
     def _generate_basic_suggestions(
         self,
         analysis: Dict,
         days_in_period: int,
         include_categories: Optional[List[str]],
-        currency: str = "usd"
+        currency: str,
+        index: CategoryIndex,
     ) -> Dict:
-        """Generate basic budget suggestions without AI"""
+        """Generate basic budget suggestions without AI: main-only lines, found by id (the defaults by their keys)."""
         categories = []
         reasoning_parts = []
         symbol = _CURRENCY_SYMBOLS.get(currency, "")
+        # With include_categories, only those categories' mains (a request that names none of ours asks for nothing).
+        asked_mains = {index.main_of(c).id for c in _asked_ids(index, include_categories)}
+
+        def wanted(main) -> bool:
+            return (main is not None and index.selectable(main.id)
+                    and not (include_categories and main.id not in asked_mains))
 
         if not analysis.get("sufficient_data"):
-            # Very limited data - use conservative monthly defaults. Names must be real
-            # main categories (budgets only track spending in exactly matching ones) and
-            # amounts are per currency: there are no exchange rates to convert USD with.
-            default_budgets = {
-                cat: amounts.get(currency, amounts["usd"])
-                for cat, amounts in _DEFAULT_MONTHLY_BUDGETS.items()
-            }
-
-            for cat, amount in default_budgets.items():
-                if include_categories and cat not in include_categories:
+            # Very limited data - use conservative monthly defaults. They are the default main categories (found by
+            # key, so a rename changes nothing; one an admin hid is left out) and the amounts are per currency: there
+            # are no exchange rates to convert USD with.
+            for key, amounts in _DEFAULT_MONTHLY_BUDGETS.items():
+                try:
+                    main = index.by_key(key)
+                except KeyError:
                     continue
+                if not wanted(main):
+                    continue
+                amount = amounts.get(currency, amounts["usd"])
 
                 # Scale to period
                 if days_in_period <= 7:
@@ -657,7 +688,7 @@ class BudgetAnalyzer:
                     scaled_amount = amount * (days_in_period / 30)
 
                 categories.append(CategoryBudget(
-                    main_category=cat,
+                    **line_fields(index, main),
                     allocated_amount=_round_amount(scaled_amount, currency),
                     spent_amount=0,
                     percentage_used=0,
@@ -670,8 +701,9 @@ class BudgetAnalyzer:
             category_stats = analysis["categories"]
             months_analyzed = analysis["analysis_period_months"]
 
-            for cat, stats in category_stats.items():
-                if include_categories and cat not in include_categories:
+            for main_id, stats in category_stats.items():
+                main = index.get(main_id)
+                if not wanted(main):
                     continue
 
                 # Calculate budget based on historical average + buffer
@@ -690,7 +722,7 @@ class BudgetAnalyzer:
 
                 amount = _round_amount(period_budget, currency)
                 categories.append(CategoryBudget(
-                    main_category=cat,
+                    **line_fields(index, main),
                     allocated_amount=amount,
                     spent_amount=0,
                     percentage_used=0,
@@ -699,7 +731,7 @@ class BudgetAnalyzer:
 
                 places = 0 if currency == "mmk" else 2  # kyat in whole kyat, as the amount itself
                 reasoning_parts.append(
-                    f"{cat}: {symbol}{amount:,.{places}f} (based on {symbol}{monthly_avg:,.{places}f}/month average, {stats['variability']} variability)"
+                    f"{main.name}: {symbol}{amount:,.{places}f} (based on {symbol}{monthly_avg:,.{places}f}/month average, {stats['variability']} variability)"
                 )
 
         reasoning = "Budget suggestions:\n" + "\n".join(reasoning_parts)
@@ -905,17 +937,14 @@ async def update_budget_spent_amounts(
 
             budget_currency = budget.get("currency", "usd")
 
-            # 2. Spend per (main, sub) category in the budget window, summed in the database
-            agg_results = [
-                {"_id": {"main": r["main_category"], "sub": r["sub_category"]}, "total_amount": r["total"]}
-                for r in await transactions_db.category_totals(
-                    book_id, type_="outflow", currency=budget_currency,
-                    **_window(budget["start_date"], budget["end_date"]),
-                )
-            ]
+            # 2. Spend per sub category (with its main's id) in the budget window, summed in the database
+            agg_results = await transactions_db.category_totals(
+                book_id, type_="outflow", currency=budget_currency,
+                **_window(budget["start_date"], budget["end_date"]),
+            )
 
             # 3. Process Results in Memory
-            # Lookup set of the budget's lines, each keyed (main, sub or None)
+            # Lookup set of the budget's lines, each keyed by its category id (a main's or a sub's)
             budget_category_keys = set(allocation_key(cat) for cat in budget["category_budgets"])
 
             # Temporary storage for calculations
@@ -923,34 +952,19 @@ async def update_budget_spent_amounts(
             total_spent_accum = 0.0
 
             for res in agg_results:
-                group_key = res["_id"] or {}
-                amount = res.get("total_amount")
+                amount = res.get("total")
                 if not is_finite_number(amount):
-                    logger.warning(f"Budget {budget_id}: ignoring non-finite spend group {group_key!r}")
+                    logger.warning(f"Budget {budget_id}: ignoring non-finite spend group {res.get('category_id')!r}")
                     continue
 
-                main_cat = group_key.get("main")
-                sub_cat = group_key.get("sub")
-
-                # Keys matching the budget lines
-                main_key = (main_cat, None)
-                sub_key = (main_cat, sub_cat) if sub_cat else None
-
-                # Determine if this transaction group matches ANY bucket in the budget
-                is_relevant = False
-
-                # 1. A main-only line (e.g. Food) counts every transaction of its main
-                if main_key in budget_category_keys:
-                    category_spent_map[main_key] += amount
-                    is_relevant = True
-
-                # 2. A sub line (e.g. Food > Groceries) counts only its own sub
-                if sub_key is not None and sub_key in budget_category_keys:
-                    category_spent_map[sub_key] += amount
-                    is_relevant = True
+                # A main-only line (e.g. Food) counts every transaction of its main; a sub line (e.g. Food >
+                # Groceries) counts only its own sub. Ids never repeat, so the set matches each line once.
+                matched = {k for k in (res.get("main_category_id"), res.get("category_id")) if k in budget_category_keys}
+                for key in matched:
+                    category_spent_map[key] += amount
 
                 # Only add to total spent if it matched a tracked category (once, even when it matched both)
-                if is_relevant:
+                if matched:
                     total_spent_accum += amount
 
             # Update category objects in the budget dictionary
@@ -1189,21 +1203,14 @@ def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict])
     """
     Calculate total budget excluding sub-categories that fall under main categories.
     For example, if we have Shopping and Shopping > Clothing lines, only count Shopping.
-    A line is a sub line when its sub_category is set (allocation_key).
+    A line is a main line when its category is a main (is_main_line).
     """
-    keys = [allocation_key(cat_budget) for cat_budget in category_budgets]
-    main_categories = {main for main, sub in keys if sub is None}
+    main_lines = {cat_budget["main_category_id"] for cat_budget in category_budgets if is_main_line(cat_budget)}
 
     total = 0.0
-
-    # Add all main category budgets
-    for (main, sub), cat_budget in zip(keys, category_budgets):
-        if sub is None:
-            total += cat_budget["allocated_amount"]
-
-    # Add sub-category budgets only if their main category has no line of its own
-    for (main, sub), cat_budget in zip(keys, category_budgets):
-        if sub is not None and main not in main_categories:
+    for cat_budget in category_budgets:
+        # All main category budgets, and sub-category budgets only if their main category has no line of its own
+        if is_main_line(cat_budget) or cat_budget["main_category_id"] not in main_lines:
             total += cat_budget["allocated_amount"]
 
     return total
@@ -1403,24 +1410,9 @@ async def _ai_category_budgets(
 
     days_in_period = (end_date - start_date).days + 1
 
-    # [FIX] Added await
-    outflow_categories_doc = await get_categories_doc("outflow")
-    categories_structure = []
-
-    if outflow_categories_doc:
-        for cat in outflow_categories_doc["categories"]:
-            categories_structure.append({
-                "main_category": cat["main_category"],
-                "sub_categories": cat["sub_categories"]
-            })
-
-    # Create detailed categories structure
-    categories_info = []
-    for cat_struct in categories_structure:
-        sub_cats = ", ".join(cat_struct["sub_categories"])
-        categories_info.append(f"- {cat_struct['main_category']}: [{sub_cats}]")
-
-    categories_list = "\n".join(categories_info)
+    # The categories the AI is offered: what a person can pick (English names)
+    index = await load_index()
+    categories_list = _categories_list(index)
 
     # Analyze spending from the completed budget period
     parent_start = parent_budget["start_date"]
@@ -1462,7 +1454,8 @@ async def _ai_category_budgets(
             "days_in_period": days_in_period,
             # Each line as the one "Main" / "Main - Sub" text the prompt asks the AI to answer in
             "parent_budget_categories": [
-                {**{k: v for k, v in cat.items() if k != "sub_category"}, "main_category": allocation_label(cat)}
+                {**{k: v for k, v in cat.items() if k != "sub_category" and k not in _LINE_ID_FIELDS},
+                 "main_category": allocation_label(cat)}
                 for cat in parent_budget["category_budgets"]
             ],
             "actual_spending": category_spending,
@@ -1519,7 +1512,7 @@ REMEMBER: Only use categories/sub-categories from the AVAILABLE CATEGORIES list 
         result = await _runner.run(
             "budget_auto_create", **books_db.spend_owner(await books_db.get_book_row(book_id)),
             call=_budget_call("budget_auto_create", system_prompt, user_prompt),
-            parse=_parse_budget_answer(categories_structure),
+            parse=_parse_budget_answer(index),
         )
         c, t = result.completion, result.target
         logger.info(
@@ -1557,7 +1550,8 @@ def _guard_auto_budget(ai_lines: List[CategoryBudget], parent_budget: Dict, days
                 for line in _generate_adjusted_budgets(parent_budget, days_in_period)}
     suggested = {allocation_key(line.model_dump()): line.allocated_amount for line in ai_lines}
 
-    amounts: Dict[Tuple[str, Optional[str]], float] = {}
+    amounts: Dict[str, float] = {}  # by category id, in the previous budget's order
+    parent_lines: Dict[str, Dict] = {}
     for cat in parent_budget["category_budgets"]:
         key = allocation_key(cat)
         if key in amounts:  # a repeated parent line: the first one stands
@@ -1569,17 +1563,26 @@ def _guard_auto_budget(ai_lines: List[CategoryBudget], parent_budget: Dict, days
         elif bound > 0:
             amount = min(max(amount, bound * AUTO_BUDGET_MIN_FACTOR), bound * AUTO_BUDGET_MAX_FACTOR)
         amounts[key] = _round_amount(amount, currency)
+        parent_lines[key] = cat
 
-    for (main, sub) in list(amounts):
-        if sub is None:
-            subs = sum(v for (m, s), v in amounts.items() if m == main and s is not None)
-            amounts[(main, None)] = max(amounts[(main, None)], subs)
+    for key, cat in parent_lines.items():
+        if is_main_line(cat):
+            subs = sum(amounts[k] for k, other in parent_lines.items()
+                       if not is_main_line(other) and other["main_category_id"] == cat["main_category_id"])
+            amounts[key] = max(amounts[key], subs)
 
-    dropped = [allocation_label({"main_category": m, "sub_category": s}) for (m, s) in suggested if (m, s) not in amounts]
+    dropped = [allocation_label(line.model_dump()) for line in ai_lines if allocation_key(line.model_dump()) not in amounts]
     if dropped:
         logger.info(f"Auto-create: dropped AI lines the previous budget didn't have: {dropped}")
-    return [CategoryBudget(main_category=main, sub_category=sub, allocated_amount=amount, spent_amount=0,
-                           percentage_used=0, is_exceeded=False) for (main, sub), amount in amounts.items()]
+    return [_fresh_line(parent_lines[key], amount) for key, amount in amounts.items()]
+
+
+def _fresh_line(cat: Dict, amount: float) -> CategoryBudget:
+    """A budget line for a new period: `cat`'s category and names (as the parent budget carries them) with `amount`
+    allocated and nothing spent."""
+    return CategoryBudget(**{k: cat.get(k) for k in ("category_id", "main_category_id", "main_category", "sub_category",
+                                                    "main_category_my", "sub_category_my")},
+                          allocated_amount=amount, spent_amount=0, percentage_used=0, is_exceeded=False)
 
 
 def _generate_adjusted_budgets(parent_budget: Dict, days_in_period: int) -> List[CategoryBudget]:
@@ -1608,15 +1611,7 @@ def _generate_adjusted_budgets(parent_budget: Dict, days_in_period: int) -> List
             # Good utilization (80-100%) - keep same
             new_amount = allocated
 
-        main, sub = allocation_key(cat_budget)
-        adjusted_budgets.append(CategoryBudget(
-            main_category=main,
-            sub_category=sub,
-            allocated_amount=_round_amount(new_amount, parent_budget.get("currency")),
-            spent_amount=0,
-            percentage_used=0,
-            is_exceeded=False
-        ))
+        adjusted_budgets.append(_fresh_line(cat_budget, _round_amount(new_amount, parent_budget.get("currency"))))
 
     return adjusted_budgets
 

@@ -4047,9 +4047,13 @@ async def _budget_inprocess_checks(uid):
     book = await books_db.ensure_personal_book(uid)  # the budgets are the user's personal book's; the AI cost the user's
     # the route now reserves a budget_suggestion use: this is the test's Plus user (5 a month), as in the HTTP checks
     plus_user = {"_id": uid, "personal_book_id": book, "subscription_type": "plus"}
+    from sql.categories import load_index
+    index = await load_index()
+    food = index.by_key("outflow:food_daily_living")  # budget lines are stored by category id
     parent = {"start_date": now - timedelta(days=30), "end_date": now + timedelta(days=1), "currency": "usd",
-              "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 100.0, "spent_amount": 60.0,
-                                    "percentage_used": 60.0, "is_exceeded": False}],
+              "category_budgets": [{"category_id": food.id, "main_category_id": food.id,
+                                    "main_category": "Food & Daily Living", "allocated_amount": 100.0,
+                                    "spent_amount": 60.0, "percentage_used": 60.0, "is_exceeded": False}],
               "total_budget": 100.0, "total_spent": 60.0, "percentage_used": 60.0}
 
     def use(feature, provider, model, backups=()):
@@ -4099,8 +4103,7 @@ async def _budget_inprocess_checks(uid):
                       f"budget request: {feature} on {provider} sends {want}", (got, out[:1]))
 
         # --- the parser: today's field checks, anything unusable moves on to the next provider
-        structure = [{"main_category": "Food & Daily Living", "sub_categories": ["Groceries"]}]
-        parse = bs._parse_budget_answer(structure)
+        parse = bs._parse_budget_answer(index)
 
         def refuses(text):
             try:

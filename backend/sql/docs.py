@@ -117,8 +117,12 @@ def budget_doc(row: Optional[Dict[str, Any]], allocations: Iterable[Dict[str, An
     doc = row_to_doc(row)
     doc["category_budgets"] = [
         {
+            "category_id": a["category_id"],
+            "main_category_id": a["main_category_id"],
             "main_category": a["main_category"],
             "sub_category": a["sub_category"],
+            "main_category_my": a["main_category_my"],
+            "sub_category_my": a["sub_category_my"],
             "allocated_amount": _plain(a["allocated_amount"]),
             "spent_amount": _plain(a["spent_amount"]),
             "percentage_used": _plain(a["percentage_used"]),
@@ -146,10 +150,13 @@ def allocation_rows(budget_id: str, category_budgets: Iterable[Any]) -> List[Dic
     rows = []
     for position, cat in enumerate(category_budgets or []):
         cat = cat.model_dump() if hasattr(cat, "model_dump") else dict(cat)
+        if not cat.get("category_id"):
+            raise ValueError("a budget line needs its category_id")  # the name columns alone would leave it unlinked
         rows.append({
             "budget_id": budget_id,
             "position": position,
-            "main_category": cat["main_category"],
+            "category_id": cat["category_id"],
+            "main_category": cat.get("main_category"),  # still written with the id (dropped later)
             "sub_category": (cat.get("sub_category") or "").strip() or None,  # blank / whitespace-only -> NULL
             "allocated_amount": money(cat.get("allocated_amount") or 0),
             "spent_amount": money(cat.get("spent_amount") or 0),

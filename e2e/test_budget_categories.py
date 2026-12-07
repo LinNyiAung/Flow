@@ -37,6 +37,18 @@ MAIN1, SUB1 = "Food & Daily Living", "Groceries"
 MAIN2, SUB2 = "Transportation", "Fuel"
 
 
+def _line_ids(main_key, sub_key=None):
+    """{"category_id", "main_category_id"} of a budget line on the seeded category with these keys (a main-only line when
+    sub_key is None): the ids a budget line carries since budgets are stored by category id."""
+    main = db.sql("SELECT id FROM categories WHERE key = %s", main_key)[0]["id"]
+    sub = db.sql("SELECT id FROM categories WHERE key = %s", sub_key)[0]["id"] if sub_key else main
+    return {"category_id": sub, "main_category_id": main}
+
+
+K_MAIN1, K_SUB1 = "outflow:food_daily_living", "outflow:food_daily_living/groceries"
+K_MAIN2, K_SUB2 = "outflow:transportation", "outflow:transportation/fuel"
+
+
 def check(ok, name, detail=""):
     global failures
     if not ok:
@@ -354,7 +366,9 @@ def section_parity():
 
         # ---- default total
         import budget_service as bs
-        total = bs.calculate_total_budget_excluding_subcategories([dict(x) for x in lines])
+        with_ids = [{**x, **_line_ids(K_MAIN1 if x["main_category"] == MAIN1 else K_MAIN2,
+                                      {SUB1: K_SUB1, SUB2: K_SUB2}.get(x["sub_category"]))} for x in lines]
+        total = bs.calculate_total_budget_excluding_subcategories(with_ids)
         check(total == 350, "default total: a sub line counts only when its main has no line of its own (300 + 50)",
               total)
         r = c.put(f"/api/budgets/{bid}", headers=P["h"], json={"category_budgets": lines})
@@ -388,8 +402,11 @@ def _ai_answer_split():
     import budget_service as bs
     from ai_providers.types import Completion
 
-    structure = [{"main_category": MAIN1, "sub_categories": [SUB1, "Restaurants"]},
-                 {"main_category": MAIN2, "sub_categories": [SUB2]}]
+    ids = (_line_ids(K_MAIN1, K_SUB1), _line_ids(K_MAIN1))
+
+    async def parse(answer):
+        from sql.categories import load_index
+        return bs._parse_budget_answer(await load_index())(Completion(answer, 1, 1, "stop"))
 
     def item(text):
         return {"main_category": text, "allocated_amount": 10, "spent_amount": 0, "percentage_used": 0,
@@ -397,13 +414,13 @@ def _ai_answer_split():
     answer = json.dumps({"categories": [item(f"{MAIN1} - {SUB1}"), item("food & daily living"), item("Nope"),
                                         item(f"{MAIN1} - Nope")], "reasoning": "r"})
     try:
-        res = bs._parse_budget_answer(structure)(Completion(answer, 1, 1, "stop"))
-        got = [(x.main_category, x.sub_category) for x in res["categories"]]
+        res = _backend_async(lambda: parse(answer))
+        got = [(x.main_category, x.sub_category, x.category_id) for x in res["categories"]]
     except Exception as e:  # noqa: BLE001
         got = repr(e)[:300]
-    want = [(MAIN1, SUB1), (MAIN1, None)]
-    check(got == want, "AI answer split: 'Main - Sub' becomes (main, sub), a main matches case-insensitively, an "
-                       "unknown main or sub is dropped", (got, want))
+    want = [(MAIN1, SUB1, ids[0]["category_id"]), (MAIN1, None, ids[1]["category_id"])]
+    check(got == want, "AI answer split: 'Main - Sub' becomes (main, sub) with its category id, a main matches "
+                       "case-insensitively, an unknown main or sub is dropped", (got, want))
 
     # A repeated line (same main and sub, however it is spelled) is kept once, the first one.
     def item_amount(text, amount):
@@ -412,7 +429,7 @@ def _ai_answer_split():
                                         item_amount("food & daily living", 999), item_amount(MAIN1, 5),
                                         item_amount(f"{MAIN1} - {SUB1}", 7)], "reasoning": "r"})
     try:
-        res = bs._parse_budget_answer(structure)(Completion(answer, 1, 1, "stop"))
+        res = _backend_async(lambda: parse(answer))
         got = [(x.main_category, x.sub_category, x.allocated_amount) for x in res["categories"]]
     except Exception as e:  # noqa: BLE001
         got = repr(e)[:300]
@@ -430,9 +447,11 @@ def _rollover_context_labels():
         "start_date": datetime(2026, 1, 1, tzinfo=UTC), "end_date": datetime(2026, 1, 31, tzinfo=UTC),
         "currency": "usd", "total_budget": 350.0, "total_spent": 100.0, "percentage_used": 28.0,
         "category_budgets": [
-            {"main_category": MAIN1, "sub_category": None, "allocated_amount": 300.0, "spent_amount": 60.0},
-            {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100.0, "spent_amount": 40.0},
-            {"main_category": MAIN2, "allocated_amount": 50.0, "spent_amount": 10.0}]}
+            {"main_category": MAIN1, "sub_category": None, "allocated_amount": 300.0, "spent_amount": 60.0,
+             **_line_ids(K_MAIN1)},
+            {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100.0, "spent_amount": 40.0,
+             **_line_ids(K_MAIN1, K_SUB1)},
+            {"main_category": MAIN2, "allocated_amount": 50.0, "spent_amount": 10.0, **_line_ids(K_MAIN2)}]}
     captured = {}
 
     async def run():
@@ -484,9 +503,11 @@ def _rollover_keeps_sub(c, P):
     import budget_service as bs
 
     parent = {"category_budgets": [
-        {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100.0, "spent_amount": 90.0},
-        {"main_category": MAIN1, "allocated_amount": 300.0, "spent_amount": 0.0},  # an older doc: no sub key
-        {"main_category": MAIN2, "sub_category": SUB2, "allocated_amount": 50.0, "spent_amount": 10.0}]}
+        {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100.0, "spent_amount": 90.0,
+         **_line_ids(K_MAIN1, K_SUB1)},
+        {"main_category": MAIN1, "allocated_amount": 300.0, "spent_amount": 0.0, **_line_ids(K_MAIN1)},  # no sub key
+        {"main_category": MAIN2, "sub_category": SUB2, "allocated_amount": 50.0, "spent_amount": 10.0,
+         **_line_ids(K_MAIN2, K_SUB2)}]}
     try:
         got = [(x.main_category, x.sub_category) for x in bs._generate_adjusted_budgets(parent, 31)]
     except Exception as e:  # noqa: BLE001

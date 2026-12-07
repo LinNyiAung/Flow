@@ -1760,10 +1760,15 @@ def section_transfers():
         r = c.post("/api/budgets", headers=H(u, family), json={
             "name": f"Transfers {tag}", "period": "custom", "currency": "mmk", "total_budget": 2000000,
             "start_date": window["start_date"], "end_date": window["end_date"],
-            "category_budgets": [{"main_category": "Transfer", "allocated_amount": 1000000},
-                                 {"main_category": "Food & Daily Living", "allocated_amount": 1000000}]})
+            "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 1000000}]})
         check(r.status_code == 200, f"transfers: setup budget (family={family})", f"{r.status_code} {r.text[:200]}")
-        return r.json().get("id") if r.status_code == 200 else None
+        if r.status_code != 200:
+            return None
+        # A line on the built-in Transfer category: the app can't make one any more (it is refused), but a budget made
+        # before can have it, and its spending must stay 0.
+        db.sql("INSERT INTO budget_allocations (budget_id, position, main_category, category_id, allocated_amount) "
+               "SELECT %s, 1, 'Transfer', id, 1000000 FROM categories WHERE key = 'outflow:transfer'", r.json()["id"])
+        return r.json()["id"]
 
     def spent(u, budget_id, family=False):
         c.post(f"/api/budgets/{budget_id}/refresh", headers=H(u, family))

@@ -13,8 +13,10 @@ from families.book import Book, book_currency, get_book, require_admin, require_
 import app_control
 from plans import quota
 
-from budget_categories import allocation_key
-from budget_models import AIBudgetRequest, AIBudgetSuggestion, BudgetCreate, BudgetPeriod, BudgetResponse, BudgetStatus, BudgetSummary, BudgetUpdate, CategoryBudget, CurrencyBudgetSummary, MultiCurrencyBudgetSummary
+from budget_categories import allocation_key, line_fields
+from category_picking import pick_category
+from sql.categories import load_index
+from budget_models import AIBudgetRequest, AIBudgetSuggestion, BudgetCreate, BudgetPeriod, BudgetResponse, BudgetStatus, BudgetSummary, BudgetUpdate, CategoryBudget, CategoryBudgetIn, CurrencyBudgetSummary, MultiCurrencyBudgetSummary
 from budget_service import (
     AIRequestRejected,
     BudgetAnalyzer,
@@ -81,6 +83,18 @@ def _budget_response(b: dict) -> BudgetResponse:
         created_at=b["created_at"],
         updated_at=b["updated_at"]
     )
+
+
+async def _category_lines(lines: List[CategoryBudgetIn], keep=()) -> List[dict]:
+    """A request's lines as stored dicts: each line's category is picked by `category_id` or, from an older app, by its
+    names (a blank sub means the main), and carries the ids and current names. A hidden category is refused unless the
+    budget already has it (`keep`: the ids of its lines)."""
+    index = await load_index()
+    return [{**line.model_dump(),
+             **line_fields(index, pick_category(index, "outflow", line.category_id, line.main_category,
+                                                line.sub_category, f"Budget line #{n}: ", noun="budget lines",
+                                                allow_main=True, keep=keep))}
+            for n, line in enumerate(lines, 1)]
 
 
 def _summarize(budgets: List[dict], tz: tzinfo) -> dict:
@@ -178,6 +192,7 @@ async def create_budget(
     require_writable(book)
     require_admin(book)
     try:
+        lines = await _category_lines(budget_data.category_budgets)
         budget_id = str(uuid.uuid4())
         now = datetime.now(UTC)
 
@@ -216,8 +231,7 @@ async def create_budget(
             # spent_amount / percentage_used / is_exceeded is ignored and every category
             # starts at 0; update_budget_spent_amounts below fills in the real values.
             "category_budgets": [
-                {**cat.model_dump(), "spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False}
-                for cat in budget_data.category_budgets
+                {**cat, "spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False} for cat in lines
             ],
             # total_budget is the user's value (see BudgetUpdate rule); it is never
             # overwritten by the spent-amount recalculation.
@@ -428,19 +442,18 @@ async def update_budget(
             update_data["description"] = budget_data.description
 
         if budget_data.category_budgets is not None:
-            # Spend is recomputed right below. Lines that already existed (matched by
-            # (main_category, sub_category), so a main line and its own sub line never collide)
-            # keep their stored spent/percentage so the recompute compares the new percentage
-            # with the REAL previous one: renaming/editing a budget must not re-send
-            # 80%/exceeded alerts. Only lines new to the budget start at 0.
+            # Spend is recomputed right below. Lines that already existed (matched by their category id, so
+            # a main line and its own sub line never collide) keep their stored spent/percentage so the
+            # recompute compares the new percentage with the REAL previous one: renaming/editing a budget
+            # must not re-send 80%/exceeded alerts. Only lines new to the budget start at 0. A category the
+            # budget already has stays allowed even when it has been hidden since.
             previous = {
                 allocation_key(c): c
                 for c in (budget.get("category_budgets") or [])
-                if isinstance(c, dict) and c.get("main_category")
+                if isinstance(c, dict) and c.get("category_id")
             }
             category_budgets = []
-            for cat in budget_data.category_budgets:
-                cat_dict = cat.model_dump()
+            for cat_dict in await _category_lines(budget_data.category_budgets, keep=set(previous)):
                 old = previous.get(allocation_key(cat_dict))
                 if old is not None:
                     cat_dict["spent_amount"] = old.get("spent_amount") or 0

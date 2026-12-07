@@ -47,6 +47,7 @@ from sql.categories import get_categories_doc, load_index
 from sql.db import transaction as db_transaction
 
 from category_index import Category, CategoryIndex
+from category_picking import pick_category
 from category_matching import is_known_type, normalize_type, parse_positive_amount, snap_category
 from tz_utils import WallClock, as_calendar_date, as_wall_clock, local_today
 from user_zones import book_zone, user_zone
@@ -62,34 +63,11 @@ router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 # ==================== HELPERS ====================
 
 # --- Entry categories: an entry is stored with its category's id (never cached: see sql.categories.load_index) ---
-def _category_refusal(code: str, message: str, prefix: str = "") -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                         detail={"code": code, "message": f"{prefix}{message}"})
-
-
 def category_fields(index: CategoryIndex, category: Category) -> dict:
     """What an entry carries for its category: the id and the current names (the name columns are still written)."""
     main = index.main_of(category.id)
     return {"category_id": category.id, "main_category": main.name, "sub_category": category.name,
             "main_category_id": main.id, "main_category_my": main.name_my, "sub_category_my": category.name_my}
-
-
-def pick_category(index: CategoryIndex, type_: str, category_id: Optional[str], main: Optional[str],
-                  sub: Optional[str], prefix: str = "") -> Category:
-    """The sub category a NEW entry (or a changed category) goes in. `category_id` wins over the names, which are
-    resolved for older apps. 422 unknown_category when it is not a sub category of this type, 422 category_hidden when
-    it is hidden (or its main is)."""
-    if category_id:
-        found = index.get(category_id)
-        what = f"category_id '{category_id}'"
-    else:
-        found = index.resolve(type_, main, sub) if main and sub and sub.strip() else None
-        what = f"category '{main} / {sub}'"
-    if found is None or found.type != type_ or found.parent_id is None or index.is_transfer(found.id):
-        raise _category_refusal("unknown_category", f"Unknown {what} for {type_} transactions", prefix)
-    if not index.selectable(found.id):
-        raise _category_refusal("category_hidden", f"The category '{index.label(found.id)}' is hidden", prefix)
-    return found
 
 
 # --- AI extraction post-processing ---

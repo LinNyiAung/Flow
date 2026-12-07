@@ -173,7 +173,15 @@ class PgCollection:
             return D.insight_doc(row)
         if self.name == "budgets":
             with self.conn.cursor(row_factory=dict_row) as cur:
-                cur.execute("SELECT * FROM budget_allocations WHERE budget_id = %s", (row["id"],))
+                # the lines as sql.budgets reads them: names and the main's id from the category list
+                cur.execute(
+                    "SELECT a.budget_id, a.position, a.category_id, a.allocated_amount, a.spent_amount, a.percentage_used,"
+                    " a.is_exceeded, COALESCE(p.name, c.name, a.main_category) AS main_category,"
+                    " CASE WHEN c.id IS NULL THEN a.sub_category WHEN c.parent_id IS NOT NULL THEN c.name END AS sub_category,"
+                    " COALESCE(p.id, c.id) AS main_category_id, COALESCE(p.name_my, c.name_my) AS main_category_my,"
+                    " CASE WHEN c.parent_id IS NOT NULL THEN c.name_my END AS sub_category_my"
+                    " FROM budget_allocations a LEFT JOIN categories c ON c.id = a.category_id"
+                    " LEFT JOIN categories p ON p.id = c.parent_id WHERE a.budget_id = %s", (row["id"],))
                 return D.budget_doc(row, cur.fetchall())
         if self.name == "notification_preferences":
             return {"_id": row["user_id"], **row}
@@ -234,16 +242,42 @@ class PgCollection:
     def _insert_allocations(self, cur, allocations):
         for a in allocations:
             a = {k: (Decimal(str(v)) if isinstance(v, float) else v) for k, v in a.items()}
-            cur.execute("INSERT INTO budget_allocations (budget_id, position, main_category, sub_category, allocated_amount,"
-                        " spent_amount, percentage_used, is_exceeded) VALUES (%(budget_id)s, %(position)s, %(main_category)s,"
-                        " %(sub_category)s, %(allocated_amount)s, %(spent_amount)s, %(percentage_used)s, %(is_exceeded)s)", a)
+            cur.execute("INSERT INTO budget_allocations (budget_id, position, category_id, main_category, sub_category,"
+                        " allocated_amount, spent_amount, percentage_used, is_exceeded) VALUES (%(budget_id)s,"
+                        " %(position)s, %(category_id)s, %(main_category)s, %(sub_category)s, %(allocated_amount)s,"
+                        " %(spent_amount)s, %(percentage_used)s, %(is_exceeded)s)", a)
+
+    def _lines_with_ids(self, cur, category_budgets):
+        """Test docs name their budget lines ("main_category" and maybe "sub_category"); a line is stored by category id,
+        so a line without one gets the id of the seeded outflow category with those names (a main's for a main-only line)."""
+        lines = []
+        for cat in category_budgets or []:
+            cat = cat.model_dump() if hasattr(cat, "model_dump") else dict(cat)
+            if not cat.get("category_id"):
+                cur.execute("SELECT id FROM categories WHERE type = 'outflow' AND parent_id IS NULL"
+                            " AND lower(name) = lower(%s) ORDER BY hidden, position LIMIT 1", (cat["main_category"],))
+                main = cur.fetchone()
+                if main is None:
+                    raise ValueError(f"pgcompat: no outflow category {cat['main_category']!r} for a budget line")
+                sub = (cat.get("sub_category") or "").strip()
+                found = main
+                if sub:
+                    cur.execute("SELECT id FROM categories WHERE parent_id = %s AND lower(name) = lower(%s)"
+                                " ORDER BY hidden, position LIMIT 1", (main[0], sub))
+                    found = cur.fetchone()
+                    if found is None:
+                        raise ValueError(f"pgcompat: no sub-category {sub!r} under {cat['main_category']!r}")
+                cat = {**cat, "category_id": found[0]}
+            lines.append(cat)
+        return lines
 
     def _insert_budget(self, doc):
         """Budget row + one allocation row per entry of category_budgets."""
         row = self._to_row(doc)
         with self.conn.transaction(), self.conn.cursor() as cur:
             cur.execute(self._insert_sql(row), list(row.values()))
-            self._insert_allocations(cur, D.allocation_rows(row["id"], doc.get("category_budgets") or []))
+            lines = self._lines_with_ids(cur, doc.get("category_budgets") or [])
+            self._insert_allocations(cur, D.allocation_rows(row["id"], lines))
         return Result(inserted_id=doc.get("_id"))
 
     def insert_one(self, doc):
@@ -304,7 +338,7 @@ class PgCollection:
             if categories is not None:
                 for (budget_id,) in cur.fetchall():
                     cur.execute("DELETE FROM budget_allocations WHERE budget_id = %s", (budget_id,))
-                    self._insert_allocations(cur, D.allocation_rows(budget_id, categories))
+                    self._insert_allocations(cur, D.allocation_rows(budget_id, self._lines_with_ids(cur, categories)))
         return Result(matched=n, modified=n)
 
     def update_one(self, flt, update, upsert=False):

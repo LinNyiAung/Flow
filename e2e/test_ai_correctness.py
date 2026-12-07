@@ -295,6 +295,22 @@ def _spending_analysis(book):
 
 
 FOOD, GROCERIES, TRANSPORT, FUN = "Food & Daily Living", "Groceries", "Transportation", "Entertainment & Leisure"
+K_FOOD, K_GROC = "outflow:food_daily_living", "outflow:food_daily_living/groceries"
+K_TRANSPORT, K_REST = "outflow:transportation", "outflow:food_daily_living/restaurants"
+
+
+def _ids(main_key, sub_key=None):
+    """The ids a budget line carries (budgets are stored by category id): its category (the main's for a main-only line,
+    else the sub's) and its main, of the seeded categories with these keys."""
+    main = _one("SELECT id FROM categories WHERE key = %s", main_key)["id"]
+    sub = _one("SELECT id FROM categories WHERE key = %s", sub_key)["id"] if sub_key else main
+    return {"category_id": sub, "main_category_id": main}
+
+
+def _main_stats(analysis, main_name):
+    """A main's figures in a spending analysis (which is keyed by the main's id)."""
+    cats = (analysis.get("categories") or {}) if isinstance(analysis, dict) else {}
+    return next((v for v in cats.values() if v.get("name") == main_name), {})
 
 
 def _auto_create(parent, answer):
@@ -352,7 +368,7 @@ def section_budgets():
         for i in range(12):
             _entry(c, p, today - timedelta(days=20 if i == 0 else i), 10000)
         a = _spending_analysis(p["book"])
-        food = (a.get("categories") or {}).get(FOOD, {}) if isinstance(a, dict) else {}
+        food = _main_stats(a, FOOD)
         check(abs(food.get("monthly_average", 0) - 120000 / (21 / 30)) < 1,
               "budgets: 3 weeks of entries (K120,000) average K171,429 a month, not K40,000 (a 3-month divide)",
               food.get("monthly_average"))
@@ -361,7 +377,7 @@ def section_budgets():
         for i in range(10):
             _entry(c, q, today - timedelta(days=i * 8), 10000)
         a = _spending_analysis(q["book"])
-        food = (a.get("categories") or {}).get(FOOD, {}) if isinstance(a, dict) else {}
+        food = _main_stats(a, FOOD)
         check(abs(food.get("monthly_average", 0) - 100000 / 3) < 1,
               "budgets: with history older than the 90 days, the average is the 90 days' total over 3 months",
               food.get("monthly_average"))
@@ -373,9 +389,12 @@ def section_budgets():
         "start_date": date(2026, 10, 1), "end_date": date(2026, 10, 31), "currency": "mmk",
         "total_budget": 400000.0, "total_spent": 380000.0, "percentage_used": 95.0,
         "category_budgets": [
-            {"main_category": FOOD, "sub_category": None, "allocated_amount": 300000.0, "spent_amount": 290000.0},
-            {"main_category": FOOD, "sub_category": GROCERIES, "allocated_amount": 100000.0, "spent_amount": 90000.0},
-            {"main_category": TRANSPORT, "sub_category": None, "allocated_amount": 100000.0, "spent_amount": 90000.0}]}
+            {"main_category": FOOD, "sub_category": None, "allocated_amount": 300000.0, "spent_amount": 290000.0,
+             **_ids(K_FOOD)},
+            {"main_category": FOOD, "sub_category": GROCERIES, "allocated_amount": 100000.0, "spent_amount": 90000.0,
+             **_ids(K_FOOD, K_GROC)},
+            {"main_category": TRANSPORT, "sub_category": None, "allocated_amount": 100000.0, "spent_amount": 90000.0,
+             **_ids(K_TRANSPORT)}]}
     answer = {"categories": [
         {"main_category": FOOD, "allocated_amount": 150000.4, "spent_amount": 0, "percentage_used": 0, "is_exceeded": False},
         {"main_category": f"{FOOD} - {GROCERIES}", "allocated_amount": 250000, "spent_amount": 0, "percentage_used": 0,
@@ -500,14 +519,18 @@ def section_budget_prompts():
           "budget prompts: the user's note is quoted in the request (a request, never rules), at most 300 characters")
     check("saving for a trip" not in with_income, "budget prompts: the user's note isn't in the system prompt")
 
-    analysis = {"categories": {"Food & Daily Living": {"sub_categories": {"Groceries": {"total_spent": 90000}}}}}
-    lines = [CategoryBudget(main_category="Food & Daily Living", sub_category=None, allocated_amount=200000),
-             CategoryBudget(main_category="Food & Daily Living", sub_category="Groceries", allocated_amount=100000),
-             CategoryBudget(main_category="Food & Daily Living", sub_category="Restaurants", allocated_amount=50000)]
-    kept = [(x.main_category, x.sub_category) for x in bs._subs_with_spending(lines, analysis, None)]
+    food_ids, groc_ids, rest_ids = _ids(K_FOOD), _ids(K_FOOD, K_GROC), _ids(K_FOOD, K_REST)
+    analysis = {"categories": {food_ids["category_id"]: {
+        "sub_categories": {groc_ids["category_id"]: {"total_spent": 90000}}}}}
+    lines = [CategoryBudget(main_category="Food & Daily Living", sub_category=None, allocated_amount=200000, **food_ids),
+             CategoryBudget(main_category="Food & Daily Living", sub_category="Groceries", allocated_amount=100000,
+                            **groc_ids),
+             CategoryBudget(main_category="Food & Daily Living", sub_category="Restaurants", allocated_amount=50000,
+                            **rest_ids)]
+    kept = [(x.main_category, x.sub_category) for x in bs._subs_with_spending(lines, analysis, set())]
     check(kept == [("Food & Daily Living", None), ("Food & Daily Living", "Groceries")],
           "budget suggestions: a sub-category line with no spending behind it (Restaurants) is dropped", kept)
-    kept = [x.sub_category for x in bs._subs_with_spending(lines, analysis, ["Restaurants"])]
+    kept = [x.sub_category for x in bs._subs_with_spending(lines, analysis, {rest_ids["category_id"]})]
     check("Restaurants" in kept, "budget suggestions: ... unless the user asked for it", kept)
 
     c, made = _client(), []
@@ -518,9 +541,10 @@ def section_budget_prompts():
             _entry(c, p, today - timedelta(days=i), 10000)
         _entry(c, p, today - timedelta(days=2), 30000, sub="Restaurants")
         a = _spending_analysis(p["book"])
-        subs = ((a.get("categories") or {}).get(FOOD) or {}).get("sub_categories") if isinstance(a, dict) else None
-        check(isinstance(subs, dict) and subs.get(GROCERIES, {}).get("total_spent") == 100000
-              and subs.get("Restaurants", {}).get("total_spent") == 30000,
+        subs = _main_stats(a, FOOD).get("sub_categories")
+        by_name = {s.get("name"): s for s in subs.values()} if isinstance(subs, dict) else {}
+        check(by_name.get(GROCERIES, {}).get("total_spent") == 100000
+              and by_name.get("Restaurants", {}).get("total_spent") == 30000,
               "budget suggestions: the spending analysis has each sub-category's spending (Groceries K100,000, "
               "Restaurants K30,000)", subs)
         empty = _person(c, made, "Empty")
@@ -763,12 +787,17 @@ def section_live_fixes():
           and not oc.strict_compatible({"type": "object"}),
           "live fixes: a schema strict mode can't take is recognised (it keeps plain JSON mode)")
     analysis = {"sufficient_data": True, "analysis_period_months": 3, "categories": {
-        "Food & Daily Living": {"monthly_average": 69837.21, "variability": "stable"}}}
-    s = bs.BudgetAnalyzer("no-book")._generate_basic_suggestions(analysis, 30, None, "mmk")
+        _ids(K_FOOD)["category_id"]: {"name": "Food & Daily Living", "monthly_average": 69837.21,
+                                      "variability": "stable"}}}
+
+    async def basic(data):
+        from sql.categories import load_index
+        return bs.BudgetAnalyzer("no-book")._generate_basic_suggestions(data, 30, None, "mmk", await load_index())
+    s = _backend_async(lambda: basic(analysis))
     amounts = [c.allocated_amount for c in s["categories"]]
     check(amounts and all(float(a).is_integer() for a in amounts) and ".21" not in s["reasoning"],
           "live fixes: rule-based budget ideas in MMK are whole kyat (were K76,820.93)", (amounts, s["reasoning"]))
-    s = bs.BudgetAnalyzer("no-book")._generate_basic_suggestions({"sufficient_data": False}, 30, None, "mmk")
+    s = _backend_async(lambda: basic({"sufficient_data": False}))
     check(all(float(c.allocated_amount).is_integer() for c in s["categories"]),
           "live fixes: ... the defaults for a new user too", [c.allocated_amount for c in s["categories"]])
     _reasoning_checks()
@@ -781,7 +810,7 @@ def _reasoning_checks():
     from budget_models import BudgetPeriod, CategoryBudget
     from notification_service import translate
     today = date(2026, 11, 25)
-    lines = [CategoryBudget(main_category=FOOD, sub_category=GROCERIES, allocated_amount=49884),
+    lines = [CategoryBudget(main_category=FOOD, sub_category=GROCERIES, allocated_amount=49884),  # names only: unused here
              CategoryBudget(main_category=FOOD, sub_category="Restaurants", allocated_amount=13605),
              CategoryBudget(main_category=TRANSPORT, sub_category="Taxi", allocated_amount=8023),
              CategoryBudget(main_category=FUN, sub_category=None, allocated_amount=12000),
