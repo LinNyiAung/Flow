@@ -303,7 +303,8 @@ async def get_categories(transaction_type: TransactionType):
     return [
         CategoryResponse(
             main_category=cat["main_category"],
-            sub_categories=cat["sub_categories"]
+            sub_categories=cat["sub_categories"],
+            id=cat["id"], name_my=cat["name_my"], icon=cat["icon"], subs=cat["subs"],
         )
         for cat in categories_doc["categories"]
     ]

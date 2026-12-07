@@ -8,19 +8,27 @@ Sections:
     list with the same values (Task 1).
   seed -- seeding an empty categories table gives the default tree plus the transfer categories, and a restart never
     overwrites what is already there (Task 1).
+  index -- CategoryIndex on rows in memory, no database: resolve, selectable, visible_tree, label (Task 2).
+  entries -- entries are stored by category id: create/update/batch by names (old app) or by id, the errors, renames,
+    hidden categories, the category list, family transfers, recurring children (Task 2).
+  extraction -- AI extraction snaps names onto pickable categories and returns the category_id (Task 2).
 """
 import os
 import sys
 import uuid
 from collections import defaultdict
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
 
+import httpx  # noqa: E402
+
 db = __import__("pgcompat").get_db()
 failures = 0
+BASE = "http://127.0.0.1:8765"
 
 BEFORE_IDS = "a6c2e8f4b1d9"  # the revision the category-ids migration revises
 REV_IDS = "c3d9e1b7a5f2"  # the category-ids migration
@@ -295,7 +303,11 @@ def section_seed():
         want_doc = {"_id": "outflow", "categories": [
             {"main_category": m["name"], "sub_categories": [s["name"] for s in m["subs"]]}
             for m in DEFAULT_TREE["outflow"]]}
-        check(doc == want_doc and inflow and len(inflow["categories"]) == 6,
+        # the document keeps today's fields (Task 2 adds id, name_my, icon and subs next to them)
+        got_doc = {"_id": (doc or {}).get("_id"), "categories": [
+            {"main_category": c["main_category"], "sub_categories": c["sub_categories"]}
+            for c in (doc or {}).get("categories", [])]}
+        check(got_doc == want_doc and inflow and len(inflow["categories"]) == 6,
               "seed: get_categories_doc keeps today's shape and leaves the transfer categories out",
               (doc or {}).get("categories", [])[-1:])
 
@@ -315,7 +327,446 @@ def section_seed():
               (ok1, ok2, left, out))
 
 
-SECTIONS = {"migration": section_migration, "seed": section_seed}
+# ----------------------------------------------------------------------------------------------------------- index
+def _row(id_, type_, parent_id, name, position, hidden=False, key=None, name_my=None, icon=None):
+    return {"id": id_, "type": type_, "parent_id": parent_id, "name": name, "name_my": name_my, "position": position,
+            "hidden": hidden, "icon": icon, "key": key}
+
+
+def section_index():
+    from category_index import CategoryIndex
+    rows = [
+        _row("m-food", "outflow", None, "Food", 0, icon="restaurant", name_my="food-my"),
+        _row("s-groc", "outflow", "m-food", "Groceries", 0, key="outflow:food/groceries", name_my="groc-my"),
+        _row("s-hid", "outflow", "m-food", "groceries", 1, hidden=True),  # differs from the visible one by case only
+        _row("s-cafe", "outflow", "m-food", "Cafe", 2),
+        _row("m-old", "outflow", None, "Old", 1, hidden=True),
+        _row("s-old", "outflow", "m-old", "Oldie", 0),  # visible itself, but its main is hidden
+        _row("m-only-hidden", "outflow", None, "Gone", 2),
+        _row("s-gone", "outflow", "m-only-hidden", "Gone sub", 0, hidden=True),
+        _row("m-tr", "outflow", None, "Transfer", 3, key="outflow:transfer"),
+        _row("s-tr", "outflow", "m-tr", "Family wallet", 0, key="outflow:transfer/family_wallet"),
+        _row("m-in", "inflow", None, "Work", 0),
+        _row("s-in", "inflow", "m-in", "Salary", 0),
+        # the same sub name hidden twice under one hidden main: ties go to position, then id
+        _row("m-dup", "outflow", None, "Dup", 4, hidden=True),
+        _row("s-dup-b", "outflow", "m-dup", "Twin", 1, hidden=True),
+        _row("s-dup-a", "outflow", "m-dup", "twin", 1, hidden=True),
+    ]
+    ix = CategoryIndex(rows)
+    r = ix.resolve("outflow", "food", "GROCERIES")
+    check(r is not None and r.id == "s-groc",
+          "index: resolve is case-insensitive, and a visible 'Groceries' beats a hidden 'groceries' under the same main",
+          r)
+    r = ix.resolve("outflow", "Food", "groceries")
+    check(r is not None and r.id == "s-groc",
+          "index: the hidden 'groceries' is not picked while a visible match exists", r)
+    check(ix.resolve("outflow", "Gone", "Gone sub").id == "s-gone",
+          "index: resolve includes hidden categories when there is no visible one")
+    check(ix.resolve("outflow", "Dup", "twin").id == "s-dup-a",
+          "index: among several hidden matches the pick is deterministic (position, then id)")
+    check(ix.resolve("outflow", "Food", None).id == "m-food" and ix.resolve("outflow", "Food", "  ").id == "m-food",
+          "index: sub None (or blank) gives the main")
+    check(ix.resolve("inflow", "Food", "Groceries") is None and ix.resolve("outflow", "Food", "Nope") is None
+          and ix.resolve("outflow", "Nope", "Groceries") is None and ix.resolve("outflow", "", "Cafe") is None,
+          "index: a wrong type, sub or main resolves to nothing")
+    check(ix.selectable("s-groc") and ix.selectable("m-food") and ix.selectable("s-cafe"),
+          "index: visible categories are selectable")
+    check(not ix.selectable("s-hid") and not ix.selectable("s-old") and not ix.selectable("m-old")
+          and not ix.selectable("s-tr") and not ix.selectable("m-tr") and not ix.selectable("nope")
+          and not ix.selectable(None),
+          "index: hidden, hidden-main, transfer and unknown categories are not selectable")
+    check(ix.visible_tree("outflow") == {"Food": ["Groceries", "Cafe"]}
+          and ix.visible_tree("inflow") == {"Work": ["Salary"]},
+          "index: visible_tree keeps the order, leaves out hidden, transfer and empty mains", ix.visible_tree("outflow"))
+    check([c.id for c in ix.tree("outflow", include_hidden=True)] == ["m-food", "m-old", "m-only-hidden", "m-dup"]
+          and [c.id for c in ix.tree("outflow", include_hidden=False)] == ["m-food", "m-only-hidden"],
+          "index: tree lists the mains in order, hidden only when asked, never the transfer main")
+    check(ix.label("s-groc") == "Food > Groceries" and ix.label("s-groc", " / ") == "Food / Groceries"
+          and ix.label("m-food") == "Food", "index: label is 'Main > Sub', or 'Main' for a main")
+    check(ix.main_of("s-groc").id == "m-food" and ix.main_of("m-food").id == "m-food"
+          and ix.by_key("outflow:food/groceries").id == "s-groc" and ix.get("zzz") is None,
+          "index: main_of, by_key and get")
+    try:
+        ix.by_key("nope")
+        check(False, "index: by_key raises KeyError for a missing key")
+    except KeyError:
+        check(True, "index: by_key raises KeyError for a missing key")
+
+
+# ----------------------------------------------------------------------------------------------------- shared helpers
+def _person(c, tag, made, name="Cat", plan=None):
+    email = f"cid-{name.lower()}-{tag}@example.com"
+    c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
+    db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+    token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
+    uid = db.users.find_one({"email": email})["_id"]
+    made.append(uid)
+    if plan:
+        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = now() + interval '30 days', "
+               "trial_ends_at = NULL WHERE id = %s", plan, uid)
+    book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+    return {"id": uid, "h": {"Authorization": f"Bearer {token}"}, "book": book}
+
+
+def _cat(key):
+    rows = db.sql("SELECT * FROM categories WHERE key = %s", key)
+    return rows[0] if rows else None
+
+
+GROC, FUEL, SALARY = ("outflow:food_daily_living/groceries", "outflow:transportation/fuel",
+                      "inflow:employment_income/salary")
+
+
+def _entry_row(tid):
+    return db.sql("SELECT * FROM transactions WHERE id = %s", tid)[0]
+
+
+def _code(r):
+    try:
+        d = r.json().get("detail")
+    except ValueError:
+        return None
+    return d.get("code") if isinstance(d, dict) else None
+
+
+def _day(back=0):
+    return (datetime.now() - timedelta(days=back)).replace(microsecond=0).isoformat()
+
+
+def _new_tx(c, user, **kw):
+    body = {"type": "outflow", "date": _day(), "amount": 10, "currency": "usd"} | kw
+    return c.post("/api/transactions", headers=user["h"], json=body)
+
+
+async def _run_job(job_id, subject_id):
+    return await stubenv.run_local_job(job_id, subject_id)
+
+
+# --------------------------------------------------------------------------------------------------------- entries
+def section_entries():
+    from sql.transactions import category_totals, currency_totals
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, extra_cats = [], []
+    groc, fuel, salary = _cat(GROC), _cat(FUEL), _cat(SALARY)
+    food = db.sql("SELECT * FROM categories WHERE id = %s", groc["parent_id"])[0]
+    main_fuel = db.sql("SELECT name FROM categories WHERE id = %s", fuel["parent_id"])[0]["name"]
+    try:
+        u = _person(c, tag, made, plan="plus")
+        # a hidden legacy-style sub under a visible main, and a hidden main with a visible sub
+        hidden_sub, hidden_main, under_hidden_main = (str(uuid.uuid4()) for _ in range(3))
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', %s, %s, 99, true)", hidden_sub, food["id"], f"Legacy Sub {tag}")
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', NULL, %s, 98, true)", hidden_main, f"Legacy Main {tag}")
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', %s, %s, 0, false)", under_hidden_main, hidden_main, f"Under Hidden {tag}")
+        extra_cats += [under_hidden_main, hidden_main, hidden_sub]
+
+        # ---- create by names (old app)
+        r = _new_tx(c, u, main_category=food["name"], sub_category=groc["name"], description="by names")
+        j = r.json() if r.status_code == 200 else {}
+        row = _entry_row(j["id"]) if j else {}
+        check(r.status_code == 200 and j.get("category_id") == groc["id"] and j.get("main_category_id") == food["id"]
+              and j.get("main_category") == food["name"] and j.get("sub_category") == groc["name"]
+              and "main_category_my" in j and "sub_category_my" in j
+              and row.get("category_id") == groc["id"] and row.get("main_category") == food["name"]
+              and row.get("sub_category") == groc["name"],
+              "entries: create by names (old app) stores the id and returns names plus ids",
+              f"{r.status_code} {r.text[:300]}")
+        by_names = j.get("id")
+
+        # ---- create by id (new app); the id wins over the names
+        r = _new_tx(c, u, category_id=fuel["id"])
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and j.get("category_id") == fuel["id"] and j.get("sub_category") == fuel["name"]
+              and j.get("main_category") == main_fuel,
+              "entries: create by category_id (new app) returns the names", f"{r.status_code} {r.text[:300]}")
+        r = _new_tx(c, u, category_id=fuel["id"], main_category=food["name"], sub_category=groc["name"])
+        check(r.status_code == 200 and r.json().get("category_id") == fuel["id"],
+              "entries: a given category_id wins over the names", f"{r.status_code} {r.text[:200]}")
+
+        # ---- unknown names and ids
+        for label, body in (
+                ("an unknown name", {"main_category": "No Such Main", "sub_category": "No Such Sub"}),
+                ("a sub under the wrong main", {"main_category": main_fuel, "sub_category": groc["name"]}),
+                ("a main without a sub", {"main_category": food["name"], "sub_category": ""}),
+                ("a main id", {"category_id": food["id"]}),
+                ("an unknown id", {"category_id": str(uuid.uuid4())}),
+                ("an id of the other type", {"category_id": salary["id"]}),
+                ("nothing at all", {}),
+                ("the transfer category by name", {"main_category": "Transfer", "sub_category": "Family wallet"})):
+            r = _new_tx(c, u, **body)
+            check(r.status_code == 422 and _code(r) == "unknown_category",
+                  f"entries: {label} is 422 unknown_category", f"{r.status_code} {r.text[:200]}")
+
+        # ---- a rename shows on old entries (totals unchanged); an old app's old name is refused, never a 500
+        before = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+        try:
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Supermarket {tag}", groc["id"])
+            r = _new_tx(c, u, main_category=food["name"], sub_category=groc["name"])
+            check(r.status_code == 422 and _code(r) == "unknown_category",
+                  "entries: an older app sending a renamed category's old name gets 422 unknown_category",
+                  f"{r.status_code} {r.text[:200]}")
+            after = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+            check(before == after, "entries: a refused entry is not stored")
+            r = c.get(f"/api/transactions/{by_names}", headers=u["h"])
+            j = r.json()
+            check(r.status_code == 200 and j["sub_category"] == f"Supermarket {tag}" and j["category_id"] == groc["id"],
+                  "entries: a renamed category shows the new name on old entries", f"{r.status_code} {r.text[:200]}")
+            listed = c.get("/api/transactions", headers=u["h"], params={"limit": 100}).json()
+            check(any(t["category_id"] == groc["id"] for t in listed)
+                  and all(t["sub_category"] == f"Supermarket {tag}" for t in listed if t["category_id"] == groc["id"]),
+                  "entries: the list shows the new name too")
+            by_id = {t["category_id"]: t for t in _backend_async(lambda: category_totals(u["book"]))}
+            check(by_id[groc["id"]]["total"] == 10.0 and by_id[groc["id"]]["count"] == 1
+                  and by_id[groc["id"]]["sub_category"] == f"Supermarket {tag}"
+                  and by_id[groc["id"]]["main_category_id"] == food["id"]
+                  and {"main_category_my", "sub_category_my"} <= set(by_id[groc["id"]]),
+                  "entries: category_totals groups by category_id with the joined names; totals unchanged by the rename",
+                  by_id.get(groc["id"]))
+            r = c.put(f"/api/transactions/{by_names}", headers=u["h"],
+                      json={"type": "outflow", "main_category": food["name"], "sub_category": f"Supermarket {tag}",
+                            "amount": 11})
+            check(r.status_code == 200 and r.json()["amount"] == 11 and r.json()["category_id"] == groc["id"],
+                  "entries: update by the new name keeps the category", f"{r.status_code} {r.text[:200]}")
+        finally:
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", groc["name"], groc["id"])
+
+        # ---- hidden: refused for a new entry, kept for an old one
+        old = str(uuid.uuid4())
+        db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, category_id, amount, date) "
+               "VALUES (%s, %s, 'outflow', %s, %s, %s, 20, now())", old, u["book"], food["name"],
+               f"Legacy Sub {tag}", hidden_sub)
+        r = _new_tx(c, u, category_id=hidden_sub)
+        check(r.status_code == 422 and _code(r) == "category_hidden",
+              "entries: a hidden category is refused for a new entry (422 category_hidden) by id",
+              f"{r.status_code} {r.text[:200]}")
+        r = _new_tx(c, u, main_category=food["name"], sub_category=f"Legacy Sub {tag}")
+        check(r.status_code == 422 and _code(r) == "category_hidden",
+              "entries: ... and by name", f"{r.status_code} {r.text[:200]}")
+        r = _new_tx(c, u, category_id=under_hidden_main)
+        check(r.status_code == 422 and _code(r) == "category_hidden",
+              "entries: a visible sub of a hidden main is refused too (category_hidden)",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{old}", headers=u["h"],
+                  json={"type": "outflow", "main_category": food["name"], "sub_category": f"Legacy Sub {tag}",
+                        "amount": 25, "description": "edited"})
+        row = _entry_row(old)
+        check(r.status_code == 200 and r.json()["amount"] == 25 and r.json()["category_id"] == hidden_sub
+              and row["category_id"] == hidden_sub and float(row["amount"]) == 25,
+              "entries: a hidden category is refused for a new entry (422 category_hidden) but an old entry in it "
+              "updates its amount (names resent), keeping its category", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{old}", headers=u["h"], json={"amount": 26})
+        check(r.status_code == 200 and r.json()["category_id"] == hidden_sub,
+              "entries: ... also when only the amount is sent", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{old}", headers=u["h"], json={"category_id": hidden_sub, "amount": 27})
+        check(r.status_code == 200 and r.json()["category_id"] == hidden_sub,
+              "entries: ... and when its own category_id is sent back", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{by_names}", headers=u["h"], json={"category_id": hidden_sub})
+        check(r.status_code == 422 and _code(r) == "category_hidden",
+              "entries: changing an entry INTO a hidden category is refused", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{old}", headers=u["h"],
+                  json={"main_category": "No Such Main", "sub_category": "x"})
+        check(r.status_code == 422 and _code(r) == "unknown_category",
+              "entries: update to an unknown name is 422 unknown_category", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{old}", headers=u["h"], json={"type": "inflow"})
+        check(r.status_code == 422 and _code(r) == "unknown_category",
+              "entries: changing only the type (the category does not exist in the other type) is 422", r.status_code)
+        r = c.put(f"/api/transactions/{old}", headers=u["h"], json={"category_id": fuel["id"]})
+        row = _entry_row(old)
+        check(r.status_code == 200 and row["category_id"] == fuel["id"] and row["sub_category"] == fuel["name"],
+              "entries: moving an entry out of a hidden category works and writes the id and the names together",
+              f"{r.status_code} {r.text[:200]}")
+
+        # ---- the category list
+        for t in ("outflow", "inflow"):
+            r = c.get(f"/api/categories/{t}")
+            lst = r.json() if r.status_code == 200 else []
+            names = {m["main_category"] for m in lst} | {s for m in lst for s in m["sub_categories"]}
+            shaped = all(m.get("id") and "name_my" in m and m.get("icon") and m.get("subs")
+                         and [s["name"] for s in m["subs"]] == m["sub_categories"]
+                         and all(s.get("id") and "name_my" in s for s in m["subs"]) for m in lst)
+            check(r.status_code == 200 and lst and shaped
+                  and not names & {"Transfer", "Family wallet", f"Legacy Sub {tag}", f"Legacy Main {tag}",
+                                   f"Under Hidden {tag}"},
+                  f"entries: the {t} category list leaves out hidden and transfer categories and carries ids, "
+                  "name_my and icon", f"{r.status_code} {str(lst)[:200]}")
+
+        # ---- batch
+        r = c.post("/api/transactions/batch-create", headers=u["h"], json=[
+            {"type": "outflow", "category_id": fuel["id"], "date": _day(), "amount": 1, "currency": "usd"},
+            {"type": "outflow", "main_category": food["name"], "sub_category": groc["name"], "date": _day(),
+             "amount": 2, "currency": "usd"},
+            {"type": "inflow", "main_category": "Employment Income", "sub_category": "Salary", "date": _day(),
+             "amount": 3, "currency": "usd"}])
+        j = r.json() if r.status_code == 200 else []
+        stored = [_entry_row(x["id"])["category_id"] for x in j]
+        check(r.status_code == 200 and stored == [fuel["id"], groc["id"], salary["id"]]
+              and [x["category_id"] for x in j] == stored,
+              "entries: batch-create with a mix of ids and names stores all ids", f"{r.status_code} {r.text[:300]}")
+        n0 = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+        r = c.post("/api/transactions/batch-create", headers=u["h"], json=[
+            {"type": "outflow", "category_id": fuel["id"], "date": _day(), "amount": 1, "currency": "usd"},
+            {"type": "outflow", "category_id": hidden_sub, "date": _day(), "amount": 1, "currency": "usd",
+             "description": "bad one"}])
+        n1 = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+        check(r.status_code == 422 and _code(r) == "category_hidden" and "Transaction #2" in r.text and n0 == n1,
+              "entries: batch-create refuses the whole batch for one hidden category, naming the item",
+              f"{r.status_code} {r.text[:300]} {n0} {n1}")
+
+        # ---- a recurring child copies the parent's category_id, also after that category is hidden
+        r = _new_tx(c, u, category_id=fuel["id"], date=_day(3), description="recurring",
+                    recurrence={"enabled": True, "config": {"frequency": "daily"}})
+        parent = r.json()["id"] if r.status_code == 200 else None
+        check(parent is not None, "entries: setup, a recurring parent", f"{r.status_code} {r.text[:200]}")
+        db.sql("UPDATE categories SET hidden = true WHERE id = %s", fuel["id"])
+        try:
+            if parent:
+                created = _backend_async(lambda: _run_job("recurring_transactions", u["book"]))
+                kids = db.sql("SELECT category_id, main_category, sub_category FROM transactions "
+                              "WHERE parent_transaction_id = %s", parent)
+                check(len(kids) >= 1 and all(k["category_id"] == fuel["id"] and k["sub_category"] == fuel["name"]
+                                             for k in kids),
+                      "entries: a recurring child copies the parent's category_id, also after that category is hidden",
+                      (created, kids))
+        finally:
+            db.sql("UPDATE categories SET hidden = false WHERE id = %s", fuel["id"])
+
+        # ---- family transfers, both types
+        r = c.post("/api/family", headers=u["h"], json={"name": f"Cat Fam {tag}"})
+        check(r.status_code == 200, "entries: setup, a family", f"{r.status_code} {r.text[:200]}")
+        _new_tx(c, u, type="inflow", category_id=salary["id"], amount=100000, date=_day(1))
+        moves = [c.post("/api/transfers", headers=u["h"], json={"direction": d, "amount": a, "currency": "usd",
+                                                                 "date": _day()})
+                 for d, a in (("to_family", 5000), ("to_personal", 2000))]
+        check(all(m.status_code in (200, 201) for m in moves), "entries: setup, a transfer each way",
+              [m.text[:200] for m in moves])
+        legs = db.sql("SELECT t.type, c.key, t.main_category, t.sub_category FROM transactions t "
+                      "JOIN categories c ON c.id = t.category_id WHERE t.transfer_id IS NOT NULL AND t.book_id IN "
+                      "(SELECT id FROM books WHERE person_id = %s OR family_id IN (SELECT family_id FROM "
+                      "family_members WHERE user_id = %s))", u["id"], u["id"])
+        keys = sorted((x["type"], x["key"]) for x in legs)
+        check(keys == [("inflow", "inflow:transfer/family_wallet")] * 2 + [("outflow", "outflow:transfer/family_wallet")] * 2
+              and all((x["main_category"], x["sub_category"]) == ("Transfer", "Family wallet") for x in legs),
+              "entries: a transfer still creates both legs in the transfer categories of their type, both types",
+              legs)
+        listed = c.get("/api/transactions", headers=u["h"], params={"limit": 200}).json()
+        tl = [t for t in listed if t.get("transfer_id")]
+        check(len(tl) == 2 and all(t["main_category"] == "Transfer" and t["sub_category"] == "Family wallet"
+                                   and t["category_id"] for t in tl),
+              "entries: transfer legs are still labelled Transfer / Family wallet in the list", tl)
+        totals = _backend_async(lambda: category_totals(u["book"]))
+        check(not any(t["main_category"] == "Transfer" for t in totals),
+              "entries: a transfer is excluded from category totals",
+              [t for t in totals if t["main_category"] == "Transfer"])
+        usd = next((x for x in _backend_async(lambda: currency_totals(u["book"])) if x["currency"] == "usd"), {})
+        check(usd.get("total_inflow") == 100003.0 and usd.get("transfer_out") == 5000.0
+              and usd.get("transfer_in") == 2000.0,
+              "entries: ... and from income and spending totals (counted only as transfer_in / transfer_out)", usd)
+
+        # ---- no write path left an id empty or stale
+        # (the entry updated while its category was renamed keeps that name in its name column: a rename does not
+        # rewrite entries, and nothing reads the column while the category exists)
+        left = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s AND id <> %s AND (category_id IS NULL "
+                      "OR main_category IS DISTINCT FROM (SELECT m.name FROM categories s JOIN categories m ON "
+                      "m.id = s.parent_id WHERE s.id = category_id) OR sub_category IS DISTINCT FROM "
+                      "(SELECT name FROM categories WHERE id = category_id))", u["book"], by_names)[0]["n"]
+        nulls = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s AND category_id IS NULL",
+                       u["book"])[0]["n"]
+        check(left == 0 and nulls == 0,
+              "entries: after every path above each entry has a category_id and name columns equal to its names",
+              (left, nulls))
+    finally:
+        for cid in extra_cats:
+            db.sql("DELETE FROM transactions WHERE category_id = %s", cid)
+            db.sql("DELETE FROM categories WHERE id = %s", cid)
+        if made:
+            db.sql("DELETE FROM families WHERE id IN (SELECT family_id FROM family_members WHERE user_id = ANY(%s))",
+                   made)
+            db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+
+
+# ------------------------------------------------------------------------------------------------------- extraction
+async def _build(item, keep=True):
+    import transaction_routes as tr
+    return await tr._build_extraction(item, "usd", keep, today=date(2026, 12, 6))
+
+
+def _hidden(category_id):
+    rows = db.sql("SELECT hidden FROM categories WHERE id = %s", category_id) if category_id else []
+    return rows[0]["hidden"] if rows else None
+
+
+def section_extraction():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        u = _person(c, tag, made, name="Ext")
+        # the fake AI answers "Food & Drinks / Coffee" (one item) or Lunch, Taxi Ride, Clothes (several)
+        r = c.post("/api/transactions/extract-from-text", headers=u["h"], json={"text": "coffee 2.5 dollars"})
+        j = r.json() if r.status_code == 200 else {}
+        coffee = _cat("outflow:food_daily_living/coffee_snacks")
+        check(r.status_code == 200 and j.get("category_id") == coffee["id"]
+              and (j["main_category"], j["sub_category"]) == ("Food & Daily Living", "Coffee & Snacks"),
+              "extraction: the fake AI's near-miss names snap and return a category_id (one item)",
+              f"{r.status_code} {r.text[:300]}")
+        r = c.post("/api/transactions/extract-multiple-from-text", headers=u["h"],
+                   json={"text": "lunch, grab, clothes"})
+        items = r.json().get("transactions", []) if r.status_code == 200 else []
+        want = [_cat("outflow:food_daily_living/restaurants")["id"], _cat("outflow:transportation/taxi")["id"]]
+        check(r.status_code == 200 and [i.get("category_id") for i in items][:2] == want,
+              "extraction: ... and for several items", f"{r.status_code} {r.text[:300]}")
+
+        # an answer naming a hidden category snaps to a visible one
+        food = _cat("outflow:food_daily_living")
+        hid_main, hid_sub, hid_food_sub = (str(uuid.uuid4()) for _ in range(3))
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', NULL, %s, 97, true)", hid_main, f"Retired Main {tag}")
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', %s, %s, 0, true)", hid_sub, hid_main, f"Retired Sub {tag}")
+        db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+               "(%s, 'outflow', %s, %s, 77, true)", hid_food_sub, food["id"], f"Retired Food {tag}")
+        try:
+            x = _backend_async(lambda: _build({"type": "outflow", "main_category": f"Retired Main {tag}",
+                                               "sub_category": f"Retired Sub {tag}", "amount": 5}))
+            check(x is not None and _hidden(x.category_id) is False,
+                  "extraction: an answer naming a hidden category snaps to a visible one",
+                  x and (x.main_category, x.sub_category, x.category_id))
+            x = _backend_async(lambda: _build({"type": "outflow", "main_category": food["name"],
+                                               "sub_category": f"Retired Food {tag}", "amount": 5}))
+            check(x is not None and _hidden(x.category_id) is False and x.main_category == food["name"],
+                  "extraction: a hidden sub of a visible main snaps to a visible sub of that main",
+                  x and (x.main_category, x.sub_category))
+        finally:
+            db.sql("DELETE FROM categories WHERE id = ANY(%s)", [hid_sub, hid_food_sub, hid_main])
+
+        # the catch-all still works after it is renamed
+        fb = _cat("outflow:other_adjustments/other_expenses")
+        fbi = _cat("inflow:other_income/other_income")
+        try:
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Everything Else {tag}", fb["id"])
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Misc Income {tag}", fbi["id"])
+            x = _backend_async(lambda: _build({"type": "outflow", "main_category": "zzzz", "sub_category": "qqqq",
+                                               "amount": 5}))
+            y = _backend_async(lambda: _build({"type": "inflow", "main_category": "zzzz", "sub_category": "qqqq",
+                                               "amount": 5}))
+            check(x is not None and y is not None and x.category_id == fb["id"]
+                  and x.sub_category == f"Everything Else {tag}" and y.category_id == fbi["id"]
+                  and y.sub_category == f"Misc Income {tag}",
+                  "extraction: the catch-all still works after the catch-all is renamed (both types)",
+                  (x and (x.sub_category, x.category_id), y and (y.sub_category, y.category_id)))
+        finally:
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", fb["name"], fb["id"])
+            db.sql("UPDATE categories SET name = %s WHERE id = %s", fbi["name"], fbi["id"])
+    finally:
+        db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+
+
+SECTIONS = {"migration": section_migration, "seed": section_seed, "index": section_index,
+            "entries": section_entries, "extraction": section_extraction}
 
 
 def main():

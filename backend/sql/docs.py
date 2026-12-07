@@ -187,23 +187,25 @@ def insight_row(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- categories
 def categories_docs(rows: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Category rows -> {"inflow": {"_id": "inflow", "categories": [{"main_category", "sub_categories": [str]}]}, ...}.
+    """Category rows -> {"inflow": {"_id": "inflow", "categories": [main, ...]}, ...}, a main being {"id", "main_category",
+    "name_my", "icon", "sub_categories": [str], "subs": [{"id", "name", "name_my"}]}.
     Only what a person can pick: hidden categories, the subs of a hidden main and the built-in transfer categories are
     left out, and so is a main left with no visible sub."""
-    from category_defaults import TRANSFER_KEYS
+    from category_index import CategoryIndex
     rows = list(rows)
-    transfer = set(TRANSFER_KEYS.values())
-    mains = {r["id"]: r for r in rows if r["parent_id"] is None}
-    grouped: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    for r in sorted((r for r in rows if r["parent_id"] is not None),
-                    key=lambda r: (r["type"], mains[r["parent_id"]]["position"], r["parent_id"], r["position"])):
-        main = mains[r["parent_id"]]
-        if r["hidden"] or main["hidden"] or r["key"] in transfer:
-            continue
-        entry = grouped.setdefault(r["type"], {}).setdefault(
-            main["id"], {"main_category": main["name"], "sub_categories": []})
-        entry["sub_categories"].append(r["name"])
-    return {t: {"_id": t, "categories": list(m.values())} for t, m in grouped.items()}
+    index = CategoryIndex(rows)
+    docs: Dict[str, Dict[str, Any]] = {}
+    for type_ in sorted({r["type"] for r in rows}):
+        mains = []
+        for m in index.tree(type_, include_hidden=False):
+            subs = [s for s in index.subs_of(m.id) if index.selectable(s.id)]
+            if subs:
+                mains.append({"id": m.id, "main_category": m.name, "name_my": m.name_my, "icon": m.icon,
+                              "sub_categories": [s.name for s in subs],
+                              "subs": [{"id": s.id, "name": s.name, "name_my": s.name_my} for s in subs]})
+        if mains:
+            docs[type_] = {"_id": type_, "categories": mains}
+    return docs
 
 
 def category_rows(type_: str, mains: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:

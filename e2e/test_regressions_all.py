@@ -62,7 +62,8 @@ r = c.put(f"/api/transactions/{tid}", headers=H(tok), json={"type": "outflow", "
                                                              "description": "edited", "amount": 4.5})
 bug("description edit of a legacy-category transaction rejected", r.status_code != 200, f"{r.status_code} {r.text[:140]}")
 r = c.put(f"/api/transactions/{tid}", headers=H(tok), json={"main_category": "Nope", "sub_category": "Nope"})
-rec("changing to an invalid category still rejected", "PASS" if r.status_code == 400 else "FAIL", f"{r.status_code} {r.text[:120]}")
+rec("changing to an invalid category still rejected", "PASS" if r.status_code == 422 else "FAIL",  # 422 unknown_category: categories have ids
+    f"{r.status_code} {r.text[:120]}")
 
 # 3. registration race
 race = f"race-{uuid.uuid4().hex[:6]}@example.com"

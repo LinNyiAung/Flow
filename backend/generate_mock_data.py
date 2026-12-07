@@ -85,13 +85,14 @@ def _headers(token):
 
 
 def known_categories(api_url, token):
-    known = set()
+    """{(type, main name, sub name): sub category id} of the categories a person can pick."""
+    known = {}
     for kind in ("inflow", "outflow"):
         r = requests.get(f"{api_url}/api/categories/{kind}", headers=_headers(token), timeout=60)
         r.raise_for_status()
         for cat in r.json():
-            for sub in cat["sub_categories"]:
-                known.add((kind, cat["main_category"], sub))
+            for sub in cat["subs"]:
+                known[(kind, cat["main_category"], sub["name"])] = sub["id"]
     return known
 
 
@@ -127,7 +128,7 @@ def build_plan(months, currency, known, now):
             skipped.add(f"{main} / {sub}")
             return
         plan.append({
-            "type": kind, "main_category": main, "sub_category": sub,
+            "type": kind, "main_category": main, "sub_category": sub, "category_id": known[(kind, main, sub)],
             "date": at.isoformat(), "description": desc,
             "amount": _amount(lo, hi, currency), "currency": currency,
         })

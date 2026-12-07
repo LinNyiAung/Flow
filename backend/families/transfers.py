@@ -19,16 +19,16 @@ from typing import Any, Dict, Iterable, List, Literal, Optional
 from fastapi import BackgroundTasks, HTTPException
 
 from budget_service import update_relevant_budgets
+from category_defaults import TRANSFER_KEYS
 from families.book import Book, get_book, refuse, require_writable
 from goal_routes import to_cents
 from sql import transactions as transactions_db
+from sql.categories import load_index
 from sql import families as fdb
 from sql import books as books_db
 from tz_utils import as_wall_clock
 from utils import get_book_balance, get_books_money_locks
 
-MAIN_CATEGORY = "Transfer"
-SUB_CATEGORY = "Family wallet"
 Direction = Literal["to_family", "to_personal"]
 
 
@@ -75,9 +75,13 @@ async def create_transfer(person: dict, direction: Direction, amount: float, cur
     when = as_wall_clock(date)  # the local date and time, no timezone
     note = (description or "").strip() or None
 
+    index = await load_index()
+
     def leg(book_id: str, type_: str, added_by: Optional[str]) -> Dict[str, Any]:
-        return {"_id": str(uuid.uuid4()), "book_id": book_id, "type": type_, "main_category": MAIN_CATEGORY,
-                "sub_category": SUB_CATEGORY, "date": when, "description": note, "amount": amount,
+        category = index.by_key(TRANSFER_KEYS[type_])  # the built-in transfer category of the leg's type
+        return {"_id": str(uuid.uuid4()), "book_id": book_id, "type": type_, "category_id": category.id,
+                "main_category": index.main_of(category.id).name, "sub_category": category.name,
+                "date": when, "description": note, "amount": amount,
                 "currency": currency, "created_at": now, "updated_at": now, "recurrence": None,
                 "transfer_id": transfer_id, "added_by_member_id": added_by}
 

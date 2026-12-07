@@ -43,9 +43,10 @@ from notification_service import check_large_transaction
 from sql import families as families_db
 from sql import transactions as transactions_db
 from sql import books as books_db
-from sql.categories import get_categories_doc
+from sql.categories import get_categories_doc, load_index
 from sql.db import transaction as db_transaction
 
+from category_index import Category, CategoryIndex
 from category_matching import is_known_type, normalize_type, parse_positive_amount, snap_category
 from tz_utils import WallClock, as_calendar_date, as_wall_clock, local_today
 from user_zones import book_zone, user_zone
@@ -60,46 +61,35 @@ router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 
 # ==================== HELPERS ====================
 
-# --- Category validation (categories cached in memory per transaction type) ---
-_CATEGORY_CACHE_TTL_SECONDS = 300
-_category_cache: Dict[str, tuple] = {}
+# --- Entry categories: an entry is stored with its category's id (never cached: see sql.categories.load_index) ---
+def _category_refusal(code: str, message: str, prefix: str = "") -> HTTPException:
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                         detail={"code": code, "message": f"{prefix}{message}"})
 
 
-async def _get_category_map(tx_type: str) -> Optional[Dict[str, List[str]]]:
-    """{main_category: [sub_categories]} (configured order) for a transaction type, or None if not configured."""
-    now = time.monotonic()
-    cached = _category_cache.get(tx_type)
-    if cached and now - cached[0] < _CATEGORY_CACHE_TTL_SECONDS:
-        return cached[1]
-    doc = await get_categories_doc(tx_type)
-    cmap = None
-    if doc:
-        cmap = {
-            c["main_category"]: list(c.get("sub_categories") or [])
-            for c in doc.get("categories", [])
-            if c.get("main_category")
-        }
-    _category_cache[tx_type] = (now, cmap)
-    return cmap
+def category_fields(index: CategoryIndex, category: Category) -> dict:
+    """What an entry carries for its category: the id and the current names (the name columns are still written)."""
+    main = index.main_of(category.id)
+    return {"category_id": category.id, "main_category": main.name, "sub_category": category.name,
+            "main_category_id": main.id, "main_category_my": main.name_my, "sub_category_my": category.name_my}
 
 
-async def _validate_categories(tx_type: str, main_category: str, sub_category: str, prefix: str = "") -> None:
-    """Reject (400) categories that don't exist for the transaction type."""
-    cmap = await _get_category_map(tx_type)
-    if cmap is None:
-        logger.warning(f"No categories configured for type '{tx_type}'; skipping category validation")
-        return
-    if main_category not in cmap:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{prefix}Invalid main_category '{main_category}' for {tx_type} transactions"
-        )
-    subs = cmap[main_category]
-    if subs and sub_category not in subs:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{prefix}Invalid sub_category '{sub_category}' for main_category '{main_category}'"
-        )
+def pick_category(index: CategoryIndex, type_: str, category_id: Optional[str], main: Optional[str],
+                  sub: Optional[str], prefix: str = "") -> Category:
+    """The sub category a NEW entry (or a changed category) goes in. `category_id` wins over the names, which are
+    resolved for older apps. 422 unknown_category when it is not a sub category of this type, 422 category_hidden when
+    it is hidden (or its main is)."""
+    if category_id:
+        found = index.get(category_id)
+        what = f"category_id '{category_id}'"
+    else:
+        found = index.resolve(type_, main, sub) if main and sub and sub.strip() else None
+        what = f"category '{main} / {sub}'"
+    if found is None or found.type != type_ or found.parent_id is None or index.is_transfer(found.id):
+        raise _category_refusal("unknown_category", f"Unknown {what} for {type_} transactions", prefix)
+    if not index.selectable(found.id):
+        raise _category_refusal("category_hidden", f"The category '{index.label(found.id)}' is hidden", prefix)
+    return found
 
 
 # --- AI extraction post-processing ---
@@ -147,7 +137,8 @@ def _extraction_currency(value, default: str) -> Currency:
 
 
 async def _build_extraction(
-    data: dict, default_currency: str, keep_invalid_amount: bool, *, today: date
+    data: dict, default_currency: str, keep_invalid_amount: bool, *, today: date,
+    index: Optional[CategoryIndex] = None
 ) -> Optional[TransactionExtraction]:
     """
     Turn one model-produced transaction dict into a TransactionExtraction whose type and
@@ -156,15 +147,16 @@ async def _build_extraction(
 
     Amount <= 0 / missing: returns None (caller drops it) unless keep_invalid_amount, in
     which case amount=0 and confidence=0 are returned with a note in `reasoning`.
-    today: the person's today, the date when the model gave none.
+    today: the person's today, the date when the model gave none. index: the category list (loaded when not given).
     """
     if not isinstance(data, dict):
         return None
     notes = []
     tx_type = normalize_type(data.get("type"))
     raw_main, raw_sub = data.get("main_category"), data.get("sub_category")
-    cats = await _get_category_map(tx_type)
-    main, sub, adjusted = snap_category(tx_type, raw_main, raw_sub, cats)
+    index = index or await load_index()
+    main, sub, adjusted = snap_category(tx_type, raw_main, raw_sub, index)
+    category = index.resolve(tx_type, main, sub)  # the snapped names are visible ones: they resolve to those
     if adjusted:
         logger.info(f"AI extraction: category '{raw_main} / {raw_sub}' snapped to '{main} / {sub}' ({tx_type})")
         notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
@@ -203,6 +195,7 @@ async def _build_extraction(
         type=tx_type,
         main_category=main,
         sub_category=sub,
+        category_id=category.id if category else None,
         date=_extraction_date(data.get("date"), today),
         description=data.get("description"),
         amount=amount,
@@ -574,6 +567,10 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         type=TransactionType(t["type"]),
         main_category=t["main_category"],
         sub_category=t["sub_category"],
+        category_id=t.get("category_id"),
+        main_category_id=t.get("main_category_id"),
+        main_category_my=t.get("main_category_my"),
+        sub_category_my=t.get("sub_category_my"),
         date=t["date"],
         description=t.get("description"),
         amount=amount,
@@ -668,9 +665,9 @@ async def create_transaction(
 ):
     """Create new transaction in the request's book"""
     require_writable(book)
-    await _validate_categories(
-        transaction_data.type.value, transaction_data.main_category, transaction_data.sub_category
-    )
+    index = await load_index()
+    category = pick_category(index, transaction_data.type.value, transaction_data.category_id,
+                             transaction_data.main_category, transaction_data.sub_category)
     for_whom = await clean_for_whom(book, transaction_data.for_whom) or []
 
     transaction_id = str(uuid.uuid4())
@@ -681,8 +678,7 @@ async def create_transaction(
         "_id": transaction_id,
         "book_id": book.id,
         "type": transaction_data.type.value,
-        "main_category": transaction_data.main_category,
-        "sub_category": transaction_data.sub_category,
+        **category_fields(index, category),
         "date": tx_date,
         "description": transaction_data.description,
         "amount": transaction_data.amount,
@@ -919,15 +915,28 @@ async def update_transaction(
     new_currency = update_data.get("currency", transaction.get("currency", "usd"))
     new_date = update_data.get("date", transaction["date"])
 
-    # Validate the effective categories only when they actually differ from the stored
-    # document (the app always resends type/main/sub, so editing e.g. only the description
-    # of a transaction with a legacy/renamed category must not be rejected).
-    if (
-        new_type != transaction["type"]
-        or new_main != transaction["main_category"]
-        or new_sub != transaction["sub_category"]
-    ):
-        await _validate_categories(new_type, new_main, new_sub)
+    # The category is checked (pickable, not hidden) only when the request changes it: the app always resends the type
+    # and the names, so editing e.g. only the amount of an entry in a hidden category must not be refused. A given
+    # category_id wins over the names. Whatever the outcome, the id and the names are written together.
+    index = await load_index()
+    current_id = transaction.get("category_id")
+    if transaction_data.category_id:
+        changed = transaction_data.category_id != current_id or new_type != transaction["type"]
+    else:
+        changed = (new_type != transaction["type"] or new_main != transaction["main_category"]
+                   or new_sub != transaction["sub_category"])
+    if changed:
+        category = pick_category(index, new_type, transaction_data.category_id or None, new_main, new_sub)
+    else:
+        category = index.get(current_id)
+        if category is None:  # an entry with no category_id (the migration gives every entry one): link it if its names resolve
+            category = index.resolve(new_type, new_main, new_sub)
+    if category is not None:
+        update_data.update({k: v for k, v in category_fields(index, category).items()
+                            if k in ("category_id", "main_category", "sub_category")})
+    else:  # unchanged and unlinked: leave its category as it is
+        update_data.pop("main_category", None)
+        update_data.pop("sub_category", None)
 
     # Recurrence: only `enabled` and `config` are client-editable. last_created_date and
     # parent_transaction_id are server-managed and preserved from the stored document
@@ -1211,9 +1220,10 @@ async def _extract_multiple_transactions_from_text(request: TextExtractionReques
         raw_items = result.get("transactions") or []
         if not isinstance(raw_items, list):
             raw_items = []
+        index = await load_index()
         for tx_data in raw_items:
             extraction = await _build_extraction(tx_data, user_default_currency, keep_invalid_amount=False,
-                                                 today=today)
+                                                 today=today, index=index)
             if extraction is not None:
                 transactions.append(extraction)
 
@@ -1253,22 +1263,22 @@ async def batch_create_transactions(
 
     now = datetime.now(UTC)
 
-    # 0. Validate categories for every item before inserting anything
-    for index, transaction_data in enumerate(transactions_data, start=1):
+    # 0. Pick the category of every item before inserting anything
+    index = await load_index()
+    categories = []
+    for number, transaction_data in enumerate(transactions_data, start=1):
         label = (transaction_data.description or "").strip()
         label = f" ('{label[:40]}')" if label else ""
-        await _validate_categories(
-            transaction_data.type.value,
-            transaction_data.main_category,
-            transaction_data.sub_category,
-            prefix=f"Transaction #{index}{label}: ",
-        )
+        categories.append(pick_category(
+            index, transaction_data.type.value, transaction_data.category_id,
+            transaction_data.main_category, transaction_data.sub_category,
+            prefix=f"Transaction #{number}{label}: "))
     # ... and who each one is for (voice and receipt entries may say per item)
     for_whom = [await clean_for_whom(book, d.for_whom) or [] for d in transactions_data]
     tags = []
 
     # 1. Prepare all documents in memory (Fast)
-    for transaction_data, item_for_whom in zip(transactions_data, for_whom):
+    for transaction_data, item_for_whom, category in zip(transactions_data, for_whom, categories):
         transaction_id = str(uuid.uuid4())
         if item_for_whom:
             tags.append((transaction_id, item_for_whom))
@@ -1278,8 +1288,7 @@ async def batch_create_transactions(
             "_id": transaction_id,
             "book_id": book.id,
             "type": transaction_data.type.value,
-            "main_category": transaction_data.main_category,
-            "sub_category": transaction_data.sub_category,
+            **category_fields(index, category),
             "date": tx_date,
             "description": transaction_data.description,
             "amount": transaction_data.amount,

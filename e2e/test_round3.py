@@ -81,8 +81,9 @@ r = c.get("/api/goals", headers=H(tok), params={"currency": "eur"})
 rec("GET /api/goals?currency=eur returns 500", r.status_code == 500, r.status_code)
 
 # 5. category snapping cases from the round-3 review
+from category_index import CategoryIndex  # noqa: E402
 from category_matching import snap_category  # noqa: E402
-cat_map = {t: {c_["main_category"]: c_["sub_categories"] for c_ in c.get(f"/api/categories/{t}").json()} for t in ("inflow", "outflow")}
+cat_index = CategoryIndex(db.sql("SELECT * FROM categories"))
 CASES = [
     ("inflow", "Income", "Freelance", "Self-Employment & Business", "Freelance Income"),
     ("inflow", "Income", "Monthly Salary", "Employment Income", "Salary"),
@@ -95,10 +96,10 @@ CASES = [
     ("outflow", "Transport", "Taxi Ride", "Transportation", "Taxi"),
 ]
 for t, main, sub, want_main, want_sub in CASES:
-    got = snap_category(t, main, sub, cat_map[t])[:2]
+    got = snap_category(t, main, sub, cat_index)[:2]
     rec(f"snap {t} '{main} / {sub}'", got[0] != want_main or (want_sub is not None and got[1] != want_sub),
         f"got {got}, want {want_main} / {want_sub or '(any)'}")
-got = snap_category("outflow", "Transportation", "Training", cat_map["outflow"])[:2]
+got = snap_category("outflow", "Transportation", "Training", cat_index)[:2]
 rec("snap 'Transportation / Training' not forced to Public Transport by substring", got[1] == "Public Transport", f"got {got}")
 
 import json  # noqa: E402

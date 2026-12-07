@@ -21,10 +21,15 @@ from utils import get_book_balance, get_book_money_lock, get_books_money_locks  
 HOLD_SECONDS = 1.5
 
 
+def _salary_id():
+    return __import__("pgcompat").get_db().sql(
+        "SELECT id FROM categories WHERE key = 'inflow:employment_income/salary'")[0]["id"]
+
+
 def tx(book_id, amount, type_="inflow"):
     now = datetime.now(UTC)
-    return {"_id": str(uuid.uuid4()), "book_id": book_id, "type": type_, "main_category": "Employment Income",
-            "sub_category": "Salary", "amount": amount, "currency": "usd", "date": now, "description": "lock test",
+    return {"_id": str(uuid.uuid4()), "book_id": book_id, "type": type_, "category_id": _salary_id(),
+            "main_category": "Employment Income", "sub_category": "Salary", "amount": amount, "currency": "usd", "date": now, "description": "lock test",
             "created_at": now, "updated_at": now, "recurrence": None}
 
 

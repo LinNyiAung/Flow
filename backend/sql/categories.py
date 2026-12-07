@@ -8,10 +8,16 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import func, insert, select
 
+from category_index import CategoryIndex
 from category_defaults import DEFAULT_TREE, TRANSFER_ICON, TRANSFER_KEYS, TRANSFER_MAIN_NAME, TRANSFER_SUB_NAME
 from sql.db import fetch_all, fetch_value, transaction
 from sql.docs import categories_docs, category_rows
 from sql.tables import categories
+
+
+async def load_index() -> CategoryIndex:
+    """The whole category list in one query. Never cached across requests: an admin change shows at once everywhere."""
+    return CategoryIndex(await fetch_all(select(categories)))
 
 
 async def get_categories_doc(tx_type: str) -> Optional[Dict[str, Any]]:

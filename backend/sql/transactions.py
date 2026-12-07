@@ -11,8 +11,26 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import money, recurrence_columns, transaction_doc, transaction_row, wall_bound as _wall
-from sql.tables import books, transactions as t
+from sql.tables import books, categories, transactions as t
 from tz_utils import as_calendar_date, as_wall_clock
+
+# An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
+# shows on every entry at once. The stored name columns are only a fallback for a row with no category_id.
+_sub = categories.alias("tx_sub")
+_main = categories.alias("tx_main")
+_FROM = t.outerjoin(_sub, _sub.c.id == t.c.category_id).outerjoin(_main, _main.c.id == _sub.c.parent_id)
+_MAIN_NAME = func.coalesce(_main.c.name, t.c.main_category)
+_SUB_NAME = func.coalesce(_sub.c.name, t.c.sub_category)
+
+
+def _select_tx():
+    """SELECT of an entry: its columns, with the category names (and the main's id) from the join."""
+    columns = [c for c in t.c if c.name not in ("main_category", "sub_category")]
+    columns += [_MAIN_NAME.label("main_category"), _SUB_NAME.label("sub_category"),
+                _main.c.id.label("main_category_id"), _main.c.name_my.label("main_category_my"),
+                _sub.c.name_my.label("sub_category_my")]
+    return select(*columns).select_from(_FROM)
+
 
 # A transfer between a personal wallet and the family wallet is a pair of rows with a transfer_id. It only moves money
 # between two balances, so it is never income or spending: every aggregate below leaves it out (the balance adds
@@ -31,11 +49,16 @@ def _plain(value: Any) -> Any:
 
 
 def _row(doc: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: _plain(v) for k, v in transaction_row(doc).items()}
+    if not doc.get("category_id"):
+        raise ValueError("a new entry needs its category_id")  # the name columns alone would leave it unlinked
+    return {k: _plain(v) for k, v in transaction_row(doc).items()
+            if k not in ("main_category_id", "main_category_my", "sub_category_my")}
 
 
 def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
     """Update fields in document shape -> column values."""
+    if ("main_category" in fields or "sub_category" in fields) and not fields.get("category_id"):
+        raise ValueError("a changed category needs its category_id")  # names alone would leave the id stale
     values: Dict[str, Any] = {}
     for key, value in fields.items():
         if key == "recurrence":
@@ -68,9 +91,10 @@ async def insert_many(docs: List[Dict[str, Any]]) -> None:
 
 async def update_transaction(transaction_id: str, book_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Apply fields; returns the updated transaction (None if it no longer exists)."""
-    stmt = (update(t).where(t.c.id == transaction_id, t.c.book_id == book_id)
-            .values(**_values(fields)).returning(*t.c))
-    return transaction_doc(await write_returning(stmt))
+    stmt = update(t).where(t.c.id == transaction_id, t.c.book_id == book_id).values(**_values(fields)).returning(t.c.id)
+    if await write_returning(stmt) is None:
+        return None
+    return await get_transaction(transaction_id, book_id)  # read back with the category names
 
 
 async def set_recurrence_pointer(transaction_id: str, last_created: date) -> None:
@@ -97,13 +121,13 @@ async def delete_transfer(transfer_id: str) -> int:
 # ------------------------------------------------------------------ reads
 async def get_transaction(transaction_id: str, book_id: str) -> Optional[Dict[str, Any]]:
     """The transaction, only if it is in `book_id` (always given: an entry is read through its book)."""
-    stmt = select(t).where(t.c.id == transaction_id, t.c.book_id == book_id)
+    stmt = _select_tx().where(t.c.id == transaction_id, t.c.book_id == book_id)
     return transaction_doc(await fetch_one(stmt))
 
 
 async def transfer_legs(transfer_id: str) -> List[Dict[str, Any]]:
     """The legs of a transfer (two, or fewer if one is gone), in a stable order."""
-    rows = await fetch_all(select(t).where(t.c.transfer_id == transfer_id).order_by(t.c.type, t.c.id))
+    rows = await fetch_all(_select_tx().where(t.c.transfer_id == transfer_id).order_by(t.c.type, t.c.id))
     return [transaction_doc(r) for r in rows]
 
 
@@ -131,7 +155,7 @@ async def find_transactions(book_id: str, *, type_: Optional[str] = None, curren
     """Newest first (date, then created_at, then id: a stable order for skip/limit paging).
     date_from / date_to are inclusive, date_before is exclusive. include_transfers=False leaves the legs of transfers
     out: every income or spending figure (reports, insights, budgets, the chat context) must."""
-    stmt = _filtered(select(t), book_id, type_, currency, date_from, date_to, date_before)
+    stmt = _filtered(_select_tx(), book_id, type_, currency, date_from, date_to, date_before)
     if not include_transfers:
         stmt = stmt.where(NOT_TRANSFER)
     stmt = stmt.order_by(t.c.date.desc(), t.c.created_at.desc(), t.c.id.desc()).offset(skip)
@@ -142,7 +166,7 @@ async def find_transactions(book_id: str, *, type_: Optional[str] = None, curren
 
 async def recurring_parents(book_id: str) -> List[Dict[str, Any]]:
     """The book's transactions with recurrence enabled (input of the book's recurring run)."""
-    stmt = select(t).where(t.c.book_id == book_id, t.c.recurrence_enabled.is_(True)).order_by(t.c.id)
+    stmt = _select_tx().where(t.c.book_id == book_id, t.c.recurrence_enabled.is_(True)).order_by(t.c.id)
     return [transaction_doc(r) for r in await fetch_all(stmt)]
 
 
@@ -226,13 +250,18 @@ async def currency_totals(book_id: str, *, currency: Optional[str] = None, date_
 
 async def category_totals(book_id: str, *, type_: Optional[str] = None, currency: Optional[str] = None,
                           date_from: Optional[datetime] = None, date_to: Optional[datetime] = None) -> List[Dict[str, Any]]:
-    """Per (currency, type, main_category, sub_category): total and count, largest total first. Transfers are left
-    out (they are neither income nor spending)."""
+    """Per (currency, type, category): total and count, largest total first. Each row has category_id, main_category_id
+    and the category's current names (main_category, sub_category, main_category_my, sub_category_my). Transfers are
+    left out (they are neither income nor spending)."""
     total = func.sum(t.c.amount).label("total")
-    stmt = select(t.c.currency, t.c.type, t.c.main_category, t.c.sub_category, total, func.count().label("count"))
+    stmt = select(t.c.currency, t.c.type, t.c.category_id, _main.c.id.label("main_category_id"),
+                  _MAIN_NAME.label("main_category"), _SUB_NAME.label("sub_category"),
+                  _main.c.name_my.label("main_category_my"), _sub.c.name_my.label("sub_category_my"),
+                  total, func.count().label("count")).select_from(_FROM)
     stmt = _filtered(stmt, book_id, type_, currency, date_from, date_to, None).where(NOT_TRANSFER)
-    stmt = stmt.group_by(t.c.currency, t.c.type, t.c.main_category, t.c.sub_category)
-    stmt = stmt.order_by(total.desc(), t.c.main_category, t.c.sub_category)
+    stmt = stmt.group_by(t.c.currency, t.c.type, t.c.category_id, _main.c.id, _MAIN_NAME, _SUB_NAME,
+                         _main.c.name_my, _sub.c.name_my)
+    stmt = stmt.order_by(total.desc(), _MAIN_NAME, _SUB_NAME)
     rows = await fetch_all(stmt)
     for r in rows:
         r["total"] = _f(r["total"])

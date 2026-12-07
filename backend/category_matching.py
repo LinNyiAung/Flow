@@ -20,11 +20,8 @@ import math
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
-# Per-type catch-all category (matches the defaults in database.initialize_categories).
-FALLBACK_CATEGORIES: Dict[str, Tuple[str, str]] = {
-    "outflow": ("Other & Adjustments", "Other Expenses"),
-    "inflow": ("Other Income", "Other Income"),
-}
+from category_defaults import FALLBACK_KEYS
+from category_index import CategoryIndex
 
 _TYPE_ALIASES = {
     "inflow": "inflow", "income": "inflow", "credit": "inflow", "in": "inflow",
@@ -46,84 +43,84 @@ _GENERIC_MAINS = {
 # Keyword hints (sub-category inference). ASCII keywords match whole words/phrases only
 # ("tea" does not match "steak", "train" does not match "training"); non-ASCII (Burmese)
 # keywords match as substrings because Burmese text has no spaces between words.
-# A hint only applies if its target sub-category exists for the transaction type, so the
+# A hint only applies if its target sub-category (a key) is pickable for the transaction type, so the
 # same keyword may appear for an inflow and an outflow target. Order matters: the first
 # matching hint wins, so more specific phrases come first.
 _SUB_HINTS: Sequence[Tuple[Tuple[str, ...], str]] = (
     # --- inflow ---
-    (("tax refund", "tax return"), "Tax Refund"),
-    (("reimbursement", "reimbursed", "expense claim"), "Expense Reimbursement"),
-    (("cashback", "cash back", "reward", "rewards"), "Cashback / Rewards"),
-    (("insurance claim", "insurance payout"), "Insurance Claim"),
-    (("refund", "refunds", "refunded", "money back"), "Purchase Refund"),
-    (("freelance", "freelancing", "freelancer", "upwork", "fiverr", "gig"), "Freelance Income"),
+    (("tax refund", "tax return"), "inflow:refunds_reimbursements/tax_refund"),
+    (("reimbursement", "reimbursed", "expense claim"), "inflow:refunds_reimbursements/expense_reimbursement"),
+    (("cashback", "cash back", "reward", "rewards"), "inflow:refunds_reimbursements/cashback_rewards"),
+    (("insurance claim", "insurance payout"), "inflow:refunds_reimbursements/insurance_claim"),
+    (("refund", "refunds", "refunded", "money back"), "inflow:refunds_reimbursements/purchase_refund"),
+    (("freelance", "freelancing", "freelancer", "upwork", "fiverr", "gig"), "inflow:self_employment_business/freelance_income"),
     (("salary", "salaries", "wage", "wages", "payroll", "paycheck", "paycheque", "pay day", "payday",
-      "လစာ"), "Salary"),
-    (("overtime", "ot pay"), "Overtime Pay"),
-    (("bonus",), "Bonus"),
-    (("commission",), "Commission"),
-    (("pension",), "Pension"),
-    (("side hustle", "side job", "part time", "part-time"), "Side Hustle"),
-    (("royalty", "royalties"), "Royalties"),
-    (("business income", "sales", "shop income"), "Business Income"),
-    (("dividend", "dividends"), "Dividends"),
-    (("interest",), "Interest Income"),
-    (("rent received", "rental", "tenant"), "Rental Income"),
-    (("crypto", "bitcoin"), "Crypto Gains"),
-    (("gift", "gifts", "present", "red packet", "angpao", "လက်ဆောင်"), "Gifts Received"),
-    (("family support", "from mom", "from dad", "from parents", "allowance from"), "Family Support"),
-    (("allowance",), "Allowances"),
-    (("lottery", "prize"), "Prize / Lottery"),
+      "လစာ"), "inflow:employment_income/salary"),
+    (("overtime", "ot pay"), "inflow:employment_income/overtime_pay"),
+    (("bonus",), "inflow:employment_income/bonus"),
+    (("commission",), "inflow:employment_income/commission"),
+    (("pension",), "inflow:employment_income/pension"),
+    (("side hustle", "side job", "part time", "part-time"), "inflow:self_employment_business/side_hustle"),
+    (("royalty", "royalties"), "inflow:self_employment_business/royalties"),
+    (("business income", "sales", "shop income"), "inflow:self_employment_business/business_income"),
+    (("dividend", "dividends"), "inflow:investment_income/dividends"),
+    (("interest",), "inflow:investment_income/interest_income"),
+    (("rent received", "rental", "tenant"), "inflow:investment_income/rental_income"),
+    (("crypto", "bitcoin"), "inflow:investment_income/crypto_gains"),
+    (("gift", "gifts", "present", "red packet", "angpao", "လက်ဆောင်"), "inflow:gifts_support/gifts_received"),
+    (("family support", "from mom", "from dad", "from parents", "allowance from"), "inflow:gifts_support/family_support"),
+    (("allowance",), "inflow:employment_income/allowances"),
+    (("lottery", "prize"), "inflow:other_income/prize_lottery"),
     # --- outflow: food ---
     (("bubble tea", "milk tea", "coffee", "tea", "cafe", "café", "latte", "snack", "snacks", "dessert",
-      "ကော်ဖီ", "လက်ဖက်ရည်"), "Coffee & Snacks"),
-    (("burger", "pizza", "kfc", "mcdonald", "mcdonalds", "mcdonald's", "fast food", "fried chicken"), "Fast Food"),
+      "ကော်ဖီ", "လက်ဖက်ရည်"), "outflow:food_daily_living/coffee_snacks"),
+    (("burger", "pizza", "kfc", "mcdonald", "mcdonalds", "mcdonald's", "fast food", "fried chicken"), "outflow:food_daily_living/fast_food"),
     (("steak", "dinner", "lunch", "breakfast", "brunch", "meal", "meals", "restaurant", "restaurants",
       "eating out", "eat out", "dine", "dining", "buffet", "noodle", "noodles", "bbq", "hotpot",
-      "ထမင်း", "စားသောက်ဆိုင်", "မုန့်ဟင်းခါး"), "Restaurants"),
+      "ထမင်း", "စားသောက်ဆိုင်", "မုန့်ဟင်းခါး"), "outflow:food_daily_living/restaurants"),
     (("grocery", "groceries", "supermarket", "market", "vegetable", "vegetables", "fruit", "fruits",
-      "ဈေး", "ဟင်းသီးဟင်းရွက်"), "Groceries"),
-    (("beer", "wine", "liquor", "alcohol", "whisky", "whiskey", "ဘီယာ"), "Alcohol"),
+      "ဈေး", "ဟင်းသီးဟင်းရွက်"), "outflow:food_daily_living/groceries"),
+    (("beer", "wine", "liquor", "alcohol", "whisky", "whiskey", "ဘီယာ"), "outflow:food_daily_living/alcohol"),
     # --- outflow: transport ---
-    (("fuel", "petrol", "gasoline", "diesel", "gas station", "refuel", "ဓာတ်ဆီ"), "Fuel"),
-    (("grab", "taxi", "uber", "cab", "lyft", "ride hailing", "tuk tuk", "တက္ကစီ"), "Taxi"),
-    (("bus", "train", "metro", "subway", "mrt", "bts", "ferry", "ybs", "ဘတ်စ်ကား"), "Public Transport"),
-    (("parking",), "Parking"),
-    (("toll", "tolls", "expressway"), "Toll Fees"),
-    (("car repair", "car service", "oil change", "tyre", "tire", "mechanic"), "Vehicle Maintenance"),
+    (("fuel", "petrol", "gasoline", "diesel", "gas station", "refuel", "ဓာတ်ဆီ"), "outflow:transportation/fuel"),
+    (("grab", "taxi", "uber", "cab", "lyft", "ride hailing", "tuk tuk", "တက္ကစီ"), "outflow:transportation/taxi"),
+    (("bus", "train", "metro", "subway", "mrt", "bts", "ferry", "ybs", "ဘတ်စ်ကား"), "outflow:transportation/public_transport"),
+    (("parking",), "outflow:transportation/parking"),
+    (("toll", "tolls", "expressway"), "outflow:transportation/toll_fees"),
+    (("car repair", "car service", "oil change", "tyre", "tire", "mechanic"), "outflow:transportation/vehicle_maintenance"),
     # --- outflow: housing ---
-    (("rent", "house rent", "room rent", "အိမ်လခ"), "Rent"),
-    (("mortgage", "home loan"), "Mortgage"),
-    (("electricity", "electric bill", "power bill", "electricity bill", "မီးဖိုး"), "Electricity"),
-    (("water bill", "ရေဖိုး"), "Water"),
-    (("internet", "wifi", "wi-fi", "broadband", "fiber", "fibre"), "Internet"),
-    (("phone bill", "top up", "top-up", "topup", "phone credit", "mobile data", "ဖုန်းဘေလ်"), "Mobile Phone"),
+    (("rent", "house rent", "room rent", "အိမ်လခ"), "outflow:housing_utilities/rent"),
+    (("mortgage", "home loan"), "outflow:housing_utilities/mortgage"),
+    (("electricity", "electric bill", "power bill", "electricity bill", "မီးဖိုး"), "outflow:housing_utilities/electricity"),
+    (("water bill", "ရေဖိုး"), "outflow:housing_utilities/water"),
+    (("internet", "wifi", "wi-fi", "broadband", "fiber", "fibre"), "outflow:housing_utilities/internet"),
+    (("phone bill", "top up", "top-up", "topup", "phone credit", "mobile data", "ဖုန်းဘေလ်"), "outflow:housing_utilities/mobile_phone"),
     # --- outflow: entertainment ---
     (("netflix", "disney+", "disney plus", "hbo", "prime video", "viu", "movie", "movies", "cinema"),
-     "Movies & Streaming"),
+     "outflow:entertainment_leisure/movies_streaming"),
     (("spotify", "youtube premium", "apple music", "icloud", "subscription", "subscriptions", "membership"),
-     "Subscriptions"),
-    (("game", "games", "gaming", "steam", "playstation", "xbox"), "Games"),
-    (("concert", "concerts", "festival", "event ticket"), "Events & Concerts"),
+     "outflow:entertainment_leisure/subscriptions"),
+    (("game", "games", "gaming", "steam", "playstation", "xbox"), "outflow:entertainment_leisure/games"),
+    (("concert", "concerts", "festival", "event ticket"), "outflow:entertainment_leisure/events_concerts"),
     # --- outflow: health / education / shopping / travel / finance ---
-    (("gym", "fitness", "yoga"), "Fitness & Gym"),
-    (("pharmacy", "medicine", "medicines", "drugstore"), "Pharmacy"),
-    (("doctor", "clinic", "hospital", "checkup", "check-up"), "Doctor Visits"),
-    (("dentist", "dental"), "Dental"),
-    (("tuition", "school fee", "school fees", "university fee"), "Tuition Fees"),
-    (("udemy", "coursera", "online course", "online courses"), "Online Courses"),
-    (("book", "books", "ebook"), "Books"),
-    (("clothes", "clothing", "shirt", "t-shirt", "dress", "jeans", "အဝတ်"), "Clothing"),
-    (("shoes", "sneakers", "footwear", "slippers"), "Footwear"),
-    (("laptop", "headphones", "gadget"), "Electronics"),
-    (("flight", "flights", "airfare", "airline", "plane ticket"), "Flights"),
-    (("hotel", "airbnb", "hostel", "accommodation"), "Accommodation"),
-    (("atm", "cash withdrawal", "withdrawal"), "Cash Withdrawal"),
-    (("bank fee", "bank fees", "bank charge", "service charge", "transfer fee"), "Bank Fees"),
-    (("loan", "loan repayment", "installment", "instalment"), "Loan Repayment"),
-    (("credit card",), "Credit Card Payment"),
-    (("interest",), "Interest Paid"),
-    (("tax", "taxes"), "Taxes"),
+    (("gym", "fitness", "yoga"), "outflow:health_insurance/fitness_gym"),
+    (("pharmacy", "medicine", "medicines", "drugstore"), "outflow:health_insurance/pharmacy"),
+    (("doctor", "clinic", "hospital", "checkup", "check-up"), "outflow:health_insurance/doctor_visits"),
+    (("dentist", "dental"), "outflow:health_insurance/dental"),
+    (("tuition", "school fee", "school fees", "university fee"), "outflow:education_self_improvement/tuition_fees"),
+    (("udemy", "coursera", "online course", "online courses"), "outflow:education_self_improvement/online_courses"),
+    (("book", "books", "ebook"), "outflow:education_self_improvement/books"),
+    (("clothes", "clothing", "shirt", "t-shirt", "dress", "jeans", "အဝတ်"), "outflow:shopping_lifestyle/clothing"),
+    (("shoes", "sneakers", "footwear", "slippers"), "outflow:shopping_lifestyle/footwear"),
+    (("laptop", "headphones", "gadget"), "outflow:shopping_lifestyle/electronics"),
+    (("flight", "flights", "airfare", "airline", "plane ticket"), "outflow:travel_vacation/flights"),
+    (("hotel", "airbnb", "hostel", "accommodation"), "outflow:travel_vacation/accommodation"),
+    (("atm", "cash withdrawal", "withdrawal"), "outflow:other_adjustments/cash_withdrawal"),
+    (("bank fee", "bank fees", "bank charge", "service charge", "transfer fee"), "outflow:financial_expenses/bank_fees"),
+    (("loan", "loan repayment", "installment", "instalment"), "outflow:financial_expenses/loan_repayment"),
+    (("credit card",), "outflow:financial_expenses/credit_card_payment"),
+    (("interest",), "outflow:financial_expenses/interest_paid"),
+    (("tax", "taxes"), "outflow:financial_expenses/taxes"),
 )
 
 _MAIN_CUTOFF = 0.6
@@ -207,25 +204,26 @@ def _keyword_in(keyword: str, text_lower: str) -> bool:
     return pattern.search(text_lower) is not None
 
 
-def _hint(text: str, available: Sequence[str]) -> Optional[str]:
-    """Sub-category suggested by a keyword hint in `text`, if that sub exists in `available`."""
+def _hint(text: str, available: Sequence[str], hint_names: Dict[str, str]) -> Optional[str]:
+    """Sub-category suggested by a keyword hint in `text`, if that sub is in `available`. `hint_names` maps the hints'
+    sub keys to the pickable subs' current names."""
     if not text or not available:
         return None
     low = text.strip().lower()
     for keywords, target in _SUB_HINTS:
-        hit = _ci_lookup(target, available)
+        hit = _ci_lookup(hint_names.get(target, ""), available)
         if hit and any(_keyword_in(k, low) for k in keywords):
             return hit
     return None
 
 
-def _sub_in_main(sub: str, subs: Sequence[str]) -> Optional[str]:
+def _sub_in_main(sub: str, subs: Sequence[str], hint_names: Dict[str, str]) -> Optional[str]:
     """Best sub-category inside one main category: exact, keyword hint, fuzzy, word overlap."""
     if not sub or not subs:
         return None
     return (
         _ci_lookup(sub, subs)
-        or _hint(sub, subs)
+        or _hint(sub, subs, hint_names)
         or _close(sub, subs, _SUB_CUTOFF)
         or _word_overlap(sub, subs)
     )
@@ -249,17 +247,21 @@ def snap_category(
     tx_type: str,
     main_category: Optional[str],
     sub_category: Optional[str],
-    categories: Optional[Dict[str, List[str]]],
+    index: CategoryIndex,
 ) -> Tuple[str, str, bool]:
     """
-    Return (main, sub, adjusted) where main/sub are valid for `categories`
-    ({main: [subs]} for this transaction type) and adjusted=True if they changed.
-    If `categories` is None/empty (not configured), the input is returned unchanged.
+    Return (main, sub, adjusted) where main/sub name a category a person can pick for this transaction type
+    (`index.visible_tree`) and adjusted=True if they changed. The type's catch-all (FALLBACK_KEYS) is where nothing fits.
+    If the type has no pickable categories (not configured), the input is returned unchanged.
     """
     main_in = (main_category or "").strip()
     sub_in = (sub_category or "").strip()
+    tx_type = normalize_type(tx_type)
+    categories = index.visible_tree(tx_type)
     if not categories:
         return main_in, sub_in, False
+    hint_names = {c.key: c.name for m in index.tree(tx_type, include_hidden=False)
+                  for c in index.subs_of(m.id) if c.key and index.selectable(c.id)}
 
     mains = list(categories)
 
@@ -276,7 +278,8 @@ def snap_category(
             sub_owner.setdefault(s, m)
     all_subs = list(sub_owner)
 
-    fb_main_name, fb_sub_name = FALLBACK_CATEGORIES.get(normalize_type(tx_type), FALLBACK_CATEGORIES["outflow"])
+    fallback = index.by_key(FALLBACK_KEYS[tx_type])  # by key: it keeps working after the catch-all is renamed
+    fb_main_name, fb_sub_name = index.main_of(fallback.id).name, fallback.name
     fb_main = _ci_lookup(fb_main_name, mains) or mains[-1]
 
     generic_main = _is_generic_main(main_in)
@@ -287,7 +290,7 @@ def snap_category(
         subs = subs_of(exact_main)
         if not subs:
             return result(exact_main, sub_in or exact_main)  # main without sub-categories accepts any sub
-        return result(exact_main, _sub_in_main(sub_in, subs) or _generic_sub(subs))
+        return result(exact_main, _sub_in_main(sub_in, subs, hint_names) or _generic_sub(subs))
 
     # 2a. Sub-category name found under some main category -> infer the main from it.
     if sub_in:
@@ -305,7 +308,7 @@ def snap_category(
 
     # 2c. Whole-word keyword hints (sub first, then a non-generic main).
     for text in (sub_in, "" if generic_main else main_in):
-        target = _hint(text, all_subs)
+        target = _hint(text, all_subs, hint_names)
         if target:
             return result(sub_owner[target], target)
 
@@ -335,7 +338,7 @@ def snap_category(
         subs = subs_of(exact_main)
         if not subs:
             return result(exact_main, sub_in or exact_main)
-        return result(exact_main, _sub_in_main(sub_in, subs) or _ci_lookup(fb_sub_name, subs) or _generic_sub(subs))
+        return result(exact_main, _sub_in_main(sub_in, subs, hint_names) or _ci_lookup(fb_sub_name, subs) or _generic_sub(subs))
 
     # 4. Nothing matched: the type's catch-all category.
     fb_subs = subs_of(fb_main)

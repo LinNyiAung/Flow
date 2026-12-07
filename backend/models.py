@@ -141,8 +141,10 @@ FiniteAmount = _MoneyAnnotated[float, _MoneyField(ge=-MAX_MONEY_AMOUNT, le=MAX_M
 
 class TransactionCreate(BaseModel):
     type: TransactionType
-    main_category: str
-    sub_category: str
+    # Older apps send the English names; newer ones the id of the sub category (it wins over the names).
+    main_category: Optional[str] = None
+    sub_category: Optional[str] = None
+    category_id: Optional[str] = None
     date: WallClock  # the local date and time picked on the phone (an offset sent with it is dropped, not applied)
     description: Optional[str] = None
     recurrence: Optional[TransactionRecurrence] = None
@@ -155,6 +157,7 @@ class TransactionUpdate(BaseModel):
     type: Optional[TransactionType] = None
     main_category: Optional[str] = None
     sub_category: Optional[str] = None
+    category_id: Optional[str] = None  # wins over the names
     date: Optional[WallClock] = None
     description: Optional[str] = None
     recurrence: Optional[TransactionRecurrence] = None
@@ -174,8 +177,12 @@ class TransactionResponse(BaseModel):
     id: str
     book_id: str
     type: TransactionType
-    main_category: str
+    main_category: str  # the category's current English names
     sub_category: str
+    category_id: Optional[str] = None
+    main_category_id: Optional[str] = None
+    main_category_my: Optional[str] = None
+    sub_category_my: Optional[str] = None
     date: WallClock
     description: Optional[str]
     recurrence: Optional[TransactionRecurrence] = None
@@ -190,14 +197,25 @@ class TransactionResponse(BaseModel):
     # A leg of a transfer between a personal wallet and the family wallet (null for a normal entry).
     transfer_id: Optional[str] = None
 
+class CategorySubResponse(BaseModel):
+    id: str
+    name: str
+    name_my: Optional[str] = None
+
+
 class CategoryResponse(BaseModel):
     main_category: str
     sub_categories: List[str]
+    id: Optional[str] = None
+    name_my: Optional[str] = None
+    icon: Optional[str] = None
+    subs: List[CategorySubResponse] = []
 
 class TransactionExtraction(BaseModel):
     type: str
     main_category: str
     sub_category: str
+    category_id: Optional[str] = None
     date: WallClock
     description: Optional[str] = None
     amount: float
