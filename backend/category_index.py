@@ -4,7 +4,7 @@ Pure (no database): build it from rows and ask. Code finds categories by `id` or
 logic; `resolve` is the one place names turn into categories, for older apps that still send English names.
 """
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Mapping, Optional
+from typing import Collection, Dict, Iterable, List, Mapping, Optional
 
 from category_defaults import TRANSFER_KEYS
 
@@ -87,10 +87,10 @@ class CategoryIndex:
                 out[m.name] = subs
         return out
 
-    def resolve(self, type_: str, main: str, sub: Optional[str]) -> Optional[Category]:
+    def resolve(self, type_: str, main: str, sub: Optional[str], prefer: Collection[str] = ()) -> Optional[Category]:
         """The category with these English names (case-insensitive, exact); sub None or blank gives the main.
-        Hidden and transfer categories are included, but a pickable match wins over one that is not; among equals the
-        first by position, then id."""
+        Hidden and transfer categories are included. A match whose id is in `prefer` wins (what an edited budget
+        already has), then a pickable one over one that is not; among equals the first by position, then id."""
         want_main = (main or "").strip().lower()
         want_sub = (sub or "").strip().lower()
         if not want_main:
@@ -105,7 +105,8 @@ class CategoryIndex:
             found += [(m, s) for s in self._subs.get(m.id, []) if s.name.strip().lower() == want_sub]
         if not found:
             return None
-        return min(found, key=lambda p: (not self.selectable(p[1].id), _order(p[0]), _order(p[1])))[1]
+        return min(found, key=lambda p: (p[1].id not in prefer, not self.selectable(p[1].id),
+                                         _order(p[0]), _order(p[1])))[1]
 
     def label(self, category_id: str, sep: str = " > ") -> str:
         """"Main > Sub", or "Main" for a main."""

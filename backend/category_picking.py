@@ -27,11 +27,13 @@ def pick_category(index: CategoryIndex, type_: str, category_id: Optional[str], 
         what = f"category_id '{category_id}'"
     else:
         has_sub = bool(sub and sub.strip())
-        found = index.resolve(type_, main, sub) if main and (has_sub or allow_main) else None
+        found = index.resolve(type_, main, sub, keep) if main and (has_sub or allow_main) else None
         what = f"category '{main} / {sub}'" if has_sub or not allow_main else f"category '{main}'"
+    if found is not None and found.type == type_ and found.id in keep:
+        return found  # what an edited entry or budget already has stays, even hidden or a built-in transfer category
     is_main = found is not None and found.parent_id is None
     if found is None or found.type != type_ or (is_main and not allow_main) or index.is_transfer(found.id):
         raise category_refusal("unknown_category", f"Unknown {what} for {type_} {noun}", prefix)
-    if found.id not in keep and not index.selectable(found.id):
+    if not index.selectable(found.id):
         raise category_refusal("category_hidden", f"The category '{index.label(found.id)}' is hidden", prefix)
     return found

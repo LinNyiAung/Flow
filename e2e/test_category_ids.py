@@ -912,6 +912,50 @@ def section_budgets():
             check(r.status_code == 200 and hidden_sub in _by_id(r.json()),
                   "budgets: a hidden line is still read back with its names")
 
+            # ---- a budget that already has a Transfer line (made before lines were checked) can still be edited
+            transfer_main = _cat("outflow:transfer")
+            db.sql("INSERT INTO budget_allocations (budget_id, position, main_category, category_id, allocated_amount) "
+                   "VALUES (%s, 2, 'Transfer', %s, 10)", hb, transfer_main["id"])
+            keep_lines = [{"category_id": groc["id"], "allocated_amount": 100},
+                          {"category_id": hidden_sub, "allocated_amount": 56}]
+            r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"name": "renamed", "category_budgets": keep_lines + [
+                {"category_id": transfer_main["id"], "allocated_amount": 11}]})
+            rows = _line_rows(hb)
+            check(r.status_code == 200 and rows[-1]["category_id"] == transfer_main["id"]
+                  and float(rows[-1]["allocated_amount"]) == 11.0,
+                  "budgets: a PUT resending an existing Transfer line (by id) is 200 and keeps its category",
+                  f"{r.status_code} {r.text[:200]}")
+            r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": keep_lines + [
+                {"main_category": "Transfer", "allocated_amount": 12}]})
+            rows = _line_rows(hb)
+            check(r.status_code == 200 and rows[-1]["category_id"] == transfer_main["id"],
+                  "budgets: ... and by name (an older app)", f"{r.status_code} {r.text[:200]}")
+            r = _post_budget(c, u, [{"main_category": "Transfer", "allocated_amount": 5}])
+            check(r.status_code == 422 and _code(r) == "unknown_category",
+                  "budgets: a NEW Transfer line is still refused", f"{r.status_code} {r.text[:200]}")
+
+            # ---- a hidden line resent by name stays on its hidden category when a visible one now has that name
+            old_name = f"Old Bud 97 {tag}"
+            dup = str(uuid.uuid4())
+            db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
+                   "(%s, 'outflow', %s, %s, 96, false)", dup, food["id"], old_name)
+            extra_cats.append(dup)
+            db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, category_id, amount, "
+                   "date, currency) VALUES (%s, %s, 'outflow', %s, %s, %s, 7, now(), 'usd')", str(uuid.uuid4()),
+                   u["book"], food["name"], old_name, hidden_sub)
+            c.post(f"/api/budgets/{hb}/refresh", headers=u["h"])
+            before = _by_id(c.get(f"/api/budgets/{hb}", headers=u["h"]).json()).get(hidden_sub, {})
+            r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
+                {"category_id": groc["id"], "allocated_amount": 100},
+                {"main_category": food["name"], "sub_category": old_name, "allocated_amount": 60}]})
+            after = _by_id(c.get(f"/api/budgets/{hb}", headers=u["h"]).json()).get(hidden_sub, {})
+            rows = _line_rows(hb)
+            check(r.status_code == 200 and [x["category_id"] for x in rows] == [groc["id"], hidden_sub]
+                  and before.get("spent_amount") == 7.0 and after.get("spent_amount") == 7.0,
+                  "budgets: a hidden line resent by name keeps its category and spent when a visible category was "
+                  "later given the same name", (r.status_code, r.text[:200], before, after))
+            db.sql("DELETE FROM categories WHERE id = %s", dup)  # the AI check below expects the hidden one alone
+
         # ---- the AI suggestion maps "Main" and "Main - Sub" answers to ids and drops unknown ones
         import json as _json
         from ai_providers.types import Completion
