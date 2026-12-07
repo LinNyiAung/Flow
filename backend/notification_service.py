@@ -428,6 +428,17 @@ NOTIFICATION_LINKS: Dict[str, Optional[str]] = {
 }
 
 
+# Notice types whose stored goal_name can be a category id (a dedupe key), see shown_goal_name
+CATEGORY_KEYED_TYPES = ("unusual_spending", "payment_reminder")
+
+
+def shown_goal_name(index, goal_name: Optional[str]) -> Optional[str]:
+    """What a client sees as a notice's goal_name: the category's current English name when the stored value is a
+    category id, else the value unchanged (old English names, descriptions, goal names). index: sql.categories.load_index()."""
+    category = index.get(goal_name) if goal_name else None
+    return category.name if category is not None else goal_name
+
+
 async def create_notification(
     user_id: str,
     notification_type: str,
@@ -493,6 +504,9 @@ async def create_notification(
         print(f"⚠️  User {user_id} has no signed-in device")
         return notification
 
+    if notification_type in CATEGORY_KEYED_TYPES:
+        from sql import categories as categories_db
+        goal_name = shown_goal_name(await categories_db.load_index(), goal_name)
     fcm_data = {
         "notification_id": notification_id,
         "type": notification_type,
@@ -860,11 +874,12 @@ async def check_large_transaction(book_id: str, transaction: Dict, user_spending
         return
     amount = transaction["amount"]
     transaction_type = transaction["type"]
-    category = transaction["main_category"]
     description = transaction.get("description", "")
     currency = transaction.get("currency", "usd")
     # [FIX] Added await
     lang = await get_user_language(person_id)
+    category = transaction["main_category"]  # the main's current name; shown in the person's language below
+    shown_category = transaction.get("main_category_my") if lang == "my" and transaction.get("main_category_my") else category
 
     if transaction_type != "outflow":
         return
@@ -889,7 +904,7 @@ async def check_large_transaction(book_id: str, transaction: Dict, user_spending
 
             title = translate("large_transaction_title", lang)
             message = translate("large_transaction_msg", lang, 
-                              amount=formatted_amount, merchant=merchant_info, category=category)
+                              amount=formatted_amount, merchant=merchant_info, category=shown_category)
 
             # [FIX] Added await
             await create_notification(

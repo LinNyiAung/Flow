@@ -1098,7 +1098,56 @@ def section_readers():
         check(len(got) == 1 and f"စားသောက် {tag}" in got[0]["message"] and f"Eating {tag}" not in got[0]["message"],
               "readers: the notice shows the main's Myanmar name in a Myanmar person's language",
               [x["message"] for x in got])
+        # the app's API gives the main's current English name, never the stored id
+        def api_names(user, type_):
+            return [x["goal_name"] for x in c.get("/api/notifications", headers=user["h"]).json() if x["type"] == type_]
+
+        check(api_names(n, "unusual_spending") == [f"Eating {tag}"],
+              "readers: the notifications API shows an unusual-spending notice's goal_name as the main's current "
+              "English name (stored: the id)", api_names(n, "unusual_spending"))
+        rename(food, f"Dining {tag}", f"စားသောက် {tag}")
+        check(api_names(n, "unusual_spending") == [f"Dining {tag}"],
+              "readers: ... and after another rename the new name", api_names(n, "unusual_spending"))
+
+        # a large-expense notice names the main in the person's language
+        def large(user_id, book):
+            db.sql("DELETE FROM notifications WHERE user_id = %s AND type = 'large_transaction'", user_id)
+            doc = {"_id": str(uuid.uuid4()), "amount": 100000, "type": "outflow", "currency": "usd",
+                   "description": "big", "main_category": f"Dining {tag}", "main_category_my": f"စားသောက် {tag}"}
+            _backend_async(lambda: ns.check_large_transaction(book, doc))
+            return [x["message"] for x in db.sql(
+                "SELECT message FROM notifications WHERE user_id = %s AND type = 'large_transaction'", user_id)]
+        msgs = large(n["id"], n["book"])
+        check(len(msgs) == 1 and f"စားသောက် {tag}" in msgs[0] and f"Dining {tag}" not in msgs[0],
+              "readers: a large-expense notice shows the main's Myanmar name to a Myanmar person", msgs)
+        db.sql("UPDATE users SET language = 'en' WHERE id = %s", n["id"])
+        msgs = large(n["id"], n["book"])
+        check(len(msgs) == 1 and f"Dining {tag}" in msgs[0] and "စားသောက်" not in msgs[0],
+              "readers: ... and the English name to an English person", msgs)
         rename(food, food["name"])  # back to the seeded name for the rest
+
+        # ---- a payment reminder for a description-less monthly pattern is keyed by the category's id
+        p = _person(c, tag, made, name="Pay", plan="plus")
+        for back in (27, 57, 87):
+            _bare_entry(p["book"], groc["id"], 30, _day(back))
+        fuel_id = _cat(FUEL)["id"]
+        for i in range(7):
+            _bare_entry(p["book"], fuel_id, 5, _day(3 + i), description=f"filler {i}")
+
+        def remind():
+            _backend_async(lambda: ns.payment_reminders_for_person(p["id"], date.today(), timezone.utc))
+            return db.sql("SELECT goal_name FROM notifications WHERE user_id = %s AND type = 'payment_reminder'",
+                          p["id"])
+        rows = remind()
+        check(len(rows) == 1 and rows[0]["goal_name"] == groc["id"]
+              and api_names(p, "payment_reminder") == [old_sub],
+              "readers: a description-less payment reminder is stored by category id, and the API shows the "
+              "category's English name", (rows, api_names(p, "payment_reminder")))
+        rename(groc, f"Shop {tag}")
+        check(len(remind()) == 1 and api_names(p, "payment_reminder") == [f"Shop {tag}"],
+              "readers: ... it is not repeated after the category is renamed, and shows the new name",
+              api_names(p, "payment_reminder"))
+        rename(groc, old_sub)
 
         # ---- the report's by-category items carry ids and the current names; two categories of one name stay two items
         r_user = _person(c, tag, made, name="Rdr", plan="plus")
