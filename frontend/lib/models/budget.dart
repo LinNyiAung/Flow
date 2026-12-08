@@ -12,6 +12,10 @@ class CategoryBudget {
   /// A main's id for a main-only line, else the sub's id; null from an older
   /// server.
   final String? categoryId;
+
+  /// The main's id, also on a sub line (pairs the sub with its main's own line);
+  /// null from an older server.
+  final String? mainCategoryId;
   final String mainCategory;
   final String? subCategory;
   final String? mainCategoryMy;
@@ -23,6 +27,7 @@ class CategoryBudget {
 
   CategoryBudget({
     this.categoryId,
+    this.mainCategoryId,
     required this.mainCategory,
     this.subCategory,
     this.mainCategoryMy,
@@ -36,6 +41,7 @@ class CategoryBudget {
   factory CategoryBudget.fromJson(Map<String, dynamic> json) {
     return CategoryBudget(
       categoryId: json['category_id'] as String?,
+      mainCategoryId: json['main_category_id'] as String?,
       mainCategory: json['main_category'],
       subCategory: json['sub_category'],
       mainCategoryMy: json['main_category_my'] as String?,

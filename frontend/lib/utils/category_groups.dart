@@ -54,6 +54,19 @@ bool sameBudgetLine(CategoryBudget a, CategoryBudget b) {
   return a.mainCategory == b.mainCategory && a.subCategory == b.subCategory;
 }
 
+/// Sum of the caps, counting a sub line's cap only when its main has no cap of
+/// its own (the backend's rule for a total computed from categories). A sub is
+/// paired with its main by the main's id (the names from an older server).
+double sumOfCaps(List<CategoryBudget> lines) {
+  String mainKey(CategoryBudget c) => c.mainCategoryId ?? c.mainCategory;
+  final capped = {for (final c in lines) if (c.subCategory == null) mainKey(c)};
+  var total = 0.0;
+  for (final c in lines) {
+    if (c.subCategory == null || !capped.contains(mainKey(c))) total += c.allocatedAmount;
+  }
+  return total;
+}
+
 /// Where a budget line sits in the category list: its main, and the sub for a
 /// sub line ([subName] is null for a main-only line).
 class BudgetLineMatch {

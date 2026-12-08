@@ -259,34 +259,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> {
     return null;
   }
 
-  double _calculateTotalBudget() {
-    Set<String> mainCategories = {};
-    List<MapEntry<String, double>> subCategories = [];
-
-    for (var cat in _categoryBudgets) {
-      if (cat.subCategory != null) {
-        subCategories.add(MapEntry(cat.mainCategory, cat.allocatedAmount));
-      } else {
-        mainCategories.add(cat.mainCategory);
-      }
-    }
-
-    double total = 0.0;
-
-    for (var cat in _categoryBudgets) {
-      if (cat.subCategory == null) {
-        total += cat.allocatedAmount;
-      }
-    }
-
-    for (var entry in subCategories) {
-      if (!mainCategories.contains(entry.key)) {
-        total += entry.value;
-      }
-    }
-
-    return total;
-  }
+  double _calculateTotalBudget() => sumOfCaps(_categoryBudgets);
 
   void _addCategoryBudget() {
     showAppBottomSheet<void>(
@@ -1054,6 +1027,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     final candidate = CategoryBudget(
       // A main's id for a main-only line, else the sub's id.
       categoryId: _selectedSubCategory == null ? _main!.id : _selectedSubId,
+      mainCategoryId: _main!.id,
       mainCategory: _main!.mainCategory,
       subCategory: _selectedSubCategory,
       mainCategoryMy: _main!.nameMy,

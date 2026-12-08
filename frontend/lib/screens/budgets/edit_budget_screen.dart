@@ -83,42 +83,11 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> {
   /// the caps' sum moved in this session, and never ends below that sum.
   double _calculateTotalBudget() {
     final original = widget.budget.totalBudget;
-    final sumNow = _sumOfCaps(_categoryBudgets);
-    final delta = sumNow - _sumOfCaps(widget.budget.categoryBudgets);
+    final sumNow = sumOfCaps(_categoryBudgets);
+    final delta = sumNow - sumOfCaps(widget.budget.categoryBudgets);
     if (delta.abs() < 0.005) return original;
     final edited = original + delta;
     return edited < sumNow ? sumNow : edited;
-  }
-
-  /// Sum of the caps, counting a (Main, Sub) cap only when "Main" itself
-  /// has no cap (the backend's rule for a total computed from categories).
-  static double _sumOfCaps(List<CategoryBudget> categoryBudgets) {
-    Set<String> mainCategories = {};
-    List<MapEntry<String, double>> subCategories = [];
-
-    for (var cat in categoryBudgets) {
-      if (cat.subCategory != null) {
-        subCategories.add(MapEntry(cat.mainCategory, cat.allocatedAmount));
-      } else {
-        mainCategories.add(cat.mainCategory);
-      }
-    }
-
-    double total = 0.0;
-
-    for (var cat in categoryBudgets) {
-      if (cat.subCategory == null) {
-        total += cat.allocatedAmount;
-      }
-    }
-
-    for (var entry in subCategories) {
-      if (!mainCategories.contains(entry.key)) {
-        total += entry.value;
-      }
-    }
-
-    return total;
   }
 
   /// Category caps the user added or changed in this session whose new cap is
@@ -751,6 +720,10 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   String? get _selectedMainCategory => _main?.mainCategory;
   String? _selectedSubCategory;
   String? _selectedSubId;
+
+  /// The line being edited when its category is no longer in the list (an admin
+  /// hid it): kept as it is, with its own names, until another category is picked.
+  CategoryBudget? _keptLine;
   List<Category> _categories = [];
   bool _isLoadingCategories = false;
   String? _amountError;
@@ -782,6 +755,10 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
             _main = match.main;
             _selectedSubCategory = match.subName;
             _selectedSubId = match.subId;
+          } else if (widget.initialCategory!.categoryId != null) {
+            // Hidden since it was saved: the cap can still be changed (the server keeps a hidden category on an
+            // existing line), so the line stays chosen under its own names.
+            _keptLine = widget.initialCategory;
           }
         }
       });
@@ -800,7 +777,8 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   void _submit() {
     final localizations = AppLocalizations.of(context);
 
-    if (_selectedMainCategory == null) {
+    final kept = _main == null ? _keptLine : null;
+    if (_selectedMainCategory == null && kept == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(localizations.validationMainCategoryRequired)),
       );
@@ -819,20 +797,34 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     }
     setState(() => _amountError = null);
 
-    final candidate = CategoryBudget(
-      // A main's id for a main-only line, else the sub's id.
-      categoryId: _selectedSubCategory == null ? _main!.id : _selectedSubId,
-      mainCategory: _main!.mainCategory,
-      subCategory: _selectedSubCategory,
-      mainCategoryMy: _main!.nameMy,
-      subCategoryMy: _selectedSubCategory == null
-          ? null
-          : _main!.subById(_selectedSubId)?.nameMy,
-      allocatedAmount: amount,
-      spentAmount: 0,
-      percentageUsed: 0,
-      isExceeded: false,
-    );
+    final candidate = kept != null
+        ? CategoryBudget(
+            categoryId: kept.categoryId,
+            mainCategoryId: kept.mainCategoryId,
+            mainCategory: kept.mainCategory,
+            subCategory: kept.subCategory,
+            mainCategoryMy: kept.mainCategoryMy,
+            subCategoryMy: kept.subCategoryMy,
+            allocatedAmount: amount,
+            spentAmount: 0,
+            percentageUsed: 0,
+            isExceeded: false,
+          )
+        : CategoryBudget(
+            // A main's id for a main-only line, else the sub's id.
+            categoryId: _selectedSubCategory == null ? _main!.id : _selectedSubId,
+            mainCategoryId: _main!.id,
+            mainCategory: _main!.mainCategory,
+            subCategory: _selectedSubCategory,
+            mainCategoryMy: _main!.nameMy,
+            subCategoryMy: _selectedSubCategory == null
+                ? null
+                : _main!.subById(_selectedSubId)?.nameMy,
+            allocatedAmount: amount,
+            spentAmount: 0,
+            percentageUsed: 0,
+            isExceeded: false,
+          );
     final error = widget.validateDuplicate(candidate);
     if (error != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
@@ -866,7 +858,10 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _categories.map((category) {
+              children: [
+                if (_keptLine != null && _main == null)
+                  _keptChip(_keptLine!.labelIn(localizations.locale.languageCode)),
+                ..._categories.map((category) {
                 final selected = identical(_main, category);
                 return GestureDetector(
                   onTap: () {
@@ -893,7 +888,8 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
                     ),
                   ),
                 );
-              }).toList(),
+                }),
+              ],
             ),
           if (_selectedMainCategory != null && !_isLoadingCategories) ...[
             const SizedBox(height: 16),
@@ -933,6 +929,20 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
           ),
         ],
       ),
+    );
+  }
+
+  /// The chosen-and-kept category of a line whose category is hidden.
+  Widget _keptChip(String label) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.primary,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.primary),
+      ),
+      child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white)),
     );
   }
 

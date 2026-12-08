@@ -141,6 +141,7 @@ class _RecordingUpdates extends TransactionProvider {
 
 class _RecordingBudgets extends BudgetProvider {
   List<CategoryBudget>? sent;
+  double? sentTotal;
 
   @override
   Future<bool> updateBudget({
@@ -153,6 +154,7 @@ class _RecordingBudgets extends BudgetProvider {
     bool? autoCreateWithAi,
   }) async {
     sent = categoryBudgets;
+    sentTotal = totalBudget;
     return true;
   }
 }
@@ -405,7 +407,8 @@ void main() {
   });
 
   group('editing an entry keeps a category that is no longer in the list', () {
-    Future<_RecordingUpdates> openEdit(WidgetTester tester, Transaction tx, List<Map<String, dynamic>> visible) async {
+    Future<_RecordingUpdates> openEdit(WidgetTester tester, Transaction tx, List<Map<String, dynamic>> visible,
+        {Locale? locale}) async {
       ApiService.httpClientOverride = MockClient((request) async =>
           http.Response(jsonEncode(visible), 200, headers: {'content-type': 'application/json'}));
       addTearDown(() => ApiService.httpClientOverride = null);
@@ -420,6 +423,7 @@ void main() {
             ChangeNotifierProvider<TransactionProvider>.value(value: provider),
           ],
           child: MaterialApp(
+            locale: locale,
             localizationsDelegates: _localizations,
             supportedLocales: const [Locale('en'), Locale('my')],
             home: EditTransactionScreen(transaction: tx),
@@ -430,7 +434,7 @@ void main() {
       return provider;
     }
 
-    Transaction entry({String? id, String? mainId, String main = 'Old Main', String sub = 'Old Sub'}) {
+    Transaction entry({String? id, String? mainId, String main = 'Old Main', String sub = 'Old Sub', String? mainMy, String? subMy}) {
       final d = DateTime(2026, 11, 10, 12);
       return Transaction(
         id: 't1',
@@ -440,6 +444,8 @@ void main() {
         subCategory: sub,
         categoryId: id,
         mainCategoryId: mainId,
+        mainCategoryMy: mainMy,
+        subCategoryMy: subMy,
         date: d,
         amount: 12.5,
         currency: Currency.usd,
@@ -477,6 +483,18 @@ void main() {
       expect(provider.categoryId, 'sub-hidden');
       expect(provider.main, 'Old Main');
       expect(provider.sub, 'Old Sub');
+    });
+
+    testWidgets('a hidden sub under a listed main shows its Myanmar name in the category card', (tester) async {
+      await openEdit(
+          tester,
+          entry(id: 'sub-gone', mainId: 'main-bus', main: 'Transport', sub: 'Gone', mainMy: 'ခရီးသွား', subMy: 'ပျောက်သွား'),
+          visibleList,
+          locale: const Locale('my'));
+
+      expect(find.text('ပျောက်သွား'), findsOneWidget);
+      expect(find.text('ခရီးသွား'), findsOneWidget);
+      expect(find.text('Gone'), findsNothing);
     });
 
     testWidgets('older server (no ids): the entry\'s names are kept the same way', (tester) async {
@@ -542,8 +560,12 @@ void main() {
       );
     }
 
-    CategoryBudget line(String main, double cap, {String? id, String? sub}) => CategoryBudget(
+    CategoryBudget line(String main, double cap, {String? id, String? sub, String? mainId, String? mainMy, String? subMy}) =>
+        CategoryBudget(
           categoryId: id,
+          mainCategoryId: mainId,
+          mainCategoryMy: mainMy,
+          subCategoryMy: subMy,
           mainCategory: main,
           subCategory: sub,
           allocatedAmount: cap,
@@ -634,6 +656,95 @@ void main() {
       expect(kept.mainCategory, 'Food and Drink');
       expect(kept.subCategory, 'Eating out');
       expect(kept.allocatedAmount, 320);
+    });
+
+    testWidgets('a line whose category is hidden keeps it when only its cap changes', (tester) async {
+      final provider = await open(tester, [
+        line('Old Main', 300, id: 'main-hidden', mainId: 'main-hidden', mainMy: 'ဟောင်း'),
+        line('Transport', 300, id: 'main-bus'),
+      ]);
+      await editLine(tester, 'Old Main', '350');
+
+      expect(find.text(AppLocalizations(const Locale('en')).validationMainCategoryRequired), findsNothing);
+      await tester.tap(find.text('Save').first);
+      await tester.pumpAndSettle();
+
+      expect(provider.sent, hasLength(2));
+      final kept = provider.sent!.first;
+      expect(kept.categoryId, 'main-hidden');
+      expect(kept.mainCategory, 'Old Main');
+      expect(kept.mainCategoryMy, 'ဟောင်း');
+      expect(kept.subCategory, isNull);
+      expect(kept.allocatedAmount, 350);
+    });
+
+    testWidgets('a hidden sub under a main that is still listed keeps its line too', (tester) async {
+      final provider = await open(tester, [
+        line('Transport', 300, id: 'sub-gone', sub: 'Gone', mainId: 'main-bus', subMy: 'ပျောက်'),
+      ]);
+      await editLine(tester, 'Transport - Gone', '320');
+
+      expect(find.text(AppLocalizations(const Locale('en')).validationMainCategoryRequired), findsNothing);
+      await tester.tap(find.text('Save').first);
+      await tester.pumpAndSettle();
+
+      final kept = provider.sent!.single;
+      expect(kept.categoryId, 'sub-gone');
+      expect(kept.mainCategoryId, 'main-bus');
+      expect(kept.mainCategory, 'Transport');
+      expect(kept.subCategory, 'Gone');
+      expect(kept.subCategoryMy, 'ပျောက်');
+      expect(kept.allocatedAmount, 320);
+    });
+
+    testWidgets('picking another category replaces the kept hidden one', (tester) async {
+      final provider = await open(tester, [
+        line('Old Main', 300, id: 'main-hidden', mainId: 'main-hidden'),
+      ]);
+      final row = find.ancestor(of: find.text('Old Main'), matching: find.byType(Row)).first;
+      await tester.tap(find.descendant(of: row, matching: find.byIcon(Icons.edit_rounded)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transport'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save').first);
+      await tester.pumpAndSettle();
+
+      final line0 = provider.sent!.single;
+      expect(line0.categoryId, 'main-bus');
+      expect(line0.mainCategory, 'Transport');
+    });
+
+    testWidgets('a sub line is paired with its main by id when the total moves', (tester) async {
+      // The main line carries the current name, the sub line a stale one: by name they would not pair.
+      final provider = await open(tester, [
+        line('Food and Drink', 300, id: 'main-food', mainId: 'main-food'),
+        line('Food & Daily Living', 100, id: 'sub-rest', sub: 'Restaurants', mainId: 'main-food'),
+      ]);
+      // The sub's cap is not part of the total while its main has one, so editing it leaves the total at 600.
+      await editLine(tester, 'Food & Daily Living - Restaurants', '150');
+      await tester.tap(find.text('Save').first);
+      await tester.pumpAndSettle();
+
+      expect(provider.sentTotal, 600);
+    });
+
+    test('sumOfCaps pairs by id, by name from an older server', () {
+      expect(
+          sumOfCaps([
+            line('A', 10, id: 'm', mainId: 'm'),
+            line('Stale A', 5, id: 's', sub: 'X', mainId: 'm'),
+            line('B', 7, id: 'sb', sub: 'Y', mainId: 'mb'),
+          ]),
+          17);
+      expect(sumOfCaps([line('A', 10), line('A', 5, sub: 'X'), line('B', 7, sub: 'Y')]), 17);
+    });
+
+    test('budget lines parse the main id', () {
+      final parsed = CategoryBudget.fromJson({..._lineJson(id: 'sub-x'), 'main_category_id': 'main-x'});
+      expect(parsed.mainCategoryId, 'main-x');
+      expect(CategoryBudget.fromJson(_lineJson()).mainCategoryId, isNull);
     });
 
     test('matching helpers: by id, names only from an older server', () async {

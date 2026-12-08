@@ -195,12 +195,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       final byId = cat.subById(_selectedCategoryId);
       if (byId != null) return (cat.nameMy, byId.nameMy);
     }
+    final t = widget.transaction;
+    // The entry's own category, no longer in the list (hidden), even under a main that is still listed.
+    if (_selectedCategoryId != null && _selectedCategoryId == t.categoryId) {
+      return (t.mainCategoryMy, t.subCategoryMy);
+    }
     for (final cat in _categories) {
       if (cat.mainCategory != _selectedMainCategory) continue;
       final sub = cat.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
       return (cat.nameMy, sub?.nameMy);
     }
-    final t = widget.transaction;
     if (_selectedMainCategory == t.mainCategory && _selectedSubCategory == t.subCategory) {
       return (t.mainCategoryMy, t.subCategoryMy);
     }
