@@ -372,6 +372,25 @@ export const resetPersona = (token, which, version) =>
 /** body: { kind: 'chat' | 'report', question, personality, myanmar }. Chat resolves to { answer }, report to { english, myanmar }. 429 try_limit, 502 ai_unavailable. */
 export const tryPersona = (token, body) => apiRequest('/api/admin/persona/try', { token, method: 'POST', body });
 
+// ─── Categories ───────────────────────────────────────────────────────────────
+/**
+ * { inflow: [main], outflow: [main] } (outflow = Spending tab, inflow = Income tab). A main is
+ * { id, name, name_my, icon, hidden, protected, subs: [sub] }; a sub is { id, name, name_my, hidden, protected }.
+ * Hidden ones are included, in display order. Errors: detail {code, message}.
+ */
+export const getCategories = (token) => apiRequest('/api/admin/categories', { token });
+
+/** body: { type: 'inflow' | 'outflow', parent_id (null = new main), name, name_my?, icon? }. Resolves to the category. */
+export const addCategory = (token, body) => apiRequest('/api/admin/categories', { token, method: 'POST', body });
+
+/** body: any of { name, name_my ('' or null clears it), icon (mains only), hidden }. */
+export const updateCategory = (token, id, body) =>
+  apiRequest(`/api/admin/categories/${enc(id)}`, { token, method: 'PATCH', body });
+
+/** body: { type, parent_id (null for mains), ids } with the full sibling id list in the new order. Resolves to the list. */
+export const reorderCategories = (token, body) =>
+  apiRequest('/api/admin/categories/order', { token, method: 'PUT', body });
+
 // ─── Roles ────────────────────────────────────────────────────────────────────
 /** admin and super_admin can make changes; moderators are read-only. */
 export const canWrite = (role) => role === 'admin' || role === 'super_admin';
