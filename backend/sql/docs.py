@@ -214,13 +214,14 @@ def categories_docs(rows: Iterable[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]
 
 
 def category_rows(type_: str, mains: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """A default tree of one type ([{name, key, icon, subs: [{name, key}]}]) -> rows with fresh ids, mains first."""
+    """A default tree of one type ([{name, name_my, key, icon, subs: [{name, name_my, key}]}]) -> rows with fresh ids,
+    mains first."""
     rows = []
     for mi, main in enumerate(mains):
         main_id = str(uuid.uuid4())
-        rows.append({"id": main_id, "type": type_, "parent_id": None, "name": main["name"], "position": mi,
-                     "icon": main.get("icon"), "key": main.get("key")})
+        rows.append({"id": main_id, "type": type_, "parent_id": None, "name": main["name"],
+                     "name_my": main.get("name_my"), "position": mi, "icon": main.get("icon"), "key": main.get("key")})
         for si, sub in enumerate(main["subs"]):
             rows.append({"id": str(uuid.uuid4()), "type": type_, "parent_id": main_id, "name": sub["name"],
-                         "position": si, "icon": None, "key": sub.get("key")})
+                         "name_my": sub.get("name_my"), "position": si, "icon": None, "key": sub.get("key")})
     return rows

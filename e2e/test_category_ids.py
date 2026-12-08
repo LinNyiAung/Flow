@@ -37,6 +37,7 @@ BASE = "http://127.0.0.1:8765"
 BEFORE_IDS = "a6c2e8f4b1d9"  # the revision the category-ids migration revises
 REV_IDS = "c3d9e1b7a5f2"  # the category-ids migration
 REV_FINISH = "d8a4f6c2b9e3"  # the migration that drops the copied names
+REV_NAMES_MY = "e7c1a9d3b5f8"  # the data migration that fills the draft Myanmar names (Task 7)
 
 MAIN1, SUB1 = "Food & Daily Living", "Groceries"
 MAIN2, SUB2 = "Transportation", "Fuel"
@@ -138,7 +139,8 @@ def section_migration():
     uids = []
     with t.connect() as conn:
         check(t.current_revision(conn) == head, "migration: the e2e database starts at head", t.current_revision(conn))
-    check(head == REV_FINISH, f"migration: head is the category-ids finish migration {REV_FINISH}", head)
+    check(head == REV_NAMES_MY, f"migration: head is the Myanmar-drafts migration {REV_NAMES_MY} (after {REV_FINISH})",
+          head)
     try:
         ok, out = t.alembic("downgrade", BEFORE_IDS)
         check(ok, f"migration: downgrade to {BEFORE_IDS} runs", out)

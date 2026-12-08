@@ -70,6 +70,10 @@ class CategoryIndex:
             return False
         return not (c.hidden or self.main_of(c.id).hidden or self.is_transfer(c.id))
 
+    def all_of(self, type_: str) -> List[Category]:
+        """Every category of a type, mains and subs, hidden and transfer ones included."""
+        return [c for c in self._by_id.values() if c.type == type_]
+
     def subs_of(self, main_id: str, include_hidden: bool = False) -> List[Category]:
         return [s for s in self._subs.get(main_id, []) if include_hidden or not s.hidden]
 
