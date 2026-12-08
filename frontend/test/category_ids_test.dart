@@ -18,6 +18,7 @@ import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/budgets/edit_budget_screen.dart';
+import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -102,6 +103,38 @@ class _RecordingTransactions extends TransactionProvider {
     main = mainCategory;
     sub = subCategory;
     this.categoryId = categoryId;
+    return true;
+  }
+}
+
+/// Records what Edit entry sends to the provider.
+class _RecordingUpdates extends TransactionProvider {
+  int calls = 0;
+  String? main;
+  String? sub;
+  String? categoryId;
+  double? amount;
+
+  @override
+  Future<bool> updateTransaction({
+    required String transactionId,
+    TransactionType? type,
+    String? mainCategory,
+    String? subCategory,
+    String? categoryId,
+    DateTime? date,
+    String? description,
+    double? amount,
+    Currency? currency,
+    BuildContext? context,
+    TransactionRecurrence? recurrence,
+    List<String>? forWhom,
+  }) async {
+    calls++;
+    main = mainCategory;
+    sub = subCategory;
+    this.categoryId = categoryId;
+    this.amount = amount;
     return true;
   }
 }
@@ -368,6 +401,121 @@ void main() {
       expect(provider.categoryId, 'sub-rest');
       expect(provider.main, 'Food & Daily Living');
       expect(provider.sub, 'Restaurants');
+    });
+  });
+
+  group('editing an entry keeps a category that is no longer in the list', () {
+    Future<_RecordingUpdates> openEdit(WidgetTester tester, Transaction tx, List<Map<String, dynamic>> visible) async {
+      ApiService.httpClientOverride = MockClient((request) async =>
+          http.Response(jsonEncode(visible), 200, headers: {'content-type': 'application/json'}));
+      addTearDown(() => ApiService.httpClientOverride = null);
+      tester.view.physicalSize = const Size(390 * 3, 1700 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final provider = _RecordingUpdates();
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider<TransactionProvider>.value(value: provider),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: _localizations,
+            supportedLocales: const [Locale('en'), Locale('my')],
+            home: EditTransactionScreen(transaction: tx),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return provider;
+    }
+
+    Transaction entry({String? id, String? mainId, String main = 'Old Main', String sub = 'Old Sub'}) {
+      final d = DateTime(2026, 11, 10, 12);
+      return Transaction(
+        id: 't1',
+        bookId: 'b',
+        type: TransactionType.outflow,
+        mainCategory: main,
+        subCategory: sub,
+        categoryId: id,
+        mainCategoryId: mainId,
+        date: d,
+        amount: 12.5,
+        currency: Currency.usd,
+        createdAt: d,
+        updatedAt: d,
+      );
+    }
+
+    final en = AppLocalizations(const Locale('en'));
+    final visibleList = [
+      {
+        'id': 'main-bus',
+        'main_category': 'Transport',
+        'sub_categories': ['Bus'],
+        'subs': [
+          {'id': 'sub-bus', 'name': 'Bus'}
+        ],
+      },
+    ];
+
+    Future<void> changeAmountAndSave(WidgetTester tester) async {
+      await tester.tap(find.text('5').first);
+      await tester.pump();
+      await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.text(en.save)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an entry whose category is not in the list saves an amount-only edit unchanged', (tester) async {
+      final provider = await openEdit(tester, entry(id: 'sub-hidden', mainId: 'main-hidden'), visibleList);
+      expect(find.text('Old Sub'), findsWidgets); // shown as selected
+
+      await changeAmountAndSave(tester);
+
+      expect(provider.calls, 1);
+      expect(provider.categoryId, 'sub-hidden');
+      expect(provider.main, 'Old Main');
+      expect(provider.sub, 'Old Sub');
+    });
+
+    testWidgets('older server (no ids): the entry\'s names are kept the same way', (tester) async {
+      final oldList = [
+        {
+          'main_category': 'Transport',
+          'sub_categories': ['Bus'],
+        },
+      ];
+      final provider = await openEdit(tester, entry(), oldList);
+
+      await changeAmountAndSave(tester);
+
+      expect(provider.calls, 1);
+      expect(provider.categoryId, isNull);
+      expect(provider.main, 'Old Main');
+      expect(provider.sub, 'Old Sub');
+    });
+
+    testWidgets('a renamed category is preselected and its id is sent', (tester) async {
+      final list = [
+        {
+          'id': 'main-food',
+          'main_category': 'Food and Drink',
+          'sub_categories': ['Eating out'],
+          'subs': [
+            {'id': 'sub-rest', 'name': 'Eating out'}
+          ],
+        },
+      ];
+      final provider = await openEdit(tester, entry(id: 'sub-rest', mainId: 'main-food'), list);
+      expect(find.text('Eating out'), findsWidgets);
+
+      await changeAmountAndSave(tester);
+
+      expect(provider.calls, 1);
+      expect(provider.categoryId, 'sub-rest');
+      expect(provider.main, 'Food and Drink');
+      expect(provider.sub, 'Eating out');
     });
   });
 

@@ -159,6 +159,15 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         }
       }
 
+      // The entry's own category is not in the visible list (hidden or removed
+      // since): keep it as it is, so an edit that leaves the category alone
+      // still saves. Picking another category replaces it.
+      if (validatedSubCategory == null && _selectedSubCategory != null) {
+        validatedMainCategory = _selectedMainCategory;
+        validatedSubCategory = _selectedSubCategory;
+        validatedCategoryId = _selectedCategoryId;
+      }
+
       setState(() {
         _categories = categories;
         _selectedMainCategory = validatedMainCategory; // Update with validated category
