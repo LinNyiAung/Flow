@@ -220,12 +220,11 @@ async def outflow_shares(book_id: str, currency: str, date_from: datetime, date_
     sub, main = categories.alias("fs_sub"), categories.alias("fs_main")
     stmt = (select(t.c.id, t.c.amount, tb.c.member_id, t.c.date, t.c.category_id,
                    main.c.id.label("main_category_id"),
-                   func.coalesce(main.c.name, t.c.main_category).label("main_category"),
-                   func.coalesce(sub.c.name, t.c.sub_category).label("sub_category"),
+                   main.c.name.label("main_category"), sub.c.name.label("sub_category"),
                    main.c.name_my.label("main_category_my"), sub.c.name_my.label("sub_category_my"),
                    t.c.description, t.c.added_by_member_id)
             .select_from(t.outerjoin(tb, tb.c.transaction_id == t.c.id).outerjoin(fm, fm.c.id == tb.c.member_id)
-                         .outerjoin(sub, sub.c.id == t.c.category_id).outerjoin(main, main.c.id == sub.c.parent_id))
+                         .join(sub, sub.c.id == t.c.category_id).join(main, main.c.id == sub.c.parent_id))
             .where(t.c.book_id == book_id, t.c.type == "outflow", t.c.currency == currency,
                    t.c.transfer_id.is_(None), t.c.date >= wall_bound(date_from), t.c.date <= wall_bound(date_to))
             .order_by(t.c.id, fm.c.joined_at, fm.c.id))

@@ -113,9 +113,7 @@ transactions = Table(
     Column("id", Text, primary_key=True),
     _book_fk(),
     Column("type", Text, nullable=False),
-    Column("main_category", Text),  # nullable until the name columns are dropped
-    Column("sub_category", Text),
-    Column("category_id", Text, ForeignKey("categories.id"), index=True),  # a sub; NULL until the code moves to ids
+    Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a sub
     Column("amount", MONEY, nullable=False),
     Column("currency", Text, nullable=False, server_default="usd"),
     Column("date", WALL_CLOCK, nullable=False),
@@ -303,9 +301,7 @@ budget_allocations = Table(
     "budget_allocations", metadata,
     Column("budget_id", Text, ForeignKey("budgets.id", ondelete="CASCADE"), primary_key=True),
     Column("position", SmallInteger, primary_key=True),
-    Column("main_category", Text),  # the main category only; nullable until the name columns are dropped
-    Column("sub_category", Text),  # NULL for a main-only line (never '')
-    Column("category_id", Text, ForeignKey("categories.id")),  # a main (main-only line) or a sub
+    Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a main (main-only line) or a sub
     Column("allocated_amount", MONEY, nullable=False),
     Column("spent_amount", MONEY, nullable=False, server_default="0"),
     Column("percentage_used", Numeric(9, 2), nullable=False, server_default="0"),

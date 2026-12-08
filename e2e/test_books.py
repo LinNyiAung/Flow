@@ -37,6 +37,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
 
 db = __import__("pgcompat").get_db()
+def groceries():
+    """The id of Food & Daily Living / Groceries now (the migration sections recreate the categories: never cache it)."""
+    return db.category_id("outflow", "Food & Daily Living", "Groceries")
 failures = 0
 
 BEFORE_BOOKS = "522ad619de76"  # the revision the books migration revises
@@ -140,8 +143,8 @@ def section_schema():
         stale_default = db.sql("SELECT ai_data_stale FROM books WHERE id = %s", book1)
         check(stale_default and stale_default[0]["ai_data_stale"] is False, "schema: books.ai_data_stale defaults to false")
 
-        check(_violates("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-                        "VALUES (%s, %s, 'outflow', 'Food', 'Groceries', 5, 'usd', now())", str(uuid.uuid4()), p1)
+        check(_violates("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+                        "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now())", str(uuid.uuid4()), p1, groceries())
               == "ForeignKeyViolation", "schema: a person id where a book id belongs is refused (transactions.book_id FK)")
 
         db.sql("INSERT INTO goals (id, book_id, name, goal_type, target_amount) VALUES (%s, %s, 'G', 'savings', 100)", goal, book1)
@@ -495,8 +498,8 @@ def _books_of(person_id=None, family_id=None):
 
 def _seed_tx(book_id, amount="10.00", type_="inflow"):
     tx_id = str(uuid.uuid4())
-    db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-           "VALUES (%s, %s, %s, 'Food', 'Groceries', %s, 'usd', now())", tx_id, book_id, type_, Decimal(amount))
+    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+           "VALUES (%s, %s, %s, %s, %s, 'usd', now())", tx_id, book_id, type_, groceries(), Decimal(amount))
     return tx_id
 
 
@@ -878,9 +881,9 @@ def _join_family(c, owner, member):
 
 
 def _seed_outflow(book_id, amount, days_ago, category="Food & Daily Living"):
-    db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-           "VALUES (%s, %s, 'outflow', %s, 'Groceries', %s, 'usd', now() - %s * interval '1 day')",
-           str(uuid.uuid4()), book_id, category, Decimal(str(amount)), days_ago)
+    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+           "VALUES (%s, %s, 'outflow', %s, %s, 'usd', now() - %s * interval '1 day')",
+           str(uuid.uuid4()), book_id, db.category_id("outflow", category, "Groceries"), Decimal(str(amount)), days_ago)
 
 
 def section_jobs():
@@ -943,9 +946,9 @@ def section_jobs():
         now = datetime.now(UTC)
         window_end = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1)
         window_start = window_end.replace(day=1, hour=0, minute=0, second=0)
-        db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-               "VALUES (%s, %s, 'outflow', 'Food & Daily Living', 'Groceries', 20, 'usd', %s)",
-               str(uuid.uuid4()), fbook, window_start + timedelta(days=3, hours=12))
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+               "VALUES (%s, %s, 'outflow', %s, 20, 'usd', %s)",
+               str(uuid.uuid4()), fbook, groceries(), window_start + timedelta(days=3, hours=12))
 
         def rollover(label):
             """A finished family budget (auto-create with AI) and the nightly rollover job -> (budget_auto_create calls

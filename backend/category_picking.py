@@ -26,6 +26,8 @@ def pick_category(index: CategoryIndex, type_: str, category_id: Optional[str], 
         found = index.get(category_id)
         what = f"category_id '{category_id}'"
     else:
+        if not (main and main.strip()):
+            raise category_refusal("unknown_category", f"A category is needed for {type_} {noun}", prefix)
         has_sub = bool(sub and sub.strip())
         found = index.resolve(type_, main, sub, keep) if main and (has_sub or allow_main) else None
         what = f"category '{main} / {sub}'" if has_sub or not allow_main else f"category '{main}'"

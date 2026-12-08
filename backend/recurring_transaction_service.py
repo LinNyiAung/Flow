@@ -280,8 +280,6 @@ async def _process_recurring_transaction(
             "book_id": transaction["book_id"],
             "type": transaction["type"],
             "category_id": transaction["category_id"],  # the parent's, also after it is hidden
-            "main_category": transaction["main_category"],  # its current names (read through the category)
-            "sub_category": transaction["sub_category"],
             "date": occ_date,
             "description": transaction.get("description"),
             "amount": transaction["amount"],

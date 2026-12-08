@@ -895,26 +895,19 @@ async def update_transaction(
 
     # The category is checked (pickable, not hidden) only when the request changes it: the app always resends the type
     # and the names, so editing e.g. only the amount of an entry in a hidden category must not be refused. A given
-    # category_id wins over the names. Whatever the outcome, the id and the names are written together.
+    # category_id wins over the names. Only the id is stored.
     index = await load_index()
-    current_id = transaction.get("category_id")
+    current_id = transaction["category_id"]
     if transaction_data.category_id:
         changed = transaction_data.category_id != current_id or new_type != transaction["type"]
     else:
         changed = (new_type != transaction["type"] or new_main != transaction["main_category"]
                    or new_sub != transaction["sub_category"])
+    update_data.pop("main_category", None)
+    update_data.pop("sub_category", None)
     if changed:
-        category = pick_category(index, new_type, transaction_data.category_id or None, new_main, new_sub)
-    else:
-        category = index.get(current_id)
-        if category is None:  # an entry with no category_id (the migration gives every entry one): link it if its names resolve
-            category = index.resolve(new_type, new_main, new_sub)
-    if category is not None:
-        update_data.update({k: v for k, v in category_fields(index, category).items()
-                            if k in ("category_id", "main_category", "sub_category")})
-    else:  # unchanged and unlinked: leave its category as it is
-        update_data.pop("main_category", None)
-        update_data.pop("sub_category", None)
+        update_data["category_id"] = pick_category(index, new_type, transaction_data.category_id or None,
+                                                   new_main, new_sub).id
 
     # Recurrence: only `enabled` and `config` are client-editable. last_created_date and
     # parent_transaction_id are server-managed and preserved from the stored document

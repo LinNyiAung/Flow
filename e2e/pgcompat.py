@@ -20,6 +20,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
+from sqlalchemy import bindparam  # noqa: E402
+from sqlalchemy.dialects import postgresql  # noqa: E402
+from sql import budgets as B  # noqa: E402
 from sql import docs as D  # noqa: E402
 from sql import tables as T  # noqa: E402
 
@@ -76,6 +79,38 @@ class Cursor(list):
         return list(self)
 
 
+def category_id_for(conn, type_: str, main: str, sub: str, transfer: bool = False) -> str:
+    """The id of the sub category named (main, sub) in `type_`: what a suite that writes an entry by names needs now
+    that entries store only the id. Prefers a visible category; a name the list doesn't have gets a hidden category
+    (like the migration makes), so old-style fixtures with made-up names keep working. A transfer leg gets the built-in
+    transfer category of its type."""
+    with conn.cursor() as cur:
+        if transfer:
+            cur.execute("SELECT id FROM categories WHERE key = %s", (f"{type_}:transfer/family_wallet",))
+            return cur.fetchone()[0]
+        cur.execute("SELECT id FROM categories WHERE type = %s AND parent_id IS NULL AND lower(name) = lower(%s) "
+                    "ORDER BY hidden, position LIMIT 1", (type_, main))
+        row = cur.fetchone()
+        if row is None:
+            cur.execute("SELECT COALESCE(MAX(position) + 1, 0) FROM categories WHERE type = %s AND parent_id IS NULL",
+                        (type_,))
+            position, main_id = cur.fetchone()[0], str(uuid.uuid4())
+            cur.execute("INSERT INTO categories (id, type, parent_id, name, position, hidden) "
+                        "VALUES (%s, %s, NULL, %s, %s, true)", (main_id, type_, main, position))
+        else:
+            main_id = row[0]
+        cur.execute("SELECT id FROM categories WHERE parent_id = %s AND lower(name) = lower(%s) "
+                    "ORDER BY hidden, position LIMIT 1", (main_id, sub))
+        row = cur.fetchone()
+        if row is not None:
+            return row[0]
+        cur.execute("SELECT COALESCE(MAX(position) + 1, 0) FROM categories WHERE parent_id = %s", (main_id,))
+        position, sub_id = cur.fetchone()[0], str(uuid.uuid4())
+        cur.execute("INSERT INTO categories (id, type, parent_id, name, position, hidden) "
+                    "VALUES (%s, %s, %s, %s, %s, true)", (sub_id, type_, main_id, sub, position))
+        return sub_id
+
+
 class PgCollection:
     def __init__(self, conn, name: str):
         self.conn, self.name = conn, name
@@ -124,6 +159,24 @@ class PgCollection:
             return Decimal(str(value))
         return value
 
+    @staticmethod
+    def _name_where(field: str, cond: Any) -> Tuple[sql.Composable, List[Any]]:
+        """A value, None, or {$in, $nin, $ne} on a category name, as a condition on the joined categories."""
+        col = sql.SQL("m.name" if field == "main_category" else "s.name")
+        if not isinstance(cond, dict):
+            return (col + sql.SQL(" IS NULL"), []) if cond is None else (col + sql.SQL(" = %s"), [cond])
+        parts, params = [], []
+        for op, v in cond.items():
+            if op == "$in":
+                parts.append(col + sql.SQL(" = ANY(%s)")); params.append(list(v))
+            elif op == "$nin":
+                parts.append(sql.SQL("NOT (") + col + sql.SQL(" = ANY(%s))")); params.append(list(v))
+            elif op == "$ne":
+                parts.append(col + sql.SQL(" IS DISTINCT FROM %s")); params.append(v)
+            else:
+                raise NotImplementedError(f"transactions.{field}: operator {op}")
+        return sql.SQL(" AND ").join(parts), params
+
     def _where(self, flt: Optional[Dict[str, Any]]) -> Tuple[sql.Composable, List[Any]]:
         if not flt:
             return sql.SQL("TRUE"), []
@@ -138,6 +191,13 @@ class PgCollection:
                 continue
             if field == "user_id" and self.name in BOOK_DATA:
                 field, cond = "book_id", self._book_cond(cond)
+            if self.name == "transactions" and field in ("main_category", "sub_category"):
+                # entries store only the id: a condition on a name is a condition on the category it points at
+                sub_where, sub_params = self._name_where(field, cond)
+                parts.append(sql.SQL("category_id IN (SELECT s.id FROM categories s JOIN categories m ON m.id = "
+                                     "s.parent_id WHERE ") + sub_where + sql.SQL(")"))
+                params += sub_params
+                continue
             col = sql.Identifier(self._col(field))
             cname = self._col(field)
             if isinstance(cond, dict) and any(k.startswith("$") for k in cond):
@@ -166,34 +226,47 @@ class PgCollection:
                 parts.append(col + sql.SQL(" = %s")); params.append(self._value(cname, cond))
         return sql.SQL(" AND ").join(parts), params
 
-    def _to_doc(self, row: Dict[str, Any]) -> Dict[str, Any]:
+    def _category_names(self) -> Dict[str, Tuple[str, str]]:
+        """sub category id -> (main name, sub name), for the docs of entries (which store only the id)."""
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT s.id, m.name, s.name FROM categories s JOIN categories m ON m.id = s.parent_id")
+            return {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+
+    def _to_doc(self, row: Dict[str, Any], names: Optional[Dict[str, Tuple[str, str]]] = None) -> Dict[str, Any]:
         if self.name == "transactions":
-            return D.transaction_doc(row)
+            doc = D.transaction_doc(row)
+            main, sub = (names if names is not None else self._category_names()).get(row["category_id"], (None, None))
+            doc["main_category"], doc["sub_category"] = main, sub  # joined labels, as the API's readers give them
+            return doc
         if self.name == "insights":
             return D.insight_doc(row)
         if self.name == "budgets":
             with self.conn.cursor(row_factory=dict_row) as cur:
-                # the lines as sql.budgets reads them: names and the main's id from the category list
-                cur.execute(
-                    "SELECT a.budget_id, a.position, a.category_id, a.allocated_amount, a.spent_amount, a.percentage_used,"
-                    " a.is_exceeded, COALESCE(p.name, c.name, a.main_category) AS main_category,"
-                    " CASE WHEN c.id IS NULL THEN a.sub_category WHEN c.parent_id IS NOT NULL THEN c.name END AS sub_category,"
-                    " COALESCE(p.id, c.id) AS main_category_id, COALESCE(p.name_my, c.name_my) AS main_category_my,"
-                    " CASE WHEN c.parent_id IS NOT NULL THEN c.name_my END AS sub_category_my"
-                    " FROM budget_allocations a LEFT JOIN categories c ON c.id = a.category_id"
-                    " LEFT JOIN categories p ON p.id = c.parent_id WHERE a.budget_id = %s", (row["id"],))
+                # the lines as sql.budgets reads them (the backend's own statement, compiled)
+                stmt = B._select_allocations().where(B.a.c.budget_id == bindparam("budget_id"))
+                compiled = stmt.compile(dialect=postgresql.dialect())
+                cur.execute(str(compiled), {**compiled.params, "budget_id": row["id"]})
                 return D.budget_doc(row, cur.fetchall())
         if self.name == "notification_preferences":
             return {"_id": row["user_id"], **row}
         return D.row_to_doc(row)
 
-    def _to_row(self, doc: Dict[str, Any]) -> Dict[str, Any]:
+    def _to_row(self, doc: Dict[str, Any], memo: Optional[dict] = None) -> Dict[str, Any]:
         if self.name in BOOK_DATA and "user_id" in doc:
             person = doc["user_id"]
             doc = {k: v for k, v in doc.items() if k != "user_id"}
             doc.setdefault("book_id", self._book_of(person))
         if self.name == "transactions":
             row = D.transaction_row(doc)
+            names = [row.pop(k, None) for k in ("main_category", "sub_category")]
+            for k in ("main_category_id", "main_category_my", "sub_category_my"):
+                row.pop(k, None)
+            if not row.get("category_id"):  # a suite naming the category: the id of the category with those names
+                memo = {} if memo is None else memo  # a batch shares one memo: one lookup per distinct category
+                key = (row["type"], *names, bool(row.get("transfer_id")))
+                if key not in memo:
+                    memo[key] = category_id_for(self.conn, row["type"], *names, transfer=bool(row.get("transfer_id")))
+                row["category_id"] = memo[key]
         elif self.name == "insights":
             row = D.insight_row(doc)
         elif self.name == "budgets":
@@ -214,7 +287,8 @@ class PgCollection:
         with self.conn.cursor(row_factory=dict_row) as cur:
             cur.execute(q, params)
             rows = cur.fetchall()
-        result = Cursor(self._to_doc(r) for r in rows)
+        names = self._category_names() if self.name == "transactions" and rows else None
+        result = Cursor(self._to_doc(r, names) for r in rows)
         if sort:
             result.sort(sort)
         return result.limit(limit)
@@ -242,9 +316,9 @@ class PgCollection:
     def _insert_allocations(self, cur, allocations):
         for a in allocations:
             a = {k: (Decimal(str(v)) if isinstance(v, float) else v) for k, v in a.items()}
-            cur.execute("INSERT INTO budget_allocations (budget_id, position, category_id, main_category, sub_category,"
+            cur.execute("INSERT INTO budget_allocations (budget_id, position, category_id,"
                         " allocated_amount, spent_amount, percentage_used, is_exceeded) VALUES (%(budget_id)s,"
-                        " %(position)s, %(category_id)s, %(main_category)s, %(sub_category)s, %(allocated_amount)s,"
+                        " %(position)s, %(category_id)s, %(allocated_amount)s,"
                         " %(spent_amount)s, %(percentage_used)s, %(is_exceeded)s)", a)
 
     def _lines_with_ids(self, cur, category_budgets):
@@ -291,7 +365,8 @@ class PgCollection:
     def insert_many(self, docs, ordered=True):
         if self.name == "budgets":
             return Result(inserted_ids=[self.insert_one(d).inserted_id for d in docs])
-        rows = [self._to_row(d) for d in docs]
+        memo = {}
+        rows = [self._to_row(d, memo) for d in docs]
         by_shape = {}
         for row in rows:
             by_shape.setdefault(tuple(row), []).append(list(row.values()))
@@ -383,6 +458,10 @@ class CompatDB:
 
     def list_collection_names(self):
         return sorted(TABLES)
+
+    def category_id(self, type_: str, main: str, sub: str, transfer: bool = False) -> str:
+        """The id of the sub category (main, sub) of `type_` (see category_id_for), for raw INSERTs of entries."""
+        return category_id_for(self._pg, type_, main, sub, transfer)
 
     def sql(self, query: str, *params):
         """Escape hatch for suites: run raw SQL, return rows as dicts."""

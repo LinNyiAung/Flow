@@ -686,15 +686,15 @@ def section_numbers():
         # ---- unusual spending, rule 2 (one category's week)
         w = _n_person(c, made, "week")
         for days in (10, 15, 20, 25, 30):
-            db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-                   "VALUES (%s, %s, 'outflow', 'Food & Daily Living', 'Groceries', %s, 'usd', now() - %s * interval '1 day')",
+            db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+                   "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = 'outflow:food_daily_living/groceries'), %s, 'usd', now() - %s * interval '1 day')",
                    str(uuid.uuid4()), w["book"], Decimal("80"), days)  # 400 in the earlier weeks: 100 a week
 
         async def week(amount):
             db.sql("DELETE FROM notifications WHERE user_id = %s AND type = 'unusual_spending'", w["id"])
             db.sql("DELETE FROM transactions WHERE book_id = %s AND date > now() - interval '5 days'", w["book"])
-            db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-                   "VALUES (%s, %s, 'outflow', 'Food & Daily Living', 'Groceries', %s, 'usd', now() - interval '1 day')",
+            db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+                   "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = 'outflow:food_daily_living/groceries'), %s, 'usd', now() - interval '1 day')",
                    str(uuid.uuid4()), w["book"], Decimal(str(amount)))
             await ns.analyze_unusual_spending(w["book"], utc)
             return len(_n_notes(w["id"], "unusual_spending"))

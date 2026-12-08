@@ -85,8 +85,19 @@ def _seed_person(tag):
     return uid, book
 
 
+def _stored_lines(budget_id):
+    """A budget's stored lines in order, with the names read through the category they point at (a main-only line
+    has sub_category None); only for a database at the category-ids revision or later."""
+    return db.sql("SELECT COALESCE(p.name, c.name) AS main_category, CASE WHEN p.id IS NOT NULL THEN c.name END AS "
+                  "sub_category, a.allocated_amount, a.spent_amount, a.percentage_used, a.is_exceeded "
+                  "FROM budget_allocations a JOIN categories c ON c.id = a.category_id "
+                  "LEFT JOIN categories p ON p.id = c.parent_id WHERE a.budget_id = %s ORDER BY a.position", budget_id)
+
+
 def _allocs(budget_id):
     cols = _columns("budget_allocations")
+    if "main_category" not in cols:  # at head: names come from the categories
+        return [(r["main_category"], r["sub_category"], r["allocated_amount"]) for r in _stored_lines(budget_id)]
     sub = "sub_category" if "sub_category" in cols else "NULL AS sub_category"
     return [(r["main_category"], r["sub_category"], r["allocated_amount"])
             for r in db.sql(f"SELECT main_category, {sub}, allocated_amount FROM budget_allocations "
@@ -206,10 +217,9 @@ def section_api():
         check(g is not None and g.status_code == 200 and _lines(g.json()) == want,
               "create keeps sub: a GET returns the same main_category / sub_category",
               g.text[:300] if g is not None else "no budget")
-        stored = db.sql("SELECT main_category, sub_category FROM budget_allocations WHERE budget_id = %s ORDER BY position",
-                        bid) if bid else []
+        stored = _stored_lines(bid) if bid else []
         check([(s["main_category"], s["sub_category"]) for s in stored] == [(MAIN1, SUB1), (MAIN2, None)],
-              "create keeps sub: the stored rows hold main and sub in their own columns", stored)
+              "create keeps sub: the stored rows point at the main's and the sub's category", stored)
 
         # ---- old format refused
         r = create([{"main_category": f"{MAIN1} - {SUB1}", "allocated_amount": 100}])
@@ -228,10 +238,9 @@ def section_api():
         check(r.status_code == 200 and _lines(body) == [(MAIN1, None, 70), (MAIN2, None, 30)],
               "blank sub is null: a blank sub_category is returned as null", (r.status_code, r.text[:300]))
         blank_id = body.get("id")
-        stored = db.sql("SELECT sub_category FROM budget_allocations WHERE budget_id = %s ORDER BY position",
-                        blank_id) if blank_id else []
+        stored = _stored_lines(blank_id) if blank_id else []
         check(len(stored) == 2 and all(s["sub_category"] is None for s in stored),
-              "blank sub is null: a blank sub_category is stored as NULL", stored)
+              "blank sub is null: a blank sub_category is stored as a main-only line", stored)
 
         r = create([{"main_category": MAIN1, "sub_category": f"  {SUB1}  ", "allocated_amount": 40}], total=40,
                    name="BC padded")
@@ -268,8 +277,8 @@ def _put_keeps_each_lines_spent(create, P):
     seeded = {None: (Decimal("30.00"), Decimal("10.00"), False), SUB1: (Decimal("120.00"), Decimal("120.00"), True)}
     for sub, (spent, pct, exceeded) in seeded.items():
         db.sql("UPDATE budget_allocations SET spent_amount = %s, percentage_used = %s, is_exceeded = %s "
-               "WHERE budget_id = %s AND main_category = %s AND sub_category IS NOT DISTINCT FROM %s",
-               spent, pct, exceeded, bid, MAIN1, sub)
+               "WHERE budget_id = %s AND category_id = %s",
+               spent, pct, exceeded, bid, _line_ids(K_MAIN1, K_SUB1 if sub else None)["category_id"])
 
     async def put():
         import budget_routes as br
@@ -297,8 +306,7 @@ def _put_keeps_each_lines_spent(create, P):
     except Exception as e:  # noqa: BLE001
         check(False, "PUT keeps each line's spent: the in-process PUT runs", repr(e)[:300])
         return
-    rows = db.sql("SELECT sub_category, allocated_amount, spent_amount, percentage_used, is_exceeded "
-                  "FROM budget_allocations WHERE budget_id = %s ORDER BY position", bid)
+    rows = _stored_lines(bid)
     got = {r["sub_category"]: (r["spent_amount"], r["percentage_used"], r["is_exceeded"]) for r in rows}
     allocated = {r["sub_category"]: r["allocated_amount"] for r in rows}
     check(allocated == {SUB1: Decimal("150.00"), None: Decimal("400.00")},
@@ -311,8 +319,7 @@ def _put_keeps_each_lines_spent(create, P):
 def _alloc_rows(budget_id):
     """{(main, sub): spent} of a budget's stored lines."""
     return {(r["main_category"], r["sub_category"]): float(r["spent_amount"])
-            for r in db.sql("SELECT main_category, sub_category, spent_amount FROM budget_allocations "
-                            "WHERE budget_id = %s ORDER BY position", budget_id)}
+            for r in _stored_lines(budget_id)}
 
 
 def section_parity():
@@ -541,8 +548,7 @@ def _rollover_keeps_sub(c, P):
     except Exception as e:  # noqa: BLE001
         check(False, "rollover keeps sub: the in-process auto-create runs", repr(e)[:300])
         return
-    rows = db.sql("SELECT main_category, sub_category, allocated_amount FROM budget_allocations WHERE budget_id = %s "
-                  "ORDER BY position", child) if child else []
+    rows = _stored_lines(child) if child else []
     got = [(r["main_category"], r["sub_category"], float(r["allocated_amount"])) for r in rows]
     want = [(MAIN1, SUB1, 100.0), (MAIN1, None, 300.0), (MAIN2, SUB2, 50.0)]
     check(got == want, "rollover keeps sub: a non-AI auto-create copies each line with its sub_category", (child, got))

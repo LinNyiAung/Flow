@@ -18,21 +18,20 @@ _ANY = object()
 RUNNING_OR_UPCOMING = ("upcoming", "active", "exceeded")
 
 # A line is stored with its category's id (a main for a main-only line, else a sub); the names (English and Myanmar)
-# are read from the category list, so a rename shows on every line at once. The stored name columns are only a
-# fallback for a row with no category_id.
+# are read from the category list, so a rename shows on every line at once.
 _cat = categories.alias("al_cat")
 _par = categories.alias("al_par")
-_FROM = a.outerjoin(_cat, _cat.c.id == a.c.category_id).outerjoin(_par, _par.c.id == _cat.c.parent_id)
+_FROM = a.join(_cat, _cat.c.id == a.c.category_id).outerjoin(_par, _par.c.id == _cat.c.parent_id)
 _IS_SUB = _cat.c.parent_id.isnot(None)
 
 
 def _select_allocations():
     """SELECT of a budget's lines: their columns, with the names, the Myanmar names and the main's id from the join (a
     main-only line has no sub)."""
-    columns = [c for c in a.c if c.name not in ("main_category", "sub_category")]
+    columns = list(a.c)
     columns += [
-        func.coalesce(_par.c.name, _cat.c.name, a.c.main_category).label("main_category"),
-        case((_cat.c.id.is_(None), a.c.sub_category), (_IS_SUB, _cat.c.name), else_=None).label("sub_category"),
+        func.coalesce(_par.c.name, _cat.c.name).label("main_category"),
+        case((_IS_SUB, _cat.c.name), else_=None).label("sub_category"),
         func.coalesce(_par.c.id, _cat.c.id).label("main_category_id"),
         func.coalesce(_par.c.name_my, _cat.c.name_my).label("main_category_my"),
         case((_IS_SUB, _cat.c.name_my), else_=None).label("sub_category_my"),

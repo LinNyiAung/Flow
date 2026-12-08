@@ -36,6 +36,7 @@ BASE = "http://127.0.0.1:8765"
 
 BEFORE_IDS = "a6c2e8f4b1d9"  # the revision the category-ids migration revises
 REV_IDS = "c3d9e1b7a5f2"  # the category-ids migration
+REV_FINISH = "d8a4f6c2b9e3"  # the migration that drops the copied names
 
 MAIN1, SUB1 = "Food & Daily Living", "Groceries"
 MAIN2, SUB2 = "Transportation", "Fuel"
@@ -79,8 +80,10 @@ def _seed_person(tag):
 
 def _entry(book, type_, main, sub, amount, **extra):
     tid = extra.pop("id", str(uuid.uuid4()))
-    cols = {"id": tid, "book_id": book, "type": type_, "main_category": main, "sub_category": sub, "amount": amount,
-            "date": "2026-11-15 10:00:00", **extra}
+    names = {"main_category": main, "sub_category": sub}
+    if "main_category" not in _columns("transactions"):  # at head an entry stores only the id
+        names = {} if extra.get("category_id") else {"category_id": db.category_id(type_, main, sub)}
+    cols = {"id": tid, "book_id": book, "type": type_, **names, "amount": amount, "date": "2026-11-15 10:00:00", **extra}
     db.sql(f"INSERT INTO transactions ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})", *cols.values())
     return tid
 
@@ -135,7 +138,7 @@ def section_migration():
     uids = []
     with t.connect() as conn:
         check(t.current_revision(conn) == head, "migration: the e2e database starts at head", t.current_revision(conn))
-    check(head == REV_IDS, f"migration: head is the category-ids migration {REV_IDS}", head)
+    check(head == REV_FINISH, f"migration: head is the category-ids finish migration {REV_FINISH}", head)
     try:
         ok, out = t.alembic("downgrade", BEFORE_IDS)
         check(ok, f"migration: downgrade to {BEFORE_IDS} runs", out)
@@ -253,6 +256,26 @@ def section_migration():
               and db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NULL AND key IS NOT NULL")[0]["n"] == 19,
               "migration: 95 seeded subs + 2 transfer subs and 17 seeded mains + 2 transfer mains have keys")
 
+        # ---- finish: category_id is required, the copied names are gone
+        nullable = {(r["table_name"], r["column_name"]): r["is_nullable"] for r in db.sql(
+            "SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name IN ('transactions', 'budget_allocations') AND column_name = 'category_id'")}
+        gone = not ({"main_category", "sub_category"} & (_columns("transactions") | _columns("budget_allocations")))
+        check(nullable == {("transactions", "category_id"): "NO", ("budget_allocations", "category_id"): "NO"} and gone,
+              "finish: category_id is NOT NULL and the name columns are gone", (nullable, gone))
+        check(bool(db.sql("SELECT 1 FROM pg_indexes WHERE indexname = 'ix_budget_allocations_category_id'")),
+              "finish: budget_allocations.category_id has an index")
+        ok, out = t.alembic("downgrade", REV_IDS)
+        check(ok, "finish: downgrade to the category-ids revision runs", out)
+        if not ok:
+            return
+        check(_entry_names(books) == names_before and _line_names(budgets) == lines_before,
+              "finish: downgrade to Task 1's revision restores filled name columns")
+        ok, out = t.alembic("upgrade", "head")
+        check(ok, "finish: upgrade head runs again", out)
+        if not ok:
+            return
+
         # ---- down: names and the old list come back
         ok, out = t.alembic("downgrade", BEFORE_IDS)
         check(ok, "migration: downgrade runs on the migrated data", out)
@@ -281,12 +304,14 @@ def section_migration():
 def section_seed():
     import test_plans as t  # noqa: E402  (alembic helper)
     from category_defaults import DEFAULT_TREE, TRANSFER_KEYS
+    from plans_subscription_checks import head_revision  # noqa: E402
     from sql.categories import get_categories_doc, seed_default_categories
 
     try:
-        # Empty the list (entries and budget lines point at categories: let go of them first, they are rebuilt below).
-        db.sql("UPDATE transactions SET category_id = NULL WHERE category_id IS NOT NULL")
-        db.sql("UPDATE budget_allocations SET category_id = NULL WHERE category_id IS NOT NULL")
+        # Empty the list. Entries and budget lines must point at a category, so they go first: this section clears the
+        # throwaway database's entries and budget lines (it runs after every suite that needs them).
+        db.sql("DELETE FROM transactions")
+        db.sql("DELETE FROM budget_allocations")
         db.sql("DELETE FROM categories WHERE parent_id IS NOT NULL")
         db.sql("DELETE FROM categories")
 
@@ -323,12 +348,8 @@ def section_seed():
               "seed: a changed name is not overwritten on restart, and nothing is added", (again, name, n2))
     finally:
         db.sql("UPDATE categories SET name = 'Groceries' WHERE key = 'outflow:food_daily_living/groceries'")
-        # Entries and lines are given their ids again by the migration (by names): down and up.
-        ok1, _ = t.alembic("downgrade", BEFORE_IDS)
-        ok2, out = t.alembic("upgrade", "head")
-        left = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE category_id IS NULL")[0]["n"] if ok2 else None
-        check(ok1 and ok2 and left == 0, "seed: the e2e database is rebuilt and left at head with every entry filled",
-              (ok1, ok2, left, out))
+        with t.connect() as conn:
+            check(t.current_revision(conn) == head_revision(), "seed: the e2e database is left at head")
 
 
 # ----------------------------------------------------------------------------------------------------------- index
@@ -423,7 +444,10 @@ GROC, FUEL, SALARY = ("outflow:food_daily_living/groceries", "outflow:transporta
 
 
 def _entry_row(tid):
-    return db.sql("SELECT * FROM transactions WHERE id = %s", tid)[0]
+    """The stored entry row, with the names read through its category (entries store only the id)."""
+    return db.sql("SELECT t.*, m.name AS main_category, s.name AS sub_category FROM transactions t "
+                  "JOIN categories s ON s.id = t.category_id JOIN categories m ON m.id = s.parent_id "
+                  "WHERE t.id = %s", tid)[0]
 
 
 def _code(r):
@@ -540,9 +564,8 @@ def section_entries():
 
         # ---- hidden: refused for a new entry, kept for an old one
         old = str(uuid.uuid4())
-        db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, category_id, amount, date) "
-               "VALUES (%s, %s, 'outflow', %s, %s, %s, 20, now())", old, u["book"], food["name"],
-               f"Legacy Sub {tag}", hidden_sub)
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, date) "
+               "VALUES (%s, %s, 'outflow', %s, 20, now())", old, u["book"], hidden_sub)
         r = _new_tx(c, u, category_id=hidden_sub)
         check(r.status_code == 422 and _code(r) == "category_hidden",
               "entries: a hidden category is refused for a new entry (422 category_hidden) by id",
@@ -629,10 +652,8 @@ def section_entries():
         try:
             if parent:
                 created = _backend_async(lambda: _run_job("recurring_transactions", u["book"]))
-                kids = db.sql("SELECT category_id, main_category, sub_category FROM transactions "
-                              "WHERE parent_transaction_id = %s", parent)
-                check(len(kids) >= 1 and all(k["category_id"] == fuel["id"] and k["sub_category"] == fuel["name"]
-                                             for k in kids),
+                kids = db.sql("SELECT category_id FROM transactions WHERE parent_transaction_id = %s", parent)
+                check(len(kids) >= 1 and all(k["category_id"] == fuel["id"] for k in kids),
                       "entries: a recurring child copies the parent's category_id, also after that category is hidden",
                       (created, kids))
         finally:
@@ -647,8 +668,8 @@ def section_entries():
                  for d, a in (("to_family", 5000), ("to_personal", 2000))]
         check(all(m.status_code in (200, 201) for m in moves), "entries: setup, a transfer each way",
               [m.text[:200] for m in moves])
-        legs = db.sql("SELECT t.type, c.key, t.main_category, t.sub_category FROM transactions t "
-                      "JOIN categories c ON c.id = t.category_id WHERE t.transfer_id IS NOT NULL AND t.book_id IN "
+        legs = db.sql("SELECT t.type, c.key, m.name AS main_category, c.name AS sub_category FROM transactions t "
+                      "JOIN categories c ON c.id = t.category_id JOIN categories m ON m.id = c.parent_id WHERE t.transfer_id IS NOT NULL AND t.book_id IN "
                       "(SELECT id FROM books WHERE person_id = %s OR family_id IN (SELECT family_id FROM "
                       "family_members WHERE user_id = %s))", u["id"], u["id"])
         keys = sorted((x["type"], x["key"]) for x in legs)
@@ -670,17 +691,14 @@ def section_entries():
               and usd.get("transfer_in") == 2000.0,
               "entries: ... and from income and spending totals (counted only as transfer_in / transfer_out)", usd)
 
-        # ---- no write path left an id empty or stale
-        # (the entry updated while its category was renamed keeps that name in its name column: a rename does not
-        # rewrite entries, and nothing reads the column while the category exists)
-        left = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s AND id <> %s AND (category_id IS NULL "
-                      "OR main_category IS DISTINCT FROM (SELECT m.name FROM categories s JOIN categories m ON "
-                      "m.id = s.parent_id WHERE s.id = category_id) OR sub_category IS DISTINCT FROM "
-                      "(SELECT name FROM categories WHERE id = category_id))", u["book"], by_names)[0]["n"]
+        # ---- no write path left an id empty or pointing at a main
+        left = db.sql("SELECT COUNT(*) AS n FROM transactions t LEFT JOIN categories c ON c.id = t.category_id "
+                      "WHERE t.book_id = %s AND t.id <> %s AND (c.id IS NULL OR c.parent_id IS NULL)",
+                      u["book"], by_names)[0]["n"]
         nulls = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s AND category_id IS NULL",
                        u["book"])[0]["n"]
         check(left == 0 and nulls == 0,
-              "entries: after every path above each entry has a category_id and name columns equal to its names",
+              "entries: after every path above each entry has a category_id that is a sub category",
               (left, nulls))
     finally:
         for cid in extra_cats:
@@ -781,7 +799,10 @@ def _post_budget(c, user, lines, total=1000, name="CI budget", start=None, **ext
 
 
 def _line_rows(budget_id):
-    return db.sql("SELECT * FROM budget_allocations WHERE budget_id = %s ORDER BY position", budget_id)
+    """The stored lines, with the names read through the category each points at (a main-only line has sub None)."""
+    return db.sql("SELECT a.*, COALESCE(p.name, c.name) AS main_category, CASE WHEN p.id IS NOT NULL THEN c.name END "
+                  "AS sub_category FROM budget_allocations a JOIN categories c ON c.id = a.category_id "
+                  "LEFT JOIN categories p ON p.id = c.parent_id WHERE a.budget_id = %s ORDER BY a.position", budget_id)
 
 
 def _by_id(body):
@@ -888,8 +909,8 @@ def section_budgets():
         hb = r.json().get("id") if r.status_code == 200 else None
         check(hb is not None, "budgets: setup, a budget to carry an old hidden line", f"{r.status_code} {r.text[:200]}")
         if hb:
-            db.sql("INSERT INTO budget_allocations (budget_id, position, main_category, sub_category, category_id, "
-                   "allocated_amount) VALUES (%s, 1, %s, %s, %s, 20)", hb, food["name"], f"Old Bud 97 {tag}", hidden_sub)
+            db.sql("INSERT INTO budget_allocations (budget_id, position, category_id, "
+                   "allocated_amount) VALUES (%s, 1, %s, 20)", hb, hidden_sub)
             r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
                 {"category_id": groc["id"], "allocated_amount": 100},
                 {"main_category": food["name"], "sub_category": f"Old Bud 97 {tag}", "allocated_amount": 55}]})
@@ -916,8 +937,8 @@ def section_budgets():
 
             # ---- a budget that already has a Transfer line (made before lines were checked) can still be edited
             transfer_main = _cat("outflow:transfer")
-            db.sql("INSERT INTO budget_allocations (budget_id, position, main_category, category_id, allocated_amount) "
-                   "VALUES (%s, 2, 'Transfer', %s, 10)", hb, transfer_main["id"])
+            db.sql("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount) "
+                   "VALUES (%s, 2, %s, 10)", hb, transfer_main["id"])
             keep_lines = [{"category_id": groc["id"], "allocated_amount": 100},
                           {"category_id": hidden_sub, "allocated_amount": 56}]
             r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"name": "renamed", "category_budgets": keep_lines + [
@@ -942,9 +963,9 @@ def section_budgets():
             db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
                    "(%s, 'outflow', %s, %s, 96, false)", dup, food["id"], old_name)
             extra_cats.append(dup)
-            db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, category_id, amount, "
-                   "date, currency) VALUES (%s, %s, 'outflow', %s, %s, %s, 7, now(), 'usd')", str(uuid.uuid4()),
-                   u["book"], food["name"], old_name, hidden_sub)
+            db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, "
+                   "date, currency) VALUES (%s, %s, 'outflow', %s, 7, now(), 'usd')", str(uuid.uuid4()),
+                   u["book"], hidden_sub)
             c.post(f"/api/budgets/{hb}/refresh", headers=u["h"])
             before = _by_id(c.get(f"/api/budgets/{hb}", headers=u["h"]).json()).get(hidden_sub, {})
             r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [
@@ -1033,9 +1054,9 @@ def section_budgets():
                 renamed.clear()
             rows = _line_rows(child) if child else []
             check(child and [x["category_id"] for x in rows] == [food["id"], groc["id"], fuel["id"]]
-                  and [float(x["allocated_amount"]) for x in rows] == [300.0, 100.0, 50.0]
-                  and [x["main_category"] for x in rows][0] == f"Eats {tag}",
-                  "budgets: rollover copies line ids to the next budget (names follow the rename)", (child, rows))
+                  and [float(x["allocated_amount"]) for x in rows] == [300.0, 100.0, 50.0],
+                  "budgets: rollover copies line ids to the next budget (a renamed main changes nothing stored)",
+                  (child, rows))
     finally:
         for cid in renamed:
             db.sql("UPDATE categories SET name = %s WHERE id = %s", cid["name"], cid["id"])

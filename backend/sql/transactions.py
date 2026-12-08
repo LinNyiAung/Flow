@@ -15,17 +15,18 @@ from sql.tables import books, categories, transactions as t
 from tz_utils import as_calendar_date, as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
-# shows on every entry at once. The stored name columns are only a fallback for a row with no category_id.
+# shows on every entry at once.
 _sub = categories.alias("tx_sub")
 _main = categories.alias("tx_main")
-_FROM = t.outerjoin(_sub, _sub.c.id == t.c.category_id).outerjoin(_main, _main.c.id == _sub.c.parent_id)
-_MAIN_NAME = func.coalesce(_main.c.name, t.c.main_category)
-_SUB_NAME = func.coalesce(_sub.c.name, t.c.sub_category)
+_FROM = t.join(_sub, _sub.c.id == t.c.category_id).join(_main, _main.c.id == _sub.c.parent_id)
+_MAIN_NAME = _main.c.name
+_SUB_NAME = _sub.c.name
+_NAME_FIELDS = ("main_category", "sub_category", "main_category_id", "main_category_my", "sub_category_my")  # labels
 
 
 def _select_tx():
     """SELECT of an entry: its columns, with the category names (and the main's id) from the join."""
-    columns = [c for c in t.c if c.name not in ("main_category", "sub_category")]
+    columns = list(t.c)
     columns += [_MAIN_NAME.label("main_category"), _SUB_NAME.label("sub_category"),
                 _main.c.id.label("main_category_id"), _main.c.name_my.label("main_category_my"),
                 _sub.c.name_my.label("sub_category_my")]
@@ -51,8 +52,7 @@ def _plain(value: Any) -> Any:
 def _row(doc: Dict[str, Any]) -> Dict[str, Any]:
     if not doc.get("category_id"):
         raise ValueError("a new entry needs its category_id")  # the name columns alone would leave it unlinked
-    return {k: _plain(v) for k, v in transaction_row(doc).items()
-            if k not in ("main_category_id", "main_category_my", "sub_category_my")}
+    return {k: _plain(v) for k, v in transaction_row(doc).items() if k not in _NAME_FIELDS}
 
 
 def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
@@ -61,6 +61,8 @@ def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("a changed category needs its category_id")  # names alone would leave the id stale
     values: Dict[str, Any] = {}
     for key, value in fields.items():
+        if key in _NAME_FIELDS:
+            continue  # labels, not columns: the category_id carries the change
         if key == "recurrence":
             values.update({k: _plain(v) for k, v in recurrence_columns(value).items()})
         elif key in _RECURRENCE_FIELDS:

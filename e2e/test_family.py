@@ -484,8 +484,9 @@ def section_family_rules():
               "family rules: removing a placeholder with no entries deletes it", f"{r.status_code} {gone}")
         book_id = _family_book(fid)
         tx = str(uuid.uuid4())
-        db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date) "
-               "VALUES (%s, %s, 'outflow', 'Food', 'Groceries', 5, 'usd', now())", tx, book_id)
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
+               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now())", tx, book_id,
+               db.category_id('outflow', 'Food & Daily Living', 'Groceries'))
         db.sql("INSERT INTO transaction_beneficiaries (transaction_id, member_id) VALUES (%s, %s)", tx, p2["id"])
         r = c.delete(f"/api/family/members/{p2['id']}", headers=A["h"])
         row = member_of(fam(A).json(), name="P2") or {}
@@ -1731,9 +1732,10 @@ def section_transfers():
         return c.post("/api/transfers", headers=headers or u["h"], json=body)
 
     def legs(transfer_id):
-        return db.sql("SELECT id, book_id, type, main_category, sub_category, amount, currency, date, description, "
-                      "transfer_id, added_by_member_id, recurrence_enabled FROM transactions WHERE transfer_id = %s "
-                      "ORDER BY type", transfer_id)
+        return db.sql("SELECT t.id, t.book_id, t.type, m.name AS main_category, s.name AS sub_category, t.amount, "
+                      "t.currency, t.date, t.description, t.transfer_id, t.added_by_member_id, t.recurrence_enabled "
+                      "FROM transactions t JOIN categories s ON s.id = t.category_id JOIN categories m ON m.id = s.parent_id "
+                      "WHERE t.transfer_id = %s ORDER BY t.type", transfer_id)
 
     def listed(u, family=False):
         r = c.get("/api/transactions", headers=H(u, family), params={"limit": 500})
@@ -1766,8 +1768,8 @@ def section_transfers():
             return None
         # A line on the built-in Transfer category: the app can't make one any more (it is refused), but a budget made
         # before can have it, and its spending must stay 0.
-        db.sql("INSERT INTO budget_allocations (budget_id, position, main_category, category_id, allocated_amount) "
-               "SELECT %s, 1, 'Transfer', id, 1000000 FROM categories WHERE key = 'outflow:transfer'", r.json()["id"])
+        db.sql("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount) "
+               "SELECT %s, 1, id, 1000000 FROM categories WHERE key = 'outflow:transfer'", r.json()["id"])
         return r.json()["id"]
 
     def spent(u, budget_id, family=False):
@@ -2344,9 +2346,9 @@ def section_notifications():
 
         # ---- per-entry notices are never sent for a family book ----
         def seed(days_ago, amount, main, sub, desc=None):
-            db.sql("INSERT INTO transactions (id, book_id, type, main_category, sub_category, amount, currency, date, "
-                   "description) VALUES (%s, %s, 'outflow', %s, %s, %s, 'mmk', %s, %s)", str(uuid.uuid4()), book, main,
-                   sub, amount, noon - timedelta(days=days_ago), desc)
+            db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, "
+                   "description) VALUES (%s, %s, 'outflow', %s, %s, 'mmk', %s, %s)", str(uuid.uuid4()), book,
+                   db.category_id('outflow', main, sub), amount, noon - timedelta(days=days_ago), desc)
         for d in (9, 12, 15, 18, 22, 26):
             seed(d, 10000, "Transportation", "Taxi")
         for d in (27, 57, 87):
