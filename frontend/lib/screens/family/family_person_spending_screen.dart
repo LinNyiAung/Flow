@@ -6,6 +6,7 @@ import 'package:frontend/screens/family/family_spending_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/hero_card.dart';
@@ -156,7 +157,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(children: [
-            Expanded(child: Text(c.mainCategory, style: const TextStyle(fontWeight: FontWeight.w600))),
+            Expanded(child: Text(categoryLabel(context, c.mainCategory, c.mainCategoryMy), style: const TextStyle(fontWeight: FontWeight.w600))),
             Text(formatMoney(c.amount, currency), style: AppTheme.money(13, weight: FontWeight.w700)),
             if (c.subCategories.isNotEmpty)
               Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: scheme.onSurfaceVariant),
@@ -169,7 +170,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
             key: Key('family-person-sub-${s.rowKey}'),
             padding: const EdgeInsets.only(left: 16, right: 18, bottom: 6),
             child: Row(children: [
-              Expanded(child: Text(s.subCategory, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant))),
+              Expanded(child: Text(categoryLabel(context, s.subCategory, s.subCategoryMy), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant))),
               Text(formatMoney(s.amount, currency), style: AppTheme.money(12, color: scheme.onSurfaceVariant)),
             ]),
           ),
@@ -235,7 +236,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
 
   Widget _entry(AppLocalizations l, SpendingEntry e, Currency currency) {
     final scheme = Theme.of(context).colorScheme;
-    final title = (e.description ?? '').trim().isEmpty ? e.subCategory : e.description!.trim();
+    final title = (e.description ?? '').trim().isEmpty ? categoryLabel(context, e.subCategory, e.subCategoryMy) : e.description!.trim();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -243,7 +244,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
-            Text('${AppDates.full(context, e.date)} · ${e.subCategory}',
+            Text('${AppDates.full(context, e.date)} · ${categoryLabel(context, e.subCategory, e.subCategoryMy)}',
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
             if (e.splitBetween > 1)
               Text(l.familySpendingSharedWith(e.splitBetween - 1),

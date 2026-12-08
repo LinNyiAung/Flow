@@ -1,3 +1,4 @@
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_parsing.dart';
 import 'package:frontend/models/user.dart';
@@ -48,6 +49,14 @@ class CategoryBudget {
 
   /// Display text: "Main - Sub" for a sub line, "Main" for a main-only line.
   String get label => subCategory == null ? mainCategory : '$mainCategory - $subCategory';
+
+  /// [label] with the names in [languageCode] ("my" shows the Myanmar names
+  /// where set). Display only.
+  String labelIn(String languageCode) {
+    final main = categoryName(mainCategory, mainCategoryMy, languageCode);
+    final sub = subCategory;
+    return sub == null ? main : '$main - ${categoryName(sub, subCategoryMy, languageCode)}';
+  }
 
   Map<String, dynamic> toJson() {
     return {

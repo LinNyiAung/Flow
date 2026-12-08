@@ -481,7 +481,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
                 title: localizations.categoriesOverTitle(_budget.categoriesOver.length),
                 body: localizations.categoriesOverBody(
                   _budget.categoriesOver.length,
-                  _budget.categoriesOver.map((c) => c.label).join(', '),
+                  _budget.categoriesOver.map((c) => c.labelIn(AppLocalizations.of(context).locale.languageCode)).join(', '),
                 ),
               ),
             ] else if (_budget.displayStatus == BudgetStatus.exceeded) ...[
@@ -753,7 +753,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  catBudget.label,
+                  catBudget.labelIn(AppLocalizations.of(context).locale.languageCode),
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,

@@ -8,6 +8,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -56,6 +57,15 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
   // slow while interacting with the chart.
   Map<String, double> _categoryData = {};
   Map<String, int> _categoryCounts = {};
+
+  /// The groups behind [_categoryData]'s keys, for display names.
+  Map<String, MainCategoryTotal> _categoryGroups = {};
+
+  /// The chosen-language name of the category group with [key].
+  String _categoryNameOf(String key) {
+    final group = _categoryGroups[key];
+    return categoryLabel(context, group?.label ?? key, group?.labelMy);
+  }
   Map<String, double> _timeSeriesData = {};
   ChartBucket _timeSeriesBucket = ChartBucket.monthOfYear;
   double _totalIncome = 0;
@@ -167,8 +177,10 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
     Map<String, double> categoryTotals = {};
 
     // Grouped by the category's id, shown under its name.
+    _categoryGroups = {};
     for (final group in groupByMainCategory(_filteredTransactions)) {
-      categoryTotals[group.label] = (categoryTotals[group.label] ?? 0) + group.amount;
+      _categoryGroups[group.key] = group;
+      categoryTotals[group.key] = (categoryTotals[group.key] ?? 0) + group.amount;
     }
 
     return categoryTotals;
@@ -177,7 +189,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
   Map<String, int> _getCategoryCounts() {
     Map<String, int> counts = {};
     for (final group in groupByMainCategory(_filteredTransactions)) {
-      counts[group.label] = (counts[group.label] ?? 0) + group.count;
+      counts[group.key] = (counts[group.key] ?? 0) + group.count;
     }
     return counts;
   }
@@ -488,7 +500,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-                  child: Icon(iconForCategoryName(category), size: 18, color: accent),
+                  child: Icon(iconForCategoryName(_categoryGroups[category]?.label ?? category), size: 18, color: accent),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -498,7 +510,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
                       Text(
                         // Wraps (no line limit): category names are short, and
                         // "Food & Daily Liv..." told nobody anything.
-                        category,
+                        _categoryNameOf(category),
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 2),
@@ -554,7 +566,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '${top.key} ${localizations.biggestIncomeSourceMiddle} ${pct.toStringAsFixed(0)}% ${localizations.biggestIncomeSourceSuffix}',
+                '${_categoryNameOf(top.key)} ${localizations.biggestIncomeSourceMiddle} ${pct.toStringAsFixed(0)}% ${localizations.biggestIncomeSourceSuffix}',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onTertiaryContainer, height: 1.5),
               ),
             ),

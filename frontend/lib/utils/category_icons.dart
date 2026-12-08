@@ -1,5 +1,41 @@
 import 'package:flutter/material.dart';
 
+/// The icon for a category's icon key (as the server sends it), else the icon
+/// guessed from [fallbackName] (an unknown or missing key, or an older server).
+IconData iconForCategory(String? iconKey, String fallbackName) {
+  switch (iconKey) {
+    case 'restaurant':
+      return Icons.restaurant_rounded;
+    case 'home':
+      return Icons.home_rounded;
+    case 'bus':
+      return Icons.directions_bus_rounded;
+    case 'shopping_bag':
+      return Icons.shopping_bag_rounded;
+    case 'movie':
+      return Icons.movie_rounded;
+    case 'favorite':
+      return Icons.favorite_rounded;
+    case 'school':
+      return Icons.school_rounded;
+    case 'flight':
+      return Icons.flight_rounded;
+    case 'account_balance':
+      return Icons.account_balance_rounded;
+    case 'work':
+      return Icons.work_rounded;
+    case 'trending_up':
+      return Icons.trending_up_rounded;
+    case 'card_giftcard':
+      return Icons.card_giftcard_rounded;
+    case 'replay':
+      return Icons.replay_rounded;
+    case 'category':
+      return Icons.category_rounded;
+  }
+  return iconForCategoryName(fallbackName);
+}
+
 /// Maps a category or budget name to a representative icon. Covers the
 /// app's real main categories (see `backend/database.py`) plus a couple of
 /// common budget-name variants; anything unrecognised falls back to a

@@ -8,10 +8,19 @@ class MainCategoryTotal {
 
   /// The main's name, as the first entry of the group carries it.
   final String label;
+
+  /// The main's Myanmar name, as the first entry of the group carries it.
+  final String? labelMy;
   final double amount;
   final int count;
 
-  const MainCategoryTotal({required this.key, required this.label, required this.amount, required this.count});
+  const MainCategoryTotal({
+    required this.key,
+    required this.label,
+    this.labelMy,
+    required this.amount,
+    required this.count,
+  });
 }
 
 /// Groups [transactions] by main category: by id, falling back to the name
@@ -19,6 +28,7 @@ class MainCategoryTotal {
 List<MainCategoryTotal> groupByMainCategory(Iterable<Transaction> transactions) {
   final order = <String>[];
   final labels = <String, String>{};
+  final labelsMy = <String, String?>{};
   final amounts = <String, double>{};
   final counts = <String, int>{};
   for (final t in transactions) {
@@ -26,12 +36,14 @@ List<MainCategoryTotal> groupByMainCategory(Iterable<Transaction> transactions) 
     if (!labels.containsKey(key)) {
       order.add(key);
       labels[key] = t.mainCategory;
+      labelsMy[key] = t.mainCategoryMy;
     }
     amounts[key] = (amounts[key] ?? 0) + t.amount;
     counts[key] = (counts[key] ?? 0) + 1;
   }
   return [
-    for (final k in order) MainCategoryTotal(key: k, label: labels[k]!, amount: amounts[k]!, count: counts[k]!),
+    for (final k in order)
+      MainCategoryTotal(key: k, label: labels[k]!, labelMy: labelsMy[k], amount: amounts[k]!, count: counts[k]!),
   ];
 }
 

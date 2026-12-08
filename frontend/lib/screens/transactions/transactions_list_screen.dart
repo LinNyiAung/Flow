@@ -22,6 +22,7 @@ import 'package:provider/provider.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
 import '../../widgets/app_drawer.dart';
+import 'package:frontend/utils/category_names.dart';
 import '../transactions/edit_transaction_screen.dart';
 import '../transactions/add_transaction_screen.dart'; // Make sure to import this
 
@@ -801,7 +802,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> {
             memberRefName(localizations, by, Provider.of<FamilyProvider?>(context, listen: false)));
       }
     } else {
-      subtitle = transaction.mainCategory;
+      subtitle = categoryLabel(context, transaction.mainCategory, transaction.mainCategoryMy);
       if (transaction.recurrence?.enabled ?? false) {
         subtitle += ' · ${transaction.recurrence!.config!.getDisplayText()}';
       } else if (transaction.parentTransactionId != null) {
@@ -815,7 +816,9 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> {
           ? scheme.secondaryContainer
           : (isInflow ? scheme.primaryContainer : scheme.errorContainer),
       iconColor: isTransfer ? scheme.onSecondaryContainer : amountColor,
-      title: isTransfer ? transferLabel(localizations, transaction, familyBook: familyBook) : transaction.subCategory,
+      title: isTransfer
+          ? transferLabel(localizations, transaction, familyBook: familyBook)
+          : categoryLabel(context, transaction.subCategory, transaction.subCategoryMy),
       subtitle: subtitle,
       onTap: () => _navigateToEditTransaction(transaction),
       trailing: Padding(

@@ -1,3 +1,4 @@
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
@@ -982,7 +983,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  cat.category,
+                  categoryLabel(context, cat.category, cat.subCategoryMy),
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1214,7 +1215,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         children: [
           Expanded(
             child: Text(
-              cat.category,
+              categoryLabel(context, cat.category, cat.subCategoryMy),
               style: const TextStyle(fontSize: 13),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

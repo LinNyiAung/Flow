@@ -1,6 +1,7 @@
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/category_groups.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/chart_buckets.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_locale.dart';
@@ -59,6 +60,15 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   // while interacting with the charts.
   Map<String, double> _categoryData = {};
   Map<String, double> _timeSeriesData = {};
+
+  /// The groups behind [_categoryData]'s keys, for display names.
+  Map<String, MainCategoryTotal> _categoryGroups = {};
+
+  /// The chosen-language name of the category group with [key].
+  String _categoryNameOf(String key) {
+    final group = _categoryGroups[key];
+    return categoryLabel(context, group?.label ?? key, group?.labelMy);
+  }
   ChartBucket _timeSeriesBucket = ChartBucket.monthOfYear;
   double _totalSpending = 0;
 
@@ -173,8 +183,10 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
     Map<String, double> categoryTotals = {};
 
     // Grouped by the category's id, shown under its name.
+    _categoryGroups = {};
     for (final group in groupByMainCategory(_filteredTransactions)) {
-      categoryTotals[group.label] = (categoryTotals[group.label] ?? 0) + group.amount;
+      _categoryGroups[group.key] = group;
+      categoryTotals[group.key] = (categoryTotals[group.key] ?? 0) + group.amount;
     }
 
     final sortedEntries = categoryTotals.entries.toList()
@@ -557,7 +569,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '${top.key} ${localizations.biggestOutflowCategoryMiddle} ${pct.toStringAsFixed(0)}% ${localizations.biggestOutflowCategorySuffix}',
+                '${_categoryNameOf(top.key)} ${localizations.biggestOutflowCategoryMiddle} ${pct.toStringAsFixed(0)}% ${localizations.biggestOutflowCategorySuffix}',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onTertiaryContainer, height: 1.5),
               ),
             ),
@@ -812,7 +824,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  categories[i],
+                  _categoryNameOf(categories[i]),
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurface),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

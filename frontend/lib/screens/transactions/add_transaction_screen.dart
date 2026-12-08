@@ -23,6 +23,8 @@ import '../../providers/transaction_provider.dart';
 import 'voice_input_screen.dart';
 import 'image_input_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
+import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/utils/category_names.dart';
 
 /// Display order for currency chips — MMK first, matching the product's
 /// Myanmar-first audience rather than the model's declaration order.
@@ -215,17 +217,33 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   /// shortcuts below the category row. No usage-frequency data exists, so
   /// this takes the first sub-category of each main category rather than
   /// fabricating a "most used" ranking.
-  List<(String, String, String?)> _quickPickSubCategories() {
-    final picks = <(String, String, String?)>[];
+  /// (main, sub, sub id, sub's Myanmar name).
+  List<(String, String, String?, String?)> _quickPickSubCategories() {
+    final picks = <(String, String, String?, String?)>[];
     for (final cat in _categories) {
       if (cat.subs.isNotEmpty) {
-        picks.add((cat.mainCategory, cat.subs.first.name, cat.subs.first.id));
+        picks.add((cat.mainCategory, cat.subs.first.name, cat.subs.first.id, cat.subs.first.nameMy));
       } else if (cat.subCategories.isNotEmpty) {
-        picks.add((cat.mainCategory, cat.subCategories.first, null));
+        picks.add((cat.mainCategory, cat.subCategories.first, null, null));
       }
       if (picks.length >= 6) break;
     }
     return picks;
+  }
+
+  /// The Myanmar names of the chosen main and sub, for display only: found by
+  /// the chosen sub's id, else by the English names.
+  (String?, String?) _chosenNamesMy() {
+    for (final cat in _categories) {
+      final byId = cat.subById(_selectedCategoryId);
+      if (byId != null) return (cat.nameMy, byId.nameMy);
+    }
+    for (final cat in _categories) {
+      if (cat.mainCategory != _selectedMainCategory) continue;
+      final sub = cat.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
+      return (cat.nameMy, sub?.nameMy);
+    }
+    return (null, null);
   }
 
 
@@ -446,7 +464,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                viewingMain!,
+                                categoryLabel(context, viewingMain!, currentMainData?.nameMy),
                                 style: Theme.of(context).textTheme.titleMedium,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -489,10 +507,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                           color: scheme.secondaryContainer,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: Icon(Icons.category_rounded, size: 20, color: scheme.primary),
+                                        child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: scheme.primary),
                                       ),
                                       title: Text(
-                                        cat.mainCategory,
+                                        categoryLabel(context, cat.mainCategory, cat.nameMy),
                                         style: TextStyle(fontWeight: FontWeight.w600),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -516,7 +534,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                 final isSelected = _isChosen(viewingMain, choice);
                                 return ListTile(
                                   title: Text(
-                                    sub,
+                                    categoryLabel(
+                                        context, sub, currentMainData.subs.firstWhereOrNull((s) => s.name == sub)?.nameMy),
                                     style: TextStyle(fontWeight: FontWeight.w600),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -843,8 +862,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              _selectedSubCategory ??
-                                  (_selectedMainCategory != null
+                              _selectedSubCategory != null
+                                  ? categoryLabel(context, _selectedSubCategory!, _chosenNamesMy().$2)
+                                  : (_selectedMainCategory != null
                                       ? localizations.selectSubCategoryHint
                                       : localizations.chooseCategoryFallback),
                               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -853,7 +873,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                             ),
                             SizedBox(height: 2),
                             Text(
-                              _selectedMainCategory ?? localizations.categoryAndSubCategoryFallback,
+                              _selectedMainCategory != null
+                                  ? categoryLabel(context, _selectedMainCategory!, _chosenNamesMy().$1)
+                                  : localizations.categoryAndSubCategoryFallback,
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -878,7 +900,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           padding: const EdgeInsets.only(right: 8),
                           child: ActionChip(
                             avatar: Icon(Icons.label_rounded, size: 16, color: scheme.primary),
-                            label: Text(pick.$2),
+                            label: Text(categoryLabel(context, pick.$2, pick.$4)),
                             labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
                             backgroundColor: Theme.of(context).cardTheme.color,
                             side: BorderSide(color: scheme.outline),

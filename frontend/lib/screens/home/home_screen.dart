@@ -25,6 +25,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_event_bus.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/widgets/announcement_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -1251,7 +1252,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ? localizations.addedByName(memberRefName(
                 localizations, transaction.addedBy!, Provider.of<FamilyProvider?>(context, listen: false)))
             : null)
-        : transaction.mainCategory;
+        : categoryLabel(context, transaction.mainCategory, transaction.mainCategoryMy);
 
     return InkWell(
       onTap: () => _navigateToEditTransaction(transaction),
@@ -1280,7 +1281,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text(
                     isTransfer
                         ? transferLabel(localizations, transaction, familyBook: familyBook)
-                        : transaction.subCategory,
+                        : categoryLabel(context, transaction.subCategory, transaction.subCategoryMy),
                     style: TextStyle(
                       fontSize: responsive.fontSize(mobile: 15),
                       fontWeight: FontWeight.w600,

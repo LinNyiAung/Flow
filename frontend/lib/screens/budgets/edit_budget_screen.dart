@@ -1,5 +1,6 @@
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/services/api_service.dart';
@@ -455,7 +456,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '${belowSpent.map((c) => c.label).join(', ')} ${belowSpent.length > 1 ? localizations.alreadyHaveMoreSpent : localizations.alreadyHasMoreSpent}',
+                            '${belowSpent.map((c) => c.labelIn(AppLocalizations.of(context).locale.languageCode)).join(', ')} ${belowSpent.length > 1 ? localizations.alreadyHaveMoreSpent : localizations.alreadyHasMoreSpent}',
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onErrorContainer, height: 1.5),
                           ),
                         ],
@@ -696,7 +697,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    catBudget.label,
+                    catBudget.labelIn(AppLocalizations.of(context).locale.languageCode),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -883,7 +884,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
                       border: Border.all(color: selected ? scheme.primary : scheme.outline),
                     ),
                     child: Text(
-                      category.mainCategory,
+                      categoryLabel(context, category.mainCategory, category.nameMy),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -903,7 +904,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
               runSpacing: 8,
               children: [
                 _subCategoryChip(localizations.allNoFilter, null),
-                for (final choice in _main!.subChoices) _subCategoryChip(choice.$1, choice),
+                for (final choice in _main!.subChoices) _subCategoryChip(categoryLabel(context, choice.$1, _main!.subById(choice.$2)?.nameMy), choice),
               ],
             ),
           ],

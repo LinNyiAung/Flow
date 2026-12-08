@@ -1,5 +1,6 @@
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/plan_status.dart';
@@ -930,7 +931,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    catBudget.label,
+                    catBudget.labelIn(AppLocalizations.of(context).locale.languageCode),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1115,7 +1116,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
                       border: Border.all(color: selected ? scheme.primary : scheme.outline),
                     ),
                     child: Text(
-                      category.mainCategory,
+                      categoryLabel(context, category.mainCategory, category.nameMy),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -1135,7 +1136,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
               runSpacing: 8,
               children: [
                 _subCategoryChip(localizations.allNoFilter, null),
-                for (final choice in _main!.subChoices) _subCategoryChip(choice.$1, choice),
+                for (final choice in _main!.subChoices) _subCategoryChip(categoryLabel(context, choice.$1, _main!.subById(choice.$2)?.nameMy), choice),
               ],
             ),
           ],

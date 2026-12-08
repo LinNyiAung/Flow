@@ -8,6 +8,8 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/transactions/transfer_detail_view.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -185,6 +187,26 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   }
 
 
+  /// The Myanmar names of the chosen main and sub, for display only: found by
+  /// the chosen sub's id, else by the English names; an entry's own category
+  /// that is no longer in the list (hidden) keeps the names the entry carries.
+  (String?, String?) _chosenNamesMy() {
+    for (final cat in _categories) {
+      final byId = cat.subById(_selectedCategoryId);
+      if (byId != null) return (cat.nameMy, byId.nameMy);
+    }
+    for (final cat in _categories) {
+      if (cat.mainCategory != _selectedMainCategory) continue;
+      final sub = cat.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
+      return (cat.nameMy, sub?.nameMy);
+    }
+    final t = widget.transaction;
+    if (_selectedMainCategory == t.mainCategory && _selectedSubCategory == t.subCategory) {
+      return (t.mainCategoryMy, t.subCategoryMy);
+    }
+    return (null, null);
+  }
+
   /// Whether [choice] under the main named [main] is the chosen category: by
   /// id, or by the names when either side has no id.
   bool _isChosen(String? main, (String, String?) choice) {
@@ -356,7 +378,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                viewingMain!,
+                                categoryLabel(context, viewingMain!, currentMainData?.nameMy),
                                 style: Theme.of(context).textTheme.titleMedium,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -399,10 +421,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                           color: scheme.secondaryContainer,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: Icon(Icons.category_rounded, size: 20, color: scheme.primary),
+                                        child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: scheme.primary),
                                       ),
                                       title: Text(
-                                        cat.mainCategory,
+                                        categoryLabel(context, cat.mainCategory, cat.nameMy),
                                         style: TextStyle(fontWeight: FontWeight.w600),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -426,7 +448,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                 final isSelected = _isChosen(viewingMain, choice);
                                 return ListTile(
                                   title: Text(
-                                    sub,
+                                    categoryLabel(context, sub,
+                                        currentMainData.subs.firstWhereOrNull((s) => s.name == sub)?.nameMy),
                                     style: TextStyle(fontWeight: FontWeight.w600),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -649,8 +672,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _selectedSubCategory ??
-                                        (_selectedMainCategory != null
+                                    _selectedSubCategory != null
+                                        ? categoryLabel(context, _selectedSubCategory!, _chosenNamesMy().$2)
+                                        : (_selectedMainCategory != null
                                             ? localizations.selectSubCategoryHint
                                             : localizations.chooseCategoryFallback),
                                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -659,7 +683,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    _selectedMainCategory ?? localizations.categoryAndSubCategoryFallback,
+                                    _selectedMainCategory != null
+                                        ? categoryLabel(context, _selectedMainCategory!, _chosenNamesMy().$1)
+                                        : localizations.categoryAndSubCategoryFallback,
                                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
