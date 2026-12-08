@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/widgets.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/services/api_service.dart';

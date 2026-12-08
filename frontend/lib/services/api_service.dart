@@ -620,11 +620,28 @@ class ApiService {
     final reported = code == noFamilyCode && bookMode == BookMode.family && onNoFamily != null;
     if (reported) onNoFamily();
     return ApiException(
-      errorMessage(response, fallback),
+      _categoryErrorMessage(code, errorMessage(response, fallback)),
       statusCode: response.statusCode,
       code: code,
       reported: reported,
     );
+  }
+
+  /// The server's refusals of a category (422 `unknown_category` and
+  /// `category_hidden`) come in English; in the app's language they read as
+  /// [_strings] say. A batch's "Transaction #2: " lead is kept.
+  static String _categoryErrorMessage(String? code, String serverMessage) {
+    final String text;
+    switch (code) {
+      case 'unknown_category':
+        text = _strings.errorCategoryUnavailable;
+      case 'category_hidden':
+        text = _strings.errorCategoryHidden;
+      default:
+        return serverMessage;
+    }
+    final lead = RegExp(r'^Transaction #\d+[^:]*: ').firstMatch(serverMessage)?.group(0) ?? '';
+    return '$lead$text';
   }
 
   static Future<String?> getToken() async {

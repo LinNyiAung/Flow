@@ -1092,6 +1092,8 @@ class AppLocalizations {
       'todayLabel': 'Today',
       'errorRequestTimedOut': 'The request timed out. Please check your connection and try again.',
       'errorNetworkUnreachable': 'Could not reach the server. Please check your internet connection.',
+      'errorCategoryUnavailable': 'That category is no longer available. Please choose another one.',
+      'errorCategoryHidden': 'That category has been hidden. Please choose another one.',
       'sessionExpiredSignInAgain': 'Your session has expired. Please sign in again.',
       'insightsServerError': 'Our insights service is having trouble right now. Please try again in a moment.',
       'insightsRateLimited': 'You have generated insights too many times. Please try again later.',
@@ -2404,6 +2406,8 @@ class AppLocalizations {
       'todayLabel': 'ယနေ့',
       'errorRequestTimedOut': 'တုံ့ပြန်မှု အချိန်ကုန်သွားပါသည်။ အင်တာနက်ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။',
       'errorNetworkUnreachable': 'ဆာဗာသို့ ချိတ်ဆက်၍ မရပါ။ အင်တာနက်ချိတ်ဆက်မှုကို စစ်ဆေးပါ။',
+      'errorCategoryUnavailable': 'ထိုအမျိုးအစားကို မရရှိနိုင်တော့ပါ။ အခြားတစ်ခု ရွေးပါ။',
+      'errorCategoryHidden': 'ထိုအမျိုးအစားကို ဖျောက်ထားပါသည်။ အခြားတစ်ခု ရွေးပါ။',
       'sessionExpiredSignInAgain': 'သင်၏ အကောင့်ဝင်ထားမှု သက်တမ်းကုန်သွားပါပြီ။ ကျေးဇူးပြု၍ ထပ်မံ ဝင်ရောက်ပါ။',
       'insightsServerError': 'သုံးသပ်ချက် ဝန်ဆောင်မှုတွင် ယခု အခက်အခဲရှိနေပါသည်။ ခဏအကြာတွင် ထပ်ကြိုးစားပါ။',
       'insightsRateLimited': 'သုံးသပ်ချက်များကို အကြိမ်များစွာ ထုတ်ယူပြီးပါပြီ။ နောက်မှ ထပ်ကြိုးစားပါ။',
@@ -3793,6 +3797,8 @@ class AppLocalizations {
   String get todayLabel => translate('todayLabel');
   String get errorRequestTimedOut => translate('errorRequestTimedOut');
   String get errorNetworkUnreachable => translate('errorNetworkUnreachable');
+  String get errorCategoryUnavailable => translate('errorCategoryUnavailable');
+  String get errorCategoryHidden => translate('errorCategoryHidden');
   String get sessionExpiredSignInAgain => translate('sessionExpiredSignInAgain');
   String get insightsServerError => translate('insightsServerError');
   String get insightsRateLimited => translate('insightsRateLimited');

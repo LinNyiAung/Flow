@@ -780,6 +780,31 @@ void main() {
     });
   });
 
+  group('the server\'s category refusals read in the app language', () {
+    http.Response refusal(String code, String message) => http.Response(
+        jsonEncode({'detail': {'code': code, 'message': message}}), 422,
+        headers: {'content-type': 'application/json'});
+    tearDown(() => ApiService.currentLanguage = 'en');
+
+    test('unknown_category and category_hidden are Myanmar for a Myanmar user and English otherwise', () {
+      final my = AppLocalizations(const Locale('my')), en = AppLocalizations(const Locale('en'));
+      ApiService.currentLanguage = 'my';
+      expect(ApiService.apiError(refusal('category_hidden', "The category 'Old' is hidden"), 'x').message,
+          my.errorCategoryHidden);
+      expect(ApiService.apiError(refusal('unknown_category', "Unknown category_id 'z' for outflow transactions"), 'x').message,
+          my.errorCategoryUnavailable);
+      expect(my.errorCategoryHidden, isNot(en.errorCategoryHidden));
+      ApiService.currentLanguage = 'en';
+      expect(ApiService.apiError(refusal('category_hidden', "The category 'Old' is hidden"), 'x').message,
+          en.errorCategoryHidden);
+      // The code stays for callers; a batch keeps the entry it is about; other 422s are untouched.
+      final batch = ApiService.apiError(refusal('category_hidden', "Transaction #2 (Lunch): The category 'Old' is hidden"), 'x');
+      expect(batch.code, 'category_hidden');
+      expect(batch.message, 'Transaction #2 (Lunch): ${en.errorCategoryHidden}');
+      expect(ApiService.apiError(refusal('something_else', 'Plain words'), 'x').message, 'Plain words');
+    });
+  });
+
   group('analytics and family rows group by id', () {
     test('analytics groups two entries with the same id under one category', () {
       // The same main, seen under two names (a rename between two fetches).
