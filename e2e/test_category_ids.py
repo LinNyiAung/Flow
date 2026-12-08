@@ -156,7 +156,9 @@ def section_migration():
         uid1, book1 = _seed_person(tag + "a")
         uid2, book2 = _seed_person(tag + "b")
         uids += [uid1, uid2]
-        parent = _entry(book1, "outflow", MAIN1, SUB1, 100, recurrence_enabled=True, recurrence_frequency="monthly")
+        # last created far in the future: a stub tick landing mid-test never finds an occurrence due, whatever today is
+        parent = _entry(book1, "outflow", MAIN1, SUB1, 100, recurrence_enabled=True, recurrence_frequency="monthly",
+                        recurrence_last_created_date="2099-01-01 00:00:00")
         _entry(book1, "outflow", MAIN1, SUB1, 100, parent_transaction_id=parent)
         _entry(book1, "outflow", MAIN2, SUB2, Decimal("33.33"))
         _entry(book1, "inflow", "Employment Income", "Salary", 5000)
@@ -1305,6 +1307,11 @@ def main():
         print(f"unknown section(s) {unknown}; choose from {list(SECTIONS)}")
         sys.exit(2)
     for name in wanted:
+        if name == "seed" and not os.environ.get("E2E_IN_SUITE"):
+            # section_seed empties transactions and budget_allocations of the shared stub DB: only safe as the suite's last file
+            print("[SKIP] seed section: it deletes every entry and budget line of the shared database; "
+                  "run it through run_backend_suite.py (or set E2E_IN_SUITE=1 on a throwaway database)", flush=True)
+            continue
         SECTIONS[name]()
     print(f"\n{failures} failure(s)", flush=True)
     sys.exit(1 if failures else 0)

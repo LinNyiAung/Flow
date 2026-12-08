@@ -67,8 +67,24 @@ def errlines(out, pats=("Error", "error", "Traceback", "Critical", "TypeError", 
     return [l for l in out.splitlines() if any(p in l for p in pats)][:6]
 
 
+def hold_ticks():
+    """Mark every local-time job as done for A and A's book for the days around today, so the stub server's 15-minute
+    tick leaves the fixtures alone (it creates due recurrences once past 06:00 local, which would take the "due" children
+    away from this test's own run). run_local_job ignores claims, so the direct runs below are unaffected."""
+    import local_jobs
+    db, today = __import__("pgcompat").get_db(), datetime.now(UTC).date()
+    for job in local_jobs.LOCAL_JOBS:
+        for offset in (-1, 0, 1):
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
+                   "ON CONFLICT DO NOTHING", job.id, A if job.subject == "person" else BOOK_A, today + timedelta(days=offset))
+
+
 async def main():
     now = datetime.now(UTC)
+    hold_ticks()
+    # A tick that ran before this test started may already have made children: put the parent back 3 days behind.
+    await T.delete_many({"parent_transaction_id": state["rec_parent"]})
+    await T.update_one({"_id": state["rec_parent"]}, {"$set": {"recurrence.last_created_date": now - timedelta(days=3)}})
 
     # ---------------- recurring transactions
     parent = await T.find_one({"_id": state["rec_parent"]})

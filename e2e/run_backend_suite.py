@@ -43,7 +43,7 @@ crashes = []
 timing = {}
 for name in SUITES:
     t0 = time.time()
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", E2E_IN_SUITE="1")  # test_category_ids' seed section needs this
     p = subprocess.run([PY, "-u", os.path.join(HERE, name + ".py")], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", env=env, cwd=HERE, timeout=1800)
     timing[name] = time.time() - t0
