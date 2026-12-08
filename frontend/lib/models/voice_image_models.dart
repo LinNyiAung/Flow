@@ -49,6 +49,9 @@ class ExtractedTransactionData {
   final TransactionType type;
   final String mainCategory;
   final String subCategory;
+
+  /// The sub category's id when the server knows it; null from an older one.
+  final String? categoryId;
   final DateTime date;
   final String? description;
   final double amount;
@@ -64,6 +67,7 @@ class ExtractedTransactionData {
     required this.type,
     required this.mainCategory,
     required this.subCategory,
+    this.categoryId,
     required this.date,
     this.description,
     required this.amount,
@@ -80,6 +84,7 @@ class ExtractedTransactionData {
           : TransactionType.outflow,
       mainCategory: json['main_category'],
       subCategory: json['sub_category'],
+      categoryId: json['category_id'] as String?,
       date: parseWallClock(json['date']),
       description: json['description'],
       // The backend returns amount 0 / confidence 0 when the AI couldn't
@@ -104,6 +109,7 @@ class ExtractedTransactionData {
     TransactionType? type,
     String? mainCategory,
     String? subCategory,
+    Object? categoryId = _unset,
     DateTime? date,
     Object? description = _unset,
     double? amount,
@@ -116,6 +122,7 @@ class ExtractedTransactionData {
       type: type ?? this.type,
       mainCategory: mainCategory ?? this.mainCategory,
       subCategory: subCategory ?? this.subCategory,
+      categoryId: identical(categoryId, _unset) ? this.categoryId : categoryId as String?,
       date: date ?? this.date,
       description: identical(description, _unset) ? this.description : description as String?,
       amount: amount ?? this.amount,
@@ -131,6 +138,7 @@ class ExtractedTransactionData {
       'type': type.name,
       'main_category': mainCategory,
       'sub_category': subCategory,
+      if (categoryId != null) 'category_id': categoryId,
       'date': toWallClockString(date),
       'description': description,
       'amount': amount,

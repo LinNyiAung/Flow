@@ -8,6 +8,7 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -246,22 +247,12 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> {
     }
   }
 
-  String? _validateDuplicateCategory(String mainCategory, String? subCategory) {
+  String? _validateDuplicateCategory(CategoryBudget candidate) {
     final localizations = AppLocalizations.of(context);
+    // The same category, by id (names from an older server).
     for (var existingCat in _categoryBudgets) {
-      final existingMain = existingCat.mainCategory;
-      final existingSubStr = existingCat.subCategory;
-
-      if (existingMain == mainCategory) {
-        if ((subCategory == null || subCategory == 'All') &&
-            existingSubStr == null) {
-          return localizations.categoryAlreadyExists;
-        }
-        if (subCategory != null &&
-            subCategory != 'All' &&
-            existingSubStr == subCategory) {
-          return localizations.categoryAlreadyExists;
-        }
+      if (sameBudgetLine(existingCat, candidate)) {
+        return localizations.categoryAlreadyExists;
       }
     }
     return null;
@@ -972,7 +963,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> {
 class _CategoryCapSheet extends StatefulWidget {
   final String title;
   final CategoryBudget? initialCategory;
-  final String? Function(String mainCategory, String? subCategory) validateDuplicate;
+  final String? Function(CategoryBudget candidate) validateDuplicate;
   final void Function(CategoryBudget) onSave;
 
   const _CategoryCapSheet({
@@ -988,8 +979,10 @@ class _CategoryCapSheet extends StatefulWidget {
 
 class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   final _amountController = TextEditingController();
-  String? _selectedMainCategory;
+  Category? _main;
+  String? get _selectedMainCategory => _main?.mainCategory;
   String? _selectedSubCategory;
+  String? _selectedSubId;
   List<Category> _categories = [];
   bool _isLoadingCategories = false;
   String? _amountError;
@@ -1014,24 +1007,12 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
         _isLoadingCategories = false;
 
         if (widget.initialCategory != null) {
-          final categoryName = widget.initialCategory!.mainCategory;
-          final initialSub = widget.initialCategory!.subCategory;
-          if (initialSub != null) {
-            final mainCat = categoryName;
-            final subCat = initialSub;
-
-            if (_categories.any((cat) => cat.mainCategory == mainCat)) {
-              _selectedMainCategory = mainCat;
-              final mainCategory = _categories.firstWhere((cat) => cat.mainCategory == mainCat);
-              if (mainCategory.subCategories.contains(subCat)) {
-                _selectedSubCategory = subCat;
-              }
-            }
-          } else {
-            if (_categories.any((cat) => cat.mainCategory == categoryName)) {
-              _selectedMainCategory = categoryName;
-              _selectedSubCategory = null;
-            }
+          // By id: a renamed category is still found, under its current name.
+          final match = matchBudgetLine(_categories, widget.initialCategory!);
+          if (match != null) {
+            _main = match.main;
+            _selectedSubCategory = match.subName;
+            _selectedSubId = match.subId;
           }
         }
       });
@@ -1069,22 +1050,27 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     }
     setState(() => _amountError = null);
 
-    final error = widget.validateDuplicate(_selectedMainCategory!, _selectedSubCategory);
+    final candidate = CategoryBudget(
+      // A main's id for a main-only line, else the sub's id.
+      categoryId: _selectedSubCategory == null ? _main!.id : _selectedSubId,
+      mainCategory: _main!.mainCategory,
+      subCategory: _selectedSubCategory,
+      mainCategoryMy: _main!.nameMy,
+      subCategoryMy: _selectedSubCategory == null
+          ? null
+          : _main!.subById(_selectedSubId)?.nameMy,
+      allocatedAmount: amount,
+      spentAmount: 0,
+      percentageUsed: 0,
+      isExceeded: false,
+    );
+    final error = widget.validateDuplicate(candidate);
     if (error != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
       return;
     }
 
-    widget.onSave(
-      CategoryBudget(
-        mainCategory: _selectedMainCategory!,
-        subCategory: _selectedSubCategory,
-        allocatedAmount: amount,
-        spentAmount: 0,
-        percentageUsed: 0,
-        isExceeded: false,
-      ),
-    );
+    widget.onSave(candidate);
     Navigator.pop(context);
   }
 
@@ -1112,12 +1098,13 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
               spacing: 8,
               runSpacing: 8,
               children: _categories.map((category) {
-                final selected = _selectedMainCategory == category.mainCategory;
+                final selected = identical(_main, category);
                 return GestureDetector(
                   onTap: () {
                     setState(() {
-                      _selectedMainCategory = category.mainCategory;
+                      _main = category;
                       _selectedSubCategory = null;
+                      _selectedSubId = null;
                     });
                   },
                   child: Container(
@@ -1148,13 +1135,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
               runSpacing: 8,
               children: [
                 _subCategoryChip(localizations.allNoFilter, null),
-                for (final sub in _categories
-                    .firstWhere(
-                      (cat) => cat.mainCategory == _selectedMainCategory,
-                      orElse: () => Category(mainCategory: '', subCategories: []),
-                    )
-                    .subCategories)
-                  _subCategoryChip(sub, sub),
+                for (final choice in _main!.subChoices) _subCategoryChip(choice.$1, choice),
               ],
             ),
           ],
@@ -1186,11 +1167,19 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     );
   }
 
-  Widget _subCategoryChip(String label, String? value) {
-    final selected = _selectedSubCategory == value;
+  /// [choice] is (name, id), or null for "All" (the whole main category).
+  Widget _subCategoryChip(String label, (String, String?)? choice) {
+    final selected = choice == null
+        ? _selectedSubCategory == null
+        : (choice.$2 != null && _selectedSubId != null
+            ? choice.$2 == _selectedSubId
+            : choice.$1 == _selectedSubCategory);
     final scheme = Theme.of(context).colorScheme;
     return GestureDetector(
-      onTap: () => setState(() => _selectedSubCategory = value),
+      onTap: () => setState(() {
+        _selectedSubCategory = choice?.$1;
+        _selectedSubId = choice?.$2;
+      }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
         decoration: BoxDecoration(

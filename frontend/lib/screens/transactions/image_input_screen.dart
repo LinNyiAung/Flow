@@ -208,6 +208,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
       type: _extractedData!.type,
       mainCategory: _extractedData!.mainCategory,
       subCategory: _extractedData!.subCategory,
+      categoryId: _extractedData!.categoryId,
       date: _extractedData!.date,
       description: _extractedData!.description,
       amount: _extractedData!.amount,

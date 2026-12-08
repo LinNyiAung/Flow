@@ -99,22 +99,46 @@ class FamilySpendingOverview {
 
 class SubCategorySpending {
   final String subCategory;
-  final double amount;
-  const SubCategorySpending({required this.subCategory, required this.amount});
 
-  factory SubCategorySpending.fromJson(Map<String, dynamic> json) =>
-      SubCategorySpending(subCategory: _string(json['sub_category']) ?? '', amount: _double(json['amount']));
+  /// The sub category's id; null from an older server.
+  final String? categoryId;
+  final String? subCategoryMy;
+  final double amount;
+  const SubCategorySpending({required this.subCategory, this.categoryId, this.subCategoryMy, required this.amount});
+
+  /// Identifies the row: two rows can share a label, never an id.
+  String get rowKey => categoryId ?? subCategory;
+
+  factory SubCategorySpending.fromJson(Map<String, dynamic> json) => SubCategorySpending(
+      subCategory: _string(json['sub_category']) ?? '',
+      categoryId: _string(json['category_id']),
+      subCategoryMy: _string(json['sub_category_my']),
+      amount: _double(json['amount']));
 }
 
 /// One main category of a person's month (their share of each entry).
 class CategorySpending {
   final String mainCategory;
+
+  /// The main category's id; null from an older server.
+  final String? mainCategoryId;
+  final String? mainCategoryMy;
   final double amount;
   final List<SubCategorySpending> subCategories;
-  const CategorySpending({required this.mainCategory, required this.amount, this.subCategories = const []});
+  const CategorySpending(
+      {required this.mainCategory,
+      this.mainCategoryId,
+      this.mainCategoryMy,
+      required this.amount,
+      this.subCategories = const []});
+
+  /// Identifies the row: two rows can share a label, never an id.
+  String get rowKey => mainCategoryId ?? mainCategory;
 
   factory CategorySpending.fromJson(Map<String, dynamic> json) => CategorySpending(
         mainCategory: _string(json['main_category']) ?? '',
+        mainCategoryId: _string(json['main_category_id']),
+        mainCategoryMy: _string(json['main_category_my']),
         amount: _double(json['amount']),
         subCategories: _maps(json['sub_categories']).map(SubCategorySpending.fromJson).toList(),
       );
@@ -138,6 +162,10 @@ class SpendingEntry {
   final DateTime date;
   final String mainCategory;
   final String subCategory;
+  final String? categoryId;
+  final String? mainCategoryId;
+  final String? mainCategoryMy;
+  final String? subCategoryMy;
   final String? description;
 
   /// The whole entry.
@@ -154,6 +182,10 @@ class SpendingEntry {
     required this.date,
     required this.mainCategory,
     required this.subCategory,
+    this.categoryId,
+    this.mainCategoryId,
+    this.mainCategoryMy,
+    this.subCategoryMy,
     this.description,
     required this.amount,
     required this.share,
@@ -165,6 +197,10 @@ class SpendingEntry {
         date: DateTime.tryParse(_string(json['date']) ?? '') ?? DateTime(1970),
         mainCategory: _string(json['main_category']) ?? '',
         subCategory: _string(json['sub_category']) ?? '',
+        categoryId: _string(json['category_id']),
+        mainCategoryId: _string(json['main_category_id']),
+        mainCategoryMy: _string(json['main_category_my']),
+        subCategoryMy: _string(json['sub_category_my']),
         description: _string(json['description']),
         amount: _double(json['amount']),
         share: _double(json['share']),

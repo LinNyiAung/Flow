@@ -1225,6 +1225,7 @@ class ApiService {
     required TransactionType type,
     required String mainCategory,
     required String subCategory,
+    String? categoryId,
     required DateTime date,
     String? description,
     required double amount,
@@ -1239,6 +1240,8 @@ class ApiService {
       'type': type.name,
       'main_category': mainCategory,
       'sub_category': subCategory,
+      // The id wins on the server; the names stay for an older server.
+      if (categoryId != null) 'category_id': categoryId,
       'date': toWallClockString(date),
       'description': description,
       'amount': amount,
@@ -1385,6 +1388,7 @@ class ApiService {
     TransactionType? type,
     String? mainCategory,
     String? subCategory,
+    String? categoryId,
     DateTime? date,
     String? description,
     double? amount,
@@ -1398,6 +1402,7 @@ class ApiService {
     if (type != null) updateData['type'] = type.name;
     if (mainCategory != null) updateData['main_category'] = mainCategory;
     if (subCategory != null) updateData['sub_category'] = subCategory;
+    if (categoryId != null) updateData['category_id'] = categoryId;
     if (date != null) updateData['date'] = toWallClockString(date);
     if (description != null) updateData['description'] = description;
     if (amount != null) updateData['amount'] = amount;

@@ -103,6 +103,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   TransactionType _selectedType = TransactionType.outflow; // Default to outflow (expense)
   String? _selectedMainCategory;
   String? _selectedSubCategory;
+
+  /// The chosen sub category's id; null until chosen, or from an older server
+  /// that sends no ids (then the names go alone).
+  String? _selectedCategoryId;
   List<Category> _categories = []; // List to hold fetched categories
   bool _isLoadingCategories = false;
   DateTime _selectedDate = DateTime.now(); // Default date is today
@@ -144,6 +148,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       _selectedType = draft.type;
       _selectedMainCategory = draft.mainCategory;
       _selectedSubCategory = draft.subCategory;
+      _selectedCategoryId = draft.categoryId;
       _selectedDate = draft.date;
       _descriptionController.text = draft.description?.trim() ?? '';
       _selectedCurrency = draft.currency;
@@ -186,6 +191,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         if (!keepDraftCategory) {
           _selectedMainCategory = null;
           _selectedSubCategory = null;
+          _selectedCategoryId = null;
         }
         _isLoadingCategories = false;
       });
@@ -209,15 +215,25 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   /// shortcuts below the category row. No usage-frequency data exists, so
   /// this takes the first sub-category of each main category rather than
   /// fabricating a "most used" ranking.
-  List<(String, String)> _quickPickSubCategories() {
-    final picks = <(String, String)>[];
+  List<(String, String, String?)> _quickPickSubCategories() {
+    final picks = <(String, String, String?)>[];
     for (final cat in _categories) {
-      if (cat.subCategories.isNotEmpty) {
-        picks.add((cat.mainCategory, cat.subCategories.first));
+      if (cat.subs.isNotEmpty) {
+        picks.add((cat.mainCategory, cat.subs.first.name, cat.subs.first.id));
+      } else if (cat.subCategories.isNotEmpty) {
+        picks.add((cat.mainCategory, cat.subCategories.first, null));
       }
       if (picks.length >= 6) break;
     }
     return picks;
+  }
+
+
+  /// Whether [choice] under the main named [main] is the chosen category: by
+  /// id, or by the names when either side has no id.
+  bool _isChosen(String? main, (String, String?) choice) {
+    if (choice.$2 != null && _selectedCategoryId != null) return choice.$2 == _selectedCategoryId;
+    return main == _selectedMainCategory && choice.$1 == _selectedSubCategory;
   }
 
   // Function to show the date picker dialog
@@ -492,11 +508,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                   },
                                 ))
                           : ListView.separated(
-                              itemCount: currentMainData?.subCategories.length ?? 0,
+                              itemCount: currentMainData == null ? 0 : currentMainData.subChoices.length,
                               separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
                               itemBuilder: (context, index) {
-                                final sub = currentMainData!.subCategories[index];
-                                final isSelected = viewingMain == _selectedMainCategory && sub == _selectedSubCategory;
+                                final choice = currentMainData!.subChoices[index];
+                                final sub = choice.$1;
+                                final isSelected = _isChosen(viewingMain, choice);
                                 return ListTile(
                                   title: Text(
                                     sub,
@@ -509,6 +526,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                     setState(() {
                                       _selectedMainCategory = viewingMain;
                                       _selectedSubCategory = sub;
+                                      _selectedCategoryId = choice.$2;
                                     });
                                     Navigator.pop(sheetContext);
                                   },
@@ -867,6 +885,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                             onPressed: () => setState(() {
                               _selectedMainCategory = pick.$1;
                               _selectedSubCategory = pick.$2;
+                              _selectedCategoryId = pick.$3;
                             }),
                           ),
                         );
@@ -1102,6 +1121,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             _selectedType = type;
             _selectedMainCategory = null;
             _selectedSubCategory = null;
+            _selectedCategoryId = null;
           });
           _loadCategories();
         }
@@ -1328,6 +1348,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           type: _selectedType,
           mainCategory: _selectedMainCategory,
           subCategory: _selectedSubCategory,
+          categoryId: _selectedCategoryId,
           date: _selectedDate,
           description: description,
           amount: amount,
@@ -1353,6 +1374,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       type: _selectedType,
       mainCategory: _selectedMainCategory!,
       subCategory: _selectedSubCategory!,
+      categoryId: _selectedCategoryId,
       date: _selectedDate,
       description: description,
       amount: amount,

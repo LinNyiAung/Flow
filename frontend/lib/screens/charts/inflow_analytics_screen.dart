@@ -7,6 +7,7 @@ import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -165,9 +166,9 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
   Map<String, double> _getCategoryData() {
     Map<String, double> categoryTotals = {};
 
-    for (var transaction in _filteredTransactions) {
-      categoryTotals[transaction.mainCategory] =
-          (categoryTotals[transaction.mainCategory] ?? 0) + transaction.amount;
+    // Grouped by the category's id, shown under its name.
+    for (final group in groupByMainCategory(_filteredTransactions)) {
+      categoryTotals[group.label] = (categoryTotals[group.label] ?? 0) + group.amount;
     }
 
     return categoryTotals;
@@ -175,8 +176,8 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
 
   Map<String, int> _getCategoryCounts() {
     Map<String, int> counts = {};
-    for (var transaction in _filteredTransactions) {
-      counts[transaction.mainCategory] = (counts[transaction.mainCategory] ?? 0) + 1;
+    for (final group in groupByMainCategory(_filteredTransactions)) {
+      counts[group.label] = (counts[group.label] ?? 0) + group.count;
     }
     return counts;
   }

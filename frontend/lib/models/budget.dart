@@ -8,16 +8,24 @@ enum BudgetStatus { active, completed, exceeded, upcoming }
 
 
 class CategoryBudget {
+  /// A main's id for a main-only line, else the sub's id; null from an older
+  /// server.
+  final String? categoryId;
   final String mainCategory;
   final String? subCategory;
+  final String? mainCategoryMy;
+  final String? subCategoryMy;
   final double allocatedAmount;
   final double spentAmount;
   final double percentageUsed;
   final bool isExceeded;
 
   CategoryBudget({
+    this.categoryId,
     required this.mainCategory,
     this.subCategory,
+    this.mainCategoryMy,
+    this.subCategoryMy,
     required this.allocatedAmount,
     required this.spentAmount,
     required this.percentageUsed,
@@ -26,8 +34,11 @@ class CategoryBudget {
 
   factory CategoryBudget.fromJson(Map<String, dynamic> json) {
     return CategoryBudget(
+      categoryId: json['category_id'] as String?,
       mainCategory: json['main_category'],
       subCategory: json['sub_category'],
+      mainCategoryMy: json['main_category_my'] as String?,
+      subCategoryMy: json['sub_category_my'] as String?,
       allocatedAmount: json['allocated_amount'].toDouble(),
       spentAmount: json['spent_amount'].toDouble(),
       percentageUsed: json['percentage_used'].toDouble(),
@@ -40,6 +51,7 @@ class CategoryBudget {
 
   Map<String, dynamic> toJson() {
     return {
+      if (categoryId != null) 'category_id': categoryId,
       'main_category': mainCategory,
       'sub_category': subCategory,
       'allocated_amount': allocatedAmount,

@@ -1,5 +1,6 @@
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/utils/chart_buckets.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_locale.dart';
@@ -171,9 +172,9 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   Map<String, double> _getCategoryData() {
     Map<String, double> categoryTotals = {};
 
-    for (var transaction in _filteredTransactions) {
-      categoryTotals[transaction.mainCategory] =
-          (categoryTotals[transaction.mainCategory] ?? 0) + transaction.amount;
+    // Grouped by the category's id, shown under its name.
+    for (final group in groupByMainCategory(_filteredTransactions)) {
+      categoryTotals[group.label] = (categoryTotals[group.label] ?? 0) + group.amount;
     }
 
     final sortedEntries = categoryTotals.entries.toList()

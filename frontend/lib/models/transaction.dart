@@ -13,6 +13,13 @@ class Transaction {
   final TransactionType type;
   final String mainCategory;
   final String subCategory;
+
+  /// The sub category's id and its main's, and the Myanmar names; null from an
+  /// older server.
+  final String? categoryId;
+  final String? mainCategoryId;
+  final String? mainCategoryMy;
+  final String? subCategoryMy;
   final DateTime date;
   final String? description;
   final double amount;
@@ -38,6 +45,10 @@ class Transaction {
     required this.type,
     required this.mainCategory,
     required this.subCategory,
+    this.categoryId,
+    this.mainCategoryId,
+    this.mainCategoryMy,
+    this.subCategoryMy,
     required this.date,
     this.description,
     required this.amount,
@@ -63,6 +74,10 @@ class Transaction {
           : TransactionType.outflow,
       mainCategory: json['main_category'],
       subCategory: json['sub_category'],
+      categoryId: json['category_id'] as String?,
+      mainCategoryId: json['main_category_id'] as String?,
+      mainCategoryMy: json['main_category_my'] as String?,
+      subCategoryMy: json['sub_category_my'] as String?,
       date: parseWallClock(json['date']),
       description: json['description'],
       amount: json['amount'].toDouble(),
@@ -86,6 +101,7 @@ class Transaction {
       'type': type.name,
       'main_category': mainCategory,
       'sub_category': subCategory,
+      if (categoryId != null) 'category_id': categoryId,
       'date': toWallClockString(date),
       'description': description,
       'amount': amount,
@@ -169,16 +185,75 @@ class MultiCurrencyBalance {
   List<Currency> get currencies => balances.keys.toList();
 }
 
+/// One sub category of the picker: its permanent id, the English name and the
+/// Myanmar name (null when none was set).
+class SubCategory {
+  final String id;
+  final String name;
+  final String? nameMy;
+
+  const SubCategory({required this.id, required this.name, this.nameMy});
+
+  factory SubCategory.fromJson(Map<String, dynamic> json) => SubCategory(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        nameMy: json['name_my'] as String?,
+      );
+}
+
 class Category {
+  /// Null from an older server.
+  final String? id;
   final String mainCategory;
+  final String? nameMy;
+  final String? icon;
   final List<String> subCategories;
 
-  Category({required this.mainCategory, required this.subCategories});
+  /// The subs with their ids; empty from an older server (use [subCategories]).
+  final List<SubCategory> subs;
+
+  Category({
+    this.id,
+    required this.mainCategory,
+    this.nameMy,
+    this.icon,
+    required this.subCategories,
+    this.subs = const [],
+  });
 
   factory Category.fromJson(Map<String, dynamic> json) {
+    final subs = (json['subs'] is List)
+        ? (json['subs'] as List).whereType<Map>().map((s) => SubCategory.fromJson(Map<String, dynamic>.from(s))).toList()
+        : <SubCategory>[];
     return Category(
+      id: json['id'] as String?,
       mainCategory: json['main_category'],
+      nameMy: json['name_my'] as String?,
+      icon: json['icon'] as String?,
       subCategories: List<String>.from(json['sub_categories']),
+      subs: subs,
     );
+  }
+
+  /// The id of the sub named [name] (null from an older server).
+  String? subIdFor(String name) {
+    for (final s in subs) {
+      if (s.name == name) return s.id;
+    }
+    return null;
+  }
+
+  /// The subs as (name, id) for a picker; the id is null from an older server.
+  List<(String, String?)> get subChoices => subs.isNotEmpty
+      ? [for (final s in subs) (s.name, s.id)]
+      : [for (final n in subCategories) (n, null)];
+
+  /// The sub with id [id], or null.
+  SubCategory? subById(String? id) {
+    if (id == null) return null;
+    for (final s in subs) {
+      if (s.id == id) return s;
+    }
+    return null;
   }
 }

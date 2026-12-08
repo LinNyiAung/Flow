@@ -145,14 +145,14 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
 
   List<Widget> _category(CategorySpending c, Currency currency) {
     final scheme = Theme.of(context).colorScheme;
-    final open = _open.contains(c.mainCategory);
+    final open = _open.contains(c.rowKey);
     return [
       InkWell(
-        key: Key('family-person-category-${c.mainCategory}'),
+        key: Key('family-person-category-${c.rowKey}'),
         borderRadius: BorderRadius.circular(8),
         onTap: c.subCategories.isEmpty
             ? null
-            : () => setState(() => open ? _open.remove(c.mainCategory) : _open.add(c.mainCategory)),
+            : () => setState(() => open ? _open.remove(c.rowKey) : _open.add(c.rowKey)),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(children: [
@@ -166,7 +166,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
       if (open)
         for (final s in c.subCategories)
           Padding(
-            key: Key('family-person-sub-${s.subCategory}'),
+            key: Key('family-person-sub-${s.rowKey}'),
             padding: const EdgeInsets.only(left: 16, right: 18, bottom: 6),
             child: Row(children: [
               Expanded(child: Text(s.subCategory, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant))),

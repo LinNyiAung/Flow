@@ -48,6 +48,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   late TransactionType _selectedType;
   String? _selectedMainCategory;
   String? _selectedSubCategory;
+
+  /// The chosen sub category's id; null from an older server (names go alone).
+  String? _selectedCategoryId;
   List<Category> _categories = []; // List to hold fetched categories
   bool _isLoadingCategories = false;
   late DateTime _selectedDate; // Will be initialized with the transaction's date
@@ -94,6 +97,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     _selectedType = widget.transaction.type;
     _selectedMainCategory = widget.transaction.mainCategory;
     _selectedSubCategory = widget.transaction.subCategory;
+    _selectedCategoryId = widget.transaction.categoryId;
     _selectedDate = widget.transaction.date; // Initialize with the transaction's date
     _recurrence = widget.transaction.recurrence;
     _selectedCurrency = widget.transaction.currency;
@@ -115,19 +119,42 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       // Validate and re-select categories if they exist in the new list
       String? validatedMainCategory;
       String? validatedSubCategory;
+      String? validatedCategoryId;
 
-      if (_selectedMainCategory != null && categories.isNotEmpty) {
-        final matchingCategory = categories.firstWhereOrNull(
-          (cat) => cat.mainCategory == _selectedMainCategory,
-        );
-
-        if (matchingCategory != null) {
-          validatedMainCategory = matchingCategory.mainCategory; // Keep the valid main category
-          if (_selectedSubCategory != null) {
-            // Check if the previously selected sub-category is still valid
-            if (matchingCategory.subCategories.contains(_selectedSubCategory)) {
-              validatedSubCategory = _selectedSubCategory; // Keep the valid sub-category
+      if (categories.isNotEmpty) {
+        // By id when the entry and the list have ids (a renamed category is
+        // still found, under its current name), else by the names.
+        final selectedId = _selectedCategoryId;
+        Category? matchingCategory;
+        SubCategory? matchingSub;
+        if (selectedId != null) {
+          for (final cat in categories) {
+            final sub = cat.subById(selectedId);
+            if (sub != null) {
+              matchingCategory = cat;
+              matchingSub = sub;
+              break;
             }
+          }
+        }
+        if (matchingCategory == null && _selectedMainCategory != null) {
+          matchingCategory = categories.firstWhereOrNull(
+            (cat) => cat.mainCategory == _selectedMainCategory,
+          );
+          if (matchingCategory != null && _selectedSubCategory != null) {
+            matchingSub = matchingCategory.subs.firstWhereOrNull((s) => s.name == _selectedSubCategory);
+            if (matchingSub == null && matchingCategory.subCategories.contains(_selectedSubCategory)) {
+              // An older server: names only.
+              validatedMainCategory = matchingCategory.mainCategory;
+              validatedSubCategory = _selectedSubCategory;
+            }
+          }
+        }
+        if (matchingCategory != null && validatedMainCategory == null) {
+          validatedMainCategory = matchingCategory.mainCategory; // Keep the valid main category
+          if (matchingSub != null) {
+            validatedSubCategory = matchingSub.name;
+            validatedCategoryId = matchingSub.id;
           }
         }
       }
@@ -136,6 +163,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         _categories = categories;
         _selectedMainCategory = validatedMainCategory; // Update with validated category
         _selectedSubCategory = validatedSubCategory; // Update with validated sub-category
+        _selectedCategoryId = validatedCategoryId;
         _isLoadingCategories = false;
       });
     } catch (e) {
@@ -145,6 +173,14 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         print("Error loading categories: $e"); // Log error for debugging
       });
     }
+  }
+
+
+  /// Whether [choice] under the main named [main] is the chosen category: by
+  /// id, or by the names when either side has no id.
+  bool _isChosen(String? main, (String, String?) choice) {
+    if (choice.$2 != null && _selectedCategoryId != null) return choice.$2 == _selectedCategoryId;
+    return main == _selectedMainCategory && choice.$1 == _selectedSubCategory;
   }
 
   // Function to show the date picker dialog
@@ -373,11 +409,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                   },
                                 ))
                           : ListView.separated(
-                              itemCount: currentMainData?.subCategories.length ?? 0,
+                              itemCount: currentMainData == null ? 0 : currentMainData.subChoices.length,
                               separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
                               itemBuilder: (context, index) {
-                                final sub = currentMainData!.subCategories[index];
-                                final isSelected = viewingMain == _selectedMainCategory && sub == _selectedSubCategory;
+                                final choice = currentMainData!.subChoices[index];
+                                final sub = choice.$1;
+                                final isSelected = _isChosen(viewingMain, choice);
                                 return ListTile(
                                   title: Text(
                                     sub,
@@ -390,6 +427,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                     setState(() {
                                       _selectedMainCategory = viewingMain;
                                       _selectedSubCategory = sub;
+                                      _selectedCategoryId = choice.$2;
                                     });
                                     Navigator.pop(sheetContext);
                                   },
@@ -916,6 +954,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             _selectedType = type;
             _selectedMainCategory = null;
             _selectedSubCategory = null;
+            _selectedCategoryId = null;
           });
           _loadCategories();
         }
@@ -1262,6 +1301,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       type: _selectedType,
       mainCategory: _selectedMainCategory!,
       subCategory: _selectedSubCategory!,
+      categoryId: _selectedCategoryId,
       date: _selectedDate,
       // Always sent: an empty string tells the server to clear the note.
       description: _descriptionController.text.trim(),

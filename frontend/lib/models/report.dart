@@ -7,6 +7,12 @@ enum ReportPeriod { week, month, year, custom }
 class CategoryBreakdown {
   final String category;
   final String mainCategory; // NEW - Add this field
+
+  /// The sub category's id and its main's; null from an older server.
+  final String? categoryId;
+  final String? mainCategoryId;
+  final String? mainCategoryMy;
+  final String? subCategoryMy;
   final double amount;
   final double percentage;
   final int transactionCount;
@@ -14,6 +20,10 @@ class CategoryBreakdown {
   CategoryBreakdown({
     required this.category,
     required this.mainCategory, // NEW
+    this.categoryId,
+    this.mainCategoryId,
+    this.mainCategoryMy,
+    this.subCategoryMy,
     required this.amount,
     required this.percentage,
     required this.transactionCount,
@@ -23,6 +33,10 @@ class CategoryBreakdown {
     return CategoryBreakdown(
       category: json['category'],
       mainCategory: json['main_category'], // NEW
+      categoryId: json['category_id'] as String?,
+      mainCategoryId: json['main_category_id'] as String?,
+      mainCategoryMy: json['main_category_my'] as String?,
+      subCategoryMy: json['sub_category_my'] as String?,
       amount: json['amount'].toDouble(),
       percentage: json['percentage'].toDouble(),
       transactionCount: json['transaction_count'],
