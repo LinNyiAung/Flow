@@ -9,7 +9,7 @@ import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/utils/category_names.dart';
-import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -37,7 +37,7 @@ class InflowAnalyticsScreen extends StatefulWidget {
   _InflowAnalyticsScreenState createState() => _InflowAnalyticsScreenState();
 }
 
-class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
+class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with CategoryIconsRefresh {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   TimePeriod _selectedPeriod = TimePeriod.monthly;
   DateTime? _customStartDate;
@@ -500,7 +500,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> {
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-                  child: Icon(iconForCategoryName(_categoryGroups[category]?.label ?? category), size: 18, color: accent),
+                  child: Icon(CategoryIconDirectory.iconFor(category, _categoryGroups[category]?.label ?? category), size: 18, color: accent),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

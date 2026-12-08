@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/screens/budgets/edit_budget_screen.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -23,7 +24,7 @@ class BudgetDetailScreen extends StatefulWidget {
   _BudgetDetailScreenState createState() => _BudgetDetailScreenState();
 }
 
-class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
+class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIconsRefresh {
   late Budget _budget;
   bool _isRefreshing = false;
   bool _isDeleting = false;
@@ -748,7 +749,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> {
                 height: 32,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(color: Theme.of(context).colorScheme.secondaryContainer, shape: BoxShape.circle),
-                child: Icon(iconForCategoryName(catBudget.label), color: statusColor, size: 18),
+                child: Icon(CategoryIconDirectory.iconFor(catBudget.mainId, catBudget.label), color: statusColor, size: 18),
               ),
               const SizedBox(width: 12),
               Expanded(

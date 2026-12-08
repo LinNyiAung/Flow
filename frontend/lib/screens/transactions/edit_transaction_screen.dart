@@ -187,6 +187,17 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   }
 
 
+  /// The icon of the chosen main (its icon key, found by the chosen sub's id,
+  /// else by the English name; a hidden main keeps the guess from its name).
+  IconData _chosenIcon() {
+    final name = _selectedMainCategory;
+    if (name == null) return Icons.category_rounded;
+    for (final cat in _categories) {
+      if (cat.subById(_selectedCategoryId) != null) return iconForCategory(cat.icon, name);
+    }
+    return iconForCategory(_categories.firstWhereOrNull((c) => c.mainCategory == name)?.icon, name);
+  }
+
   /// The Myanmar names of the chosen main and sub, for display only: found by
   /// the chosen sub's id, else by the English names; an entry's own category
   /// that is no longer in the list (hidden) keeps the names the entry carries.
@@ -669,7 +680,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         padding: const EdgeInsets.all(14),
                         child: Row(
                           children: [
-                            Icon(Icons.category_rounded, color: scheme.onSurface),
+                            Icon(_chosenIcon(), color: scheme.onSurface),
                             SizedBox(width: 14),
                             Expanded(
                               child: Column(

@@ -29,6 +29,13 @@ class CategoryBreakdown {
     required this.transactionCount,
   });
 
+  /// The sub's English name when [category] reads "Main > Sub" (what the server
+  /// sends), else null.
+  String? get subCategory {
+    final prefix = '$mainCategory > ';
+    return category.startsWith(prefix) ? category.substring(prefix.length) : null;
+  }
+
   factory CategoryBreakdown.fromJson(Map<String, dynamic> json) {
     return CategoryBreakdown(
       category: json['category'],

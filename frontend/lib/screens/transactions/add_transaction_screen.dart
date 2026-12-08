@@ -231,6 +231,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     return picks;
   }
 
+  /// The icon of the chosen main (its icon key, found by the chosen sub's id,
+  /// else by the English name); the generic one while nothing is chosen.
+  IconData _chosenIcon() {
+    final name = _selectedMainCategory;
+    if (name == null) return Icons.category_rounded;
+    for (final cat in _categories) {
+      if (cat.subById(_selectedCategoryId) != null) return iconForCategory(cat.icon, name);
+    }
+    return iconForCategory(_categories.firstWhereOrNull((c) => c.mainCategory == name)?.icon, name);
+  }
+
   /// The Myanmar names of the chosen main and sub, for display only: found by
   /// the chosen sub's id, else by the English names.
   (String?, String?) _chosenNamesMy() {
@@ -854,7 +865,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-                        child: Icon(Icons.category_rounded, color: scheme.onSecondaryContainer),
+                        child: Icon(_chosenIcon(), color: scheme.onSecondaryContainer),
                       ),
                       SizedBox(width: 14),
                       Expanded(

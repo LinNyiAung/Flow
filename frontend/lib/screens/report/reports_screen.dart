@@ -983,7 +983,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  categoryLabel(context, cat.category, cat.subCategoryMy),
+                  reportCategoryLabel(context, cat),
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1215,7 +1215,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         children: [
           Expanded(
             child: Text(
-              categoryLabel(context, cat.category, cat.subCategoryMy),
+              reportCategoryLabel(context, cat),
               style: const TextStyle(fontSize: 13),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

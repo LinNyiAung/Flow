@@ -14,7 +14,7 @@ import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
-import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/mascot.dart';
@@ -58,7 +58,7 @@ class TransactionsListScreen extends StatefulWidget {
   _TransactionsListScreenState createState() => _TransactionsListScreenState();
 }
 
-class _TransactionsListScreenState extends State<TransactionsListScreen> {
+class _TransactionsListScreenState extends State<TransactionsListScreen> with CategoryIconsRefresh {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final ScrollController _scrollController = ScrollController();
 
@@ -811,7 +811,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> {
     }
 
     return AppListRow(
-      icon: isTransfer ? Icons.swap_horiz_rounded : iconForCategoryName(transaction.mainCategory),
+      icon: isTransfer ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
       iconBg: isTransfer
           ? scheme.secondaryContainer
           : (isInflow ? scheme.primaryContainer : scheme.errorContainer),

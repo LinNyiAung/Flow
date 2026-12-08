@@ -6,7 +6,7 @@ import 'package:frontend/models/transaction.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
-import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:provider/provider.dart';
@@ -31,7 +31,7 @@ class EditBudgetScreen extends StatefulWidget {
   _EditBudgetScreenState createState() => _EditBudgetScreenState();
 }
 
-class _EditBudgetScreenState extends State<EditBudgetScreen> {
+class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsRefresh {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameController;
   late TextEditingController _descriptionController;
@@ -654,7 +654,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> {
               height: 36,
               alignment: Alignment.center,
               decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-              child: Icon(iconForCategoryName(catBudget.label), color: scheme.onSecondaryContainer, size: 20),
+              child: Icon(CategoryIconDirectory.iconFor(catBudget.mainId, catBudget.label), color: scheme.onSecondaryContainer, size: 20),
             ),
             const SizedBox(width: 12),
             // Name gets its own full-width line instead of sharing one with

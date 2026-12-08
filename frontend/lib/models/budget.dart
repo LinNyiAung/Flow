@@ -53,6 +53,10 @@ class CategoryBudget {
     );
   }
 
+  /// The id of the line's main (a main-only line's own id), for its icon; null
+  /// from an older server.
+  String? get mainId => mainCategoryId ?? (subCategory == null ? categoryId : null);
+
   /// Display text: "Main - Sub" for a sub line, "Main" for a main-only line.
   String get label => subCategory == null ? mainCategory : '$mainCategory - $subCategory';
 

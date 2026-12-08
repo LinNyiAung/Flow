@@ -10,7 +10,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
-import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -50,7 +50,7 @@ class CreateBudgetScreen extends StatefulWidget {
   _CreateBudgetScreenState createState() => _CreateBudgetScreenState();
 }
 
-class _CreateBudgetScreenState extends State<CreateBudgetScreen> {
+class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIconsRefresh {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
@@ -892,7 +892,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> {
               height: 36,
               alignment: Alignment.center,
               decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-              child: Icon(iconForCategoryName(catBudget.label), color: scheme.onSecondaryContainer, size: 20),
+              child: Icon(CategoryIconDirectory.iconFor(catBudget.mainId, catBudget.label), color: scheme.onSecondaryContainer, size: 20),
             ),
             const SizedBox(width: 12),
             // Name gets its own full-width line instead of sharing one with

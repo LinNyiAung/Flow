@@ -21,6 +21,7 @@ import 'package:frontend/screens/budgets/edit_budget_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_groups.dart';
 import 'package:http/http.dart' as http;
@@ -714,6 +715,23 @@ void main() {
       final line0 = provider.sent!.single;
       expect(line0.categoryId, 'main-bus');
       expect(line0.mainCategory, 'Transport');
+    });
+
+    testWidgets('a line\'s icon is its main\'s icon key, not a guess from the name', (tester) async {
+      // "Food & Daily Living" would guess a restaurant; the main's key (kept through a rename) says bus.
+      CategoryIconDirectory.loader = (_) async => [
+            Category(id: 'main-food', mainCategory: 'Meals', icon: 'bus', subCategories: const []),
+          ];
+      addTearDown(CategoryIconDirectory.reset);
+      await open(tester, [
+        line('Food & Daily Living', 300, id: 'main-food', mainId: 'main-food'),
+        line('Housing', 100, id: 'sub-x', sub: 'Rent', mainId: 'main-unlisted'),
+      ]);
+
+      expect(find.byIcon(Icons.directions_bus_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
+      // A main the list doesn't know keeps the name guess.
+      expect(find.byIcon(Icons.home_rounded), findsOneWidget);
     });
 
     testWidgets('a sub line is paired with its main by id when the total moves', (tester) async {

@@ -25,6 +25,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_event_bus.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/widgets/announcement_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -61,7 +62,7 @@ class HomeScreen extends StatefulWidget {
   _HomeScreenState createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
   StreamSubscription? _notificationSubscription;
   final GlobalKey<ScaffoldState> _scaffoldKey =
       GlobalKey<ScaffoldState>(); // Key for the Scaffold to open the drawer
@@ -1269,7 +1270,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                isTransfer ? Icons.swap_horiz_rounded : iconForCategoryName(transaction.mainCategory),
+                isTransfer ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
                 color: isTransfer ? scheme.onSecondaryContainer : ink,
               ),
             ),

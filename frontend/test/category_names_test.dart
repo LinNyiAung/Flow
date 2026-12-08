@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/report.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/auth_provider.dart';
@@ -15,6 +16,7 @@ import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
@@ -43,7 +45,7 @@ List<Category> _categories() => [
         id: 'main-food',
         mainCategory: 'Food & Daily Living',
         nameMy: _mainMy,
-        icon: 'restaurant',
+        icon: 'bus', // disagrees with the name guess (restaurant): proves the key is used
         subCategories: const ['Restaurants'],
         subs: const [SubCategory(id: 'sub-rest', name: 'Restaurants', nameMy: _subMy)],
       ),
@@ -75,6 +77,42 @@ void main() {
     expect(iconForCategory('no_such_icon', 'Food & Daily Living'), Icons.restaurant_rounded);
     expect(iconForCategory(null, 'Housing'), Icons.home_rounded);
     expect(iconForCategory(null, 'Zzz'), Icons.category_rounded);
+  });
+
+  testWidgets('a report row reads "Main > Sub" in Myanmar too, and in English', (tester) async {
+    final row = CategoryBreakdown(
+      category: 'Transportation > Bus',
+      mainCategory: 'Transportation',
+      mainCategoryMy: 'ခရီးသွားလာရေး',
+      subCategoryMy: 'ဘတ်စ်ကား',
+      amount: 5,
+      percentage: 10,
+      transactionCount: 1,
+    );
+    final noMy = CategoryBreakdown(
+        category: 'Transportation > Bus', mainCategory: 'Transportation', amount: 5, percentage: 10, transactionCount: 1);
+    final text = <String>[];
+    var current = <String>[];
+    for (final lang in ['my', 'en']) {
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(lang),
+        locale: Locale(lang),
+        localizationsDelegates: _delegates,
+        supportedLocales: const [Locale('en'), Locale('my')],
+        home: Builder(builder: (context) {
+          current = [reportCategoryLabel(context, row), reportCategoryLabel(context, noMy)];
+          return const SizedBox();
+        }),
+      ));
+      await tester.pumpAndSettle(); // the delegates load before the first build
+      text.addAll(current);
+    }
+    expect(text, [
+      'ခရီးသွားလာရေး > ဘတ်စ်ကား',
+      'Transportation > Bus',
+      'Transportation > Bus',
+      'Transportation > Bus',
+    ]);
   });
 
   group('picker and entry list', () {
@@ -109,7 +147,8 @@ void main() {
       expect(find.text('Food & Daily Living'), findsNothing);
       // A main without a Myanmar name keeps its English name; its icon comes from the key.
       expect(find.text('Other'), findsOneWidget);
-      expect(find.byIcon(Icons.restaurant_rounded), findsWidgets);
+      expect(find.byIcon(Icons.directions_bus_rounded), findsWidgets);
+      expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
       await tester.tap(find.text(_mainMy));
       await tester.pumpAndSettle();
       // Once in the sheet, once on the quick-pick chip behind it.
@@ -121,8 +160,13 @@ void main() {
       // The chosen category reads in Myanmar on the form too.
       expect(find.textContaining(_subMy), findsWidgets);
       expect(tester.takeException(), isNull);
+      // The selected-category card shows the main's icon (its key says bus, the name says restaurant).
+      expect(find.byIcon(Icons.directions_bus_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
 
-      // Entry list.
+      // Entry list: the icon comes from the main's current icon key, found by the entry's main id.
+      CategoryIconDirectory.loader = (_) async => _categories();
+      addTearDown(CategoryIconDirectory.reset);
       ApiService.httpClientOverride = MockClient((request) async => http.Response(
           jsonEncode([
             {
@@ -167,6 +211,8 @@ void main() {
       expect(find.textContaining(_mainMy), findsOneWidget);
       expect(find.textContaining('Restaurants'), findsNothing);
       expect(tester.takeException(), isNull);
+      expect(find.byIcon(Icons.directions_bus_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.restaurant_rounded), findsNothing);
     });
   });
 }
