@@ -44,6 +44,9 @@ FOOD, TRANSPORT = "outflow:food_daily_living", "outflow:transportation"
 CATCH_ALLS = ("outflow:other_adjustments/other_expenses", "outflow:other_adjustments",
               "inflow:other_income/other_income", "inflow:other_income")
 TRANSFERS = ("inflow:transfer/family_wallet", "inflow:transfer", "outflow:transfer/family_wallet", "outflow:transfer")
+# The balance-correction subs (accounts' "Set real balance" uses them): protected too.
+CORRECTIONS = ("outflow:other_adjustments/correction_adjustment", "inflow:other_income/correction_adjustment")
+CASH_WITHDRAWAL = "outflow:other_adjustments/cash_withdrawal"
 
 
 def check(ok, name, detail=""):
@@ -181,7 +184,7 @@ def _order(c, h, type_, parent_id, ids):
 def _db_tree(type_):
     """The editor's expected list straight from the table: mains then subs by position, transfer ones left out."""
     rows = sorted(db.sql("SELECT * FROM categories WHERE type = %s", type_), key=lambda r: (r["position"], r["id"]))
-    protected = set(CATCH_ALLS) | set(TRANSFERS)
+    protected = set(CATCH_ALLS) | set(TRANSFERS) | set(CORRECTIONS)
     out = []
     for m in [r for r in rows if r["parent_id"] is None and (r["key"] or "").split(":")[-1] != "transfer"]:
         subs = [{"id": s["id"], "name": s["name"], "name_my": s["name_my"], "hidden": s["hidden"],
@@ -502,9 +505,10 @@ def protected(c, admins, users, tag):
     u = _person(c, tag, users)
     listed = c.get(API, headers=ah).json()
     flags = {x["id"]: x["protected"] for t in listed.values() for m in t for x in [m] + m["subs"]}
-    want = {_cat(k)["id"] for k in CATCH_ALLS}
+    want = {_cat(k)["id"] for k in CATCH_ALLS + CORRECTIONS}
     check({i for i, p in flags.items() if p} == want,
-          f"{name}: exactly the catch-alls and their mains are listed as protected", {i for i, p in flags.items() if p})
+          f"{name}: exactly the catch-alls and their mains, and the correction subs, are listed as protected",
+          {i for i, p in flags.items() if p})
     rs = [_patch(c, ah, _cat(k)["id"], hidden=True) for k in CATCH_ALLS]
     check(all(_err(r, 409, "protected") for r in rs)
           and not any(_cat(k)["hidden"] for k in CATCH_ALLS),
@@ -723,11 +727,18 @@ def drafts():
                 want[s["key"]] = s.get("name_my")
         want[TRANSFER_KEYS[type_].split("/")[0]] = TRANSFER_MAIN_NAME_MY
         want[TRANSFER_KEYS[type_]] = TRANSFER_SUB_NAME_MY
+        want[cd.OWN_MOVE_KEYS[type_]] = cd.OWN_MOVE_SUB_NAME_MY
     n_subs = sum(1 for k in want if "/" in k)
-    check(mod is not None and getattr(mod, "down_revision", None) == REV_FINISH and frozen == want
-          and n_subs == 97 and all(want.values()),
-          "drafts: the migration's frozen copy equals the defaults (97 subs: 95 seeded and the 2 transfer ones, and "
-          "every main)", (mod and mod.down_revision, n_subs, frozen and set(frozen) ^ set(want)))
+    # The drafts migration predates the accounts one, which added the own-move subs and the inflow correction (with
+    # their Myanmar names) and dropped Cash Withdrawal from the defaults (an existing database keeps it, hidden).
+    added_later = set(cd.OWN_MOVE_KEYS.values()) | {cd.CORRECTION_KEYS["inflow"]}
+    cash_withdrawal = {CASH_WITHDRAWAL: "ငွေသား ထုတ်ယူမှု"}
+    want_frozen = {**{k: v for k, v in want.items() if k not in added_later}, **cash_withdrawal}
+    check(mod is not None and getattr(mod, "down_revision", None) == REV_FINISH and frozen == want_frozen
+          and n_subs == 99 and all(want.values()),
+          "drafts: the migration's frozen copy equals the defaults of its day (99 subs now: 95 seeded and the 4 "
+          "transfer ones, and every main)", (mod and mod.down_revision, n_subs, frozen and set(frozen) ^ set(want_frozen)))
+    want = {**want, **cash_withdrawal}  # at head the database has every default, and Cash Withdrawal hidden
     with_transfer = {k: [dict(m) for m in v] for k, v in DEFAULT_TREE.items()}
     for type_ in with_transfer:
         with_transfer[type_].append({"name_my": TRANSFER_MAIN_NAME_MY, "subs": [{"name_my": TRANSFER_SUB_NAME_MY}]})
@@ -751,6 +762,8 @@ def drafts():
 
     name = "drafts: every seeded category has a name_my after migration, and an admin-set name_my is not overwritten"
     snap = _snapshot()
+    # Going below the accounts migration deletes its categories; coming back up makes them again with new ids.
+    later_ids = {r["key"]: r["id"] for r in db.sql("SELECT key, id FROM categories WHERE key = ANY(%s)", sorted(added_later))}
     head = head_revision()
     tag = uuid.uuid4().hex[:6]
     groc, fuel = _cat(GROC), _cat(FUEL)
@@ -774,6 +787,8 @@ def drafts():
         ok, out = t.alembic("upgrade", "head")
         with t.connect() as conn:
             check(ok and t.current_revision(conn) == head, "drafts: the e2e database is left at head", out)
+        for key, old_id in later_ids.items():  # give the re-made rows their old ids back so _restore keeps them
+            db.sql("UPDATE categories SET id = %s WHERE key = %s AND id <> %s", old_id, key, old_id)
         _restore(snap)
         check(_snapshot() == snap, "drafts: the categories table is left as it was")
 

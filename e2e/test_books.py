@@ -143,8 +143,9 @@ def section_schema():
         stale_default = db.sql("SELECT ai_data_stale FROM books WHERE id = %s", book1)
         check(stale_default and stale_default[0]["ai_data_stale"] is False, "schema: books.ai_data_stale defaults to false")
 
-        check(_violates("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-                        "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now())", str(uuid.uuid4()), p1, groceries())
+        check(_violates("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+                        "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now(), %s)", str(uuid.uuid4()), p1, groceries(),
+                        db.account_id(book1, "usd"))
               == "ForeignKeyViolation", "schema: a person id where a book id belongs is refused (transactions.book_id FK)")
 
         db.sql("INSERT INTO goals (id, book_id, name, goal_type, target_amount) VALUES (%s, %s, 'G', 'savings', 100)", goal, book1)
@@ -412,8 +413,9 @@ def _check_upgraded(ids, sums, goals, label):
           (_sums("book_id", owner.values()), _remap(sums, owner)))
     check(_goal_totals("book_id", owner.values()) == _remap(goals, owner), f"migration ({label}): goal totals equal the recorded ones",
           (_goal_totals("book_id", owner.values()), _remap(goals, owner)))
-    legs = {r["id"]: r for r in db.sql("SELECT id, book_id, transfer_id, added_by_member_id FROM transactions WHERE id = ANY(%s)",
-                                       [ids["trA"], ids["trF"]])}
+    # at head the transfer_id is the legs' move_id (the accounts migration)
+    legs = {r["id"]: r for r in db.sql("SELECT id, book_id, move_id AS transfer_id, added_by_member_id FROM transactions "
+                                       "WHERE id = ANY(%s)", [ids["trA"], ids["trF"]])}
     check(len(legs) == 2 and legs[ids["trA"]]["transfer_id"] == legs[ids["trF"]]["transfer_id"] == ids["T"]
           and legs[ids["trA"]]["book_id"] == bA and legs[ids["trF"]]["book_id"] == bF
           and legs[ids["trF"]]["added_by_member_id"] == ids["MA"],
@@ -498,8 +500,9 @@ def _books_of(person_id=None, family_id=None):
 
 def _seed_tx(book_id, amount="10.00", type_="inflow"):
     tx_id = str(uuid.uuid4())
-    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-           "VALUES (%s, %s, %s, %s, %s, 'usd', now())", tx_id, book_id, type_, groceries(), Decimal(amount))
+    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+           "VALUES (%s, %s, %s, %s, %s, 'usd', now(), %s)", tx_id, book_id, type_, groceries(), Decimal(amount),
+           db.account_id(book_id, "usd"))
     return tx_id
 
 
@@ -881,9 +884,10 @@ def _join_family(c, owner, member):
 
 
 def _seed_outflow(book_id, amount, days_ago, category="Food & Daily Living"):
-    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-           "VALUES (%s, %s, 'outflow', %s, %s, 'usd', now() - %s * interval '1 day')",
-           str(uuid.uuid4()), book_id, db.category_id("outflow", category, "Groceries"), Decimal(str(amount)), days_ago)
+    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+           "VALUES (%s, %s, 'outflow', %s, %s, 'usd', now() - %s * interval '1 day', %s)",
+           str(uuid.uuid4()), book_id, db.category_id("outflow", category, "Groceries"), Decimal(str(amount)), days_ago,
+           db.account_id(book_id, "usd"))
 
 
 def section_jobs():
@@ -946,9 +950,10 @@ def section_jobs():
         now = datetime.now(UTC)
         window_end = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1)
         window_start = window_end.replace(day=1, hour=0, minute=0, second=0)
-        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-               "VALUES (%s, %s, 'outflow', %s, 20, 'usd', %s)",
-               str(uuid.uuid4()), fbook, groceries(), window_start + timedelta(days=3, hours=12))
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 20, 'usd', %s, %s)",
+               str(uuid.uuid4()), fbook, groceries(), window_start + timedelta(days=3, hours=12),
+               db.account_id(fbook, "usd"))
 
         def rollover(label):
             """A finished family budget (auto-create with AI) and the nightly rollover job -> (budget_auto_create calls

@@ -110,10 +110,12 @@ def section_chat():
         _entry(c, p, last_month_mid, 30000, sub="Restaurants")
         _entry(c, p, today - timedelta(days=200), 99000)
         # THB: only the leg of a transfer (as a move between the personal and the family wallet leaves)
+        move = str(uuid.uuid4())
+        db.sql("INSERT INTO money_moves (id, kind, created_by) VALUES (%s, 'family_wallet', %s)", move, p["id"])
         db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, "
-               "transfer_id) VALUES (%s, %s, 'inflow', %s, 50, 'thb', %s, %s)",
+               "move_id, account_id) VALUES (%s, %s, 'inflow', %s, 50, 'thb', %s, %s, %s)",
                str(uuid.uuid4()), p["book"], db.category_id("inflow", "Transfer", "Family wallet", transfer=True),
-               datetime.combine(today, datetime.min.time()), str(uuid.uuid4()))
+               datetime.combine(today, datetime.min.time()), move, db.account_id(p["book"], "thb"))
 
         async def build():
             from ai_chatbot import FinancialDataProcessor, financial_chatbot

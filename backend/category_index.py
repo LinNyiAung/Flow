@@ -6,10 +6,10 @@ logic; `resolve` is the one place names turn into categories, for older apps tha
 from dataclasses import dataclass
 from typing import Collection, Dict, Iterable, List, Mapping, Optional
 
-from category_defaults import TRANSFER_KEYS
+from category_defaults import ALL_TRANSFER_KEYS
 
-_TRANSFER_SUBS = frozenset(TRANSFER_KEYS.values())
-_TRANSFER_MAINS = frozenset(k.split("/")[0] for k in TRANSFER_KEYS.values())
+_TRANSFER_SUBS = frozenset(ALL_TRANSFER_KEYS)
+_TRANSFER_MAINS = frozenset(k.split("/")[0] for k in ALL_TRANSFER_KEYS)
 
 
 @dataclass(frozen=True)

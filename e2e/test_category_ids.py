@@ -38,6 +38,7 @@ BEFORE_IDS = "a6c2e8f4b1d9"  # the revision the category-ids migration revises
 REV_IDS = "c3d9e1b7a5f2"  # the category-ids migration
 REV_FINISH = "d8a4f6c2b9e3"  # the migration that drops the copied names
 REV_NAMES_MY = "e7c1a9d3b5f8"  # the data migration that fills the draft Myanmar names (Task 7)
+REV_ACCOUNTS = "f2b8d4a6c1e3"  # accounts: hides Cash Withdrawal, adds the own-move and inflow correction subs
 
 MAIN1, SUB1 = "Food & Daily Living", "Groceries"
 MAIN2, SUB2 = "Transportation", "Fuel"
@@ -84,6 +85,8 @@ def _entry(book, type_, main, sub, amount, **extra):
     names = {"main_category": main, "sub_category": sub}
     if "main_category" not in _columns("transactions"):  # at head an entry stores only the id
         names = {} if extra.get("category_id") else {"category_id": db.category_id(type_, main, sub)}
+    if "account_id" in _columns("transactions") and not extra.get("account_id"):  # and is on an account
+        names["account_id"] = db.account_id(book, extra.get("currency", "usd"))
     cols = {"id": tid, "book_id": book, "type": type_, **names, "amount": amount, "date": "2026-11-15 10:00:00", **extra}
     db.sql(f"INSERT INTO transactions ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})", *cols.values())
     return tid
@@ -139,8 +142,8 @@ def section_migration():
     uids = []
     with t.connect() as conn:
         check(t.current_revision(conn) == head, "migration: the e2e database starts at head", t.current_revision(conn))
-    check(head == REV_NAMES_MY, f"migration: head is the Myanmar-drafts migration {REV_NAMES_MY} (after {REV_FINISH})",
-          head)
+    check(head == REV_ACCOUNTS, f"migration: head is the accounts migration {REV_ACCOUNTS} (after {REV_NAMES_MY}, "
+          f"after {REV_FINISH})", head)
     try:
         ok, out = t.alembic("downgrade", BEFORE_IDS)
         check(ok, f"migration: downgrade to {BEFORE_IDS} runs", out)
@@ -206,7 +209,7 @@ def section_migration():
               (_lines_by_joined_names(budgets), lines_before))
 
         legs = db.sql("SELECT t.type, c.key FROM transactions t JOIN categories c ON c.id = t.category_id "
-                      "WHERE t.transfer_id = %s ORDER BY t.type", tr)
+                      "WHERE t.move_id = %s ORDER BY t.type", tr)  # transfer_id became move_id (accounts)
         check([(r["type"], r["key"]) for r in legs] == [("inflow", "inflow:transfer/family_wallet"),
                                                         ("outflow", "outflow:transfer/family_wallet")],
               "migration: transfer legs point at the transfer category of their type", legs)
@@ -242,9 +245,15 @@ def section_migration():
             "SELECT s.type, m.name AS m, s.name AS s FROM categories s JOIN categories m ON m.id = s.parent_id "
             "WHERE NOT s.hidden AND NOT m.hidden AND s.key NOT LIKE %s ORDER BY s.type, m.position, s.position",
             "%:transfer/%")]
-        check(new_list == old_list and len(old_list) == 95,
-              "migration: categories keep today's order (95 visible subs, mains and subs in the old order)",
-              (len(new_list), len(old_list)))
+        # at head the accounts migration has hidden Cash Withdrawal and added the inflow Correction / Adjustment just
+        # before the Other Income catch-all
+        want_list = [x for x in old_list if x != ("outflow", "Other & Adjustments", "Cash Withdrawal")]
+        at = want_list.index(("inflow", "Other Income", "Other Income")) if (
+            "inflow", "Other Income", "Other Income") in want_list else len(want_list)
+        want_list.insert(at, ("inflow", "Other Income", "Correction / Adjustment"))
+        check(new_list == want_list and len(old_list) == 95,
+              "migration: categories keep today's order (95 visible subs, mains and subs in the old order; at head "
+              "Cash Withdrawal hidden and the inflow correction added)", (len(new_list), len(old_list)))
         groceries = db.sql("SELECT s.key, m.key AS mkey, m.icon FROM categories s JOIN categories m ON m.id = s.parent_id "
                            "WHERE s.key = 'outflow:food_daily_living/groceries'")
         icons = {r["key"]: r["icon"] for r in db.sql("SELECT key, icon FROM categories WHERE parent_id IS NULL "
@@ -256,9 +265,10 @@ def section_migration():
                          "'inflow:other_income/other_income')")[0]["n"] == 2,
               "migration: categories get keys and icons (outflow:food_daily_living/groceries exists, "
               "outflow:food_daily_living has icon restaurant)", (groceries, icons))
-        check(db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NOT NULL AND key IS NOT NULL")[0]["n"] == 97
+        check(db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NOT NULL AND key IS NOT NULL")[0]["n"] == 100
               and db.sql("SELECT COUNT(*) AS n FROM categories WHERE parent_id IS NULL AND key IS NOT NULL")[0]["n"] == 19,
-              "migration: 95 seeded subs + 2 transfer subs and 17 seeded mains + 2 transfer mains have keys")
+              "migration: 95 seeded subs + 2 transfer subs (+ the accounts migration's 2 own-move subs and inflow "
+              "correction) and 17 seeded mains + 2 transfer mains have keys")
 
         # ---- finish: category_id is required, the copied names are gone
         nullable = {(r["table_name"], r["column_name"]): r["is_nullable"] for r in db.sql(
@@ -307,7 +317,7 @@ def section_migration():
 # ------------------------------------------------------------------------------------------------------------ seed
 def section_seed():
     import test_plans as t  # noqa: E402  (alembic helper)
-    from category_defaults import DEFAULT_TREE, TRANSFER_KEYS
+    from category_defaults import ALL_TRANSFER_KEYS, DEFAULT_TREE
     from plans_subscription_checks import head_revision  # noqa: E402
     from sql.categories import get_categories_doc, seed_default_categories
 
@@ -325,10 +335,12 @@ def section_seed():
         keys = {r["key"] for r in db.sql("SELECT key FROM categories")}
         want_subs = sum(len(m["subs"]) for mains in DEFAULT_TREE.values() for m in mains)
         want_mains = sum(len(mains) for mains in DEFAULT_TREE.values())
-        check(seeded is True and subs == want_subs + 2 and total == want_mains + 2 + want_subs + 2 and want_subs == 95,
-              "seed: an empty table gets the default tree (95 subs) plus the transfer categories",
+        check(seeded is True and subs == want_subs + 4 and total == want_mains + 2 + want_subs + 4 and want_subs == 95,
+              "seed: an empty table gets the default tree (95 subs: Cash Withdrawal gone, the inflow correction added) "
+              "plus the transfer categories (two Transfer mains, each with Family wallet and Between my accounts)",
               (seeded, total, subs))
-        check(set(TRANSFER_KEYS.values()) <= keys and "outflow:food_daily_living/groceries" in keys,
+        check(set(ALL_TRANSFER_KEYS) <= keys and "outflow:food_daily_living/groceries" in keys
+              and "outflow:other_adjustments/cash_withdrawal" not in keys,
               "seed: the seeded categories have their keys, the transfer categories too")
 
         doc = _backend_async(lambda: get_categories_doc("outflow"))
@@ -568,8 +580,8 @@ def section_entries():
 
         # ---- hidden: refused for a new entry, kept for an old one
         old = str(uuid.uuid4())
-        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, date) "
-               "VALUES (%s, %s, 'outflow', %s, 20, now())", old, u["book"], hidden_sub)
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 20, now(), %s)", old, u["book"], hidden_sub, db.account_id(u["book"]))
         r = _new_tx(c, u, category_id=hidden_sub)
         check(r.status_code == 422 and _code(r) == "category_hidden",
               "entries: a hidden category is refused for a new entry (422 category_hidden) by id",
@@ -673,7 +685,7 @@ def section_entries():
         check(all(m.status_code in (200, 201) for m in moves), "entries: setup, a transfer each way",
               [m.text[:200] for m in moves])
         legs = db.sql("SELECT t.type, c.key, m.name AS main_category, c.name AS sub_category FROM transactions t "
-                      "JOIN categories c ON c.id = t.category_id JOIN categories m ON m.id = c.parent_id WHERE t.transfer_id IS NOT NULL AND t.book_id IN "
+                      "JOIN categories c ON c.id = t.category_id JOIN categories m ON m.id = c.parent_id WHERE t.move_id IS NOT NULL AND t.book_id IN "
                       "(SELECT id FROM books WHERE person_id = %s OR family_id IN (SELECT family_id FROM "
                       "family_members WHERE user_id = %s))", u["id"], u["id"])
         keys = sorted((x["type"], x["key"]) for x in legs)
@@ -968,8 +980,8 @@ def section_budgets():
                    "(%s, 'outflow', %s, %s, 96, false)", dup, food["id"], old_name)
             extra_cats.append(dup)
             db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, "
-                   "date, currency) VALUES (%s, %s, 'outflow', %s, 7, now(), 'usd')", str(uuid.uuid4()),
-                   u["book"], hidden_sub)
+                   "date, currency, account_id) VALUES (%s, %s, 'outflow', %s, 7, now(), 'usd', %s)", str(uuid.uuid4()),
+                   u["book"], hidden_sub, db.account_id(u["book"], "usd"))
             c.post(f"/api/budgets/{hb}/refresh", headers=u["h"])
             before = _by_id(c.get(f"/api/budgets/{hb}", headers=u["h"]).json()).get(hidden_sub, {})
             r = c.put(f"/api/budgets/{hb}", headers=u["h"], json={"category_budgets": [

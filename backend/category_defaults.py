@@ -58,6 +58,7 @@ _INFLOW = [
     ("Other Income", "အခြား ဝင်ငွေ", "category", [
         ("Asset Sale", "ပစ္စည်း ရောင်းရငွေ"),
         ("Prize / Lottery", "ဆုငွေ / ထီ"),
+        ("Correction / Adjustment", "ပြင်ဆင်မှု / ချိန်ညှိမှု"),
         ("Other Income", "အခြား ဝင်ငွေ"),
     ]),
 ]
@@ -144,8 +145,8 @@ _OUTFLOW = [
         ("Business Travel", "လုပ်ငန်းခရီး"),
         ("Contractor Payments", "ကန်ထရိုက်တာ ပေးငွေ"),
     ]),
+    # "Cash Withdrawal" is gone (a withdrawal is a move between accounts); existing databases keep it hidden.
     ("Other & Adjustments", "အခြားနှင့် ချိန်ညှိမှု", "category", [
-        ("Cash Withdrawal", "ငွေသား ထုတ်ယူမှု"),
         ("Currency Exchange Loss", "ငွေလဲ ဆုံးရှုံးမှု"),
         ("Correction / Adjustment", "ပြင်ဆင်မှု / ချိန်ညှိမှု"),
         ("Miscellaneous", "အထွေထွေ"),
@@ -172,7 +173,20 @@ TRANSFER_MAIN_NAME, TRANSFER_SUB_NAME = "Transfer", "Family wallet"
 TRANSFER_MAIN_NAME_MY, TRANSFER_SUB_NAME_MY = "ငွေလွှဲမှု", "မိသားစုပိုက်ဆံအိတ်"  # the app's own words for them
 TRANSFER_ICON = "category"
 
+# The built-in category of moves between a person's own accounts, under the same "Transfer" main, one per type.
+# Never in a picker or list.
+OWN_MOVE_KEYS = {"outflow": "outflow:transfer/own_accounts", "inflow": "inflow:transfer/own_accounts"}
+OWN_MOVE_SUB_NAME, OWN_MOVE_SUB_NAME_MY = "Between my accounts", "ကိုယ်ပိုင်အကောင့်များအကြား"
+
+# Every transfer sub: a row in one of them is a leg of a move, never income or spending.
+ALL_TRANSFER_KEYS = set(TRANSFER_KEYS.values()) | set(OWN_MOVE_KEYS.values())
+
+# Where a "Set real balance" correction goes: an outflow when the app shows too much, an inflow when too little.
+CORRECTION_KEYS = {"outflow": "outflow:other_adjustments/correction_adjustment",
+                   "inflow": "inflow:other_income/correction_adjustment"}
+
 # Categories the code depends on: they can't be hidden.
 PROTECTED_KEYS = frozenset(
     list(FALLBACK_KEYS.values()) + list(TRANSFER_KEYS.values())
-    + [k.split("/")[0] for k in list(FALLBACK_KEYS.values()) + list(TRANSFER_KEYS.values())])
+    + [k.split("/")[0] for k in list(FALLBACK_KEYS.values()) + list(TRANSFER_KEYS.values())]
+    + list(OWN_MOVE_KEYS.values()) + list(CORRECTION_KEYS.values()))

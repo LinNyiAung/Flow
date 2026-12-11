@@ -194,7 +194,8 @@ class TransactionResponse(BaseModel):
     # Family book: who recorded it (null in a personal book or when not recorded) and who it was for ([] = Whole family).
     added_by: Optional[AddedBy] = None
     for_whom: List[str] = []
-    # A leg of a transfer between a personal wallet and the family wallet (null for a normal entry).
+    # A leg of a transfer between a personal wallet and the family wallet: the entry's move_id (null for a normal
+    # entry). Keeps the name transfer_id until /api/moves replaces /api/transfers.
     transfer_id: Optional[str] = None
 
 class CategorySubResponse(BaseModel):

@@ -1,14 +1,16 @@
 """Transfers between a person's wallet and their family's wallet (spec: "The family wallet and transfers", "Transfers
 aren't income or spending", "Undoing a transfer").
 
-A transfer is one linked pair of transactions sharing a transfer_id: an outflow in the source book and an inflow in the
-destination book, with the same date, currency, amount and description, main_category "Transfer" and sub_category
-"Family wallet". It only moves money between the two balances: every income and spending figure leaves rows with a
-transfer_id out (sql.transactions), the balance counts them (utils.get_book_balance).
+A transfer is a move (a money_moves row of kind family_wallet) with one linked pair of transactions sharing its id as
+move_id: an outflow in the source book and an inflow in the destination book, with the same date, currency, amount and
+description, main_category "Transfer" and sub_category "Family wallet". The personal leg is on the person's default
+account, the family leg on the family wallet (sql.accounts). It only moves money between the two balances: every income
+and spending figure leaves rows with a move_id out (sql.transactions), the balance counts them
+(utils.get_book_balance). The API still calls the move's id `transfer_id`.
 
-Money never appears or disappears: both legs are written, and removed, together in one database transaction while
-holding both books' money locks (utils.get_books_money_locks: the in-process locks first, then the transaction, then
-the row locks, each in sorted id order so two transfers between the same books can't deadlock).
+Money never appears or disappears: the move and both legs are written, and removed, together in one database
+transaction while holding both books' money locks (utils.get_books_money_locks: the in-process locks first, then the
+transaction, then the row locks, each in sorted id order so two transfers between the same books can't deadlock).
 
 Refusals are HTTPException(status, {"code", "message"}) in the caller's language, as in families.book.
 """
@@ -70,7 +72,7 @@ async def create_transfer(person: dict, direction: Direction, amount: float, cur
     to_family = direction == "to_family"
     personal_book = book.person["personal_book_id"]
     source = personal_book if to_family else book.id
-    transfer_id = str(uuid.uuid4())
+    move_id = str(uuid.uuid4())
     now = datetime.now(UTC)
     when = as_wall_clock(date)  # the local date and time, no timezone
     note = (description or "").strip() or None
@@ -83,23 +85,26 @@ async def create_transfer(person: dict, direction: Direction, amount: float, cur
                 "main_category": index.main_of(category.id).name, "sub_category": category.name,
                 "date": when, "description": note, "amount": amount,
                 "currency": currency, "created_at": now, "updated_at": now, "recurrence": None,
-                "transfer_id": transfer_id, "added_by_member_id": added_by}
+                "move_id": move_id, "added_by_member_id": added_by}
 
     personal = leg(personal_book, "outflow" if to_family else "inflow", None)
     family = leg(book.id, "inflow" if to_family else "outflow", book.member["id"])
 
-    async with get_books_money_locks((personal_book, book.id)):  # one transaction: both legs or neither
+    async with get_books_money_locks((personal_book, book.id)):  # one transaction: the move and both legs, or nothing
         await _still_in(book)
         available = (await get_book_balance(source, currency))["available_balance"]
         if to_cents(amount) > to_cents(available):
             refuse(person, 400, "transfer_insufficient")
+        await transactions_db.insert_move(move_id, "family_wallet", person["_id"])
+        # no account given: the personal leg goes on the person's default account, the family leg on the wallet
         await transactions_db.insert_transaction(personal)
         await transactions_db.insert_transaction(family)
 
     for book_id in (personal_book, book.id):
         await books_db.mark_ai_data_stale(book_id)
     _refresh(background_tasks, (personal, family))
-    return {"transfer_id": transfer_id, "personal_transaction_id": personal["_id"],
+    # The API still calls the move a transfer (until /api/moves replaces /api/transfers).
+    return {"transfer_id": move_id, "personal_transaction_id": personal["_id"],
             "family_transaction_id": family["_id"]}
 
 
@@ -114,7 +119,7 @@ async def undo_transfer(person: dict, transfer_id: str, background_tasks: Backgr
     personal leg stays in the mover's history), 409 transfer_gone and nothing is deleted. Removing the remaining leg
     would bring back money that left with the other book. 400 transfer_insufficient when taking the money back would
     leave the book it went to with less than nothing available (it was spent or set aside since)."""
-    legs = await transactions_db.transfer_legs(transfer_id)
+    legs = await transactions_db.move_legs(transfer_id)
     if not legs:
         refuse(person, 404, "transfer_not_found")
     personal_book = person["personal_book_id"]
@@ -129,13 +134,13 @@ async def undo_transfer(person: dict, transfer_id: str, background_tasks: Backgr
     require_writable(book)
 
     async with get_books_money_locks(x["book_id"] for x in legs):  # one transaction: both legs or neither
-        legs = await transactions_db.transfer_legs(transfer_id)
+        legs = await transactions_db.move_legs(transfer_id)
         if not legs:
             refuse(person, 404, "transfer_not_found")  # undone meanwhile
         if len(legs) != 2:
             refuse(person, 409, "transfer_gone")
         await _check_destination(person, legs)
-        await transactions_db.delete_transfer(transfer_id)
+        await transactions_db.delete_move(transfer_id)  # the move row; its legs go with it
 
     for book_id in {x["book_id"] for x in legs}:
         await books_db.mark_ai_data_stale(book_id)

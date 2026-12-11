@@ -1036,9 +1036,9 @@ def _fill(uid, *, txs=(), chat=None, costs=(), devices=0, goals=0):
     (cost, days ago), devices, goals."""
     book = _book_of(uid)
     for i, hours in enumerate(txs):
-        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, date, created_at) "
-               "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = 'outflow:food_daily_living/groceries'), 5, now(), now() - %s * interval '1 hour')",
-               f"ua-tx-{uuid.uuid4().hex[:10]}", book, hours)
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, date, created_at, account_id) "
+               "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = 'outflow:food_daily_living/groceries'), 5, now(), now() - %s * interval '1 hour', %s)",
+               f"ua-tx-{uuid.uuid4().hex[:10]}", book, hours, db.account_id(book, "usd"))
     if chat is not None:
         db.sql("INSERT INTO chat_sessions (id, user_id, book_id, updated_at) "
                "VALUES (%s, %s, %s, now() - %s * interval '1 hour')", f"ua-cs-{uuid.uuid4().hex[:10]}", uid, book, chat)

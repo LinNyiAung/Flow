@@ -839,9 +839,10 @@ def section_trends():
         b = _person(c, made_users, "trb")
         d = _person(c, made_users, "trd")
         book_of = lambda uid: db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
-        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now()::timestamp)",
-               str(uuid.uuid4()), book_of(a["id"]), db.category_id('outflow', 'Food & Daily Living', 'Coffee & Snacks'))
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now()::timestamp, %s)",
+               str(uuid.uuid4()), book_of(a["id"]), db.category_id('outflow', 'Food & Daily Living', 'Coffee & Snacks'),
+               db.account_id(book_of(a["id"]), "usd"))
 
         def chat(uid, days_ago, role):
             sid_ = str(uuid.uuid4())

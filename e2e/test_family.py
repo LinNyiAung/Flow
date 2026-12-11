@@ -83,7 +83,7 @@ def section_schema():
                                     "role": "YES", "status": "NO", "joined_at": "NO", "left_at": "YES"})
     _expect_cols("family_invites", {"id": "NO", "family_id": "NO", "email": "NO", "invited_by_member_id": "YES",
                                     "link_member_id": "YES", "status": "NO", "created_at": "NO", "expires_at": "NO"})
-    _expect_cols("transactions", {"added_by_member_id": "YES", "transfer_id": "YES"})
+    _expect_cols("transactions", {"added_by_member_id": "YES", "move_id": "YES"})  # transfer_id became move_id
     _expect_cols("transaction_beneficiaries", {"transaction_id": "NO", "member_id": "NO"})
     _expect_cols("chat_sessions", {"book_id": "NO"})  # every chat is about a book (a personal chat: the personal book)
     _expect_cols("notifications", {"book_id": "YES", "family_id": "YES", "family_invite_id": "YES"})
@@ -91,7 +91,7 @@ def section_schema():
 
     idx = {r["indexname"] for r in db.sql("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")}
     for name in ("uq_family_members_user_active", "uq_family_members_owner_active", "uq_family_invites_pending_email",
-                 "ix_transactions_transfer_id", "uq_books_family_id",
+                 "ix_transactions_move_id", "uq_books_family_id",
                  "ix_transactions_added_by_member_id", "ix_chat_sessions_book_id"):  # R21 (I3): the two FKs' indexes
         check(name in idx, f"schema: index {name}", "missing")
 
@@ -484,9 +484,9 @@ def section_family_rules():
               "family rules: removing a placeholder with no entries deletes it", f"{r.status_code} {gone}")
         book_id = _family_book(fid)
         tx = str(uuid.uuid4())
-        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now())", tx, book_id,
-               db.category_id('outflow', 'Food & Daily Living', 'Groceries'))
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now(), %s)", tx, book_id,
+               db.category_id('outflow', 'Food & Daily Living', 'Groceries'), db.account_id(book_id, "usd"))
         db.sql("INSERT INTO transaction_beneficiaries (transaction_id, member_id) VALUES (%s, %s)", tx, p2["id"])
         r = c.delete(f"/api/family/members/{p2['id']}", headers=A["h"])
         row = member_of(fam(A).json(), name="P2") or {}
@@ -1146,7 +1146,9 @@ def section_entries_breakdown():
            for_whom=[mama])
         r = tx(M, amount=5000, currency="mmk", for_whom=[koko])
         if r.status_code == 200:
-            db.sql("UPDATE transactions SET transfer_id = %s WHERE id = %s", str(uuid.uuid4()), r.json()["id"])
+            leg_move = str(uuid.uuid4())
+            db.sql("INSERT INTO money_moves (id, kind) VALUES (%s, 'family_wallet')", leg_move)
+            db.sql("UPDATE transactions SET move_id = %s WHERE id = %s", leg_move, r.json()["id"])
         tx(M, amount=7000, currency="mmk", for_whom=[mama], date=at(d0 + timedelta(days=1), 23, 30))  # last day: in
         tx(M, amount=9, currency="mmk", for_whom=[mama], date=at(d0 + timedelta(days=2), 0, 0))  # day after: out
         tx(M, amount=11, currency="mmk", for_whom=[mama], date=at(d0 - timedelta(days=1), 23, 59, 59))  # day before: out
@@ -1733,9 +1735,9 @@ def section_transfers():
 
     def legs(transfer_id):
         return db.sql("SELECT t.id, t.book_id, t.type, m.name AS main_category, s.name AS sub_category, t.amount, "
-                      "t.currency, t.date, t.description, t.transfer_id, t.added_by_member_id, t.recurrence_enabled "
-                      "FROM transactions t JOIN categories s ON s.id = t.category_id JOIN categories m ON m.id = s.parent_id "
-                      "WHERE t.transfer_id = %s ORDER BY t.type", transfer_id)
+                      "t.currency, t.date, t.description, t.move_id AS transfer_id, t.added_by_member_id, "
+                      "t.recurrence_enabled FROM transactions t JOIN categories s ON s.id = t.category_id "
+                      "JOIN categories m ON m.id = s.parent_id WHERE t.move_id = %s ORDER BY t.type", transfer_id)
 
     def listed(u, family=False):
         r = c.get("/api/transactions", headers=H(u, family), params={"limit": 500})
@@ -1867,7 +1869,7 @@ def section_transfers():
               "transfers: the family has $5 and Mum $45", (bal(M, "usd", True), bal(M, "usd")))
 
         # ---- more than the source's available balance ----
-        before = db.sql("SELECT count(*) AS n FROM transactions WHERE transfer_id IS NOT NULL")[0]["n"]
+        before = db.sql("SELECT count(*) AS n FROM transactions WHERE move_id IS NOT NULL")[0]["n"]
         r = move(M, "to_family", 190000.01)
         check(_code(r, 400, "transfer_insufficient"),
               "transfers: more than Mum's available balance (390,000 but 190,000 available) is 400 transfer_insufficient",
@@ -1878,7 +1880,7 @@ def section_transfers():
         r = move(M, "to_family", 1, currency="thb")
         check(_code(r, 400, "transfer_insufficient"), "transfers: a currency the source doesn't hold is refused",
               f"{r.status_code} {r.text[:200]}")
-        after = db.sql("SELECT count(*) AS n FROM transactions WHERE transfer_id IS NOT NULL")[0]["n"]
+        after = db.sql("SELECT count(*) AS n FROM transactions WHERE move_id IS NOT NULL")[0]["n"]
         check(before == after, "transfers: a refused transfer writes nothing", (before, after))
         r = move(M, "to_family", 190000)
         check(r.status_code == 200 and bal(M, "mmk").get("available_balance") == 0,
@@ -1917,8 +1919,8 @@ def section_transfers():
             return {
                 "cats": {(x["main_category"]) for x in await tdb.category_totals(book_id)}
                 | {(x["main_category"]) for x in await tdb.category_totals(M["book"])},
-                "find": [x.get("transfer_id") for x in await tdb.find_transactions(book_id, include_transfers=False)],
-                "find_all": sum(1 for x in await tdb.find_transactions(book_id) if x.get("transfer_id")),
+                "find": [x.get("move_id") for x in await tdb.find_transactions(book_id, include_transfers=False)],
+                "find_all": sum(1 for x in await tdb.find_transactions(book_id) if x.get("move_id")),
                 "dad_has": await tdb.has_transactions_between(D["book"], lo, hi),
                 "dad_changed": await tdb.changed_since(D["book"], lo, hi, lo),
                 "dad_totals": [(x["total_inflow"], x["total_outflow"], x["count"], x["transfer_in"], x["transfer_out"])
@@ -1988,7 +1990,7 @@ def section_transfers():
         # R13: a half pair (one leg gone) can't be undone: removing the other leg would bring money back.
         r = move(M, "to_family", 1000)
         half = r.json().get("transfer_id") if r.status_code == 200 else None
-        db.sql("DELETE FROM transactions WHERE transfer_id = %s AND book_id = %s", half, book_id)
+        db.sql("DELETE FROM transactions WHERE move_id = %s AND book_id = %s", half, book_id)
         m_before = bal(M, "mmk")
         r = c.delete(f"/api/transfers/{half}", headers=M["h"])
         check(_code(r, 409, "transfer_gone") and len(legs(half)) == 1 and legs(half)[0]["book_id"] == M["book"]
@@ -2347,8 +2349,9 @@ def section_notifications():
         # ---- per-entry notices are never sent for a family book ----
         def seed(days_ago, amount, main, sub, desc=None):
             db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, "
-                   "description) VALUES (%s, %s, 'outflow', %s, %s, 'mmk', %s, %s)", str(uuid.uuid4()), book,
-                   db.category_id('outflow', main, sub), amount, noon - timedelta(days=days_ago), desc)
+                   "description, account_id) VALUES (%s, %s, 'outflow', %s, %s, 'mmk', %s, %s, %s)", str(uuid.uuid4()),
+                   book, db.category_id('outflow', main, sub), amount, noon - timedelta(days=days_ago), desc,
+                   db.account_id(book, "mmk"))
         for d in (9, 12, 15, 18, 22, 26):
             seed(d, 10000, "Transportation", "Taxi")
         for d in (27, 57, 87):

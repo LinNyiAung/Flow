@@ -558,7 +558,7 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         parent_transaction_id=(t.get("recurrence") or {}).get("parent_transaction_id"),
         added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
         for_whom=list(for_whom.get(t["_id"], [])),
-        transfer_id=t.get("transfer_id"),
+        transfer_id=t.get("move_id"),  # the API's name for a leg's move until /api/moves
     )
 
 
@@ -578,7 +578,7 @@ def _transaction_responses(docs: List[dict], people: EntryPeople = _NO_PEOPLE) -
 def _not_a_transfer(book: Book, transaction: dict, code: str = "transfer_not_editable") -> None:
     """400 `code` for a leg of a transfer: transfers can't be edited, and are removed only together (DELETE
     /api/transfers/{transfer_id})."""
-    if transaction.get("transfer_id"):
+    if transaction.get("move_id"):
         refuse(book.person, 400, code)
 
 

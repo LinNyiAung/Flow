@@ -11,7 +11,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import money, recurrence_columns, transaction_doc, transaction_row, wall_bound as _wall
-from sql.tables import books, categories, transactions as t
+from sql.accounts import default_account
+from sql.tables import books, categories, money_moves, transactions as t
 from tz_utils import as_calendar_date, as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
@@ -33,10 +34,10 @@ def _select_tx():
     return select(*columns).select_from(_FROM)
 
 
-# A transfer between a personal wallet and the family wallet is a pair of rows with a transfer_id. It only moves money
-# between two balances, so it is never income or spending: every aggregate below leaves it out (the balance adds
-# currency_totals' transfer_in / transfer_out back).
-NOT_TRANSFER = t.c.transfer_id.is_(None)
+# A move of money between accounts (e.g. a personal wallet and the family wallet) is a pair of rows (legs) with a
+# move_id. It only moves money between two balances, so it is never income or spending: every aggregate below leaves it
+# out (the balance adds currency_totals' transfer_in / transfer_out back).
+NOT_TRANSFER = t.c.move_id.is_(None)
 
 # Dotted document paths the code updates directly -> columns.
 _RECURRENCE_FIELDS = {
@@ -78,9 +79,17 @@ def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ writes
+async def _with_account(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """A new entry without an account goes on its book's default account in its currency (sql.accounts); the doc is
+    updated in place, so the caller sees the account used."""
+    if not doc.get("account_id"):
+        doc["account_id"] = await default_account(doc["book_id"], _plain(doc.get("currency") or "usd"))
+    return doc
+
+
 async def insert_transaction(doc: Dict[str, Any]) -> bool:
     """Insert; False if a transaction with this id already exists (idempotent recurring inserts)."""
-    stmt = pg_insert(t).values(**_row(doc)).on_conflict_do_nothing(index_elements=[t.c.id])
+    stmt = pg_insert(t).values(**_row(await _with_account(doc))).on_conflict_do_nothing(index_elements=[t.c.id])
     return await execute(stmt) == 1
 
 
@@ -88,7 +97,13 @@ async def insert_many(docs: List[Dict[str, Any]]) -> None:
     """All-or-nothing batch insert."""
     if docs:
         async with transaction() as conn:
-            await conn.execute(insert(t), [_row(d) for d in docs])
+            rows = [_row(await _with_account(d)) for d in docs]
+            await conn.execute(insert(t), rows)
+
+
+async def insert_move(move_id: str, kind: str, created_by: Optional[str]) -> None:
+    """The money_moves row of a new move; its legs are inserted after it, in the same transaction."""
+    await execute(insert(money_moves).values(id=move_id, kind=kind, created_by=created_by))
 
 
 async def update_transaction(transaction_id: str, book_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -115,9 +130,9 @@ async def delete_transaction(transaction_id: str, book_id: str) -> int:
     return await execute(delete(t).where(t.c.id == transaction_id, t.c.book_id == book_id))
 
 
-async def delete_transfer(transfer_id: str) -> int:
-    """Delete every leg of a transfer; the number deleted."""
-    return await execute(delete(t).where(t.c.transfer_id == transfer_id))
+async def delete_move(move_id: str) -> None:
+    """Delete a move: its money_moves row, and with it (ON DELETE CASCADE) every leg."""
+    await execute(delete(money_moves).where(money_moves.c.id == move_id))
 
 
 # ------------------------------------------------------------------ reads
@@ -127,9 +142,9 @@ async def get_transaction(transaction_id: str, book_id: str) -> Optional[Dict[st
     return transaction_doc(await fetch_one(stmt))
 
 
-async def transfer_legs(transfer_id: str) -> List[Dict[str, Any]]:
-    """The legs of a transfer (two, or fewer if one is gone), in a stable order."""
-    rows = await fetch_all(_select_tx().where(t.c.transfer_id == transfer_id).order_by(t.c.type, t.c.id))
+async def move_legs(move_id: str) -> List[Dict[str, Any]]:
+    """The legs of a move (two, or fewer if one is gone), in a stable order."""
+    rows = await fetch_all(_select_tx().where(t.c.move_id == move_id).order_by(t.c.type, t.c.id))
     return [transaction_doc(r) for r in rows]
 
 
@@ -228,7 +243,7 @@ async def currency_totals(book_id: str, *, currency: Optional[str] = None, date_
     and max_date over income and spending entries only, plus transfer_in / transfer_out, the sums of the transfer legs
     into and out of the book. A currency with only transfers has count 0 (and min_date / max_date None)."""
     is_in, is_out = (t.c.type == "inflow") & NOT_TRANSFER, (t.c.type == "outflow") & NOT_TRANSFER
-    is_transfer = t.c.transfer_id.is_not(None)
+    is_transfer = t.c.move_id.is_not(None)
     stmt = select(
         t.c.currency,
         func.sum(case((is_in, t.c.amount), else_=0)).label("total_inflow"),

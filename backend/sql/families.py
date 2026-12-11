@@ -226,7 +226,7 @@ async def outflow_shares(book_id: str, currency: str, date_from: datetime, date_
             .select_from(t.outerjoin(tb, tb.c.transaction_id == t.c.id).outerjoin(fm, fm.c.id == tb.c.member_id)
                          .join(sub, sub.c.id == t.c.category_id).join(main, main.c.id == sub.c.parent_id))
             .where(t.c.book_id == book_id, t.c.type == "outflow", t.c.currency == currency,
-                   t.c.transfer_id.is_(None), t.c.date >= wall_bound(date_from), t.c.date <= wall_bound(date_to))
+                   t.c.move_id.is_(None), t.c.date >= wall_bound(date_from), t.c.date <= wall_bound(date_to))
             .order_by(t.c.id, fm.c.joined_at, fm.c.id))
     return await fetch_all(stmt)
 
@@ -234,7 +234,7 @@ async def outflow_shares(book_id: str, currency: str, date_from: datetime, date_
 async def spending_firsts(book_id: str) -> Dict[str, datetime]:
     """Currency -> the date of the book's earliest outflow in it (transfer legs left out)."""
     rows = await fetch_all(select(t.c.currency, func.min(t.c.date).label("first"))
-                           .where(t.c.book_id == book_id, t.c.type == "outflow", t.c.transfer_id.is_(None))
+                           .where(t.c.book_id == book_id, t.c.type == "outflow", t.c.move_id.is_(None))
                            .group_by(t.c.currency))
     return {r["currency"]: r["first"] for r in rows}
 
@@ -246,7 +246,7 @@ async def transfer_totals(book_id: str, date_from: datetime, date_to: datetime) 
     stmt = (select(t.c.added_by_member_id.label("member_id"), t.c.type, t.c.currency,
                    func.sum(t.c.amount).label("total"))
             .select_from(t.outerjoin(fm, fm.c.id == t.c.added_by_member_id))
-            .where(t.c.book_id == book_id, t.c.transfer_id.isnot(None), t.c.date >= wall_bound(date_from),
+            .where(t.c.book_id == book_id, t.c.move_id.isnot(None), t.c.date >= wall_bound(date_from),
                    t.c.date <= wall_bound(date_to))
             .group_by(t.c.added_by_member_id, fm.c.joined_at, t.c.type, t.c.currency)
             .order_by(fm.c.joined_at.nulls_last(), t.c.added_by_member_id, t.c.type, t.c.currency))

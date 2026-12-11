@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 from sqlalchemy import bindparam  # noqa: E402
 from sqlalchemy.dialects import postgresql  # noqa: E402
+from category_defaults import TRANSFER_KEYS  # noqa: E402
 from sql import budgets as B  # noqa: E402
 from sql import docs as D  # noqa: E402
 from sql import tables as T  # noqa: E402
@@ -30,7 +31,7 @@ PG_DSN = os.environ.get("E2E_PG_DSN", "postgresql://flow@127.0.0.1:54329/flow_e2
 TABLES = {"users", "transactions", "goals", "budgets", "notifications", "notification_preferences", "insights",
           "custom_insights", "chat_sessions", "ai_usage", "admins", "admin_action_logs", "feedback", "categories",
           "app_versions", "families", "family_members", "family_invites", "transaction_beneficiaries", "books",
-          "user_devices"}
+          "user_devices", "accounts", "money_moves"}
 
 # Book data is keyed by book_id (a books.id, never a person's id). Suites written when it was keyed by the person keep
 # saying `user_id`: on these tables a `user_id` key, in an insert or a filter, means that person's personal book (created
@@ -86,7 +87,7 @@ def category_id_for(conn, type_: str, main: str, sub: str, transfer: bool = Fals
     transfer category of its type."""
     with conn.cursor() as cur:
         if transfer:
-            cur.execute("SELECT id FROM categories WHERE key = %s", (f"{type_}:transfer/family_wallet",))
+            cur.execute("SELECT id FROM categories WHERE key = %s", (TRANSFER_KEYS[type_],))
             return cur.fetchone()[0]
         cur.execute("SELECT id FROM categories WHERE type = %s AND parent_id IS NULL AND lower(name) = lower(%s) "
                     "ORDER BY hidden, position LIMIT 1", (type_, main))
@@ -109,6 +110,46 @@ def category_id_for(conn, type_: str, main: str, sub: str, transfer: bool = Fals
         cur.execute("INSERT INTO categories (id, type, parent_id, name, position, hidden) "
                     "VALUES (%s, %s, %s, %s, %s, true)", (sub_id, type_, main_id, sub, position))
         return sub_id
+
+
+def has_accounts(conn) -> bool:
+    """Is the database at the accounts schema (transactions.account_id)? A suite's migration section downgrades past
+    it and writes old-shape rows, so this is asked per write rather than remembered."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                    "AND table_name = 'transactions' AND column_name = 'account_id'")
+        return cur.fetchone() is not None
+
+
+def account_id_for(conn, book_id: str, currency: str) -> Optional[str]:
+    """The account a new entry in `book_id` and `currency` goes on when it names none, as sql.accounts.default_account
+    chooses it (plain SQL: suites don't run the app's async code): a family book's wallet in that currency, else the
+    person's last used account in it, else their first by position, else a new "Cash" account. Each made on demand.
+    None when `book_id` is no book (the insert then fails on its book_id, as the suite expects)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT kind FROM books WHERE id = %s", (book_id,))
+        book = cur.fetchone()
+        if book is None:
+            return None
+        if book[0] == "family":
+            find = ("SELECT id FROM accounts WHERE book_id = %s AND currency = %s AND kind = 'family_wallet'",
+                    (book_id, currency))
+            make = ("INSERT INTO accounts (id, book_id, kind, name, currency, position) VALUES (%s, %s, 'family_wallet', "
+                    "'Family wallet', %s, (SELECT COALESCE(MAX(position) + 1, 0) FROM accounts WHERE book_id = %s)) "
+                    "ON CONFLICT (book_id, currency) WHERE kind = 'family_wallet' DO NOTHING")
+        else:
+            find = ("SELECT id FROM accounts WHERE book_id = %s AND currency = %s AND archived_at IS NULL "
+                    "ORDER BY last_used_at DESC NULLS LAST, position, id LIMIT 1", (book_id, currency))
+            make = ("INSERT INTO accounts (id, book_id, kind, name, currency, position) VALUES (%s, %s, 'cash', 'Cash', "
+                    "%s, (SELECT COALESCE(MAX(position) + 1, 0) FROM accounts WHERE book_id = %s)) "
+                    "ON CONFLICT (book_id, currency, lower(name)) WHERE archived_at IS NULL DO NOTHING")
+        cur.execute(*find)
+        row = cur.fetchone()
+        if row is None:
+            cur.execute(make, (str(uuid.uuid4()), book_id, currency, book_id))
+            cur.execute(*find)
+            row = cur.fetchone()
+        return row[0]
 
 
 class PgCollection:
@@ -261,12 +302,20 @@ class PgCollection:
             names = [row.pop(k, None) for k in ("main_category", "sub_category")]
             for k in ("main_category_id", "main_category_my", "sub_category_my"):
                 row.pop(k, None)
+            memo = {} if memo is None else memo  # a batch shares one memo: one lookup per distinct category / account
             if not row.get("category_id"):  # a suite naming the category: the id of the category with those names
-                memo = {} if memo is None else memo  # a batch shares one memo: one lookup per distinct category
-                key = (row["type"], *names, bool(row.get("transfer_id")))
+                leg = bool(row.get("move_id") or row.get("transfer_id"))
+                key = (row["type"], *names, leg)
                 if key not in memo:
-                    memo[key] = category_id_for(self.conn, row["type"], *names, transfer=bool(row.get("transfer_id")))
+                    memo[key] = category_id_for(self.conn, row["type"], *names, transfer=leg)
                 row["category_id"] = memo[key]
+            if "has_accounts" not in memo:
+                memo["has_accounts"] = has_accounts(self.conn)
+            if memo["has_accounts"] and not row.get("account_id"):  # the book's default account, as the server picks
+                key = ("account", row.get("book_id"), row.get("currency") or "usd")
+                if key not in memo:
+                    memo[key] = account_id_for(self.conn, *key[1:])
+                row["account_id"] = memo[key]
         elif self.name == "insights":
             row = D.insight_row(doc)
         elif self.name == "budgets":
@@ -462,6 +511,10 @@ class CompatDB:
     def category_id(self, type_: str, main: str, sub: str, transfer: bool = False) -> str:
         """The id of the sub category (main, sub) of `type_` (see category_id_for), for raw INSERTs of entries."""
         return category_id_for(self._pg, type_, main, sub, transfer)
+
+    def account_id(self, book_id: str, currency: str = "usd") -> Optional[str]:
+        """The default account of a book in a currency (see account_id_for), for raw INSERTs of entries."""
+        return account_id_for(self._pg, book_id, currency)
 
     def sql(self, query: str, *params):
         """Escape hatch for suites: run raw SQL, return rows as dicts."""
