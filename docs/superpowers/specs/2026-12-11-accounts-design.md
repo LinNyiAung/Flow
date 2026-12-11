@@ -150,7 +150,7 @@ A move has two legs today: an outflow and an inflow, saved and removed together 
 
 When a member records a family entry and chooses one of their own accounts, the server saves two things together, in one database transaction under both books' money locks:
 1. **A move** of the same amount, currency and date from that account into the family wallet (the existing linked pair). Its note is the entry's description.
-2. **The family entry itself**, on the family wallet, belonging to that move as well. The move's `kind` is `family_payment`, so the move has three entries: the two legs plus the payment.
+2. **The family entry itself**, on the family wallet, linked to that move by `paid_by_move_id`. The move's `kind` is `family_payment`. Only the two legs carry `move_id`, so "a row with `move_id` is never income or spending" stays true and the entry still counts as family spending. *(Planning amendment.)*
 
 **What each person sees**
 - **The family wallet** gains money and spends it straight away, so its balance is unchanged, as the owner decided.
@@ -169,6 +169,12 @@ When a member records a family entry and chooses one of their own accounts, the 
 **Repeating family entries:**
 - A repeating family entry paid from the member's own account creates the move with each repeat.
 - When the member leaves the family, or is removed, their repeating family entries switch to the family wallet. *(My call: the family's bills continue; the former member is never charged.)*
+- **How the switch works** *(planning amendment)*: nothing is rewritten when someone leaves. Each repeat decides at creation time: it is paid from the member's account only while all of these hold:
+  - the member who set it up (the move's `created_by`) is still an active member;
+  - that account is not archived;
+  - the account's currency matches the entry's.
+
+  Otherwise the repeat comes from the family wallet alone.
 
 ### Account history
 
@@ -229,7 +235,9 @@ There are no real users, but the owner's test data and the migration must be exa
 
 - The chat context gets the person's accounts and balances. The family wallet appears in family chats; personal accounts never do.
 - Voice and receipt extraction can name an account. It is matched against the person's account names, ignoring case. When there's no match, the last used account is used.
-- **Voice and chat recognise moves** (owner decision 6). "Withdrew 100,000 from AYA to cash" and "topped up KPay 20,000" come back as a move, with from-account, to-account, amount and date, and show as a move in the review list. Saving it creates a normal move.
+- **Ko Toe Pwar's chat is read-only today:** it can't record any entry, so it can't record moves either. Decision 6 is therefore built for voice and typed-text capture (the same extraction). Chat answers balance questions only. *(Planning amendment, to be confirmed with the owner.)*
+- **Capture in a family book never produces moves**, and never sees personal account names.
+- **Voice and typed capture recognise moves** (owner decision 6). "Withdrew 100,000 from AYA to cash" and "topped up KPay 20,000" come back as a move, with from-account, to-account, amount and date, and show as a move in the review list. Saving it creates a normal move.
   - When an account can't be matched, the person picks it in the review list.
   - Receipt scanning does not produce moves.
 - **"Cash Withdrawal" is hidden** in the categories, so it is no longer offered as spending.
@@ -237,8 +245,14 @@ There are no real users, but the owner's test data and the migration must be exa
 ### Old app versions
 
 None to support: the owner's phone is updated together with the server, as in earlier schema projects.
-- The server makes `account_id` required on create.
-- The app ships with the server.
+- The app always sends an account and ships with the server.
+- *(Planning amendment)* For API clients and tests, the server fills a missing personal `account_id` itself:
+  1. the last used account in that currency;
+  2. else the first account in that currency;
+  3. else a new "Cash" account in that currency, created the same way the migration does.
+
+  A missing family `account_id` means the family wallet.
+- `/api/transfers` is replaced by `/api/moves`.
 
 ## Left to the builder
 
