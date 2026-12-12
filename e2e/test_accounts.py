@@ -1035,10 +1035,14 @@ def section_entries():
                   and row.get("currency") == "usd" and row.get("book_id") == fam[0]["book"],
                   "entries: a currency edit of a family entry moves it to the wallet in the new currency",
                   (r.status_code, r.text[:200], row))
+            r = c.put(f"/api/transactions/{fe}", headers=fh, json={"account_id": theirs["id"]})
+            check(r.status_code == 422 and _code(r) == "account_invalid" and _on(fe) == usd_wallet,
+                  "entries: the recorder of a family entry naming another person's account is 422 account_invalid",
+                  (r.status_code, r.text[:200]))
             r = c.put(f"/api/transactions/{fe}", headers=fh, json={"account_id": kbz["id"]})
-            check(r.status_code == 403 and _code(r) == "not_allowed" and _on(fe) == usd_wallet,
-                  "entries: a family entry with no payment can't be moved to a personal account afterwards (403 "
-                  "not_allowed)", (r.status_code, r.text[:200]))
+            check(r.status_code == 422 and _code(r) == "account_currency_mismatch" and _on(fe) == usd_wallet,
+                  "entries: ... and a MMK account for a USD family entry is 422 account_currency_mismatch",
+                  (r.status_code, r.text[:200]))
 
         # ---- repeating entries: the occurrences carry the parent's account
         from datetime import timedelta
@@ -1475,10 +1479,32 @@ def section_family_payment():
               and _on(e1["id"]) == wallet,
               "family_payment: the payer switching to the wallet deletes the move: KBZPay restored, the wallet now "
               "pays the bill", (r.status_code, r.text[:200], _wallet_bal(c, owner, wallet)))
-        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": kbz["id"]})
-        check(r.status_code == 403 and _code(r) == "not_allowed",
-              "family_payment: an entry with no payment can't be put on an account afterwards (403 not_allowed)",
+        # T5-Q1: the recorder of a wallet-paid bill may switch it to their own account later; nobody else may
+        r = c.put(f"/api/transactions/{e1['id']}", headers=oh, json={"account_id": kbz["id"]})
+        check(r.status_code == 403 and _code(r) == "not_allowed" and not db.sql(
+            "SELECT 1 FROM money_moves WHERE created_by = %s AND kind = 'family_payment' AND id IN "
+            "(SELECT paid_by_move_id FROM transactions WHERE id = %s)", payer["id"], e1["id"]),
+              "family_payment: an admin sending a personal account for a wallet-paid bill is 403 not_allowed",
               (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": ocash["id"]})
+        check(r.status_code == 422 and _code(r) == "account_invalid",
+              "family_payment: the recorder naming another person's account is 422 account_invalid",
+              (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": kbz["id"]})
+        legs = _legs_of(r.json().get("paid_by_move_id")) if r.status_code == 200 and r.json().get("paid_by_move_id") \
+            else {}
+        mv = db.sql("SELECT kind, created_by FROM money_moves WHERE id = %s", r.json().get("paid_by_move_id")) \
+            if legs else []
+        check(r.status_code == 200 and r.json()["paid_from_account_id"] == kbz["id"] and mv
+              and (mv[0]["kind"], mv[0]["created_by"]) == ("family_payment", payer["id"])
+              and legs["outflow"]["account_id"] == kbz["id"] and legs["inflow"]["account_id"] == wallet
+              and all(x["amount"] == 450 for x in legs.values())
+              and _bal(c, payer, kbz["id"]) == 9550 and _wallet_bal(c, owner, wallet) == wallet0
+              and c.get(f"/api/transactions/{e1['id']}", headers=oh).json()["paid_from_account_id"] is None,
+              "family_payment: the recorder switching a wallet-paid bill to KBZPay makes the payment: KBZPay goes "
+              "down, the wallet is back to unchanged, paid_from_account_id is the recorder's only",
+              (r.status_code, r.text[:200], legs, _bal(c, payer, kbz["id"]), _wallet_bal(c, owner, wallet)))
+        c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": wallet})  # back to the wallet
 
         # ---- someone else edits or deletes
         wallet0 = _wallet_bal(c, owner, wallet)

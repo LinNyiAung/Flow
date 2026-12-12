@@ -932,9 +932,12 @@ async def update_transaction(
     if book.is_family and named and named != transaction["account_id"]:
         account = await accounts_db.get_account(named)
         if account is None or account["book_id"] != book.id:
-            if payment is None:
+            # Only whoever pays may name an account of their own: the payer, or the recorder of a wallet-paid bill.
+            if payment is None and not (transaction.get("added_by_member_id") == book.member["id"]
+                                        and not transaction["paid_by_move_id"]):
                 refuse(book.person, 403, "not_allowed")
             named, pay_from = None, named
+    attach = payment is None and bool(pay_from)  # a wallet-paid bill switched to the recorder's own account
     if (book.is_family and payment is None and transaction["paid_by_move_id"] and transaction_data.recurrence
             and transaction_data.recurrence.enabled):
         # Someone else's paid repeating bill: it may be stopped, but its schedule is the payer's (T5-S1).
@@ -945,7 +948,7 @@ async def update_transaction(
                 or str((was or {}).get("end_date") or "")[:10] != str((now or {}).get("end_date") or "")[:10]):
             refuse(book.person, 403, "not_allowed")
     drop = bool(payment) and bool(transaction_data.account_id) and not pay_from
-    if payment and not drop and new_type != TransactionType.OUTFLOW.value:
+    if (payment and not drop or attach) and new_type != TransactionType.OUTFLOW.value:
         refuse_account(book.person, 422, "account_invalid")
     new_account = await entry_accounts.for_update(book, transaction, named, new_currency)
     if new_account:
@@ -1011,14 +1014,17 @@ async def update_transaction(
         or _cents_or_zero(new_amount) != _cents_or_zero(transaction.get("amount"))
     )
 
-    async with _money_locks(book, payment):
+    async with _money_locks(book, payment or attach):
         if money_changed:
             await _ensure_goal_allocations_covered(
                 book.id,
                 transaction,
                 {"type": new_type, "amount": new_amount, "currency": new_currency},
             )
-        if payment and drop:
+        if attach:
+            update_data["paid_by_move_id"] = await family_payments.attach_family_payment(
+                book, pay_from, {**transaction, **update_data})
+        elif payment and drop:
             await family_payments.drop_family_payment(book, payment["_id"])
         elif payment:
             await family_payments.sync_family_payment(

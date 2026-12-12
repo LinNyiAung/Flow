@@ -223,22 +223,38 @@ async def _write_payment(created_by: str, move_id: str, source: Dict[str, Any], 
                                                   member_id=entry["added_by_member_id"], leg_id=ids[1], **common))
 
 
+async def _start_payment(book: Book, account_id: str, entry: Dict[str, Any]) -> Tuple[Dict[str, Any], str, str]:
+    """Check the caller's own account again (under the locks) and write the payment of the bill `entry`: (the source
+    account, the wallet id, the move id). Not touching last_used_at."""
+    account_id = await entry_accounts.for_create(book, account_id, entry["currency"], own_account=True)
+    source = await accounts_db.get_account(account_id)
+    wallet = await accounts_db.family_wallet(book.id, entry["currency"])
+    move_id = str(uuid.uuid4())
+    await _write_payment(book.person["_id"], move_id, source, wallet, entry)
+    return source, wallet, move_id
+
+
 async def create_family_payment(book: Book, account_id: str, entry: Dict[str, Any], for_whom: List[str]) -> None:
     """Save the new family bill `entry` (a family-book row with no account yet) paid from the caller's own account
     `account_id`: the payment move, its legs, the bill on the wallet with paid_by_move_id, and who it is for, in one
     database transaction under both books' money locks. The account is checked again under the locks (an account
-    archived while waiting). Not touching last_used_at."""
+    archived while waiting)."""
     async with get_books_money_locks((book.id, book.person["personal_book_id"])):
-        account_id = await entry_accounts.for_create(book, account_id, entry["currency"], own_account=True)
-        source = await accounts_db.get_account(account_id)
-        wallet = await accounts_db.family_wallet(book.id, entry["currency"])
-        move_id = str(uuid.uuid4())
-        await _write_payment(book.person["_id"], move_id, source, wallet, entry)
+        source, wallet, move_id = await _start_payment(book, account_id, entry)
         entry["account_id"], entry["paid_by_move_id"] = wallet, move_id
         await transactions_db.insert_transaction(entry)
         if for_whom:
             await families_db.set_beneficiaries(entry["_id"], for_whom)
     await books_db.mark_ai_data_stale(source["book_id"])
+
+
+async def attach_family_payment(book: Book, account_id: str, entry: Dict[str, Any]) -> str:
+    """The recorder switches a wallet-paid bill to their own account `account_id`: the payment of the bill `entry` (its
+    values after the edit), written like a new one; returns the move id, which the caller then sets as the bill's
+    paid_by_move_id. Call inside the money locks of both books."""
+    source, _, move_id = await _start_payment(book, account_id, entry)
+    await books_db.mark_ai_data_stale(source["book_id"])
+    return move_id
 
 
 async def payer_move(book: Book, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
