@@ -1448,6 +1448,8 @@ class AppLocalizations {
       'moveMoneyHint': 'Between your accounts, or with the family wallet',
       'moveIsPaymentNote': 'This paid a family bill. Delete the bill to take the payment back.',
       'moveNeedsAccounts': 'Add an account first to move money.',
+      'voiceMoveChooseAccounts': 'Choose both accounts for each money move, or untick it, before saving.',
+      'voiceMoveNeedsTwoAccounts': 'Moving money needs two accounts in the same currency. Untick the move to save the rest.',
     },
     'my': {
       // Home Screen
@@ -2794,6 +2796,8 @@ class AppLocalizations {
       'moveMoneyHint': 'သင့်အကောင့်များအကြား၊ သို့မဟုတ် မိသားစုပိုက်ဆံအိတ်နှင့်',
       'moveIsPaymentNote': 'ဤငွေသည် မိသားစုဘေလ်တစ်ခုကို ပေးချေထားခြင်း ဖြစ်ပါတယ်။ ပြန်ရုပ်သိမ်းချင်ရင် ထိုဘေလ်ကို ဖျက်ပါ။',
       'moveNeedsAccounts': 'ငွေရွှေ့ရန် အကောင့်တစ်ခု အရင်ထည့်ပါ။',
+      'voiceMoveChooseAccounts': 'ငွေရွှေ့မှုတစ်ခုချင်းစီအတွက် အကောင့်နှစ်ခုလုံးကို ရွေးပါ၊ ဒါမှမဟုတ် အမှန်ခြစ်ကို ဖြုတ်ပြီးမှ သိမ်းပါ။',
+      'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
     }
   };
 
@@ -4285,6 +4289,8 @@ class AppLocalizations {
   /// Shown on a family bill's payment: it is undone by deleting the bill.
   String get moveIsPaymentNote => translate('moveIsPaymentNote');
   String get moveNeedsAccounts => translate('moveNeedsAccounts');
+  String get voiceMoveChooseAccounts => translate('voiceMoveChooseAccounts');
+  String get voiceMoveNeedsTwoAccounts => translate('voiceMoveNeedsTwoAccounts');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

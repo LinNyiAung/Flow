@@ -2379,25 +2379,31 @@ class ApiService {
     }
   }
 
-  static Future<List<Transaction>> batchCreateTransactions({
+  /// Entries and own-account moves in one all-or-nothing call (a move is an
+  /// [ExtractedTransactionData] with both account ids set). Answers what was
+  /// created, as the server reports it.
+  static Future<({List<Transaction> transactions, List<Map<String, dynamic>> moves})> batchCreateTransactions({
     required List<ExtractedTransactionData> transactions,
+    List<ExtractedTransactionData> moves = const [],
     BookMode? bookOverride,
   }) async {
     // [bookOverride]: as for createTransaction (New entry's book chip).
     try {
-      final List<Map<String, dynamic>> transactionsList = transactions
-          .map((tx) => tx.toJson())
-          .toList();
-
       final response = await _client.post(
         Uri.parse('$baseUrl/api/transactions/batch-create'),
         headers: await _getHeaders(book: bookOverride),
-        body: jsonEncode({'transactions': transactionsList, 'moves': []}),
+        body: jsonEncode({
+          'transactions': [for (final tx in transactions) tx.toJson()],
+          'moves': [for (final move in moves) move.toMoveJson()],
+        }),
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(response.body)['transactions'];
-        return data.map((json) => Transaction.fromJson(json)).toList();
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        return (
+          transactions: [for (final json in (body['transactions'] as List? ?? const [])) Transaction.fromJson(json)],
+          moves: [for (final json in (body['moves'] as List? ?? const [])) Map<String, dynamic>.from(json as Map)],
+        );
       } else {
         throw apiError(response, 'Failed to create transactions');
       }

@@ -63,6 +63,17 @@ class ExtractedTransactionData {
   /// null: not chosen (Whole family), and `for_whom` is not sent.
   final List<String>? forWhom;
 
+  /// `entry`, or `move` (money between two of the person's own accounts: no
+  /// type or category). Only the personal book's voice reading makes moves.
+  final String kind;
+
+  /// The account the server matched (or the person picked): the entry's
+  /// account, or a move's from-side. null: not matched; the default is used.
+  final String? accountId;
+
+  /// A move's to-side; null when not matched.
+  final String? toAccountId;
+
   ExtractedTransactionData({
     required this.type,
     required this.mainCategory,
@@ -75,15 +86,20 @@ class ExtractedTransactionData {
     required this.confidence,
     this.reasoning,
     this.forWhom,
+    this.kind = 'entry',
+    this.accountId,
+    this.toAccountId,
   });
+
+  bool get isMove => kind == 'move';
 
   factory ExtractedTransactionData.fromJson(Map<String, dynamic> json) {
     return ExtractedTransactionData(
       type: json['type'] == 'inflow'
           ? TransactionType.inflow
           : TransactionType.outflow,
-      mainCategory: json['main_category'],
-      subCategory: json['sub_category'],
+      mainCategory: json['main_category'] ?? '', // a move has none
+      subCategory: json['sub_category'] ?? '',
       categoryId: json['category_id'] as String?,
       date: parseWallClock(json['date']),
       description: json['description'],
@@ -96,6 +112,9 @@ class ExtractedTransactionData {
       forWhom: json['for_whom'] is List
           ? List<String>.unmodifiable((json['for_whom'] as List).whereType<String>())
           : null,
+      kind: json['kind'] == 'move' ? 'move' : 'entry',
+      accountId: json['account_id'] as String?,
+      toAccountId: json['to_account_id'] as String?,
     );
   }
 
@@ -103,7 +122,7 @@ class ExtractedTransactionData {
   /// this item can be saved — the backend rejects amount <= 0 with 422.
   bool get needsAmount => !(amount > 0);
 
-  /// [description], [reasoning] and [forWhom] are cleared by passing null;
+  /// [description], [reasoning], [forWhom], [accountId] and [toAccountId] are cleared by passing null;
   /// left out, every field keeps its value.
   ExtractedTransactionData copyWith({
     TransactionType? type,
@@ -117,6 +136,8 @@ class ExtractedTransactionData {
     double? confidence,
     Object? reasoning = _unset,
     Object? forWhom = _unset,
+    Object? accountId = _unset,
+    Object? toAccountId = _unset,
   }) {
     return ExtractedTransactionData(
       type: type ?? this.type,
@@ -130,6 +151,9 @@ class ExtractedTransactionData {
       confidence: confidence ?? this.confidence,
       reasoning: identical(reasoning, _unset) ? this.reasoning : reasoning as String?,
       forWhom: identical(forWhom, _unset) ? this.forWhom : forWhom as List<String>?,
+      kind: kind,
+      accountId: identical(accountId, _unset) ? this.accountId : accountId as String?,
+      toAccountId: identical(toAccountId, _unset) ? this.toAccountId : toAccountId as String?,
     );
   }
 
@@ -145,6 +169,19 @@ class ExtractedTransactionData {
       'currency': currency.name,  // ADDED CURRENCY
       // As New entry sends it: family book only; [] is Whole family.
       if (forWhom != null) 'for_whom': forWhom,
+      // null: the server picks the default account.
+      if (accountId != null) 'account_id': accountId,
+    };
+  }
+
+  /// A move's body for `batch-create` (`moves`): both sides must be set.
+  Map<String, dynamic> toMoveJson() {
+    return {
+      'from_account_id': accountId,
+      'to_account_id': toAccountId,
+      'amount': amount,
+      'date': toWallClockString(date),
+      if (description != null && description!.trim().isNotEmpty) 'description': description,
     };
   }
 }
