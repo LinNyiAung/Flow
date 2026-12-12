@@ -10,6 +10,7 @@ from sqlalchemy import and_, delete, exists, func, insert, or_, select, update
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import wall_bound
+from sql.transactions import _MOVE_KIND
 from sql.tables import (books as bk, families as f, family_invites as fi, family_members as fm,
                         categories, transaction_beneficiaries as tb, transactions as t, users)
 
@@ -242,11 +243,13 @@ async def spending_firsts(book_id: str) -> Dict[str, datetime]:
 async def transfer_totals(book_id: str, date_from: datetime, date_to: datetime) -> List[Dict[str, Any]]:
     """The family book's transfer legs dated within [date_from, date_to], summed per mover, direction and currency:
     `member_id` (the leg's added_by_member_id, the member who moved it), `type` (inflow: into the family wallet;
-    outflow: out of it), `currency` and `total`. Only the family's own legs: nobody's personal book is read."""
+    outflow: out of it), `currency` and `total`. Only the family's own legs: nobody's personal book is read. The legs
+    of a family payment are left out: the bill itself shows as family spending."""
     stmt = (select(t.c.added_by_member_id.label("member_id"), t.c.type, t.c.currency,
                    func.sum(t.c.amount).label("total"))
             .select_from(t.outerjoin(fm, fm.c.id == t.c.added_by_member_id))
-            .where(t.c.book_id == book_id, t.c.move_id.isnot(None), t.c.date >= wall_bound(date_from),
+            .where(t.c.book_id == book_id, t.c.move_id.isnot(None), _MOVE_KIND != "family_payment",
+                   t.c.date >= wall_bound(date_from),
                    t.c.date <= wall_bound(date_to))
             .group_by(t.c.added_by_member_id, fm.c.joined_at, t.c.type, t.c.currency)
             .order_by(fm.c.joined_at.nulls_last(), t.c.added_by_member_id, t.c.type, t.c.currency))

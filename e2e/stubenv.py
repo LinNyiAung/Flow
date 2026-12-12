@@ -293,6 +293,8 @@ def _canned_json(prompt):
         if '\\"transactions\\"' in prompt or "multiple" in prompt.lower():
             return json.dumps({"transactions": items, "total_count": len(items), "overall_confidence": 0.8,
                                "analysis": "stub accounts"})
+        if "STUB_ACCOUNTS_WAVE" in prompt:
+            return json.dumps(item(account="wave"))
         return json.dumps(move if "STUB_ACCOUNTS" in prompt else items[0])
     if '\\"transactions\\"' in prompt or "multiple" in prompt.lower():
         body = {"transactions": [

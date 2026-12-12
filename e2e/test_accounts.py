@@ -1688,7 +1688,8 @@ def section_capture():
         u = _person(c, tag, made)
         cash = _acct(c, u, "Cash", "cash", "mmk", 0).json()
         aya = _acct(c, u, "AYA", "bank", "mmk", 50000).json()
-        kpay = _acct(c, u, "KPay", "mobile_wallet", "mmk", 0).json()
+        kpay = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 0).json()
+        wave = _acct(c, u, "WavePay", "mobile_wallet", "mmk", 0).json()
         multi, single = "/api/transactions/extract-multiple-from-text", "/api/transactions/extract-from-text"
 
         r = c.post(multi, headers=u["h"], json={"text": "STUB_ACCOUNTS"})
@@ -1701,7 +1702,7 @@ def section_capture():
               "capture: a move from AYA into Cash has both ids resolved and no type or category", move)
         check(entry_a.get("kind") == "entry" and entry_a.get("account_id") == kpay["id"]
               and entry_a.get("to_account_id") is None and entry_a.get("type") == "outflow",
-              "capture: an entry paid with \"kpay\" is matched to the account KPay", entry_a)
+              "capture: an entry paid with \"kpay\" is matched to the account KBZPay", entry_a)
         check(entry_b.get("kind") == "entry" and entry_b.get("account_id") is None,
               "capture: an account nobody has gives a null id (the entry still comes back)", entry_b)
 
@@ -1734,6 +1735,10 @@ def section_capture():
               and r.json()["to_account_id"] is None and r.json()["amount"] == 20000,
               "capture: a family book's single extraction of a move is an entry", r.text[:300])
 
+        r = c.post(single, headers=u["h"], json={"text": "STUB_ACCOUNTS_WAVE"})
+        check(r.status_code == 200 and r.json()["account_id"] == wave["id"],
+              "capture: an account said as \"wave\" is matched to WavePay", r.text[:300])
+
         # the matching rules
         from accounts.matching import match_account
         accts = [{"_id": "1", "name": "KBZ Pay"}, {"_id": "2", "name": "AYA Bank"}, {"_id": "3", "name": "Cash"},
@@ -1745,6 +1750,15 @@ def section_capture():
               "match_account: else the single account whose name contains, or is contained in, the spoken one")
         check(same("pay") is None and same("") is None and same("nothing") is None and same("x") is None,
               "match_account: two accounts that fit, an empty or an unknown name is None")
+        wallets = [{"_id": "1", "name": "KBZPay"}, {"_id": "2", "name": "WavePay"}, {"_id": "3", "name": "AYA Pay"},
+                   {"_id": "4", "name": "CB Pay"}]
+        said = lambda spoken: match_account(spoken, wallets)  # noqa: E731
+        check(said("kpay") == "1" and said("K Pay") == "1" and said("wave") == "2" and said("Wave Money") == "2"
+              and said("aya") == "3" and said("cb") == "4" and said("nothing") is None,
+              "match_account: wallet aliases (kpay, wave, wavemoney, aya, cb) find their wallet; an unknown name is None")
+        check(match_account("kpay", [{"_id": "1", "name": "KBZPay"}, {"_id": "2", "name": "K B Z Pay"}]) is None
+              and match_account("kbzpay", [{"_id": "1", "name": "KPay"}, {"_id": "2", "name": "kbz pay"}]) == "2",
+              "match_account: two accounts with one alias form are ambiguous, an exact match still wins")
         check(match_account("a", [{"_id": "1", "name": "A"}]) == "1"
               and match_account("b", [{"_id": "1", "name": "AB"}]) is None,
               "match_account: a one-letter name only matches exactly")
@@ -1884,6 +1898,8 @@ def section_chat():
         r = _fpost(fh, c, kbz["id"], amount=100)  # a family bill paid from the personal KBZSecret account
         check(fbook and r.status_code == 200, "chat: setup, a family bill paid from a personal account",
               (fbook, r.status_code, r.text[:200]))
+        r = _move(c, u, kbz["id"], "family_wallet", 50)  # a real move into the family wallet
+        check(r.status_code == 200, "chat: setup, a move into the family wallet", r.text[:200])
 
         async def build():
             import ai_chatbot
@@ -1908,12 +1924,12 @@ def section_chat():
             return
         summary, docs, prompt = got["personal"]
         lines = summary.get("accounts", [])
-        check(f"Pocket{tag} (MMK): K9,500" in lines and f"KBZSecret{tag} (MMK): K4,400" in lines
+        check(f"Pocket{tag} (MMK): K9,500" in lines and f"KBZSecret{tag} (MMK): K4,350" in lines
               and f"DollarJar{tag} (USD): $20.00" in lines and f"OldBox{tag} (MMK) (archived): K300" in lines,
               "chat: the personal summary has one line per account with its balance (archived ones marked)", lines)
         check(all(line in docs and line in prompt for line in lines),
               "chat: the summary text and the prompt both carry every account line")
-        check("Current Balance: K14,200.00" in docs and "Total Balance: K14,200.00" in prompt,
+        check("Current Balance: K14,150.00" in docs and "Total Balance: K14,150.00" in prompt,
               "chat: the MMK balance is the sum of the accounts (the opening balances count, the move doesn't)",
               docs[:700])
         check("Total Expenses (all time): K1,000.00" in docs and "Total Income (all time): K0.00" in docs,
@@ -1923,12 +1939,17 @@ def section_chat():
 
         fsummary, fdocs, fprompt = got["family"]
         secrets = (f"KBZSecret{tag}", f"Pocket{tag}", f"DollarJar{tag}", f"OldBox{tag}", kbz["id"], cash["id"],
-                   dollars["id"], old["id"], "9,500", "4,400", "14,200")
-        check(fsummary["accounts"] == ["Family wallet (MMK): K1,000"],
+                   dollars["id"], old["id"], "9,500", "4,350", "14,150")
+        check(fsummary["accounts"] == ["Family wallet (MMK): K1,050"],
               "chat: the family summary lists only the family wallet's balance", fsummary["accounts"])
-        check(not any(x in fdocs or x in fprompt for x in secrets) and "Family wallet (MMK): K1,000" in fdocs
-              and "Family wallet (MMK): K1,000" in fprompt,
+        check(not any(x in fdocs or x in fprompt for x in secrets) and "Family wallet (MMK): K1,050" in fdocs
+              and "Family wallet (MMK): K1,050" in fprompt,
               "chat: the family context holds no personal account name, id or balance", fdocs[:600])
+        moved = [x for x in fprompt.splitlines() if "moved" in x and "into the family wallet" in x]
+        check(len(moved) == 1 and "K50" in moved[0] and "K100" not in moved[0]
+              and "total K100 (MMK)" in fprompt,
+              "chat: the family context lists the real move into the wallet, not the payment's leg, and the bill as spending",
+              fprompt[-700:])
         system, family_system = got["system"]
         check("never income or spending" in system,
               "chat: the system prompt says moves are never income or spending", system[-900:])
