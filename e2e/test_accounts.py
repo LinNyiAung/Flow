@@ -23,6 +23,9 @@ Sections:
     privacy (no personal account id for anyone else), the payer's edits mirrored onto the legs, an admin's edits and
     deletes leaving them, undo refused for a payment, repeating payments (paid only while the payer is an active
     member and the account usable), and the family deleted after a payment.
+  wallet_literal -- an entry's account_id 'family_wallet' (Ruling F-C1): the family wallet in the entry's currency
+    (made when missing) on create, batch-create and update; the payer's PUT naming it drops the payment, with a change
+    to income or currency too; a personal book refuses it.
   capture -- Ko Toe Pwar's extraction with accounts and moves (Task 6): the accounts listed in a personal book's prompt
     (never a family's), a move and an entry matched to their accounts, an unknown name is a null id, a family book
     never gets a move, and the matching rules of accounts.matching.match_account.
@@ -1673,6 +1676,112 @@ def section_family_payment():
             db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+# ------------------------------------------------------------------------------------------------ the wallet literal
+def section_wallet_literal():
+    """Ruling F-C1: an entry's account_id may be the literal 'family_wallet' in a family book (create, batch-create,
+    update): the family wallet in the entry's currency, made when missing. On the payer's PUT it drops the payment, also
+    with a change to income or to another currency. A personal book refuses it (422 account_invalid)."""
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        owner, payer = _person(c, tag, made, "Owner"), _person(c, tag, made, "Payer")
+        fbook, wallets = _family_of(c, owner, tag, families)
+        wallet = wallets.get("mmk")
+        if not (fbook and wallet):
+            check(False, "wallet_literal: setup, a family with an MMK wallet", wallets)
+            return
+        for u, b in ((owner, owner["book"]), (owner, fbook), (payer, payer["book"]), (payer, fbook)):
+            _hold_jobs(u["id"], b)
+        pm = str(uuid.uuid4())
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Payer', 'account', 'member')", pm, families[-1], payer["id"])
+        fh = {**payer["h"], "X-Book": "family"}
+        kbz = _acct(c, payer, "KBZPay", "mobile_wallet", "mmk", 10000).json()
+        lit = "family_wallet"
+
+        # ---- create
+        r = _fpost(fh, c, lit, amount=120)
+        check(r.status_code == 200 and r.json()["account_id"] == wallet and r.json()["paid_by_move_id"] is None
+              and _on(r.json()["id"]) == wallet,
+              "wallet_literal: a family POST naming 'family_wallet' is 200, on the MMK wallet, no payment",
+              (r.status_code, r.text[:300]))
+        r = _fpost(fh, c, lit, amount=7, currency="usd")
+        row = db.sql("SELECT kind, currency, book_id FROM accounts WHERE id = %s",
+                     r.json()["account_id"]) if r.status_code == 200 else []
+        check(r.status_code == 200 and r.json()["account_id"] != wallet and row
+              and (row[0]["kind"], row[0]["currency"], row[0]["book_id"]) == ("family_wallet", "usd", fbook),
+              "wallet_literal: ... in a currency with no wallet yet it is 200, on a new USD wallet",
+              (r.status_code, r.text[:300], row))
+        r = c.post("/api/transactions/batch-create", headers=fh, json={"transactions": [{
+            "type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5, "currency": "mmk",
+            "account_id": lit}]})
+        made_ids = [x["id"] for x in r.json().get("transactions", [])] if r.status_code == 200 else []
+        check(r.status_code == 200 and len(made_ids) == 1 and _on(made_ids[0]) == wallet,
+              "wallet_literal: a family batch-create item naming 'family_wallet' is 200, on the wallet",
+              (r.status_code, r.text[:300]))
+
+        # ---- the payer's PUT drops the payment
+        def paid(amount=300):
+            e = _fpost(fh, c, kbz["id"], amount=amount).json()
+            return e, e.get("paid_by_move_id")
+
+        def dropped(r, eid, move):
+            return (r.status_code == 200 and r.json()["paid_by_move_id"] is None
+                    and r.json()["paid_from_account_id"] is None
+                    and not db.sql("SELECT 1 FROM money_moves WHERE id = %s", move)
+                    and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", move)
+                    and _bal(c, payer, kbz["id"]) == 10000)
+
+        e1, m1 = paid()
+        check(m1 and _bal(c, payer, kbz["id"]) == 9700, "wallet_literal: setup, a bill paid from KBZPay",
+              (e1, _bal(c, payer, kbz["id"])))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": lit})
+        check(dropped(r, e1["id"], m1) and _on(e1["id"]) == wallet,
+              "wallet_literal: the payer's PUT naming 'family_wallet' drops the payment (legs gone, KBZPay restored), "
+              "the bill stays on the wallet", (r.status_code, r.text[:300], _bal(c, payer, kbz["id"])))
+        e2, m2 = paid()
+        r = c.put(f"/api/transactions/{e2['id']}", headers=fh,
+                  json={"account_id": lit, "type": "inflow", "category_id": _cat(SALARY)["id"]})
+        check(dropped(r, e2["id"], m2) and r.json()["type"] == "inflow" and _on(e2["id"]) == wallet,
+              "wallet_literal: ... with a change to income it is 200 and drops the payment",
+              (r.status_code, r.text[:300]))
+        e3, m3 = paid()
+        r = c.put(f"/api/transactions/{e3['id']}", headers=fh, json={"account_id": lit, "currency": "thb"})
+        row = db.sql("SELECT kind, currency, book_id FROM accounts WHERE id = %s", _on(e3["id"]))
+        check(dropped(r, e3["id"], m3) and r.json()["currency"] == "thb" and row
+              and (row[0]["kind"], row[0]["currency"], row[0]["book_id"]) == ("family_wallet", "thb", fbook),
+              "wallet_literal: ... with a currency change it is 200, on the wallet in the new currency (made), and "
+              "drops the payment", (r.status_code, r.text[:300], row))
+
+        # ---- a personal book refuses it
+        before = db.sql("SELECT count(*) AS n FROM transactions")[0]["n"]
+        r = _post(c, payer, lit)
+        check(r.status_code == 422 and _code(r) == "account_invalid",
+              "wallet_literal: a personal POST naming 'family_wallet' is 422 account_invalid",
+              (r.status_code, r.text[:200]))
+        r = c.post("/api/transactions/batch-create", headers=payer["h"], json={"transactions": [{
+            "type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5, "currency": "mmk",
+            "account_id": lit}]})
+        check(r.status_code == 422 and _code(r) == "account_invalid",
+              "wallet_literal: a personal batch-create item naming 'family_wallet' is 422 account_invalid",
+              (r.status_code, r.text[:200]))
+        own = _post(c, payer, kbz["id"], amount=10).json()
+        before += 1
+        r = c.put(f"/api/transactions/{own['id']}", headers=payer["h"], json={"account_id": lit})
+        check(r.status_code == 422 and _code(r) == "account_invalid" and _on(own["id"]) == kbz["id"],
+              "wallet_literal: a personal PUT naming 'family_wallet' is 422 account_invalid, the entry stays",
+              (r.status_code, r.text[:200]))
+        check(db.sql("SELECT count(*) AS n FROM transactions")[0]["n"] == before
+              and not db.sql("SELECT 1 FROM accounts WHERE book_id = %s AND kind = 'family_wallet'", payer["book"]),
+              "wallet_literal: the personal refusals wrote nothing and made no wallet in the personal book")
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
 # ------------------------------------------------------------------------------------------------------------ capture
 def _backend_async(coro_fn):
     """Run backend async code in-process, on the loop the other in-process sections use (the database engine keeps its
@@ -1995,7 +2104,8 @@ def section_chat():
 SECTIONS = {"migration": section_migration, "default_account": section_default_account, "crud": section_crud,
             "balance": section_balance, "correction": section_correction, "history": section_history,
             "default_pick": section_default_pick, "entries": section_entries, "moves": section_moves,
-            "family_payment": section_family_payment, "capture": section_capture, "batch": section_batch,
+            "family_payment": section_family_payment, "wallet_literal": section_wallet_literal,
+            "capture": section_capture, "batch": section_batch,
             "chat": section_chat}
 
 

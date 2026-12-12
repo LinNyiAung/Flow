@@ -545,9 +545,9 @@ class FinancialDataProcessor:
             who = names.get(move["member_id"]) or "A member"
             amount = _money(move["currency"], move["total"])
             if move["type"] == "inflow":
-                lines.append(f"  - {who} moved {amount} from their personal wallet into the family wallet")
+                lines.append(f"  - {who} moved {amount} from one of their accounts into the family wallet")
             else:
-                lines.append(f"  - {who} moved {amount} out of the family wallet into their personal wallet")
+                lines.append(f"  - {who} moved {amount} out of the family wallet into one of their accounts")
         return "\n".join(lines)
 
     # [FIX] Changed to async

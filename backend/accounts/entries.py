@@ -5,12 +5,27 @@ Personal book: one of the caller's own accounts, not archived when it is new to 
 Family book: the family wallet in the entry's currency, or, for a new entry or an edit by the payer (`own_account`),
 one of the caller's own personal accounts (not archived, in the entry's currency), which pays the bill: moves.py makes
 the payment, the entry itself stays on the wallet.
+
+In a family book the literal FAMILY_WALLET ("family_wallet") names the family wallet in the entry's currency, which is
+made when the family has none in it yet (Ruling F-C1, like a move's side in moves.py). A personal book refuses it.
 """
 from typing import Any, Dict, Optional
 
 from accounts.errors import refuse
 from families.book import Book
 from sql import accounts as accounts_db
+
+FAMILY_WALLET = "family_wallet"  # in place of an account id: the family wallet in the entry's currency
+
+
+async def resolve_wallet(book: Book, account_id: Optional[str], currency: str) -> Optional[str]:
+    """`account_id` with the literal FAMILY_WALLET replaced by the family wallet's id in `currency` (created when the
+    family has none in it yet); 422 account_invalid for the literal in a personal book. Anything else unchanged."""
+    if account_id != FAMILY_WALLET:
+        return account_id
+    if not book.is_family:
+        refuse(book.person, 422, "account_invalid")
+    return await accounts_db.family_wallet(book.id, currency)
 
 
 async def _checked(book: Book, account_id: str, currency: str, own_account: bool = False) -> Dict[str, Any]:
@@ -39,6 +54,7 @@ async def for_create(book: Book, account_id: Optional[str], currency: str, own_a
     `own_account`: a family entry may name one of the caller's own accounts (see _checked)."""
     if not account_id:
         return None
+    account_id = await resolve_wallet(book, account_id, currency)
     return (await _checked(book, account_id, currency, own_account))["_id"]
 
 
@@ -57,6 +73,7 @@ async def for_update(book: Book, entry: Dict[str, Any], account_id: Optional[str
     the target like a new entry. A new currency needs an account in it: a personal entry is refused
     (account_currency_mismatch); a family entry moves to the family wallet in the new currency."""
     current = entry["account_id"]
+    account_id = await resolve_wallet(book, account_id, currency)
     if account_id and account_id != current:
         return (await _checked(book, account_id, currency))["_id"]
     if currency != (entry.get("currency") or "usd"):

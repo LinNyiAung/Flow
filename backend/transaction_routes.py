@@ -1002,9 +1002,10 @@ async def update_transaction(
     new_date = update_data.get("date", transaction["date"])
     # A family bill the caller paid from their own account (`payment`): its payment is kept in step with their edits.
     # `named` is the account the request names: the wallet takes the payment away (`drop`), one of their own accounts
-    # pays from there (`pay_from`). Anyone else naming an account outside the family's wallets is refused.
+    # pays from there (`pay_from`). Anyone else naming an account outside the family's wallets is refused. The literal
+    # 'family_wallet' names the wallet in the entry's (new) currency (Ruling F-C1), so it drops a payment too.
     payment = await family_payments.payer_move(book, transaction)
-    named, pay_from = transaction_data.account_id, None
+    named, pay_from = await entry_accounts.resolve_wallet(book, transaction_data.account_id, new_currency), None
     if book.is_family and named and named != transaction["account_id"]:
         account = await accounts_db.get_account(named)
         if account is None or account["book_id"] != book.id:

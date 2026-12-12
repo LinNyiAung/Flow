@@ -37,9 +37,9 @@ def _select_tx():
     return select(*columns).select_from(_FROM)
 
 
-# A move of money between accounts (e.g. a personal wallet and the family wallet) is a pair of rows (legs) with a
-# move_id. It only moves money between two balances, so it is never income or spending: every aggregate below leaves it
-# out (the balance adds currency_totals' transfer_in / transfer_out back).
+# A move of money between accounts (e.g. one of a person's accounts and the family wallet) is a pair of rows (legs)
+# with a move_id. It only moves money between two balances, so it is never income or spending: every aggregate below
+# leaves it out (the balance adds currency_totals' transfer_in / transfer_out back).
 NOT_TRANSFER = t.c.move_id.is_(None)
 
 # Dotted document paths the code updates directly -> columns.
