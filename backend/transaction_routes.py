@@ -947,6 +947,8 @@ async def update_transaction(
         if (not existing.get("enabled") or recurrence_schedule_key(was) != recurrence_schedule_key(now)
                 or str((was or {}).get("end_date") or "")[:10] != str((now or {}).get("end_date") or "")[:10]):
             refuse(book.person, 403, "not_allowed")
+    if payment is None and transaction["paid_by_move_id"] and new_type != transaction["type"]:
+        refuse(book.person, 403, "not_allowed")  # a paid bill stays spending unless its payer changes it (T5-S1)
     drop = bool(payment) and bool(transaction_data.account_id) and not pay_from
     if (payment and not drop or attach) and new_type != TransactionType.OUTFLOW.value:
         refuse_account(book.person, 422, "account_invalid")

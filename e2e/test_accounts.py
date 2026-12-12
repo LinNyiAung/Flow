@@ -861,9 +861,9 @@ def _shared_loop():
     return _LOOP
 
 
-def _run_recurring(loop, person, book):
-    """The recurring job for `book` now, in-process (as test_jobs.py does): the stub's 15-minute tick is held first
-    for this person and book so it leaves the fixtures alone."""
+def _hold_jobs(person, book):
+    """Hold the stub's 15-minute local-jobs tick for this person and book for the days around today, so it leaves the
+    fixtures alone. Do it before creating a repeating entry: a tick in between would make the repeats first."""
     import local_jobs
     from datetime import timedelta
     today = datetime.now(UTC).date()
@@ -872,6 +872,11 @@ def _run_recurring(loop, person, book):
             db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
                    "ON CONFLICT DO NOTHING", job.id, person if job.subject == "person" else book,
                    today + timedelta(days=offset))
+
+
+def _run_recurring(loop, person, book):
+    """The recurring job for `book` now, in-process (as test_jobs.py does), with the tick held first."""
+    _hold_jobs(person, book)
     loop.run_until_complete(stubenv.run_local_job("recurring_transactions", book))
 
 
@@ -1049,6 +1054,7 @@ def section_entries():
         three_days_ago = (datetime.now() - timedelta(days=3)).replace(microsecond=0).isoformat()
         rec = {"enabled": True, "config": {"frequency": "daily"}}
         os.chdir(stubenv.BACKEND)
+        _hold_jobs(u["id"], u["book"])
         p1 = _post(c, u, kbz["id"], amount=2, date=three_days_ago, recurrence=rec).json()["id"]
         _run_recurring(loop, u["id"], u["book"])
         kids = db.sql("SELECT account_id FROM transactions WHERE parent_transaction_id = %s", p1)
@@ -1441,6 +1447,11 @@ def section_family_payment():
         check(_bal(c, payer, kbz["id"]) == 9550 and _wallet_bal(c, owner, wallet) == wallet0,
               "family_payment: ... KBZPay follows (9,550) and the wallet is still unchanged",
               (_bal(c, payer, kbz["id"]), _wallet_bal(c, owner, wallet)))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": None, "description": "Power bill"})
+        check(r.status_code == 200 and r.json()["paid_by_move_id"] == e1["paid_by_move_id"]
+              and r.json()["paid_from_account_id"] == kbz["id"] and len(_legs_of(e1["paid_by_move_id"])) == 2,
+              "family_payment: a payer's PUT with account_id null keeps the payment (only naming the wallet drops it)",
+              (r.status_code, r.text[:200]))
         r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": wave["id"]})
         legs = _legs_of(e1["paid_by_move_id"])
         check(r.status_code == 200 and r.json()["paid_from_account_id"] == wave["id"]
@@ -1548,6 +1559,7 @@ def section_family_payment():
         os.chdir(stubenv.BACKEND)
         rec = {"enabled": True, "config": {"frequency": "daily"}}
         started = (datetime.now() - timedelta(days=3)).replace(microsecond=0).isoformat()
+        _hold_jobs(owner["id"], fbook)  # before the repeating bills: no tick may make repeats first
         pa = _fpost(fh, c, kbz["id"], amount=10, date=started, recurrence=rec).json()
         pb = _fpost(fh, c, wave["id"], amount=20, date=started, recurrence=rec).json()
         c.post(f"/api/accounts/{wave['id']}/archive", headers=payer["h"])
@@ -1602,10 +1614,26 @@ def section_family_payment():
               and _bal(c, payer, kbz["id"]) == kbz_s - 7 * len(kd),
               "family_payment: after an admin changed the amount the repeats are wallet-only; after the payer did, "
               "they are paid from KBZPay at the new amount", (kc, kd, _bal(c, payer, kbz["id"]), kbz_s))
+        r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"type": "inflow", "category_id": _cat(SALARY)["id"]})
+        check(r.status_code == 403 and _code(r) == "not_allowed"
+              and db.sql("SELECT type FROM transactions WHERE id = %s", pc["id"])[0]["type"] == "outflow",
+              "family_payment: an admin changing the type of a paid bill is 403 not_allowed and nothing changes",
+              (r.status_code, r.text[:200]))
         r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"recurrence": {"enabled": False}})
         check(r.status_code == 200 and not db.sql("SELECT recurrence_enabled FROM transactions WHERE id = %s",
                                                  pc["id"])[0]["recurrence_enabled"],
               "family_payment: an admin may stop a paid repeating bill", (r.status_code, r.text[:200]))
+        # the job itself refuses a parent that is no longer spending (repeat_payer), whatever changed it
+        pe = _fpost(fh, c, kbz["id"], amount=8, date=started, recurrence=rec).json()
+        db.sql("UPDATE transactions SET type = 'inflow' WHERE id = %s", pe["id"])
+        kbz_e = _bal(c, payer, kbz["id"])
+        _run_recurring(loop, owner["id"], fbook)
+        ke = db.sql("SELECT account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pe["id"])
+        check(ke and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in ke)
+              and _bal(c, payer, kbz["id"]) == kbz_e,
+              "family_payment: a paid repeating bill that is no longer spending repeats on the wallet alone, KBZPay "
+              "is unchanged", (ke, _bal(c, payer, kbz["id"]), kbz_e))
+        db.sql("UPDATE transactions SET recurrence_enabled = false WHERE id = %s", pe["id"])
         kbz1 = _bal(c, payer, kbz["id"]) + 10 * len(kids)
         db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
         db.sql("UPDATE transactions SET recurrence_last_created_date = current_date - 6 WHERE id = %s", pa["id"])
