@@ -549,6 +549,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     return t.paidFromAccountId ?? familyWalletId;
   }
 
+  /// The account to hold after the currency changed to [currency]: null is the
+  /// default (the personal default, or the family wallet). The payer of a family
+  /// bill keeps the payment by moving to their own non-archived account in the
+  /// new currency (the server moves both legs); with none, the field falls back
+  /// to the Family wallet, which drops the payment, and says so by showing it.
+  String? _accountForNewCurrency(Currency currency) {
+    if (widget.transaction.paidFromAccountId == null || !showsFamilyBook(context, listen: false)) return null;
+    return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.name)?.id;
+  }
+
   /// Whether I may choose this family entry's account: I paid it from my own
   /// account, or I added it and it is on the wallet.
   bool _mayPickFamilyAccount() {
@@ -1291,7 +1301,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       _selectedCurrency = targetCurrency;
       // Another currency needs another account: re-pick its default (back in
       // the entry's own currency, its own account again).
-      _accountId = targetCurrency == widget.transaction.currency ? _openingAccount : null;
+      _accountId = targetCurrency == widget.transaction.currency ? _openingAccount : _accountForNewCurrency(targetCurrency);
       _amountText = _formatAmountForField(convertedAmount);
     });
 

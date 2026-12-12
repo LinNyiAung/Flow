@@ -390,6 +390,33 @@ void main() {
       expect((jsonDecode(_sent('PUT', '/api/transactions/t1').single.body) as Map)['account_id'], 'b');
     });
 
+    for (final (name, currency, expectName, expectSent) in [
+      ('has an account in the new currency: it is picked and sent', Currency.usd, 'Dollar jar', 'd'),
+      ('has none in the new currency: the Family wallet shows and is sent', Currency.thb, null, 'family_wallet'),
+    ]) {
+      testWidgets('the payer changes the currency and $name', (tester) async {
+        await _pump(
+          tester,
+          EditTransactionScreen(
+              transaction: entry(
+                  accountId: 'wallet-id',
+                  paidByMoveId: 'pm1',
+                  paidFrom: 'b',
+                  addedBy: const FamilyMemberRef(memberId: 'm1', displayName: 'Dad'))),
+          family: true,
+          familyMode: true,
+        );
+        await _tap(tester, find.text(_en.convertCurrency));
+        await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
+        await _tap(tester, find.textContaining(currency.displayName).last);
+        await tester.enterText(find.byType(TextField).last, '2');
+        await _tap(tester, find.text(_en.convert));
+        expect(_fieldName(tester), expectName ?? _en.accountFamilyWallet);
+        await save(tester);
+        expect((jsonDecode(_sent('PUT', '/api/transactions/t1').single.body) as Map)['account_id'], expectSent);
+      });
+    }
+
     testWidgets('another member\'s payment: Paid by (name), read-only, no account sent', (tester) async {
       await _pump(
         tester,
