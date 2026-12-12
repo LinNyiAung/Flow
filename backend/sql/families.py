@@ -10,7 +10,7 @@ from sqlalchemy import and_, delete, exists, func, insert, or_, select, update
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import wall_bound
-from sql.transactions import _MOVE_KIND
+from sql.transactions import MOVE_KIND
 from sql.tables import (books as bk, families as f, family_invites as fi, family_members as fm,
                         categories, transaction_beneficiaries as tb, transactions as t, users)
 
@@ -248,7 +248,7 @@ async def transfer_totals(book_id: str, date_from: datetime, date_to: datetime) 
     stmt = (select(t.c.added_by_member_id.label("member_id"), t.c.type, t.c.currency,
                    func.sum(t.c.amount).label("total"))
             .select_from(t.outerjoin(fm, fm.c.id == t.c.added_by_member_id))
-            .where(t.c.book_id == book_id, t.c.move_id.isnot(None), _MOVE_KIND != "family_payment",
+            .where(t.c.book_id == book_id, t.c.move_id.isnot(None), MOVE_KIND != "family_payment",
                    t.c.date >= wall_bound(date_from),
                    t.c.date <= wall_bound(date_to))
             .group_by(t.c.added_by_member_id, fm.c.joined_at, t.c.type, t.c.currency)

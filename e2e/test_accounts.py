@@ -1739,6 +1739,25 @@ def section_capture():
         check(r.status_code == 200 and r.json()["account_id"] == wave["id"],
               "capture: an account said as \"wave\" is matched to WavePay", r.text[:300])
 
+        # a receipt is always an entry, even in a personal book when the model answered "move"
+        async def receipt():
+            import transaction_routes as tr
+            from datetime import date
+            item = {"kind": "move", "type": "", "main_category": "", "sub_category": "", "date": "2026-12-01",
+                    "description": "shop", "amount": 900, "currency": "mmk", "confidence": 0.9, "account": "kbzpay",
+                    "to_account": "Cash"}
+            accts = [{"_id": kpay["id"], "name": "KBZPay", "currency": "mmk"},
+                     {"_id": cash["id"], "name": "Cash", "currency": "mmk"}]
+            return (await tr._build_extraction(item, "mmk", True, today=date(2026, 12, 1), accounts=accts,
+                                               allow_move=False),
+                    await tr._build_extraction(item, "mmk", True, today=date(2026, 12, 1), accounts=accts))
+        as_entry, as_move = _backend_async(receipt)
+        check(as_entry.kind == "entry" and as_entry.type == "outflow" and as_entry.category_id is not None
+              and as_entry.account_id == kpay["id"] and as_entry.to_account_id is None
+              and as_move.kind == "move" and as_move.type == "",
+              "capture: a receipt answered as a move is an entry (a type, a category, the account it was paid with)",
+              (as_entry, as_move))
+
         # the matching rules
         from accounts.matching import match_account
         accts = [{"_id": "1", "name": "KBZ Pay"}, {"_id": "2", "name": "AYA Bank"}, {"_id": "3", "name": "Cash"},
@@ -1867,6 +1886,15 @@ def section_batch():
         check(r.status_code == 422 and _code(r) == "move_invalid" and count() == before
               and db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", fbook)[0]["n"] == fam_before,
               "batch: a move in a family book is 422 move_invalid and nothing is written", (r.status_code, r.text[:200]))
+        if wallets.get("mmk"):  # a real family wallet id as one side of a move in the personal book
+            before = count()
+            for src, dst in ((aya["id"], wallets["mmk"]), (wallets["mmk"], aya["id"])):
+                r = c.post(batch, headers=u["h"], json={"transactions": [item(cash["id"])], "moves": [mv(src, dst)]})
+                check(r.status_code == 422 and _code(r) == "move_invalid" and count() == before,
+                      "batch: a real family wallet id as a side of a move is 422 move_invalid and nothing is written",
+                      (r.status_code, r.text[:200]))
+        else:
+            check(False, "batch: setup, a family wallet", wallets)
         r = c.post(batch, headers=fh, json={"transactions": [{k: v for k, v in item(None).items() if k != "account_id"}]})
         check(r.status_code == 200 and len(r.json()["transactions"]) == 1 and r.json()["moves"] == [],
               "batch: a family book's entries save as before", (r.status_code, r.text[:200]))
@@ -1945,6 +1973,9 @@ def section_chat():
         check(not any(x in fdocs or x in fprompt for x in secrets) and "Family wallet (MMK): K1,050" in fdocs
               and "Family wallet (MMK): K1,050" in fprompt,
               "chat: the family context holds no personal account name, id or balance", fdocs[:600])
+        fdoc = fdocs[fdocs.find("MMK SUMMARY"):][:900]
+        check("K50.00 in" in fdoc and "K150.00" not in fdoc,
+              "chat: the family summary counts only the real move as moved in (K50), not the payment's leg (K150)", fdoc)
         moved = [x for x in fprompt.splitlines() if "moved" in x and "into the family wallet" in x]
         check(len(moved) == 1 and "K50" in moved[0] and "K100" not in moved[0]
               and "total K100 (MMK)" in fprompt,

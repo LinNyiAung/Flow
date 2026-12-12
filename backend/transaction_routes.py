@@ -121,7 +121,8 @@ def _extraction_currency(value, default: str) -> Currency:
 
 async def _build_extraction(
     data: dict, default_currency: str, keep_invalid_amount: bool, *, today: date,
-    index: Optional[CategoryIndex] = None, accounts: Optional[List[dict]] = None
+    index: Optional[CategoryIndex] = None, accounts: Optional[List[dict]] = None,
+    allow_move: bool = True
 ) -> Optional[TransactionExtraction]:
     """
     Turn one model-produced transaction dict into a TransactionExtraction whose type and
@@ -133,16 +134,17 @@ async def _build_extraction(
     today: the person's today, the date when the model gave none. index: the category list (loaded when not given).
     accounts: the person's usable (not archived) accounts in a personal book, [] when they have none; None in a family
     book, which lists no accounts: the result is then always an entry with no account, even when the model answered
-    "move". In a personal book a "move" (money between two of their own accounts) has no type or category, and the
+    "move". allow_move=False (a receipt, which is always an entry) does the same for a personal book, keeping the
+    accounts so the one it was paid with is matched. In a personal book a "move" (money between two of their own accounts) has no type or category, and the
     account names the model gave are matched to the accounts in the item's currency (null when none matches).
     """
     if not isinstance(data, dict):
         return None
     notes = []
     wants_move = str(data.get("kind") or "").strip().lower() == "move"
-    kind = "move" if wants_move and accounts is not None else "entry"
+    kind = "move" if wants_move and accounts is not None and allow_move else "entry"
     if wants_move and kind == "entry":
-        notes.append("It looked like money moved between accounts, which a family book doesn't record; "
+        notes.append("It looked like money moved between accounts, which this entry doesn't record; "
                      "it was read as an entry.")
     index = index or await load_index()
     if kind == "move":
@@ -1588,7 +1590,7 @@ async def _extract_transaction_from_image(image: UploadFile, current_user: dict,
         result = result.value
 
         extraction = await _build_extraction(result, user_default_currency, keep_invalid_amount=True, today=today,
-                                             accounts=accounts)
+                                             accounts=accounts, allow_move=False)
         if extraction is None:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned an unexpected response")
         return extraction

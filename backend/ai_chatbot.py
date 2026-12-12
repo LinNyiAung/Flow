@@ -405,10 +405,12 @@ class FinancialDataProcessor:
         Generate comprehensive financial summary (sums computed in the database).
         """
         try:
+            family = await families_db.family_for_book(self.book_id) is not None
             result = {
                 "currency_stats": [
                     {**s, "_id": s["currency"], "total_amount_sum": s["amount_sum"]}
-                    for s in await transactions_db.currency_totals(self.book_id)
+                    # in a family book the legs of a family payment are not moves (the bill is the spending)
+                    for s in await transactions_db.currency_totals(self.book_id, hide_payment_legs=family)
                 ],
                 "category_stats": [
                     {"_id": {"currency": c["currency"], "type": c["type"],

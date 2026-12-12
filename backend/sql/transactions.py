@@ -24,7 +24,7 @@ _MAIN_NAME = _main.c.name
 _SUB_NAME = _sub.c.name
 _NAME_FIELDS = ("main_category", "sub_category", "main_category_id", "main_category_my", "sub_category_my",
                 "move_kind")  # labels
-_MOVE_KIND = select(money_moves.c.kind).where(money_moves.c.id == t.c.move_id).scalar_subquery()
+MOVE_KIND = select(money_moves.c.kind).where(money_moves.c.id == t.c.move_id).scalar_subquery()
 
 
 def _select_tx():
@@ -33,7 +33,7 @@ def _select_tx():
     columns = list(t.c)
     columns += [_MAIN_NAME.label("main_category"), _SUB_NAME.label("sub_category"),
                 _main.c.id.label("main_category_id"), _main.c.name_my.label("main_category_my"),
-                _sub.c.name_my.label("sub_category_my"), _MOVE_KIND.label("move_kind")]
+                _sub.c.name_my.label("sub_category_my"), MOVE_KIND.label("move_kind")]
     return select(*columns).select_from(_FROM)
 
 
@@ -201,7 +201,7 @@ async def find_transactions(book_id: str, *, type_: Optional[str] = None, curren
     if not include_transfers:
         stmt = stmt.where(NOT_TRANSFER)
     if hide_payment_legs:
-        stmt = stmt.where(func.coalesce(_MOVE_KIND, "") != "family_payment")
+        stmt = stmt.where(func.coalesce(MOVE_KIND, "") != "family_payment")
     stmt = stmt.order_by(t.c.date.desc(), t.c.created_at.desc(), t.c.id.desc()).offset(skip)
     if limit is not None:
         stmt = stmt.limit(limit)
@@ -265,12 +265,16 @@ def _f(value: Any) -> float:
 
 
 async def currency_totals(book_id: str, *, currency: Optional[str] = None, date_from: Optional[datetime] = None,
-                          date_to: Optional[datetime] = None) -> List[Dict[str, Any]]:
+                          date_to: Optional[datetime] = None,
+                          hide_payment_legs: bool = False) -> List[Dict[str, Any]]:
     """Per currency with any row: total_inflow, total_outflow, inflow_count, outflow_count, count, amount_sum, min_date
     and max_date over income and spending entries only, plus transfer_in / transfer_out, the sums of the transfer legs
-    into and out of the book. A currency with only transfers has count 0 (and min_date / max_date None)."""
+    into and out of the book (hide_payment_legs leaves the legs of family payments out of those two). A currency with
+    only transfers has count 0 (and min_date / max_date None)."""
     is_in, is_out = (t.c.type == "inflow") & NOT_TRANSFER, (t.c.type == "outflow") & NOT_TRANSFER
     is_transfer = t.c.move_id.is_not(None)
+    if hide_payment_legs:  # the legs of family payments are not "moved" money: the bill itself is the spending
+        is_transfer = is_transfer & (func.coalesce(MOVE_KIND, "") != "family_payment")
     stmt = select(
         t.c.currency,
         func.sum(case((is_in, t.c.amount), else_=0)).label("total_inflow"),
