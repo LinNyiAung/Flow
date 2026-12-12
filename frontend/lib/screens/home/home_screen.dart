@@ -595,7 +595,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         ? '${localizations.amountSetAsideForGoals.replaceAll('{amount}', formatMoney(allocated, currency))} · $totalText'
         : totalText;
 
-    return HeroCard(
+    final hero = HeroCard(
       label: localizations.availableToSpend,
       value: formatMoney(available, currency),
       supporting: supporting,
@@ -639,6 +639,13 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
           iconColor: scheme.error,
         ),
       ],
+    );
+    // In the personal book the balance opens the accounts it is made of.
+    if (showsFamilyBook(context)) return hero;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.pushNamed(context, '/accounts'),
+      child: hero,
     );
   }
 

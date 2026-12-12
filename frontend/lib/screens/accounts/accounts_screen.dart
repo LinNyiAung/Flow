@@ -1,0 +1,301 @@
+import 'package:flutter/material.dart';
+import 'package:frontend/models/account.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/screens/accounts/account_edit_sheet.dart';
+import 'package:frontend/screens/accounts/account_history_screen.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/money.dart';
+import 'package:provider/provider.dart';
+
+/// The person's accounts with their balances: a total per currency, the
+/// accounts in their own order (drag to reorder), the archived ones in a
+/// collapsed section. Tapping an account opens its history.
+class AccountsScreen extends StatefulWidget {
+  const AccountsScreen({super.key});
+
+  @override
+  State<AccountsScreen> createState() => _AccountsScreenState();
+}
+
+enum _Action { edit, setBalance, archive, restore, delete }
+
+class _AccountsScreenState extends State<AccountsScreen> {
+  bool _showArchived = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AccountProvider>().load();
+    });
+  }
+
+  void _say(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Runs [call]; a refusal is shown with the server's own message.
+  Future<bool> _try(Future<void> Function() call) async {
+    try {
+      await call();
+      return true;
+    } catch (e) {
+      if (mounted) _say(e.toString().replaceAll('Exception: ', ''));
+      return false;
+    }
+  }
+
+  Future<void> _onAction(_Action action, Account account) async {
+    final l = AppLocalizations.of(context);
+    final provider = context.read<AccountProvider>();
+    switch (action) {
+      case _Action.edit:
+        await AccountEditSheet.show(context, account: account);
+      case _Action.setBalance:
+        await _setBalance(account);
+      case _Action.archive:
+        await _try(() => provider.archive(account.id));
+      case _Action.restore:
+        await _try(() => provider.restore(account.id));
+      case _Action.delete:
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(account.name),
+            content: Text(l.accountDeleteConfirm),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.dialogCancel)),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.delete)),
+            ],
+          ),
+        );
+        if (ok == true && await _try(() => provider.delete(account.id)) && mounted) _say(l.accountDeleted);
+    }
+  }
+
+  Future<void> _setBalance(Account account) async {
+    final l = AppLocalizations.of(context);
+    final provider = context.read<AccountProvider>();
+    final value = await showDialog<double>(
+      context: context,
+      builder: (_) => _SetBalanceDialog(account: account),
+    );
+    if (value == null || !mounted) return;
+    if (await _try(() => provider.setBalance(account.id, value)) && mounted) _say(l.accountBalanceUpdated);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final provider = context.watch<AccountProvider>();
+    final active = provider.activeAccounts;
+    final archived = provider.archivedAccounts;
+    final totals = provider.totals();
+    final wallets = provider.familyWallet ?? const <FamilyWalletBalance>[];
+    return Scaffold(
+      appBar: AppBar(title: Text(l.accountsTitle)),
+      floatingActionButton: FloatingActionButton(
+        tooltip: l.accountAdd,
+        onPressed: () => AccountEditSheet.show(context),
+        child: const Icon(Icons.add_rounded),
+      ),
+      body: provider.accounts.isEmpty
+          ? Center(child: _emptyState(l, provider))
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+              children: [
+                _totalsCard(l, totals, wallets),
+                const SizedBox(height: 8),
+                ReorderableListView(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  onReorder: (from, to) {
+                    final ids = [for (final a in active) a.id];
+                    if (to > from) to--;
+                    ids.insert(to, ids.removeAt(from));
+                    _try(() => provider.reorder(ids));
+                  },
+                  children: [
+                    for (var i = 0; i < active.length; i++)
+                      _row(l, active[i], key: ValueKey(active[i].id), dragIndex: i),
+                  ],
+                ),
+                if (archived.isNotEmpty) ...[
+                  ListTile(
+                    key: const ValueKey('archivedHeader'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(l.accountArchivedSection(archived.length),
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: Icon(_showArchived ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+                    onTap: () => setState(() => _showArchived = !_showArchived),
+                  ),
+                  if (_showArchived) for (final a in archived) _row(l, a, key: ValueKey(a.id)),
+                ],
+              ],
+            ),
+    );
+  }
+
+  Widget _emptyState(AppLocalizations l, AccountProvider provider) {
+    final scheme = Theme.of(context).colorScheme;
+    if (provider.isLoading) return const CircularProgressIndicator();
+    if (provider.error != null) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(provider.error!, style: TextStyle(color: scheme.onSurfaceVariant), textAlign: TextAlign.center),
+        TextButton(onPressed: provider.load, child: Text(l.tryAgain)),
+      ]);
+    }
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Text(l.accountsEmpty, style: TextStyle(color: scheme.onSurfaceVariant), textAlign: TextAlign.center),
+    );
+  }
+
+  Text _amount(double value, Currency currency, {double? size, FontWeight? weight}) => Text(
+        formatMoney(value, currency),
+        style: TextStyle(
+          fontSize: size,
+          fontWeight: weight ?? FontWeight.w600,
+          color: value < 0 && !roundsToZero(value, currency)
+              ? Theme.of(context).colorScheme.error
+              : Theme.of(context).colorScheme.onSurface,
+        ),
+      );
+
+  Widget _totalsCard(AppLocalizations l, Map<String, double> totals, List<FamilyWalletBalance> wallets) {
+    final scheme = Theme.of(context).colorScheme;
+    final label = TextStyle(color: scheme.onSurfaceVariant);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(l.accountTotal, style: label),
+            for (final e in totals.entries)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(e.key.toUpperCase(), style: label),
+                    _amount(e.value, Currency.fromString(e.key), size: 18, weight: FontWeight.w700),
+                  ],
+                ),
+              ),
+            for (final w in wallets)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('${l.accountFamilyWallet} (${w.currency.toUpperCase()})', style: label),
+                    _amount(w.balance, w.currencyEnum, size: 14),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(AppLocalizations l, Account a, {required Key key, int? dragIndex}) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      key: key,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(accountKindIcon(a.kind), color: scheme.primary),
+      title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text('${l.accountKindName(a.kind)} · ${a.currency.toUpperCase()}'),
+      onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => AccountHistoryScreen(account: a))),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _amount(a.balance, a.currencyEnum),
+          PopupMenuButton<_Action>(
+            onSelected: (action) => _onAction(action, a),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: _Action.edit, child: Text(l.accountEdit)),
+              PopupMenuItem(value: _Action.setBalance, child: Text(l.accountSetBalance)),
+              if (a.archived)
+                PopupMenuItem(value: _Action.restore, child: Text(l.accountRestore))
+              else
+                PopupMenuItem(value: _Action.archive, child: Text(l.accountArchive)),
+              PopupMenuItem(value: _Action.delete, child: Text(l.delete)),
+            ],
+          ),
+          if (dragIndex != null)
+            ReorderableDragStartListener(
+              index: dragIndex,
+              child: Tooltip(message: l.accountDragToReorder, child: const Icon(Icons.drag_handle_rounded)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Set real balance": one number field; pops the typed figure.
+class _SetBalanceDialog extends StatefulWidget {
+  final Account account;
+
+  const _SetBalanceDialog({required this.account});
+
+  @override
+  State<_SetBalanceDialog> createState() => _SetBalanceDialogState();
+}
+
+class _SetBalanceDialogState extends State<_SetBalanceDialog> {
+  late final TextEditingController _controller = TextEditingController();
+  bool _invalid = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = parseAccountAmount(_controller.text);
+    if (value == null) {
+      setState(() => _invalid = true);
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(l.accountSetBalance),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l.accountSetBalanceHint),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            decoration: InputDecoration(
+              labelText: l.accountRealBalance,
+              errorText: _invalid ? l.pleaseEnterAValidAmount : null,
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l.dialogCancel)),
+        TextButton(onPressed: _submit, child: Text(l.save)),
+      ],
+    );
+  }
+}

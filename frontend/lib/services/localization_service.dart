@@ -1418,6 +1418,33 @@ class AppLocalizations {
       'maintenanceRetry': 'Retry',
       'maintenanceSignIn': 'Sign in',
       'signupsClosedTitle': 'Sign-ups are closed for now',
+      'accountsTitle': 'Accounts',
+      'accountsEmpty': 'No accounts yet. Add your cash, wallets or bank accounts to see what each holds.',
+      'accountAdd': 'Add account',
+      'accountEdit': 'Edit account',
+      'accountName': 'Account name',
+      'accountKind': 'Type',
+      'accountKind_cash': 'Cash',
+      'accountKind_mobile_wallet': 'Mobile wallet',
+      'accountKind_bank': 'Bank',
+      'accountKind_other': 'Other',
+      'accountOpeningBalance': 'Opening balance',
+      'accountArchivedSection': 'Archived ({n})',
+      'accountArchive': 'Archive',
+      'accountRestore': 'Restore',
+      'accountSetBalance': 'Set real balance',
+      'accountSetBalanceHint': 'Type what this account really holds now. Toe Pwar records a correction for the difference.',
+      'accountRealBalance': 'Real balance',
+      'accountBalanceUpdated': 'Balance updated',
+      'accountDeleteConfirm': 'Delete this account? Only an account with no entries can be deleted.',
+      'accountDeleted': 'Account deleted',
+      'accountTotal': 'Total',
+      'accountFamilyWallet': 'Family wallet',
+      'accountHistoryTitle': '{name} history',
+      'accountHistoryEmpty': 'No entries on this account yet',
+      'accountBalanceAfter': 'Balance {amount}',
+      'accountLoadMore': 'Load more',
+      'accountDragToReorder': 'Drag to reorder',
     },
     'my': {
       // Home Screen
@@ -2734,6 +2761,33 @@ class AppLocalizations {
       'maintenanceRetry': 'ပြန်စစ်ကြည့်ရန်',
       'maintenanceSignIn': 'အကောင့်ဝင်ရန်',
       'signupsClosedTitle': 'အကောင့်သစ်ဖွင့်ခြင်းကို ယာယီရပ်ထားပါသည်',
+      'accountsTitle': 'အကောင့်များ',
+      'accountsEmpty': 'အကောင့် မရှိသေးပါ။ ကိုယ့်ငွေသား၊ ပိုက်ဆံအိတ်၊ ဘဏ်အကောင့်တွေကို ထည့်ပြီး တစ်ခုချင်း ဘယ်လောက်ရှိလဲ ကြည့်နိုင်ပါတယ်။',
+      'accountAdd': 'အကောင့်ထည့်ရန်',
+      'accountEdit': 'အကောင့်ပြင်ရန်',
+      'accountName': 'အကောင့်အမည်',
+      'accountKind': 'အမျိုးအစား',
+      'accountKind_cash': 'ငွေသား',
+      'accountKind_mobile_wallet': 'မိုဘိုင်းပိုက်ဆံအိတ်',
+      'accountKind_bank': 'ဘဏ်',
+      'accountKind_other': 'အခြား',
+      'accountOpeningBalance': 'စတင်လက်ကျန်ငွေ',
+      'accountArchivedSection': 'သိမ်းထားသော ({n})',
+      'accountArchive': 'သိမ်းထားရန်',
+      'accountRestore': 'ပြန်ထုတ်ရန်',
+      'accountSetBalance': 'လက်ကျန်ငွေ အမှန် သတ်မှတ်ရန်',
+      'accountSetBalanceHint': 'ဤအကောင့်ထဲ အခုတကယ်ရှိတဲ့ ငွေပမာဏကို ရိုက်ထည့်ပါ။ ကွာနေတဲ့ပမာဏကို တိုးပွားက ပြင်ဆင်မှုအဖြစ် မှတ်ပေးပါမယ်။',
+      'accountRealBalance': 'အမှန်လက်ကျန်ငွေ',
+      'accountBalanceUpdated': 'လက်ကျန်ငွေ ပြင်ပြီးပါပြီ',
+      'accountDeleteConfirm': 'ဤအကောင့်ကို ဖျက်မလား။ မှတ်တမ်း မရှိသေးသော အကောင့်ကိုသာ ဖျက်နိုင်ပါတယ်။',
+      'accountDeleted': 'အကောင့်ကို ဖျက်ပြီးပါပြီ',
+      'accountTotal': 'စုစုပေါင်း',
+      'accountFamilyWallet': 'မိသားစု ပိုက်ဆံအိတ်',
+      'accountHistoryTitle': '{name} မှတ်တမ်း',
+      'accountHistoryEmpty': 'ဤအကောင့်တွင် မှတ်တမ်း မရှိသေးပါ',
+      'accountBalanceAfter': 'လက်ကျန် {amount}',
+      'accountLoadMore': 'ထပ်ကြည့်ရန်',
+      'accountDragToReorder': 'ဆွဲ၍ အစီအစဉ်ပြောင်းရန်',
     }
   };
 
@@ -3120,6 +3174,30 @@ class AppLocalizations {
   String get maintenanceRetry => translate('maintenanceRetry');
   String get maintenanceSignIn => translate('maintenanceSignIn');
   String get signupsClosedTitle => translate('signupsClosedTitle');
+  String get accountsTitle => translate('accountsTitle');
+  String get accountsEmpty => translate('accountsEmpty');
+  String get accountAdd => translate('accountAdd');
+  String get accountEdit => translate('accountEdit');
+  String get accountName => translate('accountName');
+  String get accountKind => translate('accountKind');
+  String get accountOpeningBalance => translate('accountOpeningBalance');
+  String get accountArchive => translate('accountArchive');
+  String get accountRestore => translate('accountRestore');
+  String get accountSetBalance => translate('accountSetBalance');
+  String get accountSetBalanceHint => translate('accountSetBalanceHint');
+  String get accountRealBalance => translate('accountRealBalance');
+  String get accountBalanceUpdated => translate('accountBalanceUpdated');
+  String get accountDeleteConfirm => translate('accountDeleteConfirm');
+  String get accountDeleted => translate('accountDeleted');
+  String get accountTotal => translate('accountTotal');
+  String get accountFamilyWallet => translate('accountFamilyWallet');
+  String get accountHistoryEmpty => translate('accountHistoryEmpty');
+  String get accountLoadMore => translate('accountLoadMore');
+  String get accountDragToReorder => translate('accountDragToReorder');
+  String accountKindName(String kind) => translate('accountKind_$kind');
+  String accountArchivedSection(int n) => translate('accountArchivedSection').replaceAll('{n}', '$n');
+  String accountHistoryTitle(String name) => translate('accountHistoryTitle').replaceAll('{name}', name);
+  String accountBalanceAfter(String amount) => translate('accountBalanceAfter').replaceAll('{amount}', amount);
   String get dataConfidence => translate('dataConfidence');
   String get highConfidence => translate('highConfidence');
   String get moderateConfidence => translate('moderateConfidence');

@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:frontend/platform/platform_info.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:frontend/app_navigator.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/screens/accounts/accounts_screen.dart';
 import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/providers/app_version_provider.dart';
 import 'package:frontend/screens/maintenance/maintenance_screen.dart';
@@ -139,6 +141,9 @@ class _MyAppState extends State<MyApp> {
   final TransactionProvider _transactionProvider = TransactionProvider();
   final ChatProvider _chatProvider = ChatProvider();
   final GoalProvider _goalProvider = GoalProvider();
+
+  /// The person's own accounts: theirs in either book, so a mode change keeps them.
+  final AccountProvider _accountProvider = AccountProvider();
   final InsightProvider _insightProvider = InsightProvider();
   final CustomInsightProvider _customInsightProvider = CustomInsightProvider();
   final BudgetProvider _budgetProvider = BudgetProvider();
@@ -283,6 +288,7 @@ class _MyAppState extends State<MyApp> {
   /// Logout, session expiry or another account: every per-user provider.
   void _resetUserState() {
     _planProvider.reset();
+    _accountProvider.reset();
     _resetBookState();
     _chatProvider.reset(); // also the Advanced availability and choice
     _bookSession.reset(); // the family and the mode
@@ -348,6 +354,7 @@ class _MyAppState extends State<MyApp> {
     '/': (context) => const AuthWrapper(),
     '/ai-chat': (context) => AiChatScreen(),
     '/goals': (context) => GoalsScreen(),
+    '/accounts': (context) => const AccountsScreen(),
     '/outflow-analytics': (context) => OutflowAnalyticsScreen(),
     '/inflow-analytics': (context) => InflowAnalyticsScreen(),
     '/insights': (context) => InsightsScreen(),
@@ -381,6 +388,7 @@ class _MyAppState extends State<MyApp> {
         ChangeNotifierProvider.value(value: _transactionProvider),
         ChangeNotifierProvider.value(value: _chatProvider),
         ChangeNotifierProvider.value(value: _goalProvider),
+        ChangeNotifierProvider.value(value: _accountProvider),
         ChangeNotifierProvider.value(value: _insightProvider),
         ChangeNotifierProvider.value(value: _customInsightProvider),
         ChangeNotifierProvider.value(value: _budgetProvider),

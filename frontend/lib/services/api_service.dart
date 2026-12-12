@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/models/account.dart';
 import 'package:frontend/models/app_config.dart';
 import 'package:frontend/models/app_version.dart';
 import 'package:frontend/models/budget.dart';
@@ -1815,6 +1816,101 @@ class ApiService {
       throw apiError(response, 'Failed to delete goal');
     }
   }
+
+  // ---------------------------------------------------------------------
+  // Accounts (cash, mobile wallets, banks). Errors carry the server's
+  // `detail.message` (already in the user's language) and `detail.code`.
+  // ---------------------------------------------------------------------
+
+  static Future<Map<String, dynamic>> _accountCall(
+      Future<http.Response> Function(Map<String, String> headers) send, String fallback) async {
+    final response = await send(await _getHeaders());
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = jsonDecode(response.body);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+    }
+    throw apiError(response, fallback);
+  }
+
+  /// The caller's personal accounts, the last used account per currency, and
+  /// the family wallets (null when not in a family).
+  static Future<AccountsOverview> getAccounts() async => AccountsOverview.fromJson(await _accountCall(
+      (h) => _client.get(Uri.parse('$baseUrl/api/accounts'), headers: h), 'Failed to load accounts'));
+
+  static Future<Account> createAccount({
+    required String name,
+    required String kind,
+    required Currency currency,
+    double openingBalance = 0,
+  }) async =>
+      Account.fromJson(await _accountCall(
+          (h) => _client.post(Uri.parse('$baseUrl/api/accounts'),
+              headers: h,
+              body: jsonEncode({
+                'name': name,
+                'kind': kind,
+                'currency': currency.name,
+                'opening_balance': openingBalance,
+              })),
+          'Failed to create the account'));
+
+  static Future<Account> updateAccount(
+    String id, {
+    String? name,
+    String? kind,
+    double? openingBalance,
+    Currency? currency,
+  }) async =>
+      Account.fromJson(await _accountCall(
+          (h) => _client.patch(Uri.parse('$baseUrl/api/accounts/$id'),
+              headers: h,
+              body: jsonEncode({
+                if (name != null) 'name': name,
+                if (kind != null) 'kind': kind,
+                if (openingBalance != null) 'opening_balance': openingBalance,
+                if (currency != null) 'currency': currency.name,
+              })),
+          'Failed to update the account'));
+
+  /// Puts the non-archived accounts in [ids] order.
+  static Future<void> reorderAccounts(List<String> ids) async {
+    await _accountCall(
+        (h) => _client.put(Uri.parse('$baseUrl/api/accounts/order'), headers: h, body: jsonEncode({'ids': ids})),
+        'Failed to reorder the accounts');
+  }
+
+  static Future<Account> archiveAccount(String id) async => Account.fromJson(await _accountCall(
+      (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/archive'), headers: h), 'Failed to archive the account'));
+
+  static Future<Account> restoreAccount(String id) async => Account.fromJson(await _accountCall(
+      (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/restore'), headers: h), 'Failed to restore the account'));
+
+  /// Deletes an account with no entries (409 with the server's message when it
+  /// has some). Not named `deleteAccount`: that signs the person out for good.
+  static Future<void> deleteMoneyAccount(String id) async {
+    await _accountCall(
+        (h) => _client.delete(Uri.parse('$baseUrl/api/accounts/$id'), headers: h), 'Failed to delete the account');
+  }
+
+  /// Corrects the account's balance to [balance] with an entry for the
+  /// difference (none when it already matched).
+  static Future<SetBalanceResult> setAccountBalance(String id, double balance) async =>
+      SetBalanceResult.fromJson(await _accountCall(
+          (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/set-balance'),
+              headers: h, body: jsonEncode({'balance': balance})),
+          'Failed to set the balance'));
+
+  /// One page of the account's entries, newest first, with the running balance;
+  /// pass the previous page's `next` as [before] for the following page.
+  static Future<AccountHistoryPage> getAccountHistory(String id, {String? before, int limit = 50}) async =>
+      AccountHistoryPage.fromJson(await _accountCall(
+          (h) => _client.get(
+              Uri.parse('$baseUrl/api/accounts/$id/history').replace(queryParameters: {
+                'limit': '$limit',
+                if (before != null) 'before': before,
+              }),
+              headers: h),
+          'Failed to load the account history'));
 
   static Future<ChatResponse> sendChatMessage({
     required String message,
