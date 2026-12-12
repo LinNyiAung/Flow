@@ -19,7 +19,9 @@ import 'package:provider/provider.dart';
 /// so); a refusal shows on the screen in the server's own words.
 ///
 /// * From and to are the person's non-archived accounts, plus "Family wallet"
-///   for a member of a family (not while the family is read-only).
+///   for a member of a family (not while the family is read-only). From also
+///   offers the archived accounts, marked, so one can be emptied; money never
+///   goes into an archived account.
 /// * The currency is the from-account's, so the to-choices are the accounts in
 ///   that currency, without the from-account itself. Out of the family wallet
 ///   the currency is the to-account's.
@@ -32,6 +34,14 @@ class MoveMoneyScreen extends StatefulWidget {
   static const Key noteKey = ValueKey('move-note');
   static const Key dateKey = ValueKey('move-date');
   static const Key submitKey = ValueKey('move-submit');
+
+  /// The accounts the from-side offers: the non-archived ones, then the
+  /// archived ones (marked), then the family wallet when [wallet].
+  static List<AccountChoice> fromChoices(AccountProvider provider, AppLocalizations l, {required bool wallet}) => [
+        for (final a in provider.activeAccounts) AccountChoice(id: a.id, name: a.name, kind: a.kind),
+        for (final a in provider.archivedAccounts) AccountChoice(id: a.id, name: a.name, kind: a.kind, archived: true),
+        if (wallet) AccountChoice(id: familyWalletId, name: l.accountFamilyWallet),
+      ];
 
   /// The accounts the to-side offers, given the chosen [fromId] (an account id
   /// or [familyWalletId], or null): see the class comment. [wallet]: the family
@@ -109,10 +119,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     final l = AppLocalizations.of(context);
     final wallet = _walletOffered(provider);
     final choices = from
-        ? [
-            for (final a in provider.activeAccounts) AccountChoice(id: a.id, name: a.name, kind: a.kind),
-            if (wallet) AccountChoice(id: familyWalletId, name: l.accountFamilyWallet),
-          ]
+        ? MoveMoneyScreen.fromChoices(provider, l, wallet: wallet)
         : MoveMoneyScreen.toChoices(provider, l, fromId: _fromId, wallet: wallet);
     if (choices.isEmpty) return;
     final current = from ? _fromId : _toId;
@@ -128,6 +135,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                 key: AccountPickerField.choiceKey(c.id),
                 leading: Icon(c.isFamilyWallet ? Icons.family_restroom_rounded : accountKindIcon(c.kind ?? 'other')),
                 title: Text(c.name),
+                subtitle: c.archived ? Text(l.accountArchivedTag) : null,
                 trailing: c.id == current
                     ? Icon(Icons.check_rounded, color: Theme.of(sheetContext).colorScheme.primary)
                     : null,
@@ -342,7 +350,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
       icon = Icons.family_restroom_rounded;
     } else if (id != null) {
       final account = provider.byId(id);
-      name = account?.name;
+      name = account == null ? null : (account.archived ? '${account.name} (${l.accountArchivedTag})' : account.name);
       if (account != null) icon = accountKindIcon(account.kind);
     }
     return InkWell(

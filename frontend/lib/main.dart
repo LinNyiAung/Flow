@@ -164,6 +164,10 @@ class _MyAppState extends State<MyApp> {
     resetBookData: _resetBookState,
     showMessage: (text) => scaffoldMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(text))),
     noLongerMemberText: () => AppLocalizations(_locale).familyNoLongerMember,
+    // Joined or left a family: the accounts list carries the family wallet.
+    onFamilyChanged: () {
+      if (_accountProvider.loaded || _accountProvider.isLoading) unawaited(_accountProvider.load());
+    },
   );
 
   /// Back in the foreground. Web: there is no push, so refresh when the

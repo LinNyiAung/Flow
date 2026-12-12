@@ -1423,6 +1423,7 @@ class AppLocalizations {
       'accountKind_other': 'Other',
       'accountOpeningBalance': 'Opening balance',
       'accountArchivedSection': 'Archived ({n})',
+      'accountArchivedTag': 'Archived',
       'accountArchive': 'Archive',
       'accountRestore': 'Restore',
       'accountSetBalance': 'Set real balance',
@@ -2771,6 +2772,7 @@ class AppLocalizations {
       'accountKind_other': 'အခြား',
       'accountOpeningBalance': 'စတင်လက်ကျန်ငွေ',
       'accountArchivedSection': 'သိမ်းထားသော ({n})',
+      'accountArchivedTag': 'သိမ်းထားသော',
       'accountArchive': 'သိမ်းထားရန်',
       'accountRestore': 'ပြန်ထုတ်ရန်',
       'accountSetBalance': 'လက်ကျန်ငွေ အမှန် သတ်မှတ်ရန်',
@@ -3192,6 +3194,7 @@ class AppLocalizations {
   String get accountKind => translate('accountKind');
   String get accountOpeningBalance => translate('accountOpeningBalance');
   String get accountArchive => translate('accountArchive');
+  String get accountArchivedTag => translate('accountArchivedTag');
   String get accountRestore => translate('accountRestore');
   String get accountSetBalance => translate('accountSetBalance');
   String get accountSetBalanceHint => translate('accountSetBalanceHint');

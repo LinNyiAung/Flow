@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/accounts/accounts_screen.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/api_service.dart';
@@ -15,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final List<http.Request> requests = [];
 bool _deleteRefused = false;
+List<Map<String, dynamic>>? _wallets;
 
 http.Response _json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -33,12 +36,15 @@ Map<String, dynamic> acct(String id, String name, String currency, num balance,
       'last_used_at': null,
     };
 
-Future<void> _pump(WidgetTester tester, {String lang = 'en'}) async {
+Future<void> _pump(WidgetTester tester, {String lang = 'en', FamilyProvider? family}) async {
   tester.view.physicalSize = const Size(390 * 3, 900 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(ChangeNotifierProvider(
-    create: (_) => AccountProvider(),
+  await tester.pumpWidget(MultiProvider(
+    providers: [
+      ChangeNotifierProvider(create: (_) => AccountProvider()),
+      if (family != null) ChangeNotifierProvider<FamilyProvider>.value(value: family),
+    ],
     child: MaterialApp(
       locale: Locale(lang),
       localizationsDelegates: const [
@@ -59,6 +65,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
     requests.clear();
     _deleteRefused = false;
+    _wallets = null;
     ApiService.httpClientOverride = MockClient((request) async {
       requests.add(request);
       if (request.method == 'GET' && request.url.path == '/api/accounts') {
@@ -69,13 +76,16 @@ void main() {
             acct('c', 'Old bank', 'mmk', 70, position: 2, archived: true, kind: 'bank'),
           ],
           'last_used': {},
-          'family_wallet': null,
+          'family_wallet': _wallets,
         });
       }
       if (request.method == 'DELETE' && _deleteRefused) {
         return _json({
           'detail': {'code': 'account_has_entries', 'message': 'This account has entries.'}
         }, 409);
+      }
+      if (request.url.path == '/api/accounts/w1/set-balance') {
+        return _json({'account': acct('w1', 'Family wallet', 'mmk', 900, kind: 'family_wallet'), 'correction': null});
       }
       if (request.url.path == '/api/accounts/a/set-balance') {
         return _json({'account': acct('a', 'Cash', 'mmk', 1500), 'correction': null});
@@ -153,5 +163,39 @@ void main() {
     expect(find.text(l.accountTotal), findsOneWidget);
     expect(find.text(l.accountArchivedSection(1)), findsOneWidget);
     expect(l.accountsTitle, isNot('Accounts'));
+  });
+
+  group('m1: the family wallet line', () {
+    FamilyProvider family({required bool readOnly}) =>
+        FamilyProvider()..debugApply(FamilyOverview(family: Family(id: 'f1', name: 'Aung', readOnly: readOnly)));
+
+    testWidgets('Set real balance on the wallet posts to the wallet id and reloads', (tester) async {
+      _wallets = [
+        {'id': 'w1', 'currency': 'mmk', 'balance': 400},
+      ];
+      await _pump(tester, family: family(readOnly: false));
+      expect(find.text('Family wallet (MMK)'), findsOneWidget);
+      await tester.tap(find.byKey(AccountsScreen.walletMenuKey('w1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Set real balance'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '900');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final post = requests.singleWhere((r) => r.method == 'POST');
+      expect(post.url.path, '/api/accounts/w1/set-balance');
+      expect(jsonDecode(post.body), {'balance': 900});
+      expect(requests.where((r) => r.method == 'GET' && r.url.path == '/api/accounts').length, 2);
+      expect(find.text('Balance updated'), findsOneWidget);
+    });
+
+    testWidgets('a read-only family shows the wallet line without the menu', (tester) async {
+      _wallets = [
+        {'id': 'w1', 'currency': 'mmk', 'balance': 400},
+      ];
+      await _pump(tester, family: family(readOnly: true));
+      expect(find.text('Family wallet (MMK)'), findsOneWidget);
+      expect(find.byKey(AccountsScreen.walletMenuKey('w1')), findsNothing);
+    });
   });
 }

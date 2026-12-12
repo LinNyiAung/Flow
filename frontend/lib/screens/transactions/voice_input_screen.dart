@@ -402,8 +402,16 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       return;
     }
 
+    // Saving starts now, so a second tap while the accounts are read does
+    // nothing; every early return below hands the button back.
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+
     // Each entry's account: the one read or picked, else the default (a
-    // currency with no account asks for one first). Read before saving starts.
+    // currency with no account asks for one first). In the family book only
+    // the wallet: batch-create makes no family payments (Ruling F-I1).
     final entries = <ExtractedTransactionData>[];
     final toFamily = _toFamilyBook;
     for (final t in selected.where((t) => !t.isMove)) {
@@ -413,8 +421,13 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         isFamilyBook: toFamily,
         selectedId: t.accountId,
         isIncome: t.type == TransactionType.inflow,
+        walletOnly: true,
       );
-      if (!account.proceed || !mounted) return;
+      if (!mounted) return;
+      if (!account.proceed) {
+        setState(() => _isSaving = false);
+        return;
+      }
       entries.add(t.copyWith(accountId: account.id));
     }
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
@@ -425,11 +438,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           toAccountId: voiceMoveSides(accounts, t).to,
         ),
     ];
-
-    setState(() {
-      _isSaving = true;
-      _error = null;
-    });
 
     try {
       // One call for the entries and the moves; all or nothing.
@@ -940,6 +948,8 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                             isFamilyBook: _toFamilyBook,
                             selectedId: t.accountId,
                             isIncome: isInflow,
+                            // batch-create makes no family payments: only the wallet (Ruling F-I1)
+                            walletOnly: true,
                             onChanged: (id) => _updateItem(index, (e) => e.copyWith(accountId: id)),
                             label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
                           ),

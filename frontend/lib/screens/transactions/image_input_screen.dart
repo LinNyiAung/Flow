@@ -222,7 +222,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
       selectedId: data.accountId,
       isIncome: data.type == TransactionType.inflow,
     );
-    if (!account.proceed || !mounted) {
+    if (!mounted) return;
+    if (!account.proceed) {
       setState(() => _isSaving = false);
       return;
     }

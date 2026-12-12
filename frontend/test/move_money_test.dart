@@ -331,6 +331,29 @@ void main() {
       expect(find.byKey(MoveMoneyScreen.fromKey), findsNothing);
     });
 
+    testWidgets('an archived account can be emptied: offered (marked) as from, never as to', (tester) async {
+      await _pump(tester, const MoveMoneyScreen());
+      await _tap(tester, find.byKey(MoveMoneyScreen.fromKey));
+      final archived = find.byKey(AccountPickerField.choiceKey('o'));
+      expect(archived, findsOneWidget);
+      expect(find.descendant(of: archived, matching: find.text(_en.accountArchivedTag)), findsOneWidget);
+      expect(
+          find.descendant(of: find.byKey(AccountPickerField.choiceKey('a')), matching: find.text(_en.accountArchivedTag)),
+          findsNothing);
+      await _tap(tester, archived);
+      expect(find.descendant(of: find.byKey(MoveMoneyScreen.fromKey), matching: find.text('Old bank (Archived)')),
+          findsOneWidget);
+
+      await _tap(tester, find.byKey(MoveMoneyScreen.toKey));
+      expect(find.byKey(AccountPickerField.choiceKey('o')), findsNothing, reason: 'never into an archived account');
+      await _tap(tester, find.byKey(AccountPickerField.choiceKey('a')));
+      await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), '70');
+      await tester.pump();
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+      expect(_posted()['from_account_id'], 'o');
+      expect(_posted()['to_account_id'], 'a');
+    });
+
     testWidgets('Move is off until both accounts and an amount are chosen', (tester) async {
       await _pump(tester, const MoveMoneyScreen());
       FilledButton button() => tester.widget<FilledButton>(find.byKey(MoveMoneyScreen.submitKey));

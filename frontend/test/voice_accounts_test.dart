@@ -10,6 +10,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
@@ -115,7 +116,16 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-Future<void> _pump(WidgetTester tester, Widget screen) async {
+/// A family the person is in; never asks the server.
+class _Family extends FamilyProvider {
+  _Family() {
+    debugApply(const FamilyOverview(family: Family(id: 'f1', name: 'Aung family')));
+  }
+  @override
+  Future<void> refresh() async {}
+}
+
+Future<void> _pump(WidgetTester tester, Widget screen, {bool family = false}) async {
   tester.view.physicalSize = const Size(390 * 3, 1400 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -125,6 +135,7 @@ Future<void> _pump(WidgetTester tester, Widget screen) async {
       ChangeNotifierProvider<TransactionProvider>(create: (_) => TransactionProvider()),
       ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
       ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
+      if (family) ChangeNotifierProvider<FamilyProvider>(create: (_) => _Family()),
     ],
     child: MaterialApp(
       theme: _light,
@@ -326,6 +337,36 @@ void main() {
       await _tap(tester, _save);
       final sent = _requests.where((r) => r.method == 'POST' && r.url.path == '/api/transactions').single;
       expect((jsonDecode(sent.body) as Map)['account_id'], 'b');
+    });
+  });
+
+  group('family book (Ruling F-I1)', () {
+    testWidgets('voice review offers and sends only the Family wallet, even for an own account read', (tester) async {
+      await _pump(tester, VoiceInputScreen(book: BookMode.family, initialExtraction: MultipleExtractedTransactions(
+        transactions: [_entry(4500, accountId: 'a'), _entry(1200)],
+        totalCount: 2,
+        overallConfidence: 0.9,
+      )), family: true);
+      expect(_fieldName(tester, 0), _en.accountFamilyWallet);
+      expect(_fieldName(tester, 1), _en.accountFamilyWallet);
+
+      await _tap(tester, find.descendant(
+          of: find.byKey(VoiceInputScreen.itemKey(0)), matching: find.byKey(AccountPickerField.fieldKey)));
+      expect(find.byKey(AccountPickerField.choiceKey(familyWalletId)), findsOneWidget);
+      expect(find.byKey(AccountPickerField.choiceKey('a')), findsNothing, reason: 'batch-create pays nothing');
+      expect(find.byKey(AccountPickerField.choiceKey('b')), findsNothing);
+      await _tap(tester, find.byKey(AccountPickerField.choiceKey(familyWalletId)));
+
+      await _tap(tester, _save);
+      final entries = _batchBody()['transactions'] as List;
+      expect(entries.map((e) => e['account_id']), [familyWalletId, familyWalletId]);
+    });
+
+    testWidgets('receipt review in the family book still offers paying from an own account', (tester) async {
+      await _pump(tester, ImageInputScreen(book: BookMode.family, initialExtraction: _entry(12)), family: true);
+      await _tap(tester, find.byKey(AccountPickerField.fieldKey));
+      expect(find.byKey(AccountPickerField.choiceKey(familyWalletId)), findsOneWidget);
+      expect(find.byKey(AccountPickerField.choiceKey('a')), findsOneWidget);
     });
   });
 }

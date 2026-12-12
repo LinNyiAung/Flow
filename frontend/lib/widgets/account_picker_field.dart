@@ -18,7 +18,10 @@ class AccountChoice {
   /// The account's kind (`cash`, ...); null for the family wallet.
   final String? kind;
 
-  const AccountChoice({required this.id, required this.name, this.kind});
+  /// An archived account (offered only where money may leave it).
+  final bool archived;
+
+  const AccountChoice({required this.id, required this.name, this.kind, this.archived = false});
 
   bool get isFamilyWallet => id == familyWalletId;
 }
@@ -28,7 +31,8 @@ class AccountChoice {
 ///
 /// * Personal book: the person's non-archived accounts in [currency].
 /// * Family book ([isFamilyBook]): "Family wallet" plus the person's own
-///   accounts in [currency].
+///   accounts in [currency]; only "Family wallet" for income ([isIncome]) or
+///   where nothing can be paid from an own account ([walletOnly]).
 /// * [selectedId] (an account id, or [familyWalletId]) is what the form holds;
 ///   null shows the default (the last-used account in [currency], or the
 ///   family wallet). An archived account that is [selectedId] stays on the
@@ -47,6 +51,7 @@ class AccountPickerField extends StatefulWidget {
     required this.onChanged,
     required this.label,
     this.isIncome = false,
+    this.walletOnly = false,
   });
 
   static const Key fieldKey = ValueKey('account-picker');
@@ -66,6 +71,15 @@ class AccountPickerField extends StatefulWidget {
   /// (the server refuses an own account on anything but spending).
   final bool isIncome;
 
+  /// Family book: only the Family wallet is offered and sent, whatever the
+  /// type, for a save that cannot pay a bill from an own account (voice
+  /// review's batch save makes no family payments, Ruling F-I1).
+  final bool walletOnly;
+
+  /// Family book and only the wallet can take it (income, or [walletOnly]).
+  static bool _walletOnly(bool isFamilyBook, bool isIncome, bool walletOnly) =>
+      isFamilyBook && (isIncome || walletOnly);
+
   /// What the picker offers for [currency] (see the class comment).
   static List<AccountChoice> choices(
     AccountProvider provider,
@@ -74,9 +88,10 @@ class AccountPickerField extends StatefulWidget {
     required bool isFamilyBook,
     String? selectedId,
     bool isIncome = false,
+    bool walletOnly = false,
   }) {
     final code = currency.name;
-    if (isFamilyBook && isIncome) return [AccountChoice(id: familyWalletId, name: l.accountFamilyWallet)];
+    if (_walletOnly(isFamilyBook, isIncome, walletOnly)) return [AccountChoice(id: familyWalletId, name: l.accountFamilyWallet)];
     return [
       if (isFamilyBook) AccountChoice(id: familyWalletId, name: l.accountFamilyWallet),
       for (final a in provider.accounts)
@@ -94,8 +109,9 @@ class AccountPickerField extends StatefulWidget {
     required bool isFamilyBook,
     String? selectedId,
     bool isIncome = false,
+    bool walletOnly = false,
   }) {
-    if (isFamilyBook && isIncome) return familyWalletId;
+    if (_walletOnly(isFamilyBook, isIncome, walletOnly)) return familyWalletId;
     if (selectedId != null) {
       if (isFamilyBook && selectedId == familyWalletId) return selectedId;
       final account = provider.byId(selectedId);
@@ -116,6 +132,7 @@ class AccountPickerField extends StatefulWidget {
     required bool isFamilyBook,
     String? selectedId,
     bool isIncome = false,
+    bool walletOnly = false,
   }) async {
     final provider = Provider.of<AccountProvider?>(context, listen: false);
     if (provider == null) return const AccountSaveChoice(proceed: true);
@@ -123,11 +140,19 @@ class AccountPickerField extends StatefulWidget {
     // Still unread (the request failed): the server picks the default.
     if (!provider.loaded) return const AccountSaveChoice(proceed: true);
     String? id = resolve(provider,
-        currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId, isIncome: isIncome);
+        currency: currency,
+        isFamilyBook: isFamilyBook,
+        selectedId: selectedId,
+        isIncome: isIncome,
+        walletOnly: walletOnly);
     if (id == null && context.mounted) {
       await AccountEditSheet.show(context, currency: currency);
       id = resolve(provider,
-          currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId, isIncome: isIncome);
+          currency: currency,
+          isFamilyBook: isFamilyBook,
+          selectedId: selectedId,
+          isIncome: isIncome,
+          walletOnly: walletOnly);
       if (id == null) return const AccountSaveChoice(proceed: false);
     }
     return AccountSaveChoice(proceed: true, id: id);
@@ -228,12 +253,14 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
         currency: widget.currency,
         isFamilyBook: widget.isFamilyBook,
         selectedId: widget.selectedId,
-        isIncome: widget.isIncome);
+        isIncome: widget.isIncome,
+        walletOnly: widget.walletOnly);
     final current = AccountPickerField.resolve(provider,
         currency: widget.currency,
         isFamilyBook: widget.isFamilyBook,
         selectedId: widget.selectedId,
-        isIncome: widget.isIncome);
+        isIncome: widget.isIncome,
+        walletOnly: widget.walletOnly);
     final chosen = choices.where((c) => c.id == current).firstOrNull;
     final empty = chosen == null;
     return InkWell(

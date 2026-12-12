@@ -50,7 +50,8 @@ class Account {
 }
 
 /// The family's wallet in one currency, as `GET /api/accounts` reports it to a
-/// member of the family: read-only here.
+/// member of the family; a member who can write may set its real balance by
+/// [id].
 class FamilyWalletBalance {
   final String id;
   final String currency;

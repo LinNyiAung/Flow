@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart';
 import 'package:frontend/screens/accounts/account_history_screen.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
@@ -11,9 +12,12 @@ import 'package:provider/provider.dart';
 
 /// The person's accounts with their balances: a total per currency, the
 /// accounts in their own order (drag to reorder), the archived ones in a
-/// collapsed section. Tapping an account opens its history.
+/// collapsed section. Tapping an account opens its history. The family
+/// wallet's line offers "Set real balance" to members who can write.
 class AccountsScreen extends StatefulWidget {
   const AccountsScreen({super.key});
+
+  static Key walletMenuKey(String walletId) => ValueKey('wallet-menu-$walletId');
 
   @override
   State<AccountsScreen> createState() => _AccountsScreenState();
@@ -82,10 +86,23 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final provider = context.read<AccountProvider>();
     final value = await showDialog<double>(
       context: context,
-      builder: (_) => _SetBalanceDialog(account: account),
+      builder: (_) => const _SetBalanceDialog(),
     );
     if (value == null || !mounted) return;
     if (await _try(() => provider.setBalance(account.id, value)) && mounted) _say(l.accountBalanceUpdated);
+  }
+
+  /// "Set real balance" for the family wallet in one currency: the server
+  /// takes the wallet's own id (the correction goes in the family book).
+  Future<void> _setWalletBalance(FamilyWalletBalance wallet) async {
+    final l = AppLocalizations.of(context);
+    final provider = context.read<AccountProvider>();
+    final value = await showDialog<double>(
+      context: context,
+      builder: (_) => const _SetBalanceDialog(),
+    );
+    if (value == null || !mounted) return;
+    if (await _try(() => provider.setBalance(wallet.id, value)) && mounted) _say(l.accountBalanceUpdated);
   }
 
   @override
@@ -186,6 +203,8 @@ class _AccountsScreenState extends State<AccountsScreen> {
   Widget _totalsCard(AppLocalizations l, Map<String, double> totals, List<FamilyWalletBalance> wallets) {
     final scheme = Theme.of(context).colorScheme;
     final label = TextStyle(color: scheme.onSurfaceVariant);
+    // A family whose owner's plan lapsed is read-only: nobody corrects it.
+    final canWrite = !(Provider.of<FamilyProvider?>(context)?.readOnly ?? false);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -210,8 +229,16 @@ class _AccountsScreenState extends State<AccountsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('${l.accountFamilyWallet} (${w.currency.toUpperCase()})', style: label),
+                    Expanded(child: Text('${l.accountFamilyWallet} (${w.currency.toUpperCase()})', style: label)),
                     _amount(w.balance, w.currencyEnum, size: 14),
+                    if (canWrite)
+                      PopupMenuButton<_Action>(
+                        key: AccountsScreen.walletMenuKey(w.id),
+                        onSelected: (_) => _setWalletBalance(w),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(value: _Action.setBalance, child: Text(l.accountSetBalance)),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -259,9 +286,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
 /// "Set real balance": one number field; pops the typed figure.
 class _SetBalanceDialog extends StatefulWidget {
-  final Account account;
-
-  const _SetBalanceDialog({required this.account});
+  const _SetBalanceDialog();
 
   @override
   State<_SetBalanceDialog> createState() => _SetBalanceDialogState();
