@@ -10,7 +10,7 @@ from sqlalchemy import case, delete, distinct, exists, func, insert, select, upd
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
-from sql.docs import money, recurrence_columns, transaction_doc, transaction_row, wall_bound as _wall
+from sql.docs import money, recurrence_columns, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
 from sql.accounts import default_account
 from sql.tables import books, categories, money_moves, transactions as t
 from tz_utils import as_calendar_date, as_wall_clock
@@ -149,6 +149,11 @@ async def get_transaction(transaction_id: str, book_id: str) -> Optional[Dict[st
     """The transaction, only if it is in `book_id` (always given: an entry is read through its book)."""
     stmt = _select_tx().where(t.c.id == transaction_id, t.c.book_id == book_id)
     return transaction_doc(await fetch_one(stmt))
+
+
+async def get_move(move_id: str) -> Optional[Dict[str, Any]]:
+    """The money_moves row ({"id", "kind", "created_by", ...}), or None."""
+    return row_to_doc(await fetch_one(select(money_moves).where(money_moves.c.id == move_id)))
 
 
 async def move_legs(move_id: str) -> List[Dict[str, Any]]:

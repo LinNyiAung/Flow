@@ -9,13 +9,16 @@ Sections:
     downgrade restores the old shape and upgrade again passes every check (Task 1).
   default_account -- an entry created without an account goes on the book's default account: a new "Cash" account
     for a person with none in that currency, the same one again next time, the family wallet in a family book; a family
-    transfer writes its money_moves row and undo removes it (Task 1).
+    move writes its money_moves row and undo removes it (Task 1, ported to /api/moves in Task 4).
   crud, balance, correction, history, default_pick -- the accounts API (Task 2): create, edit, order, archive, restore,
     delete and their refusals; balances with openings; set-balance corrections (a family wallet too); the history with
     running balances and paging; the default account now that accounts can be archived and reordered.
   entries -- entries carry their account (Task 3): create, edit (move between accounts, currency), delete and batch
     with an account and their refusals, archived accounts, last_used per currency, the family wallet, and the
     recurring job's occurrences.
+  moves -- /api/moves (Task 4): between own accounts and to and from the family wallet, the legs and their categories,
+    last_used, refusals (currency, archived, another person's account, wallet to wallet), balances below zero, undo
+    (maker, someone else, family deleted, payment move), the legs' refusals in /api/transactions, /api/transfers gone.
 """
 import os
 import sys
@@ -352,23 +355,22 @@ def section_default_account():
               (r.status_code, r.text[:200], frow))
         check(len(_accounts(u["book"])) == 1, "default_account: a family post creates no personal account")
 
-        # ---- a family transfer writes its move, undo removes it
-        r = c.post("/api/transfers", headers=u["h"],
-                   json={"direction": "to_family", "amount": 100, "currency": "thb", "date": _day()})
-        tid = r.json().get("transfer_id") if r.status_code == 200 else None
+        # ---- a family move writes its money_moves row, undo removes it
+        wallet = next(w["id"] for w in _listed(c, u)["family_wallet"] if w["currency"] == "mmk")
+        r = c.post("/api/accounts", headers=u["h"], json={"name": "Pocket", "kind": "cash", "currency": "mmk"})
+        mine = r.json()["id"]
+        r = _move(c, u, mine, wallet, 100)
+        tid = r.json().get("move_id") if r.status_code == 200 else None
         mv = db.sql("SELECT * FROM money_moves WHERE id = %s", tid) if tid else []
         legs = db.sql("SELECT t.book_id, t.type, t.account_id, a.kind, a.book_id AS account_book FROM transactions t "
                       "JOIN accounts a ON a.id = t.account_id WHERE t.move_id = %s ORDER BY t.type", tid) if tid else []
         check(r.status_code == 200 and mv and mv[0]["kind"] == "family_wallet" and mv[0]["created_by"] == u["id"]
               and [(x["type"], x["book_id"]) for x in legs] == [("inflow", fbook), ("outflow", u["book"])]
-              and legs[0]["kind"] == "family_wallet" and legs[1]["account_id"] == accs[0]["id"],
-              "default_account: a family transfer writes a family_wallet money_moves row made by the caller; the "
-              "personal leg is on their Cash THB, the family leg on the THB wallet", (r.status_code, r.text[:200], mv,
+              and legs[0]["kind"] == "family_wallet" and legs[1]["account_id"] == mine,
+              "default_account: a family move writes a family_wallet money_moves row made by the caller; the "
+              "personal leg is on their account, the family leg on the MMK wallet", (r.status_code, r.text[:200], mv,
                                                                                          legs))
-        listed = c.get("/api/transactions", headers=u["h"]).json()
-        check(any(x.get("transfer_id") == tid for x in listed),
-              "default_account: the list still answers a leg's move as transfer_id")
-        r = c.delete(f"/api/transfers/{tid}", headers=u["h"])
+        r = c.delete(f"/api/moves/{tid}", headers=u["h"])
         check(r.status_code == 200 and not db.sql("SELECT 1 FROM money_moves WHERE id = %s", tid)
               and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", tid),
               "default_account: undo deletes the move row and both legs", f"{r.status_code} {r.text[:200]}")
@@ -1050,9 +1052,210 @@ def section_entries():
             db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+# ------------------------------------------------------------------------------------------------------------ moves
+def _move(c, u, src, dst, amount=100, **extra):
+    return c.post("/api/moves", headers=u["h"], json={"from_account_id": src, "to_account_id": dst, "amount": amount,
+                                                      "date": _day(), **extra})
+
+
+def _family_of(c, u, tag, families, currencies=("mmk",)):
+    """A family made by `u`; its wallet in each of `currencies` (made by a family entry). Returns (book, {cur: wallet})."""
+    r = c.post("/api/family", headers=u["h"], json={"name": f"Moves fam {tag}"})
+    fam = db.sql("SELECT f.id, b.id AS book FROM families f JOIN books b ON b.family_id = f.id "
+                 "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", u["id"])
+    if r.status_code != 200 or not fam:
+        return None, {}
+    families.append(fam[0]["id"])
+    for cur in currencies:
+        c.post("/api/transactions", headers={**u["h"], "X-Book": "family"},
+               json={"type": "inflow", "category_id": _cat(SALARY)["id"], "date": _day(), "amount": 1000,
+                     "currency": cur})
+    wallets = {w["currency"]: w["id"] for w in _listed(c, u)["family_wallet"] or []}
+    return fam[0]["book"], wallets
+
+
+def section_moves():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        u, other = _person(c, tag, made), _person(c, tag, made, name="Other")
+        cash = _acct(c, u, "Cash", "cash", "mmk", 10000).json()
+        kbz = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 0).json()
+        dollars = _acct(c, u, "Dollars", "cash", "usd", 50).json()
+        theirs = _acct(c, other, "Theirs", "cash", "mmk", 500).json()
+        _post(c, u, cash["id"], "outflow", 300)
+        _post(c, u, cash["id"], "inflow", 700, key=SALARY)
+
+        # ---- own accounts
+        spend0 = _month_spend(c, u, "mmk")
+        r = _move(c, u, cash["id"], kbz["id"], 4000, description="  top up  ")
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and set(j) == {"move_id", "kind", "out_transaction_id", "in_transaction_id"}
+              and j["kind"] == "own_accounts" and all(j.values()),
+              "moves: cash to KBZPay is 200 with the brief's four fields and kind own_accounts",
+              f"{r.status_code} {r.text[:200]}")
+        check(_bal(c, u, cash["id"]) == 10000 - 300 + 700 - 4000 and _bal(c, u, kbz["id"]) == 4000,
+              "moves: both balances change", (_bal(c, u, cash["id"]), _bal(c, u, kbz["id"])))
+        check(_month_spend(c, u, "mmk") == spend0, "moves: month income and spending are unchanged",
+              (spend0, _month_spend(c, u, "mmk")))
+        legs = db.sql("SELECT t.type, t.book_id, t.account_id, t.added_by_member_id, t.description, c.key FROM "
+                      "transactions t JOIN categories c ON c.id = t.category_id WHERE t.move_id = %s ORDER BY t.type",
+                      j.get("move_id"))
+        check([(x["type"], x["book_id"], x["account_id"], x["key"]) for x in legs]
+              == [("inflow", u["book"], kbz["id"], OWN_MOVE["inflow"]),
+                  ("outflow", u["book"], cash["id"], OWN_MOVE["outflow"])]
+              and all(x["added_by_member_id"] is None and x["description"] == "top up" for x in legs)
+              and legs and j["out_transaction_id"] != j["in_transaction_id"],
+              "moves: both legs are in the personal book on their accounts, in the own-accounts categories",
+              legs)
+        used = {a["id"]: a["last_used_at"] for a in _listed(c, u)["accounts"]}
+        check(used[kbz["id"]] and used[cash["id"]], "moves: each personal account's last_used is set", used)
+        listed = c.get("/api/transactions", headers=u["h"]).json()
+        check({x["id"]: x.get("move_id") for x in listed}.get(j.get("out_transaction_id")) == j.get("move_id")
+              and all("transfer_id" not in x for x in listed),
+              "moves: the list answers move_id and no transfer_id")
+
+        # ---- refusals between personal accounts
+        before = db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+        r = _move(c, u, cash["id"], dollars["id"])
+        check(r.status_code == 422 and _code(r) == "move_currency_mismatch", "moves: a currency mismatch is 422",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, u, cash["id"], cash["id"])
+        check(r.status_code == 422 and _code(r) == "move_invalid", "moves: the same account twice is 422 move_invalid",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, u, cash["id"], theirs["id"])
+        check(r.status_code == 404 and _code(r) == "account_not_found",
+              "moves: another person's account is 404 account_not_found", f"{r.status_code} {r.text[:200]}")
+        r = _move(c, u, theirs["id"], cash["id"])
+        check(r.status_code == 404 and _code(r) == "account_not_found", "moves: ... on the from side too",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, u, cash["id"], str(uuid.uuid4()))
+        check(r.status_code == 404 and _code(r) == "account_not_found", "moves: an unknown account is 404",
+              f"{r.status_code} {r.text[:200]}")
+        for label, amount, extra in (("zero", 0, {}), ("negative", -5, {}), ("extra field", 5, {"x": 1})):
+            r = _move(c, u, cash["id"], kbz["id"], amount, **extra)
+            check(r.status_code == 422, f"moves: {label} is 422", f"{r.status_code} {r.text[:200]}")
+        check(db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"] == before,
+              "moves: refused moves write nothing")
+
+        # ---- more than the balance, archived accounts
+        r = _move(c, u, kbz["id"], cash["id"], 999999)
+        check(r.status_code == 200 and _bal(c, u, kbz["id"]) == 4000 - 999999,
+              "moves: a move bigger than the balance saves, the balance goes negative",
+              f"{r.status_code} {r.text[:200]} {_bal(c, u, kbz['id'])}")
+        wave = _acct(c, u, "Wave", "mobile_wallet", "mmk", 0).json()
+        c.post(f"/api/accounts/{wave['id']}/archive", headers=u["h"])
+        r = _move(c, u, cash["id"], wave["id"], 10)
+        check(r.status_code == 422 and _code(r) == "account_archived", "moves: into an archived account is 422",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, u, wave["id"], cash["id"], 10)
+        check(r.status_code == 200, "moves: out of an archived account is 200", f"{r.status_code} {r.text[:200]}")
+
+        # ---- the family wallet
+        fbook, wallets = _family_of(c, u, tag, families, ("mmk", "thb"))
+        mmk_w, thb_w = wallets.get("mmk"), wallets.get("thb")
+        check(fbook and mmk_w and thb_w, "moves: setup, a family with MMK and THB wallets", wallets)
+        if not (fbook and mmk_w and thb_w):
+            return
+        kbz0 = _bal(c, u, kbz["id"])
+        r = _move(c, u, kbz["id"], mmk_w, 2500)
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and j.get("kind") == "family_wallet", "moves: KBZPay to the family wallet is 200",
+              f"{r.status_code} {r.text[:200]}")
+        legs = db.sql("SELECT t.type, t.book_id, t.account_id, t.added_by_member_id, c.key FROM transactions t "
+                      "JOIN categories c ON c.id = t.category_id WHERE t.move_id = %s ORDER BY t.type", j.get("move_id"))
+        member = db.sql("SELECT id FROM family_members WHERE user_id = %s AND status = 'active'", u["id"])[0]["id"]
+        check([(x["type"], x["book_id"], x["account_id"], x["key"], x["added_by_member_id"]) for x in legs]
+              == [("inflow", fbook, mmk_w, FAMILY_WALLET["inflow"], member),
+                  ("outflow", u["book"], kbz["id"], FAMILY_WALLET["outflow"], None)],
+              "moves: the legs are one in each book, on the account and the wallet, in the transfer categories; the "
+              "family leg records the mover", legs)
+        check(_bal(c, u, kbz["id"]) == kbz0 - 2500
+              and next(w["balance"] for w in _listed(c, u)["family_wallet"] if w["id"] == mmk_w) == 1000 + 2500,
+              "moves: KBZPay -2,500 and the wallet +2,500")
+        r2 = _move(c, u, mmk_w, kbz["id"], 1000)
+        check(r2.status_code == 200 and r2.json()["kind"] == "family_wallet"
+              and _bal(c, u, kbz["id"]) == kbz0 - 1500, "moves: and back, wallet to KBZPay",
+              f"{r2.status_code} {r2.text[:200]}")
+        back = db.sql("SELECT type, account_id FROM transactions WHERE move_id = %s ORDER BY type", r2.json()["move_id"])
+        check([(x["type"], x["account_id"]) for x in back] == [("inflow", kbz["id"]), ("outflow", mmk_w)],
+              "moves: ... the wallet leg is the outflow", back)
+        r = _move(c, u, mmk_w, thb_w)
+        check(r.status_code == 422 and _code(r) == "move_invalid", "moves: wallet to wallet is 422 move_invalid",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, u, kbz["id"], thb_w)
+        check(r.status_code == 422 and _code(r) == "move_currency_mismatch", "moves: a wallet in another currency is 422",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, other, theirs["id"], mmk_w)
+        check(r.status_code == 404 and _code(r) == "account_not_found",
+              "moves: someone outside the family can't use its wallet (404)", f"{r.status_code} {r.text[:200]}")
+
+        # ---- undo
+        mv = r2.json()["move_id"]
+        r = c.delete(f"/api/moves/{mv}", headers=other["h"])
+        check(r.status_code == 403 and _code(r) == "not_allowed", "moves: undo by someone else is 403 not_allowed",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/moves/{mv}", headers=u["h"])
+        check(r.status_code == 200 and not db.sql("SELECT 1 FROM money_moves WHERE id = %s", mv)
+              and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mv)
+              and _bal(c, u, kbz["id"]) == kbz0 - 2500, "moves: undo by the maker removes the move and both legs",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/moves/{mv}", headers=u["h"])
+        check(r.status_code == 404 and _code(r) == "move_not_found", "moves: undoing it again is 404 move_not_found",
+              f"{r.status_code} {r.text[:200]}")
+        own = _move(c, u, cash["id"], kbz["id"], 7).json()["move_id"]
+        r = c.delete(f"/api/moves/{own}", headers=u["h"])
+        check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", own),
+              "moves: an own-accounts move can be undone", f"{r.status_code} {r.text[:200]}")
+        pay = str(uuid.uuid4())
+        db.sql("INSERT INTO money_moves (id, kind, created_by) VALUES (%s, 'family_payment', %s)", pay, u["id"])
+        r = c.delete(f"/api/moves/{pay}", headers=u["h"])
+        check(r.status_code == 409 and _code(r) == "move_is_payment", "moves: undo of a payment move is 409",
+              f"{r.status_code} {r.text[:200]}")
+        db.sql("DELETE FROM money_moves WHERE id = %s", pay)
+
+        # ---- legs through /api/transactions
+        mv = _move(c, u, cash["id"], kbz["id"], 11).json()
+        body = {"type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5, "currency": "mmk"}
+        for label, extra in (("amount", {}), ("currency", {"currency": "usd"}), ("account", {"account_id": wave["id"]})):
+            r = c.put(f"/api/transactions/{mv['out_transaction_id']}", headers=u["h"], json={**body, **extra})
+            check(r.status_code == 409 and _code(r) == "move_not_editable",
+                  f"moves: editing a leg ({label}) is 409 move_not_editable", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/transactions/{mv['in_transaction_id']}", headers=u["h"])
+        check(r.status_code == 409 and _code(r) == "use_move_undo", "moves: deleting a leg is 409 use_move_undo",
+              f"{r.status_code} {r.text[:200]}")
+        check(len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mv["move_id"])) == 2,
+              "moves: both legs are still there")
+        r = c.delete(f"/api/moves/{mv['move_id']}", headers=u["h"])
+        check(r.status_code == 200, "moves: ... and the move itself undoes", f"{r.status_code}")
+
+        # ---- the family is deleted after the move
+        gone = _move(c, u, kbz["id"], mmk_w, 50).json()["move_id"]
+        r = c.request("DELETE", "/api/family", headers=u["h"], json={"confirm_name": f"Moves fam {tag}"})
+        check(r.status_code == 200, "moves: setup, the family is deleted", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/moves/{gone}", headers=u["h"])
+        check(r.status_code == 409 and _code(r) == "move_gone"
+              and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", gone)) == 1,
+              "moves: undo after the family was deleted is 409 move_gone; the personal leg stays",
+              f"{r.status_code} {r.text[:200]}")
+
+        # ---- /api/transfers is gone
+        r = c.post("/api/transfers", headers=u["h"], json={"direction": "to_family", "amount": 1, "currency": "mmk",
+                                                           "date": _day()})
+        r2 = c.delete(f"/api/transfers/{uuid.uuid4()}", headers=u["h"])
+        check(r.status_code == 404 and r2.status_code == 404, "moves: /api/transfers answers 404",
+              (r.status_code, r2.status_code))
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
 SECTIONS = {"migration": section_migration, "default_account": section_default_account, "crud": section_crud,
             "balance": section_balance, "correction": section_correction, "history": section_history,
-            "default_pick": section_default_pick, "entries": section_entries}
+            "default_pick": section_default_pick, "entries": section_entries, "moves": section_moves}
 
 
 def main():

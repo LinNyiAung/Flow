@@ -510,8 +510,8 @@ class FinancialDataProcessor:
                 former = " (former member)" if row["status"] == "former" else ""
                 lines.append(f"  - {row['display_name']}{former}: {_money(currency, row['amount'])}")
         moves = await families_db.transfer_totals(self.book_id, date_from, date_to)
-        lines.append("Moves between wallets this month (transfers between a member's personal wallet and the family "
-                     "wallet; NOT income or spending, never count them as either):")
+        lines.append("Moves between wallets this month (moves between members' accounts and the family wallet; "
+                     "NOT income or spending, never count them as either):")
         if not moves:
             lines.append("  - none")
         for move in moves:
@@ -755,10 +755,11 @@ class FinancialDataProcessor:
                                  f"average spending entry: {currency_symbol}{data.get('avg_spending_entry', 0):,.2f}\n")
                 if data.get("transfer_in") or data.get("transfer_out"):
                     # The balance counts these; income and expenses don't (they're the user's own money moving).
-                    summary_text += (f"Moved between wallets (in the balance, not in income or expenses): "
+                    summary_text += (f"Moved between accounts and the family wallet (in the balance, not in income or "
+                                     f"expenses): "
                                      f"{currency_symbol}{data.get('transfer_in', 0):,.2f} in, "
                                      f"{currency_symbol}{data.get('transfer_out', 0):,.2f} out\n")
-                # A currency whose only rows are transfers (moves to or from the family wallet) has no dates here.
+                # A currency whose only rows are moves (between accounts and the family wallet) has no dates here.
                 span = data.get("date_range") or {}
                 if span.get("from") and span.get("to"):
                     summary_text += f"Data Period: {span['from'][:10]} to {span['to'][:10]}\n\n"
@@ -1138,7 +1139,7 @@ class FinancialChatbot:
 - You are answering about the user's family book (shared household money), not their personal money.
 - All the financial data you are given is the family book's: the household's shared wallet, budgets and goals. You never see any member's personal money; if asked about it, say that in Family mode you can only see the family book.
 - "We", "us" and "our" mean the family. Use the FAMILY section for the members and for spending per person (counted by who it was for, not who added it).
-- Moves between a member's personal wallet and the family wallet are transfers: never count them as income or spending."""
+- Moves between accounts and the family wallet are not income or spending: never count them as either."""
 
     def _base_system_prompt(self, today: str, response_style: str = "normal", *,
                             personality: Optional[str] = None, myanmar: Optional[str] = None) -> str:

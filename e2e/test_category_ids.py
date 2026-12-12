@@ -679,9 +679,16 @@ def section_entries():
         r = c.post("/api/family", headers=u["h"], json={"name": f"Cat Fam {tag}"})
         check(r.status_code == 200, "entries: setup, a family", f"{r.status_code} {r.text[:200]}")
         _new_tx(c, u, type="inflow", category_id=salary["id"], amount=100000, date=_day(1))
-        moves = [c.post("/api/transfers", headers=u["h"], json={"direction": d, "amount": a, "currency": "usd",
-                                                                 "date": _day()})
-                 for d, a in (("to_family", 5000), ("to_personal", 2000))]
+        fam_book = db.sql("SELECT b.id FROM books b JOIN family_members m ON m.family_id = b.family_id "
+                          "WHERE m.user_id = %s AND m.status = 'active'", u["id"])[0]["id"]
+        wallet = str(uuid.uuid4())  # the family's USD wallet (a family entry in USD would make it)
+        db.sql("INSERT INTO accounts (id, book_id, kind, name, currency, position) "
+               "VALUES (%s, %s, 'family_wallet', 'Family wallet', 'usd', 50)", wallet, fam_book)
+        mine = db.sql("SELECT id FROM accounts WHERE book_id = %s AND currency = 'usd' AND kind <> 'family_wallet'",
+                      u["book"])[0]["id"]
+        moves = [c.post("/api/moves", headers=u["h"], json={"from_account_id": src, "to_account_id": dst, "amount": a,
+                                                             "date": _day()})
+                 for src, dst, a in ((mine, wallet, 5000), (wallet, mine, 2000))]
         check(all(m.status_code in (200, 201) for m in moves), "entries: setup, a transfer each way",
               [m.text[:200] for m in moves])
         legs = db.sql("SELECT t.type, c.key, m.name AS main_category, c.name AS sub_category FROM transactions t "
@@ -694,7 +701,7 @@ def section_entries():
               "entries: a transfer still creates both legs in the transfer categories of their type, both types",
               legs)
         listed = c.get("/api/transactions", headers=u["h"], params={"limit": 200}).json()
-        tl = [t for t in listed if t.get("transfer_id")]
+        tl = [t for t in listed if t.get("move_id")]
         check(len(tl) == 2 and all(t["main_category"] == "Transfer" and t["sub_category"] == "Family wallet"
                                    and t["category_id"] for t in tl),
               "entries: transfer legs are still labelled Transfer / Family wallet in the list", tl)

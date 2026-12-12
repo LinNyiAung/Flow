@@ -1,4 +1,4 @@
-import io
+﻿import io
 import json
 import os
 import re
@@ -560,7 +560,6 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         parent_transaction_id=(t.get("recurrence") or {}).get("parent_transaction_id"),
         added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
         for_whom=list(for_whom.get(t["_id"], [])),
-        transfer_id=t.get("move_id"),  # the API's name for a leg's move until /api/moves
         account_id=t.get("account_id"),
         move_id=t.get("move_id"),
         move_kind=t.get("move_kind"),
@@ -582,11 +581,11 @@ def _transaction_responses(docs: List[dict], people: EntryPeople = _NO_PEOPLE) -
     return results
 
 
-def _not_a_transfer(book: Book, transaction: dict, code: str = "transfer_not_editable") -> None:
-    """400 `code` for a leg of a transfer: transfers can't be edited, and are removed only together (DELETE
-    /api/transfers/{transfer_id})."""
+def _not_a_move_leg(book: Book, transaction: dict, code: str = "move_not_editable") -> None:
+    """409 `code` for a leg of a move, whatever the edit (amount, currency, account, recurrence): a move is changed or
+    removed only through the moves API (DELETE /api/moves/{move_id})."""
     if transaction.get("move_id"):
-        refuse(book.person, 400, code)
+        refuse(book.person, 409, code)
 
 
 def _new_entry_fields(book: Book) -> dict:
@@ -762,7 +761,7 @@ async def disable_transaction_recurrence(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transaction not found"
         )
-    _not_a_transfer(book, transaction)  # transfers never recur
+    _not_a_move_leg(book, transaction)  # a move never recurs
     require_change_entry(book, transaction)
 
     success = await disable_recurrence_for_transaction(transaction_id, book.id)
@@ -877,7 +876,7 @@ async def update_transaction(
 
     if not transaction:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
-    _not_a_transfer(book, transaction)
+    _not_a_move_leg(book, transaction)
     require_change_entry(book, transaction)
     # None: unchanged. The entry's current tags may stay, former members included (R20).
     current_tags: List[str] = []
@@ -1012,7 +1011,7 @@ async def delete_transaction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transaction not found"
         )
-    _not_a_transfer(book, transaction, "use_transfer_undo")
+    _not_a_move_leg(book, transaction, "use_move_undo")
     require_change_entry(book, transaction)
 
     async with get_book_money_lock(book.id):

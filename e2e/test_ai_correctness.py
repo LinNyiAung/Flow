@@ -165,7 +165,7 @@ def section_chat():
               "chat: each category's total says from which date it counts", docs[-1500:])
         check("Average Transaction" not in docs and "Average income entry" in docs and "average spending entry" in docs,
               "chat: income and spending are averaged apart (one average of both meant nothing)", docs[:1500])
-        check("Moved between wallets" in thb and "50.00 in" in thb,
+        check("Moved between accounts and the family wallet" in thb and "50.00 in" in thb,
               "chat: the summary shows moves between wallets (in the balance, not income), so the balance adds up", thb)
     finally:
         _cleanup(made)
