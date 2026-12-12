@@ -1250,6 +1250,7 @@ class ApiService {
     required Currency currency,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
     BookMode? bookOverride,
   }) async {
     // [bookOverride]: the book this one entry goes to when it isn't the
@@ -1271,6 +1272,11 @@ class ApiService {
     // Family book only: who it was for (left out or [] = Whole family).
     if (forWhom != null) {
       body['for_whom'] = forWhom;
+    }
+    // The account it is paid from / received into (`family_wallet` for the
+    // family's wallet); left out, the server picks the default.
+    if (accountId != null) {
+      body['account_id'] = accountId;
     }
     final response = await _client.post(
       Uri.parse('$baseUrl/api/transactions'),
@@ -1413,10 +1419,13 @@ class ApiService {
     Currency? currency, // NEW
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) async {
     final Map<String, dynamic> updateData = {};
     // Family book: null keeps who it was for; [] makes it Whole family.
     if (forWhom != null) updateData['for_whom'] = forWhom;
+    // Null keeps the account; naming one moves the entry to it.
+    if (accountId != null) updateData['account_id'] = accountId;
     if (type != null) updateData['type'] = type.name;
     if (mainCategory != null) updateData['main_category'] = mainCategory;
     if (subCategory != null) updateData['sub_category'] = subCategory;
@@ -2896,43 +2905,45 @@ class ApiService {
     throw apiError(response, 'Failed to get the family spending');
   }
 
-  // ==================== TRANSFERS ====================
+  // ==================== MOVES ====================
 
-  /// Moves [amount] between the caller's wallet and their family's
-  /// ([direction]); one linked pair of entries. `transfer_insufficient` when
-  /// the source wallet's available balance is too small.
-  static Future<TransferResult> createTransfer({
-    required TransferDirection direction,
+  /// Moves [amount] out of the account [fromAccountId] into [toAccountId]
+  /// (each one of the caller's account ids, or the literal `family_wallet`
+  /// for their family's wallet in the other side's currency). Returns the
+  /// move's id. A refusal keeps its code and the server's own message.
+  static Future<String> createMove({
+    required String fromAccountId,
+    required String toAccountId,
     required double amount,
-    required Currency currency,
     required DateTime date,
     String? description,
   }) async {
     final response = await _client.post(
-      Uri.parse('$baseUrl/api/transfers'),
+      Uri.parse('$baseUrl/api/moves'),
       headers: await _getHeaders(),
       body: jsonEncode({
-        'direction': direction.wireName,
+        'from_account_id': fromAccountId,
+        'to_account_id': toAccountId,
         'amount': amount,
-        'currency': currency.name,
         'date': toWallClockString(date),
         if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
       }),
     );
     if (response.statusCode == 200) {
-      return TransferResult.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+      final body = jsonDecode(response.body);
+      return body is Map && body['move_id'] is String ? body['move_id'] as String : '';
     }
     throw apiError(response, 'Failed to move the money');
   }
 
-  /// Undoes a transfer the caller made: both legs go together.
-  static Future<void> undoTransfer(String transferId) async {
+  /// Undoes a move the caller made: both legs go together.
+  static Future<void> undoMove(String moveId) async {
     final response = await _client.delete(
-      Uri.parse('$baseUrl/api/transfers/$transferId'),
+      Uri.parse('$baseUrl/api/moves/$moveId'),
       headers: await _getHeaders(),
     );
     if (response.statusCode != 200) {
-      throw apiError(response, 'Failed to undo the transfer');
+      throw apiError(response, 'Failed to undo the move');
     }
   }
 

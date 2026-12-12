@@ -22,13 +22,18 @@ IconData accountKindIcon(String kind) => switch (kind) {
 class AccountEditSheet extends StatefulWidget {
   final Account? account;
 
-  const AccountEditSheet({super.key, this.account});
+  /// The currency a new account starts in (an entry in a currency with no
+  /// account yet); ignored when editing.
+  final Currency? currency;
 
-  static Future<void> show(BuildContext context, {Account? account}) => showModalBottomSheet<void>(
+  const AccountEditSheet({super.key, this.account, this.currency});
+
+  static Future<void> show(BuildContext context, {Account? account, Currency? currency}) =>
+      showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (_) => AccountEditSheet(account: account),
+        builder: (_) => AccountEditSheet(account: account, currency: currency),
       );
 
   @override
@@ -40,7 +45,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   late final TextEditingController _opening = TextEditingController(
       text: widget.account == null || widget.account!.openingBalance == 0 ? '' : '${widget.account!.openingBalance}');
   late String _kind = widget.account?.kind ?? 'cash';
-  late Currency _currency = widget.account?.currencyEnum ?? Currency.mmk;
+  late Currency _currency = widget.account?.currencyEnum ?? widget.currency ?? Currency.mmk;
   bool _saving = false;
   String? _error;
 

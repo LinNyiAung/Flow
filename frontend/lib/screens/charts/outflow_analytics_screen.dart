@@ -134,8 +134,8 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
 
       setState(() {
         _filteredTransactions = transactions.where((t) {
-          // A transfer between wallets is not spending.
-          if (t.isTransfer) return false;
+          // A move between accounts is not spending.
+          if (t.isMove) return false;
           if (_selectedPeriod == TimePeriod.custom &&
               _customStartDate != null &&
               _customEndDate != null) {

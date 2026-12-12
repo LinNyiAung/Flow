@@ -1,0 +1,263 @@
+import 'package:flutter/material.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/screens/accounts/account_edit_sheet.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:provider/provider.dart';
+
+/// What the app sends in place of an account id for the family's wallet: the
+/// server resolves it to the wallet in the entry's currency (made when the
+/// family has none yet).
+const String familyWalletId = 'family_wallet';
+
+/// One thing the picker offers: an account of the person, or the family wallet.
+class AccountChoice {
+  final String id;
+  final String name;
+
+  /// The account's kind (`cash`, ...); null for the family wallet.
+  final String? kind;
+
+  const AccountChoice({required this.id, required this.name, this.kind});
+
+  bool get isFamilyWallet => id == familyWalletId;
+}
+
+/// The account an entry is paid from / received into: a tappable field that
+/// opens the list of accounts in [currency].
+///
+/// * Personal book: the person's non-archived accounts in [currency].
+/// * Family book ([isFamilyBook]): "Family wallet" plus the person's own
+///   accounts in [currency].
+/// * [selectedId] (an account id, or [familyWalletId]) is what the form holds;
+///   null shows the default (the last-used account in [currency], or the
+///   family wallet). An archived account that is [selectedId] stays on the
+///   list, so an old entry keeps showing its own account.
+/// * No account in [currency] (personal book): the field reads "Add an
+///   account" and opens that sheet.
+///
+/// Draws nothing where there is no [AccountProvider] in the tree. The form
+/// sends [resolve]d id, or what [idForSave] returns.
+class AccountPickerField extends StatefulWidget {
+  const AccountPickerField({
+    super.key,
+    required this.currency,
+    required this.isFamilyBook,
+    required this.selectedId,
+    required this.onChanged,
+    required this.label,
+  });
+
+  static const Key fieldKey = ValueKey('account-picker');
+  static Key choiceKey(String id) => ValueKey('account-choice-$id');
+
+  final Currency currency;
+  final bool isFamilyBook;
+
+  /// An account id, [familyWalletId], or null for the default.
+  final String? selectedId;
+  final ValueChanged<String> onChanged;
+
+  /// "Paid from" or "Received into".
+  final String label;
+
+  /// What the picker offers for [currency] (see the class comment).
+  static List<AccountChoice> choices(
+    AccountProvider provider,
+    AppLocalizations l, {
+    required Currency currency,
+    required bool isFamilyBook,
+    String? selectedId,
+  }) {
+    final code = currency.name;
+    return [
+      if (isFamilyBook) AccountChoice(id: familyWalletId, name: l.accountFamilyWallet),
+      for (final a in provider.accounts)
+        if (a.currency == code && (!a.archived || a.id == selectedId))
+          AccountChoice(id: a.id, name: a.name, kind: a.kind),
+    ];
+  }
+
+  /// The id the form holds: [selectedId] when it is on the list, else the
+  /// default (the family wallet in the family book; the last-used account in
+  /// [currency] in the personal one; null when there is none).
+  static String? resolve(
+    AccountProvider provider, {
+    required Currency currency,
+    required bool isFamilyBook,
+    String? selectedId,
+  }) {
+    if (selectedId != null) {
+      if (isFamilyBook && selectedId == familyWalletId) return selectedId;
+      final account = provider.byId(selectedId);
+      if (account != null && account.currency == currency.name) return selectedId;
+    }
+    if (isFamilyBook) return familyWalletId;
+    return provider.defaultFor(currency.name)?.id;
+  }
+
+  /// The account to send when saving. Reads the accounts first if they were
+  /// never loaded. A personal entry in a currency with no account opens "Add an
+  /// account" first and goes on with the new one; [AccountSaveChoice.proceed]
+  /// is false when that was dismissed. Without an [AccountProvider] it
+  /// proceeds with no id (the server picks).
+  static Future<AccountSaveChoice> idForSave(
+    BuildContext context, {
+    required Currency currency,
+    required bool isFamilyBook,
+    String? selectedId,
+  }) async {
+    final provider = Provider.of<AccountProvider?>(context, listen: false);
+    if (provider == null) return const AccountSaveChoice(proceed: true);
+    if (!provider.loaded) await provider.load();
+    String? id = resolve(provider, currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId);
+    if (id == null && context.mounted) {
+      await AccountEditSheet.show(context, currency: currency);
+      id = resolve(provider, currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId);
+      if (id == null) return const AccountSaveChoice(proceed: false);
+    }
+    return AccountSaveChoice(proceed: true, id: id);
+  }
+
+  @override
+  State<AccountPickerField> createState() => _AccountPickerFieldState();
+}
+
+/// What [AccountPickerField.idForSave] decided.
+class AccountSaveChoice {
+  final bool proceed;
+  final String? id;
+
+  const AccountSaveChoice({required this.proceed, this.id});
+}
+
+class _AccountPickerFieldState extends State<AccountPickerField> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final provider = Provider.of<AccountProvider?>(context, listen: false);
+      if (provider != null && !provider.loaded && !provider.isLoading) provider.load();
+    });
+  }
+
+  Future<void> _open(List<AccountChoice> choices, String? current) async {
+    if (choices.where((c) => !c.isFamilyWallet).isEmpty && !widget.isFamilyBook) {
+      await AccountEditSheet.show(context, currency: widget.currency);
+      return;
+    }
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final scheme = Theme.of(sheetContext).colorScheme;
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final c in choices)
+                ListTile(
+                  key: AccountPickerField.choiceKey(c.id),
+                  leading: Icon(c.isFamilyWallet ? Icons.family_restroom_rounded : accountKindIcon(c.kind ?? 'other')),
+                  title: Text(c.name),
+                  trailing: c.id == current ? Icon(Icons.check_rounded, color: scheme.primary) : null,
+                  onTap: () => Navigator.pop(sheetContext, c.id),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked != null) widget.onChanged(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = Provider.of<AccountProvider?>(context);
+    if (provider == null) return const SizedBox.shrink();
+    // Until the accounts are read the field has nothing true to say.
+    if (!provider.loaded) return const SizedBox(height: 56);
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final choices = AccountPickerField.choices(provider, l,
+        currency: widget.currency, isFamilyBook: widget.isFamilyBook, selectedId: widget.selectedId);
+    final current = AccountPickerField.resolve(provider,
+        currency: widget.currency, isFamilyBook: widget.isFamilyBook, selectedId: widget.selectedId);
+    final chosen = choices.where((c) => c.id == current).firstOrNull;
+    final empty = chosen == null;
+    return InkWell(
+      key: AccountPickerField.fieldKey,
+      onTap: () => _open(choices, current),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: scheme.outline),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              empty
+                  ? Icons.add_circle_outline_rounded
+                  : (chosen.isFamilyWallet ? Icons.family_restroom_rounded : accountKindIcon(chosen.kind ?? 'other')),
+              color: scheme.onSurface,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant)),
+                  Text(
+                    empty ? l.accountAdd : chosen.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.expand_more_rounded, color: scheme.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A read-only line for an entry a family member paid from their own account:
+/// "Paid by Aye". The account itself is theirs alone and never shown.
+class PaidByLine extends StatelessWidget {
+  const PaidByLine({super.key, required this.name});
+
+  static const Key lineKey = ValueKey('paid-by-line');
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: lineKey,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outline),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.lock_outline_rounded, color: scheme.onSurfaceVariant, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              AppLocalizations.of(context).accountPaidBy(name),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

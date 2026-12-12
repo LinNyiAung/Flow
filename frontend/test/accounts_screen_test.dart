@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/accounts/accounts_screen.dart';
+import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:http/http.dart' as http;
@@ -136,6 +137,13 @@ void main() {
     await tester.tap(find.text('Delete').last);
     await tester.pumpAndSettle();
     expect(find.text('This account has entries.'), findsOneWidget);
+  });
+
+  testWidgets('the Move money button opens the move screen', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.byKey(const ValueKey('accounts-move-money')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveMoneyScreen), findsOneWidget);
   });
 
   testWidgets('the Myanmar locale shows the Myanmar labels', (tester) async {

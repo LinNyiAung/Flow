@@ -133,8 +133,8 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
 
       setState(() {
         _filteredTransactions = transactions.where((t) {
-          // A transfer between wallets is not income.
-          if (t.isTransfer) return false;
+          // A move between accounts is not income.
+          if (t.isMove) return false;
           if (_selectedPeriod == TimePeriod.custom &&
               _customStartDate != null &&
               _customEndDate != null) {

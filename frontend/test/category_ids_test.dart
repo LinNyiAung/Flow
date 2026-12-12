@@ -98,6 +98,7 @@ class _RecordingTransactions extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
     BookMode? bookOverride,
   }) async {
     calls++;
@@ -130,6 +131,7 @@ class _RecordingUpdates extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) async {
     calls++;
     main = mainCategory;

@@ -12,9 +12,10 @@ import 'package:provider/provider.dart';
 bool showsFamilyBook(BuildContext context, {bool listen = true}) =>
     Provider.of<BookModeProvider?>(context, listen: listen)?.isFamily ?? false;
 
-/// A transfer leg's label, from the book it is in and its type: money into
-/// the family wallet is the personal outflow and the family inflow.
-String transferLabel(AppLocalizations l, Transaction t, {required bool familyBook}) {
+/// A family-wallet move leg's label in the family book (and the fallback in
+/// the personal one), from the book it is in and its type: money into the
+/// family wallet is the personal outflow and the family inflow.
+String moveLabel(AppLocalizations l, Transaction t, {required bool familyBook}) {
   final intoFamily = familyBook ? t.type == TransactionType.inflow : t.type == TransactionType.outflow;
   return intoFamily ? l.transferToFamily : l.transferFromFamily;
 }
@@ -30,9 +31,9 @@ bool canChangeEntry(Transaction t, {required bool familyBook, FamilyProvider? fa
   return me != null && t.addedBy?.memberId == me;
 }
 
-/// Whether the signed-in person made transfer leg [t] (only they can undo
-/// it): a personal leg is always theirs; a family leg when they added it.
-bool madeTransfer(Transaction t, {required bool familyBook, FamilyProvider? family}) {
+/// Whether the signed-in person made move leg [t] (only they can undo it): a
+/// personal leg is always theirs; a family leg when they added it.
+bool madeMove(Transaction t, {required bool familyBook, FamilyProvider? family}) {
   if (!familyBook) return true;
   final me = family?.me?.id;
   return me != null && t.addedBy?.memberId == me;
@@ -59,19 +60,12 @@ String forWhomSummary(AppLocalizations l, List<String> forWhom, FamilyProvider? 
   return names.isEmpty ? l.wholeFamily : names.join(', ');
 }
 
-/// The message for a refused transfer or undo: `transfer_insufficient` and
-/// `transfer_gone` in the app's own words ([undo]: the destination already
-/// used the money), otherwise the server's (already localized) message.
-String transferErrorMessage(AppLocalizations l, Object error, {bool undo = false}) {
+/// The message for a refused move, undo or entry: the server's own (already
+/// localized) `detail.message` for every `move_*` and `account_*` code, except
+/// a read-only family, which has the app's own banner wording.
+String moveErrorMessage(AppLocalizations l, Object error) {
   if (error is ApiException) {
-    switch (error.code) {
-      case 'transfer_insufficient':
-        return undo ? l.transferUndoInsufficient : l.transferInsufficient;
-      case 'transfer_gone':
-        return l.transferGone;
-      case 'family_read_only':
-        return l.familyReadOnlyBanner;
-    }
+    if (error.code == 'family_read_only') return l.familyReadOnlyBanner;
     if (error.message.trim().isNotEmpty && (error.code != null || error.statusCode == null)) {
       return error.message.trim();
     }

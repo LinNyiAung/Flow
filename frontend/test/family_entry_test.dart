@@ -22,14 +22,13 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
-import 'package:frontend/screens/family/transfer_sheet.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
-import 'package:frontend/screens/transactions/transfer_detail_view.dart';
+import 'package:frontend/screens/transactions/move_detail_view.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -85,10 +84,9 @@ Map<String, dynamic> _txJson({
       'added_by': addedBy,
     };
 
-/// Answers the requests the add / edit screens and the transfer sheet make.
-/// [transfer] answers `POST /api/transfers`, [undo] `DELETE /api/transfers/*`.
+/// Answers the requests the add / edit screens and the move detail make;
+/// [undo] answers `DELETE /api/moves/*`.
 Future<http.Response> Function(http.Request) _server({
-  http.Response Function()? transfer,
   http.Response Function()? undo,
 }) {
   return (request) async {
@@ -115,12 +113,8 @@ Future<http.Response> Function(http.Request) _server({
       final one = {'currency': 'usd', 'balance': 0, 'available_balance': 0};
       return _json(request.url.queryParameters.containsKey('currency') ? one : {'balances': {'usd': one}});
     }
-    if (path == '/api/transfers' && request.method == 'POST') {
-      return transfer?.call() ??
-          _json({'transfer_id': 'tr1', 'personal_transaction_id': 'a', 'family_transaction_id': 'b'});
-    }
-    if (path.startsWith('/api/transfers/') && request.method == 'DELETE') {
-      return undo?.call() ?? _json({'message': 'Transfer undone', 'transfer_id': 'tr1'});
+    if (path.startsWith('/api/moves/') && request.method == 'DELETE') {
+      return undo?.call() ?? _json({'message': 'Move undone', 'move_id': 'mv1'});
     }
     if (path == '/api/transactions') return _json([]);
     return _json({});
@@ -171,7 +165,8 @@ Transaction _entry({
   TransactionType type = TransactionType.outflow,
   FamilyMemberRef? addedBy,
   List<String> forWhom = const [],
-  String? transferId,
+  String? moveId,
+  String moveKind = 'family_wallet',
   String? description,
 }) {
   final d = DateTime(2026, 11, 10, 12);
@@ -179,17 +174,18 @@ Transaction _entry({
     id: id,
     bookId: 'u1',
     type: type,
-    mainCategory: transferId == null ? 'Food & Daily Living' : 'Transfer',
-    subCategory: transferId == null ? 'Restaurants' : 'Family wallet',
+    mainCategory: moveId == null ? 'Food & Daily Living' : 'Transfer',
+    subCategory: moveId == null ? 'Restaurants' : 'Family wallet',
     date: d,
     description: description,
-    amount: transferId == null ? 12 : 50000,
-    currency: transferId == null ? Currency.usd : Currency.mmk,
+    amount: moveId == null ? 12 : 50000,
+    currency: moveId == null ? Currency.usd : Currency.mmk,
     createdAt: d,
     updatedAt: d,
     addedBy: addedBy,
     forWhom: forWhom,
-    transferId: transferId,
+    moveId: moveId,
+    moveKind: moveId == null ? null : moveKind,
   );
 }
 
@@ -291,24 +287,6 @@ Future<void> _fillAndSave(WidgetTester tester, AppLocalizations l) async {
   await tester.pumpAndSettle();
 }
 
-/// Opens the transfer sheet over an empty host screen.
-Future<void> openSheet(WidgetTester tester, TransferDirection direction,
-    {Locale locale = const Locale('en'), ThemeMode themeMode = ThemeMode.light, double width = 390}) async {
-  await _pump(
-    tester,
-    (_) => const SizedBox(),
-    family: _Family(_overview()),
-    books: BookModeProvider(),
-    locale: locale,
-    themeMode: themeMode,
-    size: Size(width, 800),
-    open: false,
-  );
-  final context = tester.element(find.text('open'));
-  unawaited(showTransferSheet(context, direction: direction));
-  await tester.pumpAndSettle();
-}
-
 /// Opens [screen] above the host and lets it build (the voice screen's
 /// pulse animation never settles).
 Future<void> openUnsettled(WidgetTester tester, Widget Function(BuildContext) screen,
@@ -366,7 +344,7 @@ class _HomeTransactions extends TransactionProvider {
   int fetches = 0;
   @override
   List<Transaction> get transactions => [
-        _entry(id: 'tr-leg', type: TransactionType.outflow, transferId: 'tr1'),
+        _entry(id: 'tr-leg', type: TransactionType.outflow, moveId: 'mv1'),
         _entry(id: 'normal'),
       ];
   @override
@@ -458,7 +436,7 @@ Future<_HomeTransactions> _pumpHome(
 final _now = DateTime.now();
 final _thisMonth = DateTime(_now.year, _now.month, 1, 12);
 
-Transaction _chartTx(TransactionType type, String category, double amount, {String? transferId}) => Transaction(
+Transaction _chartTx(TransactionType type, String category, double amount, {String? moveId}) => Transaction(
       id: '$category-$amount',
       bookId: 'u1',
       type: type,
@@ -469,7 +447,7 @@ Transaction _chartTx(TransactionType type, String category, double amount, {Stri
       currency: Currency.usd,
       createdAt: _thisMonth,
       updatedAt: _thisMonth,
-      transferId: transferId,
+      moveId: moveId,
     );
 
 Future<List<Transaction>> _chartLoader({
@@ -482,9 +460,9 @@ Future<List<Transaction>> _chartLoader({
 }) async =>
     [
       _chartTx(TransactionType.outflow, 'Food & Daily Living', 100),
-      _chartTx(TransactionType.outflow, 'Transfer', 500, transferId: 'tr1'),
+      _chartTx(TransactionType.outflow, 'Transfer', 500, moveId: 'mv1'),
       _chartTx(TransactionType.inflow, 'Employment Income', 200),
-      _chartTx(TransactionType.inflow, 'Transfer', 300, transferId: 'tr2'),
+      _chartTx(TransactionType.inflow, 'Transfer', 300, moveId: 'mv2'),
     ].where((t) => type == null || t.type == type).toList();
 
 class _FakeAnalyticsNotifications extends NotificationProvider {
@@ -1150,25 +1128,23 @@ void main() {
     });
   });
 
-  group('Transfers', () {
+  group('Moves', () {
     testWidgets('a family leg I made: read-only view with Undo; no Save, no category', (tester) async {
       final books = await _books(BookMode.family);
       await _pump(
           tester,
           (_) => EditTransactionScreen(
-              transaction: _entry(type: TransactionType.inflow, addedBy: _byMe, transferId: 'tr1')),
+              transaction: _entry(type: TransactionType.inflow, addedBy: _byMe, moveId: 'mv1')),
           family: _Family(_overview()),
           books: books);
 
-      expect(find.byType(TransferDetailView), findsOneWidget);
+      expect(find.byType(MoveDetailView), findsOneWidget);
       expect(find.text(_en.transferToFamily), findsWidgets);
       expect(find.byType(AppBarSaveButton), findsNothing);
-      // The category ("Transfer" / "Family wallet") is never shown; the
-      // top bar's title is "Transfer" in English.
+      // The category ("Transfer" / "Family wallet") is never shown as such.
       final body = find.byType(SingleChildScrollView);
-      expect(find.descendant(of: body, matching: find.text('Family wallet')), findsNothing);
       expect(find.descendant(of: body, matching: find.text('Transfer')), findsNothing);
-      expect(find.byKey(TransferDetailView.undoKey), findsOneWidget);
+      expect(find.byKey(MoveDetailView.undoKey), findsOneWidget);
       expect(_sent('GET', '/api/categories/'), isEmpty, reason: 'no edit form, no categories');
     });
 
@@ -1177,170 +1153,88 @@ void main() {
       await _pump(
           tester,
           (_) => EditTransactionScreen(
-              transaction: _entry(type: TransactionType.outflow, addedBy: _byMum, transferId: 'tr1')),
+              transaction: _entry(type: TransactionType.outflow, addedBy: _byMum, moveId: 'mv1')),
           family: _Family(_overview(role: FamilyMember.roleOwner)),
           books: books);
 
       expect(find.text(_en.transferFromFamily), findsWidgets);
       expect(find.text(_en.addedByName('Mum')), findsOneWidget);
-      expect(find.byKey(TransferDetailView.undoKey), findsNothing, reason: 'not even the owner');
+      expect(find.byKey(MoveDetailView.undoKey), findsNothing, reason: 'not even the owner');
       expect(find.text(_en.transferOnlyMakerUndo), findsOneWidget);
     });
 
     testWidgets('a personal leg is always mine: Undo removes both sides and closes', (tester) async {
       Object? result;
       await _pump(tester,
-          (_) => EditTransactionScreen(transaction: _entry(type: TransactionType.outflow, transferId: 'tr1')),
+          (_) => EditTransactionScreen(transaction: _entry(type: TransactionType.outflow, moveId: 'mv1')),
           family: _Family(_overview()), books: BookModeProvider(), onResult: (r) => result = r);
 
-      expect(find.text(_en.transferToFamily), findsWidgets);
-      await _tapAndSettle(tester, find.byKey(TransferDetailView.undoKey));
+      await _tapAndSettle(tester, find.byKey(MoveDetailView.undoKey));
       expect(find.text(_en.undoTransferConfirm), findsOneWidget);
-      await _tapAndSettle(tester, find.byKey(TransferDetailView.undoConfirmKey));
+      await _tapAndSettle(tester, find.byKey(MoveDetailView.undoConfirmKey));
 
-      final delete = _sent('DELETE', '/api/transfers/').single;
-      expect(delete.url.path, '/api/transfers/tr1');
+      final delete = _sent('DELETE', '/api/moves/').single;
+      expect(delete.url.path, '/api/moves/mv1');
       expect(delete.headers.containsKey('X-Book'), isFalse);
-      expect(result, TransferDetailView.undoneResult);
+      expect(result, MoveDetailView.undoneResult);
     });
 
-    for (final (code, status, message) in [
-      ('transfer_gone', 409, _en.transferGone),
-      ('transfer_insufficient', 400, _en.transferUndoInsufficient),
-    ]) {
-      testWidgets('Undo refused with $code: a clear message, the view stays', (tester) async {
+    for (final (code, status) in [('move_gone', 409), ('not_allowed', 403)]) {
+      testWidgets('Undo refused with $code: the server\'s message, the view stays', (tester) async {
         _respond = _server(undo: () => _refusal(status, code));
         Object? result = 'open';
         await _pump(tester,
-            (_) => EditTransactionScreen(transaction: _entry(type: TransactionType.outflow, transferId: 'tr1')),
+            (_) => EditTransactionScreen(transaction: _entry(type: TransactionType.outflow, moveId: 'mv1')),
             family: _Family(_overview()), books: BookModeProvider(), onResult: (r) => result = r);
 
-        await _tapAndSettle(tester, find.byKey(TransferDetailView.undoKey));
-        await _tapAndSettle(tester, find.byKey(TransferDetailView.undoConfirmKey));
-        expect(find.text(message), findsWidgets);
-        expect(find.text('server says $code'), findsNothing);
+        await _tapAndSettle(tester, find.byKey(MoveDetailView.undoKey));
+        await _tapAndSettle(tester, find.byKey(MoveDetailView.undoConfirmKey));
+        expect(find.text('server says $code'), findsWidgets);
         expect(result, 'open');
-        expect(find.byType(TransferDetailView), findsOneWidget);
+        expect(find.byType(MoveDetailView), findsOneWidget);
       });
     }
 
+    testWidgets('a family bill\'s payment has no Undo, and says to delete the bill', (tester) async {
+      await _pump(tester,
+          (_) => EditTransactionScreen(
+              transaction: _entry(type: TransactionType.outflow, moveId: 'mv1', moveKind: 'family_payment')),
+          family: _Family(_overview()), books: BookModeProvider());
+      expect(find.byKey(MoveDetailView.undoKey), findsNothing);
+      expect(find.text(_en.moveIsPaymentNote), findsOneWidget);
+    });
+
     test('labels: worked out from the book and the type', () {
-      final out = _entry(type: TransactionType.outflow, transferId: 'x');
-      final into = _entry(type: TransactionType.inflow, transferId: 'x');
-      expect(transferLabel(_en, out, familyBook: false), _en.transferToFamily);
-      expect(transferLabel(_en, into, familyBook: false), _en.transferFromFamily);
-      expect(transferLabel(_en, into, familyBook: true), _en.transferToFamily);
-      expect(transferLabel(_en, out, familyBook: true), _en.transferFromFamily);
-    });
-  });
-
-  group('Transfer sheet', () {
-    testWidgets('moves the money: amount, the default currency, today and the note', (tester) async {
-      final completer = Completer<bool?>();
-      await _pump(tester, (_) => const SizedBox(), family: _Family(_overview()), books: BookModeProvider(), open: false);
-      final context = tester.element(find.text('open'));
-      unawaited(showTransferSheet(context, direction: TransferDirection.toFamily).then(completer.complete));
-      await tester.pumpAndSettle();
-
-      expect(find.text(_en.moveToFamilyWallet), findsWidgets);
-      await tester.enterText(find.byKey(TransferSheet.amountKey), '500');
-      await tester.enterText(find.byKey(TransferSheet.noteKey), 'For groceries');
-      await tester.pump();
-      await _tapAndSettle(tester, find.byKey(TransferSheet.submitKey));
-
-      final post = _sent('POST', '/api/transfers').single;
-      final body = _bodyOf(post);
-      expect(body['direction'], 'to_family');
-      expect(body['amount'], 500);
-      expect(body['currency'], 'usd');
-      expect(body['description'], 'For groceries');
-      final date = DateTime.parse(body['date'] as String);
-      final today = DateTime.now();
-      expect([date.year, date.month, date.day], [today.year, today.month, today.day]);
-      expect(completer.isCompleted, isTrue);
-      expect(await completer.future, isTrue);
-      expect(find.byType(TransferSheet), findsNothing);
-    });
-
-    testWidgets('transfer_insufficient: shown in the sheet, which stays open', (tester) async {
-      _respond = _server(transfer: () => _refusal(400, 'transfer_insufficient'));
-      await openSheet(tester, TransferDirection.toPersonal);
-      expect(find.text(_en.takeFromFamilyWallet), findsWidgets);
-      await tester.enterText(find.byKey(TransferSheet.amountKey), '900');
-      await tester.pump();
-      await _tapAndSettle(tester, find.byKey(TransferSheet.submitKey));
-
-      expect(_bodyOf(_sent('POST', '/api/transfers').single)['direction'], 'to_personal');
-      expect(find.descendant(of: find.byType(TransferSheet), matching: find.text(_en.transferInsufficient)),
-          findsOneWidget);
-      expect(find.byType(TransferSheet), findsOneWidget);
-    });
-
-    testWidgets('MMK is whole kyat: a decimal point is not taken', (tester) async {
-      await openSheet(tester, TransferDirection.toFamily);
-      await _tapAndSettle(tester, find.byKey(TransferSheet.currencyKey(Currency.mmk)));
-      await tester.enterText(find.byKey(TransferSheet.amountKey), '12.5');
-      await tester.pump();
-      expect(tester.widget<TextField>(find.byKey(TransferSheet.amountKey)).controller!.text, isNot(contains('.')));
-      await tester.enterText(find.byKey(TransferSheet.amountKey), '1500');
-      await tester.pump();
-      await _tapAndSettle(tester, find.byKey(TransferSheet.submitKey));
-      final body = _bodyOf(_sent('POST', '/api/transfers').single);
-      expect(body['currency'], 'mmk');
-      expect(body['amount'], 1500);
-    });
-
-    test('which transfer Home offers', () {
-      expect(transferActionFor(inFamily: false, readOnly: false, mode: BookMode.personal), isNull);
-      expect(transferActionFor(inFamily: true, readOnly: true, mode: BookMode.personal), isNull);
-      expect(transferActionFor(inFamily: true, readOnly: false, mode: BookMode.personal), TransferDirection.toFamily);
-      expect(transferActionFor(inFamily: true, readOnly: false, mode: BookMode.family), TransferDirection.toPersonal);
+      final out = _entry(type: TransactionType.outflow, moveId: 'x');
+      final into = _entry(type: TransactionType.inflow, moveId: 'x');
+      expect(moveLabel(_en, out, familyBook: false), _en.transferToFamily);
+      expect(moveLabel(_en, into, familyBook: false), _en.transferFromFamily);
+      expect(moveLabel(_en, into, familyBook: true), _en.transferToFamily);
+      expect(moveLabel(_en, out, familyBook: true), _en.transferFromFamily);
     });
   });
 
   group('Home', () {
-    testWidgets('Personal mode in a family: "Move to family wallet" in the add sheet', (tester) async {
-      await _pumpHome(tester, family: _Family(_overview()), books: BookModeProvider());
-      await tester.tap(find.byType(FloatingActionButton));
-      await tester.pumpAndSettle();
-      expect(find.text(_en.moveToFamilyWallet), findsOneWidget);
-      expect(find.text(_en.takeFromFamilyWallet), findsNothing);
-      await _tapAndSettle(tester, find.text(_en.moveToFamilyWallet));
-      expect(find.byType(TransferSheet), findsOneWidget);
-    });
-
-    testWidgets('Myanmar 360: the add sheet with the transfer option fits', (tester) async {
-      await _pumpHome(tester, family: _Family(_overview()), books: BookModeProvider(), locale: const Locale('my'));
-      await tester.tap(find.byType(FloatingActionButton));
-      await tester.pumpAndSettle();
-      _expectFits(tester, find.text(_my.moveToFamilyWallet), 360);
-      _expectFits(tester, find.text(_my.moveToFamilyHint), 360);
-    });
-
-    testWidgets('Family mode: "Take from family wallet"', (tester) async {
-      final books = await _books(BookMode.family);
-      await _pumpHome(tester, family: _Family(_overview()), books: books);
-      await tester.tap(find.byType(FloatingActionButton));
-      await tester.pumpAndSettle();
-      expect(find.text(_en.takeFromFamilyWallet), findsOneWidget);
-      expect(find.text(_en.moveToFamilyWallet), findsNothing);
-    });
-
-    testWidgets('no family, or a read-only family: no transfer option', (tester) async {
+    testWidgets('the add sheet offers "Move money", for anyone', (tester) async {
       await _pumpHome(tester, family: _Family(), books: BookModeProvider());
       await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
       expect(find.text(_en.manualEntry), findsOneWidget);
-      expect(find.text(_en.moveToFamilyWallet), findsNothing);
-
-      await _pumpHome(tester, family: _Family(_overview(readOnly: true)), books: BookModeProvider());
-      await tester.tap(find.byType(FloatingActionButton));
-      await tester.pumpAndSettle();
-      expect(find.text(_en.moveToFamilyWallet), findsNothing);
+      expect(find.text(_en.transferMoveButton), findsOneWidget);
+      expect(find.text(_en.moveMoneyHint), findsOneWidget);
     });
 
-    testWidgets('Recent: a transfer row has the transfer icon and label, not its category', (tester) async {
+    testWidgets('Myanmar 360: the add sheet with the move option fits', (tester) async {
+      await _pumpHome(tester, family: _Family(_overview()), books: BookModeProvider(), locale: const Locale('my'));
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      _expectFits(tester, find.text(_my.transferMoveButton), 360);
+      _expectFits(tester, find.text(_my.moveMoneyHint), 360);
+    });
+
+    testWidgets('Recent: a move row has the move icon and its label, not its category', (tester) async {
       await _pumpHome(tester, family: _Family(_overview()), books: BookModeProvider());
+      // No accounts are loaded here, so the wallet move falls back to its label.
       expect(find.text(_en.transferToFamily), findsOneWidget);
       expect(find.text('Family wallet'), findsNothing);
       expect(find.text('Transfer'), findsNothing);
@@ -1352,10 +1246,10 @@ void main() {
     test('the net total leaves transfers out', () {
       final list = [
         _entry(type: TransactionType.inflow).copyWithAmount(100),
-        _entry(type: TransactionType.outflow, transferId: 'tr1'),
+        _entry(type: TransactionType.outflow, moveId: 'mv1'),
       ];
       expect(transactionsNetTotal(list, Currency.usd), formatMoney(100, Currency.usd, showPlus: true));
-      expect(transactionsNetTotal([_entry(transferId: 'x')], Currency.mmk), formatMoney(0, Currency.mmk));
+      expect(transactionsNetTotal([_entry(moveId: 'x')], Currency.mmk), formatMoney(0, Currency.mmk));
     });
   });
 
@@ -1438,7 +1332,7 @@ void main() {
           _expectFits(tester, _inBar(find.byType(AppBarSaveButton)), 360);
         });
 
-        testWidgets('$tag: a transfer and its Undo', (tester) async {
+        testWidgets('$tag: a move and its Undo', (tester) async {
           final books = await _books(BookMode.family);
           await _pump(
               tester,
@@ -1446,30 +1340,17 @@ void main() {
                   transaction: _entry(
                       type: TransactionType.inflow,
                       addedBy: _byMe,
-                      transferId: 'tr1',
+                      moveId: 'mv1',
                       description: 'For the electricity bill and the water bill this month')),
               family: _Family(_overview()),
               books: books,
               locale: locale,
               themeMode: themeMode,
               size: const Size(360, 780));
-          _expectFits(tester, find.byKey(TransferDetailView.undoKey), 360);
+          _expectFits(tester, find.byKey(MoveDetailView.undoKey), 360);
           _expectFits(tester, find.text(l.transferToFamily), 360);
-          await _tapAndSettle(tester, find.byKey(TransferDetailView.undoKey));
-          _expectFits(tester, find.byKey(TransferDetailView.undoConfirmKey), 360);
-        });
-
-        testWidgets('$tag: the transfer sheet with its error', (tester) async {
-          _respond = _server(transfer: () => _refusal(400, 'transfer_insufficient'));
-          await openSheet(tester, TransferDirection.toPersonal, locale: locale, themeMode: themeMode, width: 360);
-          await tester.enterText(find.byKey(TransferSheet.amountKey), '123456789');
-          await tester.pump();
-          await _tapAndSettle(tester, find.byKey(TransferSheet.submitKey));
-          _expectFits(tester, find.text(l.transferInsufficient), 360);
-          _expectFits(tester, find.byKey(TransferSheet.submitKey), 360);
-          for (final c in Currency.values) {
-            _expectFits(tester, find.byKey(TransferSheet.currencyKey(c)), 360);
-          }
+          await _tapAndSettle(tester, find.byKey(MoveDetailView.undoKey));
+          _expectFits(tester, find.byKey(MoveDetailView.undoConfirmKey), 360);
         });
       }
     }
@@ -1488,6 +1369,7 @@ extension on Transaction {
         currency: currency,
         createdAt: createdAt,
         updatedAt: updatedAt,
-        transferId: transferId,
+        moveId: moveId,
+        moveKind: moveKind,
       );
 }

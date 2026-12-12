@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/models/transaction.dart';
+import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/family/family_ui.dart';
@@ -9,30 +10,36 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:provider/provider.dart';
 
-/// One leg of a transfer between a personal wallet and the family wallet,
-/// read-only: transfers can't be edited. Its maker (the person whose wallet
-/// it moved, see [madeTransfer]) can undo it, which removes both legs; the
-/// screen then closes with [undoneResult].
-class TransferDetailView extends StatefulWidget {
-  const TransferDetailView({super.key, required this.transaction});
+/// One leg of a move (between two of the person's accounts, or with the family
+/// wallet), read-only: a move can't be edited. It shows where the money came
+/// from and went to ([siblings]: the list it was opened from, for the other
+/// leg of a move between own accounts). Its maker (see [madeMove]) can undo it,
+/// which removes both legs; the screen then closes with [undoneResult]. A
+/// family bill's payment (`family_payment`) is undone by deleting the bill.
+class MoveDetailView extends StatefulWidget {
+  const MoveDetailView({super.key, required this.transaction, this.siblings = const []});
 
-  static const Key undoKey = ValueKey('transfer-undo');
-  static const Key undoConfirmKey = ValueKey('transfer-undo-confirm');
+  static const Key undoKey = ValueKey('move-undo');
+  static const Key undoConfirmKey = ValueKey('move-undo-confirm');
+  static const Key fromKey = ValueKey('move-from');
+  static const Key toKey = ValueKey('move-to');
 
-  /// What the screen returns once the transfer was undone.
+  /// What the screen returns once the move was undone.
   static const String undoneResult = 'undone';
 
   final Transaction transaction;
+  final List<Transaction> siblings;
 
   @override
-  State<TransferDetailView> createState() => _TransferDetailViewState();
+  State<MoveDetailView> createState() => _MoveDetailViewState();
 }
 
-class _TransferDetailViewState extends State<TransferDetailView> {
+class _MoveDetailViewState extends State<MoveDetailView> {
   bool _busy = false;
   String? _error;
 
@@ -45,7 +52,7 @@ class _TransferDetailViewState extends State<TransferDetailView> {
         title: l.undoTransfer,
         message: l.undoTransferConfirm,
         actionLabel: l.undoTransfer,
-        actionKey: TransferDetailView.undoConfirmKey,
+        actionKey: MoveDetailView.undoConfirmKey,
         onConfirm: () => Navigator.pop(sheetContext, true),
       ),
     );
@@ -61,14 +68,15 @@ class _TransferDetailViewState extends State<TransferDetailView> {
       _error = null;
     });
     try {
-      await transactions.undoTransfer(widget.transaction.transferId!, context: context);
+      await transactions.undoMove(widget.transaction.moveId!, context: context);
+      if (mounted) Provider.of<AccountProvider?>(context, listen: false)?.load();
       if (!mounted) return;
-      Navigator.pop(context, TransferDetailView.undoneResult);
+      Navigator.pop(context, MoveDetailView.undoneResult);
     } catch (e) {
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
       if (e is ApiException && e.reported) return;
-      final message = transferErrorMessage(l, e, undo: true);
+      final message = moveErrorMessage(l, e);
       setState(() {
         _busy = false;
         _error = message;
@@ -84,9 +92,18 @@ class _TransferDetailViewState extends State<TransferDetailView> {
     final t = widget.transaction;
     final familyBook = showsFamilyBook(context);
     final family = Provider.of<FamilyProvider?>(context);
-    final mine = madeTransfer(t, familyBook: familyBook, family: family);
-    // A read-only family refuses an undo from either side.
-    final readOnly = family?.readOnly ?? false;
+    final mine = madeMove(t, familyBook: familyBook, family: family);
+    final payment = t.moveKind == 'family_payment';
+    // A read-only family refuses an undo of a move that touches its wallet.
+    final readOnly = t.moveKind != 'own_accounts' && (family?.readOnly ?? false);
+    final ends = moveEnds(
+      l,
+      t,
+      familyBook: familyBook,
+      accounts: Provider.of<AccountProvider?>(context)?.accounts ?? const [],
+      siblings: widget.siblings,
+      family: family,
+    );
     final isInflow = t.type == TransactionType.inflow;
     final addedBy = t.addedBy;
 
@@ -116,7 +133,14 @@ class _TransferDetailViewState extends State<TransferDetailView> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        transferLabel(l, t, familyBook: familyBook),
+                        moveRouteText(
+                          l,
+                          t,
+                          familyBook: familyBook,
+                          accounts: Provider.of<AccountProvider?>(context)?.accounts ?? const [],
+                          siblings: widget.siblings,
+                          family: family,
+                        ),
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                       ),
@@ -144,6 +168,12 @@ class _TransferDetailViewState extends State<TransferDetailView> {
                 context,
                 Column(
                   children: [
+                    _line(context, Icons.north_east_rounded, '${l.moveFrom}: ${ends.from ?? l.moveBetweenMine}',
+                        key: MoveDetailView.fromKey),
+                    const Divider(height: 1, indent: 52),
+                    _line(context, Icons.south_west_rounded, '${l.moveTo}: ${ends.to ?? l.moveBetweenMine}',
+                        key: MoveDetailView.toKey),
+                    const Divider(height: 1, indent: 52),
                     if (addedBy != null) ...[
                       _line(context, Icons.person_rounded, l.addedByName(memberRefName(l, addedBy, family))),
                       const Divider(height: 1, indent: 52),
@@ -152,7 +182,8 @@ class _TransferDetailViewState extends State<TransferDetailView> {
                       _line(context, Icons.notes_rounded, t.description!.trim()),
                       const Divider(height: 1, indent: 52),
                     ],
-                    _line(context, Icons.info_outline_rounded, l.transferNotIncome, muted: true),
+                    _line(context, Icons.info_outline_rounded, payment ? l.moveIsPaymentNote : l.transferNotIncome,
+                        muted: true),
                   ],
                 ),
               ),
@@ -170,9 +201,11 @@ class _TransferDetailViewState extends State<TransferDetailView> {
                   ),
                 ),
               const SizedBox(height: 20),
-              if (mine && !readOnly)
+              if (payment)
+                const SizedBox.shrink()
+              else if (mine && !readOnly)
                 OutlinedButton.icon(
-                  key: TransferDetailView.undoKey,
+                  key: MoveDetailView.undoKey,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: scheme.error,
                     side: BorderSide(color: scheme.error),
@@ -204,9 +237,10 @@ class _TransferDetailViewState extends State<TransferDetailView> {
       );
 
   /// An icon and a text that wraps (never cut short).
-  Widget _line(BuildContext context, IconData icon, String text, {bool muted = false}) {
+  Widget _line(BuildContext context, IconData icon, String text, {bool muted = false, Key? key}) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
+      key: key,
       padding: const EdgeInsets.all(14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

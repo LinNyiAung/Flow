@@ -4,6 +4,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart';
 import 'package:frontend/screens/accounts/account_history_screen.dart';
+import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:provider/provider.dart';
@@ -96,7 +97,23 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final totals = provider.totals();
     final wallets = provider.familyWallet ?? const <FamilyWalletBalance>[];
     return Scaffold(
-      appBar: AppBar(title: Text(l.accountsTitle)),
+      appBar: AppBar(
+        title: Text(l.accountsTitle),
+        actions: [
+          IconButton(
+            key: const ValueKey('accounts-move-money'),
+            icon: const Icon(Icons.swap_horiz_rounded),
+            tooltip: l.transferMoveButton,
+            onPressed: () async {
+              final moved = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(builder: (_) => const MoveMoneyScreen()),
+              );
+              if (moved == true && mounted) _say(l.transferDone);
+            },
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         tooltip: l.accountAdd,
         onPressed: () => AccountEditSheet.show(context),
