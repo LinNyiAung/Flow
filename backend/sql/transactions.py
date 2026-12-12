@@ -4,7 +4,7 @@ Amounts are exact NUMERIC and always finite and positive (database CHECK), so th
 NaN/infinity filters the MongoDB code needed are gone. Sums are exact and returned as float.
 """
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import case, delete, distinct, exists, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,15 +22,18 @@ _main = categories.alias("tx_main")
 _FROM = t.join(_sub, _sub.c.id == t.c.category_id).join(_main, _main.c.id == _sub.c.parent_id)
 _MAIN_NAME = _main.c.name
 _SUB_NAME = _sub.c.name
-_NAME_FIELDS = ("main_category", "sub_category", "main_category_id", "main_category_my", "sub_category_my")  # labels
+_NAME_FIELDS = ("main_category", "sub_category", "main_category_id", "main_category_my", "sub_category_my",
+                "move_kind")  # labels
+_MOVE_KIND = select(money_moves.c.kind).where(money_moves.c.id == t.c.move_id).scalar_subquery()
 
 
 def _select_tx():
-    """SELECT of an entry: its columns, with the category names (and the main's id) from the join."""
+    """SELECT of an entry: its columns, with the category names (and the main's id) from the join, and the kind of
+    its move (null for an entry that is no leg)."""
     columns = list(t.c)
     columns += [_MAIN_NAME.label("main_category"), _SUB_NAME.label("sub_category"),
                 _main.c.id.label("main_category_id"), _main.c.name_my.label("main_category_my"),
-                _sub.c.name_my.label("sub_category_my")]
+                _sub.c.name_my.label("sub_category_my"), _MOVE_KIND.label("move_kind")]
     return select(*columns).select_from(_FROM)
 
 
@@ -79,11 +82,16 @@ def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ writes
-async def _with_account(doc: Dict[str, Any]) -> Dict[str, Any]:
+async def _with_account(doc: Dict[str, Any], defaults: Optional[Dict[Tuple[str, str], str]] = None) -> Dict[str, Any]:
     """A new entry without an account goes on its book's default account in its currency (sql.accounts); the doc is
-    updated in place, so the caller sees the account used."""
+    updated in place, so the caller sees the account used. `defaults` caches the default per (book, currency) over
+    one batch."""
     if not doc.get("account_id"):
-        doc["account_id"] = await default_account(doc["book_id"], _plain(doc.get("currency") or "usd"))
+        key = (doc["book_id"], _plain(doc.get("currency") or "usd"))
+        defaults = {} if defaults is None else defaults
+        if key not in defaults:
+            defaults[key] = await default_account(*key)
+        doc["account_id"] = defaults[key]
     return doc
 
 
@@ -97,7 +105,8 @@ async def insert_many(docs: List[Dict[str, Any]]) -> None:
     """All-or-nothing batch insert."""
     if docs:
         async with transaction() as conn:
-            rows = [_row(await _with_account(d)) for d in docs]
+            defaults: Dict[Tuple[str, str], str] = {}
+            rows = [_row(await _with_account(d, defaults)) for d in docs]
             await conn.execute(insert(t), rows)
 
 

@@ -39,6 +39,8 @@ from models import (
 
 from notification_service import check_large_transaction
 
+from accounts import entries as entry_accounts
+from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import transactions as transactions_db
 from sql import books as books_db
@@ -559,6 +561,11 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
         for_whom=list(for_whom.get(t["_id"], [])),
         transfer_id=t.get("move_id"),  # the API's name for a leg's move until /api/moves
+        account_id=t.get("account_id"),
+        move_id=t.get("move_id"),
+        move_kind=t.get("move_kind"),
+        paid_by_move_id=t.get("paid_by_move_id"),
+        paid_from_account_id=None,  # a family bill's payer account, for the payer only (Task 5)
     )
 
 
@@ -646,6 +653,7 @@ async def create_transaction(
     category = pick_category(index, transaction_data.type.value, transaction_data.category_id,
                              transaction_data.main_category, transaction_data.sub_category)
     for_whom = await clean_for_whom(book, transaction_data.for_whom) or []
+    account_id = await entry_accounts.for_create(book, transaction_data.account_id, transaction_data.currency.value)
 
     transaction_id = str(uuid.uuid4())
     now = datetime.now(UTC)
@@ -654,6 +662,7 @@ async def create_transaction(
     new_transaction = {
         "_id": transaction_id,
         "book_id": book.id,
+        "account_id": account_id,  # None: the book's default account in the currency, filled in by the insert
         "type": transaction_data.type.value,
         **category_fields(index, category),
         "date": tx_date,
@@ -669,6 +678,8 @@ async def create_transaction(
 
     async with db_transaction():
         await transactions_db.insert_transaction(new_transaction)
+        if not book.is_family:
+            await accounts_db.touch_last_used([new_transaction["account_id"]])
         if for_whom:
             await families_db.set_beneficiaries(transaction_id, for_whom)
     await books_db.mark_ai_data_stale(book.id)
@@ -891,6 +902,9 @@ async def update_transaction(
     new_amount = update_data.get("amount", transaction["amount"])
     new_currency = update_data.get("currency", transaction.get("currency", "usd"))
     new_date = update_data.get("date", transaction["date"])
+    new_account = await entry_accounts.for_update(book, transaction, transaction_data.account_id, new_currency)
+    if new_account:
+        update_data["account_id"] = new_account
 
     # The category is checked (pickable, not hidden) only when the request changes it: the app always resends the type
     # and the names, so editing e.g. only the amount of an entry in a hidden category must not be refused. A given
@@ -1233,9 +1247,10 @@ async def batch_create_transactions(
 
     now = datetime.now(UTC)
 
-    # 0. Pick the category of every item before inserting anything
+    # 0. Pick the category and the account of every item before inserting anything
     index = await load_index()
     categories = []
+    accounts = [await entry_accounts.for_create(book, d.account_id, d.currency.value) for d in transactions_data]
     for number, transaction_data in enumerate(transactions_data, start=1):
         label = (transaction_data.description or "").strip()
         label = f" ('{label[:40]}')" if label else ""
@@ -1248,7 +1263,7 @@ async def batch_create_transactions(
     tags = []
 
     # 1. Prepare all documents in memory (Fast)
-    for transaction_data, item_for_whom, category in zip(transactions_data, for_whom, categories):
+    for transaction_data, item_for_whom, category, account_id in zip(transactions_data, for_whom, categories, accounts):
         transaction_id = str(uuid.uuid4())
         if item_for_whom:
             tags.append((transaction_id, item_for_whom))
@@ -1257,6 +1272,7 @@ async def batch_create_transactions(
         doc = {
             "_id": transaction_id,
             "book_id": book.id,
+            "account_id": account_id,  # None: the default account in the currency, filled in by the insert
             "type": transaction_data.type.value,
             **category_fields(index, category),
             "date": tx_date,
@@ -1277,6 +1293,8 @@ async def batch_create_transactions(
     if new_transactions:
         async with db_transaction():
             await transactions_db.insert_many(new_transactions)
+            if not book.is_family:
+                await accounts_db.touch_last_used(d["account_id"] for d in new_transactions)
             for transaction_id, item_for_whom in tags:
                 await families_db.set_beneficiaries(transaction_id, item_for_whom)
 

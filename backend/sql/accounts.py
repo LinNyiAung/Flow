@@ -10,7 +10,7 @@ made here are race-safe: the insert does nothing on a unique-index conflict and 
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import case, delete, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -126,6 +126,13 @@ async def update_account(account_id: str, fields: Dict[str, Any]) -> None:
 async def set_archived(account_id: str, archived: bool) -> None:
     """Archive, or restore; IntegrityError on a restore into a taken name."""
     await execute(update(a).where(a.c.id == account_id).values(archived_at=func.now() if archived else None))
+
+
+async def touch_last_used(account_ids: Iterable[str]) -> None:
+    """Mark personal accounts as used just now (an entry or move was created on them)."""
+    ids = list(set(account_ids))
+    if ids:
+        await execute(update(a).where(a.c.id.in_(ids)).values(last_used_at=func.now()))
 
 
 async def delete_account(account_id: str) -> int:

@@ -152,6 +152,9 @@ class TransactionCreate(BaseModel):
     currency: Currency = Currency.USD  # NEW
     # Family book: the member ids it was for (None or [] = Whole family). Must be empty in a personal book.
     for_whom: Optional[List[str]] = _Field(default=None, max_length=100)
+    # The account the entry is on (one of the caller's own in a personal book; in a family book the wallet in the
+    # entry's currency). Left out: the book's default account in the currency.
+    account_id: Optional[str] = None
 
 class TransactionUpdate(BaseModel):
     type: Optional[TransactionType] = None
@@ -165,6 +168,7 @@ class TransactionUpdate(BaseModel):
     currency: Optional[Currency] = None  # NEW
     # Family book: None (left out) keeps who it was for; [] makes it Whole family.
     for_whom: Optional[List[str]] = _Field(default=None, max_length=100)
+    account_id: Optional[str] = None  # None (left out) keeps the account
 
 
 class AddedBy(BaseModel):
@@ -197,6 +201,13 @@ class TransactionResponse(BaseModel):
     # A leg of a transfer between a personal wallet and the family wallet: the entry's move_id (null for a normal
     # entry). Keeps the name transfer_id until /api/moves replaces /api/transfers.
     transfer_id: Optional[str] = None
+    # The account the entry is on; for a leg of a move, the move and its kind; for a family bill paid from a personal
+    # account, the payment's move (paid_from_account_id is set only for the member who paid, from Task 5 on).
+    account_id: Optional[str] = None
+    move_id: Optional[str] = None
+    move_kind: Optional[str] = None
+    paid_by_move_id: Optional[str] = None
+    paid_from_account_id: Optional[str] = None
 
 class CategorySubResponse(BaseModel):
     id: str

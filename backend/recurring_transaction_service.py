@@ -7,6 +7,7 @@ from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 from pydantic import ValidationError
 
 from recurrence_models import RecurrenceConfig, RecurrenceFrequency
+from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import transactions as transactions_db
 from sql import books as books_db
@@ -267,6 +268,13 @@ async def _process_recurring_transaction(
     # A family entry's children keep who added it and who it was for (so the adder may change them and the
     # per-person breakdown counts them).
     for_whom = (await families_db.beneficiaries_for([transaction["_id"]])).get(transaction["_id"], []) if dates else []
+    # Occurrences stay on the parent's account, unless it has been archived since: then the insert picks the book's
+    # default account in the currency (new entries never use an archived account).
+    account_id = None
+    if dates:
+        parent_account = await accounts_db.get_account(transaction.get("account_id"))
+        if parent_account is not None and parent_account["archived_at"] is None:
+            account_id = parent_account["_id"]
     for occ_date in dates:
         new_id = occurrence_id(transaction["_id"], occ_date)
         if await _child_exists_on_date(transaction, occ_date):
@@ -278,6 +286,7 @@ async def _process_recurring_transaction(
         new_transaction = {
             "_id": new_id,
             "book_id": transaction["book_id"],
+            "account_id": account_id,
             "type": transaction["type"],
             "category_id": transaction["category_id"],  # the parent's, also after it is hidden
             "date": occ_date,

@@ -13,6 +13,9 @@ Sections:
   crud, balance, correction, history, default_pick -- the accounts API (Task 2): create, edit, order, archive, restore,
     delete and their refusals; balances with openings; set-balance corrections (a family wallet too); the history with
     running balances and paging; the default account now that accounts can be archived and reordered.
+  entries -- entries carry their account (Task 3): create, edit (move between accounts, currency), delete and batch
+    with an account and their refusals, archived accounts, last_used per currency, the family wallet, and the
+    recurring job's occurrences.
 """
 import os
 import sys
@@ -775,6 +778,9 @@ def section_default_pick():
         a3 = _acct(c, u, "Third", "other", "usd").json()
 
         def post():
+            # An entry marks its account as last used (Task 3), which wins over position: clear it so each pick below
+            # is by position.
+            db.sql("UPDATE accounts SET last_used_at = NULL WHERE book_id = %s", u["book"])
             r = c.post("/api/transactions", headers=u["h"], json={"type": "outflow", "category_id": _cat(GROC)["id"],
                                                                   "date": _day(), "amount": 1, "currency": "usd"})
             return db.sql("SELECT account_id FROM transactions WHERE id = %s", r.json()["id"])[0]["account_id"] \
@@ -822,9 +828,231 @@ def section_default_pick():
             db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+# ------------------------------------------------------------------------------------------------------------ entries
+def _post(c, u, account=None, type_="outflow", amount=100, currency="mmk", key=GROC, **extra):
+    body = {"type": type_, "category_id": _cat(key)["id"], "date": _day(), "amount": amount, "currency": currency,
+            **extra}
+    if account:
+        body["account_id"] = account
+    return c.post("/api/transactions", headers=u["h"], json=body)
+
+
+def _on(entry_id):
+    rows = db.sql("SELECT account_id FROM transactions WHERE id = %s", entry_id)
+    return rows[0]["account_id"] if rows else None
+
+
+def _run_recurring(loop, person, book):
+    """The recurring job for `book` now, in-process (as test_jobs.py does): the stub's 15-minute tick is held first
+    for this person and book so it leaves the fixtures alone."""
+    import local_jobs
+    from datetime import timedelta
+    today = datetime.now(UTC).date()
+    for job in local_jobs.LOCAL_JOBS:
+        for offset in (-1, 0, 1):
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
+                   "ON CONFLICT DO NOTHING", job.id, person if job.subject == "person" else book,
+                   today + timedelta(days=offset))
+    loop.run_until_complete(stubenv.run_local_job("recurring_transactions", book))
+
+
+def section_entries():
+    import asyncio
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    cwd, loop = os.getcwd(), asyncio.new_event_loop()
+    try:
+        u, other = _person(c, tag, made), _person(c, tag, made, name="Other")
+        kbz = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 1000).json()
+        wave = _acct(c, u, "Wave", "mobile_wallet", "mmk", 0).json()
+        usd = _acct(c, u, "Dollars", "cash", "usd", 0).json()
+        theirs = _acct(c, other, "Theirs", "cash", "mmk", 0).json()
+
+        # ---- an explicit account: the balance moves, the response names it
+        r = _post(c, u, kbz["id"], amount=300)
+        e1 = r.json().get("id")
+        check(r.status_code == 200 and r.json().get("account_id") == kbz["id"] and _on(e1) == kbz["id"]
+              and _bal(c, u, kbz["id"]) == 700,
+              "entries: a create on KBZPay moves its balance (1000 - 300) and the response carries account_id",
+              (r.status_code, r.text[:200]))
+        got = c.get(f"/api/transactions/{e1}", headers=u["h"]).json()
+        check(got.get("account_id") == kbz["id"] and got.get("move_id") is None and got.get("move_kind") is None
+              and got.get("paid_by_move_id") is None and got.get("paid_from_account_id") is None,
+              "entries: the single get carries account_id, and null move_id, move_kind, paid_by_move_id and "
+              "paid_from_account_id", got)
+
+        # ---- refusals
+        r = _post(c, u, theirs["id"])
+        check(r.status_code == 422 and _code(r) == "account_invalid",
+              "entries: another person's account is 422 account_invalid", (r.status_code, r.text[:200]))
+        r = _post(c, u, str(uuid.uuid4()))
+        check(r.status_code == 422 and _code(r) == "account_invalid",
+              "entries: an unknown account is 422 account_invalid", (r.status_code, r.text[:200]))
+        r = _post(c, u, usd["id"], currency="mmk")
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch",
+              "entries: a MMK entry on a USD account is 422 account_currency_mismatch", (r.status_code, r.text[:200]))
+        check(_bal(c, u, kbz["id"]) == 700 and _bal(c, u, usd["id"]) == 0, "entries: the refusals wrote nothing")
+        r = c.put(f"/api/transactions/{e1}", headers=u["h"], json={"currency": "usd"})
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch" and _on(e1) == kbz["id"],
+              "entries: a currency edit of a personal entry without an account change is 422 "
+              "account_currency_mismatch", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1}", headers=u["h"], json={"currency": "usd", "account_id": usd["id"]})
+        check(r.status_code == 200 and _on(e1) == usd["id"] and _bal(c, u, usd["id"]) == -300
+              and _bal(c, u, kbz["id"]) == 1000,
+              "entries: a currency edit together with an account in the new currency moves the entry",
+              (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1}", headers=u["h"], json={"currency": "mmk", "account_id": kbz["id"]})
+        check(r.status_code == 200 and _on(e1) == kbz["id"], "entries: ... and back", (r.status_code, r.text[:200]))
+
+        # ---- moving an entry between accounts, and deleting it
+        r = c.put(f"/api/transactions/{e1}", headers=u["h"], json={"account_id": wave["id"]})
+        check(r.status_code == 200 and r.json().get("account_id") == wave["id"] and _on(e1) == wave["id"]
+              and _bal(c, u, kbz["id"]) == 1000 and _bal(c, u, wave["id"]) == -300,
+              "entries: an edit moving an entry to another account updates both balances (KBZPay 1000, Wave -300)",
+              (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1}", headers=u["h"], json={"account_id": theirs["id"]})
+        check(r.status_code == 422 and _code(r) == "account_invalid" and _on(e1) == wave["id"],
+              "entries: an edit onto another person's account is 422 account_invalid", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1}", headers=u["h"], json={"amount": 50})
+        check(r.status_code == 200 and _on(e1) == wave["id"] and _bal(c, u, wave["id"]) == -50,
+              "entries: an edit without account_id keeps the account", (r.status_code, r.text[:200]))
+        r = c.delete(f"/api/transactions/{e1}", headers=u["h"])
+        check(r.status_code == 200 and _bal(c, u, wave["id"]) == 0, "entries: delete restores the balance",
+              (r.status_code, r.text[:200]))
+
+        # ---- an archived account: new entries refused, an existing entry still edits
+        old = _post(c, u, wave["id"], amount=40).json()["id"]
+        c.post(f"/api/accounts/{wave['id']}/archive", headers=u["h"])
+        r = _post(c, u, wave["id"])
+        check(r.status_code == 422 and _code(r) == "account_archived",
+              "entries: a create on an archived account is 422 account_archived", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{old}", headers=u["h"], json={"amount": 60})
+        check(r.status_code == 200 and _bal(c, u, wave["id"]) == -60,
+              "entries: an amount-only edit of an entry on an archived account saves", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{old}", headers=u["h"], json={"amount": 70, "account_id": wave["id"]})
+        check(r.status_code == 200 and _bal(c, u, wave["id"]) == -70,
+              "entries: an edit that names the entry's own archived account is no account change",
+              (r.status_code, r.text[:200]))
+        r = _post(c, u, kbz["id"], amount=10)
+        e2 = r.json()["id"]
+        r = c.put(f"/api/transactions/{e2}", headers=u["h"], json={"account_id": wave["id"]})
+        check(r.status_code == 422 and _code(r) == "account_archived" and _on(e2) == kbz["id"],
+              "entries: moving an entry onto an archived account is 422 account_archived",
+              (r.status_code, r.text[:200]))
+        c.post(f"/api/accounts/{wave['id']}/restore", headers=u["h"])
+
+        # ---- batch: all or nothing, each item checked
+        before = db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+        item = lambda acct, **kw: {"type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5,
+                                   "currency": "mmk", "account_id": acct, **kw}
+        for label, items, code in (("another person's account", [item(kbz["id"]), item(theirs["id"])],
+                                    "account_invalid"),
+                                   ("a currency mismatch", [item(kbz["id"]), item(usd["id"])],
+                                    "account_currency_mismatch")):
+            r = c.post("/api/transactions/batch-create", headers=u["h"], json=items)
+            after = db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
+            check(r.status_code == 422 and _code(r) == code and after == before,
+                  f"entries: a batch with {label} in its second item is 422 {code} and writes nothing",
+                  (r.status_code, r.text[:200], before, after))
+        kbz_before, wave_before = _bal(c, u, kbz["id"]), _bal(c, u, wave["id"])
+        r = c.post("/api/transactions/batch-create", headers=u["h"],
+                   json=[item(kbz["id"]), item(wave["id"], amount=7), item(None, amount=1)])
+        out = r.json() if r.status_code == 200 else []
+        # the default is the account last used in MMK before the batch: KBZPay (the entry e2)
+        check(r.status_code == 200 and [x["account_id"] for x in out] == [kbz["id"], wave["id"], kbz["id"]],
+              "entries: a valid batch lands each item on its account; an item without one gets the default",
+              (r.status_code, r.text[:200]))
+        check(_bal(c, u, kbz["id"]) == kbz_before - 6 and _bal(c, u, wave["id"]) == wave_before - 7,
+              "entries: ... and the balances moved", (_bal(c, u, kbz["id"]), _bal(c, u, wave["id"])))
+
+        # ---- last_used follows the latest create, per currency
+        _post(c, u, kbz["id"], amount=1)
+        used = _listed(c, u)["last_used"]
+        check(used.get("mmk") == kbz["id"], "entries: last_used[mmk] is the account of the latest create (KBZPay)", used)
+        _post(c, u, wave["id"], amount=1)
+        _post(c, u, usd["id"], currency="usd", amount=1)
+        used = _listed(c, u)["last_used"]
+        check(used.get("mmk") == wave["id"] and used.get("usd") == usd["id"],
+              "entries: ... then Wave, and the USD one is tracked on its own", used)
+        # an edit does not count as use
+        r = c.put(f"/api/transactions/{e2}", headers=u["h"], json={"amount": 11})
+        check(_listed(c, u)["last_used"].get("mmk") == wave["id"], "entries: an edit does not change last_used")
+
+        # ---- a family book: the wallet only, and its activity never touches last_used
+        r = c.post("/api/family", headers=u["h"], json={"name": f"Entry fam {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", u["id"])
+        if not fam:
+            check(False, "entries: setup, a family", f"{r.status_code} {r.text[:200]}")
+        else:
+            families.append(fam[0]["id"])
+            fh = {**u["h"], "X-Book": "family"}
+            fu = {"id": u["id"], "h": fh, "book": fam[0]["book"]}
+            r = _post(c, fu, amount=500)
+            wallet = _on(r.json().get("id"))
+            kind = db.sql("SELECT kind FROM accounts WHERE id = %s", wallet)[0]["kind"] if wallet else None
+            check(r.status_code == 200 and kind == "family_wallet", "entries: a family entry without account_id lands "
+                  "on the wallet", (r.status_code, r.text[:200], kind))
+            r = _post(c, fu, wallet, amount=1)
+            check(r.status_code == 200 and _on(r.json()["id"]) == wallet,
+                  "entries: a family entry may name the wallet in its currency", (r.status_code, r.text[:200]))
+            r = _post(c, fu, kbz["id"], amount=1)
+            check(r.status_code == 422 and _code(r) == "account_invalid",
+                  "entries: a family entry on a personal account is 422 account_invalid",
+                  (r.status_code, r.text[:200]))
+            r = _post(c, fu, wallet, amount=1, currency="usd")
+            check(r.status_code == 422 and _code(r) == "account_invalid",
+                  "entries: a family entry in USD naming the MMK wallet is 422 account_invalid",
+                  (r.status_code, r.text[:200]))
+            check(_listed(c, u)["last_used"].get("mmk") == wave["id"],
+                  "entries: family-book entries never change last_used")
+            fe = _post(c, fu, amount=20).json()["id"]
+            r = c.put(f"/api/transactions/{fe}", headers=fh, json={"currency": "usd"})
+            usd_wallet = _on(fe)
+            row = db.sql("SELECT kind, currency, book_id FROM accounts WHERE id = %s", usd_wallet)[0] \
+                if r.status_code == 200 and usd_wallet else {}
+            check(r.status_code == 200 and usd_wallet != wallet and row.get("kind") == "family_wallet"
+                  and row.get("currency") == "usd" and row.get("book_id") == fam[0]["book"],
+                  "entries: a currency edit of a family entry moves it to the wallet in the new currency",
+                  (r.status_code, r.text[:200], row))
+            r = c.put(f"/api/transactions/{fe}", headers=fh, json={"account_id": kbz["id"]})
+            check(r.status_code == 422 and _code(r) == "account_invalid" and _on(fe) == usd_wallet,
+                  "entries: a family entry can't be moved to a personal account (422 account_invalid)",
+                  (r.status_code, r.text[:200]))
+
+        # ---- repeating entries: the occurrences carry the parent's account
+        from datetime import timedelta
+        three_days_ago = (datetime.now() - timedelta(days=3)).replace(microsecond=0).isoformat()
+        rec = {"enabled": True, "config": {"frequency": "daily"}}
+        os.chdir(stubenv.BACKEND)
+        p1 = _post(c, u, kbz["id"], amount=2, date=three_days_ago, recurrence=rec).json()["id"]
+        _run_recurring(loop, u["id"], u["book"])
+        kids = db.sql("SELECT account_id FROM transactions WHERE parent_transaction_id = %s", p1)
+        check(len(kids) >= 2 and {k["account_id"] for k in kids} == {kbz["id"]},
+              "entries: a repeating entry's occurrences are on the parent's account", (len(kids), kids[:3]))
+        # T3-R1: the parent's account archived since -> the default account of the book in the currency
+        p2 = _post(c, u, kbz["id"], amount=3, date=three_days_ago, recurrence=rec).json()["id"]
+        c.post(f"/api/accounts/{kbz['id']}/archive", headers=u["h"])
+        _run_recurring(loop, u["id"], u["book"])
+        kids = db.sql("SELECT t.account_id, a.archived_at, a.currency FROM transactions t "
+                      "JOIN accounts a ON a.id = t.account_id WHERE t.parent_transaction_id = %s", p2)
+        check(len(kids) >= 2 and all(k["account_id"] != kbz["id"] and k["archived_at"] is None
+                                     and k["currency"] == "mmk" for k in kids),
+              "entries: when the parent's account is archived, new occurrences go on the default account instead",
+              (len(kids), kids[:3]))
+    finally:
+        os.chdir(cwd)
+        loop.close()
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
 SECTIONS = {"migration": section_migration, "default_account": section_default_account, "crud": section_crud,
             "balance": section_balance, "correction": section_correction, "history": section_history,
-            "default_pick": section_default_pick}
+            "default_pick": section_default_pick, "entries": section_entries}
 
 
 def main():
