@@ -2,7 +2,9 @@
 docs/superpowers/specs/2026-12-11-accounts-design.md).
 
 Personal book: one of the caller's own accounts, not archived when it is new to the entry, in the entry's currency.
-Family book: the family wallet in the entry's currency (personal accounts pay family bills from Task 5 on).
+Family book: the family wallet in the entry's currency, or, for a new entry or an edit by the payer (`own_account`),
+one of the caller's own personal accounts (not archived, in the entry's currency), which pays the bill: moves.py makes
+the payment, the entry itself stays on the wallet.
 """
 from typing import Any, Dict, Optional
 
@@ -11,15 +13,19 @@ from families.book import Book
 from sql import accounts as accounts_db
 
 
-async def _checked(book: Book, account_id: str, currency: str) -> Dict[str, Any]:
-    """The account `account_id` for a new entry (or a moved one) of `book` in `currency`, or the refusal."""
+async def _checked(book: Book, account_id: str, currency: str, own_account: bool = False) -> Dict[str, Any]:
+    """The account `account_id` for a new entry (or a moved one) of `book` in `currency`, or the refusal.
+
+    `own_account`: a family book also accepts one of the caller's own personal accounts (a payment from it)."""
     account = await accounts_db.get_account(account_id)
-    if book.is_family:
+    paying = (own_account and book.is_family and account is not None
+              and account["book_id"] == book.person["personal_book_id"])
+    if book.is_family and not paying:
         if (account is None or account["book_id"] != book.id or account["kind"] != "family_wallet"
                 or account["currency"] != currency):
             refuse(book.person, 422, "account_invalid")
         return account
-    if account is None or account["book_id"] != book.id:
+    if account is None or (account["book_id"] != book.id and not paying):
         refuse(book.person, 422, "account_invalid")
     if account["archived_at"] is not None:
         refuse(book.person, 422, "account_archived")
@@ -28,11 +34,20 @@ async def _checked(book: Book, account_id: str, currency: str) -> Dict[str, Any]
     return account
 
 
-async def for_create(book: Book, account_id: Optional[str], currency: str) -> Optional[str]:
-    """The account a new entry names, checked; None when it names none (the book's default account is used)."""
+async def for_create(book: Book, account_id: Optional[str], currency: str, own_account: bool = False) -> Optional[str]:
+    """The account a new entry names, checked; None when it names none (the book's default account is used).
+    `own_account`: a family entry may name one of the caller's own accounts (see _checked)."""
     if not account_id:
         return None
-    return (await _checked(book, account_id, currency))["_id"]
+    return (await _checked(book, account_id, currency, own_account))["_id"]
+
+
+async def pays_from_own(book: Book, account_id: Optional[str]) -> bool:
+    """True when a (checked) account is one of the caller's own named by a family entry, which it pays for."""
+    if not book.is_family or not account_id:
+        return False
+    account = await accounts_db.get_account(account_id)
+    return account is not None and account["book_id"] != book.id
 
 
 async def for_update(book: Book, entry: Dict[str, Any], account_id: Optional[str], currency: str) -> Optional[str]:

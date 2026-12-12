@@ -19,19 +19,29 @@ deadlock). The accounts are read again under the locks, so a change made while w
 
 Refusals are HTTPException(status, {"code", "message"}) in the caller's language: the move codes as in families.book,
 account_not_found and account_archived as in accounts.errors.
+
+A family payment (kind family_payment, spec "Paying a family entry from your own account") is a move made together with
+a family entry: the member's own account to the family wallet, the same amount, currency, date and note as the bill,
+which is written on the wallet with paid_by_move_id set. Only the two legs carry move_id, so the bill still counts as
+family spending. create_family_payment writes all of it, sync_family_payment mirrors the payer's edits onto the legs
+(and moves them with a currency change), drop_family_payment removes the move; each runs inside the caller's
+get_books_money_locks block. A payment never touches last_used_at, and undo_move refuses it (the bill is deleted
+instead, which removes it).
 """
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import BackgroundTasks, HTTPException
 
+from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
 from budget_service import update_relevant_budgets
 from category_defaults import OWN_MOVE_KEYS, TRANSFER_KEYS
 from families.book import Book, get_book, refuse, require_writable
 from sql import accounts as accounts_db
 from sql import books as books_db
+from sql import families as families_db
 from sql import transactions as transactions_db
 from sql.categories import load_index
 from tz_utils import as_wall_clock
@@ -98,6 +108,18 @@ async def _resolve(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, An
     return source, destination, book
 
 
+def _leg(index, keys: Dict[str, str], book_id: str, account_id: str, type_: str, *, move_id: str, when: datetime,
+         note: Optional[str], amount: float, currency: str, now: datetime, member_id: Optional[str] = None,
+         leg_id: Optional[str] = None) -> Dict[str, Any]:
+    """One leg of a move, as an entry row: in the transfer category `keys[type_]`; `member_id` is who added it, for a
+    leg in the family book."""
+    category = index.by_key(keys[type_])
+    return {"_id": leg_id or str(uuid.uuid4()), "book_id": book_id, "account_id": account_id, "type": type_,
+            "category_id": category.id, "main_category": index.main_of(category.id).name,
+            "sub_category": category.name, "date": when, "description": note, "amount": amount, "currency": currency,
+            "created_at": now, "updated_at": now, "recurrence": None, "move_id": move_id, "added_by_member_id": member_id}
+
+
 def _refresh(background_tasks: BackgroundTasks, legs: Iterable[Dict[str, Any]]) -> None:
     """Budgets of the books involved in the background, as for a normal entry (a move is never budget spending, but
     the budgets are recomputed the same way)."""
@@ -121,14 +143,12 @@ async def create_move(person: dict, from_id: str, to_id: str, amount: float, dat
         own = source["book_id"] == destination["book_id"]
         keys = OWN_MOVE_KEYS if own else TRANSFER_KEYS
 
+        common = dict(move_id=move_id, when=when, note=note, amount=amount, currency=source["currency"], now=now)
+
         def leg(account: Dict[str, Any], type_: str) -> Dict[str, Any]:
-            category = index.by_key(keys[type_])
             family = book is not None and account["book_id"] == book.id
-            return {"_id": str(uuid.uuid4()), "book_id": account["book_id"], "account_id": account["_id"],
-                    "type": type_, "category_id": category.id, "main_category": index.main_of(category.id).name,
-                    "sub_category": category.name, "date": when, "description": note, "amount": amount,
-                    "currency": source["currency"], "created_at": now, "updated_at": now, "recurrence": None,
-                    "move_id": move_id, "added_by_member_id": book.member["id"] if family else None}
+            return _leg(index, keys, account["book_id"], account["_id"], type_,
+                        member_id=book.member["id"] if family else None, **common)
 
         out_leg, in_leg = leg(source, "outflow"), leg(destination, "inflow")
         await transactions_db.insert_move(move_id, "own_accounts" if own else "family_wallet", person["_id"])
@@ -181,3 +201,121 @@ async def undo_move(person: dict, move_id: str, background_tasks: BackgroundTask
         await books_db.mark_ai_data_stale(book_id)
     _refresh(background_tasks, legs)
     return {"message": "Move undone", "move_id": move_id}
+
+
+# ---------------------------------------------------------------------------------------------- family payments
+def _note(description: Optional[str]) -> Optional[str]:
+    return (description or "").strip() or None
+
+
+async def _write_payment(created_by: str, move_id: str, source: Dict[str, Any], wallet: str, entry: Dict[str, Any],
+                         ids: Tuple[Optional[str], Optional[str]] = (None, None)) -> None:
+    """The money_moves row of a payment and its two legs (out of `source`, into the wallet `wallet`), written like the
+    bill `entry`: its amount, currency, date and note. `ids` are the out- and in-leg ids (made up when None)."""
+    index = await load_index()
+    common = dict(move_id=move_id, when=entry["date"], note=_note(entry.get("description")), amount=entry["amount"],
+                  currency=entry["currency"], now=entry["created_at"])
+    await transactions_db.insert_move(move_id, "family_payment", created_by)
+    await transactions_db.insert_transaction(_leg(index, TRANSFER_KEYS, source["book_id"], source["_id"], "outflow",
+                                                  leg_id=ids[0], **common))
+    await transactions_db.insert_transaction(_leg(index, TRANSFER_KEYS, entry["book_id"], wallet, "inflow",
+                                                  member_id=entry["added_by_member_id"], leg_id=ids[1], **common))
+
+
+async def create_family_payment(book: Book, account_id: str, entry: Dict[str, Any], for_whom: List[str]) -> None:
+    """Save the new family bill `entry` (a family-book row with no account yet) paid from the caller's own account
+    `account_id`: the payment move, its legs, the bill on the wallet with paid_by_move_id, and who it is for, in one
+    database transaction under both books' money locks. The account is checked again under the locks (an account
+    archived while waiting). Not touching last_used_at."""
+    async with get_books_money_locks((book.id, book.person["personal_book_id"])):
+        account_id = await entry_accounts.for_create(book, account_id, entry["currency"], own_account=True)
+        source = await accounts_db.get_account(account_id)
+        wallet = await accounts_db.family_wallet(book.id, entry["currency"])
+        move_id = str(uuid.uuid4())
+        await _write_payment(book.person["_id"], move_id, source, wallet, entry)
+        entry["account_id"], entry["paid_by_move_id"] = wallet, move_id
+        await transactions_db.insert_transaction(entry)
+        if for_whom:
+            await families_db.set_beneficiaries(entry["_id"], for_whom)
+    await books_db.mark_ai_data_stale(source["book_id"])
+
+
+async def payer_move(book: Book, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The payment move (its money_moves row) of the family bill `entry` when the caller paid it: they made the move
+    and recorded the bill. None for anyone else, and for a bill nobody paid from a personal account."""
+    move_id = entry.get("paid_by_move_id")
+    if not (book.is_family and move_id and entry.get("added_by_member_id") == book.member["id"]):
+        return None
+    move = await transactions_db.get_move(move_id)
+    return move if move and move["created_by"] == book.person["_id"] else None
+
+
+async def sync_family_payment(book: Book, move_id: str, changes: Dict[str, Any], pay_from: Optional[str]) -> None:
+    """The payer edited the bill: `changes` (any of amount, date, currency, description, as the bill now has them) are
+    written onto both legs too, and `pay_from` (one of their own accounts) takes over the out-leg. A currency change
+    moves the in-leg to the wallet in the new currency and needs the out-leg's account in it: pay_from, else 422
+    account_currency_mismatch. Call inside the money locks of both books; nothing is written when a check refuses."""
+    legs = {x["type"]: x for x in await transactions_db.move_legs(move_id)}
+    if len(legs) < 2:
+        return  # a leg is gone: nothing to keep in step
+    out, inn = legs["outflow"], legs["inflow"]
+    currency = changes.get("currency", out["currency"])
+    account = None
+    if pay_from and pay_from != out["account_id"]:
+        account = await entry_accounts.for_create(book, pay_from, currency, own_account=True)
+    elif currency != out["currency"]:
+        refuse_account(book.person, 422, "account_currency_mismatch")
+    if not changes and account is None:
+        return
+    if "description" in changes:
+        changes = {**changes, "description": _note(changes["description"])}
+    out_fields = {**changes, **({"account_id": account} if account else {})}
+    in_fields = {**changes, **({"account_id": await accounts_db.family_wallet(book.id, currency)}
+                               if "currency" in changes else {})}
+    stamp = {"updated_at": datetime.now(UTC)}
+    await transactions_db.update_transaction(out["_id"], out["book_id"], {**out_fields, **stamp})
+    await transactions_db.update_transaction(inn["_id"], inn["book_id"], {**in_fields, **stamp})
+    await books_db.mark_ai_data_stale(out["book_id"])
+
+
+async def drop_family_payment(book: Book, move_id: str) -> None:
+    """Remove a payment move and its legs (the bill stays, or is deleted by the caller, and is paid from the wallet).
+    Call inside the money locks of both books."""
+    await transactions_db.delete_move(move_id)
+    await books_db.mark_ai_data_stale(book.person["personal_book_id"])
+
+
+async def repeat_payer(parent: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], str]]:
+    """(the personal account, the payer's user id) a repeat of the repeating family bill `parent` (one with
+    paid_by_move_id) is paid from, or None: it is then paid from the wallet alone. Nothing is rewritten when someone
+    leaves; each repeat decides when it is made. The payer is the move's created_by and must still be an active member
+    of the family and the one who recorded the bill; the account must exist, not be archived, and be in the bill's
+    currency."""
+    move = await transactions_db.get_move(parent["paid_by_move_id"]) if parent.get("paid_by_move_id") else None
+    if move is None or move["created_by"] is None or not parent.get("added_by_member_id"):
+        return None
+    if await families_db.active_member_user_id(parent["book_id"], parent["added_by_member_id"]) != move["created_by"]:
+        return None
+    out = next((x for x in await transactions_db.move_legs(move["_id"]) if x["type"] == "outflow"), None)
+    account = await accounts_db.get_account(out["account_id"]) if out else None
+    if account is None or account["archived_at"] is not None or account["currency"] != parent["currency"]:
+        return None
+    return account, move["created_by"]
+
+
+async def insert_paid_repeat(child: Dict[str, Any], source: Dict[str, Any], created_by: str,
+                             for_whom: List[str]) -> bool:
+    """Insert the repeat `child` of a family payment together with its payment from `source`, in one locked block, with
+    ids made from the child's: the move "<child>:move", the legs "<child>:out" and "<child>:in". The child goes first;
+    when it already existed (an earlier run) no move is made. False in that case."""
+    move_id = f"{child['_id']}:move"
+    async with get_books_money_locks((child["book_id"], source["book_id"])):
+        if not await transactions_db.insert_transaction(child):
+            return False
+        await _write_payment(created_by, move_id, source, child["account_id"], child,
+                             (f"{child['_id']}:out", f"{child['_id']}:in"))
+        await transactions_db.update_transaction(child["_id"], child["book_id"], {"paid_by_move_id": move_id})
+        if for_whom:
+            await families_db.set_beneficiaries(child["_id"], for_whom)
+    await books_db.mark_ai_data_stale(source["book_id"])
+    return True

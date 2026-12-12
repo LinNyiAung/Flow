@@ -19,6 +19,10 @@ Sections:
   moves -- /api/moves (Task 4): between own accounts and to and from the family wallet, the legs and their categories,
     last_used, refusals (currency, archived, another person's account, wallet to wallet), balances below zero, undo
     (maker, someone else, family deleted, payment move), the legs' refusals in /api/transactions, /api/transfers gone.
+  family_payment -- a family entry paid from a member's own account (Task 5): the move and legs, the balances, lists and
+    privacy (no personal account id for anyone else), the payer's edits mirrored onto the legs, an admin's edits and
+    deletes leaving them, undo refused for a payment, repeating payments (paid only while the payer is an active
+    member and the account usable), and the family deleted after a payment.
 """
 import os
 import sys
@@ -999,10 +1003,10 @@ def section_entries():
             r = _post(c, fu, wallet, amount=1)
             check(r.status_code == 200 and _on(r.json()["id"]) == wallet,
                   "entries: a family entry may name the wallet in its currency", (r.status_code, r.text[:200]))
-            r = _post(c, fu, kbz["id"], amount=1)
+            r = _post(c, fu, theirs["id"], amount=1)
             check(r.status_code == 422 and _code(r) == "account_invalid",
-                  "entries: a family entry on a personal account is 422 account_invalid",
-                  (r.status_code, r.text[:200]))
+                  "entries: a family entry on another person's account is 422 account_invalid (the caller's own "
+                  "accounts pay the bill: family_payment)", (r.status_code, r.text[:200]))
             r = _post(c, fu, wallet, amount=1, currency="usd")
             check(r.status_code == 422 and _code(r) == "account_invalid",
                   "entries: a family entry in USD naming the MMK wallet is 422 account_invalid",
@@ -1019,9 +1023,9 @@ def section_entries():
                   "entries: a currency edit of a family entry moves it to the wallet in the new currency",
                   (r.status_code, r.text[:200], row))
             r = c.put(f"/api/transactions/{fe}", headers=fh, json={"account_id": kbz["id"]})
-            check(r.status_code == 422 and _code(r) == "account_invalid" and _on(fe) == usd_wallet,
-                  "entries: a family entry can't be moved to a personal account (422 account_invalid)",
-                  (r.status_code, r.text[:200]))
+            check(r.status_code == 403 and _code(r) == "not_allowed" and _on(fe) == usd_wallet,
+                  "entries: a family entry with no payment can't be moved to a personal account afterwards (403 "
+                  "not_allowed)", (r.status_code, r.text[:200]))
 
         # ---- repeating entries: the occurrences carry the parent's account
         from datetime import timedelta
@@ -1280,9 +1284,296 @@ def section_moves():
             db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+# ------------------------------------------------------------------------------------------------- family_payment
+def _fpost(h, c, account=None, type_="outflow", amount=100, currency="mmk", **extra):
+    body = {"type": type_, "category_id": _cat(GROC if type_ == "outflow" else SALARY)["id"], "date": _day(),
+            "amount": amount, "currency": currency, **extra}
+    if account:
+        body["account_id"] = account
+    return c.post("/api/transactions", headers=h, json=body)
+
+
+def _wallet_bal(c, u, wallet):
+    return next(w["balance"] for w in _listed(c, u)["family_wallet"] if w["id"] == wallet)
+
+
+def _legs_of(move_id):
+    return {x["type"]: x for x in db.sql("SELECT t.id, t.type, t.book_id, t.account_id, t.amount, t.currency, t.date, "
+                                         "t.description, t.added_by_member_id FROM transactions t "
+                                         "WHERE t.move_id = %s", move_id)}
+
+
+def section_family_payment():
+    import asyncio
+    from datetime import timedelta
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    cwd, loop = os.getcwd(), asyncio.new_event_loop()
+    try:
+        owner, payer = _person(c, tag, made, "Owner"), _person(c, tag, made, "Payer")
+        fbook, wallets = _family_of(c, owner, tag, families)
+        wallet = wallets.get("mmk")
+        if not (fbook and wallet):
+            check(False, "family_payment: setup, a family with an MMK wallet", wallets)
+            return
+        fam_id = families[-1]
+        pm = str(uuid.uuid4())
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Payer', 'account', 'member')", pm, fam_id, payer["id"])
+        fh, oh = {**payer["h"], "X-Book": "family"}, {**owner["h"], "X-Book": "family"}
+        kbz = _acct(c, payer, "KBZPay", "mobile_wallet", "mmk", 10000).json()
+        wave = _acct(c, payer, "Wave", "mobile_wallet", "mmk", 0).json()
+        pusd = _acct(c, payer, "Dollars", "cash", "usd", 0).json()
+        ocash = _acct(c, owner, "OwnerCash", "cash", "mmk", 0).json()
+        gone = _acct(c, payer, "Old", "cash", "mmk", 0).json()
+        c.post(f"/api/accounts/{gone['id']}/archive", headers=payer["h"])
+        wallet0 = _wallet_bal(c, owner, wallet)
+        fam_out0, _ = _month_spend(c, {"h": fh}, "mmk")
+        own_out0, own_in0 = _month_spend(c, payer, "mmk")
+
+        # ---- create
+        r = _fpost(fh, c, kbz["id"], amount=300, description=" Electricity ")
+        e1 = r.json() if r.status_code == 200 else {}
+        mv = db.sql("SELECT * FROM money_moves WHERE id = %s", e1.get("paid_by_move_id")) if e1 else []
+        legs = _legs_of(e1.get("paid_by_move_id")) if e1 else {}
+        check(r.status_code == 200 and e1["account_id"] == wallet and e1["paid_by_move_id"] and e1["paid_from_account_id"]
+              == kbz["id"] and e1["move_id"] is None and e1["added_by"]["member_id"] == pm,
+              "family_payment: a family entry on KBZPay is 200: on the wallet, paid_by_move_id, paid_from_account_id "
+              "for the payer", (r.status_code, r.text[:300]))
+        check(mv and mv[0]["kind"] == "family_payment" and mv[0]["created_by"] == payer["id"]
+              and set(legs) == {"outflow", "inflow"}
+              and (legs["outflow"]["book_id"], legs["outflow"]["account_id"]) == (payer["book"], kbz["id"])
+              and (legs["inflow"]["book_id"], legs["inflow"]["account_id"]) == (fbook, wallet)
+              and legs["inflow"]["added_by_member_id"] == pm and legs["outflow"]["added_by_member_id"] is None
+              and all(x["amount"] == 300 and x["description"] == "Electricity" for x in legs.values()),
+              "family_payment: a family_payment move by the payer, the out-leg on KBZPay in the personal book, the "
+              "in-leg on the wallet; both with the entry's amount and note", (mv, legs))
+        keys = {x["type"]: db.sql("SELECT key FROM categories WHERE id = (SELECT category_id FROM transactions "
+                                  "WHERE id = %s)", x["id"])[0]["key"] for x in legs.values()}
+        check(keys == FAMILY_WALLET, "family_payment: the legs are in the family wallet transfer categories", keys)
+        check(_bal(c, payer, kbz["id"]) == 9700 and _wallet_bal(c, owner, wallet) == wallet0,
+              "family_payment: KBZPay goes down (10,000 to 9,700) and the wallet balance is unchanged",
+              (_bal(c, payer, kbz["id"]), _wallet_bal(c, owner, wallet), wallet0))
+        check(_month_spend(c, {"h": fh}, "mmk")[0] == fam_out0 + 300,
+              "family_payment: the family month spending includes the bill", _month_spend(c, {"h": fh}, "mmk"))
+        check(_month_spend(c, payer, "mmk") == (own_out0, own_in0),
+              "family_payment: the payer's personal income and spending are unchanged", _month_spend(c, payer, "mmk"))
+        check(_listed(c, payer)["last_used"].get("mmk") != kbz["id"],
+              "family_payment: the personal account's last_used is not touched")
+
+        # ---- lists
+        fl = c.get("/api/transactions", headers=fh, params={"limit": 100}).json()
+        ids = {x["id"] for x in fl}
+        check(e1.get("id") in ids and legs["inflow"]["id"] not in ids,
+              "family_payment: the family list shows the bill and not the in-leg", ids)
+        pl = {x["id"]: x for x in c.get("/api/transactions", headers=payer["h"], params={"limit": 100}).json()}
+        out = pl.get(legs["outflow"]["id"], {})
+        check(out.get("move_kind") == "family_payment" and out.get("account_id") == kbz["id"],
+              "family_payment: the payer's personal list shows the out-leg", out)
+
+        # ---- privacy
+        mine = next((x for x in fl if x["id"] == e1.get("id")), {})
+        check(mine.get("paid_from_account_id") == kbz["id"], "family_payment: the payer's own family list carries "
+              "paid_from_account_id", mine)
+        seen = {"list": c.get("/api/transactions", headers=oh, params={"limit": 100}),
+                "get": c.get(f"/api/transactions/{e1['id']}", headers=oh),
+                "history": c.get(f"/api/accounts/{wallet}/history", headers=owner["h"]),
+                "accounts": c.get("/api/accounts", headers=owner["h"])}
+        text = " ".join(x.text for x in seen.values())
+        check(all(x.status_code == 200 for x in seen.values()) and kbz["id"] not in text and "KBZPay" not in text
+              and "paid_from_account_id\":\"" not in text.replace(" ", ""),
+              "family_payment: another member's list, single get, wallet history and accounts carry no personal account "
+              "id or name", {k: (v.status_code, v.text[:100]) for k, v in seen.items()})
+        got = seen["get"].json()
+        check(got["paid_from_account_id"] is None and got["account_id"] == wallet and got["paid_by_move_id"]
+              and any(x["id"] == e1["id"] and x["paid_from_account_id"] is None and x["account_id"] == wallet
+                      for x in seen["list"].json()),
+              "family_payment: for another member paid_from_account_id is null and account_id is the wallet", got)
+        check(c.get(f"/api/transactions/{e1['id']}", headers=fh).json()["paid_from_account_id"] == kbz["id"],
+              "family_payment: the payer's single get names the account")
+
+        # ---- create refusals
+        before = db.sql("SELECT count(*) AS n FROM transactions")[0]["n"]
+        for label, account, extra, code in (
+                ("another person's account", ocash["id"], {}, "account_invalid"),
+                ("an archived account", gone["id"], {}, "account_archived"),
+                ("an account in another currency", pusd["id"], {}, "account_currency_mismatch"),
+                ("an inflow", kbz["id"], {"type_": "inflow"}, "account_invalid")):
+            r = _fpost(fh, c, account, **extra)
+            check(r.status_code == 422 and _code(r) == code, f"family_payment: {label} is 422 {code}",
+                  (r.status_code, r.text[:200]))
+        r = c.post("/api/transactions/batch-create", headers=fh, json=[{
+            "type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5, "currency": "mmk",
+            "account_id": kbz["id"]}])
+        check(r.status_code == 422 and _code(r) == "account_invalid",
+              "family_payment: a batch-create item on a personal account is 422 account_invalid",
+              (r.status_code, r.text[:200]))
+        check(db.sql("SELECT count(*) AS n FROM transactions")[0]["n"] == before and _bal(c, payer, kbz["id"]) == 9700,
+              "family_payment: the refusals wrote nothing")
+
+        # ---- the payer edits
+        day = (datetime.now() - timedelta(days=2)).replace(microsecond=0).isoformat()
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"amount": 450, "date": day,
+                                                                      "description": "Power bill"})
+        legs = _legs_of(e1["paid_by_move_id"])
+        check(r.status_code == 200 and r.json()["amount"] == 450 and r.json()["paid_from_account_id"] == kbz["id"]
+              and all(x["amount"] == 450 and x["description"] == "Power bill" and x["date"].isoformat()[:10] == day[:10]
+                      for x in legs.values()),
+              "family_payment: the payer's amount, date and description edits are mirrored onto both legs",
+              (r.status_code, r.text[:200], legs))
+        check(_bal(c, payer, kbz["id"]) == 9550 and _wallet_bal(c, owner, wallet) == wallet0,
+              "family_payment: ... KBZPay follows (9,550) and the wallet is still unchanged",
+              (_bal(c, payer, kbz["id"]), _wallet_bal(c, owner, wallet)))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": wave["id"]})
+        legs = _legs_of(e1["paid_by_move_id"])
+        check(r.status_code == 200 and r.json()["paid_from_account_id"] == wave["id"]
+              and legs["outflow"]["account_id"] == wave["id"] and legs["inflow"]["account_id"] == wallet
+              and _bal(c, payer, kbz["id"]) == 10000 and _bal(c, payer, wave["id"]) == -450,
+              "family_payment: another own account moves the out-leg there", (r.status_code, r.text[:200], legs))
+        for label, account, code in (("another person's account", ocash["id"], "account_invalid"),
+                                     ("an archived account", gone["id"], "account_archived"),
+                                     ("an account in another currency", pusd["id"], "account_currency_mismatch")):
+            r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": account})
+            check(r.status_code == 422 and _code(r) == code, f"family_payment: moving the payment to {label} is 422 "
+                  f"{code}", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"currency": "usd"})
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch"
+              and _legs_of(e1["paid_by_move_id"])["outflow"]["currency"] == "mmk",
+              "family_payment: a currency edit while the out account is MMK is 422 account_currency_mismatch, the "
+              "legs stay", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"currency": "usd", "account_id": pusd["id"]})
+        legs = _legs_of(e1["paid_by_move_id"])
+        usd_wallet = legs["inflow"]["account_id"]
+        urow = db.sql("SELECT kind, currency, book_id FROM accounts WHERE id = %s", usd_wallet)[0]
+        check(r.status_code == 200 and legs["outflow"]["account_id"] == pusd["id"] and usd_wallet != wallet
+              and (urow["kind"], urow["currency"], urow["book_id"]) == ("family_wallet", "usd", fbook)
+              and all(x["currency"] == "usd" for x in legs.values()) and _on(e1["id"]) == usd_wallet
+              and _bal(c, payer, wave["id"]) == 0,
+              "family_payment: a currency edit with an account in the new currency moves the entry and both legs to "
+              "USD (the wallet there is made)", (r.status_code, r.text[:200], legs))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"currency": "mmk", "account_id": kbz["id"]})
+        check(r.status_code == 200 and _on(e1["id"]) == wallet, "family_payment: ... and back to MMK on KBZPay",
+              (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": wallet})
+        check(r.status_code == 200 and r.json()["paid_by_move_id"] is None and r.json()["paid_from_account_id"] is None
+              and not db.sql("SELECT 1 FROM money_moves WHERE id = %s", e1["paid_by_move_id"])
+              and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", e1["paid_by_move_id"])
+              and _bal(c, payer, kbz["id"]) == 10000 and _wallet_bal(c, owner, wallet) == wallet0 - 450
+              and _on(e1["id"]) == wallet,
+              "family_payment: the payer switching to the wallet deletes the move: KBZPay restored, the wallet now "
+              "pays the bill", (r.status_code, r.text[:200], _wallet_bal(c, owner, wallet)))
+        r = c.put(f"/api/transactions/{e1['id']}", headers=fh, json={"account_id": kbz["id"]})
+        check(r.status_code == 403 and _code(r) == "not_allowed",
+              "family_payment: an entry with no payment can't be put on an account afterwards (403 not_allowed)",
+              (r.status_code, r.text[:200]))
+
+        # ---- someone else edits or deletes
+        wallet0 = _wallet_bal(c, owner, wallet)
+        e2 = _fpost(fh, c, kbz["id"], amount=200).json()
+        legs2 = _legs_of(e2["paid_by_move_id"])
+        r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"amount": 500})
+        check(r.status_code == 200 and r.json()["paid_from_account_id"] is None
+              and all(x["amount"] == 200 for x in _legs_of(e2["paid_by_move_id"]).values())
+              and _bal(c, payer, kbz["id"]) == 9800 and _wallet_bal(c, owner, wallet) == wallet0 - 300,
+              "family_payment: an admin's amount edit leaves the legs: KBZPay unchanged, the wallet shifts by the "
+              "difference", (r.status_code, r.text[:200], _wallet_bal(c, owner, wallet)))
+        for label, account in (("a personal account", kbz["id"]), ("their own account", ocash["id"])):
+            r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"account_id": account})
+            check(r.status_code == 403 and _code(r) == "not_allowed",
+                  f"family_payment: an admin sending {label} is 403 not_allowed", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"account_id": wallet, "amount": 250})
+        check(r.status_code == 200 and _on(e2["id"]) == wallet and db.sql(
+            "SELECT 1 FROM money_moves WHERE id = %s", e2["paid_by_move_id"]),
+              "family_payment: an admin sending the wallet is fine and keeps the move", (r.status_code, r.text[:200]))
+        r = c.delete(f"/api/moves/{e2['paid_by_move_id']}", headers=payer["h"])
+        check(r.status_code == 409 and _code(r) == "move_is_payment"
+              and len(_legs_of(e2["paid_by_move_id"])) == 2 and _bal(c, payer, kbz["id"]) == 9800,
+              "family_payment: DELETE /api/moves of a payment is 409 move_is_payment and changes nothing",
+              (r.status_code, r.text[:200]))
+        r = c.delete(f"/api/transactions/{e2['id']}", headers=oh)
+        check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE id = %s", e2["id"])
+              and len(_legs_of(e2["paid_by_move_id"])) == 2 and _bal(c, payer, kbz["id"]) == 9800
+              and db.sql("SELECT 1 FROM money_moves WHERE id = %s", e2["paid_by_move_id"]),
+              "family_payment: an admin deleting the bill removes only the entry: the move and KBZPay stay",
+              (r.status_code, r.text[:200]))
+        e3 = _fpost(fh, c, kbz["id"], amount=120).json()
+        r = c.delete(f"/api/transactions/{e3['id']}", headers=fh)
+        check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE id = %s", e3["id"])
+              and not db.sql("SELECT 1 FROM money_moves WHERE id = %s", e3["paid_by_move_id"])
+              and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", e3["paid_by_move_id"])
+              and _bal(c, payer, kbz["id"]) == 9800,
+              "family_payment: the payer deleting the bill removes the entry and the move, KBZPay is restored",
+              (r.status_code, r.text[:200], _bal(c, payer, kbz["id"])))
+
+        # ---- Review Focus 2: a repeating payment, the payer leaves
+        os.chdir(stubenv.BACKEND)
+        rec = {"enabled": True, "config": {"frequency": "daily"}}
+        started = (datetime.now() - timedelta(days=3)).replace(microsecond=0).isoformat()
+        pa = _fpost(fh, c, kbz["id"], amount=10, date=started, recurrence=rec).json()
+        pb = _fpost(fh, c, wave["id"], amount=20, date=started, recurrence=rec).json()
+        c.post(f"/api/accounts/{wave['id']}/archive", headers=payer["h"])
+        kbz1, wave1 = _bal(c, payer, kbz["id"]), _bal(c, payer, wave["id"])
+        _run_recurring(loop, owner["id"], fbook)
+        kids = db.sql("SELECT id, account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s",
+                      pa["id"])
+        ok = bool(kids)
+        for k in kids:
+            legs = _legs_of(f"{k['id']}:move")
+            ok = ok and k["paid_by_move_id"] == f"{k['id']}:move" and k["account_id"] == wallet \
+                and set(legs) == {"outflow", "inflow"} and legs["outflow"]["account_id"] == kbz["id"] \
+                and legs["inflow"]["account_id"] == wallet and legs["outflow"]["id"] == f"{k['id']}:out" \
+                and legs["inflow"]["id"] == f"{k['id']}:in" and legs["inflow"]["added_by_member_id"] == pm
+        mvk = db.sql("SELECT kind, created_by FROM money_moves WHERE id = %s", f"{kids[0]['id']}:move") if kids else []
+        check(ok and mvk and mvk[0]["kind"] == "family_payment" and mvk[0]["created_by"] == payer["id"]
+              and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
+              "family_payment: a repeat of a payment is paid from KBZPay with its own move and deterministic ids",
+              (kids, _bal(c, payer, kbz["id"]), kbz1))
+        kids_b = db.sql("SELECT account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pb["id"])
+        check(kids_b and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in kids_b)
+              and _bal(c, payer, wave["id"]) == wave1,
+              "family_payment: when the account is archived the repeat is paid from the wallet alone, the account "
+              "is not charged", (kids_b, _bal(c, payer, wave["id"]), wave1))
+        _run_recurring(loop, owner["id"], fbook)
+        check(db.sql("SELECT count(*) AS n FROM transactions WHERE parent_transaction_id = %s", pa["id"])[0]["n"]
+              == len(kids) and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
+              "family_payment: running the job again creates no second repeat and no second move")
+        db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
+        db.sql("UPDATE transactions SET recurrence_last_created_date = current_date - 6 WHERE id = %s", pa["id"])
+        known = {k["id"] for k in kids}
+        _run_recurring(loop, owner["id"], fbook)
+        later = [k for k in db.sql("SELECT id, account_id, paid_by_move_id FROM transactions WHERE "
+                                   "parent_transaction_id = %s", pa["id"]) if k["id"] not in known]
+        check(later and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in later)
+              and not any(db.sql("SELECT 1 FROM money_moves WHERE id = %s", f"{k['id']}:move") for k in later)
+              and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
+              "family_payment: after the payer left, the next repeat is wallet-only and KBZPay is unchanged",
+              (later, _bal(c, payer, kbz["id"]), kbz1))
+        db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", pm)
+
+        # ---- Review Focus 1: the family is deleted after a payment
+        e4 = _fpost(fh, c, kbz["id"], amount=100).json()
+        kbz2 = _bal(c, payer, kbz["id"])
+        r = c.request("DELETE", "/api/family", headers=owner["h"], json={"confirm_name": f"Moves fam {tag}"})
+        hist = c.get(f"/api/accounts/{kbz['id']}/history", headers=payer["h"])
+        rows = hist.json()["items"] if hist.status_code == 200 else []
+        check(r.status_code == 200 and _bal(c, payer, kbz["id"]) == kbz2
+              and any(x["id"] == _legs_of(e4["paid_by_move_id"])["outflow"]["id"] for x in rows),
+              "family_payment: deleting the family leaves the payer's KBZPay balance and its history with the leg",
+              (r.status_code, r.text[:200], hist.status_code, str(rows)[:300]))
+    finally:
+        os.chdir(cwd)
+        loop.close()
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
 SECTIONS = {"migration": section_migration, "default_account": section_default_account, "crud": section_crud,
             "balance": section_balance, "correction": section_correction, "history": section_history,
-            "default_pick": section_default_pick, "entries": section_entries, "moves": section_moves}
+            "default_pick": section_default_pick, "entries": section_entries, "moves": section_moves,
+            "family_payment": section_family_payment}
 
 
 def main():

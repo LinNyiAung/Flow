@@ -162,6 +162,15 @@ async def move_legs(move_id: str) -> List[Dict[str, Any]]:
     return [transaction_doc(r) for r in rows]
 
 
+async def payer_accounts(move_ids: List[str], user_id: str) -> Dict[str, str]:
+    """move id -> the account its out-leg is on, for the family_payment moves among `move_ids` made by `user_id`: the one
+    place a family payment's personal account is read, and only for the person who paid."""
+    stmt = (select(t.c.move_id, t.c.account_id).select_from(t.join(money_moves, money_moves.c.id == t.c.move_id))
+            .where(t.c.move_id.in_(move_ids), t.c.type == "outflow", money_moves.c.kind == "family_payment",
+                   money_moves.c.created_by == user_id))
+    return {r["move_id"]: r["account_id"] for r in await fetch_all(stmt)}
+
+
 def _filtered(stmt, book_id: Optional[str], type_: Optional[str], currency: Optional[str],
               date_from: Optional[datetime], date_to: Optional[datetime], date_before: Optional[datetime]):
     if book_id is not None:
@@ -182,13 +191,17 @@ def _filtered(stmt, book_id: Optional[str], type_: Optional[str], currency: Opti
 async def find_transactions(book_id: str, *, type_: Optional[str] = None, currency: Optional[str] = None,
                             date_from: Optional[datetime] = None, date_to: Optional[datetime] = None,
                             date_before: Optional[datetime] = None, skip: int = 0,
-                            limit: Optional[int] = None, include_transfers: bool = True) -> List[Dict[str, Any]]:
+                            limit: Optional[int] = None, include_transfers: bool = True,
+                            hide_payment_legs: bool = False) -> List[Dict[str, Any]]:
     """Newest first (date, then created_at, then id: a stable order for skip/limit paging).
     date_from / date_to are inclusive, date_before is exclusive. include_transfers=False leaves the legs of transfers
-    out: every income or spending figure (reports, insights, budgets, the chat context) must."""
+    out: every income or spending figure (reports, insights, budgets, the chat context) must. hide_payment_legs leaves
+    out only the legs of family_payment moves: the family book's list, where the payment is shown as the bill itself."""
     stmt = _filtered(_select_tx(), book_id, type_, currency, date_from, date_to, date_before)
     if not include_transfers:
         stmt = stmt.where(NOT_TRANSFER)
+    if hide_payment_legs:
+        stmt = stmt.where(func.coalesce(_MOVE_KIND, "") != "family_payment")
     stmt = stmt.order_by(t.c.date.desc(), t.c.created_at.desc(), t.c.id.desc()).offset(skip)
     if limit is not None:
         stmt = stmt.limit(limit)

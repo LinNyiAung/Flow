@@ -1,4 +1,4 @@
-﻿import io
+import io
 import json
 import os
 import re
@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
 from ai_providers.types import Completion, Prompt
-from utils import get_current_user, get_book_balance, get_book_money_lock
+from utils import get_current_user, get_book_balance, get_book_money_lock, get_books_money_locks
 from families.book import Book, book_currency, clean_for_whom, get_book, refuse, require_change_entry, require_writable
 import app_control
 from plans import quota, voice_token
@@ -39,7 +39,9 @@ from models import (
 
 from notification_service import check_large_transaction
 
+import moves as family_payments
 from accounts import entries as entry_accounts
+from accounts.errors import refuse as refuse_account
 from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import transactions as transactions_db
@@ -513,18 +515,23 @@ def _recurrence_obj(doc: dict) -> Optional[TransactionRecurrence]:
         )
 
 
-# (member id -> display name, transaction id -> [member ids it was for]) of a book's entries; empty for a personal book.
-EntryPeople = Tuple[Dict[str, str], Dict[str, List[str]]]
-_NO_PEOPLE: EntryPeople = ({}, {})
+# (member id -> display name, transaction id -> [member ids it was for], transaction id -> the caller's own account that
+# paid it) of a book's entries; empty for a personal book.
+EntryPeople = Tuple[Dict[str, str], Dict[str, List[str]], Dict[str, str]]
+_NO_PEOPLE: EntryPeople = ({}, {}, {})
 
 
 async def _entry_people(book: Book, docs: List[dict]) -> EntryPeople:
-    """Who added and who each entry was for, in two queries whatever the number of entries (former members keep
-    their names)."""
+    """Who added and who each entry was for, and which of the caller's own accounts paid each family bill they paid
+    (nobody else ever gets an account, see transactions_db.payer_accounts), in three queries whatever the number of
+    entries (former members keep their names)."""
     if not book.is_family or not docs:
         return _NO_PEOPLE
     names = {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])}
-    return names, await families_db.beneficiaries_for([d["_id"] for d in docs])
+    bills = {d["paid_by_move_id"]: d["_id"] for d in docs if d.get("paid_by_move_id")}
+    paid_from = await transactions_db.payer_accounts(list(bills), book.person["_id"]) if bills else {}
+    return (names, await families_db.beneficiaries_for([d["_id"] for d in docs]),
+            {bills[move_id]: account_id for move_id, account_id in paid_from.items()})
 
 
 async def _respond(book: Book, t: dict) -> TransactionResponse:
@@ -532,7 +539,7 @@ async def _respond(book: Book, t: dict) -> TransactionResponse:
 
 
 def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> TransactionResponse:
-    names, for_whom = people
+    names, for_whom, paid_from = people
     added = t.get("added_by_member_id")
     amount = t.get("amount")
     if not is_finite_number(amount):
@@ -564,7 +571,7 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         move_id=t.get("move_id"),
         move_kind=t.get("move_kind"),
         paid_by_move_id=t.get("paid_by_move_id"),
-        paid_from_account_id=None,  # a family bill's payer account, for the payer only (Task 5)
+        paid_from_account_id=paid_from.get(t["_id"]),  # a family bill's payer account, for the payer only
     )
 
 
@@ -586,6 +593,14 @@ def _not_a_move_leg(book: Book, transaction: dict, code: str = "move_not_editabl
     removed only through the moves API (DELETE /api/moves/{move_id})."""
     if transaction.get("move_id"):
         refuse(book.person, 409, code)
+
+
+def _money_locks(book: Book, payment: Optional[dict]):
+    """The money lock(s) for changing an entry: its book's, and for a bill its caller paid from their own account also
+    their personal book's (the payment's out-leg is there), all in one transaction."""
+    if payment:
+        return get_books_money_locks((book.id, book.person["personal_book_id"]))
+    return get_book_money_lock(book.id)
 
 
 def _new_entry_fields(book: Book) -> dict:
@@ -652,7 +667,11 @@ async def create_transaction(
     category = pick_category(index, transaction_data.type.value, transaction_data.category_id,
                              transaction_data.main_category, transaction_data.sub_category)
     for_whom = await clean_for_whom(book, transaction_data.for_whom) or []
-    account_id = await entry_accounts.for_create(book, transaction_data.account_id, transaction_data.currency.value)
+    account_id = await entry_accounts.for_create(book, transaction_data.account_id, transaction_data.currency.value,
+                                                 own_account=True)
+    paying = await entry_accounts.pays_from_own(book, account_id)  # a family bill paid from the caller's own account
+    if paying and transaction_data.type != TransactionType.OUTFLOW:
+        refuse_account(book.person, 422, "account_invalid")  # only spending is paid for
 
     transaction_id = str(uuid.uuid4())
     now = datetime.now(UTC)
@@ -675,12 +694,15 @@ async def create_transaction(
         **_new_entry_fields(book),
     }
 
-    async with db_transaction():
-        await transactions_db.insert_transaction(new_transaction)
-        if not book.is_family:
-            await accounts_db.touch_last_used([new_transaction["account_id"]])
-        if for_whom:
-            await families_db.set_beneficiaries(transaction_id, for_whom)
+    if paying:
+        await family_payments.create_family_payment(book, account_id, new_transaction, for_whom)
+    else:
+        async with db_transaction():
+            await transactions_db.insert_transaction(new_transaction)
+            if not book.is_family:
+                await accounts_db.touch_last_used([new_transaction["account_id"]])
+            if for_whom:
+                await families_db.set_beneficiaries(transaction_id, for_whom)
     await books_db.mark_ai_data_stale(book.id)
 
     # Check for large transaction
@@ -741,6 +763,7 @@ async def get_transactions(
         date_to=end_date,
         skip=skip,
         limit=limit,
+        hide_payment_legs=book.is_family,  # the family's list shows the bill, not the payment's leg into the wallet
     )
 
     return _transaction_responses(transactions, await _entry_people(book, transactions))
@@ -901,7 +924,21 @@ async def update_transaction(
     new_amount = update_data.get("amount", transaction["amount"])
     new_currency = update_data.get("currency", transaction.get("currency", "usd"))
     new_date = update_data.get("date", transaction["date"])
-    new_account = await entry_accounts.for_update(book, transaction, transaction_data.account_id, new_currency)
+    # A family bill the caller paid from their own account (`payment`): its payment is kept in step with their edits.
+    # `named` is the account the request names: the wallet takes the payment away (`drop`), one of their own accounts
+    # pays from there (`pay_from`). Anyone else naming an account outside the family's wallets is refused.
+    payment = await family_payments.payer_move(book, transaction)
+    named, pay_from = transaction_data.account_id, None
+    if book.is_family and named and named != transaction["account_id"]:
+        account = await accounts_db.get_account(named)
+        if account is None or account["book_id"] != book.id:
+            if payment is None:
+                refuse(book.person, 403, "not_allowed")
+            named, pay_from = None, named
+    drop = bool(payment) and bool(transaction_data.account_id) and not pay_from
+    if payment and not drop and new_type != TransactionType.OUTFLOW.value:
+        refuse_account(book.person, 422, "account_invalid")
+    new_account = await entry_accounts.for_update(book, transaction, named, new_currency)
     if new_account:
         update_data["account_id"] = new_account
 
@@ -965,13 +1002,19 @@ async def update_transaction(
         or _cents_or_zero(new_amount) != _cents_or_zero(transaction.get("amount"))
     )
 
-    async with get_book_money_lock(book.id):
+    async with _money_locks(book, payment):
         if money_changed:
             await _ensure_goal_allocations_covered(
                 book.id,
                 transaction,
                 {"type": new_type, "amount": new_amount, "currency": new_currency},
             )
+        if payment and drop:
+            await family_payments.drop_family_payment(book, payment["_id"])
+        elif payment:
+            await family_payments.sync_family_payment(
+                book, payment["_id"],
+                {k: update_data[k] for k in ("amount", "date", "currency", "description") if k in update_data}, pay_from)
 
         async with db_transaction():
             updated_transaction = await transactions_db.update_transaction(transaction_id, book.id, update_data)
@@ -1013,12 +1056,15 @@ async def delete_transaction(
         )
     _not_a_move_leg(book, transaction, "use_move_undo")
     require_change_entry(book, transaction)
+    payment = await family_payments.payer_move(book, transaction)  # a bill the caller paid: its payment goes with it
 
-    async with get_book_money_lock(book.id):
+    async with _money_locks(book, payment):
         # Deleting an inflow must not leave money "allocated to goals" that no longer exists.
         await _ensure_goal_allocations_covered(book.id, transaction, None)
 
         deleted = await transactions_db.delete_transaction(transaction_id, book.id)
+        if payment and deleted:
+            await family_payments.drop_family_payment(book, payment["_id"])
         await books_db.mark_ai_data_stale(book.id)
 
     if deleted == 0:
