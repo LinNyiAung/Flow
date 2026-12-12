@@ -1749,7 +1749,7 @@ def section_transfers():
         return next((w["id"] for w in wallets if w["currency"] == currency), None)
 
     def move(u, direction, amount, currency="mmk", headers=None, **kw):
-        mine, family = acct(u, currency), wallet(u, currency) or str(uuid.uuid4())
+        mine, family = acct(u, currency), wallet(u, currency) or "family_wallet"
         src, dst = (mine, family) if direction == "to_family" else (family, mine)
         body = {"from_account_id": src, "to_account_id": dst, "amount": amount, "date": day} | kw
         return c.post("/api/moves", headers=headers or u["h"], json=body)
@@ -1888,13 +1888,12 @@ def section_transfers():
         check(spent(M, b_family, True) == (50000, {"Transfer": 0, "Food & Daily Living": 50000}),
               "transfers: the family budget's spending leaves the transfer out", spent(M, b_family, True))
 
-        # ---- a move into a wallet that doesn't exist, or one that isn't theirs, is refused ----
-        before = db.sql("SELECT count(*) AS n FROM transactions WHERE move_id IS NOT NULL")[0]["n"]
+        # ---- a move into a currency the family has no wallet in makes the wallet ----
         r = move(M, "to_family", 1, currency="thb")
-        check(_code(r, 404, "account_not_found"), "transfers: a currency the family has no wallet in is 404",
+        check(r.status_code == 200 and wallet(M, "thb") is not None,
+              "transfers: moving into a currency the family has no wallet in makes the wallet",
               f"{r.status_code} {r.text[:200]}")
-        after = db.sql("SELECT count(*) AS n FROM transactions WHERE move_id IS NOT NULL")[0]["n"]
-        check(before == after, "transfers: a refused move writes nothing", (before, after))
+        c.delete(f"/api/moves/{r.json().get('move_id') if r.status_code == 200 else 'x'}", headers=M["h"])
 
         # ---- no move or undo is refused for lack of money ----
         r = move(M, "to_family", 390000.01)  # more than Mum's balance (390,000, 190,000 available)
@@ -2653,13 +2652,7 @@ def section_ai():
            description=f"DADPAY{tag}")
         r = tx(M, True, description=f"FAMGROCER{tag}", amount=30, for_whom=[gm])
         check(r.status_code == 200, "ai: Mum adds a family entry for Grandma", f"{r.status_code} {r.text[:200]}")
-        # the family's USD wallet (a family entry in USD would make it; nothing else is wanted in the family book)
-        wallet = (db.sql("SELECT id FROM accounts WHERE book_id = %s AND kind = 'family_wallet' AND currency = 'usd'",
-                         book) or [{}])[0].get("id")
-        if not wallet:
-            wallet = str(uuid.uuid4())
-            db.sql("INSERT INTO accounts (id, book_id, kind, name, currency, position) "
-                   "VALUES (%s, %s, 'family_wallet', 'Family wallet', 'usd', 50)", wallet, book)
+        wallet = "family_wallet"  # the family's USD wallet is made by the move when it has none
         mine = c.post("/api/accounts", headers=D["h"], json={"name": "Dad USD", "kind": "cash",
                                                               "currency": "usd"}).json()["id"]
         r = c.post("/api/moves", headers=D["h"], json={"from_account_id": mine, "to_account_id": wallet,

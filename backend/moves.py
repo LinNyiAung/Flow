@@ -46,8 +46,14 @@ async def _family_book(person: dict) -> Optional[Book]:
         return None
 
 
+FAMILY_WALLET = "family_wallet"  # in place of an account id: the caller's family wallet in the other side's currency
+
+
 async def _resolve(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, Any], Dict[str, Any], Optional[Book]]:
     """The two accounts of a move and the family book when one of them is its wallet, or the refusal.
+
+    A side is an account id, or "family_wallet" for the caller's family wallet in the other side's currency, which is
+    made when the family has none in it yet (the same get-or-create a family entry uses, sql.accounts.family_wallet).
 
     404 account_not_found for an account that isn't the caller's own or their family's wallet; 422 move_invalid when
     both are wallets or the same account; 422 move_currency_mismatch; 422 account_archived for an archived
@@ -55,6 +61,11 @@ async def _resolve(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, An
     book = await _family_book(person)
     sides = []
     for account_id in (from_id, to_id):
+        if account_id == FAMILY_WALLET:
+            if book is None:
+                refuse_account(person, 404, "account_not_found")
+            sides.append(None)
+            continue
         account = await accounts_db.get_account(account_id)
         mine = account is not None and account["book_id"] == person["personal_book_id"]
         wallet = (account is not None and book is not None and account["book_id"] == book.id
@@ -62,16 +73,28 @@ async def _resolve(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, An
         if not (mine or wallet):
             refuse_account(person, 404, "account_not_found")
         sides.append(account)
+    if sides == [None, None]:
+        refuse(person, 422, "move_invalid")  # wallet to wallet
+    for i, account in enumerate(sides):
+        if account is None:
+            other = sides[1 - i]
+            if other["book_id"] != person["personal_book_id"]:
+                refuse(person, 422, "move_invalid")  # wallet to wallet
     source, destination = sides
-    wallets = [a for a in sides if a["book_id"] != person["personal_book_id"]]
-    if len(wallets) == 2 or source["_id"] == destination["_id"]:
+    known = [a for a in sides if a is not None]
+    wallets = [a for a in known if a["book_id"] != person["personal_book_id"]]
+    if len(wallets) == 2 or (len(known) == 2 and source["_id"] == destination["_id"]):
         refuse(person, 422, "move_invalid")
-    if source["currency"] != destination["currency"]:
+    if len(known) == 2 and source["currency"] != destination["currency"]:
         refuse(person, 422, "move_currency_mismatch")
-    if destination["archived_at"] is not None:
+    if destination is not None and destination["archived_at"] is not None:
         refuse_account(person, 422, "account_archived")
-    if wallets:
+    if wallets or len(known) == 1:
         require_writable(book)
+    if len(known) == 1:  # the wallet in the personal side's currency, made when there is none
+        wallet = await accounts_db.get_account(await accounts_db.family_wallet(book.id, known[0]["currency"]))
+        sides = [wallet if a is None else a for a in sides]
+        source, destination = sides
     return source, destination, book
 
 

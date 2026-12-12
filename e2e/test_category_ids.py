@@ -679,11 +679,7 @@ def section_entries():
         r = c.post("/api/family", headers=u["h"], json={"name": f"Cat Fam {tag}"})
         check(r.status_code == 200, "entries: setup, a family", f"{r.status_code} {r.text[:200]}")
         _new_tx(c, u, type="inflow", category_id=salary["id"], amount=100000, date=_day(1))
-        fam_book = db.sql("SELECT b.id FROM books b JOIN family_members m ON m.family_id = b.family_id "
-                          "WHERE m.user_id = %s AND m.status = 'active'", u["id"])[0]["id"]
-        wallet = str(uuid.uuid4())  # the family's USD wallet (a family entry in USD would make it)
-        db.sql("INSERT INTO accounts (id, book_id, kind, name, currency, position) "
-               "VALUES (%s, %s, 'family_wallet', 'Family wallet', 'usd', 50)", wallet, fam_book)
+        wallet = "family_wallet"  # the family has no USD wallet yet: the move makes it
         mine = db.sql("SELECT id FROM accounts WHERE book_id = %s AND currency = 'usd' AND kind <> 'family_wallet'",
                       u["book"])[0]["id"]
         moves = [c.post("/api/moves", headers=u["h"], json={"from_account_id": src, "to_account_id": dst, "amount": a,

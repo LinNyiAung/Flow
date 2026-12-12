@@ -1153,11 +1153,38 @@ def section_moves():
         check(r.status_code == 200, "moves: out of an archived account is 200", f"{r.status_code} {r.text[:200]}")
 
         # ---- the family wallet
-        fbook, wallets = _family_of(c, u, tag, families, ("mmk", "thb"))
-        mmk_w, thb_w = wallets.get("mmk"), wallets.get("thb")
-        check(fbook and mmk_w and thb_w, "moves: setup, a family with MMK and THB wallets", wallets)
-        if not (fbook and mmk_w and thb_w):
+        fbook, wallets = _family_of(c, u, tag, families, ("mmk",))
+        mmk_w = wallets.get("mmk")
+        check(fbook and mmk_w and set(wallets) == {"mmk"}, "moves: setup, a family with an MMK wallet only", wallets)
+        if not (fbook and mmk_w):
             return
+
+        # ---- a wallet that doesn't exist yet is made by the move (into it, and out of it)
+        thb = _acct(c, u, "Baht", "cash", "thb", 100).json()
+        r = _move(c, u, thb["id"], "family_wallet", 30)
+        w = {x["currency"]: x for x in _listed(c, u)["family_wallet"]}
+        check(r.status_code == 200 and r.json()["kind"] == "family_wallet" and "thb" in w
+              and w["thb"]["balance"] == 30 and _bal(c, u, thb["id"]) == 70,
+              "moves: a move into the family wallet in a currency it has none in makes the wallet",
+              f"{r.status_code} {r.text[:200]} {w}")
+        thb_w = w.get("thb", {}).get("id")
+        check(len(db.sql("SELECT 1 FROM accounts WHERE book_id = %s AND kind = 'family_wallet' AND currency = 'thb'",
+                         fbook)) == 1, "moves: ... exactly one wallet")
+        r = _move(c, u, "family_wallet", thb["id"], 10)
+        check(r.status_code == 200 and _bal(c, u, thb["id"]) == 80, "moves: the wallet's name works out of it too",
+              f"{r.status_code} {r.text[:200]}")
+        usd_acct = dollars["id"]
+        r = _move(c, u, "family_wallet", usd_acct, 20)
+        w = {x["currency"]: x for x in _listed(c, u)["family_wallet"]}
+        check(r.status_code == 200 and w.get("usd", {}).get("balance") == -20 and _bal(c, u, usd_acct) == 70,
+              "moves: out of a wallet that doesn't exist yet makes it, its balance goes below zero",
+              f"{r.status_code} {r.text[:200]} {w}")
+        r = _move(c, u, "family_wallet", "family_wallet", 1)
+        check(r.status_code == 422 and _code(r) == "move_invalid", "moves: wallet to wallet by name is 422",
+              f"{r.status_code} {r.text[:200]}")
+        r = _move(c, other, theirs["id"], "family_wallet", 1)
+        check(r.status_code == 404 and _code(r) == "account_not_found" and len(w) == 3,
+              "moves: outside a family the wallet's name is 404", f"{r.status_code} {r.text[:200]}")
         kbz0 = _bal(c, u, kbz["id"])
         r = _move(c, u, kbz["id"], mmk_w, 2500)
         j = r.json() if r.status_code == 200 else {}
