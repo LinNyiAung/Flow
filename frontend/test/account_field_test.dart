@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 final List<http.Request> _requests = [];
 late List<Map<String, dynamic>> _accounts;
 late Map<String, String> _lastUsed;
+bool _accountsFail = false;
 late ThemeData _light;
 
 final _en = AppLocalizations(const Locale('en'));
@@ -69,6 +70,7 @@ Map<String, dynamic> _txJson({String id = 't1', String? accountId}) => {
 http.Response _answer(http.Request request) {
   final path = request.url.path;
   if (path == '/api/accounts' && request.method == 'GET') {
+    if (_accountsFail) return _json({'detail': 'down'}, 500);
     return _json({'accounts': _accounts, 'last_used': _lastUsed, 'family_wallet': null});
   }
   if (path == '/api/transactions' && request.method == 'POST') return _json(_txJson());
@@ -204,6 +206,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
     _requests.clear();
+    _accountsFail = false;
     _accounts = [
       _acct('a', 'Cash', 'mmk'),
       _acct('b', 'KBZPay', 'mmk', position: 1, kind: 'mobile_wallet'),
@@ -304,6 +307,35 @@ void main() {
       expect((jsonDecode(_sent('POST', '/api/transactions').single.body) as Map)['account_id'], 'a');
       // Never remembered: the last used account is still the server's.
       expect(accounts.lastUsed, {'mmk': 'b'});
+    });
+
+    testWidgets('Family book, income: only the Family wallet is offered, and an own-account pick falls back to it', (tester) async {
+      await _pump(tester, _add(), family: true, familyMode: true);
+      await _mmk(tester);
+      await _tap(tester, find.byKey(AccountPickerField.fieldKey));
+      await _tap(tester, find.byKey(AccountPickerField.choiceKey('a')));
+      expect(_fieldName(tester), 'Cash');
+
+      await _tap(tester, find.text(_en.inflow));
+      expect(find.text(_en.accountReceivedInto), findsOneWidget);
+      expect(_fieldName(tester), _en.accountFamilyWallet);
+      await _tap(tester, find.byKey(AccountPickerField.fieldKey));
+      expect(find.byKey(AccountPickerField.choiceKey(familyWalletId)), findsOneWidget);
+      expect(find.byKey(AccountPickerField.choiceKey('a')), findsNothing);
+      await _tap(tester, find.byKey(AccountPickerField.choiceKey(familyWalletId)));
+      await _fillAndSave(tester);
+      expect((jsonDecode(_sent('POST', '/api/transactions').single.body) as Map)['account_id'], 'family_wallet');
+    });
+
+    testWidgets('accounts that fail to load: Save goes on without an account, no Add an account prompt', (tester) async {
+      _accountsFail = true;
+      await _pump(tester, _add());
+      await _mmk(tester);
+      expect(find.byKey(AccountPickerField.fieldKey), findsOneWidget, reason: 'a placeholder, not a blank box');
+      await _fillAndSave(tester);
+      expect(find.text(_en.accountName), findsNothing);
+      final body = jsonDecode(_sent('POST', '/api/transactions').single.body) as Map;
+      expect(body.containsKey('account_id'), isFalse);
     });
 
     testWidgets('Family book: the wallet goes as the literal family_wallet, and is not remembered', (tester) async {

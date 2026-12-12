@@ -46,6 +46,7 @@ class AccountPickerField extends StatefulWidget {
     required this.selectedId,
     required this.onChanged,
     required this.label,
+    this.isIncome = false,
   });
 
   static const Key fieldKey = ValueKey('account-picker');
@@ -61,6 +62,10 @@ class AccountPickerField extends StatefulWidget {
   /// "Paid from" or "Received into".
   final String label;
 
+  /// Income entry: in the family book only the Family wallet can receive it
+  /// (the server refuses an own account on anything but spending).
+  final bool isIncome;
+
   /// What the picker offers for [currency] (see the class comment).
   static List<AccountChoice> choices(
     AccountProvider provider,
@@ -68,8 +73,10 @@ class AccountPickerField extends StatefulWidget {
     required Currency currency,
     required bool isFamilyBook,
     String? selectedId,
+    bool isIncome = false,
   }) {
     final code = currency.name;
+    if (isFamilyBook && isIncome) return [AccountChoice(id: familyWalletId, name: l.accountFamilyWallet)];
     return [
       if (isFamilyBook) AccountChoice(id: familyWalletId, name: l.accountFamilyWallet),
       for (final a in provider.accounts)
@@ -86,7 +93,9 @@ class AccountPickerField extends StatefulWidget {
     required Currency currency,
     required bool isFamilyBook,
     String? selectedId,
+    bool isIncome = false,
   }) {
+    if (isFamilyBook && isIncome) return familyWalletId;
     if (selectedId != null) {
       if (isFamilyBook && selectedId == familyWalletId) return selectedId;
       final account = provider.byId(selectedId);
@@ -106,14 +115,19 @@ class AccountPickerField extends StatefulWidget {
     required Currency currency,
     required bool isFamilyBook,
     String? selectedId,
+    bool isIncome = false,
   }) async {
     final provider = Provider.of<AccountProvider?>(context, listen: false);
     if (provider == null) return const AccountSaveChoice(proceed: true);
     if (!provider.loaded) await provider.load();
-    String? id = resolve(provider, currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId);
+    // Still unread (the request failed): the server picks the default.
+    if (!provider.loaded) return const AccountSaveChoice(proceed: true);
+    String? id = resolve(provider,
+        currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId, isIncome: isIncome);
     if (id == null && context.mounted) {
       await AccountEditSheet.show(context, currency: currency);
-      id = resolve(provider, currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId);
+      id = resolve(provider,
+          currency: currency, isFamilyBook: isFamilyBook, selectedId: selectedId, isIncome: isIncome);
       if (id == null) return const AccountSaveChoice(proceed: false);
     }
     return AccountSaveChoice(proceed: true, id: id);
@@ -176,14 +190,50 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
   Widget build(BuildContext context) {
     final provider = Provider.of<AccountProvider?>(context);
     if (provider == null) return const SizedBox.shrink();
-    // Until the accounts are read the field has nothing true to say.
-    if (!provider.loaded) return const SizedBox(height: 56);
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    // Until the accounts are read the field has nothing true to say: it shows
+    // the label with a spinner (or, after a failed read, a tap to try again);
+    // Save then lets the server pick the account.
+    if (!provider.loaded) {
+      return InkWell(
+        key: AccountPickerField.fieldKey,
+        onTap: provider.isLoading ? null : provider.load,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          constraints: const BoxConstraints(minHeight: 56),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: scheme.outline),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.account_balance_wallet_outlined, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(widget.label,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant)),
+              ),
+              if (provider.isLoading)
+                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                Icon(Icons.refresh_rounded, color: scheme.onSurfaceVariant),
+            ],
+          ),
+        ),
+      );
+    }
     final choices = AccountPickerField.choices(provider, l,
-        currency: widget.currency, isFamilyBook: widget.isFamilyBook, selectedId: widget.selectedId);
+        currency: widget.currency,
+        isFamilyBook: widget.isFamilyBook,
+        selectedId: widget.selectedId,
+        isIncome: widget.isIncome);
     final current = AccountPickerField.resolve(provider,
-        currency: widget.currency, isFamilyBook: widget.isFamilyBook, selectedId: widget.selectedId);
+        currency: widget.currency,
+        isFamilyBook: widget.isFamilyBook,
+        selectedId: widget.selectedId,
+        isIncome: widget.isIncome);
     final chosen = choices.where((c) => c.id == current).firstOrNull;
     final empty = chosen == null;
     return InkWell(

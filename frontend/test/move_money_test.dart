@@ -324,6 +324,13 @@ void main() {
       expect(result, 'open');
     });
 
+    testWidgets('only archived accounts: the screen says to add an account', (tester) async {
+      _accounts = [_acct('o', 'Old bank', 'mmk', archived: true, kind: 'bank')];
+      await _pump(tester, const MoveMoneyScreen());
+      expect(find.text(_en.moveNeedsAccounts), findsOneWidget);
+      expect(find.byKey(MoveMoneyScreen.fromKey), findsNothing);
+    });
+
     testWidgets('Move is off until both accounts and an amount are chosen', (tester) async {
       await _pump(tester, const MoveMoneyScreen());
       FilledButton button() => tester.widget<FilledButton>(find.byKey(MoveMoneyScreen.submitKey));

@@ -591,6 +591,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         currency: _selectedCurrency,
         isFamilyBook: familyBook,
         selectedId: _accountId,
+        isIncome: _selectedType == TransactionType.inflow,
         onChanged: (id) => setState(() => _accountId = id),
         label: label,
       ),
@@ -1411,6 +1412,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         currency: _selectedCurrency,
         isFamilyBook: inFamilyBook,
         selectedId: _accountId,
+        isIncome: _selectedType == TransactionType.inflow,
       );
       if (!chosen.proceed || !mounted) return;
       if (chosen.id != null && (payer || chosen.id != _openingAccount)) accountToSend = chosen.id;

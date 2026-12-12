@@ -196,7 +196,10 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     } catch (e) {
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
-      if (e is ApiException && e.reported) return;
+      if (e is ApiException && e.reported) {
+        setState(() => _busy = false);
+        return;
+      }
       setState(() {
         _busy = false;
         _error = moveErrorMessage(l, e);
@@ -216,7 +219,9 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(l.transferTitle)),
       body: SafeArea(
-        child: provider.accounts.isEmpty && provider.loaded
+        // Nothing to move between: no active account, and no family wallet to
+        // pair one with.
+        child: provider.activeAccounts.isEmpty && provider.loaded && !_walletOffered(provider)
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),

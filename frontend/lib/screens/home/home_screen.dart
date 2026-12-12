@@ -645,7 +645,11 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     if (showsFamilyBook(context)) return hero;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.pushNamed(context, '/accounts'),
+      onTap: () async {
+        await Navigator.pushNamed(context, '/accounts');
+        // A move made there changed balances and entries.
+        if (mounted) _refreshData();
+      },
       child: hero,
     );
   }
@@ -1255,10 +1259,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     // A move leg: the move icon and "From → To", never its category; in the
     // family book, who moved the money. An entry: its category, and the account
     // it is on (Personal) or "Paid by (name)" (Family).
-    final isTransfer = transaction.isMove;
+    final isMove = transaction.isMove;
     final familyBook = showsFamilyBook(context);
-    final accountNote = isTransfer ? null : entryAccountNote(context, localizations, transaction, familyBook: familyBook);
-    final secondLine = isTransfer
+    final accountNote = isMove ? null : entryAccountNote(context, localizations, transaction, familyBook: familyBook);
+    final secondLine = isMove
         ? (familyBook && transaction.addedBy != null
             ? localizations.addedByName(memberRefName(
                 localizations, transaction.addedBy!, Provider.of<FamilyProvider?>(context, listen: false)))
@@ -1279,12 +1283,12 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: isTransfer ? scheme.secondaryContainer : tint,
+                color: isMove ? scheme.secondaryContainer : tint,
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                isTransfer ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
-                color: isTransfer ? scheme.onSecondaryContainer : ink,
+                isMove ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
+                color: isMove ? scheme.onSecondaryContainer : ink,
               ),
             ),
             SizedBox(width: responsive.sp16),
@@ -1293,7 +1297,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isTransfer
+                    isMove
                         ? moveRouteText(
                             localizations,
                             transaction,

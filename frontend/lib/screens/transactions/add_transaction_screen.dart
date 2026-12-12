@@ -801,6 +801,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   currency: _selectedCurrency,
                   isFamilyBook: _entryInFamilyBook(),
                   selectedId: _accountId,
+                  isIncome: _selectedType == TransactionType.inflow,
                   onChanged: (id) => setState(() => _accountId = id),
                   label: _selectedType == TransactionType.inflow
                       ? localizations.accountReceivedInto
@@ -1442,6 +1443,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       currency: _selectedCurrency,
       isFamilyBook: toFamily && family != null,
       selectedId: _accountId,
+      isIncome: _selectedType == TransactionType.inflow,
     );
     if (!account.proceed || !mounted) return;
 

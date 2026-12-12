@@ -4265,9 +4265,6 @@ class AppLocalizations {
   String get transferMoveButton => translate('transferMoveButton');
   String get transferNotIncome => translate('transferNotIncome');
   String get transferDone => translate('transferDone');
-
-
-
   String get undoTransfer => translate('undoTransfer');
   String get undoTransferConfirm => translate('undoTransferConfirm');
   String get transferUndone => translate('transferUndone');
