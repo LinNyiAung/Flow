@@ -935,6 +935,15 @@ async def update_transaction(
             if payment is None:
                 refuse(book.person, 403, "not_allowed")
             named, pay_from = None, named
+    if (book.is_family and payment is None and transaction["paid_by_move_id"] and transaction_data.recurrence
+            and transaction_data.recurrence.enabled):
+        # Someone else's paid repeating bill: it may be stopped, but its schedule is the payer's (T5-S1).
+        existing = transaction.get("recurrence") or {}
+        incoming = transaction_data.recurrence
+        was, now = existing.get("config"), (incoming.config.model_dump() if incoming.config else None)
+        if (not existing.get("enabled") or recurrence_schedule_key(was) != recurrence_schedule_key(now)
+                or str((was or {}).get("end_date") or "")[:10] != str((now or {}).get("end_date") or "")[:10]):
+            refuse(book.person, 403, "not_allowed")
     drop = bool(payment) and bool(transaction_data.account_id) and not pay_from
     if payment and not drop and new_type != TransactionType.OUTFLOW.value:
         refuse_account(book.person, 422, "account_invalid")

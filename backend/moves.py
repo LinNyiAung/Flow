@@ -30,6 +30,7 @@ instead, which removes it).
 """
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import BackgroundTasks, HTTPException
@@ -290,7 +291,7 @@ async def repeat_payer(parent: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any],
     paid_by_move_id) is paid from, or None: it is then paid from the wallet alone. Nothing is rewritten when someone
     leaves; each repeat decides when it is made. The payer is the move's created_by and must still be an active member
     of the family and the one who recorded the bill; the account must exist, not be archived, and be in the bill's
-    currency."""
+    currency, and the bill's amount and currency must still equal the payment's (T5-S1)."""
     move = await transactions_db.get_move(parent["paid_by_move_id"]) if parent.get("paid_by_move_id") else None
     if move is None or move["created_by"] is None or not parent.get("added_by_member_id"):
         return None
@@ -299,6 +300,9 @@ async def repeat_payer(parent: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any],
     out = next((x for x in await transactions_db.move_legs(move["_id"]) if x["type"] == "outflow"), None)
     account = await accounts_db.get_account(out["account_id"]) if out else None
     if account is None or account["archived_at"] is not None or account["currency"] != parent["currency"]:
+        return None
+    # Only what the payer agreed to: an admin's edit of the amount or currency (the legs keep the payer's) stops it.
+    if Decimal(str(out["amount"])) != Decimal(str(parent["amount"])) or out["currency"] != parent["currency"]:
         return None
     return account, move["created_by"]
 

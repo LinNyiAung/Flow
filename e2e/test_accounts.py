@@ -848,6 +848,19 @@ def _on(entry_id):
     return rows[0]["account_id"] if rows else None
 
 
+_LOOP = None
+
+
+def _shared_loop():
+    """One event loop for every section that runs the job in-process: the database engine keeps its connections on the
+    loop that first used them, so a loop closed after one section would break the next section's job run."""
+    import asyncio
+    global _LOOP
+    if _LOOP is None:
+        _LOOP = asyncio.new_event_loop()
+    return _LOOP
+
+
 def _run_recurring(loop, person, book):
     """The recurring job for `book` now, in-process (as test_jobs.py does): the stub's 15-minute tick is held first
     for this person and book so it leaves the fixtures alone."""
@@ -867,7 +880,7 @@ def section_entries():
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
     made, families = [], []
-    cwd, loop = os.getcwd(), asyncio.new_event_loop()
+    cwd, loop = os.getcwd(), _shared_loop()
     try:
         u, other = _person(c, tag, made), _person(c, tag, made, name="Other")
         kbz = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 1000).json()
@@ -1049,7 +1062,6 @@ def section_entries():
               (len(kids), kids[:3]))
     finally:
         os.chdir(cwd)
-        loop.close()
         for fam in families:
             db.sql("DELETE FROM families WHERE id = %s", fam)
         for uid in made:
@@ -1309,7 +1321,7 @@ def section_family_payment():
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
     made, families = [], []
-    cwd, loop = os.getcwd(), asyncio.new_event_loop()
+    cwd, loop = os.getcwd(), _shared_loop()
     try:
         owner, payer = _person(c, tag, made, "Owner"), _person(c, tag, made, "Payer")
         fbook, wallets = _family_of(c, owner, tag, families)
@@ -1538,6 +1550,37 @@ def section_family_payment():
         check(db.sql("SELECT count(*) AS n FROM transactions WHERE parent_transaction_id = %s", pa["id"])[0]["n"]
               == len(kids) and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
               "family_payment: running the job again creates no second repeat and no second move")
+        # ---- T5-S1: a repeat pays from the payer's account only while the bill is what the payer set
+        pc = _fpost(fh, c, kbz["id"], amount=40, date=started, recurrence=rec).json()
+        pd = _fpost(fh, c, kbz["id"], amount=5, date=started, recurrence=rec).json()
+        r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"amount": 60})
+        check(r.status_code == 200, "family_payment: an admin may change the amount of a paid repeating bill",
+              (r.status_code, r.text[:200]))
+        r = c.put(f"/api/transactions/{pc['id']}", headers=oh,
+                  json={"recurrence": {"enabled": True, "config": {"frequency": "weekly", "day_of_week": 1}}})
+        row = db.sql("SELECT recurrence_frequency, recurrence_enabled FROM transactions WHERE id = %s", pc["id"])[0]
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row["recurrence_frequency"] == "daily"
+              and row["recurrence_enabled"], "family_payment: an admin changing the schedule of a paid repeating bill "
+              "is 403 not_allowed and nothing changes", (r.status_code, r.text[:200], row))
+        r = c.put(f"/api/transactions/{pd['id']}", headers=fh, json={"amount": 7})
+        check(r.status_code == 200 and all(x["amount"] == 7 for x in _legs_of(pd["paid_by_move_id"]).values()),
+              "family_payment: the payer changes the amount of their repeating bill, the legs follow",
+              (r.status_code, r.text[:200]))
+        kbz_s = _bal(c, payer, kbz["id"])
+        _run_recurring(loop, owner["id"], fbook)
+        kc = db.sql("SELECT account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pc["id"])
+        kd = db.sql("SELECT id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pd["id"])
+        check(kc and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in kc)
+              and kd and all(k["paid_by_move_id"] == f"{k['id']}:move" for k in kd)
+              and _legs_of(f"{kd[0]['id']}:move")["outflow"]["amount"] == 7
+              and _bal(c, payer, kbz["id"]) == kbz_s - 7 * len(kd),
+              "family_payment: after an admin changed the amount the repeats are wallet-only; after the payer did, "
+              "they are paid from KBZPay at the new amount", (kc, kd, _bal(c, payer, kbz["id"]), kbz_s))
+        r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"recurrence": {"enabled": False}})
+        check(r.status_code == 200 and not db.sql("SELECT recurrence_enabled FROM transactions WHERE id = %s",
+                                                 pc["id"])[0]["recurrence_enabled"],
+              "family_payment: an admin may stop a paid repeating bill", (r.status_code, r.text[:200]))
+        kbz1 = _bal(c, payer, kbz["id"]) + 10 * len(kids)
         db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
         db.sql("UPDATE transactions SET recurrence_last_created_date = current_date - 6 WHERE id = %s", pa["id"])
         known = {k["id"] for k in kids}
@@ -1563,7 +1606,6 @@ def section_family_payment():
               (r.status_code, r.text[:200], hist.status_code, str(rows)[:300]))
     finally:
         os.chdir(cwd)
-        loop.close()
         for fam in families:
             db.sql("DELETE FROM families WHERE id = %s", fam)
         for uid in made:
