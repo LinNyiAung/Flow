@@ -128,11 +128,63 @@ def _refresh(background_tasks: BackgroundTasks, legs: Iterable[Dict[str, Any]]) 
         background_tasks.add_task(update_relevant_budgets, leg["book_id"], leg["date"], leg["currency"])
 
 
+async def resolve_own(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """The two accounts of a move between the caller's own personal accounts, or the refusal: _resolve's, and 422
+    move_invalid when a side is the family wallet or any account of a family book. For a move written inside another
+    request's locked transaction on the personal book (the batch of entries and moves)."""
+    if FAMILY_WALLET in (from_id, to_id):
+        refuse(person, 422, "move_invalid")
+    source, destination, _ = await _resolve(person, from_id, to_id)
+    if person["personal_book_id"] != source["book_id"] or person["personal_book_id"] != destination["book_id"]:
+        refuse(person, 422, "move_invalid")
+    return source, destination
+
+
+async def _write_move(person: dict, source: Dict[str, Any], destination: Dict[str, Any], book: Optional[Book],
+                      index, *, amount: float, when: datetime, note: Optional[str],
+                      now: datetime) -> Tuple[bool, Dict[str, Any], Dict[str, Any]]:
+    """Write the move row and both legs, and touch last_used for the personal sides: (own, out leg, in leg). Call
+    inside the money locks of the books involved, with the accounts read under them."""
+    move_id = str(uuid.uuid4())
+    own = source["book_id"] == destination["book_id"]
+    keys = OWN_MOVE_KEYS if own else TRANSFER_KEYS
+    common = dict(move_id=move_id, when=when, note=note, amount=amount, currency=source["currency"], now=now)
+
+    def leg(account: Dict[str, Any], type_: str) -> Dict[str, Any]:
+        family = book is not None and account["book_id"] == book.id
+        return _leg(index, keys, account["book_id"], account["_id"], type_,
+                    member_id=book.member["id"] if family else None, **common)
+
+    out_leg, in_leg = leg(source, "outflow"), leg(destination, "inflow")
+    await transactions_db.insert_move(move_id, "own_accounts" if own else "family_wallet", person["_id"])
+    await transactions_db.insert_transaction(out_leg)
+    await transactions_db.insert_transaction(in_leg)
+    await accounts_db.touch_last_used(a["_id"] for a in (source, destination)
+                                      if a["book_id"] == person["personal_book_id"])
+    return own, out_leg, in_leg
+
+
+def _result(own: bool, out_leg: Dict[str, Any], in_leg: Dict[str, Any]) -> Dict[str, str]:
+    return {"move_id": out_leg["move_id"], "kind": "own_accounts" if own else "family_wallet",
+            "out_transaction_id": out_leg["_id"], "in_transaction_id": in_leg["_id"]}
+
+
+async def write_own_move(person: dict, from_id: str, to_id: str, amount: float, date: datetime,
+                         description: Optional[str], index) -> Dict[str, str]:
+    """One move between two of the caller's own accounts, written inside the caller's locked transaction on the
+    personal book (the accounts are read again here, under the lock): the same result as create_move. The caller
+    marks the book's AI data stale and refreshes its budgets."""
+    source, destination = await resolve_own(person, from_id, to_id)
+    own, out_leg, in_leg = await _write_move(person, source, destination, None, index, amount=amount,
+                                             when=as_wall_clock(date), note=(description or "").strip() or None,
+                                             now=datetime.now(UTC))
+    return _result(own, out_leg, in_leg)
+
+
 async def create_move(person: dict, from_id: str, to_id: str, amount: float, date: datetime,
                       description: Optional[str], background_tasks: BackgroundTasks) -> Dict[str, str]:
     """Move `amount` out of the account `from_id` into the account `to_id`; see the module docstring."""
     source, destination, _ = await _resolve(person, from_id, to_id)
-    move_id = str(uuid.uuid4())
     now = datetime.now(UTC)
     when = as_wall_clock(date)  # the local date and time, no timezone
     note = (description or "").strip() or None
@@ -141,28 +193,13 @@ async def create_move(person: dict, from_id: str, to_id: str, amount: float, dat
     async with get_books_money_locks((source["book_id"], destination["book_id"])):
         # Under the locks: the same checks again (an account archived, or the family left, while waiting).
         source, destination, book = await _resolve(person, from_id, to_id)
-        own = source["book_id"] == destination["book_id"]
-        keys = OWN_MOVE_KEYS if own else TRANSFER_KEYS
-
-        common = dict(move_id=move_id, when=when, note=note, amount=amount, currency=source["currency"], now=now)
-
-        def leg(account: Dict[str, Any], type_: str) -> Dict[str, Any]:
-            family = book is not None and account["book_id"] == book.id
-            return _leg(index, keys, account["book_id"], account["_id"], type_,
-                        member_id=book.member["id"] if family else None, **common)
-
-        out_leg, in_leg = leg(source, "outflow"), leg(destination, "inflow")
-        await transactions_db.insert_move(move_id, "own_accounts" if own else "family_wallet", person["_id"])
-        await transactions_db.insert_transaction(out_leg)
-        await transactions_db.insert_transaction(in_leg)
-        await accounts_db.touch_last_used(a["_id"] for a in (source, destination)
-                                          if a["book_id"] == person["personal_book_id"])
+        own, out_leg, in_leg = await _write_move(person, source, destination, book, index, amount=amount, when=when,
+                                                 note=note, now=now)
 
     for book_id in {source["book_id"], destination["book_id"]}:
         await books_db.mark_ai_data_stale(book_id)
     _refresh(background_tasks, (out_leg, in_leg))
-    return {"move_id": move_id, "kind": "own_accounts" if own else "family_wallet",
-            "out_transaction_id": out_leg["_id"], "in_transaction_id": in_leg["_id"]}
+    return _result(own, out_leg, in_leg)
 
 
 async def undo_move(person: dict, move_id: str, background_tasks: BackgroundTasks) -> Dict[str, str]:

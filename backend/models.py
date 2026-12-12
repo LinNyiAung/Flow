@@ -231,6 +231,11 @@ class TransactionExtraction(BaseModel):
     currency: Currency = Currency.USD  # NEW
     confidence: float
     reasoning: Optional[str] = None
+    # "move": money moved between two of the person's own accounts (type and categories are then ""). The ids are the
+    # accounts the AI named, when they match one of theirs; always null in a family book, which never lists accounts.
+    kind: str = "entry"
+    account_id: Optional[str] = None
+    to_account_id: Optional[str] = None
 
 class TextExtractionRequest(BaseModel):
     # At most about 7 minutes of speech (every character is paid for in the prompt).

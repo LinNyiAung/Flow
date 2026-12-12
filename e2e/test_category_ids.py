@@ -638,22 +638,22 @@ def section_entries():
                   "name_my and icon", f"{r.status_code} {str(lst)[:200]}")
 
         # ---- batch
-        r = c.post("/api/transactions/batch-create", headers=u["h"], json=[
+        r = c.post("/api/transactions/batch-create", headers=u["h"], json={"transactions": [
             {"type": "outflow", "category_id": fuel["id"], "date": _day(), "amount": 1, "currency": "usd"},
             {"type": "outflow", "main_category": food["name"], "sub_category": groc["name"], "date": _day(),
              "amount": 2, "currency": "usd"},
             {"type": "inflow", "main_category": "Employment Income", "sub_category": "Salary", "date": _day(),
-             "amount": 3, "currency": "usd"}])
-        j = r.json() if r.status_code == 200 else []
+             "amount": 3, "currency": "usd"}]})
+        j = r.json()["transactions"] if r.status_code == 200 else []
         stored = [_entry_row(x["id"])["category_id"] for x in j]
         check(r.status_code == 200 and stored == [fuel["id"], groc["id"], salary["id"]]
               and [x["category_id"] for x in j] == stored,
               "entries: batch-create with a mix of ids and names stores all ids", f"{r.status_code} {r.text[:300]}")
         n0 = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
-        r = c.post("/api/transactions/batch-create", headers=u["h"], json=[
+        r = c.post("/api/transactions/batch-create", headers=u["h"], json={"transactions": [
             {"type": "outflow", "category_id": fuel["id"], "date": _day(), "amount": 1, "currency": "usd"},
             {"type": "outflow", "category_id": hidden_sub, "date": _day(), "amount": 1, "currency": "usd",
-             "description": "bad one"}])
+             "description": "bad one"}]})
         n1 = db.sql("SELECT COUNT(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
         check(r.status_code == 422 and _code(r) == "category_hidden" and "Transaction #2" in r.text and n0 == n1,
               "entries: batch-create refuses the whole batch for one hidden category, naming the item",

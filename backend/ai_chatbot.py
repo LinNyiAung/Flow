@@ -21,6 +21,7 @@ from budget_categories import allocation_label
 from budget_service import get_running_budgets
 from families.breakdown import family_breakdown
 from models import Currency
+from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import transactions as transactions_db
 from sql import goals as goals_db
@@ -421,6 +422,10 @@ class FinancialDataProcessor:
             currency_summaries = {}
             total_transactions_all = 0
 
+            # The balance is the sum of the book's accounts (opening balances and every entry, moves included).
+            from utils import get_book_balance  # here: utils imports this module
+            balances = (await get_book_balance(self.book_id))["balances"]
+
             for stat in result.get("currency_stats", []):
                 currency = stat["_id"] if stat["_id"] else "usd"
                 total_transactions_all += stat["count"]
@@ -428,8 +433,7 @@ class FinancialDataProcessor:
                 currency_summaries[currency] = {
                     "total_inflow": stat["total_inflow"],
                     "total_outflow": stat["total_outflow"],
-                    # Income and spending leave transfers out; the balance counts them (money moved in or out).
-                    "balance": stat["total_inflow"] - stat["total_outflow"] + stat["transfer_in"] - stat["transfer_out"],
+                    "balance": balances.get(currency, {}).get("balance", 0),
                     "total_transactions": stat["count"],
                     # Income and spending averaged apart (one average of both meant nothing).
                     "avg_income_entry": stat["total_inflow"] / stat["inflow_count"] if stat["inflow_count"] else 0,
@@ -443,6 +447,14 @@ class FinancialDataProcessor:
                     "top_inflow_categories": {},
                     "top_outflow_categories": {}
                 }
+
+            for currency, b in balances.items():  # a currency with accounts but no entries yet
+                if currency not in currency_summaries:
+                    currency_summaries[currency] = {
+                        "total_inflow": 0, "total_outflow": 0, "balance": b["balance"], "total_transactions": 0,
+                        "avg_income_entry": 0, "avg_spending_entry": 0, "transfer_in": 0, "transfer_out": 0,
+                        "date_range": {"from": None, "to": None},
+                        "top_inflow_categories": {}, "top_outflow_categories": {}}
 
             for cat in result.get("category_stats", []):
                 curr = cat["_id"].get("currency", "usd")
@@ -467,12 +479,25 @@ class FinancialDataProcessor:
 
             return {
                 "currencies": currency_summaries,
-                "total_transactions": total_transactions_all
+                "total_transactions": total_transactions_all,
+                "accounts": await self.get_account_lines(),
             }
 
         except Exception as e:
             print(f"Error generating financial summary: {e}")
             return {"message": "Error generating financial summary"}
+
+    async def get_account_lines(self) -> List[str]:
+        """One line per account of the book, "<name> (<CUR>): <balance>" (archived ones say so: they count in the
+        totals). A personal book lists the person's own accounts; a family book has only its wallet in each currency,
+        so no personal account (name, id or balance) can come through here."""
+        balances = await accounts_db.account_balances(self.book_id)
+        def balance(a: Dict[str, Any]) -> str:
+            places = 0 if a["currency"] == "mmk" else 2
+            return f"{_SYMBOLS.get(a['currency'], '')}{balances.get(a['_id'], 0):,.{places}f}"
+
+        return [f"{a['name']} ({a['currency'].upper()}){' (archived)' if a['archived_at'] else ''}: {balance(a)}"
+                for a in await accounts_db.list_accounts(self.book_id)]
 
     async def get_family_context(self) -> str:
         """The FAMILY section of a family book's chat context; "" for a personal book.
@@ -775,6 +800,11 @@ class FinancialDataProcessor:
                     summary_text += f"  • {cat}: {currency_symbol}{amount:,.2f}\n"
 
                 summary_text += "\n"
+
+        if summary.get("accounts"):
+            summary_text += ("ACCOUNTS (where the money is; moving money between accounts is not income or "
+                             "spending):\n")
+            summary_text += "".join(f"  • {line}\n" for line in summary["accounts"]) + "\n"
 
         documents.append(Document(
             page_content=summary_text,
@@ -1139,7 +1169,8 @@ class FinancialChatbot:
 - You are answering about the user's family book (shared household money), not their personal money.
 - All the financial data you are given is the family book's: the household's shared wallet, budgets and goals. You never see any member's personal money; if asked about it, say that in Family mode you can only see the family book.
 - "We", "us" and "our" mean the family. Use the FAMILY section for the members and for spending per person (counted by who it was for, not who added it).
-- Moves between accounts and the family wallet are not income or spending: never count them as either."""
+- Moves between accounts and the family wallet are not income or spending: never count them as either.
+- You only see the family wallet's balance. A member who paid a family bill from their own account just made a family expense; you never know which account."""
 
     def _base_system_prompt(self, today: str, response_style: str = "normal", *,
                             personality: Optional[str] = None, myanmar: Optional[str] = None) -> str:
@@ -1299,6 +1330,10 @@ Your capabilities:
 - Link budget performance to financial goals
 - Provide actionable insights from the budget's remaining amount and its days left as given
 
+11. ACCOUNTS AND MOVES:
+- Money moved between the user's own accounts (an ATM withdrawal, a wallet top-up, a transfer to themselves) changes where the money is, not how much there is. It is never income or spending.
+- The ACCOUNTS list, when given, has each account's balance: use it for "how much is in my KBZPay". A currency's balance is the sum of its accounts.
+
 Remember: Accuracy is more important than speed. Double-check dates, amounts, AND currencies! Respect their time and adapt your verbosity to their preference. Help users make informed decisions by considering their budgets, goals, and spending together.
 
 ဘာသာစကားကို သဘာဝကျကျ သုံးပါ။ (Use language naturally.)"""
@@ -1379,6 +1414,10 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
                 prompt += f"  ✨ Available Balance: {currency_symbol}{available:,.2f}\n"
                 prompt += f"  📈 Income (all time): {currency_symbol}{data.get('total_inflow', 0):,.2f}\n"
                 prompt += f"  📉 Expenses (all time): {currency_symbol}{data.get('total_outflow', 0):,.2f}\n"
+
+        if summary.get("accounts"):
+            prompt += ("\n🏦 ACCOUNTS (where the money is; moving money between accounts is not income or "
+                       "spending):\n" + "".join(f"  {line}\n" for line in summary["accounts"]))
 
         prompt += self._period_totals_text(period_totals)
 

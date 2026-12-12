@@ -750,12 +750,12 @@ def section_book_scope():
         check(row.get("added_by_member_id") == m_mid, "book scope: a family entry records who added it", row)
         r = tx(D, True, type="inflow", main_category="Employment Income", sub_category="Salary", amount=1000)
         fam_tx.append(r.json().get("id"))
-        r = c.post("/api/transactions/batch-create", headers=H(D, True), json=[
+        r = c.post("/api/transactions/batch-create", headers=H(D, True), json={"transactions": [
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
-             "date": now.isoformat(), "amount": 7, "currency": "usd"}])
-        check(r.status_code == 200 and all(t["book_id"] == book_id for t in r.json()),
+             "date": now.isoformat(), "amount": 7, "currency": "usd"}]})
+        check(r.status_code == 200 and all(t["book_id"] == book_id for t in r.json()["transactions"]),
               "book scope: a family batch-create is stored under the book", f"{r.status_code} {r.text[:200]}")
-        fam_tx += [t["id"] for t in r.json()] if r.status_code == 200 else []
+        fam_tx += [t["id"] for t in r.json()["transactions"]] if r.status_code == 200 else []
         fam_budget = budget(M, True, name="Family B").json().get("id")
         r = goal(M, True, name="Family G")
         fam_goal = r.json().get("id")
@@ -1183,16 +1183,16 @@ def section_entries_breakdown():
             r = tx(M, for_whom=ids)
             check(_code(r, 400, "invalid_for_whom"), f"entries: for_whom with {label} is 400 invalid_for_whom",
                   f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/transactions/batch-create", headers=H(M, True), json=[
+        r = c.post("/api/transactions/batch-create", headers=H(M, True), json={"transactions": [
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": at(today),
-             "amount": 1, "currency": "usd", "for_whom": [stranger]}])
+             "amount": 1, "currency": "usd", "for_whom": [stranger]}]})
         check(_code(r, 400, "invalid_for_whom"), "entries: batch-create refuses an outsider in for_whom", f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/transactions/batch-create", headers=H(D, True), json=[
+        r = c.post("/api/transactions/batch-create", headers=H(D, True), json={"transactions": [
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": at(today),
              "amount": 1, "currency": "usd", "for_whom": [koko]},
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": at(today),
-             "amount": 2, "currency": "usd"}])
-        b = r.json() if r.status_code == 200 else []
+             "amount": 2, "currency": "usd"}]})
+        b = r.json()["transactions"] if r.status_code == 200 else []
         check(r.status_code == 200 and len(b) == 2 and b[0].get("for_whom") == [koko] and b[1].get("for_whom") == []
               and all(x.get("added_by", {}).get("member_id") == d_mid for x in b) and tagged(b[0]["id"]) == [koko],
               "entries: batch-create takes for_whom per item and records who added them", f"{r.status_code} {r.text[:300]}")

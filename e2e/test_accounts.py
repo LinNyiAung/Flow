@@ -23,6 +23,13 @@ Sections:
     privacy (no personal account id for anyone else), the payer's edits mirrored onto the legs, an admin's edits and
     deletes leaving them, undo refused for a payment, repeating payments (paid only while the payer is an active
     member and the account usable), and the family deleted after a payment.
+  capture -- Ko Toe Pwar's extraction with accounts and moves (Task 6): the accounts listed in a personal book's prompt
+    (never a family's), a move and an entry matched to their accounts, an unknown name is a null id, a family book
+    never gets a move, and the matching rules of accounts.matching.match_account.
+  batch -- POST /api/transactions/batch-create with {"transactions", "moves"}: entries and a move saved together, and a
+    bad move, a family wallet side, a family book or an old list body writing nothing.
+  chat -- the chat context: a balance line per account in a personal book, a currency with only an account listed, the
+    family book's wallet only (no personal account name, id or balance), and the moves-are-not-spending rule.
 """
 import os
 import sys
@@ -974,15 +981,15 @@ def section_entries():
                                     "account_invalid"),
                                    ("a currency mismatch", [item(kbz["id"]), item(usd["id"])],
                                     "account_currency_mismatch")):
-            r = c.post("/api/transactions/batch-create", headers=u["h"], json=items)
+            r = c.post("/api/transactions/batch-create", headers=u["h"], json={"transactions": items})
             after = db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", u["book"])[0]["n"]
             check(r.status_code == 422 and _code(r) == code and after == before,
                   f"entries: a batch with {label} in its second item is 422 {code} and writes nothing",
                   (r.status_code, r.text[:200], before, after))
         kbz_before, wave_before = _bal(c, u, kbz["id"]), _bal(c, u, wave["id"])
         r = c.post("/api/transactions/batch-create", headers=u["h"],
-                   json=[item(kbz["id"]), item(wave["id"], amount=7), item(None, amount=1)])
-        out = r.json() if r.status_code == 200 else []
+                   json={"transactions": [item(kbz["id"]), item(wave["id"], amount=7), item(None, amount=1)]})
+        out = r.json()["transactions"] if r.status_code == 200 else []
         # the default is the account last used in MMK before the batch: KBZPay (the entry e2)
         check(r.status_code == 200 and [x["account_id"] for x in out] == [kbz["id"], wave["id"], kbz["id"]],
               "entries: a valid batch lands each item on its account; an item without one gets the default",
@@ -1425,9 +1432,9 @@ def section_family_payment():
             r = _fpost(fh, c, account, **extra)
             check(r.status_code == 422 and _code(r) == code, f"family_payment: {label} is 422 {code}",
                   (r.status_code, r.text[:200]))
-        r = c.post("/api/transactions/batch-create", headers=fh, json=[{
+        r = c.post("/api/transactions/batch-create", headers=fh, json={"transactions": [{
             "type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5, "currency": "mmk",
-            "account_id": kbz["id"]}])
+            "account_id": kbz["id"]}]})
         check(r.status_code == 422 and _code(r) == "account_invalid",
               "family_payment: a batch-create item on a personal account is 422 account_invalid",
               (r.status_code, r.text[:200]))
@@ -1666,10 +1673,278 @@ def section_family_payment():
             db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+# ------------------------------------------------------------------------------------------------------------ capture
+def _backend_async(coro_fn):
+    """Run backend async code in-process, on the loop the other in-process sections use (the database engine keeps its
+    connections on the loop that first used them)."""
+    return _shared_loop().run_until_complete(coro_fn())
+
+
+def section_capture():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        u = _person(c, tag, made)
+        cash = _acct(c, u, "Cash", "cash", "mmk", 0).json()
+        aya = _acct(c, u, "AYA", "bank", "mmk", 50000).json()
+        kpay = _acct(c, u, "KPay", "mobile_wallet", "mmk", 0).json()
+        multi, single = "/api/transactions/extract-multiple-from-text", "/api/transactions/extract-from-text"
+
+        r = c.post(multi, headers=u["h"], json={"text": "STUB_ACCOUNTS"})
+        items = r.json().get("transactions", []) if r.status_code == 200 else []
+        entry_a, move, entry_b = (items + [{}, {}, {}])[:3]
+        check(r.status_code == 200 and len(items) == 3, "capture: the stub's three items come back", r.text[:300])
+        check(move.get("kind") == "move" and move.get("account_id") == aya["id"] and move.get("to_account_id") == cash["id"]
+              and (move.get("type"), move.get("main_category"), move.get("sub_category"), move.get("category_id"))
+              == ("", "", "", None),
+              "capture: a move from AYA into Cash has both ids resolved and no type or category", move)
+        check(entry_a.get("kind") == "entry" and entry_a.get("account_id") == kpay["id"]
+              and entry_a.get("to_account_id") is None and entry_a.get("type") == "outflow",
+              "capture: an entry paid with \"kpay\" is matched to the account KPay", entry_a)
+        check(entry_b.get("kind") == "entry" and entry_b.get("account_id") is None,
+              "capture: an account nobody has gives a null id (the entry still comes back)", entry_b)
+
+        r = c.post(single, headers=u["h"], json={"text": "STUB_ACCOUNTS"})
+        one = r.json() if r.status_code == 200 else {}
+        check(one.get("kind") == "move" and one.get("account_id") == aya["id"] and one.get("to_account_id") == cash["id"],
+              "capture: a single text extraction can be a move too", r.text[:300])
+
+        # the prompt lists the caller's accounts (not archived ones), and a family book's lists none
+        _acct(c, u, f"ZedWallet{tag}", "mobile_wallet", "mmk", 0)
+        old = _acct(c, u, f"ZedArchived{tag}", "cash", "mmk", 0).json()
+        c.post(f"/api/accounts/{old['id']}/archive", headers=u["h"])
+        listed = lambda h: c.post(single, headers=h, json={"text": "STUB_LISTED"}).json().get("description")  # noqa: E731
+        check(listed(u["h"]) == "ZedWallet", "capture: a personal book's prompt lists the accounts, an archived one left out",
+              listed(u["h"]))
+
+        fbook, wallets = _family_of(c, u, tag, families)
+        fh = {**u["h"], "X-Book": "family"}
+        check(bool(fbook), "capture: setup, a family", fbook)
+        check(listed(fh) == "none", "capture: a family book's prompt lists no personal account", listed(fh))
+        r = c.post(multi, headers=fh, json={"text": "STUB_ACCOUNTS"})
+        fitems = r.json().get("transactions", []) if r.status_code == 200 else []
+        check(len(fitems) == 3 and all(x["kind"] == "entry" and x["account_id"] is None and x["to_account_id"] is None
+                                       for x in fitems)
+              and not any(i in r.text for i in (aya["id"], cash["id"], kpay["id"])),
+              "capture: in a family book every item is an entry with no account, even when the model answered move",
+              r.text[:400])
+        r = c.post(single, headers=fh, json={"text": "STUB_ACCOUNTS"})
+        check(r.status_code == 200 and r.json()["kind"] == "entry" and r.json()["account_id"] is None
+              and r.json()["to_account_id"] is None and r.json()["amount"] == 20000,
+              "capture: a family book's single extraction of a move is an entry", r.text[:300])
+
+        # the matching rules
+        from accounts.matching import match_account
+        accts = [{"_id": "1", "name": "KBZ Pay"}, {"_id": "2", "name": "AYA Bank"}, {"_id": "3", "name": "Cash"},
+                 {"_id": "4", "name": "Wave Pay"}]
+        same = lambda spoken: match_account(spoken, accts)  # noqa: E731
+        check(same("kbzpay") == "1" and same("K.B.Z  PAY") == "1" and same("CASH") == "3",
+              "match_account: an exact match ignores case, spaces and punctuation")
+        check(same("aya") == "2" and same("my aya bank account") == "2",
+              "match_account: else the single account whose name contains, or is contained in, the spoken one")
+        check(same("pay") is None and same("") is None and same("nothing") is None and same("x") is None,
+              "match_account: two accounts that fit, an empty or an unknown name is None")
+        check(match_account("a", [{"_id": "1", "name": "A"}]) == "1"
+              and match_account("b", [{"_id": "1", "name": "AB"}]) is None,
+              "match_account: a one-letter name only matches exactly")
+        check(match_account("ကျပ်သုံး", [{"_id": "9", "name": "ကျပ် သုံး"}]) == "9",
+              "match_account: Myanmar names keep their vowel signs")
+        check(match_account("cash", [{"_id": "1", "name": "Cash"}, {"_id": "2", "name": "cash"}]) is None,
+              "match_account: two exact matches are ambiguous")
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+# --------------------------------------------------------------------------------------------------------------- batch
+def section_batch():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    batch = "/api/transactions/batch-create"
+    try:
+        u, other = _person(c, tag, made), _person(c, tag, made, name="Other")
+        cash = _acct(c, u, "Cash", "cash", "mmk", 1000).json()
+        aya = _acct(c, u, "AYA", "bank", "mmk", 50000).json()
+        usd = _acct(c, u, "Dollars", "cash", "usd", 0).json()
+        theirs = _acct(c, other, "Theirs", "cash", "mmk", 0).json()
+        item = lambda acct, **kw: {"type": "outflow", "category_id": _cat(GROC)["id"], "date": _day(), "amount": 5,  # noqa
+                                   "currency": "mmk", "account_id": acct, **kw}
+        mv = lambda src, dst, amount=300, **kw: {"from_account_id": src, "to_account_id": dst, "amount": amount,  # noqa
+                                                 "date": _day(), **kw}
+        count = lambda: db.sql("SELECT (SELECT count(*) FROM transactions WHERE book_id = %s) AS t, "
+                               "(SELECT count(*) FROM money_moves WHERE created_by = %s) AS m", u["book"], u["id"])[0]
+
+        before = count()
+        r = c.post(batch, headers=u["h"], json={"transactions": [item(cash["id"]), item(aya["id"], amount=7)],
+                                                "moves": [mv(aya["id"], cash["id"], 2000, description="atm")]})
+        body = r.json() if r.status_code == 200 else {}
+        after = count()
+        check(r.status_code == 200 and len(body.get("transactions", [])) == 2 and len(body.get("moves", [])) == 1
+              and after["t"] == before["t"] + 4 and after["m"] == before["m"] + 1,
+              "batch: two entries and a move are saved together, and answered as {transactions, moves}",
+              (r.status_code, r.text[:300]))
+        legs = _legs_of(body["moves"][0]["move_id"]) if body.get("moves") else {}
+        check(body.get("moves") and body["moves"][0]["kind"] == "own_accounts"
+              and legs.get("outflow", {}).get("account_id") == aya["id"]
+              and legs.get("inflow", {}).get("account_id") == cash["id"] and legs["inflow"]["amount"] == 2000
+              and legs["inflow"]["description"] == "atm",
+              "batch: the move's legs are on the two accounts", (body.get("moves"), legs))
+        check(_bal(c, u, cash["id"]) == 1000 - 5 + 2000 and _bal(c, u, aya["id"]) == 50000 - 7 - 2000,
+              "batch: the balances moved by the entries and the move", (_bal(c, u, cash["id"]), _bal(c, u, aya["id"])))
+        check(_listed(c, u)["last_used"].get("mmk") in (cash["id"], aya["id"]),
+              "batch: last_used follows the batch")
+        r = c.post(batch, headers=u["h"], json={"moves": [mv(cash["id"], aya["id"], 100)]})
+        check(r.status_code == 200 and r.json()["transactions"] == [] and len(r.json()["moves"]) == 1,
+              "batch: moves alone are fine (transactions may be left out)", (r.status_code, r.text[:200]))
+        r = c.post(batch, headers=u["h"], json={"transactions": []})
+        check(r.status_code == 200 and r.json() == {"transactions": [], "moves": []},
+              "batch: nothing to save is an empty answer", (r.status_code, r.text[:200]))
+
+        # a move that is refused writes nothing: not its entries either
+        before, bal = count(), (_bal(c, u, cash["id"]), _bal(c, u, aya["id"]))
+        wallet = "family_wallet"
+        for label, moves_, status_, code in (
+                ("another person's account", [mv(aya["id"], theirs["id"])], 404, "account_not_found"),
+                ("a currency mismatch", [mv(aya["id"], usd["id"])], 422, "move_currency_mismatch"),
+                ("the same account", [mv(aya["id"], aya["id"])], 422, "move_invalid"),
+                ("a family wallet side", [mv(aya["id"], wallet)], 422, "move_invalid"),
+                ("a family wallet source", [mv(wallet, aya["id"])], 422, "move_invalid"),
+                ("an unknown account", [mv(aya["id"], str(uuid.uuid4()))], 404, "account_not_found"),
+                ("a second move that is bad", [mv(aya["id"], cash["id"]), mv(cash["id"], usd["id"])], 422,
+                 "move_currency_mismatch")):
+            r = c.post(batch, headers=u["h"], json={"transactions": [item(cash["id"])], "moves": moves_})
+            check(r.status_code == status_ and _code(r) == code and count() == before
+                  and (_bal(c, u, cash["id"]), _bal(c, u, aya["id"])) == bal,
+                  f"batch: {label} is {status_} {code} and nothing is written", (r.status_code, r.text[:200]))
+        c.post(f"/api/accounts/{cash['id']}/archive", headers=u["h"])
+        r = c.post(batch, headers=u["h"], json={"transactions": [], "moves": [mv(aya["id"], cash["id"])]})
+        check(r.status_code == 422 and _code(r) == "account_archived" and count() == before,
+              "batch: a move into an archived account is 422 account_archived", (r.status_code, r.text[:200]))
+        r = c.post(batch, headers=u["h"], json={"transactions": [], "moves": [mv(cash["id"], aya["id"])]})
+        check(r.status_code == 200, "batch: a move out of an archived account is fine", (r.status_code, r.text[:200]))
+        c.post(f"/api/accounts/{cash['id']}/restore", headers=u["h"])
+
+        # an entry that is refused leaves the move out too
+        before = count()
+        r = c.post(batch, headers=u["h"], json={"transactions": [item(theirs["id"])],
+                                                "moves": [mv(aya["id"], cash["id"])]})
+        check(r.status_code == 422 and _code(r) == "account_invalid" and count() == before,
+              "batch: a bad entry keeps the move from being written", (r.status_code, r.text[:200]))
+
+        # the old body (a bare list) and unknown fields are refused
+        r = c.post(batch, headers=u["h"], json=[item(cash["id"])])
+        check(r.status_code == 422 and count() == before, "batch: the old bare-list body is 422", r.status_code)
+        r = c.post(batch, headers=u["h"], json={"transactions": [], "moves": [], "extra": 1})
+        check(r.status_code == 422, "batch: an unknown field is 422", r.status_code)
+        r = c.post(batch, headers=u["h"], json={"moves": [{**mv(aya["id"], cash["id"]), "extra": 1}]})
+        check(r.status_code == 422, "batch: an unknown field in a move is 422", r.status_code)
+
+        # a family book takes no move; its entries still save, as {transactions, moves}
+        fbook, wallets = _family_of(c, u, tag, families)
+        fh = {**u["h"], "X-Book": "family"}
+        before = count()
+        fam_before = db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", fbook)[0]["n"]
+        r = c.post(batch, headers=fh, json={"transactions": [{k: v for k, v in item(None).items() if k != "account_id"}],
+                                            "moves": [mv(aya["id"], cash["id"])]})
+        check(r.status_code == 422 and _code(r) == "move_invalid" and count() == before
+              and db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", fbook)[0]["n"] == fam_before,
+              "batch: a move in a family book is 422 move_invalid and nothing is written", (r.status_code, r.text[:200]))
+        r = c.post(batch, headers=fh, json={"transactions": [{k: v for k, v in item(None).items() if k != "account_id"}]})
+        check(r.status_code == 200 and len(r.json()["transactions"]) == 1 and r.json()["moves"] == [],
+              "batch: a family book's entries save as before", (r.status_code, r.text[:200]))
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+# ---------------------------------------------------------------------------------------------------------------- chat
+def section_chat():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        u = _person(c, tag, made)
+        cash = _acct(c, u, f"Pocket{tag}", "cash", "mmk", 10000).json()
+        kbz = _acct(c, u, f"KBZSecret{tag}", "mobile_wallet", "mmk", 5000).json()
+        dollars = _acct(c, u, f"DollarJar{tag}", "cash", "usd", 20).json()
+        old = _acct(c, u, f"OldBox{tag}", "cash", "mmk", 300).json()
+        c.post(f"/api/accounts/{old['id']}/archive", headers=u["h"])
+        _post(c, u, kbz["id"], amount=1000)
+        r = _move(c, u, cash["id"], kbz["id"], 500)
+        check(r.status_code == 200, "chat: setup, a spend and a move", r.text[:200])
+
+        fbook, wallets = _family_of(c, u, tag, families)
+        fh = {**u["h"], "X-Book": "family"}
+        r = _fpost(fh, c, kbz["id"], amount=100)  # a family bill paid from the personal KBZSecret account
+        check(fbook and r.status_code == 200, "chat: setup, a family bill paid from a personal account",
+              (fbook, r.status_code, r.text[:200]))
+
+        async def build():
+            import ai_chatbot
+            from ai_chatbot import FinancialDataProcessor, financial_chatbot
+            from tz_utils import default_zone
+            out = {}
+            for name, book in (("personal", u["book"]), ("family", fbook)):
+                proc = FinancialDataProcessor(book, default_zone())
+                summary = await proc.get_financial_summary()
+                docs = "\n".join(d.page_content for d in await proc.create_financial_documents())
+                prompt = financial_chatbot._build_user_prompt(
+                    {"name": "Chat", "language": "en", "default_currency": "mmk"}, summary, None, None,
+                    await proc.get_family_context(), "", "How much is in my accounts?", "today")
+                out[name] = (summary, docs, prompt)
+            out["system"] = (financial_chatbot._build_system_prompt("today"),
+                             financial_chatbot._build_system_prompt("today", family=True))
+            return out
+        try:
+            got = _backend_async(build)
+        except Exception as e:  # noqa: BLE001
+            check(False, "chat: the context builds", repr(e))
+            return
+        summary, docs, prompt = got["personal"]
+        lines = summary.get("accounts", [])
+        check(f"Pocket{tag} (MMK): K9,500" in lines and f"KBZSecret{tag} (MMK): K4,400" in lines
+              and f"DollarJar{tag} (USD): $20.00" in lines and f"OldBox{tag} (MMK) (archived): K300" in lines,
+              "chat: the personal summary has one line per account with its balance (archived ones marked)", lines)
+        check(all(line in docs and line in prompt for line in lines),
+              "chat: the summary text and the prompt both carry every account line")
+        check("Current Balance: K14,200.00" in docs and "Total Balance: K14,200.00" in prompt,
+              "chat: the MMK balance is the sum of the accounts (the opening balances count, the move doesn't)",
+              docs[:700])
+        check("Total Expenses (all time): K1,000.00" in docs and "Total Income (all time): K0.00" in docs,
+              "chat: the move is neither income nor spending", docs[:700])
+        check("USD SUMMARY" in docs and "Current Balance: $20.00" in docs,
+              "chat: a currency that has an account but no entries still has its balance")
+
+        fsummary, fdocs, fprompt = got["family"]
+        secrets = (f"KBZSecret{tag}", f"Pocket{tag}", f"DollarJar{tag}", f"OldBox{tag}", kbz["id"], cash["id"],
+                   dollars["id"], old["id"], "9,500", "4,400", "14,200")
+        check(fsummary["accounts"] == ["Family wallet (MMK): K1,000"],
+              "chat: the family summary lists only the family wallet's balance", fsummary["accounts"])
+        check(not any(x in fdocs or x in fprompt for x in secrets) and "Family wallet (MMK): K1,000" in fdocs
+              and "Family wallet (MMK): K1,000" in fprompt,
+              "chat: the family context holds no personal account name, id or balance", fdocs[:600])
+        system, family_system = got["system"]
+        check("never income or spending" in system,
+              "chat: the system prompt says moves are never income or spending", system[-900:])
+        check("not income or spending" in family_system, "chat: the family system prompt says it too")
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
 SECTIONS = {"migration": section_migration, "default_account": section_default_account, "crud": section_crud,
             "balance": section_balance, "correction": section_correction, "history": section_history,
             "default_pick": section_default_pick, "entries": section_entries, "moves": section_moves,
-            "family_payment": section_family_payment}
+            "family_payment": section_family_payment, "capture": section_capture, "batch": section_batch,
+            "chat": section_chat}
 
 
 def main():

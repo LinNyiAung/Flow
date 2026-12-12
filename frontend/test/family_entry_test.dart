@@ -94,7 +94,7 @@ Future<http.Response> Function(http.Request) _server({
   return (request) async {
     final path = request.url.path;
     if (path == '/api/transactions/batch-create' && request.method == 'POST') {
-      return _json([_txJson()]);
+      return _json({'transactions': [_txJson()], 'moves': []});
     }
     if (path == '/api/transactions' && request.method == 'POST') {
       final body = jsonDecode(request.body) as Map<String, dynamic>;
@@ -687,7 +687,8 @@ void main() {
           books: BookModeProvider());
       await tapSave(tester);
       final body = jsonDecode(_sent('POST', '/api/transactions/batch-create').single.body);
-      final sent = (body is List ? body : (body as Map)['transactions']) as List;
+      expect((body as Map)['moves'], isEmpty);
+      final sent = body['transactions'] as List;
       expect(sent.map((t) => (t as Map)['amount']), [12]);
     });
 
@@ -757,7 +758,7 @@ void main() {
 
     List<Map<String, dynamic>> batchItems() {
       final body = jsonDecode(_sent('POST', '/api/transactions/batch-create').single.body);
-      return [for (final t in (body is List ? body : (body as Map)['transactions']) as List) t as Map<String, dynamic>];
+      return [for (final t in (body as Map)['transactions'] as List) t as Map<String, dynamic>];
     }
 
     /// Only the review screens create entries: never the form itself.

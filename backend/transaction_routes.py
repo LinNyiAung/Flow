@@ -14,7 +14,7 @@ import logging
 # Added BackgroundTasks to imports
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status, Depends, Query, Path, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
@@ -42,6 +42,8 @@ from notification_service import check_large_transaction
 import moves as family_payments
 from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
+from accounts.matching import match_account
+from move_routes import MoveBody
 from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import transactions as transactions_db
@@ -119,7 +121,7 @@ def _extraction_currency(value, default: str) -> Currency:
 
 async def _build_extraction(
     data: dict, default_currency: str, keep_invalid_amount: bool, *, today: date,
-    index: Optional[CategoryIndex] = None
+    index: Optional[CategoryIndex] = None, accounts: Optional[List[dict]] = None
 ) -> Optional[TransactionExtraction]:
     """
     Turn one model-produced transaction dict into a TransactionExtraction whose type and
@@ -129,18 +131,30 @@ async def _build_extraction(
     Amount <= 0 / missing: returns None (caller drops it) unless keep_invalid_amount, in
     which case amount=0 and confidence=0 are returned with a note in `reasoning`.
     today: the person's today, the date when the model gave none. index: the category list (loaded when not given).
+    accounts: the person's usable (not archived) accounts in a personal book, [] when they have none; None in a family
+    book, which lists no accounts: the result is then always an entry with no account, even when the model answered
+    "move". In a personal book a "move" (money between two of their own accounts) has no type or category, and the
+    account names the model gave are matched to the accounts in the item's currency (null when none matches).
     """
     if not isinstance(data, dict):
         return None
     notes = []
-    tx_type = normalize_type(data.get("type"))
-    raw_main, raw_sub = data.get("main_category"), data.get("sub_category")
+    wants_move = str(data.get("kind") or "").strip().lower() == "move"
+    kind = "move" if wants_move and accounts is not None else "entry"
+    if wants_move and kind == "entry":
+        notes.append("It looked like money moved between accounts, which a family book doesn't record; "
+                     "it was read as an entry.")
     index = index or await load_index()
-    main, sub, adjusted = snap_category(tx_type, raw_main, raw_sub, index)
-    category = index.resolve(tx_type, main, sub)  # the snapped names are visible ones: they resolve to those
-    if adjusted:
-        logger.info(f"AI extraction: category '{raw_main} / {raw_sub}' snapped to '{main} / {sub}' ({tx_type})")
-        notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
+    if kind == "move":
+        tx_type, main, sub, category = "", "", "", None
+    else:
+        tx_type = normalize_type(data.get("type"))
+        raw_main, raw_sub = data.get("main_category"), data.get("sub_category")
+        main, sub, adjusted = snap_category(tx_type, raw_main, raw_sub, index)
+        category = index.resolve(tx_type, main, sub)  # the snapped names are visible ones: they resolve to those
+        if adjusted:
+            logger.info(f"AI extraction: category '{raw_main} / {raw_sub}' snapped to '{main} / {sub}' ({tx_type})")
+            notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
 
     confidence = _safe_confidence(data.get("confidence"))
     amount, flipped = parse_positive_amount(data.get("amount"))
@@ -154,7 +168,7 @@ async def _build_extraction(
         notes.append("Amount was negative; using its absolute value.")
 
     # No usable type: it was recorded as spending by default. Say so, and don't let it pass as a sure item.
-    if not is_known_type(data.get("type")):
+    if kind == "entry" and not is_known_type(data.get("type")):
         notes.append("It wasn't clear whether this is money in or out; recorded as spending.")
         confidence = min(confidence, 0.5)
 
@@ -172,6 +186,9 @@ async def _build_extraction(
     if notes:
         reasoning = " ".join([str(reasoning)] + notes) if reasoning else " ".join(notes)
 
+    currency = _extraction_currency(data.get("currency"), default_currency)
+    usable = [a for a in accounts or [] if a["currency"] == currency.value]
+    spoken = lambda key: data.get(key) if isinstance(data.get(key), str) else ""  # noqa: E731
     return TransactionExtraction(
         type=tx_type,
         main_category=main,
@@ -180,9 +197,12 @@ async def _build_extraction(
         date=_extraction_date(data.get("date"), today),
         description=data.get("description"),
         amount=amount,
-        currency=_extraction_currency(data.get("currency"), default_currency),
+        currency=currency,
         confidence=confidence,
         reasoning=reasoning,
+        kind=kind,
+        account_id=match_account(spoken("account"), usable),
+        to_account_id=match_account(spoken("to_account"), usable) if kind == "move" else None,
     )
 
 
@@ -218,6 +238,34 @@ def _categories_text(inflow_cats, outflow_cats) -> str:
     for cat in (outflow_cats or {}).get("categories", []):
         text += f"- {cat['main_category']}: {', '.join(cat['sub_categories'])}\n"
     return text
+
+
+def _accounts_text(accounts: Optional[List[dict]]) -> str:
+    """The list of the person's accounts for the prompt of a personal book (name and currency, never a balance);
+    "" in a family book (accounts=None), which lists no accounts."""
+    if accounts is None:
+        return ""
+    lines = [f"- {a['name']} ({a['currency'].upper()})" for a in accounts] or ["- (none yet)"]
+    return "\nYOUR ACCOUNTS:\n" + "\n".join(lines) + "\n"
+
+
+def _kind_rule(accounts: Optional[List[dict]], receipt: bool = False) -> str:
+    """The rule for "kind", "account" and "to_account", which every item carries. A family book (accounts=None) and a
+    receipt always give an entry."""
+    if accounts is None:
+        return ("KIND: \"kind\" is always \"entry\", and \"account\" and \"to_account\" are always \"\" (empty).")
+    if receipt:
+        return ("KIND: \"kind\" is always \"entry\". Put in \"account\" the account the receipt was paid with (a card, "
+                "KBZPay...) as it is named in YOUR ACCOUNTS above, or \"\" when the receipt doesn't say. "
+                "\"to_account\" is always \"\".")
+    return ("""KIND AND ACCOUNTS:
+   - "kind" is "entry" for money spent or received, and "move" for money the user moved between two of their own
+     accounts (an ATM withdrawal, topping up a wallet, a bank transfer to themselves). A move is never spending or income.
+   - In "account", put the account the money was paid from or received into, as it is named in YOUR ACCOUNTS above;
+     "" when none is said. For a move, it is the account the money leaves.
+   - For a move, "to_account" is the account the money goes into, named the same way; for an entry it is "". An ATM
+     withdrawal moves money from a bank account into the user's cash.
+   - For a move, "type", "main_category" and "sub_category" are "".""")
 
 
 def _type_rule() -> str:
@@ -264,10 +312,11 @@ def _ground_rule(source: str) -> str:
             "is missing, use the defaults above and lower the confidence.")
 
 
-def _text_prompt(categories_text: str, today: date, default_currency: str) -> str:
+def _text_prompt(categories_text: str, today: date, default_currency: str,
+                 accounts: Optional[List[dict]] = None) -> str:
     return f"""You are a financial transaction extraction assistant. Extract one transaction from the user's text.
 
-{categories_text}
+{categories_text}{_accounts_text(accounts)}
 
 RULES:
 1. {_type_rule()}
@@ -279,9 +328,11 @@ RULES:
 7. Give a confidence score (0.0-1.0) for how clearly the text states the amount, date and category.
 8. In "reasoning", say briefly what you read and why you chose the category.
 9. {_ground_rule("text")}
+10. {_kind_rule(accounts)}
 
 Respond in JSON format:
 {{
+    "kind": "entry" or "move",
     "type": "inflow" or "outflow",
     "main_category": "selected main category",
     "sub_category": "selected sub category",
@@ -289,16 +340,19 @@ Respond in JSON format:
     "description": "optional description",
     "amount": 4500,
     "currency": "mmk",
+    "account": "account name, or empty",
+    "to_account": "the account a move goes into, or empty",
     "confidence": 0.95,
     "reasoning": "why you chose these categories"
 }}"""
 
 
-def _multi_prompt(categories_text: str, today: date, default_currency: str) -> str:
+def _multi_prompt(categories_text: str, today: date, default_currency: str,
+                  accounts: Optional[List[dict]] = None) -> str:
     return f"""You are a financial transaction extraction assistant. Extract EVERY transaction in the user's text (often a
 voice note): there may be one or many.
 
-{categories_text}
+{categories_text}{_accounts_text(accounts)}
 
 RULES:
 1. Each separate purchase, payment or income is its own item: "lunch 3000 and taxi 5000" is two items. Don't split
@@ -312,6 +366,7 @@ RULES:
    - {_currency_rules(default_currency)} Each item can have its own currency.
    - Give a confidence score (0.0-1.0) for how clearly the item's amount, date and category were said.
    - In "reasoning", say briefly what you heard for this item.
+   - {_kind_rule(accounts)}
 3. {_ground_rule("text")}
 4. Give an overall confidence and a brief analysis of what you found.
 
@@ -319,6 +374,7 @@ Respond in JSON format:
 {{
     "transactions": [
         {{
+            "kind": "entry" or "move",
             "type": "inflow" or "outflow",
             "main_category": "selected main category",
             "sub_category": "selected sub category",
@@ -326,6 +382,8 @@ Respond in JSON format:
             "description": "optional description",
             "amount": 3000,
             "currency": "mmk",
+            "account": "account name, or empty",
+            "to_account": "the account a move goes into, or empty",
             "confidence": 0.95,
             "reasoning": "what you heard"
         }}
@@ -336,10 +394,11 @@ Respond in JSON format:
 }}"""
 
 
-def _receipt_prompt(categories_text: str, today: date, default_currency: str) -> str:
+def _receipt_prompt(categories_text: str, today: date, default_currency: str,
+                    accounts: Optional[List[dict]] = None) -> str:
     return f"""You are a financial receipt analyzer. Extract the transaction from a photo of a receipt.
 
-{categories_text}
+{categories_text}{_accounts_text(accounts)}
 
 RULES:
 1. {_type_rule()} A receipt is almost always "outflow".
@@ -354,9 +413,11 @@ RULES:
 8. Give a confidence score (0.0-1.0) for how clearly you could read the total, the date and the merchant.
 9. In "reasoning", say what you saw on the receipt.
 10. {_ground_rule("receipt")}
+11. {_kind_rule(accounts, receipt=True)}
 
 Respond in JSON format:
 {{
+    "kind": "entry",
     "type": "inflow" or "outflow",
     "main_category": "selected main category",
     "sub_category": "selected sub category",
@@ -364,9 +425,19 @@ Respond in JSON format:
     "description": "merchant name and brief description",
     "amount": 12500,
     "currency": "mmk",
+    "account": "account name, or empty",
+    "to_account": "",
     "confidence": 0.95,
     "reasoning": "what you saw on the receipt"
 }}"""
+
+
+async def _extraction_accounts(book: Book) -> Optional[List[dict]]:
+    """The accounts an extraction may name: the person's own that can take a new entry (not archived), in a personal
+    book; None in a family book, which never lists or matches a personal account (a family entry is on the wallet)."""
+    if book.is_family:
+        return None
+    return [a for a in await accounts_db.list_accounts(book.id) if a["archived_at"] is None]
 
 
 # --- AI calls (the transaction_text / transaction_image / transaction_audio provider chains) ---
@@ -378,6 +449,7 @@ _AI_BAD_REQUEST = "The AI service could not process this request. Please check i
 _TX_ITEM_SCHEMA = {
     "type": "object",
     "properties": {
+        "kind": {"type": "string"},
         "type": {"type": "string"},
         "main_category": {"type": "string"},
         "sub_category": {"type": "string"},
@@ -385,11 +457,13 @@ _TX_ITEM_SCHEMA = {
         "description": {"type": "string"},
         "amount": {"type": "number"},
         "currency": {"type": "string"},
+        "account": {"type": "string"},
+        "to_account": {"type": "string"},
         "confidence": {"type": "number"},
         "reasoning": {"type": "string"},
     },
-    "required": ["type", "main_category", "sub_category", "date", "description", "amount", "currency",
-                 "confidence", "reasoning"],
+    "required": ["kind", "type", "main_category", "sub_category", "date", "description", "amount", "currency",
+                 "account", "to_account", "confidence", "reasoning"],
     "additionalProperties": False,
 }
 _MULTI_JSON_SCHEMA = {
@@ -1193,17 +1267,20 @@ async def extract_transaction_from_text(
     if not voice_token.is_valid(request.voice_token, current_user["_id"], request.text):
         app_control.require_on("voice", user_language(current_user))  # a voice entry already paid for finishes
     async with _entry_use(current_user, request.text, request.voice_token):
-        return await _extract_transaction_from_text(request, current_user, await book_currency(book))
+        return await _extract_transaction_from_text(request, current_user, await book_currency(book),
+                                                    await _extraction_accounts(book))
 
 
-async def _extract_transaction_from_text(request: TextExtractionRequest, current_user: dict, default_currency: str):
+async def _extract_transaction_from_text(request: TextExtractionRequest, current_user: dict, default_currency: str,
+                                         accounts: Optional[List[dict]] = None):
     try:
         inflow_cats = await get_categories_doc("inflow")
         outflow_cats = await get_categories_doc("outflow")
 
         user_default_currency = default_currency
         today = local_today(user_zone(current_user))
-        system_prompt = _text_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency)
+        system_prompt = _text_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency,
+                                     accounts)
 
         result = await _run_ai(
             "transaction_text", current_user["_id"],
@@ -1214,7 +1291,8 @@ async def _extract_transaction_from_text(request: TextExtractionRequest, current
         _log_ai_usage("Text Extraction", current_user["_id"], result)
         result = result.value
 
-        extraction = await _build_extraction(result, user_default_currency, keep_invalid_amount=True, today=today)
+        extraction = await _build_extraction(result, user_default_currency, keep_invalid_amount=True, today=today,
+                                             accounts=accounts)
         if extraction is None:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned an unexpected response")
         return extraction
@@ -1240,18 +1318,20 @@ async def extract_multiple_transactions_from_text(
     if not voice_token.is_valid(request.voice_token, current_user["_id"], request.text):
         app_control.require_on("voice", user_language(current_user))  # a voice entry already paid for finishes
     async with _entry_use(current_user, request.text, request.voice_token):
-        return await _extract_multiple_transactions_from_text(request, current_user, await book_currency(book))
+        return await _extract_multiple_transactions_from_text(request, current_user, await book_currency(book),
+                                                              await _extraction_accounts(book))
 
 
 async def _extract_multiple_transactions_from_text(request: TextExtractionRequest, current_user: dict,
-                                                  default_currency: str):
+                                                  default_currency: str, accounts: Optional[List[dict]] = None):
     try:
         inflow_cats = await get_categories_doc("inflow")
         outflow_cats = await get_categories_doc("outflow")
 
         user_default_currency = default_currency
         today = local_today(user_zone(current_user))
-        system_prompt = _multi_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency)
+        system_prompt = _multi_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency,
+                                      accounts)
 
         result = await _run_ai(
             "transaction_text", current_user["_id"],
@@ -1269,7 +1349,7 @@ async def _extract_multiple_transactions_from_text(request: TextExtractionReques
         index = await load_index()
         for tx_data in raw_items:
             extraction = await _build_extraction(tx_data, user_default_currency, keep_invalid_amount=False,
-                                                 today=today, index=index)
+                                                 today=today, index=index, accounts=accounts)
             if extraction is not None:
                 transactions.append(extraction)
 
@@ -1296,15 +1376,32 @@ async def _extract_multiple_transactions_from_text(request: TextExtractionReques
         )
 
 
-@router.post("/batch-create", response_model=List[TransactionResponse])
+class BatchCreate(BaseModel):
+    """What the voice and receipt screens save together: entries and moves between the person's own accounts."""
+    model_config = ConfigDict(extra="forbid")
+    transactions: List[TransactionCreate] = []
+    moves: List[MoveBody] = []
+
+
+class BatchCreated(BaseModel):
+    transactions: List[TransactionResponse]
+    moves: List[Dict[str, str]]  # as POST /api/moves answers
+
+
+@router.post("/batch-create", response_model=BatchCreated)
 async def batch_create_transactions(
-    transactions_data: List[TransactionCreate],
+    batch: BatchCreate,
     background_tasks: BackgroundTasks,
     book: Book = Depends(get_book)
 ):
-    """Create multiple transactions at once (one all-or-nothing insert) in the request's book. Not an AI call: every
-    plan may use it."""
+    """Create entries and moves between the caller's own accounts at once (one all-or-nothing write under the book's
+    money lock) in the request's book. Not an AI call: every plan may use it.
+
+    A move here is between two of the caller's personal accounts only: in a family book any move is refused, and a
+    family wallet or family book account is refused anywhere (422 move_invalid), as the batch holds only the personal
+    book's lock. Any refusal writes nothing."""
     require_writable(book)
+    transactions_data = batch.transactions
     new_transactions = []
 
     now = datetime.now(UTC)
@@ -1312,6 +1409,10 @@ async def batch_create_transactions(
     # 0. Pick the category and the account of every item before inserting anything
     index = await load_index()
     categories = []
+    if batch.moves and book.is_family:
+        refuse(book.person, 422, "move_invalid")
+    for move in batch.moves:
+        await family_payments.resolve_own(book.person, move.from_account_id, move.to_account_id)
     accounts = [await entry_accounts.for_create(book, d.account_id, d.currency.value) for d in transactions_data]
     for number, transaction_data in enumerate(transactions_data, start=1):
         label = (transaction_data.description or "").strip()
@@ -1351,21 +1452,27 @@ async def batch_create_transactions(
         new_transactions.append(doc)
         _transaction_response(doc)  # fail before inserting anything if a document can't be answered
 
-    # 2. One all-or-nothing insert (entries and who they are for)
-    if new_transactions:
-        async with db_transaction():
-            await transactions_db.insert_many(new_transactions)
-            if not book.is_family:
-                await accounts_db.touch_last_used(d["account_id"] for d in new_transactions)
-            for transaction_id, item_for_whom in tags:
-                await families_db.set_beneficiaries(transaction_id, item_for_whom)
+    # 2. One all-or-nothing write (entries, who they are for, and the moves, each checked again under the lock)
+    moves = []
+    if new_transactions or batch.moves:
+        async with get_book_money_lock(book.id):
+            if new_transactions:
+                await transactions_db.insert_many(new_transactions)
+                if not book.is_family:
+                    await accounts_db.touch_last_used(d["account_id"] for d in new_transactions)
+                for transaction_id, item_for_whom in tags:
+                    await families_db.set_beneficiaries(transaction_id, item_for_whom)
+            for move in batch.moves:
+                moves.append(await family_payments.write_own_move(
+                    book.person, move.from_account_id, move.to_account_id, move.amount, move.date, move.description,
+                    index))
 
         # 3. Post-processing (budgets in the background, AI data stale)
         background_tasks.add_task(update_all_book_budgets, book.id)
         await books_db.mark_ai_data_stale(book.id)
 
     people = await _entry_people(book, new_transactions)
-    return [_transaction_response(doc, people) for doc in new_transactions]
+    return {"transactions": [_transaction_response(doc, people) for doc in new_transactions], "moves": moves}
 
 
 # Constants
@@ -1417,10 +1524,12 @@ async def extract_transaction_from_image(
     """
     app_control.require_on("receipts", user_language(current_user))
     async with _entry_use(current_user):
-        return await _extract_transaction_from_image(image, current_user, await book_currency(book))
+        return await _extract_transaction_from_image(image, current_user, await book_currency(book),
+                                                     await _extraction_accounts(book))
 
 
-async def _extract_transaction_from_image(image: UploadFile, current_user: dict, default_currency: str):
+async def _extract_transaction_from_image(image: UploadFile, current_user: dict, default_currency: str,
+                                          accounts: Optional[List[dict]] = None):
     try:
         # 1. Validate File Size (Content-Length Header)
         # Fail fast if the client reports a file larger than our limit
@@ -1465,7 +1574,8 @@ async def _extract_transaction_from_image(image: UploadFile, current_user: dict,
         today = local_today(user_zone(current_user))
 
         # 6. Construct System Prompt
-        system_prompt = _receipt_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency)
+        system_prompt = _receipt_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency,
+                                        accounts)
 
         # 7. Ask the transaction_image provider chain (the resized receipt goes as one JPEG image)
         result = await _run_ai(
@@ -1477,7 +1587,8 @@ async def _extract_transaction_from_image(image: UploadFile, current_user: dict,
         _log_ai_usage("Image Extraction", current_user["_id"], result)
         result = result.value
 
-        extraction = await _build_extraction(result, user_default_currency, keep_invalid_amount=True, today=today)
+        extraction = await _build_extraction(result, user_default_currency, keep_invalid_amount=True, today=today,
+                                             accounts=accounts)
         if extraction is None:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI returned an unexpected response")
         return extraction

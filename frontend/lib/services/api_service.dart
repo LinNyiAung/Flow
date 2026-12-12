@@ -2287,11 +2287,11 @@ class ApiService {
       final response = await _client.post(
         Uri.parse('$baseUrl/api/transactions/batch-create'),
         headers: await _getHeaders(book: bookOverride),
-        body: jsonEncode(transactionsList),
+        body: jsonEncode({'transactions': transactionsList, 'moves': []}),
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(response.body);
+        final List<dynamic> data = jsonDecode(response.body)['transactions'];
         return data.map((json) => Transaction.fromJson(json)).toList();
       } else {
         throw apiError(response, 'Failed to create transactions');
