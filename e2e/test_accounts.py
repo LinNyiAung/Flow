@@ -10,12 +10,15 @@ Sections:
   default_account -- an entry created without an account goes on the book's default account: a new "Cash" account
     for a person with none in that currency, the same one again next time, the family wallet in a family book; a family
     transfer writes its money_moves row and undo removes it (Task 1).
+  crud, balance, correction, history, default_pick -- the accounts API (Task 2): create, edit, order, archive, restore,
+    delete and their refusals; balances with openings; set-balance corrections (a family wallet too); the history with
+    running balances and paging; the default account now that accounts can be archived and reordered.
 """
 import os
 import sys
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
@@ -373,7 +376,455 @@ def section_default_account():
             db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
-SECTIONS = {"migration": section_migration, "default_account": section_default_account}
+# ------------------------------------------------------------------------------------------------ accounts API
+def _acct(c, u, name, kind="cash", currency="mmk", opening=0, **extra):
+    return c.post("/api/accounts", headers=u["h"], json={"name": name, "kind": kind, "currency": currency,
+                                                         "opening_balance": opening, **extra})
+
+
+def _code(r):
+    try:
+        return r.json()["detail"]["code"]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _entry(book, account, type_, amount, currency="mmk", when=None, key=GROC, move=None):
+    """An entry straight in the database, on `account`."""
+    eid = str(uuid.uuid4())
+    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id, move_id) "
+           "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", eid, book, type_, _cat(key)["id"], Decimal(str(amount)),
+           currency, when or datetime.now(), account, move)
+    return eid
+
+
+def _listed(c, u):
+    return c.get("/api/accounts", headers=u["h"]).json()
+
+
+def _bal(c, u, account_id):
+    return next(a["balance"] for a in _listed(c, u)["accounts"] if a["id"] == account_id)
+
+
+def section_crud():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        u, other = _person(c, tag, made), _person(c, tag, made, name="Other")
+        r = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 50000)
+        kbz = r.json()
+        check(r.status_code == 201 and set(kbz) == {"id", "name", "kind", "currency", "opening_balance", "balance",
+                                                    "position", "archived", "last_used_at"}
+              and kbz["name"] == "KBZPay" and kbz["opening_balance"] == 50000 and kbz["balance"] == 50000
+              and kbz["archived"] is False and kbz["last_used_at"] is None,
+              "crud: create an account answers 201 with the account doc", (r.status_code, r.text[:300]))
+        cash = _acct(c, u, "  Wallet cash ", "cash", "mmk").json()
+        check(cash.get("name") == "Wallet cash" and cash["position"] == kbz["position"] + 1,
+              "crud: the name is trimmed, a new account goes last", cash)
+
+        r = _acct(c, u, "kbzPAY", "bank", "mmk")
+        check(r.status_code == 409 and _code(r) == "account_name_taken",
+              "crud: a duplicate name (any case) in the same currency is 409 account_name_taken", (r.status_code, r.text))
+        r = _acct(c, u, "KBZPay", "mobile_wallet", "usd")
+        check(r.status_code == 201, "crud: the same name in another currency is allowed", (r.status_code, r.text))
+        usd = r.json()
+        for label, name in (("blank", "   "), ("41 characters", "x" * 41)):
+            r = _acct(c, u, name)
+            check(r.status_code == 422 and _code(r) == "account_name_invalid",
+                  f"crud: a {label} name is 422 account_name_invalid", (r.status_code, r.text))
+        check(_acct(c, u, "x" * 40, currency="thb").status_code == 201, "crud: a 40-character name is fine")
+        for kind in ("family_wallet", "piggy"):
+            r = _acct(c, u, "Kind test", kind)
+            check(r.status_code == 422 and _code(r) == "account_kind_invalid",
+                  f"crud: kind {kind} is 422 account_kind_invalid", (r.status_code, r.text))
+        r = _acct(c, u, "Bad currency", currency="eur")
+        check(r.status_code == 422, "crud: an unknown currency is 422", r.status_code)
+        r = c.patch(f"/api/accounts/{cash['id']}", headers=u["h"], json={"name": "Pocket", "kind": "other",
+                                                                          "opening_balance": 100})
+        check(r.status_code == 200 and r.json()["name"] == "Pocket" and r.json()["kind"] == "other"
+              and r.json()["opening_balance"] == 100 and r.json()["balance"] == 100,
+              "crud: PATCH renames, changes kind and opening balance", (r.status_code, r.text))
+        r = c.patch(f"/api/accounts/{cash['id']}", headers=u["h"], json={"name": "kbzpay"})
+        check(r.status_code == 409 and _code(r) == "account_name_taken", "crud: renaming into a taken name is 409")
+
+        mmk = [kbz["id"], cash["id"]]
+        r = c.put("/api/accounts/order", headers=u["h"], json={"ids": [cash["id"], kbz["id"], usd["id"]] + []})
+        check(r.status_code == 422 and _code(r) == "account_order_mismatch",
+              "crud: an order missing an account (the THB one) is 422 account_order_mismatch", (r.status_code, r.text))
+        everyone = [a["id"] for a in _listed(c, u)["accounts"]]
+        check(len(everyone) == 4, "crud: four accounts listed", everyone)
+        wanted = list(reversed(everyone))
+        r = c.put("/api/accounts/order", headers=u["h"], json={"ids": wanted})
+        check(r.status_code == 200 and [a["id"] for a in _listed(c, u)["accounts"]] == wanted,
+              "crud: PUT /order reorders the list", (r.status_code, r.text[:200]))
+        r = c.put("/api/accounts/order", headers=u["h"], json={"ids": wanted + wanted[:1]})
+        check(r.status_code == 422, "crud: a repeated id in the order is 422")
+        r = c.put("/api/accounts/order", headers=u["h"], json={"ids": wanted[:-1] + [str(uuid.uuid4())]})
+        check(r.status_code == 422 and _code(r) == "account_order_mismatch", "crud: a foreign id in the order is 422")
+
+        # archive, same name allowed for a new one, restore clashes
+        r = c.post(f"/api/accounts/{kbz['id']}/archive", headers=u["h"])
+        check(r.status_code == 200 and r.json()["archived"] is True, "crud: archive", (r.status_code, r.text))
+        r = _acct(c, u, "KBZPay", "mobile_wallet", "mmk")
+        check(r.status_code == 201, "crud: a new account may take an archived account's name", (r.status_code, r.text))
+        newer = r.json()
+        check([a["id"] for a in _listed(c, u)["accounts"] if a["archived"]] == [kbz["id"]],
+              "crud: the archived account is still listed (flagged)")
+        r = c.post(f"/api/accounts/{kbz['id']}/restore", headers=u["h"])
+        check(r.status_code == 409 and _code(r) == "account_name_taken",
+              "crud: restoring into a taken name is 409 account_name_taken", (r.status_code, r.text))
+        r = c.delete(f"/api/accounts/{newer['id']}", headers=u["h"])
+        check(r.status_code == 200, "crud: delete an unused account", (r.status_code, r.text))
+        r = c.post(f"/api/accounts/{kbz['id']}/restore", headers=u["h"])
+        check(r.status_code == 200 and r.json()["archived"] is False, "crud: restore once the name is free",
+              (r.status_code, r.text))
+
+        # used accounts
+        _entry(u["book"], kbz["id"], "outflow", 10, "mmk")
+        r = c.delete(f"/api/accounts/{kbz['id']}", headers=u["h"])
+        check(r.status_code == 409 and _code(r) == "account_has_entries",
+              "crud: deleting a used account is 409 account_has_entries", (r.status_code, r.text))
+        r = c.patch(f"/api/accounts/{kbz['id']}", headers=u["h"], json={"currency": "thb"})
+        check(r.status_code == 409 and _code(r) == "account_has_entries",
+              "crud: a currency change on a used account is 409 account_has_entries", (r.status_code, r.text))
+        r = c.patch(f"/api/accounts/{kbz['id']}", headers=u["h"], json={"currency": "mmk", "name": "KBZ"})
+        check(r.status_code == 200, "crud: an unchanged currency is not a change", (r.status_code, r.text))
+        r = c.patch(f"/api/accounts/{usd['id']}", headers=u["h"], json={"currency": "thb"})
+        check(r.status_code == 200 and r.json()["currency"] == "thb",
+              "crud: an unused account may change currency", (r.status_code, r.text))
+
+        # someone else's account, an unknown id, and the family wallet id
+        routes = [("patch", "", {"name": "Mine"}), ("post", "/archive", None), ("post", "/restore", None),
+                  ("delete", "", None), ("post", "/set-balance", {"balance": 5}), ("get", "/history", None)]
+        for aid, label in ((kbz["id"], "another person's"), (str(uuid.uuid4()), "an unknown")):
+            bad = []
+            for verb, tail, body in routes:
+                r = getattr(c, verb)(f"/api/accounts/{aid}{tail}", headers=other["h"], **({"json": body} if body
+                                                                                           else {}))
+                if r.status_code != 404 or _code(r) != "account_not_found":
+                    bad.append((verb, tail, r.status_code, r.text[:80]))
+            check(not bad, f"crud: {label} account id is 404 account_not_found on every route", bad)
+        check(len(_listed(c, other)["accounts"]) == 0, "crud: the other person sees none of the accounts")
+        r = c.get("/api/accounts", headers={**u["h"], "X-Book": "family"})
+        check(r.status_code == 200 and len(r.json()["accounts"]) == 4 and r.json()["family_wallet"] is None,
+              "crud: GET ignores X-Book and has no family_wallet outside a family", (r.status_code, r.text[:200]))
+        r = c.get("/api/accounts")
+        check(r.status_code in (401, 403), "crud: signed-out is refused", r.status_code)
+    finally:
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+def section_balance():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        u = _person(c, tag, made)
+        kbz = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 50000).json()
+        _entry(u["book"], kbz["id"], "outflow", 10000)
+        check(_bal(c, u, kbz["id"]) == 40000, "balance: opening 50,000 and a 10,000 spend make 40,000",
+              _listed(c, u)["accounts"])
+        _entry(u["book"], kbz["id"], "inflow", "250.50", key=SALARY)
+        check(_bal(c, u, kbz["id"]) == 40250.5, "balance: an inflow adds, cents are exact", _bal(c, u, kbz["id"]))
+        r = c.get("/api/dashboard/balance?currency=mmk", headers=u["h"])
+        check(r.status_code == 200 and r.json()["balance"] == 40250.5 and r.json()["available_balance"] == 40250.5
+              and r.json()["total_outflow"] == 10000 and r.json()["total_inflow"] == 250.5,
+              "balance: /api/dashboard/balance includes the opening balance (inflow and outflow stay entries only)",
+              (r.status_code, r.text))
+        two = _acct(c, u, "Bank", "bank", "mmk", 1000).json()
+        r = c.get("/api/dashboard/balance?currency=mmk", headers=u["h"])
+        check(r.json()["balance"] == 41250.5, "balance: the book's balance is the sum of its accounts", r.text)
+        c.post(f"/api/accounts/{two['id']}/archive", headers=u["h"])
+        r = c.get("/api/dashboard/balance?currency=mmk", headers=u["h"])
+        check(r.json()["balance"] == 41250.5, "balance: an archived account's money still counts", r.text)
+        _acct(c, u, "Baht jar", "cash", "thb", 700)
+        r = c.get("/api/dashboard/balance", headers=u["h"])
+        got = r.json().get("balances", {})
+        check(r.status_code == 200 and got.get("thb", {}).get("balance") == 700 and "mmk" in got,
+              "balance: a currency with only an account (no rows) is listed", r.text)
+        r = c.get("/api/dashboard/balance?currency=usd", headers=u["h"])
+        check(r.json()["balance"] == 0, "balance: a currency with nothing is 0")
+        ids = [a["id"] for a in _listed(c, u)["accounts"]]
+        check(ids[:2] == [kbz["id"], two["id"]], "balance: the list keeps creation order")
+    finally:
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+def _month_spend(c, u, currency):
+    r = c.get("/api/dashboard/balance", headers=u["h"], params={"currency": currency})
+    return r.json()["total_outflow"], r.json()["total_inflow"]
+
+
+def section_correction():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        u = _person(c, tag, made)
+        kbz = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 50000).json()
+        path = f"/api/accounts/{kbz['id']}/set-balance"
+        r = c.post(path, headers=u["h"], json={"balance": 30000})
+        j = r.json() if r.status_code == 200 else {}
+        corr = j.get("correction") or {}
+        check(r.status_code == 200 and j["account"]["balance"] == 30000 and corr.get("type") == "outflow"
+              and corr.get("amount") == 20000 and corr.get("sub_category") == "Correction / Adjustment"
+              and corr.get("description") == "Balance correction",
+              "correction: a lower balance writes an outflow of the difference on the correction sub",
+              (r.status_code, r.text[:400]))
+        row = db.sql("SELECT t.account_id, t.move_id, c.key, t.added_by_member_id FROM transactions t JOIN categories c "
+                     "ON c.id = t.category_id WHERE t.id = %s", corr.get("id"))
+        check(row and row[0]["account_id"] == kbz["id"] and row[0]["key"] == "outflow:other_adjustments/correction_adjustment"
+              and row[0]["move_id"] is None and row[0]["added_by_member_id"] is None,
+              "correction: it is on the account, in the outflow correction category, not a move", row)
+        check(abs((datetime.fromisoformat(corr["date"]).replace(tzinfo=None) - datetime.now(UTC).replace(tzinfo=None)).total_seconds())
+              < 14 * 3600, "correction: its date is now (in the book's zone)", corr.get("date"))
+        r = c.post(path, headers=u["h"], json={"balance": 35000.25})
+        corr = r.json().get("correction") or {} if r.status_code == 200 else {}
+        row = db.sql("SELECT c.key FROM transactions t JOIN categories c ON c.id = t.category_id WHERE t.id = %s",
+                     corr.get("id"))
+        check(r.status_code == 200 and corr.get("type") == "inflow" and corr.get("amount") == 5000.25
+              and row and row[0]["key"] == "inflow:other_income/correction_adjustment"
+              and r.json()["account"]["balance"] == 35000.25,
+              "correction: a higher balance writes an inflow on the inflow correction sub", (r.status_code, r.text[:300]))
+        n = db.sql("SELECT count(*) AS n FROM transactions WHERE account_id = %s", kbz["id"])[0]["n"]
+        r = c.post(path, headers=u["h"], json={"balance": 35000.254})
+        check(r.status_code == 200 and r.json()["correction"] is None and r.json()["account"]["balance"] == 35000.25
+              and db.sql("SELECT count(*) AS n FROM transactions WHERE account_id = %s", kbz["id"])[0]["n"] == n,
+              "correction: an equal balance (to the cent) writes nothing", (r.status_code, r.text[:300]))
+        r = c.post(path, headers=u["h"], json={"balance": -250})
+        check(r.status_code == 200 and r.json()["account"]["balance"] == -250,
+              "correction: a negative balance can be set", (r.status_code, r.text[:300]))
+        r = c.post(path, headers=u["h"], json={"balance": "abc"})
+        check(r.status_code == 422, "correction: a non-number balance is 422")
+
+        out, inn = _month_spend(c, u, "mmk")
+        check(out == 20000 + 35250.25 and inn == 5000.25,
+              "correction: corrections count in the month's spending totals (outflows 20,000 + 35,250.25)", (out, inn))
+        c.post(f"/api/accounts/{kbz['id']}/archive", headers=u["h"])
+        r = c.post(path, headers=u["h"], json={"balance": 0})
+        check(r.status_code == 200 and r.json()["account"]["balance"] == 0,
+              "correction: an archived account can be corrected", (r.status_code, r.text[:200]))
+
+        # ---- the family wallet
+        r = c.post("/api/family", headers=u["h"], json={"name": f"Corr fam {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book, m.id AS member FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", u["id"])
+        if r.status_code != 200 or not fam:
+            check(False, "correction: setup, a family", (r.status_code, r.text[:200]))
+            return
+        families.append(fam[0]["id"])
+        fbook = fam[0]["book"]
+        member = _person(c, tag, made, name="Member")
+        mid = str(uuid.uuid4())
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Member', 'account', 'member')", mid, fam[0]["id"], member["id"])
+        wallet = db.sql("SELECT id FROM accounts WHERE book_id = %s", fbook)
+        if not wallet:
+            r = c.post("/api/transactions", headers={**u["h"], "X-Book": "family"},
+                       json={"type": "inflow", "category_id": _cat(SALARY)["id"], "date": _day(), "amount": 8000,
+                             "currency": "mmk"})
+        wallet = db.sql("SELECT id FROM accounts WHERE book_id = %s AND kind = 'family_wallet'", fbook)[0]["id"]
+        listed = _listed(c, member)
+        check(listed["accounts"] == [] and listed["family_wallet"] == [{"id": wallet, "currency": "mmk",
+                                                                        "balance": 8000}],
+              "correction: a member's list carries the family wallet (id, currency, balance), none of the owner's "
+              "accounts", listed)
+        r = c.post(f"/api/accounts/{wallet}/set-balance", headers=member["h"], json={"balance": 7500})
+        j = r.json() if r.status_code == 200 else {}
+        row = db.sql("SELECT book_id, added_by_member_id, account_id FROM transactions WHERE id = %s",
+                     (j.get("correction") or {}).get("id"))
+        check(r.status_code == 200 and j["account"]["balance"] == 7500 and j["correction"]["type"] == "outflow"
+              and row and row[0]["book_id"] == fbook and row[0]["added_by_member_id"] == mid
+              and row[0]["account_id"] == wallet,
+              "correction: a family member can correct the wallet; the entry is in the family book, added by them",
+              (r.status_code, r.text[:300], row))
+        r = c.post(f"/api/accounts/{wallet}/set-balance", headers=_person_h(c, tag, made, "Stranger"),
+                   json={"balance": 1})
+        check(r.status_code == 404 and _code(r) == "account_not_found",
+              "correction: someone outside the family gets 404 on the wallet", (r.status_code, r.text[:200]))
+        # read-only family: the owner's plan ends
+        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL WHERE id = %s", u["id"])
+        r = c.post(f"/api/accounts/{wallet}/set-balance", headers=member["h"], json={"balance": 100})
+        check(r.status_code == 403 and _code(r) == "family_read_only",
+              "correction: a read-only family's wallet can't be corrected (403 family_read_only)",
+              (r.status_code, r.text[:200]))
+        r = c.get(f"/api/accounts/{wallet}/history", headers=member["h"])
+        check(r.status_code == 200, "correction: its history can still be read", (r.status_code, r.text[:200]))
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+def _person_h(c, tag, made, name):
+    return _person(c, tag, made, name=name)["h"]
+
+
+def section_history():
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        u = _person(c, tag, made)
+        acc = _acct(c, u, "KBZPay", "mobile_wallet", "mmk", 1000).json()
+        b = u["book"]
+        # rows in a known order; two share a date (created_at then id break the tie)
+        e1 = _entry(b, acc["id"], "inflow", 500, when=datetime(2026, 11, 1, 9), key=SALARY)
+        e2 = _entry(b, acc["id"], "outflow", 200, when=datetime(2026, 11, 2, 9))
+        e3 = _entry(b, acc["id"], "outflow", 50, when=datetime(2026, 11, 2, 9))
+        e4 = _entry(b, acc["id"], "inflow", 25, when=datetime(2026, 11, 3, 9), key=SALARY)
+        e5 = _entry(b, acc["id"], "outflow", 5, when=datetime(2026, 11, 4, 9))
+        usd = _acct(c, u, "Dollar jar", "cash", "usd", 0).json()
+        _entry(b, usd["id"], "inflow", 99, "usd", key=SALARY)  # another account's entry stays out
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"])
+        j = r.json() if r.status_code == 200 else {}
+        ids = [i["id"] for i in j.get("items", [])]
+        check(r.status_code == 200 and ids[0] == e5 and ids[1] == e4 and set(ids[2:4]) == {e2, e3} and ids[4] == e1
+              and len(ids) == 5 and j["next"] is None,
+              "history: newest first (date, created_at, id), only this account, no next cursor", (r.status_code, ids))
+        by = {i["id"]: i["running_balance"] for i in j.get("items", [])}
+        order = [i["id"] for i in reversed(j.get("items", []))]
+        expected, run = {}, 1000.0
+        amounts = {e1: 500, e2: -200, e3: -50, e4: 25, e5: -5}
+        for eid in order:
+            run += amounts[eid]
+            expected[eid] = run
+        check(by == expected and by.get(e5) == 1270 and "main_category" in j["items"][0]
+              and j["items"][0]["amount"] == 5,
+              "history: running_balance is the account's balance just after each row (opening included); items are "
+              "transaction responses", (by, expected))
+
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"limit": 2})
+        p1 = r.json()
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"limit": 2, "before": p1["next"]})
+        p2 = r.json()
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"limit": 2, "before": p2["next"]})
+        p3 = r.json()
+        paged = [i["id"] for p in (p1, p2, p3) for i in p["items"]]
+        check(paged == ids and len(p1["items"]) == 2 and len(p2["items"]) == 2 and len(p3["items"]) == 1
+              and p1["next"] and p2["next"] and p3["next"] is None,
+              "history: paging by cursor walks every row once, in order, and the last page has next null",
+              (paged, ids, p1["next"], p3["next"]))
+        pb = {i["id"]: i["running_balance"] for p in (p1, p2, p3) for i in p["items"]}
+        check(pb == by, "history: running_balance is the same on every page")
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"before": "garbage!"})
+        check(r.status_code == 422 and _code(r) == "account_cursor_invalid", "history: a bad cursor is 422",
+              (r.status_code, r.text[:200]))
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"limit": 0})
+        check(r.status_code == 422, "history: limit 0 is 422")
+        r = c.get(f"/api/accounts/{usd['id']}/history", headers=u["h"])
+        check(r.status_code == 200 and [i["running_balance"] for i in r.json()["items"]] == [99],
+              "history: another account's history is its own")
+
+        # the family wallet: payment legs stay out of items but count in running_balance
+        c.post("/api/family", headers=u["h"], json={"name": f"Hist fam {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", u["id"])
+        if not fam:
+            check(False, "history: setup, a family")
+            return
+        families.append(fam[0]["id"])
+        fb = fam[0]["book"]
+        r = c.post("/api/transactions", headers={**u["h"], "X-Book": "family"},
+                   json={"type": "inflow", "category_id": _cat(SALARY)["id"], "date": "2026-11-01T09:00:00",
+                         "amount": 1000, "currency": "mmk"})
+        wallet = db.sql("SELECT id FROM accounts WHERE book_id = %s", fb)[0]["id"]
+        pay = str(uuid.uuid4())
+        db.sql("INSERT INTO money_moves (id, kind, created_by) VALUES (%s, 'family_payment', %s)", pay, u["id"])
+        leg = _entry(fb, wallet, "inflow", 300, when=datetime(2026, 11, 2, 9), move=pay,
+                     key="inflow:transfer/family_wallet")
+        spend = _entry(fb, wallet, "outflow", 300, when=datetime(2026, 11, 2, 10))
+        own = str(uuid.uuid4())
+        db.sql("INSERT INTO money_moves (id, kind, created_by) VALUES (%s, 'family_wallet', %s)", own, u["id"])
+        dep = _entry(fb, wallet, "inflow", 40, when=datetime(2026, 11, 3, 9), move=own,
+                     key="inflow:transfer/family_wallet")
+        r = c.get(f"/api/accounts/{wallet}/history", headers=u["h"])
+        items = r.json()["items"] if r.status_code == 200 else []
+        first = db.sql("SELECT id FROM transactions WHERE account_id = %s AND move_id IS NULL AND type = 'inflow'",
+                       wallet)
+        check([i["id"] for i in items] == [dep, spend] + [x["id"] for x in first],
+              "history: the wallet's history leaves out family_payment legs, keeps other moves", items)
+        rb = {i["id"]: i["running_balance"] for i in items}
+        check(rb.get(spend) == 1000 and rb.get(dep) == 1040,
+              "history: legs left out are still counted in running_balance (1000 + 300 - 300, then +40)", rb)
+        check(leg not in rb, "history: the payment leg is not in items")
+        r = c.get(f"/api/accounts/{acc['id']}/history", headers={**u["h"], "X-Book": "family"})
+        check(r.status_code == 200 and len(r.json()["items"]) == 5,
+              "history: a personal account's history ignores X-Book")
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+def section_default_pick():
+    """default_account now that accounts can be archived and reordered (Task 1 review, M6), and the wallet is
+    never touched by the personal-account routes."""
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made, families = [], []
+    try:
+        u = _person(c, tag, made)
+        a1 = _acct(c, u, "First", "cash", "usd").json()
+        a2 = _acct(c, u, "Second", "bank", "usd").json()
+        a3 = _acct(c, u, "Third", "other", "usd").json()
+
+        def post():
+            r = c.post("/api/transactions", headers=u["h"], json={"type": "outflow", "category_id": _cat(GROC)["id"],
+                                                                  "date": _day(), "amount": 1, "currency": "usd"})
+            return db.sql("SELECT account_id FROM transactions WHERE id = %s", r.json()["id"])[0]["account_id"] \
+                if r.status_code == 200 else r.text[:100]
+
+        check(post() == a1["id"], "default_pick: with no last-used account the first by position is picked")
+        c.put("/api/accounts/order", headers=u["h"], json={"ids": [a3["id"], a1["id"], a2["id"]]})
+        check(post() == a3["id"], "default_pick: after reordering the new first by position is picked")
+        c.post(f"/api/accounts/{a3['id']}/archive", headers=u["h"])
+        check(post() == a1["id"], "default_pick: an archived account is skipped")
+        c.post(f"/api/accounts/{a1['id']}/archive", headers=u["h"])
+        c.post(f"/api/accounts/{a2['id']}/archive", headers=u["h"])
+        got = post()
+        names = [a["name"] for a in _accounts(u["book"]) if a["id"] == got]
+        check(names == ["Cash"], "default_pick: with every account archived a new Cash account is made", names)
+
+        # the family wallet through the personal-account routes
+        c.post("/api/family", headers=u["h"], json={"name": f"Pick fam {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", u["id"])
+        if not fam:
+            check(False, "default_pick: setup, a family")
+            return
+        families.append(fam[0]["id"])
+        c.post("/api/transactions", headers={**u["h"], "X-Book": "family"},
+               json={"type": "inflow", "category_id": _cat(SALARY)["id"], "date": _day(), "amount": 10,
+                     "currency": "mmk"})
+        wallet = db.sql("SELECT id FROM accounts WHERE book_id = %s", fam[0]["book"])[0]["id"]
+        bad = []
+        for verb, tail, body in (("post", "/archive", None), ("post", "/restore", None), ("patch", "", {"name": "x"}),
+                                 ("delete", "", None)):
+            r = getattr(c, verb)(f"/api/accounts/{wallet}{tail}", headers=u["h"], **({"json": body} if body else {}))
+            if r.status_code != 404 or _code(r) != "account_not_found":
+                bad.append((verb, tail, r.status_code, r.text[:80]))
+        r = c.put("/api/accounts/order", headers=u["h"], json={"ids": [wallet]})
+        check(not bad and r.status_code == 422,
+              "default_pick: archive, restore, rename and delete on the family wallet id are 404 account_not_found "
+              "(and it is no part of the order)", (bad, r.status_code))
+        check(db.sql("SELECT archived_at, name FROM accounts WHERE id = %s", wallet)[0]
+              == {"archived_at": None, "name": "Family wallet"}, "default_pick: the wallet is untouched")
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+SECTIONS = {"migration": section_migration, "default_account": section_default_account, "crud": section_crud,
+            "balance": section_balance, "correction": section_correction, "history": section_history,
+            "default_pick": section_default_pick}
 
 
 def main():

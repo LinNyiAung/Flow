@@ -10,6 +10,7 @@ import account_guard
 from ai_chatbot import financial_chatbot
 from plans.access import LOCKED, PlanError, effective_plan, user_language
 from plans.catalog import PAID_PLANS
+from sql import accounts as accounts_db
 from sql import books as books_db
 from sql import goals as goals_db
 from sql import transactions as transactions_db
@@ -171,15 +172,16 @@ def ensure_utc_datetime(dt) -> datetime:
 async def get_book_balance(book_id: str, currency: Optional[str] = None) -> dict:
     """
     Per-currency balance of a book, computed live (exact SQL sums over indexed rows; nothing cached,
-    so it can never be stale): balance = inflow - outflow + transfers in - transfers out, available = balance - goals.
-    total_inflow / total_outflow are income and spending only (transfers between a personal wallet and the family
-    wallet are neither). A book with no entries shows its settings person's default currency (books_db.book_profile:
+    so it can never be stale): balance = the sum of the book's accounts in that currency (each its opening balance plus
+    every entry on it, moves' legs included), available = balance - goals. total_inflow / total_outflow are income and
+    spending only (moves between accounts are neither). A currency with an account but no entries is listed. A book with no entries shows its settings person's default currency (books_db.book_profile:
     a family book's owner); no such book: {"balances": {}}.
     """
     tx_map = {res["currency"]: res for res in await transactions_db.currency_totals(book_id)}
     allocated_map = {g["_id"]: g["total_allocated"] for g in await goals_db.allocated_by_currency(book_id)}
+    account_map = await accounts_db.currency_balances(book_id)
 
-    all_currencies = set(tx_map) | set(allocated_map)
+    all_currencies = set(tx_map) | set(allocated_map) | set(account_map)
     if not all_currencies:  # nothing recorded (rows always belong to a book, so only now can it be no book at all)
         if await books_db.get_book_row(book_id) is None:
             return {"balances": {}}
@@ -192,7 +194,7 @@ async def get_book_balance(book_id: str, currency: Optional[str] = None) -> dict
         allocated = allocated_map.get(curr, 0)
         total_inflow = tx_data.get("total_inflow", 0)
         total_outflow = tx_data.get("total_outflow", 0)
-        balance = total_inflow - total_outflow + tx_data.get("transfer_in", 0) - tx_data.get("transfer_out", 0)
+        balance = float(account_map.get(curr, 0))
         balances[curr] = {
             "currency": curr,
             "balance": balance,

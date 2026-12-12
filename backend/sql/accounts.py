@@ -8,14 +8,16 @@ account in that currency, else the first by position, else a new "Cash" account;
 made here are race-safe: the insert does nothing on a unique-index conflict and the row is selected again.
 """
 import uuid
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select, text
+from sqlalchemy import case, delete, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from sql.db import execute, fetch_all, fetch_one, fetch_value
-from sql.docs import row_to_doc
-from sql.tables import accounts as a, books
+from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction
+from sql.docs import row_to_doc, transaction_doc
+from sql.tables import accounts as a, books, money_moves, transactions as t
 
 DEFAULT_CASH_NAME = "Cash"
 FAMILY_WALLET_NAME = "Family wallet"
@@ -67,3 +69,101 @@ async def list_accounts(book_id: str) -> List[Dict[str, Any]]:
     """Every account of the book, archived ones included, in display order."""
     rows = await fetch_all(select(a).where(a.c.book_id == book_id).order_by(a.c.position, a.c.created_at, a.c.id))
     return [row_to_doc(r) for r in rows]
+
+
+# ------------------------------------------------------------------ balances
+def _signed():
+    """An entry's effect on its account: + for an inflow, - for an outflow."""
+    return case((t.c.type == "inflow", t.c.amount), else_=-t.c.amount)
+
+
+async def account_balances(book_id: str) -> Dict[str, Decimal]:
+    """{account id: opening balance + every entry on it (legs included)} for each account of the book, archived ones
+    too, in one grouped query."""
+    stmt = (select(a.c.id.label("id"), (a.c.opening_balance + func.coalesce(func.sum(_signed()), 0)).label("balance"))
+            .select_from(a.outerjoin(t, t.c.account_id == a.c.id)).where(a.c.book_id == book_id).group_by(a.c.id))
+    return {row["id"]: row["balance"] for row in await fetch_all(stmt)}
+
+
+async def currency_balances(book_id: str) -> Dict[str, Decimal]:
+    """{currency: the sum of the book's account balances in it}: includes currencies that have accounts but no
+    entries."""
+    per_account = (select(a.c.currency.label("currency"),
+                          (a.c.opening_balance + func.coalesce(func.sum(_signed()), 0)).label("balance"))
+                   .select_from(a.outerjoin(t, t.c.account_id == a.c.id)).where(a.c.book_id == book_id)
+                   .group_by(a.c.id, a.c.currency, a.c.opening_balance).subquery())
+    stmt = (select(per_account.c.currency, func.sum(per_account.c.balance).label("balance"))
+            .group_by(per_account.c.currency))
+    return {row["currency"]: row["balance"] for row in await fetch_all(stmt)}
+
+
+async def account_balance(account_id: str) -> Decimal:
+    stmt = (select(a.c.opening_balance + func.coalesce(func.sum(_signed()), 0))
+            .select_from(a.outerjoin(t, t.c.account_id == a.c.id)).where(a.c.id == account_id)
+            .group_by(a.c.id))
+    return (await fetch_value(stmt)) or Decimal("0.00")
+
+
+async def has_entries(account_id: str) -> bool:
+    return bool(await fetch_value(select(exists().where(t.c.account_id == account_id))))
+
+
+# ------------------------------------------------------------------ writes
+async def create_account(book_id: str, kind: str, name: str, currency: str, opening_balance: Decimal) -> str:
+    """Insert a personal account at the end of the book's list; IntegrityError when the name is taken (see
+    uq_accounts_book_name)."""
+    account_id = str(uuid.uuid4())
+    await execute(insert(a).values(id=account_id, book_id=book_id, kind=kind, name=name, currency=currency,
+                                   opening_balance=opening_balance, position=_next_position(book_id)))
+    return account_id
+
+
+async def update_account(account_id: str, fields: Dict[str, Any]) -> None:
+    """Set columns (name, kind, currency, opening_balance); IntegrityError when the name is taken."""
+    await execute(update(a).where(a.c.id == account_id).values(**fields))
+
+
+async def set_archived(account_id: str, archived: bool) -> None:
+    """Archive, or restore; IntegrityError on a restore into a taken name."""
+    await execute(update(a).where(a.c.id == account_id).values(archived_at=func.now() if archived else None))
+
+
+async def delete_account(account_id: str) -> int:
+    return await execute(delete(a).where(a.c.id == account_id))
+
+
+async def non_archived_ids(book_id: str) -> List[str]:
+    rows = await fetch_all(select(a.c.id).where(a.c.book_id == book_id, a.c.archived_at.is_(None)))
+    return [r["id"] for r in rows]
+
+
+async def set_order(book_id: str, ids: List[str]) -> None:
+    """The non-archived accounts take positions 0.. in `ids` order; archived ones follow, keeping their order."""
+    archived = await fetch_all(select(a.c.id).where(a.c.book_id == book_id, a.c.archived_at.is_not(None))
+                               .order_by(a.c.position, a.c.created_at, a.c.id))
+    async with transaction() as conn:
+        for position, account_id in enumerate(ids + [r["id"] for r in archived]):
+            await conn.execute(update(a).where(a.c.id == account_id).values(position=position))
+
+
+# ------------------------------------------------------------------ history
+async def history(account_id: str, limit: int, before: Optional[Tuple[datetime, datetime, str]],
+                  hide_payment_legs: bool) -> List[Dict[str, Any]]:
+    """The account's entries newest first (date, created_at, id), each with `running_balance`, the account's balance
+    just after it (the opening balance plus every entry up to and including it). `before` is the (date, created_at,
+    id) of the last row of the previous page. `hide_payment_legs` leaves out the legs of family_payment moves (the
+    family wallet's), which still count in the running balance."""
+    from sql.transactions import _select_tx  # here: sql.transactions imports this module for default_account
+
+    opening = select(a.c.opening_balance).where(a.c.id == account_id).scalar_subquery()
+    running = (opening + func.sum(_signed()).over(order_by=(t.c.date, t.c.created_at, t.c.id))).label("running_balance")
+    payment_leg = exists().where(money_moves.c.id == t.c.move_id, money_moves.c.kind == "family_payment") \
+        .label("payment_leg")
+    inner = _select_tx().add_columns(running, payment_leg).where(t.c.account_id == account_id).subquery()
+    stmt = select(inner)
+    if hide_payment_legs:
+        stmt = stmt.where(inner.c.payment_leg.is_(False))
+    if before is not None:
+        stmt = stmt.where(tuple_(inner.c.date, inner.c.created_at, inner.c.id) < tuple_(*before))
+    stmt = stmt.order_by(inner.c.date.desc(), inner.c.created_at.desc(), inner.c.id.desc()).limit(limit)
+    return [transaction_doc({k: v for k, v in row.items() if k != "payment_leg"}) for row in await fetch_all(stmt)]
