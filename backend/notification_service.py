@@ -825,7 +825,7 @@ async def budget_now_active_for_book(book_id: str, today: date, tz: tzinfo) -> N
     from budget_service import refresh_budget_state_if_stale  # local: avoid import cycle
 
     lookback_start = today - timedelta(days=BUDGET_NOW_ACTIVE_LOOKBACK_DAYS)
-    for budget in await budgets_db.now_active_candidates(book_id, lookback_start, today):
+    for budget in await budgets_db.now_active_candidates(book_id, lookback_start, today, tz=tz):
         try:
             if budget.get("status") == "upcoming":
                 # Persist the real status; the recompute itself sends the notification.

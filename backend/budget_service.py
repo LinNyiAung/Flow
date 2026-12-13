@@ -23,6 +23,7 @@ from sql.categories import load_index
 from budget_models import (
     BudgetPeriod, CategoryBudget, CategoryBudgetIn, AIBudgetSuggestion, BudgetStatus
 )
+from budget_status import RUNNING_BUDGET_STATUSES, calculate_budget_status, derive_budget_state, is_budget_active  # noqa: F401  (re-exported)
 from budget_categories import allocation_key, allocation_label, is_main_line, line_fields, split_legacy_label
 from category_index import CategoryIndex
 from ai_providers import runner as _runner
@@ -748,68 +749,6 @@ def _window(start_date, end_date) -> Dict[str, datetime]:
     return {"date_from": date_from, "date_to": date_to}
 
 
-def calculate_budget_status(
-    budget: Dict,
-    current_date: datetime,
-    tz: tzinfo,
-    total_budget: Optional[float] = None,
-    total_spent: Optional[float] = None,
-) -> BudgetStatus:
-    """
-    Calculate the current status of a budget.
-
-    current_date is a real instant (e.g. datetime.now(UTC)); its date in the book's zone `tz` ("today",
-    user_zones.book_zone) is compared with the budget's start date and inclusive end date.
-
-    total_budget / total_spent override the (possibly stale) values stored in `budget`;
-    callers that just recomputed spending must pass the fresh totals. Category
-    `is_exceeded` flags are read from budget["category_budgets"], so update them first.
-    """
-    today = local_today(tz, current_date)
-
-    # Check if budget hasn't started yet
-    if today < as_calendar_date(budget["start_date"]):
-        return BudgetStatus.UPCOMING
-
-    # Check if budget period has ended (its end date is its last day)
-    if today > as_calendar_date(budget["end_date"]):
-        return BudgetStatus.COMPLETED
-
-    if total_budget is None:
-        total_budget = budget.get("total_budget", 0) or 0
-    if total_spent is None:
-        total_spent = budget.get("total_spent", 0) or 0
-
-    if round(total_spent, 2) > round(total_budget, 2):
-        return BudgetStatus.EXCEEDED
-
-    # Check individual categories
-    for cat_budget in budget.get("category_budgets", []):
-        if cat_budget.get("is_exceeded", False):
-            return BudgetStatus.EXCEEDED
-
-    return BudgetStatus.ACTIVE
-
-
-def is_budget_active(budget: Dict, current_date: datetime, tz: tzinfo) -> bool:
-    """Check if a budget is running today: start_date <= today <= end_date.
-
-    current_date is a real instant; "today" is its date in the book's zone `tz` (see calculate_budget_status).
-    """
-    today = local_today(tz, current_date)
-    return as_calendar_date(budget["start_date"]) <= today <= as_calendar_date(budget["end_date"])
-
-
-def derive_budget_state(budget: Dict, tz: tzinfo, current_date: Optional[datetime] = None) -> Dict:
-    """Date + spend derived {"status": str, "is_active": bool} for a stored budget document, "today" in the book's
-    zone `tz`."""
-    now = current_date or datetime.now(timezone.utc)
-    return {
-        "status": calculate_budget_status(budget, now, tz).value,
-        "is_active": is_budget_active(budget, now, tz),
-    }
-
-
 async def refresh_budget_state_if_stale(budget: Dict, tz: Optional[tzinfo] = None) -> Dict:
     """
     Make sure a budget's status/is_active reflect the current date (expired budgets must
@@ -843,12 +782,6 @@ async def refresh_budget_state_if_stale(budget: Dict, tz: Optional[tzinfo] = Non
     except Exception:
         pass
     return patched
-
-
-# A budget is "running" (counts as the user's current budget for chat, insights and
-# "ending soon" alerts) when today in the book's zone is inside its date window AND its
-# status is active or exceeded. Exceeded budgets are still running.
-RUNNING_BUDGET_STATUSES = (BudgetStatus.ACTIVE.value, BudgetStatus.EXCEEDED.value)
 
 
 def is_budget_running(budget: Dict, tz: tzinfo, current_date: Optional[datetime] = None) -> bool:
@@ -917,7 +850,7 @@ async def update_budget_spent_amounts(
             if attempt == 0 and budget_doc:
                 budget = budget_doc
             else:
-                budget = await budgets_db.get_budget(budget_id, book_id)
+                budget = await budgets_db.get_budget(budget_id, book_id, tz=tz)
 
             if not budget:
                 return
@@ -929,11 +862,11 @@ async def update_budget_spent_amounts(
             # stored percentages (the update route preserves them for categories that
             # already existed), so threshold alerts only fire on an actual crossing.
             # Categories that are new to the budget have no previous value -> 0.
-            old_total_percentage = budget.get("percentage_used") or 0
-            old_category_percentages = {
-                allocation_key(cat): (cat.get("percentage_used") or 0)
-                for cat in budget["category_budgets"]
-            }
+            # (Until the stored figures go: a document now carries the figures worked out from the entries, so the
+            # previous ones are read from the stored columns.)
+            stored = await budgets_db.stored_state(budget_id)
+            old_total_percentage = stored["percentage_used"]
+            old_category_percentages = stored["line_percentages"]
 
             budget_currency = budget.get("currency", "usd")
 
@@ -1047,7 +980,7 @@ async def update_budget_spent_amounts(
                 # "budget now active" notification (deduped by the started_notified flag).
                 if (
                     is_active
-                    and budget.get("status") == BudgetStatus.UPCOMING.value
+                    and stored["status"] == BudgetStatus.UPCOMING.value
                     and not budget.get("started_notified")
                 ):
                     try:
@@ -1061,7 +994,7 @@ async def update_budget_spent_amounts(
                     and status_enum == BudgetStatus.COMPLETED
                     and budget.get("auto_create_enabled")
                 ):
-                    updated_budget = await budgets_db.get_budget(budget_id, book_id)
+                    updated_budget = await budgets_db.get_budget(budget_id, book_id, tz=tz)
                     try:
                         if updated_budget:
                             task = asyncio.get_running_loop().create_task(auto_create_next_budget(updated_budget))
@@ -1128,7 +1061,7 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
     A failure to load the candidates raises (the tick retries the run).
     """
     stats = {"candidates": 0, "created": 0, "skipped": 0, "not_created": 0, "failed": 0, "already_rolled_over": 0}
-    unmarked = await budgets_db.rollover_candidates(book_id, today)
+    unmarked = await budgets_db.rollover_candidates(book_id, today, tz=tz)
 
     candidates = []
     for budget in unmarked:
@@ -1155,7 +1088,7 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
                 await update_budget_spent_amounts(
                     book_id, budget_id, budget_doc=dict(budget), trigger_auto_create=False, tz=tz
                 )
-                budget = await budgets_db.get_budget(budget_id, book_id) or budget
+                budget = await budgets_db.get_budget(budget_id, book_id, tz=tz) or budget
             if budget.get("status") != BudgetStatus.COMPLETED.value or not budget.get("auto_create_enabled"):
                 stats["skipped"] += 1
                 continue

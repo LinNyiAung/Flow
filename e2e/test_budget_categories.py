@@ -274,11 +274,18 @@ def _put_keeps_each_lines_spent(create, P):
           (r.status_code, r.text[:200]))
     if not bid:
         return
-    seeded = {None: (Decimal("30.00"), Decimal("10.00"), False), SUB1: (Decimal("120.00"), Decimal("120.00"), True)}
-    for sub, (spent, pct, exceeded) in seeded.items():
-        db.sql("UPDATE budget_allocations SET spent_amount = %s, percentage_used = %s, is_exceeded = %s "
-               "WHERE budget_id = %s AND category_id = %s",
-               spent, pct, exceeded, bid, _line_ids(K_MAIN1, K_SUB1 if sub else None)["category_id"])
+    # A budget's figures are worked out from the entries when read, so the carried-over figures are seeded with
+    # entries (SQL: no recount): Groceries 120 and Restaurants 30. The main line (all of Food) reads 150 of 300, the sub
+    # line 120 of 100.
+    import httpx
+    acct = httpx.post(f"{BASE}/api/accounts", headers=P["h"], timeout=60,
+                      json={"name": "BC cash", "kind": "cash", "currency": "usd", "opening_balance": 0}).json()["id"]
+    when = datetime.now(UTC).replace(day=2, hour=12, minute=0, second=0, microsecond=0, tzinfo=None)
+    for key, amount in ((K_SUB1, 120), ("outflow:food_daily_living/restaurants", 30)):
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = %s), %s, 'usd', %s, %s)",
+               str(uuid.uuid4()), P["book"], key, Decimal(amount), when, acct)
+    seeded = {None: (Decimal("150.00"), Decimal("50.00"), False), SUB1: (Decimal("120.00"), Decimal("120.00"), True)}
 
     async def put():
         import budget_routes as br

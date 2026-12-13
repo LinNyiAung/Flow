@@ -4,14 +4,14 @@ Documents keep the shape the budget code was written for: a budget dict with a
 "category_budgets" list. Writing "category_budgets" replaces the allocation rows in the
 same transaction as the budget row.
 """
-from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Sequence
+from datetime import date, datetime, time, timezone, tzinfo
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import case, delete, exists, func, insert, or_, select, update
+from sqlalchemy import case, cast, delete, exists, func, insert, literal_column, null, or_, select, union_all, update
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction
 from sql.docs import allocation_rows, budget_doc, budget_row
-from sql.tables import budget_allocations as a, budgets as b, categories
+from sql.tables import budget_allocations as a, budgets as b, categories, transactions as t
 from tz_utils import as_calendar_date
 
 _ANY = object()
@@ -45,52 +45,141 @@ def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
     return values
 
 
-async def _docs(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Attach allocations to budget rows (one query for all of them)."""
+# What the figures count (docs/superpowers/specs/2026-12-13-budget-figures-design.md): the budget's book, outflows in
+# its currency that are no move leg, dated within its days (the naive wall-clock range [start 00:00:00, end
+# 23:59:59.999999], that is before the midnight after its last day).
+_tx_cat = categories.alias("sp_cat")
+_COUNTED = (
+    (t.c.book_id == b.c.book_id) & (t.c.type == "outflow") & (t.c.currency == b.c.currency) & t.c.move_id.is_(None)
+    & (t.c.date >= b.c.start_date) & (t.c.date < b.c.end_date + literal_column("INTERVAL '1 day'"))
+)
+# An entry belongs to a line when it has the line's category (a sub line), or is under it (a main-only line).
+_ON_LINE = or_(_tx_cat.c.id == a.c.category_id, _tx_cat.c.parent_id == a.c.category_id)
+
+
+async def spend_by_budget(budgets: Sequence[Dict[str, Any]]) -> Dict[str, Tuple[Dict[str, float], float]]:
+    """{budget id: ({line category_id: spent}, total spent)} worked out from the entries, in one query for all the
+    budgets. A main-only line counts every sub of its main; a sub line only its own. The total counts an entry once, if
+    it is on any line (a main line and its own sub line together do not count it twice). Lines and totals with no
+    spending are 0."""
+    ids = [bd.get("_id") or bd.get("id") for bd in budgets]
+    result: Dict[str, Tuple[Dict[str, float], float]] = {i: ({}, 0.0) for i in ids}
+    if not ids:
+        return result
+    line_type = a.c.category_id.type
+    per_line = (select(b.c.id.label("budget_id"), a.c.category_id.label("line"), func.sum(t.c.amount).label("spent"))
+                .select_from(b.join(a, a.c.budget_id == b.c.id).join(t, _COUNTED)
+                             .join(_tx_cat, _tx_cat.c.id == t.c.category_id))
+                .where(b.c.id.in_(ids), _ON_LINE).group_by(b.c.id, a.c.category_id))
+    on_any_line = exists().where(a.c.budget_id == b.c.id, _ON_LINE)
+    total = (select(b.c.id.label("budget_id"), cast(null(), line_type).label("line"), func.sum(t.c.amount).label("spent"))
+             .select_from(b.join(t, _COUNTED).join(_tx_cat, _tx_cat.c.id == t.c.category_id))
+             .where(b.c.id.in_(ids), on_any_line).group_by(b.c.id))
+    for row in await fetch_all(union_all(per_line, total)):
+        lines = result[row["budget_id"]][0]
+        amount = round(float(row["spent"] or 0), 2)
+        if row["line"] is None:
+            result[row["budget_id"]] = (lines, amount)
+        else:
+            lines[row["line"]] = amount
+    return result
+
+
+def _attach_figures(doc: Dict[str, Any], line_spent: Dict[str, float], total_spent: float, tz: tzinfo,
+                    now: datetime) -> None:
+    """Set the figures and the status on a budget document: each line's spent, percentage and is_exceeded first, then
+    the totals, then the status (which reads both). The stored columns, while they still exist, are overwritten."""
+    from budget_status import calculate_budget_status, is_budget_active  # the status code sits above the data layer
+    for line in doc["category_budgets"]:
+        allocated = float(line["allocated_amount"] or 0)
+        spent = line_spent.get(line["category_id"], 0.0)
+        line["spent_amount"] = spent
+        line["percentage_used"] = round(spent / allocated * 100, 2) if allocated > 0 else 0.0
+        line["is_exceeded"] = spent > allocated
+    total_budget = float(doc["total_budget"] or 0)
+    doc["total_spent"] = total_spent
+    doc["remaining_budget"] = round(total_budget - total_spent, 2)
+    doc["percentage_used"] = round(total_spent / total_budget * 100, 2) if total_budget > 0 else 0.0
+    doc["status"] = calculate_budget_status(doc, now, tz, total_budget=total_budget, total_spent=total_spent).value
+    doc["is_active"] = is_budget_active(doc, now, tz)
+
+
+async def _docs(rows: Sequence[Dict[str, Any]], tz: Optional[tzinfo] = None,
+                today: Optional[date] = None) -> List[Dict[str, Any]]:
+    """Budget documents of the rows: the allocations (one query for all of them), the figures worked out from the entries
+    (one query), and the status on the book's day: `tz` for every row, or each distinct book's zone
+    (user_zones.book_zone, once per call). `today`: the day a daily job is running for (its own clock) instead of the
+    real day."""
     if not rows:
         return []
+    from user_zones import book_zone  # imported here: user_zones reads books, families and users through sql
     allocations: Dict[str, List[Dict[str, Any]]] = {r["id"]: [] for r in rows}
     for alloc in await fetch_all(_select_allocations().where(a.c.budget_id.in_(list(allocations)))):
         allocations[alloc["budget_id"]].append(alloc)
-    return [budget_doc(r, allocations[r["id"]]) for r in rows]
+    docs = [budget_doc(r, allocations[r["id"]]) for r in rows]
+    spend = await spend_by_budget(rows)
+    zones: Dict[str, tzinfo] = {}
+    now = datetime.now(timezone.utc)
+    for doc in docs:
+        zone = tz
+        if zone is None:
+            if doc["book_id"] not in zones:
+                zones[doc["book_id"]] = await book_zone(doc["book_id"])
+            zone = zones[doc["book_id"]]
+        line_spent, total_spent = spend[doc["_id"]]
+        at = datetime.combine(today, time(12, 0), tzinfo=zone) if today else now  # noon of that day in the zone
+        _attach_figures(doc, line_spent, total_spent, zone, at)
+    return docs
 
 
-async def _list(stmt) -> List[Dict[str, Any]]:
-    return await _docs(await fetch_all(stmt))
+async def _list(stmt, tz: Optional[tzinfo] = None, today: Optional[date] = None) -> List[Dict[str, Any]]:
+    return await _docs(await fetch_all(stmt), tz, today)
 
 
 # ------------------------------------------------------------------ reads
-async def get_budget(budget_id: str, book_id: str) -> Optional[Dict[str, Any]]:
-    """The budget, only if it is in `book_id` (always given: a budget is read through its book)."""
+async def get_budget(budget_id: str, book_id: str, *, tz: Optional[tzinfo] = None) -> Optional[Dict[str, Any]]:
+    """The budget, only if it is in `book_id` (always given: a budget is read through its book). Every read here
+    returns documents with their figures and status worked out now, on the book's day (`tz`, default the book's zone)."""
     stmt = select(b).where(b.c.id == budget_id, b.c.book_id == book_id)
-    docs = await _list(stmt)
+    docs = await _list(stmt, tz)
     return docs[0] if docs else None
+
+
+async def stored_state(budget_id: str) -> Dict[str, Any]:
+    """The budget's stored status, percentage and lines' percentages (the columns the old recount writes; they go with
+    it). The recount compares its new figures with these to find a crossed alert threshold: a document carries the
+    figures worked out now."""
+    row = await fetch_one(select(b.c.status, b.c.percentage_used).where(b.c.id == budget_id))
+    lines = await fetch_all(select(a.c.category_id, a.c.percentage_used).where(a.c.budget_id == budget_id))
+    return {"status": row["status"] if row else None,
+            "percentage_used": float(row["percentage_used"] or 0) if row else 0,
+            "line_percentages": {x["category_id"]: float(x["percentage_used"] or 0) for x in lines}}
 
 
 async def budget_currency(budget_id: str) -> Optional[str]:
     return await fetch_value(select(b.c.currency).where(b.c.id == budget_id))
 
 
-async def list_budgets(book_id: str, *, currency: Optional[str] = None,
-                       period: Optional[str] = None) -> List[Dict[str, Any]]:
+async def list_budgets(book_id: str, *, currency: Optional[str] = None, period: Optional[str] = None,
+                       tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
     """The book's budgets, newest first."""
     stmt = select(b).where(b.c.book_id == book_id)
     if currency is not None:
         stmt = stmt.where(b.c.currency == currency)
     if period is not None:
         stmt = stmt.where(b.c.period == period)
-    return await _list(stmt.order_by(b.c.created_at.desc(), b.c.id))
+    return await _list(stmt.order_by(b.c.created_at.desc(), b.c.id), tz)
 
 
-async def budgets_overlapping(book_id: str, start: date, end: date,
-                              currency: Optional[str] = None) -> List[Dict[str, Any]]:
+async def budgets_overlapping(book_id: str, start: date, end: date, currency: Optional[str] = None, *,
+                              tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
     """Budgets whose days overlap the days [start, end] (start == end: budgets running on that day), newest first. A
     datetime counts as its date."""
     start, end = as_calendar_date(start), as_calendar_date(end)
     stmt = select(b).where(b.c.book_id == book_id, b.c.start_date <= end, b.c.end_date >= start)
     if currency is not None:
         stmt = stmt.where(b.c.currency == currency)
-    return await _list(stmt.order_by(b.c.created_at.desc(), b.c.id))
+    return await _list(stmt.order_by(b.c.created_at.desc(), b.c.id), tz)
 
 
 async def created_since(book_id: str, start: date, end: date, since: datetime) -> bool:
@@ -135,15 +224,15 @@ async def find_existing_next(book_id: str, parent_id: str, name: str, period: st
     return {"_id": row["id"], "parent_budget_id": row["parent_budget_id"]} if row else None
 
 
-async def rollover_candidates(book_id: str, today: date) -> List[Dict[str, Any]]:
+async def rollover_candidates(book_id: str, today: date, *, tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
     """The book's auto-create budgets whose last day is before `today` and that have no next budget yet."""
     return await _list(select(b).where(b.c.book_id == book_id, b.c.auto_create_enabled.is_(True),
                                        b.c.end_date < as_calendar_date(today),
-                                       b.c.rolled_over_to.is_(None)).order_by(b.c.end_date, b.c.id))
+                                       b.c.rolled_over_to.is_(None)).order_by(b.c.end_date, b.c.id), tz, as_calendar_date(today))
 
 
-async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_start: date,
-                                 window_end: date) -> List[Dict[str, Any]]:
+async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_start: date, window_end: date, *,
+                                 tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
     """The books' budgets that have started by `today` and whose last day is in [window_start, window_end], whatever
     their stored status: that is kept on the book's clock (a family's owner), so a member behind the owner can still be
     on a budget's last day when it already reads "completed" (the caller checks the dates on the person's calendar)."""
@@ -152,16 +241,19 @@ async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_st
     return await _list(select(b).where(
         b.c.book_id.in_(list(book_ids)),
         b.c.start_date <= as_calendar_date(today), b.c.end_date >= as_calendar_date(window_start), b.c.end_date <= as_calendar_date(window_end),
-    ).order_by(b.c.end_date, b.c.id))
+    ).order_by(b.c.end_date, b.c.id), tz)
 
 
-async def now_active_candidates(book_id: str, lookback_start: date, today: date) -> List[Dict[str, Any]]:
-    """The book's not yet announced budgets that started in [lookback_start, today] and are still running today."""
+async def now_active_candidates(book_id: str, lookback_start: date, today: date, *,
+                                tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
+    """The book's not yet announced budgets that started in [lookback_start, today] and are still running today (read
+    status upcoming, active or exceeded: not completed, on the book's day)."""
     today = as_calendar_date(today)
-    return await _list(select(b).where(
-        b.c.book_id == book_id, b.c.status.in_(RUNNING_OR_UPCOMING), b.c.started_notified.is_(False),
+    docs = await _list(select(b).where(
+        b.c.book_id == book_id, b.c.started_notified.is_(False),
         b.c.start_date >= as_calendar_date(lookback_start), b.c.start_date <= today, b.c.end_date >= today,
-    ).order_by(b.c.start_date, b.c.id))
+    ).order_by(b.c.start_date, b.c.id), tz, today)
+    return [d for d in docs if d["status"] in RUNNING_OR_UPCOMING]
 
 
 # ------------------------------------------------------------------ writes
