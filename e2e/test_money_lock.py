@@ -30,7 +30,7 @@ def tx(book_id, amount, type_="inflow"):
     now = datetime.now(UTC)
     return {"_id": str(uuid.uuid4()), "book_id": book_id, "type": type_, "category_id": _salary_id(),
             "main_category": "Employment Income", "sub_category": "Salary", "amount": amount, "currency": "usd", "date": now, "description": "lock test",
-            "created_at": now, "updated_at": now, "recurrence": None}
+            "created_at": now, "updated_at": now}
 
 
 async def hold(book_id):

@@ -118,15 +118,6 @@ transactions = Table(
     Column("currency", Text, nullable=False, server_default="usd"),
     Column("date", WALL_CLOCK, nullable=False),
     Column("description", Text),
-    Column("recurrence_enabled", Boolean, nullable=False, server_default=text("false")),
-    Column("recurrence_frequency", Text),
-    Column("recurrence_day_of_week", SmallInteger),
-    Column("recurrence_day_of_month", SmallInteger),
-    Column("recurrence_month", SmallInteger),
-    Column("recurrence_day_of_year", SmallInteger),
-    Column("recurrence_end_date", Date),
-    Column("recurrence_last_created_date", Date),  # the date of the last occurrence handled
-    Column("parent_transaction_id", Text, ForeignKey("transactions.id", ondelete="SET NULL")),
     # The repeat that made this entry, or that it is the first entry of (a repeat's id is its first entry's id).
     Column("repeat_id", Text, ForeignKey("repeats.id", ondelete="SET NULL")),
     # Family book: who recorded it.
@@ -143,16 +134,11 @@ transactions = Table(
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
     CheckConstraint("amount > 0 AND amount < 1e16", name="amount_positive_finite"),
     CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
-    CheckConstraint("recurrence_frequency IS NULL OR recurrence_frequency IN ('daily','weekly','monthly','annually')",
-                    name="recurrence_frequency"),
-    CheckConstraint("NOT recurrence_enabled OR recurrence_frequency IS NOT NULL", name="recurrence_needs_frequency"),
 )
 Index("ix_transactions_book_date", transactions.c.book_id, transactions.c.date)
 Index("ix_transactions_book_type_date", transactions.c.book_id, transactions.c.type, transactions.c.date)
 Index("ix_transactions_book_currency", transactions.c.book_id, transactions.c.currency)
-Index("ix_transactions_parent_date", transactions.c.parent_transaction_id, transactions.c.date)
 Index("ix_transactions_repeat_date", transactions.c.repeat_id, transactions.c.date)
-Index("ix_transactions_recurring", transactions.c.recurrence_enabled, postgresql_where=transactions.c.recurrence_enabled)
 Index("ix_transactions_created_at", transactions.c.created_at)
 Index("ix_transactions_account_date", transactions.c.account_id, transactions.c.date)
 Index("ix_transactions_added_by_member_id", transactions.c.added_by_member_id)  # the SET NULL FK's index

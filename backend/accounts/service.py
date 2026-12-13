@@ -201,7 +201,7 @@ async def set_balance(user: dict, account_id: str, balance: float,
                      "main_category": index.main_of(category.id).name, "sub_category": category.name,
                      "date": local_now(await book_zone(book.id)), "description": CORRECTION_NOTE,
                      "amount": abs(diff), "currency": account["currency"], "account_id": account_id,
-                     "created_at": now, "updated_at": now, "recurrence": None}
+                     "created_at": now, "updated_at": now}
             if book.is_family:
                 entry["added_by_member_id"] = book.member["id"]
             await transactions_db.insert_transaction(entry)

@@ -50,26 +50,17 @@ def rows_to_docs(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- transactions
-# The old schedule-on-the-entry columns: no longer read or written (repeats live in sql.repeats); the next migration
-# drops them.
-_RECURRENCE_COLUMNS = {
-    "recurrence_enabled", "recurrence_frequency", "recurrence_day_of_week", "recurrence_day_of_month",
-    "recurrence_month", "recurrence_day_of_year", "recurrence_end_date", "recurrence_last_created_date",
-    "parent_transaction_id",
-}
-
-
 def transaction_doc(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """An entry row as a doc: its columns (repeat_id included: the repeat that made it, or that it is the first entry
-    of), without the old recurrence columns."""
+    of)."""
     if row is None:
         return None
-    return {("_id" if k == "id" else k): _plain(v) for k, v in row.items() if k not in _RECURRENCE_COLUMNS}
+    return {("_id" if k == "id" else k): _plain(v) for k, v in row.items()}
 
 
 def transaction_row(doc: Dict[str, Any]) -> Dict[str, Any]:
-    """An entry doc as a row; a stale "recurrence" key (older callers pass None) is dropped."""
-    row = {("id" if k == "_id" else k): v for k, v in doc.items() if k != "recurrence"}
+    """An entry doc as a row."""
+    row = {("id" if k == "_id" else k): v for k, v in doc.items()}
     row["amount"] = money(row.get("amount"))
     if "date" in row:
         row["date"] = as_wall_clock(row["date"])

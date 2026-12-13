@@ -19,6 +19,11 @@ Sections:
     who may change or stop (Review Focus 4), the payer rule (Review Focus 2), no back-fill, ended repeats brought back,
     the deleted-account and placeholder edge cases. Runs the job in-process, like job_and_writes.
 
+  drop -- Task 4: the old recurrence columns are gone. At head `transactions` has no recurrence_ column and no
+    parent_transaction_id, no backend code names recurrence_enabled, and a round trip (downgrade to the revision before
+    the repeats migration, then up to head) keeps the migrated repeat P: its status, pointer and links. Run it after
+    the migration section; it too moves the SHARED e2e database down and back to head.
+
 The ids it seeds are run-unique and kept in SEED, for the sections later tasks add to this file (the migrated repeat P is
 an active repeat with a copy made today, in a personal book).
 """
@@ -37,6 +42,7 @@ db = __import__("pgcompat").get_db()
 failures = 0
 
 REV_BEFORE = "b5d8f1a3c7e2"  # the revision the repeats migration revises
+REV_REPEATS = "c6e9a2f4d8b1"  # the repeats migration (the drop migration revises it)
 GROC, SALARY = "outflow:food_daily_living/groceries", "inflow:employment_income/salary"
 SEED = {}  # ids of the migration section's fixtures (P, its book, ...), for later sections
 
@@ -273,8 +279,8 @@ def section_migration():
         for name, ok_, detail in problems:
             check(ok_, name, detail)
 
-        # ---- downgrade puts the schedules back. The old columns are cleared first, as a later migration will leave
-        # them, so what comes back is what the downgrade wrote.
+        # ---- downgrade puts the schedules back. First one step down, to the repeats migration: the drop migration's
+        # downgrade brings the old columns back empty, so what comes back below is what the repeats downgrade wrote.
         db.sql("DELETE FROM transactions WHERE id IN (%s, %s)", G, H)  # G's first entry and H's only entry are gone
         n_repeat_notice = str(uuid.uuid4())
         _insert("notifications", id=n_repeat_notice, user_id=owner, type="recurring_transaction_disabled", repeat_id=E,
@@ -282,10 +288,12 @@ def section_migration():
         n_gone = str(uuid.uuid4())
         _insert("notifications", id=n_gone, user_id=owner, type="recurring_transaction_disabled", repeat_id=G,
                 book_id=book)
-        db.sql("UPDATE transactions SET recurrence_enabled = false, recurrence_frequency = NULL, recurrence_day_of_week = NULL, "
-               "recurrence_day_of_month = NULL, recurrence_month = NULL, recurrence_day_of_year = NULL, "
-               "recurrence_end_date = NULL, recurrence_last_created_date = NULL, parent_transaction_id = NULL "
-               "WHERE book_id = ANY(%s)", [book, fbook])
+        ok, out = t.alembic("downgrade", REV_REPEATS)
+        check(ok, f"migration: downgrade to {REV_REPEATS} (the drop migration) runs", out)
+        if not ok:
+            return
+        check(all(not v for v in _old(P).values() if v is not False),
+              "migration: the drop migration's downgrade brings the old columns back empty", _old(P))
         ok, out = t.alembic("downgrade", REV_BEFORE)
         check(ok, f"migration: downgrade to {REV_BEFORE} runs again with the repeats in place", out)
         if not ok:
@@ -1116,7 +1124,75 @@ def section_routes():
         loop.close()
 
 
-SECTIONS = {"migration": section_migration, "job_and_writes": section_job_and_writes,
+def _p_state(repeat_id):
+    """What a round trip must keep of a repeat: its status, pointer, schedule and the entries linked to it."""
+    r = _repeat_row(repeat_id)
+    keep = None if r is None else {k: r[k] for k in (
+        "status", "stopped_on", "last_created_date", "starts_at", "frequency", "day_of_week", "day_of_month", "month",
+        "day_of_year", "end_date", "amount", "book_id")}
+    links = sorted(x["id"] for x in db.sql("SELECT id FROM transactions WHERE repeat_id = %s", repeat_id))
+    return keep, links
+
+
+def section_drop():
+    import re
+    import test_plans as t  # noqa: E402  (alembic helper)
+    from plans_subscription_checks import head_revision  # noqa: E402
+
+    head = head_revision()
+    old_columns = {"recurrence_enabled", "recurrence_frequency", "recurrence_day_of_week", "recurrence_day_of_month",
+                   "recurrence_month", "recurrence_day_of_year", "recurrence_end_date", "recurrence_last_created_date",
+                   "parent_transaction_id"}
+    left = old_columns & _columns("transactions")
+    check(not left and not any(c.startswith("recurrence_") for c in _columns("transactions")),
+          "drop: at head transactions has no recurrence_ column and no parent_transaction_id", sorted(left))
+    leftovers = db.sql("SELECT conname FROM pg_constraint WHERE conname IN ('ck_transactions_recurrence_frequency', "
+                       "'ck_transactions_recurrence_needs_frequency')") + db.sql(
+        "SELECT indexname FROM pg_indexes WHERE indexname IN ('ix_transactions_parent_date', 'ix_transactions_recurring')")
+    check(not leftovers, "drop: the two checks and two indexes on the old columns are gone", leftovers)
+    backend = os.path.join(stubenv.BACKEND)
+    hits = []
+    for folder in (backend, os.path.join(backend, "sql")):
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    if re.search(r"recurrence_enabled", f.read()):
+                        hits.append(name)
+    check(not hits, "drop: no backend/*.py or backend/sql/*.py names recurrence_enabled", hits)
+
+    p = SEED.get("P")
+    if not p or _repeat_row(p) is None:
+        check(False, "drop: the migrated repeat P is there (run the migration section first)", p)
+        return
+    before = _p_state(p)
+    try:
+        ok, out = t.alembic("downgrade", REV_BEFORE)
+        check(ok, f"drop: downgrade from head to {REV_BEFORE} runs", out)
+        if not ok:
+            return
+        cols = _columns("transactions")
+        check(old_columns <= cols, "drop: the downgrade brings the old columns back", sorted(old_columns - cols))
+        back = db.sql("SELECT recurrence_enabled, recurrence_frequency, recurrence_last_created_date "
+                      "FROM transactions WHERE id = %s", p)
+        check(back and back[0]["recurrence_frequency"] == before[0]["frequency"]
+              and back[0]["recurrence_enabled"] is (before[0]["status"] == "active")
+              and back[0]["recurrence_last_created_date"] == before[0]["last_created_date"],
+              "drop: the downgrade's refill puts P's schedule and pointer back on its first entry", back)
+        bad = db.sql("SELECT 1 AS x FROM information_schema.table_constraints WHERE table_name = 'transactions' "
+                     "AND constraint_name = 'ck_transactions_recurrence_frequency'")
+        check(bad, "drop: the downgrade re-adds the recurrence_frequency check")
+        ix = db.sql("SELECT indexname FROM pg_indexes WHERE indexname IN ('ix_transactions_parent_date', "
+                    "'ix_transactions_recurring')")
+        check(len(ix) == 2, "drop: the downgrade re-adds both indexes", ix)
+    finally:
+        ok, out = t.alembic("upgrade", "head")
+        with t.connect() as conn:
+            check(ok and t.current_revision(conn) == head, "drop: the e2e database is left at head", out)
+    after = _p_state(p)
+    check(after == before, "drop: after the round trip P keeps its status, pointer, schedule and links", (before, after))
+
+
+SECTIONS = {"migration": section_migration, "drop": section_drop, "job_and_writes": section_job_and_writes,
             "routes": section_routes}
 
 

@@ -117,7 +117,7 @@ def _leg(index, keys: Dict[str, str], book_id: str, account_id: str, type_: str,
     return {"_id": leg_id or str(uuid.uuid4()), "book_id": book_id, "account_id": account_id, "type": type_,
             "category_id": category.id, "main_category": index.main_of(category.id).name,
             "sub_category": category.name, "date": when, "description": note, "amount": amount, "currency": currency,
-            "created_at": now, "updated_at": now, "recurrence": None, "move_id": move_id, "added_by_member_id": member_id}
+            "created_at": now, "updated_at": now, "move_id": move_id, "added_by_member_id": member_id}
 
 
 async def resolve_own(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:

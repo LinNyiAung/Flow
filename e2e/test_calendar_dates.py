@@ -69,8 +69,8 @@ TS_NAIVE, TS_TZ, DATE, TEXT = "timestamp without time zone", "timestamp with tim
 # (table, column) -> (is_nullable, data_type) at head
 NEW_TYPES = {
     ("transactions", "date"): ("NO", TS_NAIVE),
-    ("transactions", "recurrence_end_date"): ("YES", DATE),
-    ("transactions", "recurrence_last_created_date"): ("YES", DATE),
+    ("repeats", "end_date"): ("YES", DATE),  # the schedule's dates (they were transactions.recurrence_* before)
+    ("repeats", "last_created_date"): ("NO", DATE),
     ("budgets", "start_date"): ("NO", DATE),
     ("budgets", "end_date"): ("NO", DATE),
     ("goals", "target_date"): ("YES", DATE),
@@ -84,7 +84,7 @@ NEW_TYPES = {
 NEW_USER_COLUMNS = (("users", "timezone"), ("users", "timezone_changed_at"))  # added by the migration
 # Indexes on the converted columns, kept (rebuilt) on the new types.
 DATE_INDEXES = {
-    "transactions": ("ix_transactions_book_date", "ix_transactions_book_type_date", "ix_transactions_parent_date"),
+    "transactions": ("ix_transactions_book_date", "ix_transactions_book_type_date", "ix_transactions_repeat_date"),
     "budgets": ("uq_budgets_rollover_child", "ix_budgets_rollover_candidates", "ix_budgets_book_window"),
     "goals": ("ix_goals_status_target_date",),
 }
@@ -128,8 +128,8 @@ def _check_types(label, want):
               f"{'NULL' if nullable == 'YES' else 'NOT NULL'}", got)
 
 
-def _check_indexes(label):
-    for table, names in DATE_INDEXES.items():
+def _check_indexes(label, indexes=DATE_INDEXES):
+    for table, names in indexes.items():
         have = _indexes(table)
         check(all(n in have for n in names), f"{label}: the {table} date indexes are there", sorted(have))
 
@@ -311,9 +311,14 @@ def _check_upgraded(ids, label):
 
 
 def _check_downgraded(ids):
-    old = {k: (v[0], TS_TZ) for k, v in NEW_TYPES.items() if k not in NEW_USER_COLUMNS}
+    # Before the repeats migration the schedule's dates were on the entry: the repeats table is gone, the columns are back.
+    old = {k: (v[0], TS_TZ) for k, v in NEW_TYPES.items() if k not in NEW_USER_COLUMNS and k[0] != "repeats"}
+    old[("transactions", "recurrence_end_date")] = ("YES", TS_TZ)
+    old[("transactions", "recurrence_last_created_date")] = ("YES", TS_TZ)
     _check_types("migration (downgrade)", old)
-    _check_indexes("migration (downgrade)")
+    old_indexes = {t: tuple("ix_transactions_parent_date" if n == "ix_transactions_repeat_date" else n for n in names)
+                   for t, names in DATE_INDEXES.items()}
+    _check_indexes("migration (downgrade)", old_indexes)
     check(not {"timezone", "timezone_changed_at"} & set(_columns("users")),
           "migration (downgrade): users.timezone and users.timezone_changed_at are dropped")
     check("local_job_runs" not in _tables(), "migration (downgrade): local_job_runs is dropped")
