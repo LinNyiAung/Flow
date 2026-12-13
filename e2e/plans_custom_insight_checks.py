@@ -1233,18 +1233,20 @@ async def route_checks(t, h):
         check(post(uh, instruction="x").json()["reused"] is True, "reuse_again_after_regeneration: the new report is reused")
 
         # "Check my budgets and goals" is about the goals and budgets themselves: a goal created or edited since, or a
-        # budget overlapping the range created since, makes it stale. A budget spend recompute (which moves
-        # budgets.updated_at, e.g. on every chat) does not; other reports look at transactions only.
-        import budget_service
+        # budget overlapping the range created since, makes it stale. An entry after the range does not, though it
+        # changes that budget's spend (worked out when read); other reports look at transactions only.
         from custom_insight_routes import GOALS_BUDGETS_PRESET
 
         def budget_row(uid, start_day, end_day):
+            """A budget with one K100 Food & Daily Living line."""
             bid = str(uuid.uuid4())
             with t.connect() as conn:
                 conn.execute("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget, status) "
                              "VALUES (%s, %s, 'Food', 'monthly', %s, %s, 100, 'active')",
                              (bid, h.book(uid), datetime.combine(start_day, datetime.min.time(), tzinfo=UTC),
                               datetime.combine(end_day, datetime.min.time(), tzinfo=UTC)))
+                conn.execute("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount) "
+                             "SELECT %s, 0, id, 100 FROM categories WHERE key = 'outflow:food_daily_living'", (bid,))
             return bid
 
         def goal_row(uid):
@@ -1260,15 +1262,12 @@ async def route_checks(t, h):
                              (str(uuid.uuid4()), gid))
                 conn.execute("UPDATE goals SET updated_at = now() WHERE id = %s", (gid,))
 
-        def budget_stamp(bid):
-            with t.connect() as conn:
-                return conn.execute("SELECT updated_at FROM budgets WHERE id = %s", (bid,)).fetchone()[0]
-
-        async def recompute(uid, bid):
-            """The real spend recompute (what the chatbot and transaction edits run); True when it moved updated_at."""
-            before_stamp = budget_stamp(bid)
-            await budget_service.update_budget_spent_amounts(h.book(uid), bid)
-            return budget_stamp(bid) > before_stamp
+        def spend_after_range(hd, bid):
+            """An entry of K7 five days after the report's range, inside the budget; True when the budget's spend (read
+            through the API) moved by those 7."""
+            before = c.get(f"/api/budgets/{bid}", headers=hd).json()["total_spent"]
+            h.add_tx(hd, "outflow", 7, today + timedelta(days=5))
+            return c.get(f"/api/budgets/{bid}", headers=hd).json()["total_spent"] == before + 7
 
         def runner(hd, **kw):
             seen = []
@@ -1294,14 +1293,15 @@ async def route_checks(t, h):
         bid = budget_row(u, today - timedelta(days=10), today + timedelta(days=20))
         again("budget in the range created")
         again("after the new report")
-        moved = await recompute(u, bid)
-        again("budget spend recomputed")
+        moved = spend_after_range(uh, bid)
+        again("entry after the range added")
         check(GOALS_BUDGETS_PRESET in cis.PRESETS and moved
               and gb == [("unchanged", 200), ("goal created", 202), ("after the new report", 200), ("goal edited", 202),
                          ("budget outside the range created", 200), ("budget in the range created", 202),
-                         ("after the new report", 200), ("budget spend recomputed", 200)],
+                         ("after the new report", 200), ("entry after the range added", 200)],
               "reuse_budgets_goals_preset: a goal created or edited, or a budget overlapping the range created, makes a new "
-              "report; a budget outside the range, or a spend recompute alone (it moves updated_at), does not", (moved, gb))
+              "report; a budget outside the range, or an entry after the range that changes a budget's spend, does not",
+              (moved, gb))
 
         u, uh, _ = mk("api-gb-other")
         create_ready(uh, instruction="x")
@@ -1310,12 +1310,13 @@ async def route_checks(t, h):
         again("budget in the range created")
         edit_goal(goal_row(u))
         again("goal created and edited")
-        moved = await recompute(u, bid)
-        again("budget spend recomputed")
+        moved = spend_after_range(uh, bid)
+        again("entry after the range added")
         check(moved and other_seen == [("budget in the range created", 200), ("goal created and edited", 200),
-                                       ("budget spend recomputed", 200)],
+                                       ("entry after the range added", 200)],
               "reuse_other_reports_ignore_goals_budgets: a report that is not the budgets-and-goals preset is reused "
-              "after goal and budget changes and a budget recompute (transactions and figures only)", (moved, other_seen))
+              "after goal and budget changes and an entry after its range (transactions and figures only)",
+              (moved, other_seen))
 
         # ---- one pending at a time
         u, uh, _ = mk("api-pend")

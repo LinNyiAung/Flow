@@ -15,7 +15,6 @@ from sql.tables import budget_allocations as a, budgets as b, categories, transa
 from tz_utils import as_calendar_date
 
 _ANY = object()
-RUNNING_OR_UPCOMING = ("upcoming", "active", "exceeded")
 
 # A line is stored with its category's id (a main for a main-only line, else a sub); the names (English and Myanmar)
 # are read from the category list, so a rename shows on every line at once.
@@ -145,17 +144,6 @@ async def get_budget(budget_id: str, book_id: str, *, tz: Optional[tzinfo] = Non
     return docs[0] if docs else None
 
 
-async def stored_state(budget_id: str) -> Dict[str, Any]:
-    """The budget's stored status, percentage and lines' percentages (the columns the old recount writes; they go with
-    it). The recount compares its new figures with these to find a crossed alert threshold: a document carries the
-    figures worked out now."""
-    row = await fetch_one(select(b.c.status, b.c.percentage_used).where(b.c.id == budget_id))
-    lines = await fetch_all(select(a.c.category_id, a.c.percentage_used).where(a.c.budget_id == budget_id))
-    return {"status": row["status"] if row else None,
-            "percentage_used": float(row["percentage_used"] or 0) if row else 0,
-            "line_percentages": {x["category_id"]: float(x["percentage_used"] or 0) for x in lines}}
-
-
 async def budget_currency(budget_id: str) -> Optional[str]:
     return await fetch_value(select(b.c.currency).where(b.c.id == budget_id))
 
@@ -183,9 +171,8 @@ async def budgets_overlapping(book_id: str, start: date, end: date, currency: Op
 
 
 async def created_since(book_id: str, start: date, end: date, since: datetime) -> bool:
-    """True when a budget whose days overlap [start, end] was created after the instant `since`. updated_at is not used:
-    every spend recompute (budget_service.update_budget_spent_amounts, also run by the chatbot) moves it, so it does
-    not tell a user's edit. A deleted budget leaves no trace."""
+    """True when a budget whose days overlap [start, end] was created after the instant `since`. A later edit (which
+    moves updated_at) does not count. A deleted budget leaves no trace."""
     start, end = as_calendar_date(start), as_calendar_date(end)
     return bool(await fetch_value(select(exists().where(
         b.c.book_id == book_id, b.c.start_date <= end, b.c.end_date >= start, b.c.created_at > since))))
@@ -246,14 +233,13 @@ async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_st
 
 async def now_active_candidates(book_id: str, lookback_start: date, today: date, *,
                                 tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
-    """The book's not yet announced budgets that started in [lookback_start, today] and are still running today (read
-    status upcoming, active or exceeded: not completed, on the book's day)."""
+    """The book's not yet announced budgets that started in [lookback_start, today] and are still running today (by
+    their dates; read on `today`, so each one's status is active or exceeded)."""
     today = as_calendar_date(today)
-    docs = await _list(select(b).where(
+    return await _list(select(b).where(
         b.c.book_id == book_id, b.c.started_notified.is_(False),
         b.c.start_date >= as_calendar_date(lookback_start), b.c.start_date <= today, b.c.end_date >= today,
     ).order_by(b.c.start_date, b.c.id), tz, today)
-    return [d for d in docs if d["status"] in RUNNING_OR_UPCOMING]
 
 
 # ------------------------------------------------------------------ writes

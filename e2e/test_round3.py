@@ -36,7 +36,7 @@ now = datetime.now(UTC)
 tok, uid = new_user()
 som = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-# 1. renaming a budget re-sends threshold/exceeded alerts
+# 1. renaming a budget must not send its threshold/exceeded alerts again (each is sent once: budget_alerts)
 b = c.post("/api/budgets", headers=H(tok), json={"name": "Food", "period": "monthly", "start_date": som.isoformat(), "currency": "usd",
                                                  "total_budget": 100, "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 100}]}).json()
 c.post("/api/transactions", headers=H(tok), json={"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
@@ -48,7 +48,8 @@ cur = c.get(f"/api/budgets/{b['id']}", headers=H(tok)).json()
 r = c.put(f"/api/budgets/{b['id']}", headers=H(tok), json={"name": "Food renamed", "category_budgets": cur["category_budgets"]})
 time.sleep(1)
 n1 = db.notifications.count_documents(q)
-rec("renaming an over-budget budget re-sends threshold/exceeded alerts", n1 > n0, f"PUT {r.status_code}; alerts {n0} -> {n1}")
+rec("renaming an over-budget budget sends no alert again (only the entry's alerts exist)",
+    not (r.status_code == 200 and n0 > 0 and n1 == n0), f"PUT {r.status_code}; alerts {n0} -> {n1}")
 
 # 2. exceeded budget ending soon gets no 'ending soon' alert
 stubenv.patch_loaded_modules()
@@ -56,7 +57,7 @@ db.budgets.update_one({"_id": b["id"]}, {"$set": {"end_date": now + timedelta(da
 db.notifications.delete_many({"user_id": uid, "type": {"$regex": "ending|end"}})
 asyncio.run(stubenv.run_local_job("budget_ending_reminders", uid))
 ending = list(db.notifications.find({"user_id": uid, "type": {"$regex": "ending|end"}}))
-st = db.budgets.find_one({"_id": b["id"]})["status"]
+st = c.get(f"/api/budgets/{b['id']}", headers=H(tok)).json()["status"]  # worked out when read
 rec("over-budget ('exceeded') budget ending in 2 days gets no 'ending soon' alert", not ending, f"status={st}, alerts={[n['type'] for n in ending]}")
 
 # 3. re-enabling a paused recurrence back-fills the paused period

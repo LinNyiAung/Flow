@@ -1,4 +1,3 @@
-import asyncio
 import json
 import re
 from datetime import date, datetime, timedelta, timezone, tzinfo
@@ -8,7 +7,7 @@ import statistics
 import uuid
 
 from account_guard import is_suspended
-from notification_service import check_budget_notifications, notify_budget_auto_created, notify_budget_now_active_once, translate
+from notification_service import notify_budget_auto_created, translate
 from tz_utils import as_calendar_date, day_bounds, local_now, local_today
 from user_zones import book_zone
 import app_control
@@ -29,7 +28,6 @@ from category_index import CategoryIndex
 from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
 from ai_providers.types import Completion, Prompt
-from finite_utils import is_finite_number
 from sqlalchemy.exc import IntegrityError
 import logging
 
@@ -40,9 +38,6 @@ logger = logging.getLogger(__name__)
 class AIRequestRejected(Exception):
     """The budget_suggestion provider refused the request itself (no fallback). Carries no provider text."""
 
-
-# Strong references to fire-and-forget tasks (asyncio only keeps weak refs).
-_background_tasks: set = set()
 
 _CURRENCY_SYMBOLS = {"usd": "$", "mmk": "K", "thb": "฿"}
 
@@ -749,279 +744,14 @@ def _window(start_date, end_date) -> Dict[str, datetime]:
     return {"date_from": date_from, "date_to": date_to}
 
 
-async def refresh_budget_state_if_stale(budget: Dict, tz: Optional[tzinfo] = None) -> Dict:
-    """
-    Make sure a budget's status/is_active reflect the current date (expired budgets must
-    not stay "active" forever). If the stored values are stale, the budget is recomputed
-    and persisted (which also triggers auto-create of the next budget on completion).
-    Returns the up-to-date budget document. A budget's status is once per book, so "today" is the book's
-    (`tz`, default user_zones.book_zone of its book).
-    """
-    if tz is None:
-        tz = await book_zone(budget["book_id"])
-    derived = derive_budget_state(budget, tz)
-    # Stored totals that are NaN/inf (computed before non-finite amounts were excluded)
-    # also count as stale: the recompute below replaces them with real numbers.
-    numbers_ok = all(
-        is_finite_number(budget.get(k)) for k in ("total_spent", "remaining_budget", "percentage_used")
-        if budget.get(k) is not None
-    )
-    if numbers_ok and budget.get("status") == derived["status"] and budget.get("is_active") == derived["is_active"]:
-        return budget
-    try:
-        await update_budget_spent_amounts(budget["book_id"], budget["_id"], budget_doc=dict(budget), tz=tz)
-        fresh = await budgets_db.get_budget(budget["_id"], budget["book_id"])
-        if fresh:
-            return fresh
-    except Exception as e:
-        logger.error(f"Failed to refresh budget {budget.get('_id')}: {e}")
-    # Fallback: at least return (and try to persist) the date-derived state.
-    patched = {**budget, **derived}
-    try:
-        await budgets_db.update_budget(budget["_id"], derived, book_id=budget["book_id"])
-    except Exception:
-        pass
-    return patched
-
-
-def is_budget_running(budget: Dict, tz: tzinfo, current_date: Optional[datetime] = None) -> bool:
-    """True if the budget's window contains today in `tz` and status is active/exceeded."""
-    now = current_date or datetime.now(timezone.utc)
-    return budget.get("status") in RUNNING_BUDGET_STATUSES and is_budget_active(budget, now, tz)
-
-
-async def get_running_budgets(
-    book_id: str,
-    currency: Optional[str] = None,
-    recompute: bool = False,
-) -> List[Dict]:
-    """
-    The book's running budgets (newest first).
-
-    Candidates are selected by date window only (stored status can be stale, e.g. still
-    "upcoming" after the start date), then each one is refreshed before deciding:
-    recompute=True recalculates spend for every candidate (chatbot: fresh numbers),
-    otherwise only budgets whose stored status/is_active are stale are recomputed. "Today" is the book's
-    (user_zones.book_zone).
-    """
+async def get_running_budgets(book_id: str, currency: Optional[str] = None) -> List[Dict]:
+    """The book's running budgets, newest first: their days include the book's today (user_zones.book_zone) and their
+    status is active or exceeded (an exceeded budget is still the current one). Figures and status are worked out when
+    read."""
     tz = await book_zone(book_id)
     today = local_today(tz)
-    candidates = await budgets_db.budgets_overlapping(book_id, today, today, currency)
-
-    running: List[Dict] = []
-    for budget in candidates:
-        try:
-            if recompute:
-                await update_budget_spent_amounts(book_id, budget["_id"], budget_doc=dict(budget), tz=tz)
-                budget = await budgets_db.get_budget(budget["_id"], book_id) or budget
-            else:
-                budget = await refresh_budget_state_if_stale(budget, tz)
-        except Exception as e:
-            logger.error(f"Failed to refresh budget {budget.get('_id')}: {e}")
-        if is_budget_running(budget, tz):
-            running.append(budget)
-    return running
-
-
-async def update_budget_spent_amounts(
-    book_id: str,
-    budget_id: str,
-    budget_doc: Optional[Dict] = None,
-    trigger_auto_create: bool = True,
-    tz: Optional[tzinfo] = None,
-):
-    """
-    Recalculate spent amounts for a budget (spend is summed in the database).
-    Uses optimistic locking (updated_at must be unchanged) to prevent race conditions.
-
-    trigger_auto_create: when the recompute finds the budget COMPLETED and auto-create is
-    enabled, schedule auto_create_next_budget in the background. The daily rollover job
-    passes False and awaits auto_create_next_budget itself. tz: the book's zone (the stored
-    status is once per book); default user_zones.book_zone(book_id).
-    """
-    max_retries = 3
-    attempt = 0
-    if tz is None:
-        tz = await book_zone(book_id)
-
-    while attempt < max_retries:
-        try:
-            # 1. Get the budget document and its version (updated_at)
-            if attempt == 0 and budget_doc:
-                budget = budget_doc
-            else:
-                budget = await budgets_db.get_budget(budget_id, book_id, tz=tz)
-
-            if not budget:
-                return
-
-            # CAPTURE VERSION for optimistic lock
-            current_version_timestamp = budget.get("updated_at")
-
-            # Store old values for notification checks. These are the REAL previously
-            # stored percentages (the update route preserves them for categories that
-            # already existed), so threshold alerts only fire on an actual crossing.
-            # Categories that are new to the budget have no previous value -> 0.
-            # (Until the stored figures go: a document now carries the figures worked out from the entries, so the
-            # previous ones are read from the stored columns.)
-            stored = await budgets_db.stored_state(budget_id)
-            old_total_percentage = stored["percentage_used"]
-            old_category_percentages = stored["line_percentages"]
-
-            budget_currency = budget.get("currency", "usd")
-
-            # 2. Spend per sub category (with its main's id) in the budget window, summed in the database
-            agg_results = await transactions_db.category_totals(
-                book_id, type_="outflow", currency=budget_currency,
-                **_window(budget["start_date"], budget["end_date"]),
-            )
-
-            # 3. Process Results in Memory
-            # Lookup set of the budget's lines, each keyed by its category id (a main's or a sub's)
-            budget_category_keys = set(allocation_key(cat) for cat in budget["category_budgets"])
-
-            # Temporary storage for calculations
-            category_spent_map = defaultdict(float)
-            total_spent_accum = 0.0
-
-            for res in agg_results:
-                amount = res.get("total")
-                if not is_finite_number(amount):
-                    logger.warning(f"Budget {budget_id}: ignoring non-finite spend group {res.get('category_id')!r}")
-                    continue
-
-                # A main-only line (e.g. Food) counts every transaction of its main; a sub line (e.g. Food >
-                # Groceries) counts only its own sub. Ids never repeat, so the set matches each line once.
-                matched = {k for k in (res.get("main_category_id"), res.get("category_id")) if k in budget_category_keys}
-                for key in matched:
-                    category_spent_map[key] += amount
-
-                # Only add to total spent if it matched a tracked category (once, even when it matched both)
-                if matched:
-                    total_spent_accum += amount
-
-            # Update category objects in the budget dictionary
-            for cat_budget in budget["category_budgets"]:
-                spent = round(category_spent_map.get(allocation_key(cat_budget), 0.0), 2)
-                allocated = cat_budget["allocated_amount"]
-
-                # Percentages are stored with 2 decimals; round here so the threshold checks
-                # compare exactly what is stored (79.996% is stored, shown and alerted as 80%).
-                new_cat_percentage = round(spent / allocated * 100, 2) if allocated > 0 else 0
-
-                cat_budget["spent_amount"] = spent
-                cat_budget["percentage_used"] = new_cat_percentage
-                cat_budget["is_exceeded"] = spent > allocated
-
-            # Update Totals.
-            # Rule: total_budget is the user's value and is NOT recomputed here (it is only
-            # derived from category allocations by the update route when categories change
-            # without an explicit total). Legacy docs without a total fall back to the
-            # category sum (sub-categories under a budgeted main category not double counted).
-            total_budget = budget.get("total_budget")
-            if total_budget is None:
-                total_budget = calculate_total_budget_excluding_subcategories(budget["category_budgets"])
-            total_spent_accum = round(total_spent_accum, 2)
-            remaining = total_budget - total_spent_accum
-            new_total_percentage = round(total_spent_accum / total_budget * 100, 2) if total_budget > 0 else 0
-
-            # Recalculate status from the FRESH totals (not the stale stored ones), so removing
-            # an overspend flips the budget back to active immediately.
-            now_utc = datetime.now(timezone.utc)
-            status_enum = calculate_budget_status(
-                budget, now_utc, tz, total_budget=total_budget, total_spent=total_spent_accum
-            )
-            is_active = is_budget_active(budget, now_utc, tz)
-
-            # 4. Attempt Atomic Update with Optimistic Lock
-            #
-            updated = await budgets_db.update_budget(budget_id, {
-                "category_budgets": budget["category_budgets"],
-                "total_budget": total_budget,
-                "total_spent": total_spent_accum,
-                "remaining_budget": remaining,
-                "percentage_used": new_total_percentage,
-                "status": status_enum.value,
-                "is_active": is_active,
-                "updated_at": datetime.now(timezone.utc)
-            }, book_id=book_id, expected_updated_at=current_version_timestamp)
-
-            if updated == 1:
-                # === SUCCESS ===
-
-                # Check notifications (Async - fire and forget if needed, but here we await)
-                for cat_budget in budget["category_budgets"]:
-                    new_pct = cat_budget["percentage_used"]
-                    old_pct = old_category_percentages.get(allocation_key(cat_budget), 0)
-
-                    if new_pct != old_pct:
-                        await check_budget_notifications(
-                            book_id=book_id,
-                            budget_id=budget_id,
-                            old_percentage=old_pct,
-                            new_percentage=new_pct,
-                            budget_name=budget["name"],
-                            category_name=allocation_label(cat_budget)
-                        )
-
-                # Check total budget notifications
-                if new_total_percentage != old_total_percentage:
-                    await check_budget_notifications(
-                        book_id=book_id,
-                        budget_id=budget_id,
-                        old_percentage=old_total_percentage,
-                        new_percentage=new_total_percentage,
-                        budget_name=budget["name"],
-                        category_name=None
-                    )
-
-                # Upcoming -> running transition (whichever path triggered the recompute:
-                # list/get refresh, a new transaction, the daily job...): send the one-time
-                # "budget now active" notification (deduped by the started_notified flag).
-                if (
-                    is_active
-                    and stored["status"] == BudgetStatus.UPCOMING.value
-                    and not budget.get("started_notified")
-                ):
-                    try:
-                        await notify_budget_now_active_once({**budget, "total_budget": total_budget})
-                    except Exception as e:
-                        logger.error(f"Failed to send budget-now-active for {budget_id}: {e}")
-
-                # Check Auto-Create Logic
-                if (
-                    trigger_auto_create
-                    and status_enum == BudgetStatus.COMPLETED
-                    and budget.get("auto_create_enabled")
-                ):
-                    updated_budget = await budgets_db.get_budget(budget_id, book_id, tz=tz)
-                    try:
-                        if updated_budget:
-                            task = asyncio.get_running_loop().create_task(auto_create_next_budget(updated_budget))
-                            _background_tasks.add(task)
-                            task.add_done_callback(_background_tasks.discard)
-                    except Exception as e:
-                        print(f"Error triggering auto-create: {e}")
-
-                return # Exit successfully
-
-            else:
-                # === FAILURE (Race Condition) ===
-                attempt += 1
-                if attempt < max_retries:
-                    budget_doc = None # Force re-fetch
-                    await asyncio.sleep(0.05 * attempt)
-                    continue
-
-        except Exception as e:
-            print(f"Error in update_budget_spent_amounts (attempt {attempt}): {str(e)}")
-            import traceback
-            traceback.print_exc()
-            attempt += 1
-            await asyncio.sleep(0.1)
-
-    print(f"❌ Failed to update budget {budget_id} after {max_retries} attempts.")
-
+    return [budget for budget in await budgets_db.budgets_overlapping(book_id, today, today, currency, tz=tz)
+            if budget["status"] in RUNNING_BUDGET_STATUSES]
 
 
 async def _find_child_budget(budget: Dict) -> Optional[Dict]:
@@ -1046,11 +776,11 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
     The book's daily rollover (local_jobs, 00:30 on the book's clock: a personal book's person's, a family book's
     owner's): create the next-period budget for its auto-create budgets whose period ended.
 
-    Before this job, the next budget was only created when something happened to
-    recompute the finished budget (opening the budgets screen, a new transaction in its
-    range...). Selects the book's auto_create_enabled budgets whose last day is before the
-    book's `today` and that have no child yet, completes them (recompute) and awaits
-    auto_create_next_budget, which keeps its own duplicate check and atomic claim.
+    This job is the only place the next budget is created (reading a budget or saving an
+    entry never does). Selects the book's auto_create_enabled budgets whose last day is
+    before the book's `today` and that have no child yet (read on the job's `tz` and day, so
+    they read completed) and awaits auto_create_next_budget, which keeps its own duplicate
+    check and atomic claim.
 
     A failed attempt (auto_create_next_budget releases its claim on error; a crashed claim
     expires after 10 minutes) is simply retried on the next day's run. A budget stops being
@@ -1083,15 +813,7 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
     for budget in candidates:
         budget_id = budget.get("_id")
         try:
-            if budget.get("status") != BudgetStatus.COMPLETED.value or budget.get("is_active"):
-                # Persist the final spend/status first (no background auto-create: we do it below).
-                await update_budget_spent_amounts(
-                    book_id, budget_id, budget_doc=dict(budget), trigger_auto_create=False, tz=tz
-                )
-                budget = await budgets_db.get_budget(budget_id, book_id, tz=tz) or budget
-            if budget.get("status") != BudgetStatus.COMPLETED.value or not budget.get("auto_create_enabled"):
-                stats["skipped"] += 1
-                continue
+            # Its last day is before the job's today, and it was read on that day: it reads completed.
             new_id = await auto_create_next_budget(budget)
             if new_id:
                 stats["created"] += 1
@@ -1109,27 +831,6 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
     if stats["candidates"] or stats["already_rolled_over"] or stats["failed"]:
         logger.info(f"Budget rollover for book {book_id} finished: {stats}")
     return stats
-
-
-async def update_relevant_budgets(book_id: str, transaction_date: datetime, transaction_currency: str):
-    """Update only budgets that are affected by the transaction (those running on its date)"""
-    day = as_calendar_date(transaction_date)
-    relevant_budgets = await budgets_db.budgets_overlapping(book_id, day, day, transaction_currency)
-    tz = await book_zone(book_id) if relevant_budgets else None
-
-    for budget in relevant_budgets:
-        await update_budget_spent_amounts(book_id, budget["_id"], budget_doc=budget, tz=tz)
-
-
-async def update_budgets_in_range(book_id: str, start: datetime, end: datetime, currency: str):
-    """Recompute every budget (of `currency`) whose days overlap the days of [start, end]."""
-    start, end = as_calendar_date(start), as_calendar_date(end)
-    if end < start:
-        start, end = end, start
-    budgets = await budgets_db.budgets_overlapping(book_id, start, end, currency)
-    tz = await book_zone(book_id) if budgets else None
-    for budget in budgets:
-        await update_budget_spent_amounts(book_id, budget["_id"], budget_doc=budget, tz=tz)
 
 
 def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict]) -> float:
@@ -1150,7 +851,8 @@ def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict])
 
 
 async def auto_create_next_budget(budget: Dict) -> Optional[str]:
-    """Automatically create next budget based on completed budget"""
+    """Create the next budget of a finished auto-create budget (the book's daily rollover job, budget_rollovers_for_book).
+    `budget` is a document as read, its status worked out on the reader's day."""
     budget_id = budget["_id"]
 
     if not budget.get("auto_create_enabled", False):
@@ -1200,8 +902,8 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
             await _mark_rolled_over(budget_id, existing["_id"])
         return None
 
-    # Claim the parent so concurrent triggers (every recompute of a completed budget calls
-    # this) can't both generate (and both pay for an OpenAI call). Stale claims expire.
+    # Claim the parent so two runs at once (a retried job tick) can't both generate (and both
+    # pay for an OpenAI call). Stale claims expire.
     now = datetime.now(timezone.utc)
     if not await budgets_db.claim_auto_create(budget_id, now, now - timedelta(minutes=10)):
         return None
@@ -1272,9 +974,8 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         # The parent is done: the book's 00:30 rollover job skips it from now on.
         await _mark_rolled_over(budget_id, new_budget_id)
 
-        # Compute spend for the new period (transactions may already exist in it).
-        await update_budget_spent_amounts(book_id, new_budget_id, tz=tz)
-
+        # Its figures are worked out when read; an alert that entries already in the period make due is sent by the
+        # book's daily check (notification_service.budget_now_active_for_book).
         await notify_budget_auto_created(
             book_id=book_id,
             budget_id=new_budget_id,
@@ -1547,12 +1248,3 @@ def _generate_adjusted_budgets(parent_budget: Dict, days_in_period: int) -> List
         adjusted_budgets.append(_fresh_line(cat_budget, _round_amount(new_amount, parent_budget.get("currency"))))
 
     return adjusted_budgets
-
-
-async def update_all_book_budgets(book_id: str):
-    """Update all budgets of the book (called after transaction changes)"""
-    budgets = await budgets_db.list_budgets(book_id)
-    tz = await book_zone(book_id) if budgets else None
-
-    for budget in budgets:
-        await update_budget_spent_amounts(book_id, budget["_id"], budget_doc=budget, tz=tz)

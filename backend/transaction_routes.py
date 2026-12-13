@@ -30,7 +30,7 @@ from recurring_transaction_service import (
     rearmed_recurrence_pointer, recurrence_schedule_key,
 )
 from recurrence_models import RecurrenceConfig, RecurrencePreviewRequest, TransactionRecurrence
-from budget_service import update_all_book_budgets, update_relevant_budgets
+import budget_alerts
 from models import (
     AddedBy, Currency, MultipleTransactionExtraction,TextExtractionRequest, TransactionExtraction,
     TransactionCreate, TransactionResponse, TransactionType,
@@ -802,12 +802,7 @@ async def create_transaction(
     except Exception as e:
         print(f"Error checking large transaction: {e}")
 
-    background_tasks.add_task(
-        update_relevant_budgets,
-        book.id,
-        tx_date,
-        transaction_data.currency.value
-    )
+    background_tasks.add_task(budget_alerts.check_book, book.id, transaction_data.currency.value)
 
     return await _respond(book, new_transaction)
 
@@ -1119,16 +1114,9 @@ async def update_transaction(
     if not updated_transaction:  # deleted meanwhile
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
 
-    # Recalculate budgets for BOTH the old and the new (date, currency).
-    old_key = (transaction["date"], transaction.get("currency", "usd"))
-    new_key = (new_date, new_currency)
-    for budget_date, budget_currency in {old_key, new_key}:
-        background_tasks.add_task(
-            update_relevant_budgets,
-            book.id,
-            budget_date,
-            budget_currency
-        )
+    # The alerts due in the new currency, and in the old one when it changed
+    for budget_currency in dict.fromkeys((new_currency, transaction.get("currency", "usd"))):
+        background_tasks.add_task(budget_alerts.check_book, book.id, budget_currency)
 
     return await _respond(book, updated_transaction)
 
@@ -1167,12 +1155,7 @@ async def delete_transaction(
             detail="Failed to delete transaction"
         )
 
-    background_tasks.add_task(
-        update_relevant_budgets,
-        book.id,
-        transaction["date"],
-        transaction.get("currency", "usd")
-    )
+    background_tasks.add_task(budget_alerts.check_book, book.id, transaction.get("currency", "usd"))
 
     return {"message": "Transaction deleted successfully"}
 
@@ -1470,8 +1453,10 @@ async def batch_create_transactions(
                     book.person, move.from_account_id, move.to_account_id, move.amount, move.date, move.description,
                     index))
 
-        # 3. Post-processing (budgets in the background, AI data stale)
-        background_tasks.add_task(update_all_book_budgets, book.id)
+        # 3. Post-processing (the budget alerts the entries make due, in the background; AI data stale). Moves are
+        # never budget spending.
+        if new_transactions:
+            background_tasks.add_task(budget_alerts.check_book, book.id)
         await books_db.mark_ai_data_stale(book.id)
 
     people = await _entry_people(book, new_transactions)

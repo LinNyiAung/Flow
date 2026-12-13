@@ -754,17 +754,6 @@ async def goal_deadline_reminders_for_person(person_id: str, today: date, tz: tz
             except Exception as e:
                 print(f"❌ Error checking target date for goal {goal.get('_id')} for {person_id}: {e}")
 
-async def check_budget_notifications(book_id: str, budget_id: str, old_percentage: float, new_percentage: float, budget_name: str, category_name: str = None):
-    """Check and create budget threshold/exceeded notifications"""
-    # [FIX] Added await
-    currency = await budgets_db.budget_currency(budget_id) or "usd"
-    budget = {"id": budget_id, "name": budget_name, "currency": currency}
-    if old_percentage < 80 <= new_percentage < 100:
-        await send_budget_alert(book_id, budget, 80, category_name)
-    if old_percentage < 100 <= new_percentage:
-        await send_budget_alert(book_id, budget, 100, category_name)
-
-
 async def send_budget_alert(book_id: str, budget: dict, level: int, category_name: Optional[str]) -> None:
     """The notice of a budget alert: `budget_threshold` for level 80, `budget_exceeded` for 100. category_name: the
     line's label, or None for the whole budget. The caller decides that it is due (budget_alerts.check_book)."""
@@ -823,30 +812,33 @@ async def budget_ending_reminders_for_person(person_id: str, today: date, tz: tz
 
 async def budget_now_active_for_book(book_id: str, today: date, tz: tzinfo) -> None:
     """The book's daily "budget now active" check (local_jobs, 09:00 on the book's clock): budgets whose start date
-    (at most BUDGET_NOW_ACTIVE_LOOKBACK_DAYS before the book's `today`) has arrived and that were never announced.
+    (at most BUDGET_NOW_ACTIVE_LOOKBACK_DAYS before the book's `today`) has arrived and that were never announced. This
+    job is the only sender of the notice (reading a budget or saving an entry never sends it); notify_budget_now_active_once
+    sends it once (the started_notified flag).
 
-    Status may already have been flipped upcoming -> active by a list/get refresh, so they are selected by dates and
-    the started_notified flag instead of status == "upcoming". The upcoming -> active recompute sends the notice too;
-    notify_budget_now_active_once sends it once whichever path gets there first."""
-    from budget_service import refresh_budget_state_if_stale  # local: avoid import cycle
+    Then the book's daily alert check (budget_alerts.check_book), the safety net for an alert a missed check after an
+    entry write left unsent."""
+    import budget_alerts  # local: budget_alerts imports this module
 
     lookback_start = today - timedelta(days=BUDGET_NOW_ACTIVE_LOOKBACK_DAYS)
+    # Candidates are read on the job's day (`tz`, `today`), so each one's status is its status on that day
     for budget in await budgets_db.now_active_candidates(book_id, lookback_start, today, tz=tz):
         try:
-            if budget.get("status") == "upcoming":
-                # Persist the real status; the recompute itself sends the notification.
-                budget = await refresh_budget_state_if_stale(budget, tz)
-            if budget.get("status") in ("active", "exceeded"):
+            if budget["status"] in ("active", "exceeded"):
                 await notify_budget_now_active_once(budget)
         except Exception as e:
             print(f"❌ Error sending budget-now-active for {budget.get('_id')}: {e}")
+    try:
+        await budget_alerts.check_book(book_id)
+    except Exception as e:
+        print(f"❌ Error in the daily budget alert check of book {book_id}: {e}")
 
 
 async def notify_budget_now_active_once(budget: Dict) -> bool:
     """Send the "budget now active" notification exactly once per budget.
 
-    The started_notified flag is claimed atomically, so the daily job and the
-    upcoming -> active recompute path can't both send it. Budgets that already have a
+    The started_notified flag is claimed atomically, so two runs of the daily job at
+    once can't both send it. Budgets that already have a
     budget_now_active / budget_started notification (pre-flag data) are only flagged.
     Returns True if a notification was sent.
     """

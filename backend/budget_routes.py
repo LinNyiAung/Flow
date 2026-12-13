@@ -25,8 +25,6 @@ from budget_service import (
     calculate_total_budget_excluding_subcategories,
     derive_budget_state,
     is_budget_active,
-    refresh_budget_state_if_stale,
-    update_budget_spent_amounts,
 )
 
 
@@ -228,14 +226,12 @@ async def create_budget(
             "period": budget_data.period.value,
             "start_date": start_date,
             "end_date": end_date,
-            # Spend fields are server-computed: whatever the client sent for
-            # spent_amount / percentage_used / is_exceeded is ignored and every category
-            # starts at 0; update_budget_spent_amounts below fills in the real values.
+            # Spend fields are worked out when the budget is read: whatever the client sent for
+            # spent_amount / percentage_used / is_exceeded is ignored and stored as 0.
             "category_budgets": [
                 {**cat, "spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False} for cat in lines
             ],
-            # total_budget is the user's value (see BudgetUpdate rule); it is never
-            # overwritten by the spent-amount recalculation.
+            # total_budget is the user's value (see BudgetUpdate rule).
             "total_budget": budget_data.total_budget,
             "total_spent": 0.0,
             "remaining_budget": budget_data.total_budget,
@@ -256,7 +252,8 @@ async def create_budget(
 
         await budgets_db.insert_budget(new_budget)
 
-        await update_budget_spent_amounts(book.id, budget_id, tz=tz)
+        # Entries already in its days may make an alert due
+        await budget_alerts.check_book(book.id, budget_data.currency.value)
 
         if is_active:
             await notify_budget_started(
@@ -271,7 +268,7 @@ async def create_budget(
         await books_db.mark_ai_data_stale(book.id)
 
         # Get updated budget
-        updated_budget = await budgets_db.get_budget(budget_id, book.id)
+        updated_budget = await budgets_db.get_budget(budget_id, book.id, tz=tz)
 
         return _budget_response(updated_budget)
 
@@ -296,16 +293,13 @@ async def get_budgets(
 ):
     """Get all budgets of the request's book"""
     try:
+        # Figures, status and is_active are worked out when read, on the book's day
         budgets = await budgets_db.list_budgets(
             book.id,
             period=period.value if period else None,
             currency=currency.value if currency else None,
+            tz=await book_zone(book.id),
         )
-
-        # Status / is_active are derived from the dates (+ spend) and persisted if stale,
-        # so expired budgets don't stay "active" forever.
-        tz = await book_zone(book.id)
-        budgets = [await refresh_budget_state_if_stale(b, tz) for b in budgets]
 
         if active_only:
             budgets = [b for b in budgets if b.get("is_active")]
@@ -396,7 +390,6 @@ async def get_budget(
                 detail="Budget not found"
             )
 
-        budget = await refresh_budget_state_if_stale(budget)
         return _budget_response(budget)
 
     except HTTPException:
@@ -421,7 +414,7 @@ async def update_budget(
     total_budget rule: total_budget is the user's value. If the request sends
     total_budget it is stored as-is. If it sends category_budgets WITHOUT total_budget,
     the total is recomputed from the allocations (a sub-category line is not added
-    when its main category has a line of its own). Spent-amount recalculation never changes it.
+    when its main category has a line of its own).
     """
     require_writable(book)
     require_admin(book)
@@ -443,28 +436,14 @@ async def update_budget(
             update_data["description"] = budget_data.description
 
         if budget_data.category_budgets is not None:
-            # Spend is recomputed right below. Lines that already existed (matched by their category id, so
-            # a main line and its own sub line never collide) keep their stored spent/percentage so the
-            # recompute compares the new percentage with the REAL previous one: renaming/editing a budget
-            # must not re-send 80%/exceeded alerts. Only lines new to the budget start at 0. A category the
-            # budget already has stays allowed even when it has been hidden since.
-            previous = {
-                allocation_key(c): c
-                for c in (budget.get("category_budgets") or [])
-                if isinstance(c, dict) and c.get("category_id")
-            }
-            category_budgets = []
-            for cat_dict in await _category_lines(budget_data.category_budgets, keep=set(previous)):
-                old = previous.get(allocation_key(cat_dict))
-                if old is not None:
-                    cat_dict["spent_amount"] = old.get("spent_amount") or 0
-                    cat_dict["percentage_used"] = old.get("percentage_used") or 0
-                    cat_dict["is_exceeded"] = bool(old.get("is_exceeded", False))
-                else:
-                    cat_dict["spent_amount"] = 0
-                    cat_dict["percentage_used"] = 0
-                    cat_dict["is_exceeded"] = False
-                category_budgets.append(cat_dict)
+            # Spend is worked out when the budget is read: whatever the client sent for spent_amount /
+            # percentage_used / is_exceeded is stored as 0. A category the budget already has stays allowed
+            # even when it has been hidden since.
+            keep = {allocation_key(c) for c in budget["category_budgets"]}
+            category_budgets = [
+                {**cat, "spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False}
+                for cat in await _category_lines(budget_data.category_budgets, keep=keep)
+            ]
 
             update_data["category_budgets"] = category_budgets
             if budget_data.total_budget is None:
@@ -472,15 +451,6 @@ async def update_budget(
 
         if budget_data.total_budget is not None:
             update_data["total_budget"] = budget_data.total_budget
-
-        if "total_budget" in update_data:
-            spent = budget.get("total_spent", 0) or 0
-            new_total = update_data["total_budget"]
-            update_data["remaining_budget"] = new_total - spent
-            # percentage_used is deliberately NOT rewritten here: the recompute below
-            # compares its fresh overall percentage against the stored (real previous)
-            # one, so lowering the total under the spend still fires the overall alert
-            # once, and raising/keeping it never re-fires it.
 
         if budget_data.auto_create_enabled is not None:
             update_data["auto_create_enabled"] = budget_data.auto_create_enabled
@@ -495,8 +465,8 @@ async def update_budget(
 
         await budgets_db.update_budget(budget_id, update_data, book_id=book.id)
 
-        # Recalculate spent amounts / status (does not touch total_budget)
-        await update_budget_spent_amounts(book.id, budget_id)
+        # A new or lowered limit may make an alert due
+        await budget_alerts.check_book(book.id, budget["currency"])
 
         # Mark AI data as stale
         await books_db.mark_ai_data_stale(book.id)
@@ -564,7 +534,8 @@ async def refresh_budget(
     budget_id: str = Path(...),
     book: Book = Depends(get_book)
 ):
-    """Manually refresh a budget's spent amounts (a recompute: allowed in a read-only family; admins only in a family book)"""
+    """Refresh a budget: its figures are worked out on every read, so this sends the alerts that are due for the book's
+    budgets in its currency now, before answering (allowed in a read-only family; admins only in a family book)"""
     require_admin(book)
     try:
         budget = await budgets_db.get_budget(budget_id, book.id)
@@ -575,7 +546,7 @@ async def refresh_budget(
                 detail="Budget not found"
             )
 
-        await update_budget_spent_amounts(book.id, budget_id)
+        await budget_alerts.check_book(book.id, budget["currency"])
 
         return {"message": "Budget refreshed successfully"}
 

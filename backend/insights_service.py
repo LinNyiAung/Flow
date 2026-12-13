@@ -255,8 +255,8 @@ async def book_has_insight_data(book_id: str, insight_type: str, tz: tzinfo) -> 
     """
     Same notion of "has activity" as generate_*_insight: transactions in the last complete
     period OR in the current period-to-date (a brand-new user's first week), any goals, or
-    running budgets (window contains today and status active/exceeded, after refreshing
-    stale stored statuses). Used to replace a stored placeholder insight once real data exists.
+    running budgets (window contains today and status active/exceeded, worked out when read).
+    Used to replace a stored placeholder insight once real data exists.
     `tz`: the zone generate_*_insight would use (the book's, user_zones.book_zone).
     """
     if insight_type == "monthly":
@@ -269,7 +269,7 @@ async def book_has_insight_data(book_id: str, insight_type: str, tz: tzinfo) -> 
             return True
     if await goals_db.user_has_goals(book_id):
         return True
-    # Cheap pre-check (any budget running today) before the refreshing lookup.
+    # Cheap pre-check (any budget's days include today) before the lookup that works out each one's status.
     if not await budgets_db.has_budget_containing(book_id, local_today(tz)):
         return False
     return len(await get_running_budgets(book_id)) > 0

@@ -2035,7 +2035,6 @@ def section_transfers():
 
         # ---- R21 (M1): a move waits for the books' in-process locks before it takes a pooled connection ----
         async def waits_without_a_connection():
-            from fastapi import BackgroundTasks
             import utils
             import moves
             from sql import db as sqldb
@@ -2067,8 +2066,8 @@ def section_transfers():
                 await holder
                 return await task
             made = await while_family_locked(lambda: moves.create_move(person, acct(M), wallet(M), 2, datetime.now(UTC),
-                                                                        None, BackgroundTasks()))
-            undone = await while_family_locked(lambda: moves.undo_move(person, made["move_id"], BackgroundTasks()))
+                                                                        None))
+            undone = await while_family_locked(lambda: moves.undo_move(person, made["move_id"]))
             return held, made, undone, legs(made["move_id"])
         try:
             held, made_t, undone, left = _backend_async(waits_without_a_connection)

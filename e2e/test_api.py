@@ -388,8 +388,7 @@ def t_budgets():
     ok("create monthly budget", r.status_code == 200, r.text)
     bid = r.json()["id"]
     S["budget_id"] = bid
-    time.sleep(1.5)
-    bgt = c.get(f"/api/budgets/{bid}", headers=H(A)).json()
+    bgt = c.get(f"/api/budgets/{bid}", headers=H(A)).json()  # figures are worked out when read
     ok("existing 70 USD food spend counted", abs(bgt["total_spent"] - 70) < 1e-9, bgt["total_spent"])
 
     r = c.post("/api/budgets", headers=H(A), json={
@@ -406,36 +405,31 @@ def t_budgets():
         "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 100}]})
     nb = r.json()["id"]
     t = tx(A, amount=20).json()
-    time.sleep(1.5)
     ok("new 20 outflow counted in current budget (90)", abs(c.get(f"/api/budgets/{bid}", headers=H(A)).json()["total_spent"] - 90) < 1e-9, "")
     c.put(f"/api/transactions/{t['id']}", headers=H(A), json={"date": iso(nm_start.replace(day=2))})
-    time.sleep(1.5)
     ok("moving tx out removes it from old budget (70)", abs(c.get(f"/api/budgets/{bid}", headers=H(A)).json()["total_spent"] - 70) < 1e-9, "")
     nb_spent = c.get(f"/api/budgets/{nb}", headers=H(A)).json()["total_spent"]
-    bug("tx moved into next month NOT counted by next month's budget (only old period recalculated)", abs(nb_spent - 20) > 1e-9,
-        f"next-month budget spent={nb_spent}, expected 20")
+    ok("tx moved into next month is counted by next month's budget (20)", abs(nb_spent - 20) < 1e-9,
+       f"next-month budget spent={nb_spent}, expected 20")
     c.post(f"/api/budgets/{nb}/refresh", headers=H(A))
     nb_spent2 = c.get(f"/api/budgets/{nb}", headers=H(A)).json()["total_spent"]
     rec("next-month budget after manual refresh", "INFO", nb_spent2)
     # currency change: tx now MMK, should leave USD next-month budget
     c.put(f"/api/transactions/{t['id']}", headers=H(A), json={"currency": "mmk"})
-    time.sleep(1.5)
     nb_spent3 = c.get(f"/api/budgets/{nb}", headers=H(A)).json()["total_spent"]
     rec("USD next-month budget after tx switched to MMK", "INFO", f"spent={nb_spent3} (expected 0)")
     c.delete(f"/api/transactions/{t['id']}", headers=H(A))
     c.delete(f"/api/budgets/{nb}", headers=H(A))
 
     big = tx(A, amount=60).json()
-    time.sleep(1.5)
     b = c.get(f"/api/budgets/{bid}", headers=H(A)).json()
     ok("budget status exceeded at 130/100", b["status"] == "exceeded", b["status"])
     summ = c.get("/api/budgets/summary", headers=H(A), params={"currency": "usd"}).json()
     bug("exceeded budget disappears from summary totals", summ.get("total_spent", 0) < 130 - 1e-9, summ)
     c.delete(f"/api/transactions/{big['id']}", headers=H(A))
-    time.sleep(1.5)
     b = c.get(f"/api/budgets/{bid}", headers=H(A)).json()
-    bug("status stays 'exceeded' after deleting the overspend", b["status"] == "exceeded",
-        f"spent={b['total_spent']} status={b['status']}")
+    ok("status is back to 'active' after deleting the overspend (70/100)", b["status"] == "active"
+       and abs(b["total_spent"] - 70) < 1e-9, f"spent={b['total_spent']} status={b['status']}")
     c.post(f"/api/budgets/{bid}/refresh", headers=H(A))
     b = c.get(f"/api/budgets/{bid}", headers=H(A)).json()
     rec("status after manual refresh", "INFO", f"spent={b['total_spent']} status={b['status']}")

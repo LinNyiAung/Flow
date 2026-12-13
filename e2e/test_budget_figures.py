@@ -3,18 +3,23 @@ section, called from main() (or only the sections named on the command line).
 
 Sections:
   read_figures -- Task 1: GET /api/budgets/{id} and the summary carry spent, remaining, percentages and status worked
-    out from the entries when read, not the stored columns. Entries are inserted with SQL so that no recount runs (the
-    stored figures stay stale): a main line counts its subs, the total counts each entry once, an inflow, another
+    out from the entries when read, not the stored columns. Entries are inserted with SQL, so nothing is written to the
+    stored figures: a main line counts its subs, the total counts each entry once, an inflow, another
     currency, an entry outside the window and a move leg count for nothing, a K0 line with spending is exceeded at 0%,
     a deleted entry lowers the next read, and a family budget's status follows the owner's day, not the member's.
   alerts -- Task 2: budget_alerts.check_book sends each 80% / 100% notice once per (budget, line, level), however the
-    entries change later; only a changed limit (the update route) re-arms it. Entries are inserted with SQL so that the
-    old recount sends nothing: the only sender here is check_book. Includes two checks at the same moment, budgets that
+    entries change later; only a changed limit (the update route) re-arms it. Entries are inserted with SQL so that no
+    check runs after an entry write: the only sender here is check_book (and the budget routes' own check). Includes two checks at the same moment, budgets that
     are finished or upcoming, a K0 line, and the migration that seeds the table from the stored percentages.
+  no_recount -- Task 3: the recount is gone. An entry created, edited or deleted through the API, and a recurring repeat,
+    send the alert they make due (once); a move between own accounts sends nothing and changes no figure; POST
+    /refresh sends a pending alert. Reading a budget neither announces it nor rolls it over: only the daily jobs do
+    (budget_now_active, which also runs the daily alert check, and budget_rollovers).
 """
 import asyncio
 import os
 import sys
+import time as clock  # `time` is datetime.time here
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -91,7 +96,7 @@ def _account(c, u, currency, name):
 
 
 def _entry(book, account, key, amount, when, currency="usd", type_="outflow", move=None):
-    """An entry straight in the database (so no recount runs); its id."""
+    """An entry straight in the database (so no alert check runs after it); its id."""
     eid = str(uuid.uuid4())
     db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id, move_id) "
            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", eid, book, type_, _cat(key)["id"], Decimal(str(amount)),
@@ -119,7 +124,7 @@ def section_read_figures():
         _hold_jobs(u["id"], u["book"])
         usd1, usd2, mmk = _account(c, u, "usd", "U1"), _account(c, u, "usd", "U2"), _account(c, u, "mmk", "M1")
         food, groc, transport = _cat(FOOD)["id"], _cat(GROC)["id"], _cat(TRANSPORT)["id"]
-        # the move first: saving a move recounts the budgets of its days, and the figures below must not be recounted
+        # a move between own accounts, whose out leg (an outflow with move_id) must count for nothing
         som = datetime.now().replace(day=1).date()
         mid = datetime.combine(som + timedelta(days=1), time(12, 0))
         mv = c.post("/api/moves", headers=u["h"], json={"from_account_id": usd1, "to_account_id": usd2, "amount": 9,
@@ -261,8 +266,9 @@ def _noon(day):
     return datetime.combine(day, time(12, 0))
 
 
-def _window_budget(book, bid, name, start, end, lines, total, stored_pct=0, stored_line_pct=0):
-    """A budget straight in the database (lines: [(category_id, allocated)]), its stored percentages as given."""
+def _window_budget(book, bid, name, start, end, lines, total, stored_pct=0, stored_line_pct=0, **fields):
+    """A budget straight in the database (lines: [(category_id, allocated)]), its stored percentages as given; `fields`
+    override the other columns (a stored status, auto_create_enabled...)."""
     now = datetime.now(UTC)
     db.budgets.insert_one({
         "_id": bid, "book_id": book, "name": name, "period": "custom", "currency": "usd", "start_date": start,
@@ -270,7 +276,8 @@ def _window_budget(book, bid, name, start, end, lines, total, stored_pct=0, stor
         "percentage_used": stored_pct, "status": "active", "is_active": True, "auto_create_enabled": False,
         "created_at": now, "updated_at": now,
         "category_budgets": [{"category_id": cid, "main_category": "x", "allocated_amount": amount, "spent_amount": 0,
-                              "percentage_used": stored_line_pct, "is_exceeded": False} for cid, amount in lines]})
+                              "percentage_used": stored_line_pct, "is_exceeded": False} for cid, amount in lines],
+        **fields})
 
 
 def _alert_person(c, made, label):
@@ -370,8 +377,8 @@ async def _alerts_async():
         check(_alert_rows(bid) == {(transport, 80)},
               "alerts: reset: the changed line's rows are cleared, the other line's stay", _alert_rows(bid))
         after_put = _notices(u["id"], bid, "budget_threshold")
-        print(f"[INFO] reset PUT (limit 100 -> 200): notices before {before}, after {after_put} (the old recount may send)",
-              flush=True)
+        check(after_put == before, "alerts: reset: the PUT's own check sends nothing (Groceries is at 42.5% of 200)",
+              (before, after_put))
         _entry(u["book"], u["acc"], GROC, 80, _noon(start))  # 165 of 200 = 82.5%
         n = await budget_alerts.check_book(u["book"])
         check(n == 1 and _notices(u["id"], bid, "budget_threshold", label_groc) == 2 and _alert_rows(bid) == {(groc, 80), (transport, 80)},
@@ -386,7 +393,7 @@ async def _alerts_async():
         check(r.status_code == 200 and _alert_rows(bid) == {(transport, 80)},
               "alerts: reset: a PUT that removes the Groceries line forgets its rows, Transport's stay", (r.status_code, _alert_rows(bid)))
         db.sql("INSERT INTO budget_alerts (budget_id, line, level) VALUES (%s, '', 80)", bid)
-        r = c.put(f"/api/budgets/{bid}", headers=u["h"], json={"total_budget": 50})
+        r = c.put(f"/api/budgets/{bid}", headers=u["h"], json={"total_budget": 500})  # 90 of 500: no new alert
         check(r.status_code == 200 and _alert_rows(bid) == {(transport, 80)},
               "alerts: reset: a changed total clears the '' rows only", (r.status_code, _alert_rows(bid)))
 
@@ -418,10 +425,21 @@ async def _alerts_async():
 
 
 async def _alerts_migration(c, made, budget_alerts):
+    """The budget_alerts migration's seed and round trip. It downgrades and upgrades the SHARED e2e database (the one
+    the stub server is running on) while the stub runs, and leaves it at head at the end: run nothing else against the
+    stub at the same time."""
     import test_plans as t  # noqa: E402  (alembic helper)
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
     from plans_subscription_checks import head_revision  # noqa: E402
     head = head_revision()
-    check(head == REV_ALERTS, f"alerts: migration: head is the budget_alerts migration {REV_ALERTS}", head)
+    chain = {r.revision for r in ScriptDirectory.from_config(
+        Config(os.path.join(stubenv.BACKEND, "alembic.ini"))).walk_revisions()}
+    with t.connect() as conn:
+        at = t.current_revision(conn)
+    check(REV_ALERTS in chain and at == head,
+          f"alerts: migration: the budget_alerts migration {REV_ALERTS} is in the chain and the database is at head",
+          (at, head))
     groc = _cat(GROC)["id"]
     u = _alert_person(c, made, "Seed")
     try:
@@ -469,7 +487,194 @@ def section_alerts():
     asyncio.run(_alerts_async())
 
 
-SECTIONS = {"read_figures": section_read_figures, "alerts": section_alerts}
+# ----------------------------------------------------------------------------------------------------- no_recount
+def _wait_for(fn, timeout=8.0):
+    end = clock.time() + timeout
+    while True:
+        v = fn()
+        if v or clock.time() > end:
+            return v
+        clock.sleep(0.25)
+
+
+def _settled(count):
+    """count() once the first notice is there (the check after an entry write is a background task) and a moment more
+    has passed, in which a second one would show."""
+    _wait_for(lambda: count() >= 1)
+    clock.sleep(1)
+    return count()
+
+
+def _tx(c, u, key, amount, when, **fields):
+    return c.post("/api/transactions", headers=u["h"], json={
+        "type": "outflow", "category_id": _cat(key)["id"], "amount": amount, "currency": "usd",
+        "date": when.isoformat(), "account_id": u["acc"], **fields})
+
+
+def _running(c, u, today, name):
+    """A budget with one K100 Groceries line (total K1000) from 3 days before the book's today to 3 days after; its id."""
+    r = c.post("/api/budgets", headers=u["h"], json={
+        "name": name, "period": "custom", "currency": "usd", "total_budget": 1000,
+        "start_date": (today - timedelta(days=3)).isoformat(), "end_date": (today + timedelta(days=3)).isoformat(),
+        "category_budgets": [{"category_id": _cat(GROC)["id"], "allocated_amount": 100}]})
+    check(r.status_code == 200, f"no_recount: the {name} budget is created", f"{r.status_code} {r.text[:200]}")
+    return r.json()["id"]
+
+
+def _figures(g):
+    return (g.get("total_spent"), g.get("remaining_budget"), g.get("percentage_used"), g.get("status"),
+            [(x["spent_amount"], x["percentage_used"], x["is_exceeded"]) for x in g.get("category_budgets", [])])
+
+
+async def _no_recount_async():
+    import inspect
+    import budget_service as bs
+    import notification_service as ns
+    from sql import budgets as budgets_db
+    from sql.db import dispose_engine
+    from tz_utils import local_today
+    from user_zones import book_zone
+    c, made = httpx.Client(base_url=BASE, timeout=60), []
+    label = "Food & Daily Living - Groceries"
+    try:
+        gone = [n for n in ("update_budget_spent_amounts", "refresh_budget_state_if_stale", "update_relevant_budgets",
+                            "update_budgets_in_range", "update_all_book_budgets") if hasattr(bs, n)]
+        check(not gone, "no_recount: budget_service has no recount function left", gone)
+        check(not hasattr(ns, "check_budget_notifications") and not hasattr(budgets_db, "stored_state"),
+              "no_recount: notification_service.check_budget_notifications and sql.budgets.stored_state are gone")
+        check("recompute" not in inspect.signature(bs.get_running_budgets).parameters,
+              "no_recount: get_running_budgets(book_id, currency=None) has no recompute")
+
+        # ---- an entry created through the API: one notice, from the check after the write
+        u = _alert_person(c, made, "Create")
+        tz = await book_zone(u["book"])
+        today = local_today(tz)
+        bid = _running(c, u, today, "Create")
+        r = _tx(c, u, GROC, 85, _noon(today))
+        check(r.status_code == 200, "no_recount: create: the K85 Groceries entry is saved", f"{r.status_code} {r.text[:200]}")
+        n = _settled(lambda: _notices(u["id"], bid, "budget_threshold", label))
+        check(n == 1 and _notices(u["id"], bid, "budget_exceeded") == 0,
+              "no_recount: create: K85 on a K100 line sends exactly one budget_threshold", n)
+
+        # ---- an entry edited from 50% to 85%
+        u = _alert_person(c, made, "Edit")
+        bid = _running(c, u, today, "Edit")
+        r = _tx(c, u, GROC, 50, _noon(today))
+        eid = r.json().get("id") if r.status_code == 200 else None
+        clock.sleep(1.5)
+        check(eid and _notices(u["id"], bid, "budget_threshold") == 0, "no_recount: edit: K50 (50%) sends nothing",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{eid}", headers=u["h"], json={"amount": 85})
+        n = _settled(lambda: _notices(u["id"], bid, "budget_threshold", label))
+        check(r.status_code == 200 and n == 1, "no_recount: edit: changing it to K85 sends exactly one budget_threshold",
+              (r.status_code, n))
+
+        # ---- a delete runs the check too: an alert made due by an entry no check saw is sent then
+        u = _alert_person(c, made, "Delete")
+        bid = _running(c, u, today, "Delete")
+        r = _tx(c, u, FUEL, 10, _noon(today))
+        fid = r.json().get("id") if r.status_code == 200 else None
+        clock.sleep(1.5)
+        _entry(u["book"], u["acc"], GROC, 85, _noon(today))  # in the database: no check runs
+        check(fid and _notices(u["id"], bid, "budget_threshold") == 0,
+              "no_recount: delete: an 85% Groceries line nobody checked has sent nothing yet")
+        r = c.delete(f"/api/transactions/{fid}", headers=u["h"])
+        n = _settled(lambda: _notices(u["id"], bid, "budget_threshold", label))
+        check(r.status_code == 200 and n == 1,
+              "no_recount: delete: deleting an entry sends the due budget_threshold, exactly once", (r.status_code, n))
+
+        # ---- a recurring repeat: 45 yesterday, the recurring job adds today's 45 (90%)
+        u = _alert_person(c, made, "Repeat")
+        bid = _running(c, u, today, "Repeat")
+        r = _tx(c, u, GROC, 45, _noon(today - timedelta(days=1)),
+                recurrence={"enabled": True, "config": {"frequency": "daily"}})
+        clock.sleep(1.5)
+        check(r.status_code == 200 and _notices(u["id"], bid, "budget_threshold") == 0,
+              "no_recount: recurring: the K45 daily entry from yesterday sends nothing", f"{r.status_code} {r.text[:200]}")
+        created = await stubenv.run_local_job("recurring_transactions", u["book"])
+        g = c.get(f"/api/budgets/{bid}", headers=u["h"]).json()
+        n = _notices(u["id"], bid, "budget_threshold", label)
+        check(created == 1 and g["total_spent"] == 90 and n == 1,
+              "no_recount: recurring: the job's repeat (90%) sends exactly one budget_threshold",
+              (created, g["total_spent"], n))
+
+        # ---- a move between own accounts: no notice (not even a due one), no figure changes
+        u = _alert_person(c, made, "Move")
+        other = _account(c, u, "usd", "A2")
+        bid = _running(c, u, today, "Move")
+        _entry(u["book"], u["acc"], GROC, 85, _noon(today))  # due, but no check has run
+        before = c.get(f"/api/budgets/{bid}", headers=u["h"]).json()
+        mv = c.post("/api/moves", headers=u["h"], json={"from_account_id": u["acc"], "to_account_id": other,
+                                                       "amount": 40, "date": _noon(today).isoformat()})
+        clock.sleep(2)
+        after = c.get(f"/api/budgets/{bid}", headers=u["h"]).json()
+        check(mv.status_code == 200 and _notices(u["id"], bid, "budget_threshold") == 0
+              and _notices(u["id"], bid, "budget_exceeded") == 0,
+              "no_recount: move: a move between own accounts sends no notice (a move is never spending)",
+              f"{mv.status_code} {mv.text[:200]}")
+        check(_figures(before) == _figures(after) and after.get("total_spent") == 85,
+              "no_recount: move: and changes no figure", (_figures(before), _figures(after)))
+
+        # ---- POST /refresh sends that due alert, before it answers
+        r = c.post(f"/api/budgets/{bid}/refresh", headers=u["h"])
+        check(r.status_code == 200 and r.json() == {"message": "Budget refreshed successfully"}
+              and _notices(u["id"], bid, "budget_threshold", label) == 1,
+              "no_recount: refresh: POST /refresh answers 200 with its message and has sent the due budget_threshold",
+              (r.status_code, r.text[:200], _notices(u["id"], bid, "budget_threshold")))
+
+        # ---- reading a budget that started today announces nothing; the budget_now_active job does, once
+        u = _alert_person(c, made, "Starts")
+        sid = f"bf-start-{uuid.uuid4().hex[:6]}"
+        _window_budget(u["book"], sid, "Starts today", today, today + timedelta(days=6), [(_cat(GROC)["id"], 100)],
+                       1000, status="upcoming", is_active=False, started_notified=False)
+        _entry(u["book"], u["acc"], GROC, 85, _noon(today))  # due, but no check has run
+        g = c.get(f"/api/budgets/{sid}", headers=u["h"])
+        c.get("/api/budgets", headers=u["h"])
+        clock.sleep(1.5)
+        check(g.status_code == 200 and g.json()["status"] == "active"
+              and _notices(u["id"], sid, "budget_now_active") == 0 and _notices(u["id"], sid, "budget_threshold") == 0,
+              "no_recount: started: reading a budget that started today (it reads active) sends no budget_now_active "
+              "and no alert", (g.status_code, _notices(u["id"], sid, "budget_now_active")))
+        await ns.budget_now_active_for_book(u["book"], today, tz)
+        check(_notices(u["id"], sid, "budget_now_active") == 1,
+              "no_recount: started: the budget_now_active job sends exactly one budget_now_active",
+              _notices(u["id"], sid, "budget_now_active"))
+        check(_notices(u["id"], sid, "budget_threshold", label) == 1,
+              "no_recount: started: and its daily alert check sends the due budget_threshold",
+              _notices(u["id"], sid, "budget_threshold"))
+        await ns.budget_now_active_for_book(u["book"], today, tz)
+        check(_notices(u["id"], sid, "budget_now_active") == 1 and _notices(u["id"], sid, "budget_threshold") == 1,
+              "no_recount: started: a second run sends nothing more",
+              (_notices(u["id"], sid, "budget_now_active"), _notices(u["id"], sid, "budget_threshold")))
+
+        # ---- a finished auto-create budget: a read does not roll it over, the budget_rollovers job does
+        u = _alert_person(c, made, "Roll")
+        rid = f"bf-roll-{uuid.uuid4().hex[:6]}"
+        _window_budget(u["book"], rid, "Rolls", today - timedelta(days=7), today - timedelta(days=1),
+                       [(_cat(GROC)["id"], 100)], 1000, auto_create_enabled=True, auto_create_with_ai=False)
+        g = c.get(f"/api/budgets/{rid}", headers=u["h"])
+        c.get("/api/budgets", headers=u["h"])
+        clock.sleep(1.5)
+
+        def children():
+            return db.sql("SELECT id, start_date FROM budgets WHERE parent_budget_id = %s", rid)
+        check(g.status_code == 200 and g.json()["status"] == "completed" and not children(),
+              "no_recount: rollover: reading a finished auto-create budget does not roll it over",
+              (g.status_code, children()))
+        stats = await bs.budget_rollovers_for_book(u["book"], today, tz)
+        kids = children()
+        check(stats["created"] == 1 and len(kids) == 1 and kids[0]["start_date"] == today,
+              "no_recount: rollover: the budget_rollovers job creates the next budget, from today", (stats, kids))
+    finally:
+        _cleanup(made)
+        await dispose_engine()
+
+
+def section_no_recount():
+    asyncio.run(_no_recount_async())
+
+
+SECTIONS = {"read_figures": section_read_figures, "alerts": section_alerts, "no_recount": section_no_recount}
 
 
 def main():

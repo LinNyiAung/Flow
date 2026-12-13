@@ -1295,7 +1295,7 @@ def section_family_jobs():
               f"again, Yangon's 00:35 on {d + timedelta(days=1)} runs nothing, Kolkata's 00:35 then runs once",
               (_runs(before, "budget_rollovers"), _probes(before), _runs(after, "budget_rollovers"), _probes(after)))
 
-        # ---- the family budget's stored status is on the owner's day, and moves with the ownership
+        # ---- the family budget's status (worked out when read) is on the owner's day, and moves with the ownership
         db.sql("UPDATE users SET timezone = %s WHERE id = %s", MINUS_12, member["id"])  # the owner now
         db.sql("UPDATE users SET timezone = %s WHERE id = %s", KIRITIMATI, owner["id"])
         start = _today_in(KIRITIMATI)  # never yet today in UTC-12
@@ -1309,22 +1309,20 @@ def section_family_jobs():
             "total_budget": 50, "total_spent": 0, "remaining_budget": 50, "percentage_used": 0,
             "status": "active", "is_active": True, "auto_create_enabled": False, "created_at": now, "updated_at": now})
 
-        async def stored_status():
-            import budget_service as bs
+        async def read_status():
             from sql import budgets as budgets_db
             stubenv.patch_loaded_modules()
-            await bs.update_budget_spent_amounts(book, bid, trigger_auto_create=False)
             return (await budgets_db.get_budget(bid, book) or {}).get("status")
         try:
-            under_minus12 = _backend_async(stored_status)
+            under_minus12 = _backend_async(read_status)
             oid = next((m["id"] for m in c.get("/api/family", headers=owner["h"]).json().get("members", [])
                         if m.get("is_me")), None)
             r = c.post("/api/family/transfer-ownership", headers=member["h"], json={"member_id": oid})
-            under_kiri = _backend_async(stored_status) if r.status_code == 200 else f"{r.status_code} {r.text[:200]}"
+            under_kiri = _backend_async(read_status) if r.status_code == 200 else f"{r.status_code} {r.text[:200]}"
         except Exception as e:  # noqa: BLE001
             under_minus12, under_kiri = repr(e)[:300], None
         check((under_minus12, under_kiri) == ("upcoming", "active"),
-              f"family_jobs: a family budget starting {start} (today in Kiritimati) is stored upcoming while the owner "
+              f"family_jobs: a family budget starting {start} (today in Kiritimati) reads upcoming while the owner "
               "is in UTC-12 and active once ownership passes to the Kiritimati member",
               (under_minus12, under_kiri))
     finally:

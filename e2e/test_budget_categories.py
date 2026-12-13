@@ -256,77 +256,49 @@ def section_api():
                   "GET round-trips: PUT with a GET's category_budgets array gets 200 and keeps the lines",
                   (r.status_code, r.text[:300]))
 
-        # ---- PUT keeps each line's spent
-        _put_keeps_each_lines_spent(create, P)
+        # ---- PUT returns each line's computed spent
+        _put_returns_each_lines_spent(c, create, P)
     finally:
         if made:
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
 
 
-def _put_keeps_each_lines_spent(create, P):
-    """A main line and its own sub line share main_category: the PUT must find each line's stored spend by
-    (main, sub). The route's spend recompute (which rewrites spent from transactions) is switched off, in-process, so
-    what the route carried over is what is stored."""
+def _put_returns_each_lines_spent(c, create, P):
+    """A main line and its own sub line share main_category: the PUT's response must carry each line's own spent,
+    percentage and exceeded, worked out from the entries for its new allocation (no collision on main_category)."""
     r = create([{"main_category": MAIN1, "sub_category": None, "allocated_amount": 300},
                 {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100}], total=300, name="BC spent")
     bid = (r.json() if r.status_code == 200 else {}).get("id")
-    check(bool(bid), "PUT keeps each line's spent: the budget with a main line and its own sub line is created",
+    check(bool(bid), "PUT returns each line's spent: the budget with a main line and its own sub line is created",
           (r.status_code, r.text[:200]))
     if not bid:
         return
-    # A budget's figures are worked out from the entries when read, so the carried-over figures are seeded with
-    # entries (SQL: no recount): Groceries 120 and Restaurants 30. The main line (all of Food) reads 150 of 300, the sub
-    # line 120 of 100.
-    import httpx
-    acct = httpx.post(f"{BASE}/api/accounts", headers=P["h"], timeout=60,
-                      json={"name": "BC cash", "kind": "cash", "currency": "usd", "opening_balance": 0}).json()["id"]
+    # Entries (SQL): Groceries 120 and Restaurants 30. The main line (all of Food) counts 150, the sub line 120.
+    acct = c.post("/api/accounts", headers=P["h"],
+                  json={"name": "BC cash", "kind": "cash", "currency": "usd", "opening_balance": 0}).json()["id"]
     when = datetime.now(UTC).replace(day=2, hour=12, minute=0, second=0, microsecond=0, tzinfo=None)
     for key, amount in ((K_SUB1, 120), ("outflow:food_daily_living/restaurants", 30)):
         db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
                "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = %s), %s, 'usd', %s, %s)",
                str(uuid.uuid4()), P["book"], key, Decimal(amount), when, acct)
-    seeded = {None: (Decimal("150.00"), Decimal("50.00"), False), SUB1: (Decimal("120.00"), Decimal("120.00"), True)}
-
-    async def put():
-        import budget_routes as br
-        from budget_models import BudgetUpdate
-        from families.book import Book
-        stubenv.patch_loaded_modules()
-        orig = br.update_budget_spent_amounts
-
-        async def no_recompute(*a, **k):
-            return None
-        br.update_budget_spent_amounts = no_recompute
-        try:
-            # Changed allocations, and the sub line first: the order must not matter either.
-            data = BudgetUpdate(category_budgets=[
-                {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 150},
-                {"main_category": MAIN1, "sub_category": None, "allocated_amount": 400},
-            ])
-            book = Book(id=P["book"], kind="personal", person={"_id": P["id"], "personal_book_id": P["book"]},
-                        family=None, member=None, read_only=False)
-            await br.update_budget(budget_id=bid, budget_data=data, book=book)
-        finally:
-            br.update_budget_spent_amounts = orig
-    try:
-        _backend_async(put)
-    except Exception as e:  # noqa: BLE001
-        check(False, "PUT keeps each line's spent: the in-process PUT runs", repr(e)[:300])
-        return
-    rows = _stored_lines(bid)
-    got = {r["sub_category"]: (r["spent_amount"], r["percentage_used"], r["is_exceeded"]) for r in rows}
-    allocated = {r["sub_category"]: r["allocated_amount"] for r in rows}
-    check(allocated == {SUB1: Decimal("150.00"), None: Decimal("400.00")},
-          "PUT keeps each line's spent: the PUT stored the changed allocations", allocated)
-    check(got == seeded, "PUT keeps each line's spent: the main line and its sub line each keep their own stored "
-                         "spent / percentage / exceeded (no collision on main_category)", (got, seeded))
+    # Changed allocations, and the sub line first: the order must not matter either. A client-sent spent is ignored.
+    r = c.put(f"/api/budgets/{bid}", headers=P["h"], json={"category_budgets": [
+        {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 150, "spent_amount": 999},
+        {"main_category": MAIN1, "sub_category": None, "allocated_amount": 400}]})
+    lines = (r.json() if r.status_code == 200 else {}).get("category_budgets") or []
+    got = {x["sub_category"]: (x["allocated_amount"], x["spent_amount"], x["percentage_used"], x["is_exceeded"])
+           for x in lines}
+    want = {SUB1: (150, 120, 80.0, False), None: (400, 150, 37.5, False)}
+    check(r.status_code == 200 and got == want,
+          "PUT returns each line's spent: the main line (150 of 400) and its sub line (120 of 150) each carry their own "
+          "spent / percentage / exceeded, worked out for the changed allocations", (r.status_code, got, want))
 
 
 # ---------------------------------------------------------------------------------------------------------- parity
-def _alloc_rows(budget_id):
-    """{(main, sub): spent} of a budget's stored lines."""
-    return {(r["main_category"], r["sub_category"]): float(r["spent_amount"])
-            for r in _stored_lines(budget_id)}
+def _line_spent(c, P, budget_id):
+    """{(main, sub): spent} of a budget's lines, as read through the API (worked out from the entries)."""
+    lines = c.get(f"/api/budgets/{budget_id}", headers=P["h"]).json().get("category_budgets") or []
+    return {(x["main_category"], x["sub_category"]): x["spent_amount"] for x in lines}
 
 
 def section_parity():
@@ -369,7 +341,7 @@ def section_parity():
             tx(main, sub, amount)
         r = c.post(f"/api/budgets/{bid}/refresh", headers=P["h"])
         check(r.status_code == 200, "spent per line: refresh answers 200", (r.status_code, r.text[:200]))
-        got = _alloc_rows(bid)
+        got = _line_spent(c, P, bid)
         want = {(MAIN1, None): 60.0, (MAIN1, SUB1): 40.0, (MAIN2, SUB2): 10.0}
         check(got == want, "spent per line: a main line counts every sub of its main, a sub line only its own sub",
               (got, want))

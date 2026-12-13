@@ -156,8 +156,8 @@ async def create_custom_insight(data: CustomInsightCreate, response: Response,
         # Reusable only when nothing in the range was created or edited since, and the figures (which also see a deleted
         # transaction, or one moved out of the range) are the ones the report was written from. The "Check my budgets and
         # goals" report is about the goals and budgets themselves, so for it a goal created or edited since, or a budget
-        # overlapping the range created since, makes it stale too. Budget edits are not seen (budgets.updated_at also
-        # moves on every spend recompute), nor are deleted goals or budgets.
+        # overlapping the range created since, makes it stale too. Budget edits are not seen (only a budget created
+        # since counts), nor are deleted goals or budgets.
         since = match["created_at"]
         changed = await transactions_db.changed_since(book_id, *day_bounds(data.start_date, data.end_date), since)
         if not changed and data.preset == GOALS_BUDGETS_PRESET:

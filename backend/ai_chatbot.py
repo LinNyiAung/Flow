@@ -358,12 +358,11 @@ class FinancialDataProcessor:
     async def get_user_budgets(self) -> List[Dict]:
         """
         Get the user's running budgets: date window contains today in the book's zone (user_zones.book_zone) and
-        status active OR exceeded (an exceeded budget is still the current budget).
-        Candidates are selected by date and recomputed first, so stale stored statuses
-        (e.g. still "upcoming" after the start date) don't hide a running budget.
+        status active OR exceeded (an exceeded budget is still the current budget). Their figures are worked out when
+        read, so they are always fresh.
         """
         try:
-            budgets = await get_running_budgets(self.book_id, recompute=True)
+            budgets = await get_running_budgets(self.book_id)
             print(f"Found {len(budgets)} running budgets for book {self.book_id}")
             return budgets
         except Exception as e:

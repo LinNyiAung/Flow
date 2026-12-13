@@ -15,8 +15,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.exc import IntegrityError
 
+import budget_alerts
 from accounts.errors import refuse
-from budget_service import update_relevant_budgets
 from category_defaults import CORRECTION_KEYS
 from families.book import Book, get_book, require_writable
 from sql import accounts as accounts_db
@@ -207,7 +207,7 @@ async def set_balance(user: dict, account_id: str, balance: float,
             await transactions_db.insert_transaction(entry)
     await _changed(book.id)
     if entry is not None:
-        background_tasks.add_task(update_relevant_budgets, book.id, entry["date"], entry["currency"])
+        background_tasks.add_task(budget_alerts.check_book, book.id, entry["currency"])
         entry = await transactions_db.get_transaction(entry["_id"], book.id)
     return book, await _doc(account_id), entry
 

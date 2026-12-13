@@ -377,17 +377,17 @@ async def _process_recurring_transaction(
 
 
 async def _refresh_book_after_recurring(book_id: str, per_currency: Dict[str, List[datetime]]) -> None:
-    """Mark AI data stale and recompute affected budgets."""
-    from budget_service import update_budgets_in_range  # local import: avoid import cycles
+    """Mark AI data stale and send the budget alerts the new entries make due (per currency)."""
+    import budget_alerts  # local import: avoid import cycles
 
     await books_db.mark_ai_data_stale(book_id)
     for currency, dates in per_currency.items():
         if not dates:
             continue
         try:
-            await update_budgets_in_range(book_id, min(dates), max(dates), currency)
+            await budget_alerts.check_book(book_id, currency)
         except Exception as e:
-            logger.error(f"Budget refresh after recurring creation failed for book {book_id}: {e}")
+            logger.error(f"Budget alert check after recurring creation failed for book {book_id}: {e}")
 
 
 async def recurring_for_book(book_id: str, today: date, tz: tzinfo) -> int:

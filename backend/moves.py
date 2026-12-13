@@ -31,13 +31,12 @@ instead, which removes it).
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 
 from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
-from budget_service import update_relevant_budgets
 from category_defaults import OWN_MOVE_KEYS, TRANSFER_KEYS
 from families.book import Book, get_book, refuse, require_writable
 from sql import accounts as accounts_db
@@ -121,13 +120,6 @@ def _leg(index, keys: Dict[str, str], book_id: str, account_id: str, type_: str,
             "created_at": now, "updated_at": now, "recurrence": None, "move_id": move_id, "added_by_member_id": member_id}
 
 
-def _refresh(background_tasks: BackgroundTasks, legs: Iterable[Dict[str, Any]]) -> None:
-    """Budgets of the books involved in the background, as for a normal entry (a move is never budget spending, but
-    the budgets are recomputed the same way)."""
-    for leg in legs:
-        background_tasks.add_task(update_relevant_budgets, leg["book_id"], leg["date"], leg["currency"])
-
-
 async def resolve_own(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The two accounts of a move between the caller's own personal accounts, or the refusal: _resolve's, and 422
     move_invalid when a side is the family wallet or any account of a family book. For a move written inside another
@@ -173,7 +165,7 @@ async def write_own_move(person: dict, from_id: str, to_id: str, amount: float, 
                          description: Optional[str], index) -> Dict[str, str]:
     """One move between two of the caller's own accounts, written inside the caller's locked transaction on the
     personal book (the accounts are read again here, under the lock): the same result as create_move. The caller
-    marks the book's AI data stale and refreshes its budgets."""
+    marks the book's AI data stale."""
     source, destination = await resolve_own(person, from_id, to_id)
     own, out_leg, in_leg = await _write_move(person, source, destination, None, index, amount=amount,
                                              when=as_wall_clock(date), note=(description or "").strip() or None,
@@ -182,8 +174,9 @@ async def write_own_move(person: dict, from_id: str, to_id: str, amount: float, 
 
 
 async def create_move(person: dict, from_id: str, to_id: str, amount: float, date: datetime,
-                      description: Optional[str], background_tasks: BackgroundTasks) -> Dict[str, str]:
-    """Move `amount` out of the account `from_id` into the account `to_id`; see the module docstring."""
+                      description: Optional[str]) -> Dict[str, str]:
+    """Move `amount` out of the account `from_id` into the account `to_id`; see the module docstring. A move is never
+    budget spending, so no budget is checked."""
     source, destination, _ = await _resolve(person, from_id, to_id)
     now = datetime.now(UTC)
     when = as_wall_clock(date)  # the local date and time, no timezone
@@ -198,11 +191,10 @@ async def create_move(person: dict, from_id: str, to_id: str, amount: float, dat
 
     for book_id in {source["book_id"], destination["book_id"]}:
         await books_db.mark_ai_data_stale(book_id)
-    _refresh(background_tasks, (out_leg, in_leg))
     return _result(own, out_leg, in_leg)
 
 
-async def undo_move(person: dict, move_id: str, background_tasks: BackgroundTasks) -> Dict[str, str]:
+async def undo_move(person: dict, move_id: str) -> Dict[str, str]:
     """Remove a move and both its legs, in one database transaction under the money locks of the books involved.
 
     Only the person who made it may undo it (403 not_allowed, admins included). A family payment is undone by deleting
@@ -237,7 +229,6 @@ async def undo_move(person: dict, move_id: str, background_tasks: BackgroundTask
 
     for book_id in {x["book_id"] for x in legs}:
         await books_db.mark_ai_data_stale(book_id)
-    _refresh(background_tasks, legs)
     return {"message": "Move undone", "move_id": move_id}
 
 
