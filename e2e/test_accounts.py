@@ -191,7 +191,12 @@ def section_migration():
     uids, families, moves = [], [], []
     with t.connect() as conn:
         check(t.current_revision(conn) == head, "migration: the e2e database starts at head", t.current_revision(conn))
-    check(head == REV_ACCOUNTS, f"migration: head is the accounts migration {REV_ACCOUNTS}", head)
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    chain = [r.revision for r in ScriptDirectory.from_config(
+        Config(os.path.join(stubenv.BACKEND, "alembic.ini"))).walk_revisions()]
+    check(REV_ACCOUNTS in chain and REV_BEFORE in chain[chain.index(REV_ACCOUNTS):],
+          f"migration: the chain has the accounts migration {REV_ACCOUNTS} (after {REV_BEFORE})", chain[:4])
     try:
         ok, out = t.alembic("downgrade", REV_BEFORE)
         check(ok, f"migration: downgrade to {REV_BEFORE} runs", out)

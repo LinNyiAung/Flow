@@ -919,12 +919,8 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
             for cat in budget["category_budgets"]:
                 _append_valid_category(category_budgets, cat)
 
-        # Fresh period: reset spend fields copied from the parent.
-        category_dicts = []
-        for cat in category_budgets:
-            d = cat.model_dump()
-            d.update({"spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False})
-            category_dicts.append(d)
+        # Fresh period: the lines are the allocations only (spend is worked out when the budget is read).
+        category_dicts = [cat.model_dump() for cat in category_budgets]
 
         if budget.get("auto_create_with_ai", False):
             # Don't double count a main line and its own sub lines.
@@ -939,10 +935,6 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         now = datetime.now(timezone.utc)
         window = {"start_date": new_start, "end_date": new_end}
         is_active = is_budget_active(window, now, tz)
-        status_value = (
-            BudgetStatus.ACTIVE if is_active
-            else (BudgetStatus.UPCOMING if local_today(tz, now) < new_start else BudgetStatus.COMPLETED)
-        ).value
 
         new_budget = {
             "_id": new_budget_id,
@@ -953,12 +945,7 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
             "end_date": new_end,
             "category_budgets": category_dicts,
             "total_budget": total_budget,
-            "total_spent": 0.0,
-            "remaining_budget": total_budget,
-            "percentage_used": 0.0,
-            "status": status_value,
             "description": budget.get("description"),
-            "is_active": is_active,
             "auto_create_enabled": budget.get("auto_create_enabled", False),
             "auto_create_with_ai": budget.get("auto_create_with_ai", False),
             "parent_budget_id": budget["_id"],

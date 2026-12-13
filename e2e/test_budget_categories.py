@@ -89,7 +89,7 @@ def _stored_lines(budget_id):
     """A budget's stored lines in order, with the names read through the category they point at (a main-only line
     has sub_category None); only for a database at the category-ids revision or later."""
     return db.sql("SELECT COALESCE(p.name, c.name) AS main_category, CASE WHEN p.id IS NOT NULL THEN c.name END AS "
-                  "sub_category, a.allocated_amount, a.spent_amount, a.percentage_used, a.is_exceeded "
+                  "sub_category, a.allocated_amount "
                   "FROM budget_allocations a JOIN categories c ON c.id = a.category_id "
                   "LEFT JOIN categories p ON p.id = c.parent_id WHERE a.budget_id = %s ORDER BY a.position", budget_id)
 
@@ -514,7 +514,7 @@ def _rollover_keeps_sub(c, P):
     check(bool(pid), "rollover keeps sub: the last-month parent is created", (r.status_code, r.text[:200]))
     if not pid:
         return
-    db.sql("UPDATE budgets SET auto_create_enabled = true, auto_create_with_ai = false, status = 'completed' "
+    db.sql("UPDATE budgets SET auto_create_enabled = true, auto_create_with_ai = false "
            "WHERE id = %s", pid)
 
     async def roll():

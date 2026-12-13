@@ -9,12 +9,16 @@ Sections:
     a deleted entry lowers the next read, and a family budget's status follows the owner's day, not the member's.
   alerts -- Task 2: budget_alerts.check_book sends each 80% / 100% notice once per (budget, line, level), however the
     entries change later; only a changed limit (the update route) re-arms it. Entries are inserted with SQL so that no
-    check runs after an entry write: the only sender here is check_book (and the budget routes' own check). Includes two checks at the same moment, budgets that
-    are finished or upcoming, a K0 line, and the migration that seeds the table from the stored percentages.
+    check runs after an entry write: the only sender here is check_book (and the budget routes' own check). Includes
+    two checks at the same moment, budgets that are finished or upcoming, a K0 line, and the migration that seeds the
+    table from the stored percentages.
   no_recount -- Task 3: the recount is gone. An entry created, edited or deleted through the API, and a recurring repeat,
     send the alert they make due (once); a move between own accounts sends nothing and changes no figure; POST
     /refresh sends a pending alert. Reading a budget neither announces it nor rolls it over: only the daily jobs do
     (budget_now_active, which also runs the daily alert check, and budget_rollovers).
+  migration_drop -- Task 4: the stored figures are gone. After the upgrade none of the eight columns exists and the API
+    answers with the same figures as before; a stale stored total shows in the migration's printed difference list
+    (which never fails it); downgrade then upgrade round-trips with the same API figures.
 """
 import asyncio
 import os
@@ -280,6 +284,17 @@ def _window_budget(book, bid, name, start, end, lines, total, stored_pct=0, stor
         **fields})
 
 
+def _legacy_budget(book, bid, name, start, end, lines, total, stored_pct=0, stored_line_pct=0):
+    """A budget in the schema from before the figures were dropped (the database is downgraded): raw SQL with the stored
+    percentages as given."""
+    db.sql("INSERT INTO budgets (id, book_id, name, period, currency, start_date, end_date, total_budget, "
+           "percentage_used, status, is_active) VALUES (%s, %s, %s, 'custom', 'usd', %s, %s, %s, %s, 'active', true)",
+           bid, book, name, start, end, Decimal(str(total)), Decimal(str(stored_pct)))
+    for position, (cid, amount) in enumerate(lines):
+        db.sql("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount, percentage_used) "
+               "VALUES (%s, %s, %s, %s, %s)", bid, position, cid, Decimal(str(amount)), Decimal(str(stored_line_pct)))
+
+
 def _alert_person(c, made, label):
     u = _person(c, made, label)
     _hold_jobs(u["id"], u["book"])
@@ -450,7 +465,7 @@ async def _alerts_migration(c, made, budget_alerts):
         check("budget_alerts" not in _alerts_tables(), "alerts: migration: the downgrade drops budget_alerts")
         today = datetime.now(UTC).date()
         bid = f"bf-seed-{uuid.uuid4().hex[:6]}"
-        _window_budget(u["book"], bid, "Seeded", today - timedelta(days=3), today + timedelta(days=3), [(groc, 100)],
+        _legacy_budget(u["book"], bid, "Seeded", today - timedelta(days=3), today + timedelta(days=3), [(groc, 100)],
                        100, stored_pct=90, stored_line_pct=85)
         db.sql("INSERT INTO notifications (id, user_id, type, title, message, budget_id, book_id) VALUES "
                "(%s, %s, 'budget_threshold', 't', %s, %s, %s)", str(uuid.uuid4()), u["id"],
@@ -674,7 +689,135 @@ def section_no_recount():
     asyncio.run(_no_recount_async())
 
 
-SECTIONS = {"read_figures": section_read_figures, "alerts": section_alerts, "no_recount": section_no_recount}
+# ------------------------------------------------------------------------------------------------- migration_drop
+REV_DROP = "b5d8f1a3c7e2"
+DERIVED_BUDGET_COLUMNS = {"total_spent", "remaining_budget", "percentage_used", "status", "is_active"}
+DERIVED_LINE_COLUMNS = {"spent_amount", "percentage_used", "is_exceeded"}
+RESPONSE_KEYS = {"id", "book_id", "name", "period", "start_date", "end_date", "category_budgets", "total_budget",
+                 "total_spent", "remaining_budget", "percentage_used", "status", "description", "is_active", "created_at",
+                 "updated_at", "auto_create_enabled", "auto_create_with_ai", "parent_budget_id", "currency"}
+
+
+def _alembic_output(*args):
+    """Run an Alembic command against the e2e database -> (ok, its whole output: the migration's printed list too)."""
+    import subprocess
+    p = subprocess.run([sys.executable, "-m", "alembic", "-c", "alembic.ini", *args], capture_output=True, text=True,
+                       cwd=stubenv.BACKEND, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=300)
+    return p.returncode == 0, p.stdout + p.stderr
+
+
+def _columns_of(table):
+    return {r["column_name"] for r in db.sql(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s", table)}
+
+
+def _constraint_def(name):
+    rows = db.sql("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = %s", name)
+    return rows[0]["d"] if rows else None
+
+
+def section_migration_drop():
+    """Downgrades and upgrades the SHARED e2e database (the one the stub server runs on) and leaves it at head: run
+    nothing else against the stub at the same time."""
+    import test_plans as t  # noqa: E402  (alembic helper)
+    from plans_subscription_checks import head_revision  # noqa: E402
+    c, made = httpx.Client(base_url=BASE, timeout=60), []
+    head = head_revision()
+    try:
+        with t.connect() as conn:
+            at = t.current_revision(conn)
+        check(head == REV_DROP and at == head,
+              f"migration_drop: the figures-drop migration {REV_DROP} is the head and the database is at it", (at, head))
+        check(not (DERIVED_BUDGET_COLUMNS & _columns_of("budgets")) and not (DERIVED_LINE_COLUMNS & _columns_of("budget_allocations")),
+              "migration_drop: at head budgets and budget_allocations have none of the eight stored figure columns",
+              (DERIVED_BUDGET_COLUMNS & _columns_of("budgets"), DERIVED_LINE_COLUMNS & _columns_of("budget_allocations")))
+        if head != REV_DROP or at != head:
+            return
+        check(_constraint_def("ck_budgets_status") is None and _constraint_def("ck_budgets_totals_finite") is None
+              and "spent_amount" not in (_constraint_def("ck_budget_allocations_amounts_finite") or "spent_amount")
+              and "allocated_amount" in (_constraint_def("ck_budget_allocations_amounts_finite") or ""),
+              "migration_drop: the status and totals checks are gone; the line check keeps its bounds on allocated_amount",
+              (_constraint_def("ck_budgets_status"), _constraint_def("ck_budget_allocations_amounts_finite")))
+
+        u = _person(c, made, "Drop")
+        _hold_jobs(u["id"], u["book"])
+        acc = _account(c, u, "usd", "D1")
+        food, groc, transport = _cat(FOOD)["id"], _cat(GROC)["id"], _cat(TRANSPORT)["id"]
+        som = datetime.now().replace(day=1).date()
+        mid = datetime.combine(som + timedelta(days=1), time(12, 0))
+        lines = [{"category_id": food, "allocated_amount": 100}, {"category_id": groc, "allocated_amount": 70}]
+        fresh = _create(c, u, lines, 200, name="Fresh").json()["id"]
+        stale = _create(c, u, lines, 200, name="Stale").json()["id"]
+        over = _create(c, u, [{"category_id": transport, "allocated_amount": 10}], 10, name="Over").json()["id"]
+        _entry(u["book"], acc, GROC, 30, mid)
+        _entry(u["book"], acc, REST, 20, mid)
+        _entry(u["book"], acc, FUEL, 15, mid)  # over: Transport 15 of 10
+        before = {k: c.get(f"/api/budgets/{k}", headers=u["h"]).json() for k in (fresh, stale, over)}
+        check(all(set(v) == RESPONSE_KEYS for v in before.values())
+              and (before[fresh]["total_spent"], before[fresh]["status"]) == (50, "active")
+              and before[over]["status"] == "exceeded",
+              "migration_drop: before, every budget answers with all BudgetResponse keys (Fresh spent 50 active, Over "
+              "exceeded)", {k: (set(RESPONSE_KEYS) ^ set(v), v.get("total_spent"), v.get("status")) for k, v in before.items()})
+
+        # ---- downgrade: the columns are back, filled from the entries
+        ok, out = _alembic_output("downgrade", REV_ALERTS)
+        check(ok, f"migration_drop: downgrade to {REV_ALERTS} runs", out[-500:])
+        if not ok:
+            return
+        check(DERIVED_BUDGET_COLUMNS <= _columns_of("budgets") and DERIVED_LINE_COLUMNS <= _columns_of("budget_allocations"),
+              "migration_drop: the downgrade adds the eight columns back")
+        row = lambda k: db.sql("SELECT total_spent, remaining_budget, percentage_used, status, is_active FROM budgets "
+                               "WHERE id = %s", k)[0]
+        r1, r3 = row(fresh), row(over)
+        check((r1["total_spent"], r1["remaining_budget"], r1["percentage_used"], r1["status"], r1["is_active"])
+              == (Decimal("50"), Decimal("150"), Decimal("25"), "active", True)
+              and (r3["total_spent"], r3["status"]) == (Decimal("15"), "exceeded"),
+              "migration_drop: the downgrade fills total 50, remaining 150, 25% and active for Fresh, and exceeded for "
+              "Over (a line is over)", (r1, r3))
+        lines_stored = {r["category_id"]: (r["spent_amount"], r["percentage_used"], r["is_exceeded"]) for r in db.sql(
+            "SELECT category_id, spent_amount, percentage_used, is_exceeded FROM budget_allocations WHERE budget_id = %s",
+            fresh)}
+        check(lines_stored == {food: (Decimal("50"), Decimal("50"), False), groc: (Decimal("30"), Decimal("42.86"), False)},
+              "migration_drop: ... and each line's spent and percentage (Food 50 / 50%, Groceries 30 / 42.86%)",
+              lines_stored)
+        check(_constraint_def("ck_budgets_status") is not None and _constraint_def("ck_budgets_totals_finite") is not None
+              and "spent_amount" in (_constraint_def("ck_budget_allocations_amounts_finite") or ""),
+              "migration_drop: ... and the two budget checks and the three-column line check are back")
+
+        # ---- upgrade: a stale stored total is in the printed difference list, a fresh one is not
+        db.sql("UPDATE budgets SET total_spent = 999 WHERE id = %s", stale)
+        ok, out = _alembic_output("upgrade", "head")
+        check(ok, "migration_drop: upgrade head runs although a stored figure is stale", out[-500:])
+        if not ok:
+            return
+        diffs = [ln for ln in out.splitlines() if ln.strip().startswith("budget ")]
+        check(any(stale in ln and "total_spent" in ln and "stored 999" in ln and "computed 50" in ln for ln in diffs)
+              and not any(fresh in ln or over in ln for ln in diffs),
+              "migration_drop: the printed difference list names the stale budget's total_spent (stored 999, computed "
+              "50) and no fresh budget", diffs[:5])
+        check(not (DERIVED_BUDGET_COLUMNS & _columns_of("budgets")) and not (DERIVED_LINE_COLUMNS & _columns_of("budget_allocations")),
+              "migration_drop: after the upgrade the eight columns are gone")
+        after = {k: c.get(f"/api/budgets/{k}", headers=u["h"]).json() for k in before}
+        check(after == before, "migration_drop: the API answers the same for every budget as before (the stale stored "
+              "total plays no part)", {k: [f for f in after[k] if after[k][f] != before[k][f]] for k in before})
+
+        # ---- round trip through the older revision too
+        ok, out = _alembic_output("downgrade", REV_BEFORE_ALERTS)
+        check(ok, f"migration_drop: downgrade to {REV_BEFORE_ALERTS} (through the alerts migration) runs", out[-500:])
+        ok2, out2 = _alembic_output("upgrade", "head")
+        check(ok and ok2, "migration_drop: and upgrading again runs", out2[-500:])
+        after = {k: c.get(f"/api/budgets/{k}", headers=u["h"]).json() for k in before}
+        check(after == before, "migration_drop: after the round trip the API figures are the same",
+              {k: [f for f in after[k] if after[k][f] != before[k][f]] for k in before})
+    finally:
+        ok, out = _alembic_output("upgrade", "head")  # whatever happened above, leave the database at head
+        with t.connect() as conn:
+            check(ok and t.current_revision(conn) == head, "migration_drop: the e2e database is left at head", out[-300:])
+        _cleanup(made)
+
+
+SECTIONS = {"read_figures": section_read_figures, "alerts": section_alerts, "no_recount": section_no_recount,
+            "migration_drop": section_migration_drop}
 
 
 def main():

@@ -27,7 +27,7 @@ _IS_SUB = _cat.c.parent_id.isnot(None)
 def _select_allocations():
     """SELECT of a budget's lines: their columns, with the names, the Myanmar names and the main's id from the join (a
     main-only line has no sub)."""
-    columns = list(a.c)
+    columns = [a.c.budget_id, a.c.position, a.c.category_id, a.c.allocated_amount]
     columns += [
         func.coalesce(_par.c.name, _cat.c.name).label("main_category"),
         case((_IS_SUB, _cat.c.name), else_=None).label("sub_category"),
@@ -87,7 +87,7 @@ async def spend_by_budget(budgets: Sequence[Dict[str, Any]]) -> Dict[str, Tuple[
 def _attach_figures(doc: Dict[str, Any], line_spent: Dict[str, float], total_spent: float, tz: tzinfo,
                     now: datetime) -> None:
     """Set the figures and the status on a budget document: each line's spent, percentage and is_exceeded first, then
-    the totals, then the status (which reads both). The stored columns, while they still exist, are overwritten."""
+    the totals, then the status (which reads both). None of it is stored."""
     from budget_status import calculate_budget_status, is_budget_active  # the status code sits above the data layer
     for line in doc["category_budgets"]:
         allocated = float(line["allocated_amount"] or 0)

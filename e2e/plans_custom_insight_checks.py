@@ -1241,8 +1241,8 @@ async def route_checks(t, h):
             """A budget with one K100 Food & Daily Living line."""
             bid = str(uuid.uuid4())
             with t.connect() as conn:
-                conn.execute("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget, status) "
-                             "VALUES (%s, %s, 'Food', 'monthly', %s, %s, 100, 'active')",
+                conn.execute("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget) "
+                             "VALUES (%s, %s, 'Food', 'monthly', %s, %s, 100)",
                              (bid, h.book(uid), datetime.combine(start_day, datetime.min.time(), tzinfo=UTC),
                               datetime.combine(end_day, datetime.min.time(), tzinfo=UTC)))
                 conn.execute("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount) "

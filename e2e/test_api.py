@@ -417,7 +417,8 @@ def t_budgets():
     # currency change: tx now MMK, should leave USD next-month budget
     c.put(f"/api/transactions/{t['id']}", headers=H(A), json={"currency": "mmk"})
     nb_spent3 = c.get(f"/api/budgets/{nb}", headers=H(A)).json()["total_spent"]
-    rec("USD next-month budget after tx switched to MMK", "INFO", f"spent={nb_spent3} (expected 0)")
+    rec("USD next-month budget after the MMK switch is refused", "INFO",
+        f"spent={nb_spent3} (expected 20: the accounts work refuses changing an entry's currency, so it still counts)")
     c.delete(f"/api/transactions/{t['id']}", headers=H(A))
     c.delete(f"/api/budgets/{nb}", headers=H(A))
 

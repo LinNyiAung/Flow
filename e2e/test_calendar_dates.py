@@ -179,8 +179,8 @@ def section_schema():
               and db.sql("SELECT timezone FROM users WHERE id = %s", person) == [{"timezone": None}],
               "schema: a new person's timezone is NULL (the default zone)")
         db.sql("INSERT INTO books (id, kind, person_id) VALUES (%s, 'personal', %s)", book, person)
-        ins = ("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget, status) "
-               "VALUES (%s, %s, 'B', 'custom', %s, %s, 10, 'active')")
+        ins = ("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget) "
+               "VALUES (%s, %s, 'B', 'custom', %s, %s, 10)")
         check(_violates(ins, str(uuid.uuid4()), book, date(2026, 11, 2), date(2026, 11, 1)) == "CheckViolation",
               "schema: a budget ending before it starts is refused (dates_ordered)")
         check(_violates(ins, str(uuid.uuid4()), book, date(2026, 11, 1), date(2026, 11, 1)) is None,
@@ -1236,8 +1236,7 @@ def section_family_jobs():
         # status (refreshed on the owner's clock) is already "completed"
         last = day - timedelta(days=1)
         last_day = _finished_budget(book, last, "lastday")
-        db.sql("UPDATE budgets SET status = 'active', is_active = true, auto_create_enabled = false WHERE id = %s",
-               last_day)
+        db.sql("UPDATE budgets SET auto_create_enabled = false WHERE id = %s", last_day)
 
         def ending(p):
             return db.sql("SELECT message FROM notifications WHERE user_id = %s AND type = 'budget_ending_soon' "

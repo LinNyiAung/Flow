@@ -366,9 +366,7 @@ class PgCollection:
         for a in allocations:
             a = {k: (Decimal(str(v)) if isinstance(v, float) else v) for k, v in a.items()}
             cur.execute("INSERT INTO budget_allocations (budget_id, position, category_id,"
-                        " allocated_amount, spent_amount, percentage_used, is_exceeded) VALUES (%(budget_id)s,"
-                        " %(position)s, %(category_id)s, %(allocated_amount)s,"
-                        " %(spent_amount)s, %(percentage_used)s, %(is_exceeded)s)", a)
+                        " allocated_amount) VALUES (%(budget_id)s, %(position)s, %(category_id)s, %(allocated_amount)s)", a)
 
     def _lines_with_ids(self, cur, category_budgets):
         """Test docs name their budget lines ("main_category" and maybe "sub_category"); a line is stored by category id,
@@ -435,6 +433,8 @@ class PgCollection:
             if self.name == "budgets" and field == "category_budgets":
                 categories = value
                 continue
+            if self.name == "budgets" and field in D._BUDGET_DERIVED:
+                continue  # worked out when a budget is read, not stored
             col = self._col(field)
             assignments.append(sql.Identifier(col) + sql.SQL(" = %s")); params.append(self._value(col, value))
         for field in (update.get("$unset") or {}):
@@ -448,8 +448,8 @@ class PgCollection:
             col = self._col(field)
             assignments.append(sql.Identifier(col) + sql.SQL(" = COALESCE({}, 0) + %s").format(sql.Identifier(col)))
             params.append(inc)
-        if not assignments and categories is not None:
-            assignments.append(sql.SQL("updated_at = updated_at"))  # only the allocations change
+        if not assignments and (categories is not None or (self.name == "budgets" and update.get("$set"))):
+            assignments.append(sql.SQL("updated_at = updated_at"))  # only the allocations (or derived fields) change
         if not assignments:
             raise NotImplementedError(f"pgcompat: update {update}")
         where, wparams = self._where(flt)

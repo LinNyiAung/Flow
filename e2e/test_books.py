@@ -149,8 +149,8 @@ def section_schema():
               == "ForeignKeyViolation", "schema: a person id where a book id belongs is refused (transactions.book_id FK)")
 
         db.sql("INSERT INTO goals (id, book_id, name, goal_type, target_amount) VALUES (%s, %s, 'G', 'savings', 100)", goal, book1)
-        db.sql("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget, status) "
-               "VALUES (%s, %s, 'B', 'monthly', now(), now(), 10, 'active')", budget, book1)
+        db.sql("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget) "
+               "VALUES (%s, %s, 'B', 'monthly', now(), now(), 10)", budget, book1)
         check(_violates("INSERT INTO notifications (id, user_id, type, goal_id, budget_id) VALUES (%s, %s, 'goal_progress', %s, %s)",
                         str(uuid.uuid4()), p1, goal, budget) == "CheckViolation",
               "schema: a notification with both goal_id and budget_id is refused")

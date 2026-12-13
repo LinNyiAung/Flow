@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, tzinfo, UTC
 from typing import List, Optional
@@ -21,7 +22,6 @@ from budget_models import AIBudgetRequest, AIBudgetSuggestion, BudgetCreate, Bud
 from budget_service import (
     AIRequestRejected,
     BudgetAnalyzer,
-    calculate_budget_status,
     calculate_total_budget_excluding_subcategories,
     derive_budget_state,
     is_budget_active,
@@ -35,6 +35,8 @@ from plans.access import user_language
 from sql import budgets as budgets_db
 from sql import books as books_db
 from user_zones import book_zone
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/api/budgets", tags=["budgets"])
@@ -215,9 +217,6 @@ async def create_budget(
         tz = await book_zone(book.id)
         window = {"start_date": start_date, "end_date": end_date}
         is_active = is_budget_active(window, now, tz)
-        initial_status = calculate_budget_status(
-            {**window, "category_budgets": []}, now, tz, total_budget=budget_data.total_budget, total_spent=0.0
-        )
 
         new_budget = {
             "_id": budget_id,
@@ -226,19 +225,11 @@ async def create_budget(
             "period": budget_data.period.value,
             "start_date": start_date,
             "end_date": end_date,
-            # Spend fields are worked out when the budget is read: whatever the client sent for
-            # spent_amount / percentage_used / is_exceeded is ignored and stored as 0.
-            "category_budgets": [
-                {**cat, "spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False} for cat in lines
-            ],
+            # Spend, status and is_active are worked out when the budget is read, never stored.
+            "category_budgets": lines,
             # total_budget is the user's value (see BudgetUpdate rule).
             "total_budget": budget_data.total_budget,
-            "total_spent": 0.0,
-            "remaining_budget": budget_data.total_budget,
-            "percentage_used": 0.0,
-            "status": initial_status.value,
             "description": budget_data.description,
-            "is_active": is_active,
             "auto_create_enabled": budget_data.auto_create_enabled,
             "auto_create_with_ai": budget_data.auto_create_with_ai,
             "parent_budget_id": None,
@@ -252,8 +243,12 @@ async def create_budget(
 
         await budgets_db.insert_budget(new_budget)
 
-        # Entries already in its days may make an alert due
-        await budget_alerts.check_book(book.id, budget_data.currency.value)
+        # Entries already in its days may make an alert due. The budget is saved: a failure here must not turn the
+        # create into a 500 (a retry would make a second budget).
+        try:
+            await budget_alerts.check_book(book.id, budget_data.currency.value)
+        except Exception:
+            logger.exception("Budget alert check after create failed")
 
         if is_active:
             await notify_budget_started(
@@ -436,14 +431,9 @@ async def update_budget(
             update_data["description"] = budget_data.description
 
         if budget_data.category_budgets is not None:
-            # Spend is worked out when the budget is read: whatever the client sent for spent_amount /
-            # percentage_used / is_exceeded is stored as 0. A category the budget already has stays allowed
-            # even when it has been hidden since.
+            # A category the budget already has stays allowed even when it has been hidden since.
             keep = {allocation_key(c) for c in budget["category_budgets"]}
-            category_budgets = [
-                {**cat, "spent_amount": 0.0, "percentage_used": 0.0, "is_exceeded": False}
-                for cat in await _category_lines(budget_data.category_budgets, keep=keep)
-            ]
+            category_budgets = await _category_lines(budget_data.category_budgets, keep=keep)
 
             update_data["category_budgets"] = category_budgets
             if budget_data.total_budget is None:
@@ -465,8 +455,11 @@ async def update_budget(
 
         await budgets_db.update_budget(budget_id, update_data, book_id=book.id)
 
-        # A new or lowered limit may make an alert due
-        await budget_alerts.check_book(book.id, budget["currency"])
+        # A new or lowered limit may make an alert due; the edit is saved, so a failure here is only logged
+        try:
+            await budget_alerts.check_book(book.id, budget["currency"])
+        except Exception:
+            logger.exception("Budget alert check after update failed")
 
         # Mark AI data as stale
         await books_db.mark_ai_data_stale(book.id)

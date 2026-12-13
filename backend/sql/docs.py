@@ -108,7 +108,9 @@ def transaction_row(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------- budgets
-_BUDGET_MONEY = ("total_budget", "total_spent", "remaining_budget")
+_BUDGET_MONEY = ("total_budget",)
+# Worked out when a budget is read (sql/budgets.py), never stored: a caller may still pass them, they are dropped.
+_BUDGET_DERIVED = ("total_spent", "remaining_budget", "percentage_used", "status", "is_active")
 
 
 def budget_doc(row: Optional[Dict[str, Any]], allocations: Iterable[Dict[str, Any]] = ()) -> Optional[Dict[str, Any]]:
@@ -124,9 +126,6 @@ def budget_doc(row: Optional[Dict[str, Any]], allocations: Iterable[Dict[str, An
             "main_category_my": a["main_category_my"],
             "sub_category_my": a["sub_category_my"],
             "allocated_amount": _plain(a["allocated_amount"]),
-            "spent_amount": _plain(a["spent_amount"]),
-            "percentage_used": _plain(a["percentage_used"]),
-            "is_exceeded": a["is_exceeded"],
         }
         for a in sorted(allocations, key=lambda a: a["position"])
     ]
@@ -134,15 +133,14 @@ def budget_doc(row: Optional[Dict[str, Any]], allocations: Iterable[Dict[str, An
 
 
 def budget_row(doc: Dict[str, Any]) -> Dict[str, Any]:
-    row = {("id" if k == "_id" else k): v for k, v in doc.items() if k != "category_budgets"}
+    row = {("id" if k == "_id" else k): v for k, v in doc.items()
+           if k != "category_budgets" and k not in _BUDGET_DERIVED}
     for key in _BUDGET_MONEY:
         if key in row:
             row[key] = money(row[key])
     for key in ("start_date", "end_date"):
         if key in row:
             row[key] = as_calendar_date(row[key])
-    if row.get("percentage_used") is not None:
-        row["percentage_used"] = Decimal(str(round(float(row["percentage_used"]), 2)))
     return row
 
 
@@ -157,9 +155,6 @@ def allocation_rows(budget_id: str, category_budgets: Iterable[Any]) -> List[Dic
             "position": position,
             "category_id": cat["category_id"],
             "allocated_amount": money(cat.get("allocated_amount") or 0),
-            "spent_amount": money(cat.get("spent_amount") or 0),
-            "percentage_used": Decimal(str(round(float(cat.get("percentage_used") or 0), 2))),
-            "is_exceeded": bool(cat.get("is_exceeded")),
         })
     return rows
 

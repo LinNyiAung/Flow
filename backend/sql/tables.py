@@ -311,11 +311,6 @@ budgets = Table(
     Column("start_date", Date, nullable=False),
     Column("end_date", Date, nullable=False),  # the inclusive last day
     Column("total_budget", MONEY, nullable=False),
-    Column("total_spent", MONEY, nullable=False, server_default="0"),
-    Column("remaining_budget", MONEY, nullable=False, server_default="0"),
-    Column("percentage_used", Numeric(9, 2), nullable=False, server_default="0"),
-    Column("status", Text, nullable=False),
-    Column("is_active", Boolean, nullable=False, server_default=text("false")),
     Column("auto_create_enabled", Boolean, nullable=False, server_default=text("false")),
     Column("auto_create_with_ai", Boolean, nullable=False, server_default=text("false")),
     Column("parent_budget_id", Text, ForeignKey("budgets.id", ondelete="SET NULL")),
@@ -326,13 +321,9 @@ budgets = Table(
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("updated_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("period IN ('weekly','monthly','yearly','custom')", name="period"),
-    CheckConstraint("status IN ('upcoming','active','completed','exceeded')", name="status"),
     CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
     CheckConstraint("end_date >= start_date", name="dates_ordered"),
     CheckConstraint("total_budget >= 0 AND total_budget < 1e16", name="total_non_negative_finite"),
-    # NaN / Infinity fail "< 1e16" (NUMERIC accepts both, and NaN sorts above every number).
-    CheckConstraint("total_spent < 1e16 AND remaining_budget > -1e16 AND remaining_budget < 1e16 AND percentage_used < 1e7",
-                    name="totals_finite"),
 )
 Index("uq_budgets_rollover_child", budgets.c.book_id, budgets.c.parent_budget_id, budgets.c.start_date,
       unique=True, postgresql_where=budgets.c.parent_budget_id.isnot(None))
@@ -346,11 +337,8 @@ budget_allocations = Table(
     Column("position", SmallInteger, primary_key=True),
     Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a main (main-only line) or a sub
     Column("allocated_amount", MONEY, nullable=False),
-    Column("spent_amount", MONEY, nullable=False, server_default="0"),
-    Column("percentage_used", Numeric(9, 2), nullable=False, server_default="0"),
-    Column("is_exceeded", Boolean, nullable=False, server_default=text("false")),
-    CheckConstraint("allocated_amount >= 0 AND allocated_amount < 1e16 AND spent_amount < 1e16 AND percentage_used < 1e7",
-                    name="amounts_finite"),
+    # NaN / Infinity fail "< 1e16" (NUMERIC accepts both, and NaN sorts above every number).
+    CheckConstraint("allocated_amount >= 0 AND allocated_amount < 1e16", name="amounts_finite"),
 )
 
 # Which budget alerts were sent: one row per (budget, line, level), claimed before the notice is sent, so each is sent once

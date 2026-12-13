@@ -104,8 +104,8 @@ def _entry_names(books):
 
 
 def _line_names(budget_ids):
-    return sorted((r["budget_id"], r["position"], r["main_category"], r["sub_category"], r["allocated_amount"],
-                   r["spent_amount"]) for r in db.sql(
+    return sorted((r["budget_id"], r["position"], r["main_category"], r["sub_category"], r["allocated_amount"])
+                  for r in db.sql(
         "SELECT * FROM budget_allocations WHERE budget_id = ANY(%s)", budget_ids))
 
 
@@ -125,12 +125,12 @@ def _totals_by_stored_names(books):
 
 def _lines_by_joined_names(budget_ids):
     rows = db.sql(
-        "SELECT a.budget_id, a.position, c.name AS name, p.name AS parent, a.allocated_amount, a.spent_amount "
+        "SELECT a.budget_id, a.position, c.name AS name, p.name AS parent, a.allocated_amount "
         "FROM budget_allocations a JOIN categories c ON c.id = a.category_id "
         "LEFT JOIN categories p ON p.id = c.parent_id WHERE a.budget_id = ANY(%s)", budget_ids)
     # a main-only line points at a main (no parent): (name, None); a sub line at a sub: (parent, name)
     return sorted((r["budget_id"], r["position"], r["parent"] or r["name"], r["name"] if r["parent"] else None,
-                   r["allocated_amount"], r["spent_amount"]) for r in rows)
+                   r["allocated_amount"]) for r in rows)
 
 
 def section_migration():
@@ -142,8 +142,14 @@ def section_migration():
     uids = []
     with t.connect() as conn:
         check(t.current_revision(conn) == head, "migration: the e2e database starts at head", t.current_revision(conn))
-    check(head == REV_ACCOUNTS, f"migration: head is the accounts migration {REV_ACCOUNTS} (after {REV_NAMES_MY}, "
-          f"after {REV_FINISH})", head)
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    chain = [r.revision for r in ScriptDirectory.from_config(
+        Config(os.path.join(stubenv.BACKEND, "alembic.ini"))).walk_revisions()]  # newest first
+    check(REV_ACCOUNTS in chain and REV_FINISH in chain[chain.index(REV_ACCOUNTS):]
+          and REV_NAMES_MY in chain[chain.index(REV_ACCOUNTS):],
+          f"migration: the chain has the accounts migration {REV_ACCOUNTS} (after {REV_NAMES_MY}, after {REV_FINISH})",
+          chain[:4])
     try:
         ok, out = t.alembic("downgrade", BEFORE_IDS)
         check(ok, f"migration: downgrade to {BEFORE_IDS} runs", out)
@@ -204,8 +210,8 @@ def section_migration():
         after = _totals_by_joined_names(books)
         check(after == totals_before, "migration: totals per (type, main, sub) by joined names are unchanged",
               (after, totals_before))
-        check(_lines_by_joined_names(budgets) == [(b, p, m, s, a, sp) for b, p, m, s, a, sp in lines_before],
-              "migration: budget lines keep their (main, sub), allocated and spent through the joined names",
+        check(_lines_by_joined_names(budgets) == lines_before,
+              "migration: budget lines keep their (main, sub) and allocated through the joined names",
               (_lines_by_joined_names(budgets), lines_before))
 
         legs = db.sql("SELECT t.type, c.key FROM transactions t JOIN categories c ON c.id = t.category_id "
@@ -1056,7 +1062,7 @@ def section_budgets():
         pid = r.json().get("id") if r.status_code == 200 else None
         check(pid is not None, "budgets: setup, last month's budget", f"{r.status_code} {r.text[:200]}")
         if pid:
-            db.sql("UPDATE budgets SET auto_create_enabled = true, auto_create_with_ai = false, status = 'completed' "
+            db.sql("UPDATE budgets SET auto_create_enabled = true, auto_create_with_ai = false "
                    "WHERE id = %s", pid)
 
             async def roll():
