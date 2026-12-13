@@ -1093,6 +1093,10 @@ def section_routes():
             db.sql("INSERT INTO family_members (id, family_id, display_name, kind) VALUES (%s, %s, 'Kid', 'placeholder')",
                    pid, fam[0]["id"])
         RT = start({"frequency": "daily"}, 4, when=_noon(ftoday), headers=oh, for_whom=[ph])
+        db.sql("DELETE FROM transaction_beneficiaries WHERE member_id = %s", ph)  # only the repeat is for ph now
+        check(not db.sql("SELECT 1 FROM transaction_beneficiaries WHERE member_id = %s", ph)
+              and db.sql("SELECT 1 FROM repeat_beneficiaries WHERE repeat_id = %s AND member_id = %s", RT, ph),
+              "routes: setup, the placeholder has no entry tag left, only the repeat's")
         r = c.delete(f"/api/family/members/{ph}", headers=owner["h"])
         kept = db.sql("SELECT status FROM family_members WHERE id = %s", ph)
         check(r.status_code == 200 and bool(kept) and kept[0]["status"] == "former"
