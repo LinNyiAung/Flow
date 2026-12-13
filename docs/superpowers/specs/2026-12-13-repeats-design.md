@@ -184,6 +184,18 @@ One migration:
 - **Read-only family.** The Repeats button and list still show. The repeat screen offers Stop to those allowed, and
   nothing else.
 
+### Settled while planning (from the code map)
+
+- **A new repeat's id is its first entry's id**, the same as for migrated repeats. "The first entry" is then always
+  the entry whose id is the repeat id, and the duplicate guard ignores it.
+- **The repeat stores its own payer and pay-from account.** Today's check that the first bill's payment matches the
+  bill's amount goes away: only the payer can change a paid repeat, so a raised amount keeps paying from their account.
+- **A family placeholder tagged by a repeat can't be deleted**, the same as one tagged on an entry.
+- **Notices.** Older "ended" and "stopped" notices link an entry id. For migrated repeats that id is also the repeat's
+  id, so the app tries to open the repeat and falls back to the entries list if there's none.
+- **Deploy:** two migrations (the copy, then the column drop) with the server, then restart the server straight away,
+  then the app. The first migration prints how many repeats it made, by status, and how many entries it linked.
+
 ## Left to the builder
 
 Table, column and route names; how the list and filter are paged; how the schedule summary is worded (reuse
