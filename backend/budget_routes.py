@@ -320,9 +320,10 @@ async def get_budgets_summary(
         if currency is None:
             currency = Currency(await book_currency(book))
 
-        budgets = await budgets_db.list_budgets(book.id, currency=currency.value)
+        tz = await book_zone(book.id)
+        budgets = await budgets_db.list_budgets(book.id, currency=currency.value, tz=tz)
 
-        return BudgetSummary(**_summarize(budgets, await book_zone(book.id)), currency=currency)
+        return BudgetSummary(**_summarize(budgets, tz), currency=currency)
 
     except Exception as e:
         print(f"Error calculating budget summary: {str(e)}")
@@ -338,8 +339,8 @@ async def get_multi_currency_budgets_summary(
 ):
     """Get summary of all budgets with per-currency breakdown"""
     try:
-        all_budgets = await budgets_db.list_budgets(book.id)
         tz = await book_zone(book.id)
+        all_budgets = await budgets_db.list_budgets(book.id, tz=tz)
 
         overall = _summarize(all_budgets, tz)
 

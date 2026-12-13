@@ -48,8 +48,9 @@ cur = c.get(f"/api/budgets/{b['id']}", headers=H(tok)).json()
 r = c.put(f"/api/budgets/{b['id']}", headers=H(tok), json={"name": "Food renamed", "category_budgets": cur["category_budgets"]})
 time.sleep(1)
 n1 = db.notifications.count_documents(q)
+renamed_quietly = r.status_code == 200 and n0 > 0 and n1 == n0  # the rename worked, the entry's alerts exist, none new
 rec("renaming an over-budget budget sends no alert again (only the entry's alerts exist)",
-    not (r.status_code == 200 and n0 > 0 and n1 == n0), f"PUT {r.status_code}; alerts {n0} -> {n1}")
+    not renamed_quietly, f"PUT {r.status_code}; alerts {n0} -> {n1}")
 
 # 2. exceeded budget ending soon gets no 'ending soon' alert
 stubenv.patch_loaded_modules()

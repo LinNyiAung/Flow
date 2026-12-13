@@ -166,7 +166,10 @@ The owner wants the schema "structured for long term" before production. There a
   asserted stored columns.
 - A budget's status is on the book's clock (a family's owner), as today.
 - Money columns use the existing `MONEY` type. Amounts are compared after rounding to 2 places, as today.
-- Use local throwaway databases only. Nothing is pushed: the owner pushes. Deploy runs one migration with the server.
+- Use local throwaway databases only. Nothing is pushed: the owner pushes. Deploy runs two migrations with the server: `a4e7c2d9b1f6`
+  (alerts), then `b5d8f1a3c7e2` (drop). Restart the server straight after `alembic upgrade`, because an old server
+  process fails budget queries once the columns are gone. Read the difference list the drop migration prints in the
+  deploy log.
 
 ## Left to the builder
 

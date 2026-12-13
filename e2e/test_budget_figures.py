@@ -206,6 +206,30 @@ def section_read_figures():
               "read_figures: and the budget's status is exceeded (total 5 of 100)",
               (g.get("status"), g.get("total_spent"), g.get("remaining_budget")))
 
+        # ---- two Groceries lines in one budget (and a second budget in the same list read): each line shows the real
+        # spend of its category, not a doubled one
+        d = _person(c, made, "Dup")
+        _hold_jobs(d["id"], d["book"])
+        dacc = _account(c, d, "usd", "D1")
+        r = _create(c, d, [{"category_id": groc, "allocated_amount": 100}, {"category_id": groc, "allocated_amount": 50}],
+                    500, name="Dup lines")
+        check(r.status_code == 200, "read_figures: a budget with two Groceries lines is created", f"{r.status_code} {r.text[:200]}")
+        did = r.json()["id"]
+        r2 = _create(c, d, [{"category_id": food, "allocated_amount": 40}], 80, name="Other budget")
+        did2 = r2.json()["id"]
+        _entry(d["book"], dacc, GROC, 30, mid)
+        g = c.get(f"/api/budgets/{did}", headers=d["h"]).json()
+        dl = [(x["spent_amount"], x["percentage_used"], x["is_exceeded"]) for x in g.get("category_budgets", [])]
+        check(sorted(dl) == [(30, 30.0, False), (30, 60.0, False)] and g.get("total_spent") == 30
+              and g.get("percentage_used") == 6.0 and g.get("status") == "active",
+              "read_figures: two Groceries lines plus a K30 Groceries entry: 30 on each line (30% of 100, 60% of 50), 30 "
+              "in total, status active", (dl, g.get("total_spent"), g.get("status")))
+        lst = {x["id"]: x for x in c.get("/api/budgets", headers=d["h"]).json()}
+        check(set(lst) == {did, did2} and lst[did]["total_spent"] == 30 and lst[did2]["total_spent"] == 30
+              and lst[did2]["category_budgets"][0]["spent_amount"] == 30,
+              "read_figures: one list read of two budgets gives each its own figures (30 and Food line 30)",
+              {k: v["total_spent"] for k, v in lst.items()})
+
         # ---- a family: the owner in Kiritimati (UTC+14), a member in Pago Pago (UTC-11)
         owner = _person(c, made, "Owner", zone=KIRITIMATI)
         member = _person(c, made, "Member", zone=PAGO_PAGO)
@@ -244,6 +268,19 @@ def section_read_figures():
         one = next((x for x in lst if x["id"] == fb), {})
         check(one.get("status") == "completed" and one.get("is_active") is False,
               "read_figures: ... and in the member's list", (one.get("status"), one.get("is_active")))
+        fb2 = f"bf-fam2-{uuid.uuid4().hex[:6]}"
+        db.budgets.insert_one({
+            "_id": fb2, "book_id": fbook, "name": "Owner's today", "period": "custom", "currency": "usd",
+            "start_date": kiri_today - timedelta(days=2), "end_date": kiri_today + timedelta(days=2),
+            "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 50, "spent_amount": 0,
+                                  "percentage_used": 0, "is_exceeded": False}],
+            "total_budget": 50, "total_spent": 0, "remaining_budget": 50, "percentage_used": 0,
+            "status": "active", "is_active": True, "auto_create_enabled": False, "created_at": now, "updated_at": now})
+        lst = {x["id"]: x for x in c.get("/api/budgets", headers={**member["h"], **FAMILY}).json()}
+        check(lst.get(fb, {}).get("status") == "completed" and lst.get(fb2, {}).get("status") == "active"
+              and lst.get(fb2, {}).get("is_active") is True,
+              "read_figures: one family list read of two budgets reads both on the owner's day (one completed, one active)",
+              {k: (v.get("status"), v.get("is_active")) for k, v in lst.items()})
     finally:
         _cleanup(made)
 
@@ -352,6 +389,18 @@ async def _alerts_async():
         n = await budget_alerts.check_book(u["book"])
         check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 0,
               "alerts: after it drops to 85 a check sends nothing", n)
+
+        # ---- two K100 Groceries lines, K85 spent: each is at 85%, they share one alert key, so one threshold notice
+        u = _alert_person(c, made, "Dup")
+        r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}, {"category_id": groc, "allocated_amount": 100}],
+                    1000, name="Dup")
+        bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+        _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_threshold", label_groc) == 1
+              and _notices(u["id"], bid, "budget_exceeded") == 0 and _alert_rows(bid) == {(groc, 80)},
+              "alerts: K85 against two K100 Groceries lines sends one threshold notice and no exceeded one",
+              (n, _alert_rows(bid)))
 
         # ---- two checks at the same moment send one
         u = _alert_person(c, made, "Race")
@@ -726,12 +775,18 @@ def section_migration_drop():
     try:
         with t.connect() as conn:
             at = t.current_revision(conn)
-        check(head == REV_DROP and at == head,
-              f"migration_drop: the figures-drop migration {REV_DROP} is the head and the database is at it", (at, head))
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+        chain = [r.revision for r in ScriptDirectory.from_config(
+            Config(os.path.join(stubenv.BACKEND, "alembic.ini"))).walk_revisions()]
+        in_chain = REV_DROP in chain and REV_ALERTS in chain[chain.index(REV_DROP):]
+        check(in_chain and at == head,
+              f"migration_drop: the chain has the figures-drop migration {REV_DROP} (after {REV_ALERTS}) and the database "
+              f"is at the head", (at, head, chain[:4]))
         check(not (DERIVED_BUDGET_COLUMNS & _columns_of("budgets")) and not (DERIVED_LINE_COLUMNS & _columns_of("budget_allocations")),
               "migration_drop: at head budgets and budget_allocations have none of the eight stored figure columns",
               (DERIVED_BUDGET_COLUMNS & _columns_of("budgets"), DERIVED_LINE_COLUMNS & _columns_of("budget_allocations")))
-        if head != REV_DROP or at != head:
+        if not in_chain or at != head:
             return
         check(_constraint_def("ck_budgets_status") is None and _constraint_def("ck_budgets_totals_finite") is None
               and "spent_amount" not in (_constraint_def("ck_budget_allocations_amounts_finite") or "spent_amount")

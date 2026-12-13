@@ -66,10 +66,14 @@ async def spend_by_budget(budgets: Sequence[Dict[str, Any]]) -> Dict[str, Tuple[
     if not ids:
         return result
     line_type = a.c.category_id.type
-    per_line = (select(b.c.id.label("budget_id"), a.c.category_id.label("line"), func.sum(t.c.amount).label("spent"))
-                .select_from(b.join(a, a.c.budget_id == b.c.id).join(t, _COUNTED)
+    # Two lines of a budget may share a category: join each budget's distinct categories, not its line rows, or every
+    # matching entry would count once per line.
+    line_cats = (select(a.c.budget_id, a.c.category_id).where(a.c.budget_id.in_(ids)).distinct().subquery("sp_lines"))
+    on_line = or_(_tx_cat.c.id == line_cats.c.category_id, _tx_cat.c.parent_id == line_cats.c.category_id)
+    per_line = (select(b.c.id.label("budget_id"), line_cats.c.category_id.label("line"), func.sum(t.c.amount).label("spent"))
+                .select_from(b.join(line_cats, line_cats.c.budget_id == b.c.id).join(t, _COUNTED)
                              .join(_tx_cat, _tx_cat.c.id == t.c.category_id))
-                .where(b.c.id.in_(ids), _ON_LINE).group_by(b.c.id, a.c.category_id))
+                .where(b.c.id.in_(ids), on_line).group_by(b.c.id, line_cats.c.category_id))
     on_any_line = exists().where(a.c.budget_id == b.c.id, _ON_LINE)
     total = (select(b.c.id.label("budget_id"), cast(null(), line_type).label("line"), func.sum(t.c.amount).label("spent"))
              .select_from(b.join(t, _COUNTED).join(_tx_cat, _tx_cat.c.id == t.c.category_id))
