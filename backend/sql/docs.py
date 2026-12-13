@@ -1,7 +1,7 @@
 """Convert between PostgreSQL rows and the document shapes the backend code uses.
 
-The rest of the backend was written against MongoDB documents ("_id", a nested
-"recurrence" dict, an embedded "category_budgets" list, ...). These helpers keep that
+The rest of the backend was written against MongoDB documents ("_id", an embedded
+"category_budgets" list, ...). These helpers keep that
 shape so business logic stays unchanged while storage moves to normalized tables.
 Money comes back as float (what the code and API expect) and is written as exact
 NUMERIC. Transaction dates are written as naive wall-clock datetimes and calendar dates as dates (tz_utils).
@@ -50,6 +50,8 @@ def rows_to_docs(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- transactions
+# The old schedule-on-the-entry columns: no longer read or written (repeats live in sql.repeats); the next migration
+# drops them.
 _RECURRENCE_COLUMNS = {
     "recurrence_enabled", "recurrence_frequency", "recurrence_day_of_week", "recurrence_day_of_month",
     "recurrence_month", "recurrence_day_of_year", "recurrence_end_date", "recurrence_last_created_date",
@@ -58,52 +60,19 @@ _RECURRENCE_COLUMNS = {
 
 
 def transaction_doc(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """An entry row as a doc: its columns (repeat_id included: the repeat that made it, or that it is the first entry
+    of), without the old recurrence columns."""
     if row is None:
         return None
-    doc = {("_id" if k == "id" else k): _plain(v) for k, v in row.items() if k not in _RECURRENCE_COLUMNS}
-    frequency = row.get("recurrence_frequency")
-    config = None
-    if frequency:
-        config = {
-            "frequency": frequency,
-            "day_of_week": row.get("recurrence_day_of_week"),
-            "day_of_month": row.get("recurrence_day_of_month"),
-            "month": row.get("recurrence_month"),
-            "day_of_year": row.get("recurrence_day_of_year"),
-            "end_date": row.get("recurrence_end_date"),
-        }
-    doc["recurrence"] = {
-        "enabled": bool(row.get("recurrence_enabled")),
-        "config": config,
-        "last_created_date": row.get("recurrence_last_created_date"),
-        "parent_transaction_id": row.get("parent_transaction_id"),
-    }
-    return doc
-
-
-def recurrence_columns(recurrence: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Flatten a recurrence dict into transaction columns (missing -> not recurring)."""
-    recurrence = recurrence or {}
-    config = recurrence.get("config") or {}
-    return {
-        "recurrence_enabled": bool(recurrence.get("enabled")) and bool(config.get("frequency")),
-        "recurrence_frequency": config.get("frequency"),
-        "recurrence_day_of_week": config.get("day_of_week"),
-        "recurrence_day_of_month": config.get("day_of_month"),
-        "recurrence_month": config.get("month"),
-        "recurrence_day_of_year": config.get("day_of_year"),
-        "recurrence_end_date": as_calendar_date(config.get("end_date")),
-        "recurrence_last_created_date": as_calendar_date(recurrence.get("last_created_date")),
-        "parent_transaction_id": recurrence.get("parent_transaction_id"),
-    }
+    return {("_id" if k == "id" else k): _plain(v) for k, v in row.items() if k not in _RECURRENCE_COLUMNS}
 
 
 def transaction_row(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """An entry doc as a row; a stale "recurrence" key (older callers pass None) is dropped."""
     row = {("id" if k == "_id" else k): v for k, v in doc.items() if k != "recurrence"}
     row["amount"] = money(row.get("amount"))
     if "date" in row:
         row["date"] = as_wall_clock(row["date"])
-    row.update(recurrence_columns(doc.get("recurrence")))
     return row
 
 

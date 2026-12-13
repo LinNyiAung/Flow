@@ -262,15 +262,15 @@ def _hold_ticks(ids):
     # parent: occurrences were added and the pointer moved on. That is the job working, not the migration. Only then
     # (extra children exist) put the fixture back, after checking that the tick started from the migrated pointer: the
     # first extra child must be the next occurrence after 2026-10-03. With no tick the pointer is left for the checks.
-    extra = db.sql("SELECT date FROM transactions WHERE parent_transaction_id = %s AND id <> %s ORDER BY date",
-                   ids["parent"], ids["child"])
+    extra = db.sql("SELECT date FROM transactions WHERE repeat_id = %s AND id <> ALL(%s) ORDER BY date",
+                   ids["parent"], [ids["parent"], ids["child"]])
     if extra:
         check(extra[0]["date"] == datetime(2026, 11, 3, 9, 15),
               "migration: a tick that ran before the hold continued from the migrated pointer (its first occurrence is "
               "2026-11-03 09:15)", extra[:2])
-        db.sql("DELETE FROM transactions WHERE parent_transaction_id = %s AND id <> %s", ids["parent"], ids["child"])
-        db.sql("UPDATE transactions SET recurrence_last_created_date = %s WHERE id = %s", date(2026, 10, 3),
-               ids["parent"])
+        db.sql("DELETE FROM transactions WHERE repeat_id = %s AND id <> ALL(%s)", ids["parent"],
+               [ids["parent"], ids["child"]])
+        db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", date(2026, 10, 3), ids["parent"])
 
 
 def _check_upgraded(ids, label):
@@ -287,14 +287,16 @@ def _check_upgraded(ids, label):
               f"migration ({label}): budget {key} {SEED_BUDGETS[key][1:]} becomes {start} to {end}", got)
     goal = _one("SELECT target_date FROM goals WHERE id = %s", ids["goal"]).get("target_date")
     check(goal == date(2026, 12, 25), f"migration ({label}): the goal target becomes 2026-12-25", goal)
-    parent = _one("SELECT recurrence_end_date, recurrence_last_created_date, date FROM transactions WHERE id = %s",
-                  ids["parent"])
-    check((parent.get("recurrence_end_date"), parent.get("recurrence_last_created_date"), parent.get("date"))
-          == (date(2027, 3, 3), date(2026, 10, 3), datetime(2026, 9, 3, 9, 15)),
-          f"migration ({label}): the recurring parent's end and last-created pointer become dates, its date keeps "
-          "09:15", parent)
-    child = db.sql("SELECT id, date, parent_transaction_id FROM transactions WHERE parent_transaction_id = %s", ids["parent"])
-    check(child == [{"id": ids["child"], "date": datetime(2026, 10, 3, 9, 15), "parent_transaction_id": ids["parent"]}],
+    # At head the schedule lives on the parent's repeat (same id).
+    parent = _one("SELECT r.end_date, r.last_created_date, r.starts_at, t.date FROM repeats r JOIN transactions t "
+                  "ON t.id = r.id WHERE r.id = %s", ids["parent"])
+    check((parent.get("end_date"), parent.get("last_created_date"), parent.get("starts_at"), parent.get("date"))
+          == (date(2027, 3, 3), date(2026, 10, 3), datetime(2026, 9, 3, 9, 15), datetime(2026, 9, 3, 9, 15)),
+          f"migration ({label}): the recurring parent's end and last-created pointer become dates (on its repeat), "
+          "its date and the repeat's start keep 09:15", parent)
+    child = db.sql("SELECT id, date, repeat_id FROM transactions WHERE repeat_id = %s AND id <> %s", ids["parent"],
+                   ids["parent"])
+    check(child == [{"id": ids["child"], "date": datetime(2026, 10, 3, 9, 15), "repeat_id": ids["parent"]}],
           f"migration ({label}): the child keeps its id {{parent}}:20261003 and its 09:15", child)
     ins = _one("SELECT week_start, week_end FROM insights WHERE id = %s", ids["insight"])
     check((ins.get("week_start"), ins.get("week_end")) == (date(2026, 11, 9), date(2026, 11, 15)),
@@ -363,10 +365,10 @@ def _check_api_shapes(ids):
     got = r.json().get("target_date") if r.status_code == 200 else r.text[:200]
     check(got == "2026-12-25", 'migration (API): the goal returns "target_date": "2026-12-25"', got)
     r = c.get(f"/api/transactions/{ids['parent']}", headers=h)
-    got = (r.json().get("recurrence") or {}) if r.status_code == 200 else r.text[:200]
-    check(isinstance(got, dict) and got.get("last_created_date") == "2026-10-03"
-          and (got.get("config") or {}).get("end_date") == "2027-03-03",
-          'migration (API): the recurring parent returns "last_created_date": "2026-10-03" and end_date "2027-03-03"', got)
+    got = r.json() if r.status_code == 200 else r.text[:200]
+    check(isinstance(got, dict) and got.get("repeat_id") == ids["parent"] and "recurrence" not in got
+          and got.get("date") == "2026-09-03T09:15:00",
+          'migration (API): the recurring parent returns its repeat_id and "date": "2026-09-03T09:15:00"', got)
 
 
 def _check_api_round_trip(ids):

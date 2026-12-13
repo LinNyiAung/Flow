@@ -577,17 +577,17 @@ def t_recurring_setup():
     start = now - timedelta(days=3)
     r = tx(A, type="outflow", main_category="Housing & Utilities", sub_category="Rent", amount=5, date=iso(start),
            recurrence={"enabled": True, "config": {"frequency": "daily"}})
-    ok("create daily recurring tx", r.status_code == 200, r.text)
-    S["rec_parent"] = r.json()["id"]
+    ok("create daily recurring tx (it starts a repeat with its id)",
+       r.status_code == 200 and r.json().get("repeat_id") == r.json().get("id"), r.text)
+    S["rec_parent"] = r.json()["id"]  # the repeat's id (= its first entry's)
     marker = datetime(2026, 1, 1, tzinfo=UTC)
-    db.transactions.update_one({"_id": S["rec_parent"]}, {"$set": {"recurrence.last_created_date": now - timedelta(days=3)}})
+    db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", (now - timedelta(days=3)).date(), S["rec_parent"])
     r = c.put(f"/api/transactions/{S['rec_parent']}", headers=H(A), json={
         "description": "rent edited",
         "recurrence": {"enabled": True, "config": {"frequency": "daily"}, "last_created_date": iso(marker)}})
-    stored = db.transactions.find_one({"_id": S["rec_parent"]})["recurrence"].get("last_created_date")
-    bug("client can overwrite server-managed last_created_date when editing a recurring tx (duplicates)",
-        r.status_code == 200 and stored is not None and stored.year == 2026 and stored.month == 1 and stored.day == 1,
-        f"PUT {r.status_code}, stored last_created_date={stored}")
+    stored = db.sql("SELECT last_created_date FROM repeats WHERE id = %s", S["rec_parent"])[0]["last_created_date"]
+    bug("client can overwrite the repeat's server-managed pointer when editing its entry (duplicates)",
+        r.status_code == 200 and stored == marker.date(), f"PUT {r.status_code}, stored last_created_date={stored}")
     bal(A)  # warm the balance cache so the job test can detect staleness
     S["bal_before_job"] = bal(A)["balance"]
 

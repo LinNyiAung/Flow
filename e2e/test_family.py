@@ -143,6 +143,19 @@ def _backend_async(coro_fn):
     return asyncio.run(go())
 
 
+def _hold_local_jobs(book_id):
+    """Hold the stub's 15-minute local-jobs tick for a book's jobs on the days around today (as
+    test_accounts._hold_jobs), so the tick makes no repeat copies before a check's own run."""
+    import local_jobs
+    today = datetime.now(UTC).date()
+    for job in local_jobs.LOCAL_JOBS:
+        if job.subject != "book" or not book_id:
+            continue
+        for offset in (-1, 0, 1):
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
+                   "ON CONFLICT DO NOTHING", job.id, book_id, today + timedelta(days=offset))
+
+
 def section_book_users():
     """A family's book is a books row, never a person: no users row exists for it, so it can't log in, and it never
     shows up in the admin user list, the user stats or the broadcast recipients."""
@@ -821,11 +834,12 @@ def section_book_scope():
                 check(codes == [404, 404, 404], f"book scope: Mum GET/PUT/DELETE of {label} in {mode} mode is 404", codes)
             codes = [c.post(f"/api/goals/{dad_goal}/contribute", headers=H(M, family), json={"amount": 1}).status_code,
                      c.post(f"/api/budgets/{dad_budget}/refresh", headers=H(M, family)).status_code,
-                     c.post(f"/api/transactions/{dad_rec}/disable-recurrence", headers=H(M, family)).status_code,
-                     c.post(f"/api/transactions/{dad_rec}/disable-parent-recurrence", headers=H(M, family)).status_code,
+                     c.get(f"/api/transactions", headers=H(M, family), params={"repeat_id": dad_rec}).json() != [],
                      c.get(f"/api/custom-insights/{dad_report}", headers=H(M, family)).status_code,
                      c.delete(f"/api/custom-insights/{dad_report}", headers=H(M, family)).status_code]
-            check(codes == [404] * 6, f"book scope: contribute / refresh / recurrence / custom insight by id of Dad's in {mode} mode is 404", codes)
+            check(codes == [404, 404, False, 404, 404],
+                  f"book scope: contribute / refresh / custom insight by id of Dad's in {mode} mode is 404, and the entries "
+                  f"of Dad's repeat list nothing", codes)
         for label, path, put in ((("Mum's own personal transaction", f"/api/transactions/{mum_tx[0]}", {"amount": 1}),
                                   ("Mum's own personal budget", f"/api/budgets/{mum_budget}", {"name": "x"}),
                                   ("Mum's own personal goal", f"/api/goals/{mum_goal}", {"name": "x"}))):
@@ -839,8 +853,8 @@ def section_book_scope():
         survived = (db.sql("SELECT count(*) n FROM transactions WHERE id = ANY(%s)", dad_tx + [mum_tx[0]])[0]["n"],
                     db.sql("SELECT count(*) n FROM budgets WHERE id = ANY(%s)", [dad_budget, mum_budget])[0]["n"],
                     db.sql("SELECT count(*) n FROM goals WHERE id = ANY(%s) AND name NOT LIKE 'pwned'", [dad_goal, mum_goal])[0]["n"],
-                    db.sql("SELECT recurrence_enabled e FROM transactions WHERE id = %s", dad_rec)[0]["e"])
-        check(survived == (2, 2, 2, True), "book scope: none of those requests changed a record", survived)
+                    db.sql("SELECT status FROM repeats WHERE id = %s", dad_rec)[0]["status"])
+        check(survived == (2, 2, 2, "active"), "book scope: none of those requests changed a record", survived)
         r = c.get(f"/api/custom-insights/{dad_report}", headers=H(D))
         check(r.status_code == 200, "book scope: Dad still reads his own personal custom insight", r.status_code)
 
@@ -1624,26 +1638,28 @@ def section_recurring_children():
             "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
             "date": start.isoformat(), "amount": 5, "currency": "usd", "for_whom": [mama],
             "recurrence": {"enabled": True, "config": {"frequency": "daily"}}})
-        parent = r.json().get("id") if r.status_code == 200 else None
+        parent = r.json().get("id") if r.status_code == 200 else None  # the repeat's id too
         check(parent is not None and d_mid and mama, "recurring: Dad adds a daily family entry for Ma Ma",
               f"{r.status_code} {r.text[:200]}")
+        parent_book = db.sql("SELECT book_id FROM transactions WHERE id = %s", parent)[0]["book_id"] if parent else None
+        _hold_local_jobs(parent_book)
 
         async def run_job():
             from collections import defaultdict
             import recurring_transaction_service as rts
-            from sql import transactions as transactions_db
+            from sql import repeats as repeats_db
             from tz_utils import local_today
             from user_zones import book_zone
-            parent_book = db.sql("SELECT book_id FROM transactions WHERE id = %s", parent)[0]["book_id"]
-            doc = await transactions_db.get_transaction(parent, parent_book)
+            doc = await repeats_db.get_repeat(parent, parent_book)
             affected = defaultdict(lambda: defaultdict(list))
             today = local_today(await book_zone(doc["book_id"]))  # the family book's (its owner's) today
-            return await rts._process_recurring_transaction(doc, datetime.now(UTC), today, affected)
+            return await rts._process_repeat(doc, datetime.now(UTC), today, affected)
         try:
             made_n = _backend_async(run_job)
         except Exception as e:  # noqa: BLE001
             made_n = repr(e)[:200]
-        kids = db.sql("SELECT id, added_by_member_id FROM transactions WHERE parent_transaction_id = %s ORDER BY date", parent)
+        kids = db.sql("SELECT id, added_by_member_id FROM transactions WHERE repeat_id = %s AND id <> %s ORDER BY date",
+                      parent, parent)
         check(made_n == 2 and len(kids) == 2, "recurring: the job creates the due children", (made_n, kids))
         check(kids and all(k["added_by_member_id"] == d_mid for k in kids),
               "recurring: each child has the parent's added_by", kids)
@@ -1659,43 +1675,19 @@ def section_recurring_children():
             check(r.status_code == 200, "recurring: Dad (member) can edit the children of his own recurring entry",
                   f"{r.status_code} {r.text[:200]}")
 
-        # ---- R21 (I2): a read-only family can still stop its recurring entries (a repair action) ----
-        def recurring(u, **kw):
-            r = c.post("/api/transactions", headers={**u["h"], **FAM}, json={
-                "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
-                "date": datetime.now(UTC).isoformat(), "amount": 3, "currency": "usd",
-                "recurrence": {"enabled": True, "config": {"frequency": "monthly", "day_of_month": 1}}} | kw)
-            return r.json().get("id") if r.status_code == 200 else None
-
-        def enabled(tid):
-            return (db.sql("SELECT recurrence_enabled e FROM transactions WHERE id = %s", tid) or [{}])[0].get("e")
-        mum_rec, dad_rec = recurring(M), recurring(D)
+        # ---- R21 (I2): read-only. Stopping a repeat there (a repair action) belongs to the repeats' stop route, not
+        # to entries; an ordinary edit of a repeat's entry stays refused.
+        r = c.post("/api/transactions", headers={**D["h"], **FAM}, json={
+            "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
+            "date": datetime.now(UTC).isoformat(), "amount": 3, "currency": "usd",
+            "recurrence": {"enabled": True, "config": {"frequency": "monthly", "day_of_month": 1}}})
+        dad_rec = r.json().get("id") if r.status_code == 200 else None
         db.sql("UPDATE users SET subscription_expires_at = now() - interval '1 day' WHERE id = %s", M["id"])
         view = c.get("/api/family", headers=D["h"]).json()
-        check(mum_rec and dad_rec and (view.get("family") or {}).get("read_only") is True,
-              "recurring: Mum's and Dad's monthly family entries, then Mum's plan lapses (read-only)", (mum_rec, dad_rec))
+        check(dad_rec and (view.get("family") or {}).get("read_only") is True,
+              "recurring: Dad's monthly family entry, then Mum's plan lapses (read-only)", dad_rec)
         r = c.put(f"/api/transactions/{dad_rec}", headers={**D["h"], **FAM}, json={"description": "x"})
         check(_code(r, 403, "family_read_only"), "recurring: read-only: an ordinary edit is still family_read_only",
-              f"{r.status_code} {r.text[:200]}")
-        m_mid = (c.get("/api/family", headers=M["h"]).json().get("me") or {}).get("member_id")
-        # A child Dad didn't add: its recorded adder is Mum (the check is on the child's added_by).
-        other_kid = kids[1]["id"] if len(kids) > 1 else "x"
-        db.sql("UPDATE transactions SET added_by_member_id = %s WHERE id = %s", m_mid, other_kid)
-        for path, target in (("disable-recurrence", mum_rec), ("disable-parent-recurrence", other_kid)):
-            r = c.post(f"/api/transactions/{target}/{path}", headers={**D["h"], **FAM})
-            check(_code(r, 403, "not_allowed"), f"recurring: read-only: Dad (member) can't {path} on Mum's entry (403)",
-                  f"{r.status_code} {r.text[:200]}")
-        check(enabled(mum_rec) is True and enabled(parent) is True, "recurring: read-only: Dad's refused requests changed nothing",
-              (enabled(mum_rec), enabled(parent)))
-        r = c.post(f"/api/transactions/{dad_rec}/disable-recurrence", headers={**D["h"], **FAM})
-        check(r.status_code == 200 and enabled(dad_rec) is False,
-              "recurring: read-only: Dad (the creator) stops his own recurring entry (200)", f"{r.status_code} {r.text[:200]}")
-        r = c.post(f"/api/transactions/{mum_rec}/disable-recurrence", headers={**M["h"], **FAM})
-        check(r.status_code == 200 and enabled(mum_rec) is False,
-              "recurring: read-only: an admin (Mum) stops her recurring entry (200)", f"{r.status_code} {r.text[:200]}")
-        r = c.post(f"/api/transactions/{kids[0]['id'] if kids else 'x'}/disable-parent-recurrence", headers={**M["h"], **FAM})
-        check(r.status_code == 200 and enabled(parent) is False,
-              "recurring: read-only: an admin (Mum) stops Dad's recurring parent from its child (200)",
               f"{r.status_code} {r.text[:200]}")
     finally:
         _cleanup_people(made)
@@ -1762,7 +1754,7 @@ def section_transfers():
     def legs(move_id):
         return db.sql("SELECT t.id, t.book_id, t.type, m.name AS main_category, s.name AS sub_category, t.amount, "
                       "t.currency, t.date, t.description, t.move_id, t.added_by_member_id, "
-                      "t.recurrence_enabled FROM transactions t JOIN categories s ON s.id = t.category_id "
+                      "t.repeat_id FROM transactions t JOIN categories s ON s.id = t.category_id "
                       "JOIN categories m ON m.id = s.parent_id WHERE t.move_id = %s ORDER BY t.type", move_id)
 
     def listed(u, family=False):
@@ -1861,7 +1853,7 @@ def section_transfers():
               and p.get("id") == p_id and f.get("id") == f_id,
               "transfers: one linked pair -- an outflow in Mum's book, an inflow in the family's", rows)
         check(all(x["main_category"] == "Transfer" and x["sub_category"] == "Family wallet" and float(x["amount"]) == 100000
-                  and x["currency"] == "mmk" and x["description"] == "for the house" and not x["recurrence_enabled"]
+                  and x["currency"] == "mmk" and x["description"] == "for the house" and x["repeat_id"] is None
                   for x in rows) and len({x["date"] for x in rows}) == 1,
               "transfers: both legs are Transfer / Family wallet, same amount, currency, date and description", rows)
         check(p.get("added_by_member_id") is None and f.get("added_by_member_id") == m_mid,
@@ -1976,9 +1968,6 @@ def section_transfers():
               f"{r.status_code} {r.text[:200]}")
         r = c.delete(f"/api/transactions/{fam_leg.get('id')}", headers=H(M, True))
         check(_code(r, 409, "use_move_undo"), "transfers: an admin deleting the family leg is 409 use_move_undo",
-              f"{r.status_code} {r.text[:200]}")
-        r = c.post(f"/api/transactions/{per_leg.get('id')}/disable-recurrence", headers=D["h"])
-        check(_code(r, 409, "move_not_editable"), "transfers: disable-recurrence on a leg is 409",
               f"{r.status_code} {r.text[:200]}")
         check(len(legs(dtid)) == 2, "transfers: both legs are still there", legs(dtid))
 
@@ -2519,6 +2508,7 @@ def section_notifications():
         # ---- recurring: only the member who added it; nobody once they are former ----
         def recurring(desc, end=None):
             cfg = {"frequency": "daily"} | ({"end_date": end.isoformat()} if end else {})
+            _hold_local_jobs(book)  # only this check's own runs make the copies
             r = tx(D, 5, "Food & Daily Living", "Groceries", currency="usd", date=noon - timedelta(days=2),
                    description=desc, recurrence={"enabled": True, "config": cfg})
             return r.json().get("id") if r.status_code == 200 else None
@@ -2527,13 +2517,12 @@ def section_notifications():
             async def go():
                 from collections import defaultdict
                 import recurring_transaction_service as rts
-                from sql import transactions as transactions_db
+                from sql import repeats as repeats_db
                 from tz_utils import local_today
                 from user_zones import book_zone
-                doc = await transactions_db.get_transaction(parent, book)
+                doc = await repeats_db.get_repeat(parent, book)  # the entry's id is its repeat's
                 today = local_today(await book_zone(book))
-                return await rts._process_recurring_transaction(doc, datetime.now(UTC), today,
-                                                                defaultdict(lambda: defaultdict(list)))
+                return await rts._process_repeat(doc, datetime.now(UTC), today, defaultdict(lambda: defaultdict(list)))
             try:
                 return _backend_async(go)
             except Exception as e:  # noqa: BLE001

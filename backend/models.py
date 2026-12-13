@@ -147,7 +147,7 @@ class TransactionCreate(BaseModel):
     category_id: Optional[str] = None
     date: WallClock  # the local date and time picked on the phone (an offset sent with it is dropped, not applied)
     description: Optional[str] = None
-    recurrence: Optional[TransactionRecurrence] = None
+    recurrence: Optional[TransactionRecurrence] = None  # enabled with a config: the entry starts a repeat
     amount: PositiveAmount
     currency: Currency = Currency.USD  # NEW
     # Family book: the member ids it was for (None or [] = Whole family). Must be empty in a personal book.
@@ -163,7 +163,7 @@ class TransactionUpdate(BaseModel):
     category_id: Optional[str] = None  # wins over the names
     date: Optional[WallClock] = None
     description: Optional[str] = None
-    recurrence: Optional[TransactionRecurrence] = None
+    recurrence: Optional[TransactionRecurrence] = None  # ignored: a repeat is changed through the repeat itself
     amount: Optional[PositiveAmount] = None
     currency: Optional[Currency] = None  # NEW
     # Family book: None (left out) keeps who it was for; [] makes it Whole family.
@@ -189,8 +189,7 @@ class TransactionResponse(BaseModel):
     sub_category_my: Optional[str] = None
     date: WallClock
     description: Optional[str]
-    recurrence: Optional[TransactionRecurrence] = None
-    parent_transaction_id: Optional[str] = None
+    repeat_id: Optional[str] = None  # the repeat that made it, or that it is the first entry of
     amount: float
     currency: Currency  # NEW
     created_at: datetime

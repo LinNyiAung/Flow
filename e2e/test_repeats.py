@@ -9,6 +9,11 @@ Sections:
     pays and which entries link to which repeat; then the downgrade puts the schedules back on the entries, and the
     sql.repeats data module and the notices' repeat_id link are exercised on what is left. It leaves the database at
     head: run nothing else against the stub at the same time.
+  job_and_writes -- Task 2: entries start repeats (plain, batch and paid family bill), the daily run makes copies from
+    the repeat (not the first entry), edits and deletes of entries leave the repeat alone (Review Focus 3 and 5), an
+    end date ends the repeat with a notice linking it, the entries list filters by repeat_id, and on the migrated P no
+    second copy of today's is made (Review Focus 1; needs the migration section first). Runs the job in-process, with
+    the stub's tick held for its people and books.
 
 The ids it seeds are run-unique and kept in SEED, for the sections later tasks add to this file (the migrated repeat P is
 an active repeat with a copy made today, in a personal book).
@@ -412,7 +417,282 @@ async def _data_module(P, book, fbook, fm1, today, p_date):
     return out
 
 
-SECTIONS = {"migration": section_migration}
+# ------------------------------------------------------------------------------------------------ job and writes
+BASE = "http://127.0.0.1:8765"
+
+
+def _person(c, tag, made, name="Rep"):
+    """A registered, verified Plus person (a family can be made): {id, h, book}."""
+    email = f"rep-{name.lower()}-{tag}@example.com"
+    c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
+    db.sql("UPDATE users SET is_verified = true, subscription_type = 'plus', subscription_expires_at = now() + "
+           "interval '30 days', trial_ends_at = NULL WHERE email = %s", email)
+    token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
+    uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
+    made.append(uid)
+    book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+    return {"id": uid, "h": {"Authorization": f"Bearer {token}"}, "book": book}
+
+
+def _hold_jobs(person, book):
+    """Hold the stub's 15-minute local-jobs tick for this person and book for the days around today (as
+    test_accounts._hold_jobs), so only this section's own runs make copies."""
+    import local_jobs
+    today = datetime.now().date()
+    for job in local_jobs.LOCAL_JOBS:
+        for offset in (-2, -1, 0, 1, 2):
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
+                   "ON CONFLICT DO NOTHING", job.id, person if job.subject == "person" else book,
+                   today + timedelta(days=offset))
+
+
+async def _job(book_id, day):
+    """The book's repeats run (local_jobs' recurring_transactions handler) as if the book's today were `day`."""
+    import recurring_transaction_service as rts
+    from user_zones import book_zone
+    stubenv.patch_loaded_modules()
+    return await rts.recurring_for_book(book_id, day, await book_zone(book_id))
+
+
+async def _book_today(book_id):
+    from tz_utils import local_today
+    from user_zones import book_zone
+    return local_today(await book_zone(book_id))
+
+
+def _month_back(d):
+    y, m = (d.year, d.month - 1) if d.month > 1 else (d.year - 1, 12)
+    import calendar
+    return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def _entries_of(repeat_id):
+    return db.sql("SELECT id, date, amount, repeat_id, account_id, paid_by_move_id FROM transactions "
+                  "WHERE repeat_id = %s ORDER BY date, id", repeat_id)
+
+
+def _tx(entry_id):
+    rows = db.sql("SELECT id, date, amount, repeat_id, account_id, paid_by_move_id FROM transactions WHERE id = %s",
+                  entry_id)
+    return rows[0] if rows else None
+
+
+def section_job_and_writes():
+    import httpx
+    import recurring_transaction_service as rts
+    from recurrence_models import RecurrenceConfig
+    from sql import repeats as repeats_db
+    from sql.db import dispose_engine
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:8]
+    made, families = [], []
+    loop, cwd = asyncio.new_event_loop(), os.getcwd()
+    run = loop.run_until_complete
+    try:
+        os.chdir(stubenv.BACKEND)
+        u = _person(c, tag, made)
+        book = u["book"]
+        _hold_jobs(u["id"], book)
+        today = run(_book_today(book))
+        groc = _cat(GROC)["id"]
+
+        def post(when, amount, config, headers=None, **extra):
+            return c.post("/api/transactions", headers=headers or u["h"], json={
+                "type": "outflow", "category_id": groc, "date": when.isoformat(), "amount": amount, "currency": "usd",
+                "recurrence": {"enabled": True, "config": config}, **extra})
+
+        def repeat(rid, in_book=book):
+            return run(repeats_db.get_repeat(rid, in_book))
+
+        # ---- a monthly entry dated today starts a repeat with the entry's own id
+        start = _noon(today)
+        r = post(start, 30, {"frequency": "monthly", "day_of_month": today.day})
+        e1 = r.json() if r.status_code == 200 else {}
+        r1 = e1.get("id")
+        check(r.status_code == 200 and r1 and e1.get("repeat_id") == r1,
+              "job_and_writes: POST with recurrence answers the entry with repeat_id == its id", (r.status_code, r.text[:300]))
+        check("recurrence" not in e1 and "parent_transaction_id" not in e1,
+              "job_and_writes: the POST answer has no recurrence and no parent_transaction_id keys", sorted(e1))
+        rep = repeat(r1) if r1 else None
+        check(bool(rep) and rep["status"] == "active" and rep["amount"] == 30 and rep["starts_at"] == start
+              and rep["last_created_date"] == today and rep["config"]["frequency"] == "monthly"
+              and rep["config"]["day_of_month"] == today.day and rep["category_id"] == groc
+              and rep["account_id"] == e1.get("account_id") and rep["description"] is None
+              and rep["payer_user_id"] is None and rep["pay_from_account_id"] is None and rep["stopped_on"] is None,
+              "job_and_writes: the repeat is active with the entry's amount, category and account, starts at the "
+              "entry's date and time, pointer = the entry's date", rep)
+        check([x["id"] for x in _entries_of(r1)] == [r1], "job_and_writes: the first entry links to its repeat")
+
+        # ---- the pointer one month back: the run makes today's copy (the first entry, also today, is no copy)
+        db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", _month_back(today), r1)
+        run(_job(book, today))
+        copies = [x for x in _entries_of(r1) if x["id"] != r1]
+        check(len(copies) == 1 and copies[0]["id"] == f"{r1}:{today:%Y%m%d}" and copies[0]["repeat_id"] == r1
+              and copies[0]["date"] == start and copies[0]["amount"] == Decimal(30)
+              and copies[0]["account_id"] == e1.get("account_id"),
+              "job_and_writes: the run makes exactly one copy, id '<repeat>:<YYYYMMDD>', repeat_id = the repeat, at "
+              "the repeat's time of day and amount, on its account", copies)
+        check(repeat(r1)["last_created_date"] == today, "job_and_writes: the run moves the pointer to today")
+        run(_job(book, today))
+        check(len(_entries_of(r1)) == 2, "job_and_writes: a second run the same day makes nothing", _entries_of(r1))
+
+        # ---- Review Focus 5: the first entry's date moved by PUT onto the next occurrence day
+        nxt = rts.calculate_next_occurrence(start, RecurrenceConfig(frequency="monthly", day_of_month=today.day))
+        r = c.put(f"/api/transactions/{r1}", headers=u["h"], json={"date": nxt.isoformat()})
+        rep = repeat(r1)
+        check(r.status_code == 200 and rep["last_created_date"] == today and rep["starts_at"] == start,
+              "job_and_writes: moving the first entry's date leaves the repeat's pointer and start alone",
+              (r.status_code, r.text[:200], rep))
+        run(_job(book, nxt.date()))
+        that_day = sorted(x["id"] for x in _entries_of(r1) if x["date"].date() == nxt.date())
+        check(that_day == sorted([r1, f"{r1}:{nxt:%Y%m%d}"]),
+              "job_and_writes: Review Focus 5: that day's copy is still made, so the day has two entries (the moved "
+              "first entry and the copy)", that_day)
+
+        # ---- R2 (daily): edits and deletes of its entries never change the repeat
+        r = post(start, 40, {"frequency": "daily"})
+        r2 = r.json().get("id") if r.status_code == 200 else None
+        r = c.put(f"/api/transactions/{r2}", headers=u["h"], json={
+            "amount": 999, "recurrence": {"enabled": True, "config": {"frequency": "weekly", "day_of_week": 0}}})
+        rep = repeat(r2)
+        check(r.status_code == 200 and r.json()["amount"] == 999 and rep["amount"] == 40
+              and rep["config"]["frequency"] == "daily" and rep["last_created_date"] == today
+              and rep["status"] == "active",
+              "job_and_writes: PUT changes only the entry: the repeat keeps its amount, schedule and pointer (a "
+              "recurrence sent on PUT is ignored)", (r.status_code, r.text[:200], rep))
+        d1, d2 = today + timedelta(days=1), today + timedelta(days=2)
+        run(_job(book, d1))
+        c1 = _tx(f"{r2}:{d1:%Y%m%d}")
+        check(bool(c1) and c1["amount"] == Decimal(40) and c1["repeat_id"] == r2,
+              "job_and_writes: the next copy has the repeat's amount (40), not the edited first entry's (999)", c1)
+        r = c.delete(f"/api/transactions/{r2}", headers=u["h"])
+        db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", today, r2)  # the pointer set back
+        run(_job(book, d2))
+        check(r.status_code == 200 and _tx(r2) is None and repeat(r2)["status"] == "active"
+              and _tx(f"{r2}:{d2:%Y%m%d}") is not None
+              and [x["id"] for x in _entries_of(r2)] == [f"{r2}:{d1:%Y%m%d}", f"{r2}:{d2:%Y%m%d}"],
+              "job_and_writes: Review Focus 3: after the first entry is deleted the repeat stays active and the next "
+              "run still makes the copy (and no second copy of a day already made)",
+              (r.status_code, [x["id"] for x in _entries_of(r2)]))
+        r = c.delete(f"/api/transactions/{r2}:{d2:%Y%m%d}", headers=u["h"])
+        run(_job(book, d2))
+        check(r.status_code == 200 and _tx(f"{r2}:{d2:%Y%m%d}") is None,
+              "job_and_writes: Review Focus 3: a deleted copy is not made again", r.status_code)
+
+        # ---- an end date today: today's copy, then the repeat is ended and its owner told, linking the repeat
+        y = today - timedelta(days=1)
+        r = post(_noon(y), 15, {"frequency": "daily", "end_date": today.isoformat()})
+        r3 = r.json().get("id") if r.status_code == 200 else None
+        run(_job(book, today))
+        rep = repeat(r3)
+        check(_tx(f"{r3}:{today:%Y%m%d}") is not None and rep["status"] == "ended" and rep["stopped_on"] == today,
+              "job_and_writes: a repeat ending today makes today's copy and becomes ended, stopped_on = its end date",
+              rep)
+        ended = db.sql("SELECT transaction_id, repeat_id, book_id FROM notifications WHERE user_id = %s AND "
+                       "type = 'recurring_transaction_ended'", u["id"])
+        check(ended == [{"transaction_id": None, "repeat_id": r3, "book_id": book}],
+              "job_and_writes: the ended notice links the repeat (repeat_id) and the book, not an entry", ended)
+        made_notice = db.sql("SELECT 1 FROM notifications WHERE user_id = %s AND type = 'recurring_transaction_created' "
+                             "AND transaction_id = %s", u["id"], f"{r3}:{today:%Y%m%d}")
+        check(bool(made_notice), "job_and_writes: the created notice links the new copy")
+
+        # ---- the batch path starts a repeat too
+        r = c.post("/api/transactions/batch-create", headers=u["h"], json={"transactions": [
+            {"type": "outflow", "category_id": groc, "date": start.isoformat(), "amount": 3, "currency": "usd",
+             "recurrence": {"enabled": True, "config": {"frequency": "weekly", "day_of_week": today.weekday()}}},
+            {"type": "outflow", "category_id": groc, "date": start.isoformat(), "amount": 4, "currency": "usd"}]})
+        out = r.json().get("transactions", []) if r.status_code == 200 else []
+        rb = repeat(out[0]["id"]) if out else None
+        check(len(out) == 2 and out[0]["repeat_id"] == out[0]["id"] and out[1]["repeat_id"] is None and bool(rb)
+              and rb["amount"] == 3 and rb["config"]["frequency"] == "weekly" and rb["account_id"] == out[0]["account_id"]
+              and _tx(out[0]["id"])["repeat_id"] == out[0]["id"] and _tx(out[1]["id"])["repeat_id"] is None,
+              "job_and_writes: a batch item with recurrence starts its repeat (same id); a plain item has none",
+              (r.status_code, r.text[:300], rb))
+
+        # ---- the entries list: ?repeat_id= lists exactly the repeat's entries, other filters and paging still apply
+        want = [x["id"] for x in _entries_of(r1)]
+        listed = c.get("/api/transactions", headers=u["h"], params={"repeat_id": r1, "limit": 100})
+        got = listed.json() if listed.status_code == 200 else []
+        check(listed.status_code == 200 and sorted(x["id"] for x in got) == sorted(want) and len(want) == 3
+              and all(x["repeat_id"] == r1 for x in got),
+              "job_and_writes: GET ?repeat_id= lists exactly the repeat's entries", (listed.status_code, got, want))
+        page = c.get("/api/transactions", headers=u["h"], params={"repeat_id": r1, "limit": 1, "skip": 1}).json()
+        none = c.get("/api/transactions", headers=u["h"], params={"repeat_id": r1, "transaction_type": "inflow"}).json()
+        check(len(page) == 1 and page[0]["id"] in want and page[0]["id"] == [x["id"] for x in got][1] and none == [],
+              "job_and_writes: ... with paging and the type filter as before", (page, none))
+        everything = c.get("/api/transactions", headers=u["h"], params={"limit": 100}).json()
+        single = c.get(f"/api/transactions/{r1}:{today:%Y%m%d}", headers=u["h"]).json()
+        check(len(everything) > len(want) and all("recurrence" not in x and "parent_transaction_id" not in x
+                                                  for x in everything + [single])
+              and single.get("repeat_id") == r1,
+              "job_and_writes: entry answers (list and single get) have repeat_id and no recurrence or "
+              "parent_transaction_id keys", sorted(single))
+
+        # ---- a family bill paid from the caller's own account: the repeat holds the payer and the account
+        fr = c.post("/api/family", headers=u["h"], json={"name": f"Rep fam {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book, m.id AS member FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", u["id"])
+        if not fam:
+            check(False, "job_and_writes: setup, a family", (fr.status_code, fr.text[:200]))
+            return
+        families.append(fam[0]["id"])
+        fbook, member = fam[0]["book"], fam[0]["member"]
+        _hold_jobs(u["id"], fbook)
+        acct = c.post("/api/accounts", headers=u["h"], json={"name": "KBZPay", "kind": "mobile_wallet",
+                                                              "currency": "usd", "opening_balance": 100}).json()["id"]
+        fh = {**u["h"], "X-Book": "family"}
+        r = post(start, 12, {"frequency": "daily"}, headers=fh, account_id=acct, for_whom=[member])
+        fe = r.json() if r.status_code == 200 else {}
+        rf = repeat(fe.get("id"), fbook) if fe else None
+        check(r.status_code == 200 and fe.get("repeat_id") == fe.get("id") and fe.get("paid_by_move_id") and bool(rf)
+              and rf["payer_user_id"] == u["id"] and rf["pay_from_account_id"] == acct
+              and rf["account_id"] == fe.get("account_id") and rf["added_by_member_id"] == member
+              and rf["for_whom"] == [member] and rf["amount"] == 12,
+              "job_and_writes: a family bill paid from the caller's own account starts a repeat with that payer, "
+              "pay-from account, the wallet as its account, who added it and who it is for",
+              (r.status_code, r.text[:300], rf))
+        run(_job(fbook, d1))
+        fc = _tx(f"{fe.get('id')}:{d1:%Y%m%d}")
+        legs = db.sql("SELECT id, type, account_id, amount FROM transactions WHERE move_id = %s",
+                      f"{fe.get('id')}:{d1:%Y%m%d}:move")
+        out_leg = next((x for x in legs if x["type"] == "outflow"), {})
+        check(bool(fc) and fc["paid_by_move_id"] == f"{fc['id']}:move" and out_leg.get("account_id") == acct
+              and out_leg.get("amount") == Decimal(12) and out_leg.get("id") == f"{fc['id']}:out",
+              "job_and_writes: its copy is paid from that account (move '<copy>:move', out-leg '<copy>:out')",
+              (fc, legs))
+
+        # ---- Review Focus 1: the migrated P with today's copy made before the deploy
+        if not SEED.get("P"):
+            print("[INFO] job_and_writes: Review Focus 1 runs on the migration section's P; run that section first",
+                  flush=True)
+        else:
+            P, pbook, ptoday = SEED["P"], SEED["book"], SEED["today"]
+            _hold_jobs(SEED["owner"], pbook)
+            db.sql("UPDATE repeats SET frequency = 'daily', day_of_month = NULL, last_created_date = %s WHERE id = %s",
+                   ptoday - timedelta(days=2), P)
+            run(_job(pbook, ptoday))
+            on_day = [x["id"] for x in _entries_of(P) if x["date"].date() == ptoday]
+            check(on_day == [SEED["copy_today"]] and _tx(f"{P}:{ptoday - timedelta(days=1):%Y%m%d}") is not None,
+                  "job_and_writes: Review Focus 1: on the migrated P the run makes yesterday's copy and no second copy "
+                  "of today's (made before the deploy)", on_day)
+            older = str(uuid.uuid4())  # the same with today's copy under an older uuid id: the day guard keeps it single
+            db.sql("UPDATE transactions SET id = %s WHERE id = %s", older, SEED["copy_today"])
+            db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", ptoday - timedelta(days=1), P)
+            run(_job(pbook, ptoday))
+            on_day = [x["id"] for x in _entries_of(P) if x["date"].date() == ptoday]
+            check(on_day == [older], "job_and_writes: ... and with that copy under an old uuid id, still one entry today",
+                  on_day)
+    finally:
+        os.chdir(cwd)
+        for fam_id in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam_id)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+        run(dispose_engine())
+        loop.close()
+
+
+SECTIONS = {"migration": section_migration, "job_and_writes": section_job_and_writes}
 
 
 def main():

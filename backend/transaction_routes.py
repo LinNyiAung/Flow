@@ -25,10 +25,7 @@ import app_control
 from plans import quota, voice_token
 from plans.access import user_language
 from goal_routes import to_cents
-from recurring_transaction_service import (
-    disable_recurrence_for_parent, disable_recurrence_for_transaction, get_recurring_transaction_preview,
-    rearmed_recurrence_pointer, recurrence_schedule_key,
-)
+from recurring_transaction_service import get_recurring_transaction_preview
 from recurrence_models import RecurrenceConfig, RecurrencePreviewRequest, TransactionRecurrence
 import budget_alerts
 from models import (
@@ -46,6 +43,7 @@ from accounts.matching import match_account
 from move_routes import MoveBody
 from sql import accounts as accounts_db
 from sql import families as families_db
+from sql import repeats as repeats_db
 from sql import transactions as transactions_db
 from sql import books as books_db
 from sql.categories import get_categories_doc, load_index
@@ -55,7 +53,7 @@ from category_index import Category, CategoryIndex
 from category_picking import pick_category
 from category_matching import is_known_type, normalize_type, parse_positive_amount, snap_category
 from tz_utils import WallClock, as_calendar_date, as_wall_clock, local_today
-from user_zones import book_zone, user_zone
+from user_zones import user_zone
 from finite_utils import finite_amount_or_none, is_finite_number
 
 
@@ -562,33 +560,32 @@ def _log_ai_usage(label: str, user_id: str, result) -> None:
     )
 
 
-# --- Recurrence helpers ---
-def _new_recurrence_doc(rec: Optional[TransactionRecurrence], tx_date: datetime) -> dict:
-    """Recurrence sub-document for a NEW transaction. Server-managed fields are never taken from the client."""
-    if not rec:
-        return {"enabled": False, "config": None, "last_created_date": None, "parent_transaction_id": None}
-    return {
-        "enabled": rec.enabled,
-        "config": rec.config.model_dump() if rec.config else None,
-        "last_created_date": tx_date.date() if rec.enabled else None,
-        "parent_transaction_id": None,
-    }
-
-
-def _recurrence_obj(doc: dict) -> Optional[TransactionRecurrence]:
-    """Parse a stored recurrence without failing on legacy/invalid configs."""
-    rec = doc.get("recurrence")
-    if not rec:
+# --- Repeats ---
+def _new_repeat(entry: dict, rec: Optional[TransactionRecurrence], for_whom: List[str]) -> Optional[dict]:
+    """The repeat (sql.repeats doc) a new entry starts when its `recurrence` is enabled with a config, else None. It
+    takes the entry's id and values as its template, starts at the entry's date and time, and its pointer is the
+    entry's date (the first copy is the next occurrence after it). Sets the entry's repeat_id. Who pays from their own
+    account is added by moves.create_family_payment; nothing server-managed is taken from the client."""
+    if not (rec and rec.enabled and rec.config):
         return None
-    try:
-        return TransactionRecurrence(**rec)
-    except ValidationError:
-        return TransactionRecurrence(
-            enabled=bool(rec.get("enabled")),
-            config=None,
-            last_created_date=rec.get("last_created_date"),
-            parent_transaction_id=rec.get("parent_transaction_id"),
-        )
+    entry["repeat_id"] = entry["_id"]
+    return {"_id": entry["_id"], "book_id": entry["book_id"], "added_by_member_id": entry.get("added_by_member_id"),
+            "type": entry["type"], "category_id": entry["category_id"], "amount": entry["amount"],
+            "currency": entry["currency"], "account_id": entry.get("account_id"), "description": entry.get("description"),
+            "payer_user_id": None, "pay_from_account_id": None, "config": rec.config.model_dump(),
+            "starts_at": entry["date"], "last_created_date": as_calendar_date(entry["date"]), "status": "active",
+            "stopped_on": None, "for_whom": list(for_whom)}
+
+
+async def _insert_repeat_for(entry: dict, repeat: Optional[dict]) -> None:
+    """Write the repeat a new entry starts, before the entry, inside the entry's transaction: an entry with no account
+    yet is given the book's default one first, so the repeat's copies go on the same account."""
+    if repeat is None:
+        return
+    if not entry.get("account_id"):
+        entry["account_id"] = await accounts_db.default_account(entry["book_id"], entry["currency"])
+    repeat["account_id"] = entry["account_id"]
+    await repeats_db.insert_repeat(repeat)
 
 
 # (member id -> display name, transaction id -> [member ids it was for], transaction id -> the caller's own account that
@@ -639,8 +636,7 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         currency=Currency(t.get("currency", "usd")),
         created_at=t["created_at"],
         updated_at=t.get("updated_at", t["created_at"]),
-        recurrence=_recurrence_obj(t),
-        parent_transaction_id=(t.get("recurrence") or {}).get("parent_transaction_id"),
+        repeat_id=t.get("repeat_id"),
         added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
         for_whom=list(for_whom.get(t["_id"], [])),
         account_id=t.get("account_id"),
@@ -665,7 +661,7 @@ def _transaction_responses(docs: List[dict], people: EntryPeople = _NO_PEOPLE) -
 
 
 def _not_a_move_leg(book: Book, transaction: dict, code: str = "move_not_editable") -> None:
-    """409 `code` for a leg of a move, whatever the edit (amount, currency, account, recurrence): a move is changed or
+    """409 `code` for a leg of a move, whatever the edit (amount, currency, account): a move is changed or
     removed only through the moves API (DELETE /api/moves/{move_id})."""
     if transaction.get("move_id"):
         refuse(book.person, 409, code)
@@ -765,15 +761,16 @@ async def create_transaction(
         "currency": transaction_data.currency.value,
         "created_at": now,
         "updated_at": now,
-        # Server-managed recurrence fields are never taken from the client.
-        "recurrence": _new_recurrence_doc(transaction_data.recurrence, tx_date),
         **_new_entry_fields(book),
     }
+    # Repeat on: the repeat (with the entry's id) is written first, then the entry linked to it, in one transaction.
+    repeat = _new_repeat(new_transaction, transaction_data.recurrence, for_whom)
 
     if paying:
-        await family_payments.create_family_payment(book, account_id, new_transaction, for_whom)
+        await family_payments.create_family_payment(book, account_id, new_transaction, for_whom, repeat)
     else:
         async with db_transaction():
+            await _insert_repeat_for(new_transaction, repeat)
             await transactions_db.insert_transaction(new_transaction)
             if not book.is_family:
                 await accounts_db.touch_last_used([new_transaction["account_id"]])
@@ -815,10 +812,12 @@ async def get_transactions(
     transaction_type: Optional[TransactionType] = None,
     start_date: Optional[WallClock] = None,
     end_date: Optional[WallClock] = None,
-    currency: Optional[Currency] = None
+    currency: Optional[Currency] = None,
+    repeat_id: Optional[str] = None,
 ):
     """Get user transactions with filters. start_date / end_date are local date-times or dates, compared directly with
-    the transactions' dates (an offset sent with them is dropped, not applied)."""
+    the transactions' dates (an offset sent with them is dropped, not applied). repeat_id: only that repeat's entries
+    (its first entry and the copies it made)."""
     if end_date:
         # Date-only semantics when the client sent a date or exactly midnight (e.g. "2025-01-31"): that whole day is
         # included. Precise timestamps are respected as-is.
@@ -835,79 +834,10 @@ async def get_transactions(
         skip=skip,
         limit=limit,
         hide_payment_legs=book.is_family,  # the family's list shows the bill, not the payment's leg into the wallet
+        repeat_id=repeat_id,
     )
 
     return _transaction_responses(transactions, await _entry_people(book, transactions))
-
-
-@router.post("/{transaction_id}/disable-recurrence")
-async def disable_transaction_recurrence(
-    background_tasks: BackgroundTasks,
-    transaction_id: str = Path(...),
-    book: Book = Depends(get_book)
-):
-    """Disable recurrence for a transaction. Allowed in a read-only family too (R21): stopping recurrence is a repair
-    action (the job would otherwise keep adding entries nobody can stop); who may change the entry still applies."""
-    transaction =await transactions_db.get_transaction(transaction_id, book.id)
-
-    if not transaction:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Transaction not found"
-        )
-    _not_a_move_leg(book, transaction)  # a move never recurs
-    require_change_entry(book, transaction)
-
-    success = await disable_recurrence_for_transaction(transaction_id, book.id)
-
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Transaction not found or recurrence not enabled"
-        )
-
-    await books_db.mark_ai_data_stale(book.id)
-
-    return {"message": "Recurrence disabled successfully"}
-
-
-@router.post("/{transaction_id}/disable-parent-recurrence")
-async def disable_parent_transaction_recurrence(
-    background_tasks: BackgroundTasks,
-    transaction_id: str = Path(...),
-    book: Book = Depends(get_book)
-):
-    """Disable recurrence for the parent transaction (used when editing auto-created transactions). Allowed in a
-    read-only family too, like disable-recurrence (R21: a repair action)."""
-    transaction =await transactions_db.get_transaction(transaction_id, book.id)
-
-    if not transaction:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Transaction not found"
-        )
-    # The child carries its parent's added_by (recurring_transaction_service), so this is the parent's check too.
-    require_change_entry(book, transaction)
-
-    parent_id = (transaction.get("recurrence") or {}).get("parent_transaction_id")
-
-    if not parent_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This transaction is not auto-created from a recurring transaction"
-        )
-
-    success = await disable_recurrence_for_parent(parent_id, book.id)
-
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Parent transaction not found"
-        )
-
-    await books_db.mark_ai_data_stale(book.id)
-
-    return {"message": "Parent transaction recurrence disabled successfully"}
 
 
 @router.post("/preview-recurrence")
@@ -994,7 +924,6 @@ async def update_transaction(
     new_sub = update_data.get("sub_category", transaction["sub_category"])
     new_amount = update_data.get("amount", transaction["amount"])
     new_currency = update_data.get("currency", transaction.get("currency", "usd"))
-    new_date = update_data.get("date", transaction["date"])
     # A family bill the caller paid from their own account (`payment`): its payment is kept in step with their edits.
     # `named` is the account the request names: the wallet takes the payment away (`drop`), one of their own accounts
     # pays from there (`pay_from`). Anyone else naming an account outside the family's wallets is refused. The literal
@@ -1010,15 +939,6 @@ async def update_transaction(
                 refuse(book.person, 403, "not_allowed")
             named, pay_from = None, named
     attach = payment is None and bool(pay_from)  # a wallet-paid bill switched to the recorder's own account
-    if (book.is_family and payment is None and transaction["paid_by_move_id"] and transaction_data.recurrence
-            and transaction_data.recurrence.enabled):
-        # Someone else's paid repeating bill: it may be stopped, but its schedule is the payer's (T5-S1).
-        existing = transaction.get("recurrence") or {}
-        incoming = transaction_data.recurrence
-        was, now = existing.get("config"), (incoming.config.model_dump() if incoming.config else None)
-        if (not existing.get("enabled") or recurrence_schedule_key(was) != recurrence_schedule_key(now)
-                or str((was or {}).get("end_date") or "")[:10] != str((now or {}).get("end_date") or "")[:10]):
-            refuse(book.person, 403, "not_allowed")
     if payment is None and transaction["paid_by_move_id"] and new_type != transaction["type"]:
         refuse(book.person, 403, "not_allowed")  # a paid bill stays spending unless its payer changes it (T5-S1)
     drop = bool(payment) and bool(transaction_data.account_id) and not pay_from
@@ -1044,43 +964,7 @@ async def update_transaction(
         update_data["category_id"] = pick_category(index, new_type, transaction_data.category_id or None,
                                                    new_main, new_sub).id
 
-    # Recurrence: only `enabled` and `config` are client-editable. last_created_date and
-    # parent_transaction_id are server-managed and preserved from the stored document
-    # (auto-created children keep their parent link even if the client sends enabled=false).
-    existing_rec = transaction.get("recurrence") or {}
-    if transaction_data.recurrence is not None:
-        incoming = transaction_data.recurrence
-        new_rec = {
-            "enabled": incoming.enabled,
-            "config": incoming.config.model_dump() if incoming.config else None,
-            "last_created_date": existing_rec.get("last_created_date"),
-            "parent_transaction_id": existing_rec.get("parent_transaction_id"),
-        }
-        if new_rec["enabled"]:
-            # Never schedule occurrences before the transaction's own date.
-            candidates = [as_calendar_date(d) for d in (new_rec["last_created_date"], new_date) if d]
-            pointer = max(candidates)
-            was_enabled = bool(existing_rec.get("enabled"))
-            schedule_changed = (
-                recurrence_schedule_key(existing_rec.get("config"))
-                != recurrence_schedule_key(new_rec["config"])
-            )
-            if (not was_enabled or schedule_changed) and incoming.config:
-                # Re-enabled (disabled -> enabled) or rescheduled (frequency/day changed):
-                # don't back-fill the past. Every occurrence up to and including today
-                # (the book's zone: the job runs once per book) counts as handled, so the job only creates from
-                # the next occurrence after today. An unchanged enabled recurrence keeps its pointer.
-                try:
-                    pointer = rearmed_recurrence_pointer(pointer, incoming.config,
-                                                         local_today(await book_zone(book.id)))
-                except Exception as e:
-                    logger.warning(f"Could not fast-forward recurrence pointer for {transaction_id}: {e}")
-            new_rec["last_created_date"] = pointer
-        update_data["recurrence"] = new_rec
-    elif "date" in update_data and existing_rec.get("enabled"):
-        last = existing_rec.get("last_created_date")
-        if not last or as_calendar_date(last) < new_date.date():
-            update_data["recurrence.last_created_date"] = new_date.date()
+    # A `recurrence` sent with an edit is ignored: an entry is only an entry, its repeat is changed on its own.
 
     money_changed = (
         new_type != transaction["type"]
@@ -1410,6 +1294,7 @@ async def batch_create_transactions(
     # ... and who each one is for (voice and receipt entries may say per item)
     for_whom = [await clean_for_whom(book, d.for_whom) or [] for d in transactions_data]
     tags = []
+    repeats = []  # (entry, the repeat it starts)
 
     # 1. Prepare all documents in memory (Fast)
     for transaction_data, item_for_whom, category, account_id in zip(transactions_data, for_whom, categories, accounts):
@@ -1430,10 +1315,12 @@ async def batch_create_transactions(
             "currency": transaction_data.currency.value,
             "created_at": now,
             "updated_at": now,
-            # Server-managed recurrence fields are never taken from the client.
-            "recurrence": _new_recurrence_doc(transaction_data.recurrence, tx_date),
+            "repeat_id": None,  # every row of the batch insert has the same columns; _new_repeat sets it
             **_new_entry_fields(book),
         }
+        repeat = _new_repeat(doc, transaction_data.recurrence, item_for_whom)
+        if repeat:
+            repeats.append((doc, repeat))
 
         new_transactions.append(doc)
         _transaction_response(doc)  # fail before inserting anything if a document can't be answered
@@ -1443,6 +1330,8 @@ async def batch_create_transactions(
     if new_transactions or batch.moves:
         async with get_book_money_lock(book.id):
             if new_transactions:
+                for doc, repeat in repeats:  # each repeat before the entry that links to it
+                    await _insert_repeat_for(doc, repeat)
                 await transactions_db.insert_many(new_transactions)
                 if not book.is_family:
                     await accounts_db.touch_last_used(d["account_id"] for d in new_transactions)

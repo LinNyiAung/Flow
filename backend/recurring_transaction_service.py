@@ -10,6 +10,7 @@ from recurrence_models import RecurrenceConfig, RecurrenceFrequency
 import moves
 from sql import accounts as accounts_db
 from sql import families as families_db
+from sql import repeats as repeats_db
 from sql import transactions as transactions_db
 from sql import books as books_db
 from sql.db import transaction as db_transaction
@@ -202,56 +203,49 @@ def due_occurrences(
     return plan.dates, plan.ended
 
 
-async def _notice_recipient(transaction: dict) -> Optional[str]:
-    """Who is told about a recurring entry: a personal book's person, or for a family book's entry only the member
-    who added it, while that member is an active account member (else nobody). Never every member. (The notice links
-    the entry's book, which marks a family entry's notice as the family's.)"""
-    book = await books_db.get_book_row(transaction["book_id"])
+async def _notice_recipient(repeat: dict) -> Optional[str]:
+    """Who is told about a repeat: a personal book's person, or for a family book's repeat only the member who set it
+    up, while that member is an active account member (else nobody). Never every member. (The notice links the
+    repeat's book, which marks a family repeat's notice as the family's.)"""
+    book = await books_db.get_book_row(repeat["book_id"])
     if book is None:
         return None
     if book["kind"] == "personal":
         return book["person_id"]
-    member_id = transaction.get("added_by_member_id")
+    member_id = repeat.get("added_by_member_id")
     return await families_db.active_member_user_id(book["id"], member_id) if member_id else None
 
 
-async def _child_exists_on_date(transaction: dict, occ_date: datetime) -> bool:
-    """True if an auto-created child of this parent already exists on occ_date's calendar date
-    (older children have uuid _ids, so the deterministic _id alone can't dedupe them)."""
+async def _copy_exists_on_date(repeat: dict, occ_date: datetime) -> bool:
+    """True if the repeat already has a copy on occ_date's calendar date: an entry with its repeat_id other than its
+    first entry (older copies have uuid ids, so the deterministic id alone can't dedupe them)."""
     day = as_calendar_date(occ_date)
-    return await transactions_db.child_exists_between(transaction["book_id"], transaction["_id"],
-                                                      *day_bounds(day, day))
+    return await repeats_db.entry_exists_on(repeat["book_id"], repeat["_id"], *day_bounds(day, day))
 
 
-async def _process_recurring_transaction(
-    transaction: dict,
+async def _process_repeat(
+    repeat: dict,
     now: datetime,
     today: date,
     affected: Dict[str, Dict[str, List[datetime]]],
 ) -> int:
-    """Create all due occurrences (dated up to its book's `today`) for one recurring transaction. Returns number
-    created. `now`: the instant stamped on the children."""
-    recurrence = transaction.get("recurrence") or {}
-    config_data = recurrence.get("config")
-    if not config_data:
-        return 0
-
+    """Create all due copies (dated up to its book's `today`) of one active repeat (sql.repeats doc), made from the
+    repeat itself (never from an entry). Returns the number created. `now`: the instant stamped on the copies."""
     try:
-        config = RecurrenceConfig(**config_data)
+        config = RecurrenceConfig(**repeat["config"])
     except ValidationError as e:
-        logger.warning(f"Recurring tx {transaction['_id']}: invalid config, skipping: {e}")
+        logger.warning(f"Repeat {repeat['_id']}: invalid config, skipping: {e}")
         return 0
 
     if not is_config_complete(config):
-        logger.warning(f"Recurring tx {transaction['_id']}: incomplete config, disabling recurrence")
-        await transactions_db.disable_recurrence(transaction["_id"], transaction["book_id"])
+        logger.warning(f"Repeat {repeat['_id']}: incomplete config, stopping it")
+        await repeats_db.set_status(repeat["_id"], repeat["book_id"], "stopped", today)
         return 0
 
-    # The pointer is the date of the last occurrence handled; occurrences keep the parent's time of day. A key that
-    # exists with value None must also fall back to the transaction date.
-    parent_date = as_wall_clock(transaction["date"])
-    pointer = recurrence.get("last_created_date")
-    last_created = datetime.combine(as_calendar_date(pointer), parent_date.time()) if pointer else parent_date
+    # The pointer is the date of the last occurrence handled; copies keep the repeat's start time of day.
+    start = as_wall_clock(repeat["starts_at"])
+    pointer = repeat.get("last_created_date")
+    last_created = datetime.combine(as_calendar_date(pointer), start.time()) if pointer else start
 
     plan = plan_due_occurrences(last_created, config, today)
     dates, ended = plan.dates, plan.ended
@@ -259,92 +253,87 @@ async def _process_recurring_transaction(
     if plan.skipped and plan.last_skipped is not None:
         # Too-old missed occurrences are not back-filled; just move the pointer past them.
         logger.warning(
-            f"Recurring tx {transaction['_id']}: skipped {plan.skipped} missed occurrence(s) older than "
+            f"Repeat {repeat['_id']}: skipped {plan.skipped} missed occurrence(s) older than "
             f"{CATCHUP_WINDOW_DAYS} days (through {plan.last_skipped:%Y-%m-%d})"
         )
-        await transactions_db.set_recurrence_pointer(transaction["_id"], plan.last_skipped.date())
+        await repeats_db.set_pointer(repeat["_id"], plan.last_skipped.date())
 
     created = 0
     last_new_id = None
-    # A family entry's children keep who added it and who it was for (so the adder may change them and the
+    # A family repeat's copies keep who set it up and who it is for (so the adder may change them and the
     # per-person breakdown counts them).
-    for_whom = (await families_db.beneficiaries_for([transaction["_id"]])).get(transaction["_id"], []) if dates else []
-    # Occurrences stay on the parent's account, unless it has been archived since: then the insert picks the book's
-    # default account in the currency (new entries never use an archived account).
+    for_whom = list(repeat.get("for_whom") or [])
+    # Copies go on the repeat's account, unless it has been archived (or deleted) since: then the insert picks the
+    # book's default account in the currency (new entries never use an archived account).
     account_id = None
-    if dates:
-        parent_account = await accounts_db.get_account(transaction.get("account_id"))
-        if parent_account is not None and parent_account["archived_at"] is None:
-            account_id = parent_account["_id"]
-    # A repeat of a family bill paid from a member's own account is paid from there only while that member still can
+    if dates and repeat.get("account_id"):
+        account = await accounts_db.get_account(repeat["account_id"])
+        if account is not None and account["archived_at"] is None:
+            account_id = account["_id"]
+    # A family bill paid from a member's own account is paid from there only while that member still can
     # (moves.repeat_payer); otherwise from the wallet alone.
-    paid_by = await moves.repeat_payer(transaction) if dates and transaction.get("paid_by_move_id") else None
+    paid_by = await moves.repeat_payer(repeat) if dates else None
     for occ_date in dates:
-        new_id = occurrence_id(transaction["_id"], occ_date)
-        if await _child_exists_on_date(transaction, occ_date):
-            # Already created (possibly by an older run with a uuid _id) - just advance the pointer.
+        new_id = occurrence_id(repeat["_id"], occ_date)
+        if await _copy_exists_on_date(repeat, occ_date):
+            # Already created (possibly by an older run with a uuid id) - just advance the pointer.
             # Still refresh caches/budgets: a crashed run may have skipped that.
-            affected[transaction["book_id"]][transaction.get("currency", "usd")].append(occ_date)
-            await transactions_db.set_recurrence_pointer(transaction["_id"], occ_date.date())
+            affected[repeat["book_id"]][repeat["currency"]].append(occ_date)
+            await repeats_db.set_pointer(repeat["_id"], occ_date.date())
             continue
-        new_transaction = {
+        copy = {
             "_id": new_id,
-            "book_id": transaction["book_id"],
+            "book_id": repeat["book_id"],
             "account_id": account_id,
-            "type": transaction["type"],
-            "category_id": transaction["category_id"],  # the parent's, also after it is hidden
+            "type": repeat["type"],
+            "category_id": repeat["category_id"],  # the repeat's, also after it is hidden
             "date": occ_date,
-            "description": transaction.get("description"),
-            "amount": transaction["amount"],
-            "currency": transaction.get("currency", "usd"),
+            "description": repeat.get("description"),
+            "amount": repeat["amount"],
+            "currency": repeat["currency"],
             "created_at": now,
             "updated_at": now,
-            "recurrence": {
-                "enabled": False,  # Auto-created transactions don't recurse
-                "config": None,
-                "last_created_date": None,
-                "parent_transaction_id": transaction["_id"]
-            },
-            "added_by_member_id": transaction.get("added_by_member_id"),
+            "repeat_id": repeat["_id"],
+            "added_by_member_id": repeat.get("added_by_member_id"),
         }
         # False = already created by a previous (possibly crashed) run: just advance the pointer.
         if paid_by:
-            inserted = await moves.insert_paid_repeat(new_transaction, *paid_by, for_whom)
+            inserted = await moves.insert_paid_repeat(copy, *paid_by, for_whom)
         else:
             async with db_transaction():
-                inserted = await transactions_db.insert_transaction(new_transaction)
+                inserted = await transactions_db.insert_transaction(copy)
                 if inserted and for_whom:
                     await families_db.set_beneficiaries(new_id, for_whom)
         if inserted:
             created += 1
             last_new_id = new_id
         # Track even duplicates: a crashed run may have skipped the cache/budget refresh.
-        affected[transaction["book_id"]][new_transaction["currency"]].append(occ_date)
+        affected[repeat["book_id"]][copy["currency"]].append(occ_date)
 
-        # Advance the pointer after every occurrence so a crash never re-creates (and the
-        # deterministic _id makes a retry harmless anyway).
-        await transactions_db.set_recurrence_pointer(transaction["_id"], occ_date.date())
+        # Advance the pointer after every copy so a crash never re-creates (and the deterministic id makes a retry
+        # harmless anyway).
+        await repeats_db.set_pointer(repeat["_id"], occ_date.date())
 
-    label = transaction.get("description") or transaction["sub_category"]
+    label = repeat.get("description") or repeat["sub_category"]
     recipient = None
     if created or ended:
         try:
-            recipient = await _notice_recipient(transaction)
+            recipient = await _notice_recipient(repeat)
         except Exception as e:
-            logger.error(f"Could not find who to notify for recurring {transaction['_id']}: {e}")
+            logger.error(f"Could not find who to notify for repeat {repeat['_id']}: {e}")
 
     if created and recipient:
         currency_map = {"usd": "$", "mmk": "K", "thb": "฿"}
-        currency_symbol = currency_map.get(transaction.get("currency", "usd"), "$")
+        currency_symbol = currency_map.get(repeat["currency"], "$")
         if created == 1:
             message = (
-                f"Your recurring {transaction['type']} of {currency_symbol}{transaction['amount']:.2f} "
+                f"Your recurring {repeat['type']} of {currency_symbol}{repeat['amount']:.2f} "
                 f"for '{label}' has been automatically created."
             )
         else:
             message = (
-                f"{created} occurrences of your recurring {transaction['type']} of "
-                f"{currency_symbol}{transaction['amount']:.2f} for '{label}' have been automatically created."
+                f"{created} occurrences of your recurring {repeat['type']} of "
+                f"{currency_symbol}{repeat['amount']:.2f} for '{label}' have been automatically created."
             )
         try:
             await create_notification(
@@ -353,25 +342,23 @@ async def _process_recurring_transaction(
                 title="Recurring Transaction Created 🔄",
                 message=message,
                 goal_name=label,
-                links={"transaction_id": last_new_id, "book_id": transaction["book_id"]},
+                links={"transaction_id": last_new_id, "book_id": repeat["book_id"]},
             )
         except Exception as e:
-            logger.error(f"Failed to notify recurring creation for {transaction['_id']}: {e}")
+            logger.error(f"Failed to notify recurring creation for {repeat['_id']}: {e}")
 
-    if ended:
-        await transactions_db.disable_recurrence(transaction["_id"], transaction["book_id"])
-        if recipient:
-            try:
-                await create_notification(
-                    user_id=recipient,
-                    notification_type="recurring_transaction_ended",
-                    title="Recurring Transaction Ended 🏁",
-                    message=f"Your recurring transaction '{label}' has reached its end date.",
-                    goal_name=label,
-                    links={"transaction_id": transaction["_id"], "book_id": transaction["book_id"]},
-                )
-            except Exception as e:
-                logger.error(f"Failed to notify recurring end for {transaction['_id']}: {e}")
+    if ended and await repeats_db.set_status(repeat["_id"], repeat["book_id"], "ended", config.end_date) and recipient:
+        try:
+            await create_notification(
+                user_id=recipient,
+                notification_type="recurring_transaction_ended",
+                title="Recurring Transaction Ended 🏁",
+                message=f"Your recurring transaction '{label}' has reached its end date.",
+                goal_name=label,
+                links={"repeat_id": repeat["_id"], "book_id": repeat["book_id"]},
+            )
+        except Exception as e:
+            logger.error(f"Failed to notify recurring end for {repeat['_id']}: {e}")
 
     return created
 
@@ -391,21 +378,21 @@ async def _refresh_book_after_recurring(book_id: str, per_currency: Dict[str, Li
 
 
 async def recurring_for_book(book_id: str, today: date, tz: tzinfo) -> int:
-    """The book's daily recurring run (local_jobs, 06:00 on the book's clock: a personal book's person's, a family
-    book's owner's): create every due occurrence of its recurring transactions (catch-up), dated up to the book's
-    `today`. Returns how many were created. Each occurrence has a deterministic id and the pointer moves after each one,
-    so a retried run never creates one twice."""
+    """The book's daily repeats run (local_jobs, 06:00 on the book's clock: a personal book's person's, a family
+    book's owner's): create every due copy of its active repeats (catch-up), dated up to the book's `today`. Returns
+    how many were created. Each copy has a deterministic id and the pointer moves after each one, so a retried run
+    never creates one twice."""
     now = datetime.now(UTC)
     created_count = 0
     # book_id -> currency -> [occurrence dates]
     affected: Dict[str, Dict[str, List[datetime]]] = defaultdict(lambda: defaultdict(list))
 
-    for transaction in await transactions_db.recurring_parents(book_id):
+    for repeat in await repeats_db.active_for_book(book_id):
         try:
-            created_count += await _process_recurring_transaction(transaction, now, today, affected)
+            created_count += await _process_repeat(repeat, now, today, affected)
         except Exception as e:
             # One bad row must never abort the whole run.
-            logger.exception(f"Error processing recurring transaction {transaction.get('_id')}: {e}")
+            logger.exception(f"Error processing repeat {repeat.get('_id')}: {e}")
 
     for affected_book, per_currency in affected.items():
         try:
@@ -417,33 +404,6 @@ async def recurring_for_book(book_id: str, today: date, tz: tzinfo) -> int:
         logger.info(f"✅ Created {created_count} recurring transactions in book {book_id}")
 
     return created_count
-
-
-async def disable_recurrence_for_transaction(transaction_id: str, book_id: str) -> bool:
-    """Disable recurrence for a specific transaction"""
-    return await transactions_db.disable_recurrence(transaction_id, book_id)
-
-
-async def disable_recurrence_for_parent(parent_transaction_id: str, book_id: str) -> bool:
-    """Disable recurrence for a parent transaction (when editing an auto-created one)"""
-    disabled = await transactions_db.disable_recurrence(parent_transaction_id, book_id)
-
-    if disabled:
-        parent_tx = await transactions_db.get_transaction(parent_transaction_id, book_id)
-        # A family book's entry: only the member who added it is told (see _notice_recipient).
-        recipient = await _notice_recipient(parent_tx) if parent_tx else None
-        if parent_tx and recipient:
-            label = parent_tx.get("description") or parent_tx["sub_category"]
-            await create_notification(
-                user_id=recipient,
-                notification_type="recurring_transaction_disabled",
-                title="Recurring Transaction Stopped 🛑",
-                message=f"Automatic creation has been stopped for '{label}'.",
-                goal_name=label,
-                links={"transaction_id": parent_transaction_id, "book_id": parent_tx["book_id"]},
-            )
-
-    return disabled
 
 
 def get_recurring_transaction_preview(

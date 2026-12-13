@@ -42,13 +42,6 @@ BOOK_DATA = {"transactions", "goals", "budgets", "insights", "custom_insights"}
 
 # Mongo field path -> column, per table (only the non-obvious ones).
 _FIELD_MAP = {
-    "transactions": {
-        "recurrence.enabled": "recurrence_enabled",
-        "recurrence.parent_transaction_id": "parent_transaction_id",
-        "recurrence.last_created_date": "recurrence_last_created_date",
-        "recurrence.config.frequency": "recurrence_frequency",
-        "recurrence.config.end_date": "recurrence_end_date",
-    },
     "insights": {f"token_usage.{k}": k for k in ("input_tokens", "output_tokens", "total_tokens")},
 }
 
@@ -426,10 +419,6 @@ class PgCollection:
         assignments, params = [], []
         categories = None
         for field, value in (update.get("$set") or {}).items():
-            if self.name == "transactions" and field == "recurrence":
-                for col, v in D.recurrence_columns(value).items():
-                    assignments.append(sql.Identifier(col) + sql.SQL(" = %s")); params.append(v)
-                continue
             if self.name == "budgets" and field == "category_budgets":
                 categories = value
                 continue

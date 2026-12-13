@@ -1,19 +1,19 @@
-"""Income / expense transactions, including the (flattened) recurrence settings.
+"""Income / expense transactions. An entry a repeat made (or that started it) carries its repeat_id (sql.repeats).
 
 Amounts are exact NUMERIC and always finite and positive (database CHECK), so the
 NaN/infinity filters the MongoDB code needed are gone. Sums are exact and returned as float.
 """
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import case, delete, distinct, exists, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
-from sql.docs import money, recurrence_columns, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
+from sql.docs import money, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
 from sql.accounts import default_account
 from sql.tables import books, categories, money_moves, transactions as t
-from tz_utils import as_calendar_date, as_wall_clock
+from tz_utils import as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
 # shows on every entry at once.
@@ -42,12 +42,6 @@ def _select_tx():
 # leaves it out (the balance adds currency_totals' transfer_in / transfer_out back).
 NOT_TRANSFER = t.c.move_id.is_(None)
 
-# Dotted document paths the code updates directly -> columns.
-_RECURRENCE_FIELDS = {
-    "recurrence.enabled": "recurrence_enabled",
-    "recurrence.last_created_date": "recurrence_last_created_date",
-}
-
 
 def _plain(value: Any) -> Any:
     return getattr(value, "value", value)  # str enums (type, currency, frequency) -> str
@@ -67,12 +61,7 @@ def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in fields.items():
         if key in _NAME_FIELDS:
             continue  # labels, not columns: the category_id carries the change
-        if key == "recurrence":
-            values.update({k: _plain(v) for k, v in recurrence_columns(value).items()})
-        elif key in _RECURRENCE_FIELDS:
-            column = _RECURRENCE_FIELDS[key]
-            values[column] = as_calendar_date(value) if column == "recurrence_last_created_date" else value
-        elif key == "amount":
+        if key == "amount":
             values["amount"] = money(value)
         elif key == "date":
             values["date"] = as_wall_clock(value)
@@ -121,18 +110,6 @@ async def update_transaction(transaction_id: str, book_id: str, fields: Dict[str
     if await write_returning(stmt) is None:
         return None
     return await get_transaction(transaction_id, book_id)  # read back with the category names
-
-
-async def set_recurrence_pointer(transaction_id: str, last_created: date) -> None:
-    """Move a recurring parent's pointer to the date of the last occurrence handled."""
-    await execute(update(t).where(t.c.id == transaction_id)
-                  .values(recurrence_last_created_date=as_calendar_date(last_created)))
-
-
-async def disable_recurrence(transaction_id: str, book_id: str) -> bool:
-    """Turn recurrence off for the transaction in `book_id`; False if not found or it was already off."""
-    stmt = update(t).where(t.c.id == transaction_id, t.c.book_id == book_id, t.c.recurrence_enabled.is_(True))
-    return await execute(stmt.values(recurrence_enabled=False)) > 0
 
 
 async def delete_transaction(transaction_id: str, book_id: str) -> int:
@@ -192,12 +169,15 @@ async def find_transactions(book_id: str, *, type_: Optional[str] = None, curren
                             date_from: Optional[datetime] = None, date_to: Optional[datetime] = None,
                             date_before: Optional[datetime] = None, skip: int = 0,
                             limit: Optional[int] = None, include_transfers: bool = True,
-                            hide_payment_legs: bool = False) -> List[Dict[str, Any]]:
+                            hide_payment_legs: bool = False, repeat_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Newest first (date, then created_at, then id: a stable order for skip/limit paging).
     date_from / date_to are inclusive, date_before is exclusive. include_transfers=False leaves the legs of transfers
     out: every income or spending figure (reports, insights, budgets, the chat context) must. hide_payment_legs leaves
-    out only the legs of family_payment moves: the family book's list, where the payment is shown as the bill itself."""
+    out only the legs of family_payment moves: the family book's list, where the payment is shown as the bill itself.
+    repeat_id: only that repeat's entries (the copies it made and its first entry)."""
     stmt = _filtered(_select_tx(), book_id, type_, currency, date_from, date_to, date_before)
+    if repeat_id is not None:
+        stmt = stmt.where(t.c.repeat_id == repeat_id)
     if not include_transfers:
         stmt = stmt.where(NOT_TRANSFER)
     if hide_payment_legs:
@@ -206,19 +186,6 @@ async def find_transactions(book_id: str, *, type_: Optional[str] = None, curren
     if limit is not None:
         stmt = stmt.limit(limit)
     return [transaction_doc(r) for r in await fetch_all(stmt)]
-
-
-async def recurring_parents(book_id: str) -> List[Dict[str, Any]]:
-    """The book's transactions with recurrence enabled (input of the book's recurring run)."""
-    stmt = _select_tx().where(t.c.book_id == book_id, t.c.recurrence_enabled.is_(True)).order_by(t.c.id)
-    return [transaction_doc(r) for r in await fetch_all(stmt)]
-
-
-async def child_exists_between(book_id: str, parent_id: str, start: datetime, end: datetime) -> bool:
-    """True if an auto-created child of parent_id is dated within [start, end]."""
-    return bool(await fetch_value(select(exists().where(
-        t.c.book_id == book_id, t.c.parent_transaction_id == parent_id,
-        t.c.date >= _wall(start), t.c.date <= _wall(end)))))
 
 
 async def has_transactions_between(book_id: str, start: datetime, end: datetime) -> bool:

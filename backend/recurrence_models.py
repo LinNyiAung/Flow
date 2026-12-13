@@ -19,11 +19,10 @@ class RecurrenceConfig(BaseModel):
     end_date: Optional[CalendarDate] = None  # Optional last day of the recurrence (an occurrence on it is created)
 
 class TransactionRecurrence(BaseModel):
+    """What a new entry sends to start a repeat (enabled with a config); ignored on an entry's update. Other fields an
+    older app still sends (last_created_date, parent_transaction_id) are dropped."""
     enabled: bool = False
     config: Optional[RecurrenceConfig] = None
-    # Server-managed fields: ignored when sent by clients on create/update.
-    last_created_date: Optional[CalendarDate] = None  # the date of the last occurrence handled
-    parent_transaction_id: Optional[str] = None  # For auto-created transactions
 
 
 class RecurrencePreviewRequest(BaseModel):

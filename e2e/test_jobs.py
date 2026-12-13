@@ -79,20 +79,37 @@ def hold_ticks():
                    "ON CONFLICT DO NOTHING", job.id, A if job.subject == "person" else BOOK_A, today + timedelta(days=offset))
 
 
+PG = __import__("pgcompat").get_db()
+
+
+def copies_of(repeat_id):
+    """How many entries the repeat made (its first entry, which has the repeat's id, is not one)."""
+    return PG.sql("SELECT count(*) AS n FROM transactions WHERE repeat_id = %s AND id <> %s", repeat_id, repeat_id)[0]["n"]
+
+
+def clone_repeat(source_id, new_id, frequency, day_of_week, pointer):
+    """A repeat like `source_id` (same book, template and start) with its own schedule and pointer."""
+    PG.sql("INSERT INTO repeats (id, book_id, type, category_id, amount, currency, account_id, frequency, day_of_week, "
+           "starts_at, last_created_date) SELECT %s, book_id, type, category_id, amount, currency, account_id, %s, %s, "
+           "starts_at, %s FROM repeats WHERE id = %s", new_id, frequency, day_of_week, pointer, source_id)
+
+
 async def main():
     now = datetime.now(UTC)
     hold_ticks()
-    # A tick that ran before this test started may already have made children: put the parent back 3 days behind.
-    await T.delete_many({"parent_transaction_id": state["rec_parent"]})
-    await T.update_one({"_id": state["rec_parent"]}, {"$set": {"recurrence.last_created_date": now - timedelta(days=3)}})
+    # A tick that ran before this test started may already have made copies: put the repeat back 3 days behind.
+    rid = state["rec_parent"]  # the repeat test_api started (its id is its first entry's)
+    PG.sql("DELETE FROM transactions WHERE repeat_id = %s AND id <> %s", rid, rid)
+    PG.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", (now - timedelta(days=3)).date(), rid)
 
     # ---------------- recurring transactions
-    parent = await T.find_one({"_id": state["rec_parent"]})
-    before_children = await T.count_documents({"parent_transaction_id": state["rec_parent"]})
-    currency = parent.get("currency", "usd")
+    parent = PG.sql("SELECT type, amount, currency FROM repeats WHERE id = %s", rid)[0]
+    parent["amount"] = float(parent["amount"])
+    before_children = copies_of(rid)
+    currency = parent["currency"]
     outflow_before = (await get_book_balance(BOOK_A, currency))["total_outflow"]
     exc, out, na = await run_job("recurring", stubenv.run_local_job, "recurring_transactions", BOOK_A)
-    after_children = await T.count_documents({"parent_transaction_id": state["rec_parent"]})
+    after_children = copies_of(rid)
     rec("recurring job ran without exception", "PASS" if exc is None else "FAIL", repr(exc) if exc else "")
     rec("daily recurrence started 3 days ago: occurrences created in one run", "INFO",
         f"{after_children - before_children} created (3 are due: days -2, -1, today)")
@@ -108,26 +125,22 @@ async def main():
         rec("balance reflects the auto-created recurring transactions", "PASS")
 
     exc, out, na = await run_job("recurring-2", stubenv.run_local_job, "recurring_transactions", BOOK_A)
-    again = await T.count_documents({"parent_transaction_id": state["rec_parent"]})
+    again = copies_of(rid)
     rec("second run same day is idempotent-ish", "INFO", f"total children now {again}")
 
-    # malformed recurrence row (last_created_date: null) placed before a healthy one
+    # malformed repeat row (a stored day_of_week no schedule accepts) placed before a healthy one
     bad_id, good_id = "bad-" + uuid.uuid4().hex[:6], "zzz-" + uuid.uuid4().hex[:6]
-    base = {k: v for k, v in parent.items() if k != "_id"}
-    await T.insert_one({**base, "_id": bad_id, "created_at": now - timedelta(days=30),
-                        "recurrence": {"enabled": True, "config": {"frequency": "daily"}, "last_created_date": None}})
-    await T.insert_one({**base, "_id": good_id, "date": now - timedelta(days=2), "created_at": now - timedelta(days=29),
-                        "recurrence": {"enabled": True, "config": {"frequency": "daily"}, "last_created_date": now - timedelta(days=2)}})
+    clone_repeat(rid, bad_id, "weekly", 9, (now - timedelta(days=30)).date())
+    clone_repeat(rid, good_id, "daily", None, (now - timedelta(days=2)).date())
     exc, out, na = await run_job("recurring-bad", stubenv.run_local_job, "recurring_transactions", BOOK_A)
-    good_children = await T.count_documents({"parent_transaction_id": good_id})
+    good_children = copies_of(good_id)
     if exc is not None or good_children == 0:
-        rec("one recurrence with last_created_date=null aborts the whole job (the book's other recurrences skipped)", "BUG",
-            f"exception={exc!r}; healthy recurrence children={good_children}; {errlines(out)}")
+        rec("one malformed repeat aborts the whole job (the book's other repeats skipped)", "BUG",
+            f"exception={exc!r}; healthy repeat copies={good_children}; {errlines(out)}")
     else:
-        rec("job survives a malformed recurrence row", "PASS")
-    # Children first: deleting a parent clears its children's link (ON DELETE SET NULL).
-    await T.delete_many({"parent_transaction_id": {"$in": [bad_id, good_id]}})
-    await T.delete_many({"_id": {"$in": [bad_id, good_id]}})
+        rec("job survives a malformed repeat row", "PASS")
+    PG.sql("DELETE FROM transactions WHERE repeat_id = ANY(%s)", [bad_id, good_id])
+    PG.sql("DELETE FROM repeats WHERE id = ANY(%s)", [bad_id, good_id])
 
     # ---------------- goal target dates
     await G.update_one({"_id": state["goal_id"]}, {"$set": {"target_date": now + timedelta(days=7), "status": "active"}})

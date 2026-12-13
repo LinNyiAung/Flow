@@ -889,6 +889,12 @@ def _hold_jobs(person, book):
                    today + timedelta(days=offset))
 
 
+def _copies(repeat_id, columns="id"):
+    """The entries the repeat made (not its first entry, which has the repeat's id), oldest first."""
+    return db.sql(f"SELECT {columns} FROM transactions WHERE repeat_id = %s AND id <> %s ORDER BY date, id",
+                  repeat_id, repeat_id)
+
+
 def _run_recurring(loop, person, book):
     """The recurring job for `book` now, in-process (as test_jobs.py does), with the tick held first."""
     _hold_jobs(person, book)
@@ -1072,18 +1078,18 @@ def section_entries():
         _hold_jobs(u["id"], u["book"])
         p1 = _post(c, u, kbz["id"], amount=2, date=three_days_ago, recurrence=rec).json()["id"]
         _run_recurring(loop, u["id"], u["book"])
-        kids = db.sql("SELECT account_id FROM transactions WHERE parent_transaction_id = %s", p1)
+        kids = _copies(p1, "account_id")
         check(len(kids) >= 2 and {k["account_id"] for k in kids} == {kbz["id"]},
-              "entries: a repeating entry's occurrences are on the parent's account", (len(kids), kids[:3]))
+              "entries: a repeat's copies are on its account (the first entry's)", (len(kids), kids[:3]))
         # T3-R1: the parent's account archived since -> the default account of the book in the currency
         p2 = _post(c, u, kbz["id"], amount=3, date=three_days_ago, recurrence=rec).json()["id"]
         c.post(f"/api/accounts/{kbz['id']}/archive", headers=u["h"])
         _run_recurring(loop, u["id"], u["book"])
         kids = db.sql("SELECT t.account_id, a.archived_at, a.currency FROM transactions t "
-                      "JOIN accounts a ON a.id = t.account_id WHERE t.parent_transaction_id = %s", p2)
+                      "JOIN accounts a ON a.id = t.account_id WHERE t.repeat_id = %s AND t.id <> %s", p2, p2)
         check(len(kids) >= 2 and all(k["account_id"] != kbz["id"] and k["archived_at"] is None
                                      and k["currency"] == "mmk" for k in kids),
-              "entries: when the parent's account is archived, new occurrences go on the default account instead",
+              "entries: when the repeat's account is archived, new copies go on the default account instead",
               (len(kids), kids[:3]))
     finally:
         os.chdir(cwd)
@@ -1580,8 +1586,7 @@ def section_family_payment():
         c.post(f"/api/accounts/{wave['id']}/archive", headers=payer["h"])
         kbz1, wave1 = _bal(c, payer, kbz["id"]), _bal(c, payer, wave["id"])
         _run_recurring(loop, owner["id"], fbook)
-        kids = db.sql("SELECT id, account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s",
-                      pa["id"])
+        kids = _copies(pa["id"], "id, account_id, paid_by_move_id")
         ok = bool(kids)
         for k in kids:
             legs = _legs_of(f"{k['id']}:move")
@@ -1594,68 +1599,58 @@ def section_family_payment():
               and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
               "family_payment: a repeat of a payment is paid from KBZPay with its own move and deterministic ids",
               (kids, _bal(c, payer, kbz["id"]), kbz1))
-        kids_b = db.sql("SELECT account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pb["id"])
+        kids_b = _copies(pb["id"], "account_id, paid_by_move_id")
         check(kids_b and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in kids_b)
               and _bal(c, payer, wave["id"]) == wave1,
               "family_payment: when the account is archived the repeat is paid from the wallet alone, the account "
               "is not charged", (kids_b, _bal(c, payer, wave["id"]), wave1))
         _run_recurring(loop, owner["id"], fbook)
-        check(db.sql("SELECT count(*) AS n FROM transactions WHERE parent_transaction_id = %s", pa["id"])[0]["n"]
-              == len(kids) and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
+        check(len(_copies(pa["id"])) == len(kids) and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),
               "family_payment: running the job again creates no second repeat and no second move")
-        # ---- T5-S1: a repeat pays from the payer's account only while the bill is what the payer set
+        # ---- an edit of a paid repeating bill's entry changes that entry only: the copies are the repeat's
         pc = _fpost(fh, c, kbz["id"], amount=40, date=started, recurrence=rec).json()
         pd = _fpost(fh, c, kbz["id"], amount=5, date=started, recurrence=rec).json()
         r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"amount": 60})
-        check(r.status_code == 200, "family_payment: an admin may change the amount of a paid repeating bill",
+        check(r.status_code == 200, "family_payment: an admin may change the amount of a paid repeating bill's entry",
               (r.status_code, r.text[:200]))
-        r = c.put(f"/api/transactions/{pc['id']}", headers=oh,
-                  json={"recurrence": {"enabled": True, "config": {"frequency": "weekly", "day_of_week": 1}}})
-        row = db.sql("SELECT recurrence_frequency, recurrence_enabled FROM transactions WHERE id = %s", pc["id"])[0]
-        check(r.status_code == 403 and _code(r) == "not_allowed" and row["recurrence_frequency"] == "daily"
-              and row["recurrence_enabled"], "family_payment: an admin changing the schedule of a paid repeating bill "
-              "is 403 not_allowed and nothing changes", (r.status_code, r.text[:200], row))
         r = c.put(f"/api/transactions/{pd['id']}", headers=fh, json={"amount": 7})
         check(r.status_code == 200 and all(x["amount"] == 7 for x in _legs_of(pd["paid_by_move_id"]).values()),
-              "family_payment: the payer changes the amount of their repeating bill, the legs follow",
+              "family_payment: the payer changes the amount of their repeating bill's entry, the legs follow",
               (r.status_code, r.text[:200]))
         kbz_s = _bal(c, payer, kbz["id"])
         _run_recurring(loop, owner["id"], fbook)
-        kc = db.sql("SELECT account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pc["id"])
-        kd = db.sql("SELECT id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pd["id"])
-        check(kc and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in kc)
-              and kd and all(k["paid_by_move_id"] == f"{k['id']}:move" for k in kd)
-              and _legs_of(f"{kd[0]['id']}:move")["outflow"]["amount"] == 7
-              and _bal(c, payer, kbz["id"]) == kbz_s - 7 * len(kd),
-              "family_payment: after an admin changed the amount the repeats are wallet-only; after the payer did, "
-              "they are paid from KBZPay at the new amount", (kc, kd, _bal(c, payer, kbz["id"]), kbz_s))
+        kc = _copies(pc["id"], "id, account_id, paid_by_move_id, amount")
+        kd = _copies(pd["id"], "id, paid_by_move_id, amount")
+        check(kc and all(k["paid_by_move_id"] == f"{k['id']}:move" and k["amount"] == 40 for k in kc)
+              and kd and all(k["paid_by_move_id"] == f"{k['id']}:move" and k["amount"] == 5 for k in kd)
+              and _legs_of(f"{kc[0]['id']}:move")["outflow"]["amount"] == 40
+              and _legs_of(f"{kd[0]['id']}:move")["outflow"]["amount"] == 5
+              and _bal(c, payer, kbz["id"]) == kbz_s - 40 * len(kc) - 5 * len(kd),
+              "family_payment: after an admin or the payer changed the first entry's amount, the copies are still "
+              "paid from KBZPay at the repeat's amount (40 and 5)", (kc, kd, _bal(c, payer, kbz["id"]), kbz_s))
         r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"type": "inflow", "category_id": _cat(SALARY)["id"]})
         check(r.status_code == 403 and _code(r) == "not_allowed"
               and db.sql("SELECT type FROM transactions WHERE id = %s", pc["id"])[0]["type"] == "outflow",
               "family_payment: an admin changing the type of a paid bill is 403 not_allowed and nothing changes",
               (r.status_code, r.text[:200]))
-        r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"recurrence": {"enabled": False}})
-        check(r.status_code == 200 and not db.sql("SELECT recurrence_enabled FROM transactions WHERE id = %s",
-                                                 pc["id"])[0]["recurrence_enabled"],
-              "family_payment: an admin may stop a paid repeating bill", (r.status_code, r.text[:200]))
-        # the job itself refuses a parent that is no longer spending (repeat_payer), whatever changed it
+        db.sql("UPDATE repeats SET status = 'stopped' WHERE id = ANY(%s)", [pc["id"], pd["id"]])
+        # the job itself refuses a repeat that is no longer spending (repeat_payer), whatever changed it
         pe = _fpost(fh, c, kbz["id"], amount=8, date=started, recurrence=rec).json()
-        db.sql("UPDATE transactions SET type = 'inflow' WHERE id = %s", pe["id"])
+        db.sql("UPDATE repeats SET type = 'inflow' WHERE id = %s", pe["id"])
         kbz_e = _bal(c, payer, kbz["id"])
         _run_recurring(loop, owner["id"], fbook)
-        ke = db.sql("SELECT account_id, paid_by_move_id FROM transactions WHERE parent_transaction_id = %s", pe["id"])
+        ke = _copies(pe["id"], "account_id, paid_by_move_id")
         check(ke and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in ke)
               and _bal(c, payer, kbz["id"]) == kbz_e,
-              "family_payment: a paid repeating bill that is no longer spending repeats on the wallet alone, KBZPay "
+              "family_payment: a paid repeat that is no longer spending repeats on the wallet alone, KBZPay "
               "is unchanged", (ke, _bal(c, payer, kbz["id"]), kbz_e))
-        db.sql("UPDATE transactions SET recurrence_enabled = false WHERE id = %s", pe["id"])
+        db.sql("UPDATE repeats SET status = 'stopped' WHERE id = %s", pe["id"])
         kbz1 = _bal(c, payer, kbz["id"]) + 10 * len(kids)
         db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
-        db.sql("UPDATE transactions SET recurrence_last_created_date = current_date - 6 WHERE id = %s", pa["id"])
+        db.sql("UPDATE repeats SET last_created_date = current_date - 6 WHERE id = %s", pa["id"])
         known = {k["id"] for k in kids}
         _run_recurring(loop, owner["id"], fbook)
-        later = [k for k in db.sql("SELECT id, account_id, paid_by_move_id FROM transactions WHERE "
-                                   "parent_transaction_id = %s", pa["id"]) if k["id"] not in known]
+        later = [k for k in _copies(pa["id"], "id, account_id, paid_by_move_id") if k["id"] not in known]
         check(later and all(k["account_id"] == wallet and k["paid_by_move_id"] is None for k in later)
               and not any(db.sql("SELECT 1 FROM money_moves WHERE id = %s", f"{k['id']}:move") for k in later)
               and _bal(c, payer, kbz["id"]) == kbz1 - 10 * len(kids),

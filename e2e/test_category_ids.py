@@ -674,9 +674,9 @@ def section_entries():
         try:
             if parent:
                 created = _backend_async(lambda: _run_job("recurring_transactions", u["book"]))
-                kids = db.sql("SELECT category_id FROM transactions WHERE parent_transaction_id = %s", parent)
+                kids = db.sql("SELECT category_id FROM transactions WHERE repeat_id = %s AND id <> %s", parent, parent)
                 check(len(kids) >= 1 and all(k["category_id"] == fuel["id"] for k in kids),
-                      "entries: a recurring child copies the parent's category_id, also after that category is hidden",
+                      "entries: a repeat's copies keep its category_id, also after that category is hidden",
                       (created, kids))
         finally:
             db.sql("UPDATE categories SET hidden = false WHERE id = %s", fuel["id"])

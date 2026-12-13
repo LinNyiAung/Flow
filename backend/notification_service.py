@@ -440,8 +440,9 @@ NOTIFICATION_LINKS: Dict[str, Optional[str]] = {
     **dict.fromkeys(("goal_progress", "goal_achieved", "goal_milestone", "goal_approaching_date"), "goal_id"),
     **dict.fromkeys(("budget_threshold", "budget_exceeded", "budget_ending_soon", "budget_now_active", "budget_started",
                      "budget_auto_created"), "budget_id"),
-    **dict.fromkeys(("large_transaction", "recurring_transaction_created", "recurring_transaction_ended",
-                     "recurring_transaction_disabled"), "transaction_id"),
+    # "Created" links the newest copy; "ended" and "disabled" (stopped) link the repeat.
+    **dict.fromkeys(("large_transaction", "recurring_transaction_created"), "transaction_id"),
+    **dict.fromkeys(("recurring_transaction_ended", "recurring_transaction_disabled"), "repeat_id"),
     **dict.fromkeys(("custom_insight_ready", "custom_insight_failed"), "custom_insight_id"),
     "family_invite": "family_invite_id",
     **dict.fromkeys(("family_invite_accepted", "family_removed", "family_owner"), "family_id"),

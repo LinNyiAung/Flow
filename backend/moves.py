@@ -30,7 +30,6 @@ instead, which removes it).
 """
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -42,6 +41,7 @@ from families.book import Book, get_book, refuse, require_writable
 from sql import accounts as accounts_db
 from sql import books as books_db
 from sql import families as families_db
+from sql import repeats as repeats_db
 from sql import transactions as transactions_db
 from sql.categories import load_index
 from tz_utils import as_wall_clock
@@ -262,14 +262,19 @@ async def _start_payment(book: Book, account_id: str, entry: Dict[str, Any]) -> 
     return source, wallet, move_id
 
 
-async def create_family_payment(book: Book, account_id: str, entry: Dict[str, Any], for_whom: List[str]) -> None:
+async def create_family_payment(book: Book, account_id: str, entry: Dict[str, Any], for_whom: List[str],
+                                repeat: Optional[Dict[str, Any]] = None) -> None:
     """Save the new family bill `entry` (a family-book row with no account yet) paid from the caller's own account
     `account_id`: the payment move, its legs, the bill on the wallet with paid_by_move_id, and who it is for, in one
     database transaction under both books' money locks. The account is checked again under the locks (an account
-    archived while waiting)."""
+    archived while waiting). `repeat`: the repeat the bill starts (sql.repeats doc), written before the bill in the
+    same transaction, on the wallet and paid by the caller from that account."""
     async with get_books_money_locks((book.id, book.person["personal_book_id"])):
         source, wallet, move_id = await _start_payment(book, account_id, entry)
         entry["account_id"], entry["paid_by_move_id"] = wallet, move_id
+        if repeat is not None:
+            repeat.update(account_id=wallet, payer_user_id=book.person["_id"], pay_from_account_id=source["_id"])
+            await repeats_db.insert_repeat(repeat)
         await transactions_db.insert_transaction(entry)
         if for_whom:
             await families_db.set_beneficiaries(entry["_id"], for_whom)
@@ -330,34 +335,28 @@ async def drop_family_payment(book: Book, move_id: str) -> None:
     await books_db.mark_ai_data_stale(book.person["personal_book_id"])
 
 
-async def repeat_payer(parent: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], str]]:
-    """(the personal account, the payer's user id) a repeat of the repeating family bill `parent` (one with
-    paid_by_move_id) is paid from, or None: it is then paid from the wallet alone. Nothing is rewritten when someone
-    leaves; each repeat decides when it is made. The payer is the move's created_by and must still be an active member
-    of the family and the one who recorded the bill; the account must exist, not be archived, and be in the bill's
-    currency, the bill must still be spending, and its amount and currency must still equal the payment's (T5-S1)."""
-    move = await transactions_db.get_move(parent["paid_by_move_id"]) if parent.get("paid_by_move_id") else None
-    if move is None or move["created_by"] is None or not parent.get("added_by_member_id"):
+async def repeat_payer(repeat: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], str]]:
+    """(the personal account, the payer's user id) a copy of the repeat `repeat` (sql.repeats) is paid from, or None:
+    it is then paid from the wallet alone. Nothing is rewritten when someone leaves; each copy decides when it is made.
+    A copy is paid from the repeat's pay_from_account_id only while the repeat is spending, the member who set it up is
+    still an active member and is its payer (payer_user_id), and the account exists, isn't archived and is in the
+    repeat's currency. (Only the payer may change a paid repeat, so its amount is what the payer set.)"""
+    payer, account_id = repeat.get("payer_user_id"), repeat.get("pay_from_account_id")
+    if not (payer and account_id and repeat.get("added_by_member_id")) or repeat["type"] != "outflow":
+        return None  # nobody pays from their own account, or it is no spending
+    if await families_db.active_member_user_id(repeat["book_id"], repeat["added_by_member_id"]) != payer:
         return None
-    if parent["type"] != "outflow":
-        return None  # only spending is paid for
-    if await families_db.active_member_user_id(parent["book_id"], parent["added_by_member_id"]) != move["created_by"]:
+    account = await accounts_db.get_account(account_id)
+    if account is None or account["archived_at"] is not None or account["currency"] != repeat["currency"]:
         return None
-    out = next((x for x in await transactions_db.move_legs(move["_id"]) if x["type"] == "outflow"), None)
-    account = await accounts_db.get_account(out["account_id"]) if out else None
-    if account is None or account["archived_at"] is not None or account["currency"] != parent["currency"]:
-        return None
-    # Only what the payer agreed to: an admin's edit of the amount or currency (the legs keep the payer's) stops it.
-    if Decimal(str(out["amount"])) != Decimal(str(parent["amount"])) or out["currency"] != parent["currency"]:
-        return None
-    return account, move["created_by"]
+    return account, payer
 
 
 async def insert_paid_repeat(child: Dict[str, Any], source: Dict[str, Any], created_by: str,
                              for_whom: List[str]) -> bool:
-    """Insert the repeat `child` of a family payment together with its payment from `source`, in one locked block, with
-    ids made from the child's: the move "<child>:move", the legs "<child>:out" and "<child>:in". The child goes first;
-    when it already existed (an earlier run) no move is made. False in that case."""
+    """Insert the copy `child` of a paid repeat together with its payment from `source`, in one locked block, with ids
+    made from the copy's: the move "<child>:move", the legs "<child>:out" and "<child>:in". The copy goes first; when it
+    already existed (an earlier run) no move is made. False in that case."""
     move_id = f"{child['_id']}:move"
     async with get_books_money_locks((child["book_id"], source["book_id"])):
         if not await transactions_db.insert_transaction(child):

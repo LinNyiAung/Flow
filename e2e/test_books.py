@@ -1047,6 +1047,9 @@ def section_jobs():
         from tz_utils import default_zone, local_now
         # Two days ago on the default zone's calendar (the job's "today"), sent as a local date-time like the app.
         start = (local_now(default_zone()) - timedelta(days=2)).replace(hour=12, minute=0, second=0, microsecond=0)
+        for offset in (-1, 0, 1):  # hold the stub's tick for the book, so only the run below makes the copies
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES ('recurring_transactions', "
+                   "%s, current_date + %s, now()) ON CONFLICT DO NOTHING", fbook, offset)
         r = c.post("/api/transactions", headers={**P2["h"], **FAMILY}, json={
             "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
             "date": start.isoformat(), "amount": 5, "currency": "usd",
@@ -1065,7 +1068,7 @@ def section_jobs():
                 err = None
             except Exception as e:  # noqa: BLE001
                 err = repr(e)[:300]
-            kids = db.sql("SELECT book_id FROM transactions WHERE parent_transaction_id = %s", parent)
+            kids = db.sql("SELECT book_id FROM transactions WHERE repeat_id = %s AND id <> %s", parent, parent)
             check(err is None and len(kids) == 2 and all(k["book_id"] == fbook for k in kids),
                   "recurring job uses the entry's book: the job creates the due children in the family book", (err, kids))
             notes = db.sql("SELECT user_id FROM notifications WHERE type = 'recurring_transaction_created' "
@@ -1651,7 +1654,7 @@ def section_scoped_helpers():
         tx = c.post("/api/transactions", headers=P["h"], json={
             "type": "inflow", "main_category": "Employment Income", "sub_category": "Salary",
             "date": som.replace(tzinfo=None).isoformat(), "amount": 100, "currency": "usd", "description": "scoped",
-            "recurrence": {"enabled": True, "config": {"frequency": "monthly"}}}).json().get("id")
+            "recurrence": {"enabled": True, "config": {"frequency": "monthly", "day_of_month": 1}}}).json().get("id")
         budget = c.post("/api/budgets", headers=P["h"], json={
             "name": "Scoped", "period": "monthly", "start_date": som.date().isoformat(), "currency": "usd",
             "total_budget": 100, "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 100}]}
@@ -1661,13 +1664,13 @@ def section_scoped_helpers():
         check(all((tx, budget, goal)), "scoped helpers: P has a transaction, a budget and a goal", (tx, budget, goal))
 
         async def go():
-            from sql import budgets, custom_insights, goals, transactions
+            from sql import budgets, custom_insights, goals, repeats, transactions
             stubenv.patch_loaded_modules()
             helpers = {"budgets.get_budget": budgets.get_budget, "budgets.update_budget": budgets.update_budget,
                        "budgets.count_budgets": budgets.count_budgets, "goals.get_goal": goals.get_goal,
                        "goals.list_goals": goals.list_goals, "goals.count_goals": goals.count_goals,
                        "transactions.get_transaction": transactions.get_transaction,
-                       "transactions.disable_recurrence": transactions.disable_recurrence,
+                       "repeats.get_repeat": repeats.get_repeat, "repeats.set_status": repeats.set_status,
                        "transactions.count_transactions": transactions.count_transactions,
                        "custom_insights.get": custom_insights.get}
             defaults = {name: inspect.signature(f).parameters["book_id"].default is inspect.Parameter.empty
@@ -1686,7 +1689,8 @@ def section_scoped_helpers():
                 "get_goal": await goals.get_goal(goal, Q["book"]),
                 "get_transaction": await transactions.get_transaction(tx, Q["book"]),
                 "update_budget": await budgets.update_budget(budget, {"name": "Taken"}, book_id=Q["book"]),
-                "disable_recurrence": await transactions.disable_recurrence(tx, Q["book"]),
+                "get_repeat": await repeats.get_repeat(tx, Q["book"]),  # the entry's repeat has its id
+                "set_status": await repeats.set_status(tx, Q["book"], "stopped", None),
             }
             own = (bool(await budgets.get_budget(budget, P["book"])), bool(await goals.get_goal(goal, P["book"])),
                    bool(await transactions.get_transaction(tx, P["book"])),
@@ -1697,12 +1701,11 @@ def section_scoped_helpers():
         check(refused == ["get_budget", "get_goal", "get_transaction", "count_goals"],
               "scoped helpers: a call without the book fails (TypeError) instead of reading any book", refused)
         check(other == {"get_budget": None, "get_goal": None, "get_transaction": None, "update_budget": 0,
-                        "disable_recurrence": False},
+                        "get_repeat": None, "set_status": False},
               "scoped helpers: Q's book finds none of P's rows and changes none", other)
-        stored = db.sql("SELECT b.name, t.recurrence_enabled FROM budgets b, transactions t WHERE b.id = %s AND t.id = %s",
-                        budget, tx)
-        check(own == (True, True, True, True) and stored == [{"name": "Scoped", "recurrence_enabled": True}],
-              "scoped helpers: P's own book finds them, the budget and the recurrence are unchanged, and None counts "
+        stored = db.sql("SELECT b.name, r.status FROM budgets b, repeats r WHERE b.id = %s AND r.id = %s", budget, tx)
+        check(own == (True, True, True, True) and stored == [{"name": "Scoped", "status": "active"}],
+              "scoped helpers: P's own book finds them, the budget and the repeat are unchanged, and None counts "
               "every book", (own, stored))
     finally:
         _drop_people(made)

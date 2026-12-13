@@ -61,18 +61,8 @@ ending = list(db.notifications.find({"user_id": uid, "type": {"$regex": "ending|
 st = c.get(f"/api/budgets/{b['id']}", headers=H(tok)).json()["status"]  # worked out when read
 rec("over-budget ('exceeded') budget ending in 2 days gets no 'ending soon' alert", not ending, f"status={st}, alerts={[n['type'] for n in ending]}")
 
-# 3. re-enabling a paused recurrence back-fills the paused period
-t = c.post("/api/transactions", headers=H(tok), json={"type": "outflow", "main_category": "Housing & Utilities", "sub_category": "Rent",
-                                                      "date": (now - timedelta(days=20)).isoformat(), "amount": 1, "currency": "usd",
-                                                      "recurrence": {"enabled": False}}).json()
-r = c.put(f"/api/transactions/{t['id']}", headers=H(tok), json={"recurrence": {"enabled": True, "config": {"frequency": "daily"}}})
-from recurring_transaction_service import plan_due_occurrences  # noqa: E402
-from tz_utils import default_zone, local_today  # noqa: E402
-from recurrence_models import RecurrenceConfig  # noqa: E402
-stored = db.transactions.find_one({"_id": t["id"]})["recurrence"]
-plan = plan_due_occurrences(stored["last_created_date"], RecurrenceConfig(frequency="daily"), local_today(default_zone(), now))
-rec("turning recurrence on for a 20-day-old transaction would back-fill past occurrences", len(plan.dates) > 1,
-    f"PUT {r.status_code}; pointer={stored['last_created_date']}; next run would create {len(plan.dates)}")
+# 3. (re-enabling a paused recurrence by PUT is gone: an entry's edit ignores recurrence, and a repeat is never
+# restarted; a repeat's schedule change re-arms its pointer through the repeats routes)
 
 # 4. bad query input -> 500
 r = c.get("/api/transactions", headers=H(tok), params={"limit": -5})
