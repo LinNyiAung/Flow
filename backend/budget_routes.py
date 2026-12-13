@@ -11,6 +11,7 @@ from models import Currency
 from finite_utils import finite_or
 from families.book import Book, book_currency, get_book, require_admin, require_writable
 import app_control
+import budget_alerts
 from plans import quota
 
 from budget_categories import allocation_key, line_fields
@@ -486,6 +487,11 @@ async def update_budget(
 
         if budget_data.auto_create_with_ai is not None:
             update_data["auto_create_with_ai"] = budget_data.auto_create_with_ai
+
+        # A changed limit (a line's, or the total) re-arms its 80%/100% alerts; this is before the new lines are written
+        await budget_alerts.reset_for_edit(
+            budget_id, budget["category_budgets"], update_data.get("category_budgets", budget["category_budgets"]),
+            budget["total_budget"], update_data.get("total_budget", budget["total_budget"]))
 
         await budgets_db.update_budget(budget_id, update_data, book_id=book.id)
 

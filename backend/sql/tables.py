@@ -353,6 +353,17 @@ budget_allocations = Table(
                     name="amounts_finite"),
 )
 
+# Which budget alerts were sent: one row per (budget, line, level), claimed before the notice is sent, so each is sent once
+# whatever the entries do later. line: a line's category_id, or '' for the whole budget; level: the 80% or 100% alert.
+budget_alerts = Table(
+    "budget_alerts", metadata,
+    Column("budget_id", Text, ForeignKey("budgets.id", ondelete="CASCADE"), primary_key=True),
+    Column("line", Text, primary_key=True),
+    Column("level", SmallInteger, primary_key=True),
+    Column("sent_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("level IN (80,100)", name="level"),
+)
+
 notifications = Table(
     "notifications", metadata,
     Column("id", Text, primary_key=True),

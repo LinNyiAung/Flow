@@ -7,7 +7,12 @@ Sections:
     stored figures stay stale): a main line counts its subs, the total counts each entry once, an inflow, another
     currency, an entry outside the window and a move leg count for nothing, a K0 line with spending is exceeded at 0%,
     a deleted entry lowers the next read, and a family budget's status follows the owner's day, not the member's.
+  alerts -- Task 2: budget_alerts.check_book sends each 80% / 100% notice once per (budget, line, level), however the
+    entries change later; only a changed limit (the update route) re-arms it. Entries are inserted with SQL so that the
+    old recount sends nothing: the only sender here is check_book. Includes two checks at the same moment, budgets that
+    are finished or upcoming, a K0 line, and the migration that seeds the table from the stored percentages.
 """
+import asyncio
 import os
 import sys
 import uuid
@@ -26,6 +31,7 @@ failures = 0
 BASE = "http://127.0.0.1:8765"
 FAMILY = {"X-Book": "family"}
 
+REV_ALERTS, REV_BEFORE_ALERTS = "a4e7c2d9b1f6", "f2b8d4a6c1e3"
 FOOD, GROC, REST = "outflow:food_daily_living", "outflow:food_daily_living/groceries", "outflow:food_daily_living/restaurants"
 TRANSPORT, FUEL = "outflow:transportation", "outflow:transportation/fuel"
 SALARY = "inflow:employment_income/salary"
@@ -233,7 +239,237 @@ def section_read_figures():
         _cleanup(made)
 
 
-SECTIONS = {"read_figures": section_read_figures}
+# --------------------------------------------------------------------------------------------------------- alerts
+def _notices(uid, bid, type_, label=None):
+    """Notices of this type for the budget; label: those about that line (None: any; "": the whole budget)."""
+    sql = "SELECT count(*) AS n FROM notifications WHERE user_id = %s AND budget_id = %s AND type = %s"
+    args = [uid, bid, type_]
+    if label:
+        sql += " AND message LIKE %s"
+        args.append(f"%your '{label}' budget%")
+    elif label == "":
+        sql += " AND message LIKE %s"
+        args.append("%your overall budget%")
+    return db.sql(sql, *args)[0]["n"]
+
+
+def _alert_rows(bid):
+    return {(r["line"], r["level"]) for r in db.sql("SELECT line, level FROM budget_alerts WHERE budget_id = %s", bid)}
+
+
+def _noon(day):
+    return datetime.combine(day, time(12, 0))
+
+
+def _window_budget(book, bid, name, start, end, lines, total, stored_pct=0, stored_line_pct=0):
+    """A budget straight in the database (lines: [(category_id, allocated)]), its stored percentages as given."""
+    now = datetime.now(UTC)
+    db.budgets.insert_one({
+        "_id": bid, "book_id": book, "name": name, "period": "custom", "currency": "usd", "start_date": start,
+        "end_date": end, "total_budget": total, "total_spent": 0, "remaining_budget": total,
+        "percentage_used": stored_pct, "status": "active", "is_active": True, "auto_create_enabled": False,
+        "created_at": now, "updated_at": now,
+        "category_budgets": [{"category_id": cid, "main_category": "x", "allocated_amount": amount, "spent_amount": 0,
+                              "percentage_used": stored_line_pct, "is_exceeded": False} for cid, amount in lines]})
+
+
+def _alert_person(c, made, label):
+    u = _person(c, made, label)
+    _hold_jobs(u["id"], u["book"])
+    u["acc"] = _account(c, u, "usd", "A1")
+    return u
+
+
+async def _alerts_async():
+    import budget_alerts
+    from sql.db import dispose_engine
+    c, made = httpx.Client(base_url=BASE, timeout=60), []
+    try:
+        groc, transport = _cat(GROC)["id"], _cat(TRANSPORT)["id"]
+        label_groc = "Food & Daily Living - Groceries"
+
+        # ---- once per (budget, line, level): 85 -> deleted, 82 -> 102
+        u = _alert_person(c, made, "Once")
+        r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Once")
+        check(r.status_code == 200, "alerts: the budget is created", f"{r.status_code} {r.text[:200]}")
+        bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+        e1 = _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_threshold", label_groc) == 1
+              and _notices(u["id"], bid, "budget_threshold") == 1 and _notices(u["id"], bid, "budget_exceeded") == 0,
+              "alerts: K85 on a K100 line sends one budget_threshold for that line", (n, _alert_rows(bid)))
+        check(_alert_rows(bid) == {(groc, 80)}, "alerts: and records (line, 80) only", _alert_rows(bid))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 1, "alerts: a second check sends 0", n)
+        db.sql("DELETE FROM transactions WHERE id = %s", e1)
+        _entry(u["book"], u["acc"], GROC, 82, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 1,
+              "alerts: after the entry is deleted and K82 added, 0 are sent (once only)", n)
+        _entry(u["book"], u["acc"], GROC, 20, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_exceeded", label_groc) == 1
+              and _notices(u["id"], bid, "budget_threshold") == 1,
+              "alerts: K20 more (102) sends one budget_exceeded and no new threshold", (n, _alert_rows(bid)))
+        check(_alert_rows(bid) == {(groc, 80), (groc, 100)}, "alerts: and records (line, 100)", _alert_rows(bid))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0, "alerts: and then nothing more", n)
+
+        # ---- a new line from 0 straight to 150: only exceeded
+        u = _alert_person(c, made, "Jump")
+        r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Jump")
+        bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+        big = _entry(u["book"], u["acc"], GROC, 150, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_exceeded", label_groc) == 1
+              and _notices(u["id"], bid, "budget_threshold") == 0 and _alert_rows(bid) == {(groc, 80), (groc, 100)},
+              "alerts: 0 -> 150 on a K100 line sends only budget_exceeded (and records both levels)",
+              (n, _alert_rows(bid)))
+        db.sql("DELETE FROM transactions WHERE id = %s", big)
+        _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 0,
+              "alerts: after it drops to 85 a check sends nothing", n)
+
+        # ---- two checks at the same moment send one
+        u = _alert_person(c, made, "Race")
+        r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Race")
+        bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+        _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+        sent = await asyncio.gather(*(budget_alerts.check_book(u["book"]) for _ in range(4)))
+        check(sum(sent) == 1 and _notices(u["id"], bid, "budget_threshold") == 1,
+              "alerts: four check_book calls at once on a budget at 85% send exactly one notice", (sent, _alert_rows(bid)))
+
+        # ---- the whole budget: its own key, '' (80 at 85 of 100, then exceeded)
+        u = _alert_person(c, made, "Total")
+        r = _create(c, u, [{"category_id": groc, "allocated_amount": 500}], 100, name="Total")
+        bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+        _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_threshold", "") == 1 and _alert_rows(bid) == {("", 80)},
+              "alerts: 85 of a K100 total sends one overall budget_threshold, recorded under ''", (n, _alert_rows(bid)))
+        _entry(u["book"], u["acc"], GROC, 20, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_exceeded", "") == 1 and _notices(u["id"], bid, "budget_threshold") == 1,
+              "alerts: and 105 sends one overall budget_exceeded", (n, _alert_rows(bid)))
+
+        # ---- reset: a changed limit re-arms its alerts, a rename and entry edits do not, a removed line forgets
+        u = _alert_person(c, made, "Reset")
+        r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}, {"category_id": transport, "allocated_amount": 100}],
+                    1000, name="Reset")
+        bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+        _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+        _entry(u["book"], u["acc"], TRANSPORT, 90, _noon(start))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 2 and _alert_rows(bid) == {(groc, 80), (transport, 80)}, "alerts: reset: two lines alerted first", (n, _alert_rows(bid)))
+        before = _notices(u["id"], bid, "budget_threshold")
+        r = c.put(f"/api/budgets/{bid}", headers=u["h"], json={"category_budgets": [
+            {"category_id": groc, "allocated_amount": 200}, {"category_id": transport, "allocated_amount": 100}],
+            "total_budget": 1000})
+        check(r.status_code == 200, "alerts: reset: the PUT raising the Groceries limit to 200 works", f"{r.status_code} {r.text[:200]}")
+        check(_alert_rows(bid) == {(transport, 80)},
+              "alerts: reset: the changed line's rows are cleared, the other line's stay", _alert_rows(bid))
+        after_put = _notices(u["id"], bid, "budget_threshold")
+        print(f"[INFO] reset PUT (limit 100 -> 200): notices before {before}, after {after_put} (the old recount may send)",
+              flush=True)
+        _entry(u["book"], u["acc"], GROC, 80, _noon(start))  # 165 of 200 = 82.5%
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 1 and _notices(u["id"], bid, "budget_threshold", label_groc) == 2 and _alert_rows(bid) == {(groc, 80), (transport, 80)},
+              "alerts: reset: 82.5% of the new limit sends a new threshold notice for Groceries", (n, _alert_rows(bid)))
+        r = c.put(f"/api/budgets/{bid}", headers=u["h"], json={"name": "Reset renamed"})
+        check(r.status_code == 200 and _alert_rows(bid) == {(groc, 80), (transport, 80)},
+              "alerts: reset: a PUT of only the name clears nothing", (r.status_code, _alert_rows(bid)))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0, "alerts: reset: and nothing is sent after it", n)
+        r = c.put(f"/api/budgets/{bid}", headers=u["h"], json={"category_budgets": [
+            {"category_id": transport, "allocated_amount": 100}], "total_budget": 1000})
+        check(r.status_code == 200 and _alert_rows(bid) == {(transport, 80)},
+              "alerts: reset: a PUT that removes the Groceries line forgets its rows, Transport's stay", (r.status_code, _alert_rows(bid)))
+        db.sql("INSERT INTO budget_alerts (budget_id, line, level) VALUES (%s, '', 80)", bid)
+        r = c.put(f"/api/budgets/{bid}", headers=u["h"], json={"total_budget": 50})
+        check(r.status_code == 200 and _alert_rows(bid) == {(transport, 80)},
+              "alerts: reset: a changed total clears the '' rows only", (r.status_code, _alert_rows(bid)))
+
+        # ---- a finished budget at 90%, an upcoming one, and a K0 line with spending: nothing
+        u = _alert_person(c, made, "Quiet")
+        today = datetime.now(UTC).date()
+        old_id, soon_id = f"bf-old-{uuid.uuid4().hex[:6]}", f"bf-soon-{uuid.uuid4().hex[:6]}"
+        _window_budget(u["book"], old_id, "Finished", today - timedelta(days=20), today - timedelta(days=5),
+                       [(groc, 100)], 100)
+        _entry(u["book"], u["acc"], GROC, 90, _noon(today - timedelta(days=10)))
+        _window_budget(u["book"], soon_id, "Upcoming", today + timedelta(days=5), today + timedelta(days=12),
+                       [(groc, 100)], 100)
+        _entry(u["book"], u["acc"], GROC, 90, _noon(today + timedelta(days=6)))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0 and not _alert_rows(old_id) and not _alert_rows(soon_id),
+              "alerts: a finished budget at 90% and an upcoming budget send nothing", n)
+        zero = f"bf-zero-{uuid.uuid4().hex[:6]}"
+        _window_budget(u["book"], zero, "Zero line", today - timedelta(days=3), today + timedelta(days=3),
+                       [(transport, 0)], 1000)
+        _entry(u["book"], u["acc"], TRANSPORT, 5, _noon(today - timedelta(days=1)))
+        n = await budget_alerts.check_book(u["book"])
+        check(n == 0 and not _alert_rows(zero), "alerts: a K0 line with spending sends no percentage alert", n)
+
+        # ---- the migration seeds the table from the stored percentages
+        await _alerts_migration(c, made, budget_alerts)
+    finally:
+        _cleanup(made)
+        await dispose_engine()
+
+
+async def _alerts_migration(c, made, budget_alerts):
+    import test_plans as t  # noqa: E402  (alembic helper)
+    from plans_subscription_checks import head_revision  # noqa: E402
+    head = head_revision()
+    check(head == REV_ALERTS, f"alerts: migration: head is the budget_alerts migration {REV_ALERTS}", head)
+    groc = _cat(GROC)["id"]
+    u = _alert_person(c, made, "Seed")
+    try:
+        ok, out = t.alembic("downgrade", REV_BEFORE_ALERTS)
+        check(ok, f"alerts: migration: downgrade to {REV_BEFORE_ALERTS} runs", out)
+        if not ok:
+            return
+        check("budget_alerts" not in _alerts_tables(), "alerts: migration: the downgrade drops budget_alerts")
+        today = datetime.now(UTC).date()
+        bid = f"bf-seed-{uuid.uuid4().hex[:6]}"
+        _window_budget(u["book"], bid, "Seeded", today - timedelta(days=3), today + timedelta(days=3), [(groc, 100)],
+                       100, stored_pct=90, stored_line_pct=85)
+        db.sql("INSERT INTO notifications (id, user_id, type, title, message, budget_id, book_id) VALUES "
+               "(%s, %s, 'budget_threshold', 't', %s, %s, %s)", str(uuid.uuid4()), u["id"],
+               "You've spent 80% of your 'Food & Daily Living - Groceries' budget in 'Seeded'. 85%", bid, u["book"])
+        for round_ in ("upgrade", "again"):
+            ok, out = t.alembic("upgrade", "head")
+            check(ok, f"alerts: migration: upgrade head runs ({round_})", out)
+            if not ok:
+                return
+            check(_alert_rows(bid) == {(groc, 80), ("", 80)},
+                  f"alerts: migration ({round_}): the stored 85% line and 90% total are seeded as (line,80) and ('',80)",
+                  _alert_rows(bid))
+            if round_ == "upgrade":
+                _entry(u["book"], u["acc"], GROC, 86, _noon(today - timedelta(days=1)))
+                n = await budget_alerts.check_book(u["book"])
+                check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 1,
+                      "alerts: migration: an entry after the deploy (line 86, total 86) sends no new 80% notice", n)
+                ok, out = t.alembic("downgrade", REV_BEFORE_ALERTS)
+                check(ok and "budget_alerts" not in _alerts_tables(),
+                      "alerts: migration: downgrade, upgrade and downgrade again: the round trip runs", out)
+                if not ok:
+                    return
+    finally:
+        ok, out = t.alembic("upgrade", "head")  # whatever happened above, leave the database at head
+        with t.connect() as conn:
+            check(ok and t.current_revision(conn) == head, "alerts: migration: the e2e database is left at head", out)
+
+
+def _alerts_tables():
+    return {r["table_name"] for r in db.sql("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")}
+
+
+def section_alerts():
+    asyncio.run(_alerts_async())
+
+
+SECTIONS = {"read_figures": section_read_figures, "alerts": section_alerts}
 
 
 def main():

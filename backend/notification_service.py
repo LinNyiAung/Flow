@@ -758,23 +758,29 @@ async def check_budget_notifications(book_id: str, budget_id: str, old_percentag
     """Check and create budget threshold/exceeded notifications"""
     # [FIX] Added await
     currency = await budgets_db.budget_currency(budget_id) or "usd"
+    budget = {"id": budget_id, "name": budget_name, "currency": currency}
+    if old_percentage < 80 <= new_percentage < 100:
+        await send_budget_alert(book_id, budget, 80, category_name)
+    if old_percentage < 100 <= new_percentage:
+        await send_budget_alert(book_id, budget, 100, category_name)
+
+
+async def send_budget_alert(book_id: str, budget: dict, level: int, category_name: Optional[str]) -> None:
+    """The notice of a budget alert: `budget_threshold` for level 80, `budget_exceeded` for 100. category_name: the
+    line's label, or None for the whole budget. The caller decides that it is due (budget_alerts.check_book)."""
+    budget_id = budget.get("id") or budget.get("_id")
+    currency = budget.get("currency") or "usd"
+    budget_name = budget["name"]
 
     def budget_label(lang: str) -> str:
         return f"'{category_name}'" if category_name else ("overall" if lang == "en" else "စုစုပေါင်း")
 
-    if old_percentage < 80 <= new_percentage < 100:
-        await create_notification_from_key(
-            book_id, "budget_threshold", "budget_threshold_title", "budget_threshold_msg",
-            subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, label=budget_label,
-            budget_name=budget_name,
-        )
-
-    if old_percentage < 100 <= new_percentage:
-        await create_notification_from_key(
-            book_id, "budget_exceeded", "budget_exceeded_title", "budget_exceeded_msg",
-            subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, label=budget_label,
-            budget_name=budget_name,
-        )
+    kind = "budget_threshold" if level == 80 else "budget_exceeded"
+    await create_notification_from_key(
+        book_id, kind, f"{kind}_title", f"{kind}_msg",
+        subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, label=budget_label,
+        budget_name=budget_name,
+    )
 
 
 async def budget_ending_reminders_for_person(person_id: str, today: date, tz: tzinfo) -> None:
