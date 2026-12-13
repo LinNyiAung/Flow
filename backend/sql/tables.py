@@ -127,6 +127,8 @@ transactions = Table(
     Column("recurrence_end_date", Date),
     Column("recurrence_last_created_date", Date),  # the date of the last occurrence handled
     Column("parent_transaction_id", Text, ForeignKey("transactions.id", ondelete="SET NULL")),
+    # The repeat that made this entry, or that it is the first entry of (a repeat's id is its first entry's id).
+    Column("repeat_id", Text, ForeignKey("repeats.id", ondelete="SET NULL")),
     # Family book: who recorded it.
     Column("added_by_member_id", Text, ForeignKey("family_members.id", ondelete="SET NULL")),
     # The account the money went into or came out of (an account of the entry's book, in the entry's currency). No
@@ -149,6 +151,7 @@ Index("ix_transactions_book_date", transactions.c.book_id, transactions.c.date)
 Index("ix_transactions_book_type_date", transactions.c.book_id, transactions.c.type, transactions.c.date)
 Index("ix_transactions_book_currency", transactions.c.book_id, transactions.c.currency)
 Index("ix_transactions_parent_date", transactions.c.parent_transaction_id, transactions.c.date)
+Index("ix_transactions_repeat_date", transactions.c.repeat_id, transactions.c.date)
 Index("ix_transactions_recurring", transactions.c.recurrence_enabled, postgresql_where=transactions.c.recurrence_enabled)
 Index("ix_transactions_created_at", transactions.c.created_at)
 Index("ix_transactions_account_date", transactions.c.account_id, transactions.c.date)
@@ -261,6 +264,53 @@ transaction_beneficiaries = Table(
 )
 Index("ix_transaction_beneficiaries_member_id", transaction_beneficiaries.c.member_id)
 
+# A repeating payment: the template of the entries it makes and the schedule it makes them on. Its id is its first
+# entry's id; a copy's id is "<repeat id>:<YYYYMMDD>". last_created_date is the pointer: the date of the last occurrence
+# handled. status: active (makes copies), stopped (by a person; stopped_on is the book's local date, NULL when it was
+# already stopped when repeats moved off the first entry) or ended (its end date passed; stopped_on is that end date).
+# A NULL account_id / pay_from_account_id (the account was deleted) means the book's default account in the currency / no
+# payment from a member's account. payer_user_id and pay_from_account_id: the member whose own account pays a family
+# bill, and that account.
+repeats = Table(
+    "repeats", metadata,
+    Column("id", Text, primary_key=True),
+    _book_fk(),
+    Column("added_by_member_id", Text, ForeignKey("family_members.id", ondelete="SET NULL"), index=True),
+    Column("type", Text, nullable=False),
+    Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a sub
+    Column("amount", MONEY, nullable=False),
+    Column("currency", Text, nullable=False),
+    Column("account_id", Text, ForeignKey("accounts.id", ondelete="SET NULL"), index=True),
+    Column("description", Text),
+    Column("payer_user_id", Text, ForeignKey("users.id", ondelete="SET NULL"), index=True),
+    Column("pay_from_account_id", Text, ForeignKey("accounts.id", ondelete="SET NULL"), index=True),
+    Column("frequency", Text, nullable=False),
+    Column("day_of_week", SmallInteger),
+    Column("day_of_month", SmallInteger),
+    Column("month", SmallInteger),
+    Column("day_of_year", SmallInteger),
+    Column("end_date", Date),
+    Column("starts_at", WALL_CLOCK, nullable=False),  # the first entry's date and time
+    Column("last_created_date", Date, nullable=False),
+    Column("status", Text, nullable=False, server_default="active"),
+    Column("stopped_on", Date),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("updated_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("type IN ('inflow','outflow')", name="type"),
+    CheckConstraint("amount > 0 AND amount < 1e16", name="amount_positive_finite"),
+    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
+    CheckConstraint("frequency IN ('daily','weekly','monthly','annually')", name="frequency"),
+    CheckConstraint("status IN ('active','stopped','ended')", name="status"),
+)
+
+# Who a repeat's entries are for (a family book); no rows = Whole family.
+repeat_beneficiaries = Table(
+    "repeat_beneficiaries", metadata,
+    Column("repeat_id", Text, ForeignKey("repeats.id", ondelete="CASCADE"), primary_key=True),
+    Column("member_id", Text, ForeignKey("family_members.id", ondelete="CASCADE"), primary_key=True),
+)
+Index("ix_repeat_beneficiaries_member_id", repeat_beneficiaries.c.member_id)
+
 goals = Table(
     "goals", metadata,
     Column("id", Text, primary_key=True),
@@ -364,6 +414,7 @@ notifications = Table(
     _notice_link("goal_id", "goals"),
     _notice_link("budget_id", "budgets"),
     _notice_link("transaction_id", "transactions"),
+    _notice_link("repeat_id", "repeats"),
     _notice_link("custom_insight_id", "custom_insights"),
     _notice_link("family_invite_id", "family_invites"),
     _notice_link("family_id", "families"),
@@ -375,8 +426,8 @@ notifications = Table(
     Column("reminder_threshold", SmallInteger),
     Column("reminder_target_date", Date),
     Column("created_at", TS, nullable=False, server_default=func.now()),
-    CheckConstraint("num_nonnulls(goal_id, budget_id, transaction_id, custom_insight_id, family_invite_id, family_id) <= 1",
-                    name="one_subject"),
+    CheckConstraint("num_nonnulls(goal_id, budget_id, transaction_id, repeat_id, custom_insight_id, family_invite_id, "
+                    "family_id) <= 1", name="one_subject"),
 )
 Index("ix_notifications_user_created", notifications.c.user_id, notifications.c.created_at.desc())
 Index("ix_notifications_user_unread", notifications.c.user_id, postgresql_where=~notifications.c.is_read)

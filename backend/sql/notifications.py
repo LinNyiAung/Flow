@@ -18,7 +18,8 @@ FOREIGN_KEY_VIOLATION = "23503"  # PostgreSQL SQLSTATE
 
 # A notice's subject: at most one of these typed links (each a FK, SET NULL when the thing is deleted), the one its
 # type names (notification_service.NOTIFICATION_LINKS). LINKS adds the book the notice is about.
-SUBJECT_LINKS = ("goal_id", "budget_id", "transaction_id", "custom_insight_id", "family_invite_id", "family_id")
+SUBJECT_LINKS = ("goal_id", "budget_id", "transaction_id", "repeat_id", "custom_insight_id", "family_invite_id",
+                 "family_id")
 LINKS = (*SUBJECT_LINKS, "book_id")
 
 
@@ -127,17 +128,18 @@ def _owner(user_id: Union[str, Iterable[str]]):
 
 async def exists(user_id: Union[str, Iterable[str]], types: Union[str, Iterable[str]], *, goal_id: Optional[str] = None,
                  budget_id: Optional[str] = None, transaction_id: Optional[str] = None,
-                 custom_insight_id: Optional[str] = None, family_invite_id: Optional[str] = None,
-                 family_id: Optional[str] = None, book_id: Optional[str] = None, goal_name: Optional[str] = None,
-                 currency: Optional[str] = None, since: Optional[datetime] = None, no_subject: bool = False) -> bool:
+                 repeat_id: Optional[str] = None, custom_insight_id: Optional[str] = None,
+                 family_invite_id: Optional[str] = None, family_id: Optional[str] = None, book_id: Optional[str] = None,
+                 goal_name: Optional[str] = None, currency: Optional[str] = None, since: Optional[datetime] = None,
+                 no_subject: bool = False) -> bool:
     """De-duplication check: a notification of these type(s) exists for the user, or for any of the users given,
-    optionally linked to this goal / budget / transaction / custom insight / invite / family / book, or with no
+    optionally linked to this goal / budget / transaction / repeat / custom insight / invite / family / book, or with no
     subject link at all (no_subject), with this name and currency, created at or after `since`."""
     type_list = [types] if isinstance(types, str) else list(types)
     conds = [_owner(user_id), n.c.type.in_(type_list)]
     links = {"goal_id": goal_id, "budget_id": budget_id, "transaction_id": transaction_id,
-             "custom_insight_id": custom_insight_id, "family_invite_id": family_invite_id, "family_id": family_id,
-             "book_id": book_id}
+             "repeat_id": repeat_id, "custom_insight_id": custom_insight_id, "family_invite_id": family_invite_id,
+             "family_id": family_id, "book_id": book_id}
     conds.extend(n.c[link] == value for link, value in links.items() if value is not None)
     if no_subject:
         conds.extend(n.c[link].is_(None) for link in SUBJECT_LINKS)
