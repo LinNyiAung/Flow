@@ -24,6 +24,7 @@ _FROM = r.join(_sub, _sub.c.id == r.c.category_id).join(_main, _main.c.id == _su
 
 _CONFIG_FIELDS = ("frequency", "day_of_week", "day_of_month", "month", "day_of_year", "end_date")
 _COLUMNS = {c.name for c in r.columns}
+_NAME_KEYS = ("main_category", "sub_category", "main_category_my", "sub_category_my")  # read-only, joined from categories
 
 
 def _select_repeat():
@@ -119,7 +120,12 @@ async def active_for_book(book_id: str) -> List[Dict[str, Any]]:
 
 async def update_repeat(repeat_id: str, book_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Change a repeat from doc-shaped fields (`config` and `for_whom` included); updated_at moves. Returns the
-    re-read doc, or None when the book has no such repeat (nothing is written)."""
+    re-read doc, or None when the book has no such repeat (nothing is written). A re-read doc can be passed back: the
+    category name keys (read from the category, not stored) and `book_id` (a repeat never changes book; another
+    book's id raises ValueError) are ignored."""
+    fields = {k: v for k, v in fields.items() if k not in _NAME_KEYS}
+    if "book_id" in fields and fields.pop("book_id") != book_id:
+        raise ValueError("a repeat can't move to another book")
     async with transaction():
         values = {**_values(fields), "updated_at": func.now()}
         if await execute(update(r).where(r.c.id == repeat_id, r.c.book_id == book_id).values(**values)) == 0:

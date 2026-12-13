@@ -15,6 +15,10 @@ Sections:
     second copy of today's is made (Review Focus 1; needs the migration section first). Runs the job in-process, with
     the stub's tick held for its people and books.
 
+  routes -- Task 3: the repeats API (list, get, change, stop) in a personal book and a family book: order, next date,
+    who may change or stop (Review Focus 4), the payer rule (Review Focus 2), no back-fill, ended repeats brought back,
+    the deleted-account and placeholder edge cases. Runs the job in-process, like job_and_writes.
+
 The ids it seeds are run-unique and kept in SEED, for the sections later tasks add to this file (the migrated repeat P is
 an active repeat with a copy made today, in a personal book).
 """
@@ -609,6 +613,18 @@ def section_job_and_writes():
               "job_and_writes: a batch item with recurrence starts its repeat (same id); a plain item has none",
               (r.status_code, r.text[:300], rb))
 
+        # ---- an incomplete schedule (monthly, no day): the run stops the repeat, makes no copy and sends no notice
+        r = post(start, 5, {"frequency": "monthly"})
+        r4 = r.json().get("id") if r.status_code == 200 else None
+        run(_job(book, today))
+        rep = repeat(r4) if r4 else None
+        notices = db.sql("SELECT 1 FROM notifications WHERE user_id = %s AND (repeat_id = %s OR transaction_id LIKE %s)",
+                         u["id"], r4, f"{r4}%")
+        check(r.status_code == 200 and bool(rep) and rep["status"] == "stopped" and rep["stopped_on"] == today
+              and [x["id"] for x in _entries_of(r4)] == [r4] and not notices,
+              "job_and_writes: a repeat with an incomplete schedule (monthly, no day) is stopped by the run "
+              "(stopped_on = today), makes no copy and sends no notice", (r.status_code, rep, notices))
+
         # ---- the entries list: ?repeat_id= lists exactly the repeat's entries, other filters and paging still apply
         want = [x["id"] for x in _entries_of(r1)]
         listed = c.get("/api/transactions", headers=u["h"], params={"repeat_id": r1, "limit": 100})
@@ -682,6 +698,10 @@ def section_job_and_writes():
             on_day = [x["id"] for x in _entries_of(P) if x["date"].date() == ptoday]
             check(on_day == [older], "job_and_writes: ... and with that copy under an old uuid id, still one entry today",
                   on_day)
+            # leave the seeded P as the migration section made it (monthly on the 15th, pointer today) and SEED true
+            db.sql("UPDATE repeats SET frequency = 'monthly', day_of_month = 15, last_created_date = %s WHERE id = %s",
+                   ptoday, P)
+            SEED["copy_today"] = older
     finally:
         os.chdir(cwd)
         for fam_id in families:
@@ -692,7 +712,408 @@ def section_job_and_writes():
         loop.close()
 
 
-SECTIONS = {"migration": section_migration, "job_and_writes": section_job_and_writes}
+# ------------------------------------------------------------------------------------------------------------ routes
+def _code(r):
+    """The refusal code of a response (detail.code), else the detail."""
+    try:
+        d = r.json().get("detail")
+    except Exception:  # noqa: BLE001
+        return None
+    return d.get("code") if isinstance(d, dict) else d
+
+
+def _msg(r):
+    d = r.json().get("detail") if r.status_code >= 400 else None
+    return d.get("message") if isinstance(d, dict) else None
+
+
+def section_routes():
+    import httpx
+    import recurring_transaction_service as rts
+    from recurrence_models import RecurrenceConfig
+    from sql import repeats as repeats_db
+    from sql.db import dispose_engine
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:8]
+    made, families = [], []
+    loop, cwd = asyncio.new_event_loop(), os.getcwd()
+    run = loop.run_until_complete
+    groc = _cat(GROC)["id"]
+    try:
+        os.chdir(stubenv.BACKEND)
+        u, other = _person(c, tag, made), _person(c, tag, made, "Other")
+        book = u["book"]
+        _hold_jobs(u["id"], book)
+        _hold_jobs(other["id"], other["book"])
+        today = run(_book_today(book))
+        tomorrow = today + timedelta(days=1)
+
+        def post(headers, when, amount, config, **extra):
+            return c.post("/api/transactions", headers=headers, json={
+                "type": "outflow", "category_id": groc, "date": when.isoformat(), "amount": amount, "currency": "usd",
+                "recurrence": {"enabled": True, "config": config}, **extra})
+
+        def start(config, amount=10, when=None, headers=None, **extra):
+            """A repeat started by an entry dated today (or `when`); its id."""
+            r = post(headers or u["h"], when or _noon(today), amount, config, **extra)
+            return r.json()["id"] if r.status_code == 200 else None
+
+        def get(rid, headers=None, **kw):
+            return c.get(f"/api/repeats/{rid}", headers=headers or u["h"], **kw)
+
+        def patch(rid, body, headers=None):
+            return c.patch(f"/api/repeats/{rid}", headers=headers or u["h"], json=body)
+
+        def stop(rid, headers=None):
+            return c.post(f"/api/repeats/{rid}/stop", headers=headers or u["h"])
+
+        def row(rid):
+            return _repeat_row(rid)
+
+        # ================================================================ personal book
+        # ---- list order: active by next copy, then stopped and ended by the day they stopped (no date last)
+        wk = today.weekday()
+        B = start({"frequency": "daily"}, 10)
+        A = start({"frequency": "weekly", "day_of_week": wk}, 20)
+        C = start({"frequency": "monthly", "day_of_month": today.day}, 30)
+        D = start({"frequency": "daily"}, 40)
+        F = start({"frequency": "daily"}, 50)
+        G = start({"frequency": "daily"}, 60)
+        check(all([B, A, C, D, F, G]), "routes: setup, six repeats", [B, A, C, D, F, G])
+        # ---- stop: 200, stopped today, one notice linking the repeat; again 409; change 409; no more copies
+        r = stop(D)
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and j.get("status") == "stopped" and j.get("stopped_on") == today.isoformat()
+              and j.get("next_date") is None and j.get("can_stop") is False and j.get("can_change") is False,
+              "routes: POST stop is 200: status stopped, stopped_on = today, no next date, can_stop and can_change "
+              "false", (r.status_code, r.text[:300]))
+        notes = db.sql("SELECT repeat_id, book_id, transaction_id FROM notifications WHERE user_id = %s AND "
+                       "type = 'recurring_transaction_disabled'", u["id"])
+        check(notes == [{"repeat_id": D, "book_id": book, "transaction_id": None}],
+              "routes: stopping sends one 'disabled' notice linking the repeat (repeat_id) and the book", notes)
+        r2 = stop(D)
+        check(r2.status_code == 409 and _code(r2) == "stopped" and _msg(r2),
+              "routes: stopping a stopped repeat is 409 stopped, with a message", (r2.status_code, r2.text[:200]))
+        r2 = patch(D, {"amount": 41})
+        check(r2.status_code == 409 and _code(r2) == "stopped" and row(D)["amount"] == Decimal(40),
+              "routes: PATCH on a stopped repeat is 409 stopped and changes nothing", (r2.status_code, r2.text[:200]))
+        check(len(db.sql("SELECT 1 FROM notifications WHERE user_id = %s AND type = 'recurring_transaction_disabled'",
+                         u["id"])) == 1, "routes: the refused second stop sent no second notice")
+        db.sql("UPDATE repeats SET status = 'stopped', stopped_on = %s WHERE id = %s", today - timedelta(days=5), F)
+        db.sql("UPDATE repeats SET status = 'stopped', stopped_on = NULL WHERE id = %s", G)
+        r = c.get("/api/repeats", headers=u["h"])
+        items = r.json().get("items", []) if r.status_code == 200 else []
+        check(r.status_code == 200 and [i["id"] for i in items] == [B, A, C, D, F, G],
+              "routes: GET /api/repeats lists the active by next copy (tomorrow, +7 days, next month), then the "
+              "stopped by stopped_on, latest first and none last", (r.status_code, [i["id"] for i in items]))
+        nxt_c = rts.calculate_next_occurrence(_noon(today), RecurrenceConfig(frequency="monthly",
+                                                                             day_of_month=today.day)).date()
+        by_id = {i["id"]: i for i in items}
+        check(by_id.get(B, {}).get("next_date") == tomorrow.isoformat()
+              and by_id.get(A, {}).get("next_date") == (today + timedelta(days=7)).isoformat()
+              and by_id.get(C, {}).get("next_date") == nxt_c.isoformat()
+              and all(by_id[x]["next_date"] is None for x in (D, F, G)),
+              "routes: next_date is the next occurrence after the pointer, None for stopped repeats")
+        b = by_id.get(B, {})
+        check(b.get("amount") == 10 and b.get("currency") == "usd" and b.get("category_id") == groc
+              and b.get("sub_category") == "Groceries" and "main_category_my" in b and b.get("status") == "active"
+              and b.get("stopped_on") is None and b.get("schedule", {}).get("frequency") == "daily"
+              and b.get("starts_at") == _noon(today).isoformat() and b.get("added_by") is None
+              and b.get("for_whom") == [] and b.get("paid_from_account_id") is None and b.get("book_id") == book
+              and b.get("can_change") is True and b.get("can_stop") is True and "payer_user_id" not in b
+              and by_id[F]["stopped_on"] == (today - timedelta(days=5)).isoformat()
+              and by_id[F]["can_change"] is False and by_id[F]["can_stop"] is False,
+              "routes: a repeat's fields: template, names, schedule, starts_at, status, can_change and can_stop", b)
+        one = get(B)
+        check(one.status_code == 200 and one.json() == b, "routes: GET /api/repeats/{id} is the list's item",
+              (one.status_code, one.text[:200]))
+
+        # ---- not found
+        gone = get(B, headers=other["h"])
+        check(gone.status_code == 404 and _code(gone) == "not_found" and _msg(gone)
+              and patch(B, {"amount": 1}, other["h"]).status_code == 404
+              and stop(B, other["h"]).status_code == 404 and get("no-such-id").status_code == 404
+              and _code(get("no-such-id")) == "not_found",
+              "routes: another person's repeat id, or an unknown one, is 404 not_found for GET, PATCH and stop",
+              (gone.status_code, gone.text[:200]))
+        check(c.get("/api/repeats", headers=other["h"]).json() == {"items": []},
+              "routes: another person's list has none of these")
+
+        # ---- PATCH amount: the next copy uses it, the entries already made are unchanged
+        before = _entries_of(B)
+        r = patch(B, {"amount": 25})
+        check(r.status_code == 200 and r.json()["amount"] == 25 and r.json()["id"] == B
+              and row(B)["last_created_date"] == today,
+              "routes: PATCH amount is 200 with the repeat and leaves the pointer alone", (r.status_code, r.text[:200]))
+        run(_job(book, tomorrow))
+        copy = _tx(f"{B}:{tomorrow:%Y%m%d}")
+        after = _entries_of(B)
+        check(bool(copy) and copy["amount"] == Decimal(25) and [x for x in after if x["id"] != copy["id"]] == before,
+              "routes: the next copy has the new amount (25) and the entries made before are unchanged", (copy, before))
+        r = patch(B, {"description": "  Rent  "})
+        check(r.status_code == 200 and r.json()["description"] == "Rent", "routes: PATCH description trims", r.text[:200])
+        r = patch(B, {"description": None})
+        check(r.status_code == 200 and r.json()["description"] is None, "routes: description null clears the note")
+        r = patch(B, {"category_id": _cat(SALARY)["id"]})
+        check(r.status_code == 422 and _code(r) == "unknown_category" and row(B)["category_id"] == groc,
+              "routes: a category of the other type is refused (422 unknown_category)", (r.status_code, r.text[:200]))
+        other_cat = _cat("outflow:food_daily_living/restaurants")
+        if other_cat:
+            r = patch(B, {"category_id": other_cat["id"]})
+            check(r.status_code == 200 and r.json()["category_id"] == other_cat["id"]
+                  and r.json()["sub_category"] != "Groceries" and _tx(B)["id"] == B,
+                  "routes: PATCH category_id changes the repeat (names follow)", (r.status_code, r.text[:200]))
+        check(patch(B, {"type": "inflow"}).status_code == 422 and patch(B, {"amount": 0}).status_code == 422
+              and patch(B, {"for_whom": ["x"]}).status_code == 400 and row(B)["amount"] == Decimal(25),
+              "routes: unknown keys, a zero amount and for_whom in a personal book are refused")
+        usd_acct = c.post("/api/accounts", headers=u["h"], json={"name": "Cash usd", "kind": "cash", "currency": "usd",
+                                                                 "opening_balance": 0}).json().get("id")
+        mmk_acct = c.post("/api/accounts", headers=u["h"], json={"name": "Cash mmk", "kind": "cash", "currency": "mmk",
+                                                                 "opening_balance": 0}).json().get("id")
+        r = patch(B, {"account_id": mmk_acct})
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch" and row(B)["account_id"] != mmk_acct,
+              "routes: an account in another currency is refused (422 account_currency_mismatch)", (r.status_code, r.text[:200]))
+        r = patch(B, {"account_id": usd_acct})
+        check(r.status_code == 200 and r.json()["account_id"] == usd_acct and row(B)["pay_from_account_id"] is None,
+              "routes: PATCH account_id to another of the caller's own accounts", (r.status_code, r.text[:200]))
+        r = patch(B, {"currency": "mmk"})
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch",
+              "routes: a new currency while on an account in the old one is refused", (r.status_code, r.text[:200]))
+        r = patch(B, {"currency": "mmk", "account_id": mmk_acct})
+        check(r.status_code == 200 and r.json()["currency"] == "mmk" and r.json()["account_id"] == mmk_acct,
+              "routes: a new currency with an account in it is 200", (r.status_code, r.text[:200]))
+
+        # ---- PATCH schedule: monthly to weekly, no back-fill, the pointer re-armed
+        S = start({"frequency": "monthly", "day_of_month": (today - timedelta(days=20)).day}, 7,
+                  when=_noon(today - timedelta(days=20)))
+        want_dow = (wk + 3) % 7
+        r = patch(S, {"schedule": {"frequency": "weekly", "day_of_week": want_dow}})
+        j = r.json() if r.status_code == 200 else {}
+        next_wd = today + timedelta(days=3)
+        check(r.status_code == 200 and j.get("schedule", {}).get("frequency") == "weekly"
+              and j.get("next_date") == next_wd.isoformat() and row(S)["last_created_date"] == next_wd - timedelta(days=7),
+              "routes: PATCH schedule monthly to weekly: next_date is the next weekday after today, the pointer is the "
+              "latest such weekday on or before today", (r.status_code, r.text[:300], row(S)["last_created_date"]))
+        run(_job(book, today))
+        check([x["id"] for x in _entries_of(S)] == [S], "routes: the run after a schedule change makes no back-filled copy",
+              [x["id"] for x in _entries_of(S)])
+        pointer = row(S)["last_created_date"]
+        r = patch(S, {"schedule": {"frequency": "weekly", "day_of_week": want_dow,
+                                   "end_date": (today + timedelta(days=30)).isoformat()}})
+        check(r.status_code == 200 and row(S)["last_created_date"] == pointer
+              and row(S)["end_date"] == today + timedelta(days=30),
+              "routes: a new end date alone leaves the pointer alone", (r.status_code, r.text[:200]))
+        r = patch(S, {"schedule": {"frequency": "monthly"}})
+        check(r.status_code == 422 and _code(r) == "schedule_incomplete" and _msg(r)
+              and row(S)["frequency"] == "weekly",
+              "routes: a schedule missing its day is refused (422 schedule_incomplete)", (r.status_code, r.text[:200]))
+
+        # ---- an ended repeat with a later end date becomes active again, with no back-filled copies
+        E = start({"frequency": "daily", "end_date": (today - timedelta(days=5)).isoformat()}, 9,
+                  when=_noon(today - timedelta(days=10)))
+        run(_job(book, today))
+        n_before = len(_entries_of(E))
+        check(row(E)["status"] == "ended" and row(E)["stopped_on"] == today - timedelta(days=5) and n_before == 6,
+              "routes: setup, an ended repeat (its copies up to its end date made)", (row(E)["status"], n_before))
+        r = patch(E, {"schedule": {"frequency": "daily", "end_date": (today + timedelta(days=3)).isoformat()}})
+        j = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and j.get("status") == "active" and j.get("stopped_on") is None
+              and row(E)["last_created_date"] == today and j.get("next_date") == tomorrow.isoformat()
+              and j.get("can_stop") is True,
+              "routes: an ended repeat PATCHed with a later end date is active again, stopped_on cleared, pointer today",
+              (r.status_code, r.text[:300]))
+        run(_job(book, today))
+        check(len(_entries_of(E)) == n_before, "routes: the run after that makes no back-filled copies")
+        run(_job(book, tomorrow))
+        check(len(_entries_of(E)) == n_before + 1 and _tx(f"{E}:{tomorrow:%Y%m%d}") is not None,
+              "routes: the next run makes tomorrow's copy only")
+        E2 = start({"frequency": "daily", "end_date": (today - timedelta(days=5)).isoformat()}, 9,
+                   when=_noon(today - timedelta(days=10)))
+        run(_job(book, today))
+        r = patch(E2, {"schedule": {"frequency": "daily", "end_date": (today - timedelta(days=2)).isoformat()}})
+        check(r.status_code == 200 and r.json()["status"] == "ended"
+              and row(E2)["stopped_on"] == today - timedelta(days=2),
+              "routes: a later end date that is still past leaves it ended, on the new end date", (r.status_code, r.text[:200]))
+
+        # ---- an account deleted while only a repeat points at it: the repeat goes to the default account
+        gone_acct = c.post("/api/accounts", headers=u["h"], json={"name": "Temp", "kind": "cash", "currency": "usd",
+                                                                  "opening_balance": 0}).json().get("id")
+        X = start({"frequency": "daily"}, 3, account_id=gone_acct)
+        c.delete(f"/api/transactions/{X}", headers=u["h"])
+        r = c.delete(f"/api/accounts/{gone_acct}", headers=u["h"])
+        check(r.status_code == 200 and row(X)["account_id"] is None and "account_id" in get(X).json() and get(X).json()["account_id"] is None,
+              "routes: deleting an account that only a repeat uses is 200 and the repeat's account_id is None",
+              (r.status_code, r.text[:200]))
+        default = c.post("/api/transactions", headers=u["h"], json={
+            "type": "outflow", "category_id": groc, "date": _noon(today).isoformat(), "amount": 1, "currency": "usd"}).json()
+        run(_job(book, tomorrow))
+        cp = _tx(f"{X}:{tomorrow:%Y%m%d}")
+        check(bool(cp) and cp["account_id"] == default["account_id"] and cp["account_id"] != gone_acct,
+              "routes: its next copy goes to the default account", cp)
+
+        # ---- update_repeat takes a re-read doc back: the category name keys and the same book_id are ignored
+        doc = run(repeats_db.get_repeat(S, book))
+        try:
+            back = run(repeats_db.update_repeat(S, book, {**doc, "description": "again"}))
+            same = bool(back) and back["description"] == "again" and back["amount"] == doc["amount"]
+        except Exception as e:  # noqa: BLE001
+            same = repr(e)
+        try:
+            run(repeats_db.update_repeat(S, book, {"book_id": other["book"]}))
+            refused = False
+        except ValueError:
+            refused = True
+        check(same is True and refused and row(S)["book_id"] == book,
+              "routes: update_repeat accepts a re-read doc (name keys and its own book_id ignored) and refuses another "
+              "book_id", (same, refused))
+
+        # ================================================================ family book
+        owner, member = _person(c, tag, made, "Owner"), _person(c, tag, made, "Member")
+        fr = c.post("/api/family", headers=owner["h"], json={"name": f"Rep routes {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book, m.id AS member FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'",
+                     owner["id"])
+        if not fam:
+            check(False, "routes: setup, a family", (fr.status_code, fr.text[:200]))
+            return
+        families.append(fam[0]["id"])
+        fbook, om = fam[0]["book"], fam[0]["member"]
+        mm = f"rp-{tag}-mem"
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Member', 'account', 'member')", mm, fam[0]["id"], member["id"])
+        for who in (owner, member):
+            _hold_jobs(who["id"], fbook)
+        oh, mh = {**owner["h"], "X-Book": "family"}, {**member["h"], "X-Book": "family"}
+        ftoday = run(_book_today(fbook))
+        ftomorrow = ftoday + timedelta(days=1)
+        RA = start({"frequency": "daily"}, 11, when=_noon(ftoday), headers=oh)
+        RM = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh)
+        check(RA and RM, "routes: setup, an admin's and a member's repeat in the family book", (RA, RM))
+
+        # ---- Review Focus 4: who can change and stop
+        ga, gm = get(RA, mh).json(), get(RM, mh).json()
+        check(ga.get("can_change") is False and ga.get("can_stop") is False
+              and ga.get("added_by", {}).get("member_id") == om and ga.get("added_by", {}).get("display_name"),
+              "routes: a member opening an admin's repeat: can_change and can_stop false, added_by shown", ga)
+        r1, r2 = patch(RA, {"amount": 99}, mh), stop(RA, mh)
+        check(r1.status_code == 403 and _code(r1) == "not_allowed" and r2.status_code == 403
+              and _code(r2) == "not_allowed" and row(RA)["amount"] == Decimal(11) and row(RA)["status"] == "active",
+              "routes: that member's PATCH and stop are 403 not_allowed", (r1.status_code, r2.status_code))
+        go = get(RM, oh).json()
+        check(go.get("can_change") is True and go.get("can_stop") is True and gm.get("can_change") is True
+              and gm.get("can_stop") is True and gm.get("added_by", {}).get("member_id") == mm,
+              "routes: the admin opening the member's repeat, and the member opening their own: both true", (go, gm))
+        r = patch(RM, {"for_whom": [om, mm]}, oh)
+        check(r.status_code == 200 and sorted(r.json()["for_whom"]) == sorted([om, mm]),
+              "routes: an admin changes who a member's repeat is for", (r.status_code, r.text[:200]))
+        check(patch(RM, {"for_whom": ["stranger"]}, oh).status_code == 400, "routes: for_whom must be family members")
+        run(_job(fbook, ftomorrow))
+        tags = db.sql("SELECT member_id FROM transaction_beneficiaries WHERE transaction_id = %s",
+                      f"{RM}:{ftomorrow:%Y%m%d}")
+        check(sorted(t_["member_id"] for t_ in tags) == sorted([om, mm]),
+              "routes: the next copy carries the new for_whom", tags)
+
+        # ---- own account makes the caller the payer; the wallet clears both; only the setter may name their own
+        kbz = c.post("/api/accounts", headers=member["h"], json={"name": "KBZPay", "kind": "mobile_wallet",
+                                                                 "currency": "usd", "opening_balance": 100}).json()["id"]
+        ocash = c.post("/api/accounts", headers=owner["h"], json={"name": "OCash", "kind": "cash", "currency": "usd",
+                                                                  "opening_balance": 100}).json()["id"]
+        RW = start({"frequency": "daily"}, 8, when=_noon(ftoday), headers=mh)
+        r = patch(RW, {"account_id": ocash}, oh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RW)["payer_user_id"] is None,
+              "routes: an admin naming their own account on a member's repeat is 403 not_allowed", (r.status_code, r.text[:200]))
+        r = patch(RW, {"account_id": kbz}, mh)
+        rw = row(RW)
+        check(r.status_code == 200 and rw["payer_user_id"] == member["id"] and rw["pay_from_account_id"] == kbz
+              and r.json()["paid_from_account_id"] == kbz and get(RW, oh).json()["paid_from_account_id"] is None,
+              "routes: the member naming their own account becomes the payer (paid_from_account_id for them only)",
+              (r.status_code, r.text[:200], rw))
+        r = patch(RW, {"account_id": "family_wallet"}, mh)
+        rw = row(RW)
+        check(r.status_code == 200 and rw["payer_user_id"] is None and rw["pay_from_account_id"] is None,
+              "routes: choosing the wallet clears the payer and the pay-from account", (r.status_code, r.text[:200], rw))
+
+        # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may stop it
+        RP = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh, account_id=kbz)
+        check(row(RP) and row(RP)["payer_user_id"] == member["id"] and row(RP)["pay_from_account_id"] == kbz,
+              "routes: setup, a repeat paid from the member's KBZPay account", row(RP))
+        r = patch(RP, {"amount": 20}, mh)
+        check(r.status_code == 200 and r.json()["amount"] == 20 and row(RP)["pay_from_account_id"] == kbz,
+              "routes: the payer raises the amount (200)", (r.status_code, r.text[:200]))
+        run(_job(fbook, ftomorrow))
+        cp = _tx(f"{RP}:{ftomorrow:%Y%m%d}")
+        legs = db.sql("SELECT id, type, account_id, amount FROM transactions WHERE move_id = %s",
+                      f"{RP}:{ftomorrow:%Y%m%d}:move")
+        out_leg = next((x for x in legs if x["type"] == "outflow"), {})
+        check(bool(cp) and cp["amount"] == Decimal(20) and cp["paid_by_move_id"] == f"{cp['id']}:move"
+              and out_leg.get("account_id") == kbz and out_leg.get("amount") == Decimal(20),
+              "routes: Review Focus 2: the next copy is still paid from KBZPay, at the new amount (move and out-leg 20)",
+              (cp, legs))
+        r = patch(RP, {"amount": 5}, oh)
+        ge = get(RP, oh).json()
+        check(r.status_code == 403 and _code(r) == "payer_only" and _msg(r) and row(RP)["amount"] == Decimal(20)
+              and ge.get("can_change") is False and ge.get("can_stop") is True and ge.get("paid_from_account_id") is None
+              and get(RP, mh).json().get("paid_from_account_id") == kbz,
+              "routes: an admin's PATCH of a paid repeat is 403 payer_only; their can_change is false, can_stop true",
+              (r.status_code, r.text[:200], ge))
+        c.post(f"/api/accounts/{kbz}/archive", headers=member["h"])
+        d2 = ftomorrow + timedelta(days=1)
+        run(_job(fbook, d2))
+        cp2 = _tx(f"{RP}:{d2:%Y%m%d}")
+        check(bool(cp2) and cp2["paid_by_move_id"] is None and cp2["amount"] == Decimal(20),
+              "routes: with KBZPay archived the next copy is wallet-only", cp2)
+        r = stop(RP, oh)
+        check(r.status_code == 200 and r.json()["status"] == "stopped",
+              "routes: the admin may stop a paid repeat (200)", (r.status_code, r.text[:200]))
+        told = db.sql("SELECT user_id FROM notifications WHERE type = 'recurring_transaction_disabled' AND repeat_id = %s", RP)
+        check([t_["user_id"] for t_ in told] == [member["id"]],
+              "routes: the stop notice goes to the member who set the repeat up, not to the admin who stopped it", told)
+
+        # ---- a read-only family: the setter may stop, not change
+        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL, trial_ends_at = NULL "
+               "WHERE id = %s", owner["id"])
+        gm = get(RM, mh).json()
+        r = patch(RM, {"amount": 13}, mh)
+        check(gm.get("can_change") is False and gm.get("can_stop") is True and r.status_code == 403
+              and _code(r) == "family_read_only" and row(RM)["amount"] == Decimal(12),
+              "routes: read-only family: the setter's GET has can_change false and can_stop true; PATCH is 403 "
+              "family_read_only", (gm, r.status_code, r.text[:200]))
+        r = stop(RM, mh)
+        check(r.status_code == 200 and r.json()["status"] == "stopped",
+              "routes: read-only family: stop is 200 for the setter", (r.status_code, r.text[:200]))
+        r = stop(RA, mh)
+        check(r.status_code == 403 and _code(r) == "not_allowed",
+              "routes: read-only family: stopping someone else's repeat is still 403 not_allowed", (r.status_code, r.text[:200]))
+        db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days' "
+               "WHERE id = %s", owner["id"])
+
+        # ---- a placeholder tagged only by a repeat can't be deleted
+        ph, ph2 = f"rp-{tag}-ph", f"rp-{tag}-ph2"
+        for pid in (ph, ph2):
+            db.sql("INSERT INTO family_members (id, family_id, display_name, kind) VALUES (%s, %s, 'Kid', 'placeholder')",
+                   pid, fam[0]["id"])
+        RT = start({"frequency": "daily"}, 4, when=_noon(ftoday), headers=oh, for_whom=[ph])
+        r = c.delete(f"/api/family/members/{ph}", headers=owner["h"])
+        kept = db.sql("SELECT status FROM family_members WHERE id = %s", ph)
+        check(r.status_code == 200 and bool(kept) and kept[0]["status"] == "former"
+              and db.sql("SELECT 1 FROM repeat_beneficiaries WHERE repeat_id = %s AND member_id = %s", RT, ph),
+              "routes: a placeholder only a repeat is for isn't deleted (it becomes former) and keeps its tag",
+              (r.status_code, kept))
+        r = c.delete(f"/api/family/members/{ph2}", headers=owner["h"])
+        check(r.status_code == 200 and not db.sql("SELECT 1 FROM family_members WHERE id = %s", ph2),
+              "routes: a placeholder nothing is tagged with is still deleted", (r.status_code, r.text[:200]))
+    finally:
+        os.chdir(cwd)
+        for fam_id in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam_id)
+        for uid in made:
+            db.sql("DELETE FROM users WHERE id = %s", uid)
+        run(dispose_engine())
+        loop.close()
+
+
+SECTIONS = {"migration": section_migration, "job_and_writes": section_job_and_writes,
+            "routes": section_routes}
 
 
 def main():

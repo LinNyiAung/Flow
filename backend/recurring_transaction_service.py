@@ -406,6 +406,29 @@ async def recurring_for_book(book_id: str, today: date, tz: tzinfo) -> int:
     return created_count
 
 
+async def stop_repeat(repeat: dict, today: date) -> bool:
+    """Stop an active repeat (stopped_on = the book's `today`) and tell whoever is told about it
+    (`_notice_recipient`), linking the repeat. False, with no notice, when it was not active (stopped by someone else
+    at the same time)."""
+    if not await repeats_db.set_status(repeat["_id"], repeat["book_id"], "stopped", today):
+        return False
+    try:
+        recipient = await _notice_recipient(repeat)
+        if recipient:
+            label = repeat.get("description") or repeat["sub_category"]
+            await create_notification(
+                user_id=recipient,
+                notification_type="recurring_transaction_disabled",
+                title="Recurring Transaction Stopped 🛑",
+                message=f"Automatic creation has been stopped for '{label}'.",
+                goal_name=label,
+                links={"repeat_id": repeat["_id"], "book_id": repeat["book_id"]},
+            )
+    except Exception as e:  # the repeat is stopped; a lost notice must not fail the request
+        logger.error(f"Failed to notify the stop of repeat {repeat['_id']}: {e}")
+    return True
+
+
 def get_recurring_transaction_preview(
     last_date: datetime,
     config: RecurrenceConfig,

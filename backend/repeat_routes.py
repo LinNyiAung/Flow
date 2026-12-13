@@ -1,0 +1,209 @@
+"""The repeats API: a book's repeating payments, listed, changed and stopped (spec:
+docs/superpowers/specs/2026-12-13-repeats-design.md). Copies are made by recurring_transaction_service; an entry
+starts a repeat through POST /api/transactions. The book comes from get_book (X-Book), as for entries.
+
+Who may act: changing needs a writable book, `can_change_entry` on the repeat and, for a repeat paid from a member's own
+account, that member; a stopped repeat can't be changed. Stopping needs `can_change_entry` only (the repair rule: it
+works in a read-only family too). Refusals are HTTPException(status, {"code", "message"}) with the message
+repeat_<code>_msg in the caller's language."""
+from datetime import datetime
+from typing import Any, Dict, List, Mapping, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Path
+
+from accounts import entries as entry_accounts
+from accounts.errors import refuse as refuse_account
+from category_picking import pick_category
+from families.book import Book, can_change_entry, clean_for_whom, get_book, refuse, require_change_entry, require_writable
+from models import AddedBy, Currency
+from notification_service import translate
+from plans.access import user_language
+from recurrence_models import RecurrenceConfig
+from recurring_transaction_service import (
+    calculate_next_occurrence, is_config_complete, rearmed_recurrence_pointer, recurrence_schedule_key, stop_repeat)
+from repeat_models import RepeatResponse, RepeatUpdate
+from sql import accounts as accounts_db
+from sql import families as families_db
+from sql import repeats as repeats_db
+from sql.categories import load_index
+from tz_utils import as_calendar_date, as_wall_clock, local_today
+from user_zones import book_zone
+
+router = APIRouter(prefix="/api/repeats", tags=["repeats"])
+
+RepeatId = Path(min_length=1, max_length=128)
+
+
+def _refuse(user: Mapping[str, Any], status: int, code: str):
+    """Raise the repeat refusal `code` (HTTP `status`, message repeat_<code>_msg in the user's language)."""
+    raise HTTPException(status_code=status,
+                        detail={"code": code, "message": translate(f"repeat_{code}_msg", user_language(user))})
+
+
+def _next_date(repeat: Dict[str, Any]):
+    """The date of the next copy: the next occurrence after the pointer, None when the repeat isn't active, has none
+    left or its schedule can't be read."""
+    if repeat["status"] != "active":
+        return None
+    try:
+        start = as_wall_clock(repeat["starts_at"])
+        pointer = as_calendar_date(repeat["last_created_date"]) if repeat.get("last_created_date") else start.date()
+        nxt = calculate_next_occurrence(datetime.combine(pointer, start.time()), RecurrenceConfig(**repeat["config"]))
+    except Exception:  # noqa: BLE001  (a malformed stored schedule shows no next date)
+        return None
+    return nxt.date() if nxt else None
+
+
+def _is_payer_blocked(book: Book, repeat: Dict[str, Any]) -> bool:
+    """True when the repeat is paid from a member's own account and the caller isn't that member."""
+    payer = repeat.get("payer_user_id")
+    return bool(payer) and payer != book.person["_id"]
+
+
+def _can_change(book: Book, repeat: Dict[str, Any]) -> bool:
+    return (not book.read_only and can_change_entry(book, repeat) and not _is_payer_blocked(book, repeat)
+            and repeat["status"] != "stopped")
+
+
+def _can_stop(book: Book, repeat: Dict[str, Any]) -> bool:
+    return can_change_entry(book, repeat) and repeat["status"] == "active"
+
+
+async def _names(book: Book) -> Dict[str, str]:
+    """member id -> display name of the family (former members keep their names); empty for a personal book."""
+    if not book.is_family:
+        return {}
+    return {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])}
+
+
+def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -> RepeatResponse:
+    added = repeat.get("added_by_member_id")
+    return RepeatResponse(
+        id=repeat["_id"], book_id=repeat["book_id"], type=repeat["type"], category_id=repeat["category_id"],
+        main_category=repeat["main_category"], sub_category=repeat["sub_category"],
+        main_category_my=repeat.get("main_category_my"), sub_category_my=repeat.get("sub_category_my"),
+        amount=repeat["amount"], currency=Currency(repeat["currency"]), account_id=repeat.get("account_id"),
+        description=repeat.get("description"), for_whom=list(repeat.get("for_whom") or []),
+        added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
+        paid_from_account_id=repeat.get("pay_from_account_id") if repeat.get("payer_user_id") == book.person["_id"] else None,
+        schedule=RecurrenceConfig(**repeat["config"]), starts_at=repeat["starts_at"], status=repeat["status"],
+        stopped_on=repeat.get("stopped_on"), next_date=_next_date(repeat),
+        can_change=_can_change(book, repeat), can_stop=_can_stop(book, repeat))
+
+
+async def _get(book: Book, repeat_id: str) -> Dict[str, Any]:
+    repeat = await repeats_db.get_repeat(repeat_id, book.id)
+    if repeat is None:
+        _refuse(book.person, 404, "not_found")
+    return repeat
+
+
+@router.get("")
+async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
+    """The book's repeats: the active ones by next copy (earliest first), then the stopped and ended ones by the day they
+    stopped (latest first; those with no date last)."""
+    names = await _names(book)
+    items = [_response(book, doc, names) for doc in await repeats_db.list_repeats(book.id)]
+    active = sorted((i for i in items if i.status == "active"), key=lambda i: (i.next_date is None, i.next_date or 0, i.id))
+    done = [i for i in items if i.status != "active"]
+    done.sort(key=lambda i: i.id)
+    done.sort(key=lambda i: (i.stopped_on is None, -(i.stopped_on.toordinal() if i.stopped_on else 0)))
+    return {"items": [i.model_dump(mode="json") for i in active + done]}
+
+
+@router.get("/{repeat_id}", response_model=RepeatResponse)
+async def get_repeat(repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> RepeatResponse:
+    return _response(book, await _get(book, repeat_id), await _names(book))
+
+
+async def _account_fields(book: Book, repeat: Dict[str, Any], account_id: Optional[str], currency: str) -> Dict[str, Any]:
+    """The account columns an edit changes, checked as for an entry the caller added (PUT /api/transactions): {} when
+    nothing changes. In a family book one of the caller's own accounts makes the caller the payer (the repeat itself
+    stays on the wallet), the wallet clears the payer; a new currency moves a wallet repeat to the wallet in it."""
+    named = await entry_accounts.resolve_wallet(book, account_id, currency)
+    current, pay_from = repeat.get("account_id"), repeat.get("pay_from_account_id")
+    if named and named != pay_from and not (named == current and not pay_from):
+        checked = await entry_accounts.for_create(book, named, currency, own_account=True)
+        if await entry_accounts.pays_from_own(book, checked):
+            # Only the one who set the repeat up can be its payer: the payment is made only while they still are.
+            if repeat.get("added_by_member_id") != book.member["id"]:
+                refuse(book.person, 403, "not_allowed")
+            if repeat["type"] != "outflow":
+                refuse_account(book.person, 422, "account_invalid")  # only spending is paid for
+            return {"account_id": await accounts_db.family_wallet(book.id, currency),
+                    "payer_user_id": book.person["_id"], "pay_from_account_id": checked}
+        return {"account_id": checked, "payer_user_id": None, "pay_from_account_id": None}
+    if currency != repeat["currency"]:
+        if pay_from:
+            refuse_account(book.person, 422, "account_currency_mismatch")  # name an account in the new currency
+        if book.is_family:
+            return {"account_id": await accounts_db.family_wallet(book.id, currency)}
+        account = await accounts_db.get_account(current) if current else None
+        if account is not None and account["currency"] != currency:
+            refuse_account(book.person, 422, "account_currency_mismatch")
+    return {}
+
+
+@router.patch("/{repeat_id}", response_model=RepeatResponse)
+async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> RepeatResponse:
+    """Change a repeat; it applies from the next copy on (copies already made are never touched). A new schedule moves
+    the pointer up to today, so the past isn't back-filled; an ended repeat whose new schedule has a copy still to come
+    becomes active again."""
+    require_writable(book)
+    repeat = await _get(book, repeat_id)
+    require_change_entry(book, repeat)
+    if _is_payer_blocked(book, repeat):
+        _refuse(book.person, 403, "payer_only")
+    if repeat["status"] == "stopped":
+        _refuse(book.person, 409, "stopped")
+
+    fields: Dict[str, Any] = {}
+    currency = body.currency.value if body.currency else repeat["currency"]
+    if body.currency:
+        fields["currency"] = currency
+    if body.amount is not None:
+        fields["amount"] = body.amount
+    if "description" in body.model_fields_set:
+        fields["description"] = (body.description or "").strip() or None
+    if body.category_id and body.category_id != repeat["category_id"]:
+        fields["category_id"] = pick_category(await load_index(), repeat["type"], body.category_id, None, None).id
+    if body.for_whom is not None:
+        fields["for_whom"] = await clean_for_whom(book, body.for_whom, already_tagged=repeat["for_whom"])
+    fields.update(await _account_fields(book, repeat, body.account_id, currency))
+
+    if body.schedule is not None:
+        config = body.schedule
+        if not is_config_complete(config):
+            _refuse(book.person, 422, "schedule_incomplete")
+        fields["config"] = config.model_dump()
+        start_day = max(as_calendar_date(repeat["last_created_date"] or repeat["starts_at"]),
+                        as_calendar_date(repeat["starts_at"]))
+        armed = rearmed_recurrence_pointer(start_day, config, local_today(await book_zone(book.id)))
+        if recurrence_schedule_key(config) != recurrence_schedule_key(repeat["config"]):
+            fields["last_created_date"] = armed
+        if repeat["status"] == "ended":
+            # A later end date (or a new schedule) with a copy still to come brings it back, from today on.
+            if calculate_next_occurrence(datetime.combine(armed, as_wall_clock(repeat["starts_at"]).time()), config):
+                fields.update(status="active", stopped_on=None, last_created_date=armed)
+            elif config.end_date:
+                fields["stopped_on"] = config.end_date  # still ended: on its (new) end date
+
+    if not fields:
+        return _response(book, repeat, await _names(book))
+    updated = await repeats_db.update_repeat(repeat_id, book.id, fields)
+    if updated is None:
+        _refuse(book.person, 404, "not_found")
+    return _response(book, updated, await _names(book))
+
+
+@router.post("/{repeat_id}/stop", response_model=RepeatResponse)
+async def stop_repeat_route(repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> RepeatResponse:
+    """Stop an active repeat: it makes no more copies. Allowed even in a read-only family, to whoever may change the
+    repeat's entries (a member only the repeats they set up). The person told is the one who set it up."""
+    repeat = await _get(book, repeat_id)
+    require_change_entry(book, repeat)
+    if repeat["status"] != "active":
+        _refuse(book.person, 409, "stopped")
+    if not await stop_repeat(repeat, local_today(await book_zone(book.id))):
+        _refuse(book.person, 409, "stopped")  # stopped by someone else a moment ago
+    return _response(book, await _get(book, repeat_id), await _names(book))
