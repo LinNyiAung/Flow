@@ -96,6 +96,19 @@ void _installApi() {
     }
     if (path == '/api/accounts') return _json({'accounts': [], 'last_used': {}, 'family_wallet': null});
     if (path == '/api/transactions') return _json([]);
+    if (path == '/api/categories/outflow') {
+      return _json([
+        {
+          'id': 'm1',
+          'main_category': 'Housing',
+          'sub_categories': ['Rent', 'Utilities'],
+          'subs': [
+            {'id': 'c-Rent', 'name': 'Rent'},
+            {'id': 'c-Utilities', 'name': 'Utilities'},
+          ],
+        }
+      ]);
+    }
     if (path.startsWith('/api/categories')) return _json([]);
     return _json({});
   });
@@ -271,6 +284,60 @@ void main() {
       expect(patch.url.path, '/api/repeats/r1');
       expect(jsonDecode(patch.body), {'amount': 350});
       expect(find.text(en.repeatUpdated), findsOneWidget);
+    });
+
+    Future<void> pickCurrency(WidgetTester tester, String label) async {
+      await tester.tap(find.byKey(const ValueKey('repeat-currency')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    const mmk = 'K - Myanmar Kyat (MMK)';
+    const usd = '\$ - US Dollar (USD)';
+
+    testWidgets('personal book: a currency change sends currency and no account, and back sends nothing', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      await pickCurrency(tester, mmk);
+      await tester.tap(find.byKey(const ValueKey('repeat-save')));
+      await tester.pumpAndSettle();
+      final patch = requests.singleWhere((r) => r.method == 'PATCH');
+      expect(jsonDecode(patch.body), {'currency': 'mmk', 'account_id': null});
+    });
+
+    testWidgets('changing the currency back leaves nothing to save', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      await pickCurrency(tester, mmk);
+      await pickCurrency(tester, usd);
+      expect(tester.widget<AppBarSaveButton>(find.byKey(const ValueKey('repeat-save'))).onPressed, isNull);
+    });
+
+    testWidgets('family book: a currency change sends the currency only', (tester) async {
+      _repeats = [
+        repeat('r1', addedBy: {'member_id': 'm1', 'display_name': 'Aye'}),
+      ];
+      await _openFromList(tester, 'Rent');
+      await pickCurrency(tester, mmk);
+      await tester.tap(find.byKey(const ValueKey('repeat-save')));
+      await tester.pumpAndSettle();
+      final patch = requests.singleWhere((r) => r.method == 'PATCH');
+      expect(jsonDecode(patch.body), {'currency': 'mmk'});
+    });
+
+    testWidgets('picking another category sends category_id only', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      await tester.tap(find.byKey(const ValueKey('repeat-category')));
+      await tester.pumpAndSettle();
+      // The current category's main is already open.
+      await tester.tap(find.text('Utilities'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('repeat-save')));
+      await tester.pumpAndSettle();
+      final patch = requests.singleWhere((r) => r.method == 'PATCH');
+      expect(jsonDecode(patch.body), {'category_id': 'c-Utilities'});
     });
 
     testWidgets('a refused change shows the server message', (tester) async {

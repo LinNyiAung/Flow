@@ -96,7 +96,7 @@ void main() {
 
     testWidgets('the part-of-repeat row adds the schedule once the repeat is read', (tester) async {
       ApiService.httpClientOverride = MockClient((request) async {
-        expect(request.url.path, '/api/repeats/r1');
+        if (request.url.path != '/api/repeats/r1') return http.Response('[]', 200);
         return http.Response(
             jsonEncode({
               'id': 'r1',

@@ -209,10 +209,11 @@ class _RepeatScreenState extends State<RepeatScreen> {
       _currency = picked;
       // The account was in the old currency: the default one in the new
       // currency (sent as no account), or the repeat's own when back to its
-      // currency.
+      // currency. A family book has no account field: the server moves the
+      // repeat to the wallet in the new currency (or refuses a paid one).
       final back = picked == _repeat.currency;
       _accountId = back ? _repeat.accountId : null;
-      _accountChanged = !back;
+      _accountChanged = !back && !_familyBook;
     });
   }
 
