@@ -5,11 +5,13 @@ import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/platform/platform_info.dart';
+import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/app_list_row.dart';
@@ -190,6 +192,11 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
     });
   }
 
+  /// The receipt goes to the family's book (a wallet to pay from).
+  bool get _toFamilyBook =>
+      (widget.book ?? ApiService.bookMode) == BookMode.family &&
+      Provider.of<FamilyProvider?>(context, listen: false) != null;
+
   Future<void> _saveTransaction() async {
     if (_extractedData == null || _isSaving) return;
     if (_extractedData!.needsAmount) {
@@ -203,6 +210,23 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
     });
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
+    final data = _extractedData!;
+
+    // The account read from the receipt or picked, else the default (a
+    // currency with no account asks for one first).
+    final account = await AccountPickerField.idForSave(
+      context,
+      currency: data.currency,
+      isFamilyBook: _toFamilyBook,
+      selectedId: data.accountId,
+      isIncome: data.type == TransactionType.inflow,
+    );
+    if (!mounted) return;
+    if (!account.proceed) {
+      setState(() => _isSaving = false);
+      return;
+    }
 
     final success = await transactionProvider.createTransaction(
       type: _extractedData!.type,
@@ -219,10 +243,12 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
       // New entry's flipped book; the provider sends it only when it differs
       // from the current book, and then leaves the current list alone.
       bookOverride: widget.book,
+      accountId: account.id,
     );
 
     if (!mounted) return;
     if (success) {
+      accounts?.load(); // the balances moved
       // Back is blocked while saving (PopScope), so this pops this screen.
       Navigator.pop(context, true);
     } else {
@@ -566,6 +592,15 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
               localizations.forWhomLabel,
               forWhomSummary(localizations, data.forWhom!, Provider.of<FamilyProvider?>(context)),
             ),
+          const SizedBox(height: 4),
+          AccountPickerField(
+            currency: data.currency,
+            isFamilyBook: _toFamilyBook,
+            selectedId: data.accountId,
+            isIncome: isInflow,
+            onChanged: (id) => setState(() => _extractedData = data.copyWith(accountId: id)),
+            label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
+          ),
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(

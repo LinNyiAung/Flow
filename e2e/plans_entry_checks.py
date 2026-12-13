@@ -293,12 +293,12 @@ async def run(t):
                   "date": datetime.now(UTC).isoformat(), "amount": 3, "currency": "usd"},
                  {"type": "outflow", "main_category": "Transportation", "sub_category": "Taxi",
                   "date": datetime.now(UTC).isoformat(), "amount": 7, "currency": "usd"}]
-        r = c.post("/api/transactions/batch-create", headers=fh, json=items)
-        check(r.status_code == 200 and len(r.json()) == 2,
+        r = c.post("/api/transactions/batch-create", headers=fh, json={"transactions": items})
+        check(r.status_code == 200 and len(r.json()["transactions"]) == 2,
               "batch_create_open_to_free: a Free user at 10 of 10 entry uses saves two transactions (200)", f"{r.status_code} {r.text[:200]}")
         check((used(fid, "entry"), len(ai_calls_since(before[1]))) == (before[0], 0),
               "batch_create_open_to_free: it uses no allowance and makes no AI call")
-        r = c.post("/api/transactions/batch-create", json=items)
+        r = c.post("/api/transactions/batch-create", json={"transactions": items})
         check(r.status_code in (401, 403), "batch_create_open_to_free: it still needs a signed-in user", r.status_code)
 
         # ---- budget_suggest_limit: a Free user gets one AI suggestion a month

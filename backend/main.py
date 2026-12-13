@@ -55,6 +55,7 @@ from ai_chatbot import financial_chatbot, ChatServiceError
 from config import settings
 
 from transaction_routes import router as transaction_router
+from account_routes import router as account_router
 from goal_routes import router as goal_router
 from auth_routes import router as auth_router
 from budget_routes import router as budget_router
@@ -63,7 +64,7 @@ from report_routes import router as report_router
 from admin_routes import router as admin_router
 from feedback_routes import router as feedback_router
 from family_routes import router as family_router
-from family_routes import transfers_router
+from move_routes import moves_router
 
 # NEW: App version routers
 from app_version_routes import admin_router as app_version_admin_router
@@ -99,6 +100,7 @@ from user_zones import book_zone, user_zone
 app = FastAPI(title="Toe Pwar API", version="1.0.0", default_response_class=SafeJSONResponse)
 
 app.include_router(transaction_router)
+app.include_router(account_router)
 app.include_router(auth_router)
 app.include_router(goal_router)
 app.include_router(budget_router)
@@ -107,7 +109,7 @@ app.include_router(report_router)
 app.include_router(admin_router)
 app.include_router(feedback_router)
 app.include_router(family_router)
-app.include_router(transfers_router)
+app.include_router(moves_router)
 
 # NEW: Register app version routes
 app.include_router(app_version_admin_router)

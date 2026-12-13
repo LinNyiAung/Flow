@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/chat.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/book_session.dart';
 import 'package:frontend/providers/chat_provider.dart';
@@ -215,6 +216,37 @@ void main() {
       chat.reset(); // logout still clears them
       expect(chat.advancedAvailable, isFalse);
       expect(chat.mode, ChatMode.standard);
+    });
+  });
+
+  group('m3: joining or leaving a family tells the app (the accounts list carries the family wallet)', () {
+    test('onFamilyChanged runs when the known family changes, not when it first becomes known', () {
+      final fam = FamilyProvider();
+      var calls = 0;
+      final s = BookSession(
+        books: BookModeProvider(),
+        family: fam,
+        navigatorKey: GlobalKey<NavigatorState>(),
+        resetBookData: () {},
+        showMessage: (_) {},
+        noLongerMemberText: () => '',
+        onFamilyChanged: () => calls++,
+      )..attach();
+      addTearDown(s.detach);
+      const inFamily = FamilyOverview(family: Family(id: 'f1', name: 'Aung family'));
+
+      fam.debugApply(FamilyOverview.none); // known after sign-in: not in a family
+      expect(calls, 0);
+      fam.debugApply(inFamily); // joined
+      expect(calls, 1);
+      fam.debugApply(inFamily); // the same family read again
+      expect(calls, 1);
+      fam.debugApply(FamilyOverview.none); // left
+      expect(calls, 2);
+
+      s.reset(); // another person signs in, already in a family
+      fam.debugApply(inFamily);
+      expect(calls, 2, reason: 'first known after sign-in');
     });
   });
 }

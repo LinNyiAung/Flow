@@ -83,7 +83,7 @@ def section_schema():
                                     "role": "YES", "status": "NO", "joined_at": "NO", "left_at": "YES"})
     _expect_cols("family_invites", {"id": "NO", "family_id": "NO", "email": "NO", "invited_by_member_id": "YES",
                                     "link_member_id": "YES", "status": "NO", "created_at": "NO", "expires_at": "NO"})
-    _expect_cols("transactions", {"added_by_member_id": "YES", "transfer_id": "YES"})
+    _expect_cols("transactions", {"added_by_member_id": "YES", "move_id": "YES"})  # transfer_id became move_id
     _expect_cols("transaction_beneficiaries", {"transaction_id": "NO", "member_id": "NO"})
     _expect_cols("chat_sessions", {"book_id": "NO"})  # every chat is about a book (a personal chat: the personal book)
     _expect_cols("notifications", {"book_id": "YES", "family_id": "YES", "family_invite_id": "YES"})
@@ -91,7 +91,7 @@ def section_schema():
 
     idx = {r["indexname"] for r in db.sql("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")}
     for name in ("uq_family_members_user_active", "uq_family_members_owner_active", "uq_family_invites_pending_email",
-                 "ix_transactions_transfer_id", "uq_books_family_id",
+                 "ix_transactions_move_id", "uq_books_family_id",
                  "ix_transactions_added_by_member_id", "ix_chat_sessions_book_id"):  # R21 (I3): the two FKs' indexes
         check(name in idx, f"schema: index {name}", "missing")
 
@@ -484,9 +484,9 @@ def section_family_rules():
               "family rules: removing a placeholder with no entries deletes it", f"{r.status_code} {gone}")
         book_id = _family_book(fid)
         tx = str(uuid.uuid4())
-        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date) "
-               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now())", tx, book_id,
-               db.category_id('outflow', 'Food & Daily Living', 'Groceries'))
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 5, 'usd', now(), %s)", tx, book_id,
+               db.category_id('outflow', 'Food & Daily Living', 'Groceries'), db.account_id(book_id, "usd"))
         db.sql("INSERT INTO transaction_beneficiaries (transaction_id, member_id) VALUES (%s, %s)", tx, p2["id"])
         r = c.delete(f"/api/family/members/{p2['id']}", headers=A["h"])
         row = member_of(fam(A).json(), name="P2") or {}
@@ -750,12 +750,12 @@ def section_book_scope():
         check(row.get("added_by_member_id") == m_mid, "book scope: a family entry records who added it", row)
         r = tx(D, True, type="inflow", main_category="Employment Income", sub_category="Salary", amount=1000)
         fam_tx.append(r.json().get("id"))
-        r = c.post("/api/transactions/batch-create", headers=H(D, True), json=[
+        r = c.post("/api/transactions/batch-create", headers=H(D, True), json={"transactions": [
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
-             "date": now.isoformat(), "amount": 7, "currency": "usd"}])
-        check(r.status_code == 200 and all(t["book_id"] == book_id for t in r.json()),
+             "date": now.isoformat(), "amount": 7, "currency": "usd"}]})
+        check(r.status_code == 200 and all(t["book_id"] == book_id for t in r.json()["transactions"]),
               "book scope: a family batch-create is stored under the book", f"{r.status_code} {r.text[:200]}")
-        fam_tx += [t["id"] for t in r.json()] if r.status_code == 200 else []
+        fam_tx += [t["id"] for t in r.json()["transactions"]] if r.status_code == 200 else []
         fam_budget = budget(M, True, name="Family B").json().get("id")
         r = goal(M, True, name="Family G")
         fam_goal = r.json().get("id")
@@ -1146,7 +1146,9 @@ def section_entries_breakdown():
            for_whom=[mama])
         r = tx(M, amount=5000, currency="mmk", for_whom=[koko])
         if r.status_code == 200:
-            db.sql("UPDATE transactions SET transfer_id = %s WHERE id = %s", str(uuid.uuid4()), r.json()["id"])
+            leg_move = str(uuid.uuid4())
+            db.sql("INSERT INTO money_moves (id, kind) VALUES (%s, 'family_wallet')", leg_move)
+            db.sql("UPDATE transactions SET move_id = %s WHERE id = %s", leg_move, r.json()["id"])
         tx(M, amount=7000, currency="mmk", for_whom=[mama], date=at(d0 + timedelta(days=1), 23, 30))  # last day: in
         tx(M, amount=9, currency="mmk", for_whom=[mama], date=at(d0 + timedelta(days=2), 0, 0))  # day after: out
         tx(M, amount=11, currency="mmk", for_whom=[mama], date=at(d0 - timedelta(days=1), 23, 59, 59))  # day before: out
@@ -1181,16 +1183,16 @@ def section_entries_breakdown():
             r = tx(M, for_whom=ids)
             check(_code(r, 400, "invalid_for_whom"), f"entries: for_whom with {label} is 400 invalid_for_whom",
                   f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/transactions/batch-create", headers=H(M, True), json=[
+        r = c.post("/api/transactions/batch-create", headers=H(M, True), json={"transactions": [
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": at(today),
-             "amount": 1, "currency": "usd", "for_whom": [stranger]}])
+             "amount": 1, "currency": "usd", "for_whom": [stranger]}]})
         check(_code(r, 400, "invalid_for_whom"), "entries: batch-create refuses an outsider in for_whom", f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/transactions/batch-create", headers=H(D, True), json=[
+        r = c.post("/api/transactions/batch-create", headers=H(D, True), json={"transactions": [
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": at(today),
              "amount": 1, "currency": "usd", "for_whom": [koko]},
             {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": at(today),
-             "amount": 2, "currency": "usd"}])
-        b = r.json() if r.status_code == 200 else []
+             "amount": 2, "currency": "usd"}]})
+        b = r.json()["transactions"] if r.status_code == 200 else []
         check(r.status_code == 200 and len(b) == 2 and b[0].get("for_whom") == [koko] and b[1].get("for_whom") == []
               and all(x.get("added_by", {}).get("member_id") == d_mid for x in b) and tagged(b[0]["id"]) == [koko],
               "entries: batch-create takes for_whom per item and records who added them", f"{r.status_code} {r.text[:300]}")
@@ -1398,8 +1400,12 @@ def section_spending():
         # Mum's personal April spending and a move into the family wallet: never on this screen
         tx(M, "2025-04-01T12:00:00", 2000000, family=False, type_="inflow", main="Employment Income", sub="Salary")
         tx(M, "2025-04-15T12:00:00", 999999, family=False)
-        r = c.post("/api/transfers", headers=M["h"], json={"direction": "to_family", "amount": 100000, "currency": "mmk",
-                                                            "date": "2025-04-16T12:00:00"})
+        mine = next(a["id"] for a in c.get("/api/accounts", headers=M["h"]).json()["accounts"]
+                    if a["currency"] == "mmk")
+        wallet = next(w["id"] for w in c.get("/api/accounts", headers=M["h"]).json()["family_wallet"]
+                      if w["currency"] == "mmk")
+        r = c.post("/api/moves", headers=M["h"], json={"from_account_id": mine, "to_account_id": wallet,
+                                                       "amount": 100000, "date": "2025-04-16T12:00:00"})
         check(r.status_code in (200, 201), "spending setup: Mum moves 100,000 into the family wallet in April",
               f"{r.status_code} {r.text[:200]}")
 
@@ -1696,8 +1702,9 @@ def section_recurring_children():
 
 
 def section_transfers():
-    """Task 6: moving money between a personal wallet and the family wallet. One linked pair per transfer that changes
-    only the two balances: never income or spending, budgets, reports or the breakdown. Only the mover may undo it."""
+    """Moves between a personal account and the family wallet (POST /api/moves). One linked pair per move that changes
+    only the two balances: never income or spending, budgets, reports or the breakdown. Only the mover may undo it, and
+    no move or undo is refused for lack of money."""
     backend = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend")
     if backend not in sys.path:
         sys.path.insert(0, backend)
@@ -1727,15 +1734,36 @@ def section_transfers():
         r = c.get("/api/dashboard/balance", headers=H(u, family), params={"currency": currency})
         return r.json() if r.status_code == 200 else {}
 
-    def move(u, direction, amount, currency="mmk", headers=None, **kw):
-        body = {"direction": direction, "amount": amount, "currency": currency, "date": day} | kw
-        return c.post("/api/transfers", headers=headers or u["h"], json=body)
+    def acct(u, currency="mmk"):
+        """The person's first open account in `currency` (they get a Cash one when they have none)."""
+        accounts = c.get("/api/accounts", headers=u["h"]).json()["accounts"]
+        found = next((a for a in accounts if a["currency"] == currency and not a["archived"]), None)
+        if found is None:
+            found = c.post("/api/accounts", headers=u["h"], json={"name": "Cash", "kind": "cash",
+                                                                   "currency": currency}).json()
+        return found["id"]
 
-    def legs(transfer_id):
+    def wallet(u, currency="mmk"):
+        """The id of the family wallet in `currency` as the person sees it, None when there is none."""
+        wallets = c.get("/api/accounts", headers=u["h"]).json().get("family_wallet") or []
+        return next((w["id"] for w in wallets if w["currency"] == currency), None)
+
+    def move(u, direction, amount, currency="mmk", headers=None, **kw):
+        mine, family = acct(u, currency), wallet(u, currency) or "family_wallet"
+        src, dst = (mine, family) if direction == "to_family" else (family, mine)
+        body = {"from_account_id": src, "to_account_id": dst, "amount": amount, "date": day} | kw
+        return c.post("/api/moves", headers=headers or u["h"], json=body)
+
+    def ids(j, direction):
+        """(the personal leg's id, the family leg's id) of a move's answer."""
+        out, into = j.get("out_transaction_id"), j.get("in_transaction_id")
+        return (out, into) if direction == "to_family" else (into, out)
+
+    def legs(move_id):
         return db.sql("SELECT t.id, t.book_id, t.type, m.name AS main_category, s.name AS sub_category, t.amount, "
-                      "t.currency, t.date, t.description, t.transfer_id, t.added_by_member_id, t.recurrence_enabled "
-                      "FROM transactions t JOIN categories s ON s.id = t.category_id JOIN categories m ON m.id = s.parent_id "
-                      "WHERE t.transfer_id = %s ORDER BY t.type", transfer_id)
+                      "t.currency, t.date, t.description, t.move_id, t.added_by_member_id, "
+                      "t.recurrence_enabled FROM transactions t JOIN categories s ON s.id = t.category_id "
+                      "JOIN categories m ON m.id = s.parent_id WHERE t.move_id = %s ORDER BY t.type", move_id)
 
     def listed(u, family=False):
         r = c.get("/api/transactions", headers=H(u, family), params={"limit": 500})
@@ -1813,9 +1841,11 @@ def section_transfers():
         # ---- Mum moves K100,000 into the family wallet ----
         r = move(M, "to_family", 100000, description="for the house")
         j = r.json() if r.status_code == 200 else {}
-        tid = j.get("transfer_id")
-        check(r.status_code == 200 and set(j) == {"transfer_id", "personal_transaction_id", "family_transaction_id"}
-              and all(j.values()), "transfers: Mum moves K100,000 to the family (200, the pair's ids)",
+        tid = j.get("move_id")
+        p_id, f_id = ids(j, "to_family")
+        check(r.status_code == 200 and set(j) == {"move_id", "kind", "out_transaction_id", "in_transaction_id"}
+              and all(j.values()) and j["kind"] == "family_wallet",
+              "transfers: Mum moves K100,000 to the family (200, the pair's ids)",
               f"{r.status_code} {r.text[:300]}")
         m1, f1 = bal(M, "mmk"), bal(M, "mmk", True)
         check(m1.get("balance") == 390000 and f1.get("balance") == 350000,
@@ -1828,7 +1858,7 @@ def section_transfers():
         p = next((x for x in rows if x["book_id"] == M["book"]), {})
         f = next((x for x in rows if x["book_id"] == book_id), {})
         check(len(rows) == 2 and p.get("type") == "outflow" and f.get("type") == "inflow"
-              and p.get("id") == j.get("personal_transaction_id") and f.get("id") == j.get("family_transaction_id"),
+              and p.get("id") == p_id and f.get("id") == f_id,
               "transfers: one linked pair -- an outflow in Mum's book, an inflow in the family's", rows)
         check(all(x["main_category"] == "Transfer" and x["sub_category"] == "Family wallet" and float(x["amount"]) == 100000
                   and x["currency"] == "mmk" and x["description"] == "for the house" and not x["recurrence_enabled"]
@@ -1840,13 +1870,13 @@ def section_transfers():
               "transfers: neither leg has beneficiaries")
 
         lm, lf = listed(M), listed(M, True)
-        check(lm.get(p.get("id"), {}).get("transfer_id") == tid and lf.get(f.get("id"), {}).get("transfer_id") == tid,
-              "transfers: both books list their leg with transfer_id", (lm.get(p.get("id")), lf.get(f.get("id"))))
+        check(lm.get(p.get("id"), {}).get("move_id") == tid and lf.get(f.get("id"), {}).get("move_id") == tid,
+              "transfers: both books list their leg with move_id", (lm.get(p.get("id")), lf.get(f.get("id"))))
         check(lf.get(f.get("id"), {}).get("added_by") == {"member_id": m_mid, "display_name": "Mum"}
               and lf.get(f.get("id"), {}).get("for_whom") == [],
               "transfers: the family list shows Mum as who moved it", lf.get(f.get("id")))
-        check(all(t.get("transfer_id") is None for t in list(lm.values()) + list(lf.values()) if t["id"] not in (p.get("id"), f.get("id"))),
-              "transfers: normal entries answer transfer_id null")
+        check(all(t.get("move_id") is None for t in list(lm.values()) + list(lf.values()) if t["id"] not in (p.get("id"), f.get("id"))),
+              "transfers: normal entries answer move_id null")
 
         # ---- left out of every income and spending figure ----
         check(report(M) == rep_m0 and report(M, True) == rep_f0, "transfers: reports of both books are unchanged",
@@ -1858,47 +1888,41 @@ def section_transfers():
         check(spent(M, b_family, True) == (50000, {"Transfer": 0, "Food & Daily Living": 50000}),
               "transfers: the family budget's spending leaves the transfer out", spent(M, b_family, True))
 
-        # ---- $5 into a family that has no USD yet (Review Focus 5) ----
-        salary(M, 50, currency="usd")
-        check(bal(M, "usd", True).get("balance") == 0, "transfers: the family has no USD yet")
-        r = move(M, "to_family", 5, currency="usd")
-        check(r.status_code == 200, "transfers: moving $5 into a family with no USD works", f"{r.status_code} {r.text[:200]}")
-        check(bal(M, "usd", True).get("balance") == 5 and bal(M, "usd").get("balance") == 45,
-              "transfers: the family has $5 and Mum $45", (bal(M, "usd", True), bal(M, "usd")))
-
-        # ---- more than the source's available balance ----
-        before = db.sql("SELECT count(*) AS n FROM transactions WHERE transfer_id IS NOT NULL")[0]["n"]
-        r = move(M, "to_family", 190000.01)
-        check(_code(r, 400, "transfer_insufficient"),
-              "transfers: more than Mum's available balance (390,000 but 190,000 available) is 400 transfer_insufficient",
-              f"{r.status_code} {r.text[:200]}")
-        r = move(D, "to_personal", 350000.01)
-        check(_code(r, 400, "transfer_insufficient"), "transfers: more than the family's available balance is refused",
-              f"{r.status_code} {r.text[:200]}")
+        # ---- a move into a currency the family has no wallet in makes the wallet ----
         r = move(M, "to_family", 1, currency="thb")
-        check(_code(r, 400, "transfer_insufficient"), "transfers: a currency the source doesn't hold is refused",
+        check(r.status_code == 200 and wallet(M, "thb") is not None,
+              "transfers: moving into a currency the family has no wallet in makes the wallet",
               f"{r.status_code} {r.text[:200]}")
-        after = db.sql("SELECT count(*) AS n FROM transactions WHERE transfer_id IS NOT NULL")[0]["n"]
-        check(before == after, "transfers: a refused transfer writes nothing", (before, after))
-        r = move(M, "to_family", 190000)
-        check(r.status_code == 200 and bal(M, "mmk").get("available_balance") == 0,
-              "transfers: exactly the available balance is allowed", f"{r.status_code} {r.text[:200]}")
-        c.delete(f"/api/transfers/{r.json().get('transfer_id') if r.status_code == 200 else 'x'}", headers=M["h"])
+        c.delete(f"/api/moves/{r.json().get('move_id') if r.status_code == 200 else 'x'}", headers=M["h"])
+
+        # ---- no move or undo is refused for lack of money ----
+        r = move(M, "to_family", 390000.01)  # more than Mum's balance (390,000, 190,000 available)
+        check(r.status_code == 200 and bal(M, "mmk").get("balance") == -0.01,
+              "transfers: a move bigger than Mum's balance saves, her balance goes below zero",
+              f"{r.status_code} {r.text[:200]} {bal(M, 'mmk')}")
+        c.delete(f"/api/moves/{r.json().get('move_id') if r.status_code == 200 else 'x'}", headers=M["h"])
+        r = move(D, "to_personal", 350000.01)  # more than the family's balance
+        check(r.status_code == 200 and bal(M, "mmk", True).get("balance") == -0.01,
+              "transfers: a move bigger than the family's balance saves too", f"{r.status_code} {r.text[:200]}")
+        c.delete(f"/api/moves/{r.json().get('move_id') if r.status_code == 200 else 'x'}", headers=D["h"])
+        check(bal(M, "mmk").get("balance") == 390000 and bal(M, "mmk", True).get("balance") == 350000,
+              "transfers: undoing them brings both balances back", (bal(M, "mmk"), bal(M, "mmk", True)))
 
         # ---- Dad takes K20,000 out of the family wallet ----
         r = move(D, "to_personal", 20000)
         dj = r.json() if r.status_code == 200 else {}
-        dtid = dj.get("transfer_id")
+        dtid = dj.get("move_id")
+        d_per, d_fam = ids(dj, "to_personal")
         check(r.status_code == 200, "transfers: Dad (member) takes K20,000 out (to_personal)", f"{r.status_code} {r.text[:200]}")
         lf = listed(D, True)
-        fam_leg = lf.get(dj.get("family_transaction_id"), {})
-        check(fam_leg.get("transfer_id") == dtid and fam_leg.get("type") == "outflow"
+        fam_leg = lf.get(d_fam, {})
+        check(fam_leg.get("move_id") == dtid and fam_leg.get("type") == "outflow"
               and fam_leg.get("added_by") == {"member_id": d_mid, "display_name": "Dad"},
-              "transfers: the family list shows the outflow with transfer_id and added_by Dad", fam_leg)
-        check(listed(M, True).get(dj.get("family_transaction_id"), {}).get("added_by", {}).get("display_name") == "Dad",
+              "transfers: the family list shows the outflow with move_id and added_by Dad", fam_leg)
+        check(listed(M, True).get(d_fam, {}).get("added_by", {}).get("display_name") == "Dad",
               "transfers: Mum sees who took it")
-        per_leg = listed(D).get(dj.get("personal_transaction_id"), {})
-        check(per_leg.get("transfer_id") == dtid and per_leg.get("type") == "inflow" and per_leg.get("added_by") is None,
+        per_leg = listed(D).get(d_per, {})
+        check(per_leg.get("move_id") == dtid and per_leg.get("type") == "inflow" and per_leg.get("added_by") is None,
               "transfers: Dad's personal list shows the inflow", per_leg)
         check(bal(D, "mmk").get("balance") == 20000 and bal(D, "mmk", True).get("balance") == 330000,
               "transfers: Dad +20,000, the family -20,000", (bal(D, "mmk"), bal(D, "mmk", True)))
@@ -1917,8 +1941,8 @@ def section_transfers():
             return {
                 "cats": {(x["main_category"]) for x in await tdb.category_totals(book_id)}
                 | {(x["main_category"]) for x in await tdb.category_totals(M["book"])},
-                "find": [x.get("transfer_id") for x in await tdb.find_transactions(book_id, include_transfers=False)],
-                "find_all": sum(1 for x in await tdb.find_transactions(book_id) if x.get("transfer_id")),
+                "find": [x.get("move_id") for x in await tdb.find_transactions(book_id, include_transfers=False)],
+                "find_all": sum(1 for x in await tdb.find_transactions(book_id) if x.get("move_id")),
                 "dad_has": await tdb.has_transactions_between(D["book"], lo, hi),
                 "dad_changed": await tdb.changed_since(D["book"], lo, hi, lo),
                 "dad_totals": [(x["total_inflow"], x["total_outflow"], x["count"], x["transfer_in"], x["transfer_out"])
@@ -1942,77 +1966,78 @@ def section_transfers():
         # ---- transfers can't be edited or deleted as entries ----
         for who, leg in ((D, fam_leg), (M, fam_leg)):
             r = c.put(f"/api/transactions/{leg.get('id')}", headers=H(who, True), json={"amount": 1})
-            check(_code(r, 400, "transfer_not_editable"), f"transfers: PUT on the family leg ({who['name']}) is 400 "
-                  "transfer_not_editable", f"{r.status_code} {r.text[:200]}")
+            check(_code(r, 409, "move_not_editable"), f"transfers: PUT on the family leg ({who['name']}) is 409 "
+                  "move_not_editable", f"{r.status_code} {r.text[:200]}")
         r = c.put(f"/api/transactions/{per_leg.get('id')}", headers=D["h"], json={"description": "x"})
-        check(_code(r, 400, "transfer_not_editable"), "transfers: PUT on the personal leg is 400 transfer_not_editable",
+        check(_code(r, 409, "move_not_editable"), "transfers: PUT on the personal leg is 409 move_not_editable",
               f"{r.status_code} {r.text[:200]}")
         r = c.delete(f"/api/transactions/{per_leg.get('id')}", headers=D["h"])
-        check(_code(r, 400, "use_transfer_undo"), "transfers: DELETE on a leg is 400 use_transfer_undo",
+        check(_code(r, 409, "use_move_undo"), "transfers: DELETE on a leg is 409 use_move_undo",
               f"{r.status_code} {r.text[:200]}")
         r = c.delete(f"/api/transactions/{fam_leg.get('id')}", headers=H(M, True))
-        check(_code(r, 400, "use_transfer_undo"), "transfers: an admin deleting the family leg is 400 use_transfer_undo",
+        check(_code(r, 409, "use_move_undo"), "transfers: an admin deleting the family leg is 409 use_move_undo",
               f"{r.status_code} {r.text[:200]}")
         r = c.post(f"/api/transactions/{per_leg.get('id')}/disable-recurrence", headers=D["h"])
-        check(_code(r, 400, "transfer_not_editable"), "transfers: disable-recurrence on a leg is 400",
+        check(_code(r, 409, "move_not_editable"), "transfers: disable-recurrence on a leg is 409",
               f"{r.status_code} {r.text[:200]}")
         check(len(legs(dtid)) == 2, "transfers: both legs are still there", legs(dtid))
 
         # ---- undo ----
-        r = c.delete(f"/api/transfers/{dtid}", headers=M["h"])
+        r = c.delete(f"/api/moves/{dtid}", headers=M["h"])
         check(_code(r, 403, "not_allowed"), "transfers: Mum (owner) undoing Dad's transfer is 403 not_allowed",
               f"{r.status_code} {r.text[:200]}")
-        r = c.delete(f"/api/transfers/{dtid}", headers=H(M, True))
+        r = c.delete(f"/api/moves/{dtid}", headers=H(M, True))
         check(_code(r, 403, "not_allowed"), "transfers: ... in Family mode too", f"{r.status_code} {r.text[:200]}")
         check(len(legs(dtid)) == 2, "transfers: a refused undo changes nothing", legs(dtid))
-        r = c.delete(f"/api/transfers/{dtid}", headers=D["h"])
+        r = c.delete(f"/api/moves/{dtid}", headers=D["h"])
         check(r.status_code == 200 and legs(dtid) == [], "transfers: Dad undoing his own transfer removes both legs",
               f"{r.status_code} {r.text[:200]} {legs(dtid)}")
         check(bal(D, "mmk").get("balance") == 0 and bal(D, "mmk", True).get("balance") == 350000,
               "transfers: after the undo both balances are back", (bal(D, "mmk"), bal(D, "mmk", True)))
-        r = c.delete(f"/api/transfers/{dtid}", headers=D["h"])
-        check(_code(r, 404, "transfer_not_found"), "transfers: undoing it again is 404 transfer_not_found",
+        r = c.delete(f"/api/moves/{dtid}", headers=D["h"])
+        check(_code(r, 404, "move_not_found"), "transfers: undoing it again is 404 move_not_found",
               f"{r.status_code} {r.text[:200]}")
-        r = c.delete(f"/api/transfers/{uuid.uuid4()}", headers=L["h"])
-        check(_code(r, 404, "transfer_not_found"), "transfers: an unknown transfer is 404", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/moves/{uuid.uuid4()}", headers=L["h"])
+        check(_code(r, 404, "move_not_found"), "transfers: an unknown move is 404", f"{r.status_code} {r.text[:200]}")
 
-        # Undo would overdraw where the money went: Dad took K20,000 and spent K15,000 of it.
+        # Dad took K20,000 and spent K15,000 of it: the undo still goes through, his balance goes below zero.
         r = move(D, "to_personal", 20000)
-        spent_tid = r.json().get("transfer_id") if r.status_code == 200 else None
+        spent_tid = r.json().get("move_id") if r.status_code == 200 else None
         tx(D, amount=15000)
-        r = c.delete(f"/api/transfers/{spent_tid}", headers=D["h"])
-        check(_code(r, 400, "transfer_insufficient") and len(legs(spent_tid)) == 2,
-              "transfers: an undo that would take back money already spent is 400 transfer_insufficient",
-              f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/moves/{spent_tid}", headers=D["h"])
+        check(r.status_code == 200 and legs(spent_tid) == [] and bal(D, "mmk").get("balance") == -15000,
+              "transfers: an undo that takes back money already spent works, the balance goes below zero",
+              f"{r.status_code} {r.text[:200]} {bal(D, 'mmk')}")
 
         # R13: a half pair (one leg gone) can't be undone: removing the other leg would bring money back.
         r = move(M, "to_family", 1000)
-        half = r.json().get("transfer_id") if r.status_code == 200 else None
-        db.sql("DELETE FROM transactions WHERE transfer_id = %s AND book_id = %s", half, book_id)
+        half = r.json().get("move_id") if r.status_code == 200 else None
+        db.sql("DELETE FROM transactions WHERE move_id = %s AND book_id = %s", half, book_id)
         m_before = bal(M, "mmk")
-        r = c.delete(f"/api/transfers/{half}", headers=M["h"])
-        check(_code(r, 409, "transfer_gone") and len(legs(half)) == 1 and legs(half)[0]["book_id"] == M["book"]
+        r = c.delete(f"/api/moves/{half}", headers=M["h"])
+        check(_code(r, 409, "move_gone") and len(legs(half)) == 1 and legs(half)[0]["book_id"] == M["book"]
               and bal(M, "mmk") == m_before,
-              "transfers: undoing a half pair is 409 transfer_gone; the personal leg and the balance stay",
+              "transfers: undoing a half pair is 409 move_gone; the personal leg and the balance stay",
               f"{r.status_code} {r.text[:200]} {legs(half)}")
-        r = c.delete(f"/api/transfers/{half}", headers=D["h"])
+        r = c.delete(f"/api/moves/{half}", headers=D["h"])
         check(_code(r, 403, "not_allowed"), "transfers: someone else undoing a half pair is 403 not_allowed",
               f"{r.status_code} {r.text[:200]}")
 
         # ---- MMK amounts are kept as given (the app shows whole kyat) ----
         r = move(M, "to_family", 1500.4)
         k = r.json() if r.status_code == 200 else {}
-        rows = legs(k.get("transfer_id"))
+        rows = legs(k.get("move_id"))
+        k_per, k_fam = ids(k, "to_family")
         check(r.status_code == 200 and len(rows) == 2 and all(float(x["amount"]) == 1500.4 for x in rows)
-              and listed(M).get(k.get("personal_transaction_id"), {}).get("amount") == 1500.4
-              and listed(M, True).get(k.get("family_transaction_id"), {}).get("amount") == 1500.4,
+              and listed(M).get(k_per, {}).get("amount") == 1500.4
+              and listed(M, True).get(k_fam, {}).get("amount") == 1500.4,
               "transfers: K1500.4 is stored and answered as 1500.4 on both legs", f"{r.status_code} {rows}")
 
-        # ---- R21 (M1): a transfer waits for the books' in-process locks before it takes a pooled connection ----
+        # ---- R21 (M1): a move waits for the books' in-process locks before it takes a pooled connection ----
         async def waits_without_a_connection():
             from fastapi import BackgroundTasks
             import utils
-            from families import transfers as tr
+            import moves
             from sql import db as sqldb
             person = await _person_with_book(M["id"])
             pool = sqldb.get_engine().sync_engine.pool
@@ -2041,26 +2066,28 @@ def section_transfers():
                 release.set()
                 await holder
                 return await task
-            made = await while_family_locked(lambda: tr.create_transfer(person, "to_family", 2, "mmk", datetime.now(UTC),
-                                                                         None, BackgroundTasks()))
-            undone = await while_family_locked(lambda: tr.undo_transfer(person, made["transfer_id"], BackgroundTasks()))
-            return held, made, undone, legs(made["transfer_id"])
+            made = await while_family_locked(lambda: moves.create_move(person, acct(M), wallet(M), 2, datetime.now(UTC),
+                                                                        None, BackgroundTasks()))
+            undone = await while_family_locked(lambda: moves.undo_move(person, made["move_id"], BackgroundTasks()))
+            return held, made, undone, legs(made["move_id"])
         try:
             held, made_t, undone, left = _backend_async(waits_without_a_connection)
         except Exception as e:  # noqa: BLE001
             held, made_t, undone, left = repr(e)[:300], {}, {}, None
-        check(held == [0, 0] and made_t.get("transfer_id") and undone.get("transfer_id") == made_t.get("transfer_id")
+        check(held == [0, 0] and made_t.get("move_id") and undone.get("move_id") == made_t.get("move_id")
               and left == [],
               "transfers: create and undo wait on the books' in-process locks holding no pooled connection, then "
               "complete as usual", (held, made_t, undone, left))
 
-        # ---- who may transfer ----
-        r = move(L, "to_family", 1)
-        check(_code(r, 409, "no_family"), "transfers: outside a family is 409 no_family", f"{r.status_code} {r.text[:200]}")
-        for label, body in (("an unknown direction", {"direction": "sideways"}), ("a zero amount", {"amount": 0}),
-                            ("a negative amount", {"amount": -5}), ("an unknown currency", {"currency": "eur"})):
-            r = c.post("/api/transfers", headers=M["h"],
-                       json={"direction": "to_family", "amount": 1, "currency": "mmk", "date": day} | body)
+        # ---- who may move money ----
+        r = c.post("/api/moves", headers=L["h"], json={"from_account_id": acct(L), "to_account_id": wallet(M),
+                                                        "amount": 1, "date": day})
+        check(_code(r, 404, "account_not_found"), "transfers: outside a family, its wallet is 404 account_not_found",
+              f"{r.status_code} {r.text[:200]}")
+        for label, body in (("a zero amount", {"amount": 0}), ("a negative amount", {"amount": -5}),
+                            ("an unknown field", {"direction": "to_family"})):
+            r = c.post("/api/moves", headers=M["h"], json={"from_account_id": acct(M), "to_account_id": wallet(M),
+                                                            "amount": 1, "date": day} | body)
             check(r.status_code == 422, f"transfers: {label} is 422", f"{r.status_code} {r.text[:200]}")
         r = move(M, "to_family", 1, headers=H(M, True))
         check(r.status_code == 200, "transfers: X-Book doesn't matter (the family is always the caller's own)",
@@ -2071,16 +2098,16 @@ def section_transfers():
               f"{r.status_code} {r.text[:200]}")
 
         # R13: deleting the family removes its legs; the personal legs stay in Mum's history and can't be undone.
-        kept = k.get("transfer_id")
+        kept = k.get("move_id")
         r = c.request("DELETE", "/api/family", headers=M["h"], json={"confirm_name": f"Transfers family {tag}"})
         check(r.status_code == 200, "transfers: Mum deletes the family", f"{r.status_code} {r.text[:200]}")
         rows = legs(kept)
         check(len(rows) == 1 and rows[0]["book_id"] == M["book"],
               "transfers: after the family is deleted Mum's personal leg stays", rows)
         m_before = bal(M, "mmk")
-        r = c.delete(f"/api/transfers/{kept}", headers=M["h"])
-        check(_code(r, 409, "transfer_gone") and len(legs(kept)) == 1 and bal(M, "mmk") == m_before,
-              "transfers: undoing it then is 409 transfer_gone; the leg and Mum's balance are unchanged",
+        r = c.delete(f"/api/moves/{kept}", headers=M["h"])
+        check(_code(r, 409, "move_gone") and len(legs(kept)) == 1 and bal(M, "mmk") == m_before,
+              "transfers: undoing it then is 409 move_gone; the leg and Mum's balance are unchanged",
               f"{r.status_code} {r.text[:200]} {bal(M, 'mmk')} vs {m_before}")
     finally:
         _cleanup_people(made)
@@ -2347,8 +2374,9 @@ def section_notifications():
         # ---- per-entry notices are never sent for a family book ----
         def seed(days_ago, amount, main, sub, desc=None):
             db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, "
-                   "description) VALUES (%s, %s, 'outflow', %s, %s, 'mmk', %s, %s)", str(uuid.uuid4()), book,
-                   db.category_id('outflow', main, sub), amount, noon - timedelta(days=days_ago), desc)
+                   "description, account_id) VALUES (%s, %s, 'outflow', %s, %s, 'mmk', %s, %s, %s)", str(uuid.uuid4()),
+                   book, db.category_id('outflow', main, sub), amount, noon - timedelta(days=days_ago), desc,
+                   db.account_id(book, "mmk"))
         for d in (9, 12, 15, 18, 22, 26):
             seed(d, 10000, "Transportation", "Taxi")
         for d in (27, 57, 87):
@@ -2624,8 +2652,11 @@ def section_ai():
            description=f"DADPAY{tag}")
         r = tx(M, True, description=f"FAMGROCER{tag}", amount=30, for_whom=[gm])
         check(r.status_code == 200, "ai: Mum adds a family entry for Grandma", f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/transfers", headers=D["h"], json={"direction": "to_family", "amount": 250, "currency": "usd",
-                                                           "date": now.isoformat()})
+        wallet = "family_wallet"  # the family's USD wallet is made by the move when it has none
+        mine = c.post("/api/accounts", headers=D["h"], json={"name": "Dad USD", "kind": "cash",
+                                                              "currency": "usd"}).json()["id"]
+        r = c.post("/api/moves", headers=D["h"], json={"from_account_id": mine, "to_account_id": wallet,
+                                                       "amount": 250, "date": now.isoformat()})
         check(r.status_code == 200, "ai: Dad moves $250 into the family wallet", f"{r.status_code} {r.text[:200]}")
 
         # ---- the context, in-process ----

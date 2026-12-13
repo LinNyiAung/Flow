@@ -13,8 +13,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import func, insert, select, update
 
 from category_index import Category, CategoryIndex
-from category_defaults import (DEFAULT_ICON, DEFAULT_TREE, ICON_KEYS, PROTECTED_KEYS, TRANSFER_ICON, TRANSFER_KEYS,
-                               TRANSFER_MAIN_NAME, TRANSFER_MAIN_NAME_MY, TRANSFER_SUB_NAME, TRANSFER_SUB_NAME_MY)
+from category_defaults import (DEFAULT_ICON, DEFAULT_TREE, ICON_KEYS, OWN_MOVE_KEYS, OWN_MOVE_SUB_NAME,
+                               OWN_MOVE_SUB_NAME_MY, PROTECTED_KEYS, TRANSFER_ICON, TRANSFER_KEYS, TRANSFER_MAIN_NAME,
+                               TRANSFER_MAIN_NAME_MY, TRANSFER_SUB_NAME, TRANSFER_SUB_NAME_MY)
 from sql.db import execute, fetch_all, fetch_value, transaction
 from sql.docs import categories_docs, category_rows
 from sql.tables import categories
@@ -34,6 +35,7 @@ async def get_categories_doc(tx_type: str) -> Optional[Dict[str, Any]]:
 
 
 def _transfer_rows(type_: str, main_position: int) -> list:
+    """The built-in "Transfer" main of a type with its two subs: "Family wallet" and "Between my accounts"."""
     main_id = str(uuid.uuid4())
     main_key = TRANSFER_KEYS[type_].split("/")[0]
     return [
@@ -41,6 +43,8 @@ def _transfer_rows(type_: str, main_position: int) -> list:
          "position": main_position, "icon": TRANSFER_ICON, "key": main_key},
         {"id": str(uuid.uuid4()), "type": type_, "parent_id": main_id, "name": TRANSFER_SUB_NAME,
          "name_my": TRANSFER_SUB_NAME_MY, "position": 0, "icon": None, "key": TRANSFER_KEYS[type_]},
+        {"id": str(uuid.uuid4()), "type": type_, "parent_id": main_id, "name": OWN_MOVE_SUB_NAME,
+         "name_my": OWN_MOVE_SUB_NAME_MY, "position": 1, "icon": None, "key": OWN_MOVE_KEYS[type_]},
     ]
 
 

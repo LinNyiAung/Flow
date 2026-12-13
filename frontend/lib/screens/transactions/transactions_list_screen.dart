@@ -9,7 +9,10 @@ import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/transfer_detail_view.dart';
+import 'package:frontend/screens/transactions/move_detail_view.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/utils/entry_account_note.dart';
+import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -32,7 +35,7 @@ import '../transactions/add_transaction_screen.dart'; // Make sure to import thi
 String transactionsNetTotal(List<Transaction> transactions, Currency currency) {
   double net = 0;
   for (final t in transactions) {
-    if (t.currency != currency || t.isTransfer) continue;
+    if (t.currency != currency || t.isMove) continue;
     net += t.type == TransactionType.inflow ? t.amount : -t.amount;
   }
   return formatMoney(net, currency, showPlus: true);
@@ -790,12 +793,12 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     // an alert. The icon tint above still signals direction.
     final moneyColor = isInflow ? scheme.primary : scheme.onSurface;
 
-    // A transfer leg: the transfer icon and label, never its category; in
-    // the family book, who moved the money.
-    final isTransfer = transaction.isTransfer;
+    // A move leg: the move icon and "From → To", never its category; in the
+    // family book, who moved the money.
+    final isMove = transaction.isMove;
     final familyBook = showsFamilyBook(context);
     String? subtitle;
-    if (isTransfer) {
+    if (isMove) {
       final by = transaction.addedBy;
       if (familyBook && by != null) {
         subtitle = localizations.addedByName(
@@ -808,16 +811,26 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       } else if (transaction.parentTransactionId != null) {
         subtitle += ' · ${localizations.autoCreated}';
       }
+      // The account it is on (Personal), or "Paid by (name)" (Family).
+      final account = entryAccountNote(context, localizations, transaction, familyBook: familyBook);
+      if (account != null) subtitle += ' · $account';
     }
 
     return AppListRow(
-      icon: isTransfer ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
-      iconBg: isTransfer
+      icon: isMove ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
+      iconBg: isMove
           ? scheme.secondaryContainer
           : (isInflow ? scheme.primaryContainer : scheme.errorContainer),
-      iconColor: isTransfer ? scheme.onSecondaryContainer : amountColor,
-      title: isTransfer
-          ? transferLabel(localizations, transaction, familyBook: familyBook)
+      iconColor: isMove ? scheme.onSecondaryContainer : amountColor,
+      title: isMove
+          ? moveRouteText(
+              localizations,
+              transaction,
+              familyBook: familyBook,
+              accounts: Provider.of<AccountProvider?>(context)?.accounts ?? const [],
+              siblings: _transactions,
+              family: Provider.of<FamilyProvider?>(context, listen: false),
+            )
           : categoryLabel(context, transaction.subCategory, transaction.subCategoryMy),
       subtitle: subtitle,
       onTap: () => _navigateToEditTransaction(transaction),
@@ -846,11 +859,11 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     final result = await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => EditTransactionScreen(transaction: transaction),
+        builder: (_) => EditTransactionScreen(transaction: transaction, siblings: _transactions),
       ),
     );
 
-    if (result == true || result == 'deleted' || result == TransferDetailView.undoneResult) {
+    if (result == true || result == 'deleted' || result == MoveDetailView.undoneResult) {
       _refreshData();
     }
   }

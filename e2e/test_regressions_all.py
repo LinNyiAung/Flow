@@ -160,8 +160,8 @@ rec("multi extraction: zero-amount item dropped", "PASS" if len(items) == 2 and 
 rec("snapped categories (for review)", "INFO", [(i["description"], i["main_category"], i["sub_category"]) for i in items])
 if items:
     payload = [{k: i[k] for k in ("type", "main_category", "sub_category", "date", "description", "amount", "currency")} for i in items]
-    r = c.post("/api/transactions/batch-create", headers=H(tok4), json=payload)
-    rec("extracted items batch-create successfully", "PASS" if r.status_code == 200 and len(r.json()) == 2 else "FAIL", f"{r.status_code} {r.text[:150]}")
+    r = c.post("/api/transactions/batch-create", headers=H(tok4), json={"transactions": payload})
+    rec("extracted items batch-create successfully", "PASS" if r.status_code == 200 and len(r.json()["transactions"]) == 2 else "FAIL", f"{r.status_code} {r.text[:150]}")
 
 p = os.path.join(HERE, "api_results.json")
 data = json.load(open(p))

@@ -38,7 +38,7 @@ http.Response _refusal(int status, String code, String message) => _json({
       'detail': {'code': code, 'message': message}
     }, status);
 
-Map<String, dynamic> _tx({Map<String, dynamic>? addedBy, List<String>? forWhom, String? transferId}) => {
+Map<String, dynamic> _tx({Map<String, dynamic>? addedBy, List<String>? forWhom, String? moveId}) => {
       'id': 't1',
       'book_id': 'u1',
       'type': 'outflow',
@@ -52,7 +52,8 @@ Map<String, dynamic> _tx({Map<String, dynamic>? addedBy, List<String>? forWhom, 
       'updated_at': '2026-11-10T01:00:00Z',
       if (addedBy != null) 'added_by': addedBy,
       if (forWhom != null) 'for_whom': forWhom,
-      if (transferId != null) 'transfer_id': transferId,
+      if (moveId != null) 'move_id': moveId,
+      if (moveId != null) 'move_kind': 'family_wallet',
     };
 
 Map<String, dynamic> _overview({String role = 'owner', bool readOnly = false}) => {
@@ -183,10 +184,10 @@ void main() {
 
     test('does not fire in Personal mode', () async {
       _respond = (_) => _refusal(409, 'no_family', "You're not in a family.");
-      await _errorOf(() => ApiService.createTransfer(
-            direction: TransferDirection.toFamily,
+      await _errorOf(() => ApiService.createMove(
+            fromAccountId: 'a1',
+            toAccountId: 'family_wallet',
             amount: 1000,
-            currency: Currency.mmk,
             date: DateTime(2026, 11, 10),
           ));
       expect(calls, 0);
@@ -201,7 +202,7 @@ void main() {
   });
 
   group('transactions', () {
-    test('a family entry carries who added it, who it was for and no transfer', () {
+    test('a family entry carries who added it, who it was for and no move', () {
       final t = Transaction.fromJson(_tx(
         addedBy: {'member_id': 'm1', 'display_name': 'Dad'},
         forWhom: ['m2', 'm3'],
@@ -209,19 +210,20 @@ void main() {
       expect(t.addedBy!.memberId, 'm1');
       expect(t.addedBy!.displayName, 'Dad');
       expect(t.forWhom, ['m2', 'm3']);
-      expect(t.transferId, isNull);
-      expect(t.isTransfer, isFalse);
+      expect(t.moveId, isNull);
+      expect(t.isMove, isFalse);
     });
 
-    test('a transfer leg is marked; a personal entry has no family fields', () {
-      final leg = Transaction.fromJson(_tx(transferId: 'tr1', forWhom: []));
-      expect(leg.isTransfer, isTrue);
-      expect(leg.transferId, 'tr1');
+    test('a move leg is marked; a personal entry has no family fields', () {
+      final leg = Transaction.fromJson(_tx(moveId: 'mv1', forWhom: []));
+      expect(leg.isMove, isTrue);
+      expect(leg.moveId, 'mv1');
+      expect(leg.moveKind, 'family_wallet');
 
       final personal = Transaction.fromJson(_tx());
       expect(personal.addedBy, isNull);
       expect(personal.forWhom, isEmpty);
-      expect(personal.isTransfer, isFalse);
+      expect(personal.isMove, isFalse);
     });
 
     test('createTransaction sends for_whom only when given', () async {
@@ -409,43 +411,43 @@ void main() {
       expect(b.rows.last.amount, 40000);
     });
 
-    test('transfers: create and undo', () async {
+    test('moves: create and undo', () async {
       _respond = (r) => r.method == 'POST'
-          ? _json({'transfer_id': 'tr1', 'personal_transaction_id': 'p1', 'family_transaction_id': 'f1'})
-          : _json({'message': 'Transfer undone', 'transfer_id': 'tr1'});
-      final result = await _run(() => ApiService.createTransfer(
-            direction: TransferDirection.toPersonal,
+          ? _json({'move_id': 'mv1', 'kind': 'family_wallet'})
+          : _json({'message': 'Move undone', 'move_id': 'mv1'});
+      final id = await _run(() => ApiService.createMove(
+            fromAccountId: 'family_wallet',
+            toAccountId: 'a2',
             amount: 5000,
-            currency: Currency.mmk,
             date: DateTime(2026, 11, 10, 9, 30),
             description: 'Market cash',
           ));
       final body = jsonDecode(_requests[0].body) as Map;
-      expect(_requests[0].url.path, '/api/transfers');
-      expect(body['direction'], 'to_personal');
-      expect(body['amount'], 5000);
-      expect(body['currency'], 'mmk');
-      expect(body['date'], '2026-11-10T09:30:00.000');
-      expect(body['description'], 'Market cash');
-      expect(result.transferId, 'tr1');
-      expect(result.personalTransactionId, 'p1');
-      expect(result.familyTransactionId, 'f1');
+      expect(_requests[0].url.path, '/api/moves');
+      expect(body, {
+        'from_account_id': 'family_wallet',
+        'to_account_id': 'a2',
+        'amount': 5000,
+        'date': '2026-11-10T09:30:00.000',
+        'description': 'Market cash',
+      });
+      expect(id, 'mv1');
 
-      await _run(() => ApiService.undoTransfer('tr1'));
+      await _run(() => ApiService.undoMove('mv1'));
       expect(_requests[1].method, 'DELETE');
-      expect(_requests[1].url.path, '/api/transfers/tr1');
+      expect(_requests[1].url.path, '/api/moves/mv1');
     });
 
-    test('a refusal keeps its code (transfer_insufficient)', () async {
-      _respond = (_) => _refusal(400, 'transfer_insufficient', 'Not enough money in that wallet.');
-      final error = await _errorOf(() => ApiService.createTransfer(
-            direction: TransferDirection.toFamily,
+    test('a refusal keeps its code and the server\'s message', () async {
+      _respond = (_) => _refusal(409, 'account_archived', 'That account is archived.');
+      final error = await _errorOf(() => ApiService.createMove(
+            fromAccountId: 'a1',
+            toAccountId: 'a2',
             amount: 5000,
-            currency: Currency.mmk,
             date: DateTime(2026, 11, 10),
           )) as ApiException;
-      expect(error.code, 'transfer_insufficient');
-      expect(error.message, 'Not enough money in that wallet.');
+      expect(error.code, 'account_archived');
+      expect(error.message, 'That account is archived.');
     });
   });
 }

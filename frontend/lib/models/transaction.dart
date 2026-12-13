@@ -35,9 +35,24 @@ class Transaction {
   /// Family book: the member ids it was for; empty means Whole family.
   final List<String> forWhom;
 
-  /// Set on each leg of a transfer between a personal wallet and the family
-  /// wallet; null for a normal entry.
-  final String? transferId;
+  /// The account the entry is on. A family-book row never carries a personal
+  /// account: it is the family wallet's id (or null from an older server).
+  final String? accountId;
+
+  /// Set on each leg of a move (between two accounts, or with the family
+  /// wallet); null for a normal entry.
+  final String? moveId;
+
+  /// `own_accounts`, `family_wallet` or `family_payment` on a leg of a move.
+  final String? moveKind;
+
+  /// A family bill paid from a member's account: the payment move's id. Set
+  /// for everyone in the family; the payer's account only reaches the payer
+  /// ([paidFromAccountId]).
+  final String? paidByMoveId;
+
+  /// A family bill's payer account, sent only to the member who paid.
+  final String? paidFromAccountId;
 
   Transaction({
     required this.id,
@@ -59,11 +74,15 @@ class Transaction {
     this.parentTransactionId,
     this.addedBy,
     this.forWhom = const [],
-    this.transferId,
+    this.accountId,
+    this.moveId,
+    this.moveKind,
+    this.paidByMoveId,
+    this.paidFromAccountId,
   });
 
-  /// One leg of a transfer: not income or spending, and it can't be edited.
-  bool get isTransfer => transferId != null;
+  /// One leg of a move: not income or spending, and it can't be edited.
+  bool get isMove => moveId != null;
 
   factory Transaction.fromJson(Map<String, dynamic> json) {
     return Transaction(
@@ -92,7 +111,11 @@ class Transaction {
       forWhom: json['for_whom'] is List
           ? List<String>.unmodifiable((json['for_whom'] as List).whereType<String>())
           : const [],
-      transferId: json['transfer_id'] is String ? json['transfer_id'] as String : null,
+      accountId: json['account_id'] as String?,
+      moveId: json['move_id'] as String?,
+      moveKind: json['move_kind'] as String?,
+      paidByMoveId: json['paid_by_move_id'] as String?,
+      paidFromAccountId: json['paid_from_account_id'] as String?,
     );
   }
 

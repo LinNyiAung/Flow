@@ -9,7 +9,7 @@ How to review:
 - Two categories of the same kind (two main categories, or two sub-categories of the same type) can't share a Myanmar name, and a sub-category can't have the name of a main category other than its own.
 - Don't use " - " or " > " (with spaces) in a name: the app uses them to join main and sub names.
 - Once reviewed, the names can be changed any time in the admin panel (Categories); a change there shows in the app at once. The drafts are only filled where no Myanmar name is set yet, so a name set in the admin panel is never overwritten.
-- The two "Transfer › Family wallet" categories are built in for family-wallet moves; they are not shown in pickers but their names show on transfer entries.
+- The two "Transfer › Family wallet" categories are built in for family-wallet moves, and the two "Transfer › Between my accounts" ones for moves between a person's own accounts; they are not shown in pickers but their names show on transfer entries.
 
 ## Money in (inflow)
 
@@ -68,6 +68,7 @@ How to review:
 |---|---|---|
 | Asset Sale | ပစ္စည်း ရောင်းရငွေ | |
 | Prize / Lottery | ဆုငွေ / ထီ | |
+| Correction / Adjustment | ပြင်ဆင်မှု / ချိန်ညှိမှု | |
 | Other Income | အခြား ဝင်ငွေ | |
 
 ### Transfer — ငွေလွှဲမှု
@@ -75,6 +76,7 @@ How to review:
 | English | Myanmar (draft) | Your suggestion |
 |---|---|---|
 | Family wallet | မိသားစုပိုက်ဆံအိတ် | |
+| Between my accounts | ကိုယ်ပိုင်အကောင့်များအကြား | |
 
 ## Money out (outflow)
 
@@ -194,7 +196,7 @@ How to review:
 
 | English | Myanmar (draft) | Your suggestion |
 |---|---|---|
-| Cash Withdrawal | ငွေသား ထုတ်ယူမှု | |
+| Cash Withdrawal (hidden since accounts: a withdrawal is a move) | ငွေသား ထုတ်ယူမှု | |
 | Currency Exchange Loss | ငွေလဲ ဆုံးရှုံးမှု | |
 | Correction / Adjustment | ပြင်ဆင်မှု / ချိန်ညှိမှု | |
 | Miscellaneous | အထွေထွေ | |
@@ -206,3 +208,4 @@ How to review:
 | English | Myanmar (draft) | Your suggestion |
 |---|---|---|
 | Family wallet | မိသားစုပိုက်ဆံအိတ် | |
+| Between my accounts | ကိုယ်ပိုင်အကောင့်များအကြား | |

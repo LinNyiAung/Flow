@@ -1,0 +1,159 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:frontend/models/account.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:provider/provider.dart';
+
+/// Parses a typed amount ("1,500.50", "-20"); null when it is not a number.
+double? parseAccountAmount(String text) => double.tryParse(text.trim().replaceAll(',', ''));
+
+IconData accountKindIcon(String kind) => switch (kind) {
+      'cash' => Icons.payments_outlined,
+      'mobile_wallet' => Icons.phone_android_rounded,
+      'bank' => Icons.account_balance_outlined,
+      _ => Icons.account_balance_wallet_outlined,
+    };
+
+/// The sheet to add an account, or to edit [account]'s name, type and opening
+/// balance (its currency is chosen when it is added). Saves through
+/// [AccountProvider] and closes; a refusal shows the server's message in it.
+class AccountEditSheet extends StatefulWidget {
+  final Account? account;
+
+  /// The currency a new account starts in (an entry in a currency with no
+  /// account yet); ignored when editing.
+  final Currency? currency;
+
+  const AccountEditSheet({super.key, this.account, this.currency});
+
+  static Future<void> show(BuildContext context, {Account? account, Currency? currency}) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => AccountEditSheet(account: account, currency: currency),
+      );
+
+  @override
+  State<AccountEditSheet> createState() => _AccountEditSheetState();
+}
+
+class _AccountEditSheetState extends State<AccountEditSheet> {
+  late final TextEditingController _name = TextEditingController(text: widget.account?.name ?? '');
+  late final TextEditingController _opening = TextEditingController(
+      text: widget.account == null || widget.account!.openingBalance == 0 ? '' : '${widget.account!.openingBalance}');
+  late String _kind = widget.account?.kind ?? 'cash';
+  late Currency _currency = widget.account?.currencyEnum ?? widget.currency ?? Currency.mmk;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _opening.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final l = AppLocalizations.of(context);
+    final opening = _opening.text.trim().isEmpty ? 0.0 : parseAccountAmount(_opening.text);
+    if (opening == null) {
+      setState(() => _error = l.pleaseEnterAValidAmount);
+      return;
+    }
+    final provider = context.read<AccountProvider>();
+    final navigator = Navigator.of(context);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final account = widget.account;
+      if (account == null) {
+        await provider.create(name: _name.text, kind: _kind, currency: _currency, openingBalance: opening);
+      } else {
+        await provider.update(account.id, name: _name.text, kind: _kind, openingBalance: opening);
+      }
+      if (mounted) navigator.pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.toString().replaceAll('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final editing = widget.account != null;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(editing ? l.accountEdit : l.accountAdd,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              maxLength: 40,
+              decoration: InputDecoration(labelText: l.accountName),
+            ),
+            DropdownButtonFormField<String>(
+              value: _kind,
+              decoration: InputDecoration(labelText: l.accountKind),
+              items: [
+                for (final k in accountKinds)
+                  DropdownMenuItem(
+                    value: k,
+                    child: Row(children: [
+                      Icon(accountKindIcon(k), size: 20),
+                      const SizedBox(width: 10),
+                      Text(l.accountKindName(k)),
+                    ]),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _kind = v ?? _kind),
+            ),
+            if (!editing) ...[
+              const SizedBox(height: 12),
+              DropdownButtonFormField<Currency>(
+                value: _currency,
+                decoration: InputDecoration(labelText: l.currency),
+                items: [
+                  for (final c in Currency.values) DropdownMenuItem(value: c, child: Text(c.name.toUpperCase())),
+                ],
+                onChanged: (v) => setState(() => _currency = v ?? _currency),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _opening,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,\-]'))],
+              decoration: InputDecoration(labelText: l.accountOpeningBalance),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: TextStyle(color: scheme.error)),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(l.save),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

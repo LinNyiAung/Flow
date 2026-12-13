@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/models/account.dart';
 import 'package:frontend/models/app_config.dart';
 import 'package:frontend/models/app_version.dart';
 import 'package:frontend/models/budget.dart';
@@ -1249,6 +1250,7 @@ class ApiService {
     required Currency currency,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
     BookMode? bookOverride,
   }) async {
     // [bookOverride]: the book this one entry goes to when it isn't the
@@ -1270,6 +1272,11 @@ class ApiService {
     // Family book only: who it was for (left out or [] = Whole family).
     if (forWhom != null) {
       body['for_whom'] = forWhom;
+    }
+    // The account it is paid from / received into (`family_wallet` for the
+    // family's wallet); left out, the server picks the default.
+    if (accountId != null) {
+      body['account_id'] = accountId;
     }
     final response = await _client.post(
       Uri.parse('$baseUrl/api/transactions'),
@@ -1412,10 +1419,13 @@ class ApiService {
     Currency? currency, // NEW
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) async {
     final Map<String, dynamic> updateData = {};
     // Family book: null keeps who it was for; [] makes it Whole family.
     if (forWhom != null) updateData['for_whom'] = forWhom;
+    // Null keeps the account; naming one moves the entry to it.
+    if (accountId != null) updateData['account_id'] = accountId;
     if (type != null) updateData['type'] = type.name;
     if (mainCategory != null) updateData['main_category'] = mainCategory;
     if (subCategory != null) updateData['sub_category'] = subCategory;
@@ -1815,6 +1825,101 @@ class ApiService {
       throw apiError(response, 'Failed to delete goal');
     }
   }
+
+  // ---------------------------------------------------------------------
+  // Accounts (cash, mobile wallets, banks). Errors carry the server's
+  // `detail.message` (already in the user's language) and `detail.code`.
+  // ---------------------------------------------------------------------
+
+  static Future<Map<String, dynamic>> _accountCall(
+      Future<http.Response> Function(Map<String, String> headers) send, String fallback) async {
+    final response = await send(await _getHeaders());
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = jsonDecode(response.body);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+    }
+    throw apiError(response, fallback);
+  }
+
+  /// The caller's personal accounts, the last used account per currency, and
+  /// the family wallets (null when not in a family).
+  static Future<AccountsOverview> getAccounts() async => AccountsOverview.fromJson(await _accountCall(
+      (h) => _client.get(Uri.parse('$baseUrl/api/accounts'), headers: h), 'Failed to load accounts'));
+
+  static Future<Account> createAccount({
+    required String name,
+    required String kind,
+    required Currency currency,
+    double openingBalance = 0,
+  }) async =>
+      Account.fromJson(await _accountCall(
+          (h) => _client.post(Uri.parse('$baseUrl/api/accounts'),
+              headers: h,
+              body: jsonEncode({
+                'name': name,
+                'kind': kind,
+                'currency': currency.name,
+                'opening_balance': openingBalance,
+              })),
+          'Failed to create the account'));
+
+  static Future<Account> updateAccount(
+    String id, {
+    String? name,
+    String? kind,
+    double? openingBalance,
+    Currency? currency,
+  }) async =>
+      Account.fromJson(await _accountCall(
+          (h) => _client.patch(Uri.parse('$baseUrl/api/accounts/$id'),
+              headers: h,
+              body: jsonEncode({
+                if (name != null) 'name': name,
+                if (kind != null) 'kind': kind,
+                if (openingBalance != null) 'opening_balance': openingBalance,
+                if (currency != null) 'currency': currency.name,
+              })),
+          'Failed to update the account'));
+
+  /// Puts the non-archived accounts in [ids] order.
+  static Future<void> reorderAccounts(List<String> ids) async {
+    await _accountCall(
+        (h) => _client.put(Uri.parse('$baseUrl/api/accounts/order'), headers: h, body: jsonEncode({'ids': ids})),
+        'Failed to reorder the accounts');
+  }
+
+  static Future<Account> archiveAccount(String id) async => Account.fromJson(await _accountCall(
+      (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/archive'), headers: h), 'Failed to archive the account'));
+
+  static Future<Account> restoreAccount(String id) async => Account.fromJson(await _accountCall(
+      (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/restore'), headers: h), 'Failed to restore the account'));
+
+  /// Deletes an account with no entries (409 with the server's message when it
+  /// has some). Not named `deleteAccount`: that signs the person out for good.
+  static Future<void> deleteMoneyAccount(String id) async {
+    await _accountCall(
+        (h) => _client.delete(Uri.parse('$baseUrl/api/accounts/$id'), headers: h), 'Failed to delete the account');
+  }
+
+  /// Corrects the account's balance to [balance] with an entry for the
+  /// difference (none when it already matched).
+  static Future<SetBalanceResult> setAccountBalance(String id, double balance) async =>
+      SetBalanceResult.fromJson(await _accountCall(
+          (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/set-balance'),
+              headers: h, body: jsonEncode({'balance': balance})),
+          'Failed to set the balance'));
+
+  /// One page of the account's entries, newest first, with the running balance;
+  /// pass the previous page's `next` as [before] for the following page.
+  static Future<AccountHistoryPage> getAccountHistory(String id, {String? before, int limit = 50}) async =>
+      AccountHistoryPage.fromJson(await _accountCall(
+          (h) => _client.get(
+              Uri.parse('$baseUrl/api/accounts/$id/history').replace(queryParameters: {
+                'limit': '$limit',
+                if (before != null) 'before': before,
+              }),
+              headers: h),
+          'Failed to load the account history'));
 
   static Future<ChatResponse> sendChatMessage({
     required String message,
@@ -2274,25 +2379,31 @@ class ApiService {
     }
   }
 
-  static Future<List<Transaction>> batchCreateTransactions({
+  /// Entries and own-account moves in one all-or-nothing call (a move is an
+  /// [ExtractedTransactionData] with both account ids set). Answers what was
+  /// created, as the server reports it.
+  static Future<({List<Transaction> transactions, List<Map<String, dynamic>> moves})> batchCreateTransactions({
     required List<ExtractedTransactionData> transactions,
+    List<ExtractedTransactionData> moves = const [],
     BookMode? bookOverride,
   }) async {
     // [bookOverride]: as for createTransaction (New entry's book chip).
     try {
-      final List<Map<String, dynamic>> transactionsList = transactions
-          .map((tx) => tx.toJson())
-          .toList();
-
       final response = await _client.post(
         Uri.parse('$baseUrl/api/transactions/batch-create'),
         headers: await _getHeaders(book: bookOverride),
-        body: jsonEncode(transactionsList),
+        body: jsonEncode({
+          'transactions': [for (final tx in transactions) tx.toJson()],
+          'moves': [for (final move in moves) move.toMoveJson()],
+        }),
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(response.body);
-        return data.map((json) => Transaction.fromJson(json)).toList();
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        return (
+          transactions: [for (final json in (body['transactions'] as List? ?? const [])) Transaction.fromJson(json)],
+          moves: [for (final json in (body['moves'] as List? ?? const [])) Map<String, dynamic>.from(json as Map)],
+        );
       } else {
         throw apiError(response, 'Failed to create transactions');
       }
@@ -2800,43 +2911,45 @@ class ApiService {
     throw apiError(response, 'Failed to get the family spending');
   }
 
-  // ==================== TRANSFERS ====================
+  // ==================== MOVES ====================
 
-  /// Moves [amount] between the caller's wallet and their family's
-  /// ([direction]); one linked pair of entries. `transfer_insufficient` when
-  /// the source wallet's available balance is too small.
-  static Future<TransferResult> createTransfer({
-    required TransferDirection direction,
+  /// Moves [amount] out of the account [fromAccountId] into [toAccountId]
+  /// (each one of the caller's account ids, or the literal `family_wallet`
+  /// for their family's wallet in the other side's currency). Returns the
+  /// move's id. A refusal keeps its code and the server's own message.
+  static Future<String> createMove({
+    required String fromAccountId,
+    required String toAccountId,
     required double amount,
-    required Currency currency,
     required DateTime date,
     String? description,
   }) async {
     final response = await _client.post(
-      Uri.parse('$baseUrl/api/transfers'),
+      Uri.parse('$baseUrl/api/moves'),
       headers: await _getHeaders(),
       body: jsonEncode({
-        'direction': direction.wireName,
+        'from_account_id': fromAccountId,
+        'to_account_id': toAccountId,
         'amount': amount,
-        'currency': currency.name,
         'date': toWallClockString(date),
         if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
       }),
     );
     if (response.statusCode == 200) {
-      return TransferResult.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+      final body = jsonDecode(response.body);
+      return body is Map && body['move_id'] is String ? body['move_id'] as String : '';
     }
     throw apiError(response, 'Failed to move the money');
   }
 
-  /// Undoes a transfer the caller made: both legs go together.
-  static Future<void> undoTransfer(String transferId) async {
+  /// Undoes a move the caller made: both legs go together.
+  static Future<void> undoMove(String moveId) async {
     final response = await _client.delete(
-      Uri.parse('$baseUrl/api/transfers/$transferId'),
+      Uri.parse('$baseUrl/api/moves/$moveId'),
       headers: await _getHeaders(),
     );
     if (response.statusCode != 200) {
-      throw apiError(response, 'Failed to undo the transfer');
+      throw apiError(response, 'Failed to undo the move');
     }
   }
 

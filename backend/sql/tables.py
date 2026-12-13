@@ -127,9 +127,15 @@ transactions = Table(
     Column("recurrence_end_date", Date),
     Column("recurrence_last_created_date", Date),  # the date of the last occurrence handled
     Column("parent_transaction_id", Text, ForeignKey("transactions.id", ondelete="SET NULL")),
-    # Family book: who recorded it, and the id shared by the two legs of a transfer between books.
+    # Family book: who recorded it.
     Column("added_by_member_id", Text, ForeignKey("family_members.id", ondelete="SET NULL")),
-    Column("transfer_id", Text),
+    # The account the money went into or came out of (an account of the entry's book, in the entry's currency). No
+    # cascade: deleting a book deletes its entries and its accounts in the same statement.
+    Column("account_id", Text, ForeignKey("accounts.id"), nullable=False),
+    # A leg of a move (money moved between accounts, never income or spending): its money_moves row.
+    Column("move_id", Text, ForeignKey("money_moves.id", ondelete="CASCADE"), index=True),
+    # A family entry paid from a member's own account: the move that brought the money into the family wallet.
+    Column("paid_by_move_id", Text, ForeignKey("money_moves.id", ondelete="SET NULL"), index=True),
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("updated_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
@@ -145,8 +151,45 @@ Index("ix_transactions_book_currency", transactions.c.book_id, transactions.c.cu
 Index("ix_transactions_parent_date", transactions.c.parent_transaction_id, transactions.c.date)
 Index("ix_transactions_recurring", transactions.c.recurrence_enabled, postgresql_where=transactions.c.recurrence_enabled)
 Index("ix_transactions_created_at", transactions.c.created_at)
-Index("ix_transactions_transfer_id", transactions.c.transfer_id)
+Index("ix_transactions_account_date", transactions.c.account_id, transactions.c.date)
 Index("ix_transactions_added_by_member_id", transactions.c.added_by_member_id)  # the SET NULL FK's index
+
+# Where a book's money is: a person's cash, mobile wallets and bank accounts, or a family book's wallet (one per
+# currency). An account's balance is its opening balance plus the entries on it (money in minus money out).
+accounts = Table(
+    "accounts", metadata,
+    Column("id", Text, primary_key=True),
+    # No single-column book_id index: ix_accounts_book_position below leads with book_id.
+    _book_fk(index=False),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("currency", Text, nullable=False),
+    Column("opening_balance", MONEY, nullable=False, server_default="0"),
+    Column("position", SmallInteger, nullable=False, server_default="0"),
+    Column("archived_at", TS),
+    Column("last_used_at", TS),  # the last personal entry or move created on it (the default account)
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("kind IN ('cash','mobile_wallet','bank','other','family_wallet')", name="kind"),
+    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
+    CheckConstraint("opening_balance > -1e16 AND opening_balance < 1e16", name="opening_balance_finite"),
+)
+Index("ix_accounts_book_position", accounts.c.book_id, accounts.c.position)
+# Names are unique per book and currency among accounts that aren't archived, ignoring case.
+Index("uq_accounts_book_name", accounts.c.book_id, accounts.c.currency, func.lower(accounts.c.name), unique=True,
+      postgresql_where=accounts.c.archived_at.is_(None))
+Index("uq_accounts_family_wallet", accounts.c.book_id, accounts.c.currency, unique=True,
+      postgresql_where=text("kind = 'family_wallet'"))
+
+# One row per move of money between accounts; its legs are the entries with this move_id.
+money_moves = Table(
+    "money_moves", metadata,
+    Column("id", Text, primary_key=True),
+    Column("kind", Text, nullable=False),
+    # The person who made it. SET NULL: a deleted person's moves keep the legs left in other books.
+    Column("created_by", Text, ForeignKey("users.id", ondelete="SET NULL"), index=True),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("kind IN ('own_accounts','family_wallet','family_payment')", name="kind"),
+)
 
 # Family book. Each family owns one books row (kind 'family'); its transactions, budgets, goals and insights are stored
 # under that book id. family_members.user_id is SET NULL so deleting a person never deletes family history.

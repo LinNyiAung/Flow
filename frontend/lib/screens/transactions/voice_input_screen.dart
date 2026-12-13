@@ -7,11 +7,13 @@ import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/platform/platform_info.dart';
+import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
@@ -25,15 +27,18 @@ import '../../providers/transaction_provider.dart';
 import '../../models/voice_image_models.dart';
 import 'add_transaction_screen.dart';
 import 'voice_extraction.dart';
+import 'voice_move_card.dart';
 import 'voice_retry_hint.dart';
 import 'package:intl/intl.dart';
 
-/// The "Selected total" line: inflows minus outflows of [selected].
+/// The "Selected total" line: inflows minus outflows of the entries in
+/// [selected]. A move is not spending or income, so it never counts.
 ///
 /// In one currency it's the app's money format ("-K5,700", "+$15.50").
 /// Mixed currencies can't share a symbol, so it's the plain number
 /// ("+15.50"), with no sign once it rounds to zero ("0.00", not "-0.00").
 String voiceSelectedTotal(List<ExtractedTransactionData> selected) {
+  selected = [for (final t in selected) if (!t.isMove) t];
   double total = 0;
   for (final t in selected) {
     total += t.type == TransactionType.inflow ? t.amount : -t.amount;
@@ -112,9 +117,19 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     if (initial != null) {
       _extractedData = initial;
       _selected = [for (final t in initial.transactions) t.confidence >= minPreselectedConfidence];
+      _loadAccounts();
       return;
     }
     _requestPermissions();
+  }
+
+  /// A move card names its accounts, so they are read once a reading is here.
+  void _loadAccounts() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final accounts = Provider.of<AccountProvider?>(context, listen: false);
+      if (accounts != null && !accounts.loaded && !accounts.isLoading) accounts.load();
+    });
   }
 
   Future<void> _requestPermissions() async {
@@ -274,6 +289,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         _isProcessing = false;
         _extraction = null;
       });
+      _loadAccounts();
     } catch (e) {
       if (!mounted || !identical(_extraction, extraction)) return;
       final retryable = VoiceExtraction.canRetryAfter(e);
@@ -305,6 +321,30 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       if (i < _selected.length && _selected[i]) list.add(_extractedData!.transactions[i]);
     }
     return list;
+  }
+
+  /// The first ticked move that can't be saved yet (see [voiceMoveProblem]).
+  VoiceMoveProblem? _moveProblem({bool listen = true}) {
+    final accounts = Provider.of<AccountProvider?>(context, listen: listen);
+    for (final t in _selectedTransactions) {
+      if (!t.isMove) continue;
+      final problem = voiceMoveProblem(accounts, t);
+      if (problem != null) return problem;
+    }
+    return null;
+  }
+
+  /// The book the items go to is the family's (a wallet to pay from).
+  bool get _toFamilyBook =>
+      (widget.book ?? ApiService.bookMode) == BookMode.family &&
+      Provider.of<FamilyProvider?>(context, listen: false) != null;
+
+  void _updateItem(int index, ExtractedTransactionData Function(ExtractedTransactionData) change) {
+    final data = _extractedData;
+    if (data == null || index >= data.transactions.length) return;
+    final updated = List<ExtractedTransactionData>.of(data.transactions);
+    updated[index] = change(updated[index]);
+    setState(() => _extractedData = data.copyWith(transactions: updated));
   }
 
   /// Enter or correct the amount of item [index] (required when the AI
@@ -356,16 +396,54 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
       return;
     }
+    final blocked = voiceMoveMessage(AppLocalizations.of(context), _moveProblem(listen: false));
+    if (blocked != null) {
+      setState(() => _error = blocked);
+      return;
+    }
 
+    // Saving starts now, so a second tap while the accounts are read does
+    // nothing; every early return below hands the button back.
     setState(() {
       _isSaving = true;
       _error = null;
     });
 
-    try {
-      // Use batch create endpoint - currencies are already in the extracted data
-      await ApiService.batchCreateTransactions(transactions: selected, bookOverride: _bookOverride);
+    // Each entry's account: the one read or picked, else the default (a
+    // currency with no account asks for one first). In the family book only
+    // the wallet: batch-create makes no family payments (Ruling F-I1).
+    final entries = <ExtractedTransactionData>[];
+    final toFamily = _toFamilyBook;
+    for (final t in selected.where((t) => !t.isMove)) {
+      final account = await AccountPickerField.idForSave(
+        context,
+        currency: t.currency,
+        isFamilyBook: toFamily,
+        selectedId: t.accountId,
+        isIncome: t.type == TransactionType.inflow,
+        walletOnly: true,
+      );
       if (!mounted) return;
+      if (!account.proceed) {
+        setState(() => _isSaving = false);
+        return;
+      }
+      entries.add(t.copyWith(accountId: account.id));
+    }
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
+    final moves = [
+      for (final t in selected.where((t) => t.isMove))
+        t.copyWith(
+          accountId: voiceMoveSides(accounts, t).from,
+          toAccountId: voiceMoveSides(accounts, t).to,
+        ),
+    ];
+
+    try {
+      // One call for the entries and the moves; all or nothing.
+      await ApiService.batchCreateTransactions(transactions: entries, moves: moves, bookOverride: _bookOverride);
+      if (!mounted) return;
+      accounts?.load(); // the balances moved
 
       // Refresh transaction list and balance (of the current book, whichever
       // book the entries went to)
@@ -644,6 +722,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     final data = _extractedData!;
     final selectedCount = _selected.where((s) => s).length;
     final missingAmount = _selectedTransactions.any((t) => t.needsAmount);
+    final moveMessage = voiceMoveMessage(localizations, _moveProblem());
     final family = Provider.of<FamilyProvider?>(context);
 
     return Column(
@@ -726,6 +805,22 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           children: List.generate(data.transactions.length, (index) {
             final t = data.transactions[index];
             final isOn = index < _selected.length ? _selected[index] : true;
+            if (t.isMove) {
+              return VoiceMoveCard(
+                key: VoiceMoveCard.cardKey(index),
+                index: index,
+                item: t,
+                isOn: isOn,
+                busy: _isSaving,
+                onTick: () => setState(() => _selected[index] = !isOn),
+                onAmount: () => _enterAmount(index),
+                onFrom: (id) => _updateItem(index, (m) => m.copyWith(
+                      accountId: id,
+                      toAccountId: m.toAccountId == id ? null : m.toAccountId,
+                    )),
+                onTo: (id) => _updateItem(index, (m) => m.copyWith(toAccountId: id)),
+              );
+            }
             final isInflow = t.type == TransactionType.inflow;
             final amountColor = isInflow ? scheme.primary : scheme.error;
             return Padding(
@@ -845,6 +940,20 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                           ),
                         ),
+                        // The account it is paid from / received into.
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: AccountPickerField(
+                            currency: t.currency,
+                            isFamilyBook: _toFamilyBook,
+                            selectedId: t.accountId,
+                            isIncome: isInflow,
+                            // batch-create makes no family payments: only the wallet (Ruling F-I1)
+                            walletOnly: true,
+                            onChanged: (id) => _updateItem(index, (e) => e.copyWith(accountId: id)),
+                            label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
+                          ),
+                        ),
                         // Chosen in the form (family book): who it was for.
                         if (t.forWhom != null)
                           Padding(
@@ -903,10 +1012,17 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           ),
           SizedBox(height: 8),
         ],
+        if (moveMessage != null) ...[
+          Text(
+            moveMessage,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
+          ),
+          SizedBox(height: 8),
+        ],
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: (_isSaving || selectedCount == 0 || missingAmount) ? null : _saveAllTransactions,
+            onPressed: (_isSaving || selectedCount == 0 || missingAmount || moveMessage != null) ? null : _saveAllTransactions,
             child: _isSaving
                 ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : Text(localizations.saveTransactionButton),

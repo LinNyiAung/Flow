@@ -729,11 +729,11 @@ def t_ai():
     ok("extract-from-text is open to a Free user within the Free entry allowance (10 a month)",
        r.status_code == 200 and r.json().get("amount") == 2.5, f"{r.status_code} {r.text[:150]}")
 
-    r = c.post("/api/transactions/batch-create", headers=H(A), json=[
+    r = c.post("/api/transactions/batch-create", headers=H(A), json={"transactions": [
         {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Coffee & Snacks", "date": iso(now), "amount": 3, "currency": "usd"},
-        {"type": "outflow", "main_category": "Transportation", "sub_category": "Taxi", "date": iso(now), "amount": 7, "currency": "usd"}])
-    ok("batch create", r.status_code == 200 and len(r.json()) == 2, f"{r.status_code} {r.text[:200]}")
-    r = c.post("/api/transactions/batch-create", headers=H(A), json=[])
+        {"type": "outflow", "main_category": "Transportation", "sub_category": "Taxi", "date": iso(now), "amount": 7, "currency": "usd"}]})
+    ok("batch create", r.status_code == 200 and len(r.json()["transactions"]) == 2, f"{r.status_code} {r.text[:200]}")
+    r = c.post("/api/transactions/batch-create", headers=H(A), json={"transactions": []})
     rec("batch create empty list", "INFO", f"{r.status_code} {r.text[:120]}")
 
 
@@ -998,12 +998,12 @@ def t_regression():
     ok("multi-currency budget summary after changes", r.status_code == 200, r.text[:150])
 
     # --- batch-create from AI extraction with a category the extractor might output
-    r = c.post("/api/transactions/batch-create", headers=H(A), json=[
-        {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Restaurants", "date": iso(now), "amount": 9.99, "currency": "usd"}])
+    r = c.post("/api/transactions/batch-create", headers=H(A), json={"transactions": [
+        {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Restaurants", "date": iso(now), "amount": 9.99, "currency": "usd"}]})
     ok("batch-create with valid category", r.status_code == 200, f"{r.status_code} {r.text[:150]}")
-    r = c.post("/api/transactions/batch-create", headers=H(A), json=[
+    r = c.post("/api/transactions/batch-create", headers=H(A), json={"transactions": [
         {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Restaurants", "date": iso(now), "amount": 1, "currency": "usd"},
-        {"type": "outflow", "main_category": "Food", "sub_category": "Lunch", "date": iso(now), "amount": 1, "currency": "usd"}])
+        {"type": "outflow", "main_category": "Food", "sub_category": "Lunch", "date": iso(now), "amount": 1, "currency": "usd"}]})
     rec("batch-create with one invalid category", "INFO", f"{r.status_code} {r.text[:160]}")
     n_after = db.transactions.count_documents({"user_id": S["A_id"], "amount": 1})
     ok("invalid batch is all-or-nothing (no partial insert)", r.status_code == 200 or n_after == 0, f"status={r.status_code}, rows with amount 1: {n_after}")

@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/budget.dart';
 import 'package:frontend/models/custom_insight.dart';
-import 'package:frontend/models/family.dart';
 import 'package:frontend/models/goal.dart';
 import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/report.dart';
@@ -231,11 +230,11 @@ void main() {
       await ApiService.updateTransaction(transactionId: 't1', date: DateTime(2026, 11, 18, 23, 40));
       expect(body(requests.last)['date'], '2026-11-18T23:40:00.000');
 
-      respond = (_) => {'transfer_id': 'tr1'};
-      await ApiService.createTransfer(
-        direction: TransferDirection.toFamily,
+      respond = (_) => {'move_id': 'mv1'};
+      await ApiService.createMove(
+        fromAccountId: 'a1',
+        toAccountId: 'family_wallet',
         amount: 5,
-        currency: Currency.usd,
         date: DateTime(2026, 11, 18, 23, 40),
       );
       expect(body(requests.last)['date'], '2026-11-18T23:40:00.000');

@@ -16,7 +16,10 @@ import 'package:frontend/services/api_service.dart';
 /// - **the family turns out to be gone** (left, removed, deleted): back to
 ///   Personal;
 /// - **a Family-mode request answered `no_family`**: back to Personal, reload
-///   the family, and say why ([showMessage], once per switch).
+///   the family, and say why ([showMessage], once per switch);
+/// - **the person joins, makes or leaves a family** (the known family
+///   changes): [onFamilyChanged], so what depends on it (the family wallet
+///   the accounts list carries) is read again.
 class BookSession {
   final BookModeProvider books;
   final FamilyProvider family;
@@ -30,6 +33,10 @@ class BookSession {
 
   /// "You're no longer in this family", in the app's current language.
   final String Function() noLongerMemberText;
+
+  /// The known family changed (joined, made, left, removed, deleted): not
+  /// called when it first becomes known after sign-in.
+  final VoidCallback? onFamilyChanged;
 
   /// The waits before each retry of a family request that failed before the
   /// family was known; the last one repeats until it works.
@@ -49,11 +56,16 @@ class BookSession {
     required this.resetBookData,
     required this.showMessage,
     required this.noLongerMemberText,
+    this.onFamilyChanged,
     this.familyRetryDelays = defaultFamilyRetryDelays,
   }) : assert(familyRetryDelays.isNotEmpty);
 
   Timer? _familyRetry;
   int _familyRetries = 0;
+
+  /// The family id last seen once the family was known ([_familySeen]).
+  String? _familyId;
+  bool _familySeen = false;
 
   void attach() {
     books.onModeChanged = _onModeChanged;
@@ -78,6 +90,8 @@ class BookSession {
   /// Logout or another account.
   void reset() {
     _cancelFamilyRetry();
+    _familySeen = false;
+    _familyId = null;
     family.reset();
     books.reset();
   }
@@ -91,6 +105,11 @@ class BookSession {
     if (family.loaded) {
       _cancelFamilyRetry();
       books.familyKnown(family.inFamily);
+      final id = family.family?.id;
+      final changed = _familySeen && id != _familyId;
+      _familySeen = true;
+      _familyId = id;
+      if (changed) onFamilyChanged?.call();
       return;
     }
     // The family request failed (network, 5xx, an unexpected answer) before

@@ -258,6 +258,19 @@ def _hold_ticks(ids):
         db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES "
                "('recurring_transactions', %s, %s, now()) ON CONFLICT DO NOTHING", ids["book"],
                today + timedelta(days=offset))
+    # A tick that landed in the gap between the migration creating local_job_runs and the hold above has already run the
+    # parent: occurrences were added and the pointer moved on. That is the job working, not the migration. Only then
+    # (extra children exist) put the fixture back, after checking that the tick started from the migrated pointer: the
+    # first extra child must be the next occurrence after 2026-10-03. With no tick the pointer is left for the checks.
+    extra = db.sql("SELECT date FROM transactions WHERE parent_transaction_id = %s AND id <> %s ORDER BY date",
+                   ids["parent"], ids["child"])
+    if extra:
+        check(extra[0]["date"] == datetime(2026, 11, 3, 9, 15),
+              "migration: a tick that ran before the hold continued from the migrated pointer (its first occurrence is "
+              "2026-11-03 09:15)", extra[:2])
+        db.sql("DELETE FROM transactions WHERE parent_transaction_id = %s AND id <> %s", ids["parent"], ids["child"])
+        db.sql("UPDATE transactions SET recurrence_last_created_date = %s WHERE id = %s", date(2026, 10, 3),
+               ids["parent"])
 
 
 def _check_upgraded(ids, label):

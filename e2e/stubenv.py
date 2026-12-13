@@ -276,6 +276,26 @@ def _canned_json(prompt):
             {"main_category": "Transportation", "allocated_amount": 120, "spent_amount": 0,
              "percentage_used": 0, "is_exceeded": False}],
             "reasoning": "Fake budget based on your recent spending."})
+    # Accounts and moves (Task 6): the user's text carries a marker. STUB_ACCOUNTS answers a move out of "AYA" into
+    # "Cash", an entry paid with "kpay" and an entry on an account nobody has; STUB_LISTED says which of the accounts
+    # named ZedWallet... and ZedArchived... the prompt listed (in the description, "none" for neither).
+    if "STUB_ACCOUNTS" in prompt or "STUB_LISTED" in prompt:
+        def item(**k):
+            return {"kind": "entry", "type": "outflow", "main_category": "Food & Daily Living",
+                    "sub_category": "Groceries", "date": today, "description": "stub", "amount": 1500,
+                    "currency": "mmk", "confidence": 0.9, "reasoning": "stub", "account": "", "to_account": "", **k}
+        move = item(kind="move", type="", main_category="", sub_category="", description="atm", amount=20000,
+                    account="AYA", to_account="Cash")
+        if "STUB_LISTED" in prompt:
+            items = [item(description=",".join(n for n in ("ZedWallet", "ZedArchived") if n in prompt) or "none")]
+        else:
+            items = [item(account="kpay"), move, item(amount=700, account="Mystery Bank")]
+        if '\\"transactions\\"' in prompt or "multiple" in prompt.lower():
+            return json.dumps({"transactions": items, "total_count": len(items), "overall_confidence": 0.8,
+                               "analysis": "stub accounts"})
+        if "STUB_ACCOUNTS_WAVE" in prompt:
+            return json.dumps(item(account="wave"))
+        return json.dumps(move if "STUB_ACCOUNTS" in prompt else items[0])
     if '\\"transactions\\"' in prompt or "multiple" in prompt.lower():
         body = {"transactions": [
             {"type": "expense", "main_category": "Food & Drinks", "sub_category": "Lunch", "date": today,

@@ -1396,28 +1396,61 @@ class AppLocalizations {
       'addedByName': 'Added by {name}',
       'familyFormerName': '{name} (former)',
       'entryNotYoursReason': 'Only the person who added this entry, or an admin, can change it.',
-      'transferTitle': 'Transfer',
+      'transferTitle': 'Move money',
       'transferToFamily': 'Moved to family wallet',
       'transferFromFamily': 'Taken from family wallet',
-      'moveToFamilyWallet': 'Move to family wallet',
-      'takeFromFamilyWallet': 'Take from family wallet',
-      'moveToFamilyHint': "From your wallet into the family's",
-      'takeFromFamilyHint': "From the family's wallet into yours",
       'transferMoveButton': 'Move money',
-      'transferNotIncome': "A transfer isn't income or spending. It only moves money between the two wallets.",
+      'transferNotIncome': 'Moving money isn\'t income or spending. It only shifts it between accounts.',
       'transferDone': 'Money moved.',
-      'transferInsufficient': "There isn't that much money available in the wallet it comes from.",
-      'transferUndoInsufficient': "The money has already been spent or set aside, so this can't be undone.",
-      'transferGone': "This transfer can't be undone: one side of it no longer exists.",
-      'undoTransfer': 'Undo transfer',
-      'undoTransferConfirm': 'Both sides are removed, and the money goes back to the wallet it came from.',
-      'transferUndone': 'Transfer undone.',
-      'transferOnlyMakerUndo': 'Only the person who made this transfer can undo it.',
+      'undoTransfer': 'Undo move',
+      'undoTransferConfirm': 'Both sides are removed, and the money goes back where it came from.',
+      'transferUndone': 'Move undone.',
+      'transferOnlyMakerUndo': 'Only the person who made this move can undo it.',
       'maintenanceTitle': 'Under maintenance',
       'maintenanceBackBy': 'Back by {time}',
       'maintenanceRetry': 'Retry',
       'maintenanceSignIn': 'Sign in',
       'signupsClosedTitle': 'Sign-ups are closed for now',
+      'accountsTitle': 'Accounts',
+      'accountsEmpty': 'No accounts yet. Add your cash, wallets or bank accounts to see what each holds.',
+      'accountAdd': 'Add account',
+      'accountEdit': 'Edit account',
+      'accountName': 'Account name',
+      'accountKind': 'Type',
+      'accountKind_cash': 'Cash',
+      'accountKind_mobile_wallet': 'Mobile wallet',
+      'accountKind_bank': 'Bank',
+      'accountKind_other': 'Other',
+      'accountOpeningBalance': 'Opening balance',
+      'accountArchivedSection': 'Archived ({n})',
+      'accountArchivedTag': 'Archived',
+      'accountArchive': 'Archive',
+      'accountRestore': 'Restore',
+      'accountSetBalance': 'Set real balance',
+      'accountSetBalanceHint': 'Type what this account really holds now. Toe Pwar records a correction for the difference.',
+      'accountRealBalance': 'Real balance',
+      'accountBalanceUpdated': 'Balance updated',
+      'accountDeleteConfirm': 'Delete this account? Only an account with no entries can be deleted.',
+      'accountDeleted': 'Account deleted',
+      'accountTotal': 'Total',
+      'accountFamilyWallet': 'Family wallet',
+      'accountHistoryTitle': '{name} history',
+      'accountHistoryEmpty': 'No entries on this account yet',
+      'accountBalanceAfter': 'Balance {amount}',
+      'accountLoadMore': 'Load more',
+      'accountDragToReorder': 'Drag to reorder',
+      'accountPaidFrom': 'Paid from',
+      'accountReceivedInto': 'Received into',
+      'accountPaidBy': 'Paid by {name}',
+      'moveFrom': 'From',
+      'moveTo': 'To',
+      'moveChooseAccount': 'Choose an account',
+      'moveBetweenMine': 'Between my accounts',
+      'moveMoneyHint': 'Between your accounts, or with the family wallet',
+      'moveIsPaymentNote': 'This paid a family bill. Delete the bill to take the payment back.',
+      'moveNeedsAccounts': 'Add an account first to move money.',
+      'voiceMoveChooseAccounts': 'Choose both accounts for each money move, or untick it, before saving.',
+      'voiceMoveNeedsTwoAccounts': 'Moving money needs two accounts in the same currency. Untick the move to save the rest.',
     },
     'my': {
       // Home Screen
@@ -2712,28 +2745,61 @@ class AppLocalizations {
       'addedByName': '{name} ထည့်ခဲ့သည်',
       'familyFormerName': '{name} (ယခင်အဖွဲ့ဝင်)',
       'entryNotYoursReason': 'ဒီစာရင်းကို ထည့်ခဲ့သူ သို့မဟုတ် စီမံသူသာ ပြင်နိုင်ပါတယ်။',
-      'transferTitle': 'ငွေလွှဲမှု',
+      'transferTitle': 'ငွေရွှေ့ခြင်း',
       'transferToFamily': 'မိသားစုပိုက်ဆံအိတ်သို့ ရွှေ့ထားသည်',
       'transferFromFamily': 'မိသားစုပိုက်ဆံအိတ်မှ ယူထားသည်',
-      'moveToFamilyWallet': 'မိသားစုပိုက်ဆံအိတ်သို့ ရွှေ့ရန်',
-      'takeFromFamilyWallet': 'မိသားစုပိုက်ဆံအိတ်မှ ယူရန်',
-      'moveToFamilyHint': 'သင့်ပိုက်ဆံအိတ်မှ မိသားစုပိုက်ဆံအိတ်သို့',
-      'takeFromFamilyHint': 'မိသားစုပိုက်ဆံအိတ်မှ သင့်ပိုက်ဆံအိတ်သို့',
       'transferMoveButton': 'ငွေရွှေ့မည်',
-      'transferNotIncome': 'ငွေလွှဲမှုသည် ဝင်ငွေ သို့မဟုတ် သုံးငွေ မဟုတ်ပါ။ ပိုက်ဆံအိတ်နှစ်ခုကြား ငွေရွှေ့ရုံသာ ဖြစ်ပါတယ်။',
+      'transferNotIncome': 'ငွေရွှေ့ခြင်းသည် ဝင်ငွေ သို့မဟုတ် သုံးငွေ မဟုတ်ပါ။ အကောင့်များအကြား ငွေရွှေ့ရုံသာ ဖြစ်ပါတယ်။',
       'transferDone': 'ငွေ ရွှေ့ပြီးပါပြီ။',
-      'transferInsufficient': 'ငွေထုတ်မည့် ပိုက်ဆံအိတ်တွင် သုံးနိုင်သောငွေ မလုံလောက်ပါ။',
-      'transferUndoInsufficient': 'ထိုငွေကို သုံးပြီး သို့မဟုတ် ဖယ်ထားပြီး ဖြစ်သဖြင့် ပြန်ရုပ်သိမ်း၍ မရပါ။',
-      'transferGone': 'ဤငွေလွှဲမှု၏ တစ်ဘက်မှာ မရှိတော့သဖြင့် ပြန်ရုပ်သိမ်း၍ မရပါ။',
-      'undoTransfer': 'ငွေလွှဲမှု ပြန်ရုပ်သိမ်းရန်',
-      'undoTransferConfirm': 'နှစ်ဘက်လုံး ပျက်သွားပြီး ငွေက မူလပိုက်ဆံအိတ်ထဲ ပြန်ရောက်ပါမယ်။',
-      'transferUndone': 'ငွေလွှဲမှုကို ပြန်ရုပ်သိမ်းပြီးပါပြီ။',
-      'transferOnlyMakerUndo': 'ဤငွေလွှဲမှုကို ပြုလုပ်သူသာ ပြန်ရုပ်သိမ်းနိုင်ပါတယ်။',
+      'undoTransfer': 'ငွေရွှေ့ခြင်း ပြန်ရုပ်သိမ်းရန်',
+      'undoTransferConfirm': 'နှစ်ဘက်လုံး ပျက်သွားပြီး ငွေက မူလအကောင့်ထဲ ပြန်ရောက်ပါမယ်။',
+      'transferUndone': 'ငွေရွှေ့ခြင်းကို ပြန်ရုပ်သိမ်းပြီးပါပြီ။',
+      'transferOnlyMakerUndo': 'ဤငွေရွှေ့ခြင်းကို ပြုလုပ်သူသာ ပြန်ရုပ်သိမ်းနိုင်ပါတယ်။',
       'maintenanceTitle': 'ပြုပြင်ထိန်းသိမ်းနေပါသည်',
       'maintenanceBackBy': '{time} တွင် ပြန်လည်အသုံးပြုနိုင်ပါမည်',
       'maintenanceRetry': 'ပြန်စစ်ကြည့်ရန်',
       'maintenanceSignIn': 'အကောင့်ဝင်ရန်',
       'signupsClosedTitle': 'အကောင့်သစ်ဖွင့်ခြင်းကို ယာယီရပ်ထားပါသည်',
+      'accountsTitle': 'အကောင့်များ',
+      'accountsEmpty': 'အကောင့် မရှိသေးပါ။ ကိုယ့်ငွေသား၊ ပိုက်ဆံအိတ်၊ ဘဏ်အကောင့်တွေကို ထည့်ပြီး တစ်ခုချင်း ဘယ်လောက်ရှိလဲ ကြည့်နိုင်ပါတယ်။',
+      'accountAdd': 'အကောင့်ထည့်ရန်',
+      'accountEdit': 'အကောင့်ပြင်ရန်',
+      'accountName': 'အကောင့်အမည်',
+      'accountKind': 'အမျိုးအစား',
+      'accountKind_cash': 'ငွေသား',
+      'accountKind_mobile_wallet': 'မိုဘိုင်းပိုက်ဆံအိတ်',
+      'accountKind_bank': 'ဘဏ်',
+      'accountKind_other': 'အခြား',
+      'accountOpeningBalance': 'စတင်လက်ကျန်ငွေ',
+      'accountArchivedSection': 'သိမ်းထားသော ({n})',
+      'accountArchivedTag': 'သိမ်းထားသော',
+      'accountArchive': 'သိမ်းထားရန်',
+      'accountRestore': 'ပြန်ထုတ်ရန်',
+      'accountSetBalance': 'လက်ကျန်ငွေ အမှန် သတ်မှတ်ရန်',
+      'accountSetBalanceHint': 'ဤအကောင့်ထဲ အခုတကယ်ရှိတဲ့ ငွေပမာဏကို ရိုက်ထည့်ပါ။ ကွာနေတဲ့ပမာဏကို တိုးပွားက ပြင်ဆင်မှုအဖြစ် မှတ်ပေးပါမယ်။',
+      'accountRealBalance': 'အမှန်လက်ကျန်ငွေ',
+      'accountBalanceUpdated': 'လက်ကျန်ငွေ ပြင်ပြီးပါပြီ',
+      'accountDeleteConfirm': 'ဤအကောင့်ကို ဖျက်မလား။ မှတ်တမ်း မရှိသေးသော အကောင့်ကိုသာ ဖျက်နိုင်ပါတယ်။',
+      'accountDeleted': 'အကောင့်ကို ဖျက်ပြီးပါပြီ',
+      'accountTotal': 'စုစုပေါင်း',
+      'accountFamilyWallet': 'မိသားစု ပိုက်ဆံအိတ်',
+      'accountHistoryTitle': '{name} မှတ်တမ်း',
+      'accountHistoryEmpty': 'ဤအကောင့်တွင် မှတ်တမ်း မရှိသေးပါ',
+      'accountBalanceAfter': 'လက်ကျန် {amount}',
+      'accountLoadMore': 'ထပ်ကြည့်ရန်',
+      'accountDragToReorder': 'ဆွဲ၍ အစီအစဉ်ပြောင်းရန်',
+      'accountPaidFrom': 'ပေးချေသည့်အကောင့်',
+      'accountReceivedInto': 'ငွေဝင်သည့်အကောင့်',
+      'accountPaidBy': '{name} မှ ပေးချေထားသည်',
+      'moveFrom': 'ငွေထုတ်မည့်အကောင့်',
+      'moveTo': 'ငွေလက်ခံမည့်အကောင့်',
+      'moveChooseAccount': 'အကောင့် ရွေးပါ',
+      'moveBetweenMine': 'ကိုယ်ပိုင်အကောင့်များအကြား',
+      'moveMoneyHint': 'သင့်အကောင့်များအကြား၊ သို့မဟုတ် မိသားစုပိုက်ဆံအိတ်နှင့်',
+      'moveIsPaymentNote': 'ဤငွေသည် မိသားစုဘေလ်တစ်ခုကို ပေးချေထားခြင်း ဖြစ်ပါတယ်။ ပြန်ရုပ်သိမ်းချင်ရင် ထိုဘေလ်ကို ဖျက်ပါ။',
+      'moveNeedsAccounts': 'ငွေရွှေ့ရန် အကောင့်တစ်ခု အရင်ထည့်ပါ။',
+      'voiceMoveChooseAccounts': 'ငွေရွှေ့မှုတစ်ခုချင်းစီအတွက် အကောင့်နှစ်ခုလုံးကို ရွေးပါ၊ ဒါမှမဟုတ် အမှန်ခြစ်ကို ဖြုတ်ပြီးမှ သိမ်းပါ။',
+      'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
     }
   };
 
@@ -3120,6 +3186,31 @@ class AppLocalizations {
   String get maintenanceRetry => translate('maintenanceRetry');
   String get maintenanceSignIn => translate('maintenanceSignIn');
   String get signupsClosedTitle => translate('signupsClosedTitle');
+  String get accountsTitle => translate('accountsTitle');
+  String get accountsEmpty => translate('accountsEmpty');
+  String get accountAdd => translate('accountAdd');
+  String get accountEdit => translate('accountEdit');
+  String get accountName => translate('accountName');
+  String get accountKind => translate('accountKind');
+  String get accountOpeningBalance => translate('accountOpeningBalance');
+  String get accountArchive => translate('accountArchive');
+  String get accountArchivedTag => translate('accountArchivedTag');
+  String get accountRestore => translate('accountRestore');
+  String get accountSetBalance => translate('accountSetBalance');
+  String get accountSetBalanceHint => translate('accountSetBalanceHint');
+  String get accountRealBalance => translate('accountRealBalance');
+  String get accountBalanceUpdated => translate('accountBalanceUpdated');
+  String get accountDeleteConfirm => translate('accountDeleteConfirm');
+  String get accountDeleted => translate('accountDeleted');
+  String get accountTotal => translate('accountTotal');
+  String get accountFamilyWallet => translate('accountFamilyWallet');
+  String get accountHistoryEmpty => translate('accountHistoryEmpty');
+  String get accountLoadMore => translate('accountLoadMore');
+  String get accountDragToReorder => translate('accountDragToReorder');
+  String accountKindName(String kind) => translate('accountKind_$kind');
+  String accountArchivedSection(int n) => translate('accountArchivedSection').replaceAll('{n}', '$n');
+  String accountHistoryTitle(String name) => translate('accountHistoryTitle').replaceAll('{name}', name);
+  String accountBalanceAfter(String amount) => translate('accountBalanceAfter').replaceAll('{amount}', amount);
   String get dataConfidence => translate('dataConfidence');
   String get highConfidence => translate('highConfidence');
   String get moderateConfidence => translate('moderateConfidence');
@@ -4178,26 +4269,31 @@ class AppLocalizations {
 
   /// A transfer leg's label: money that came out of the family wallet.
   String get transferFromFamily => translate('transferFromFamily');
-  String get moveToFamilyWallet => translate('moveToFamilyWallet');
-  String get takeFromFamilyWallet => translate('takeFromFamilyWallet');
-  String get moveToFamilyHint => translate('moveToFamilyHint');
-  String get takeFromFamilyHint => translate('takeFromFamilyHint');
   String get transferMoveButton => translate('transferMoveButton');
   String get transferNotIncome => translate('transferNotIncome');
   String get transferDone => translate('transferDone');
-
-  /// `transfer_insufficient` on a new transfer.
-  String get transferInsufficient => translate('transferInsufficient');
-
-  /// `transfer_insufficient` on Undo: the destination already used the money.
-  String get transferUndoInsufficient => translate('transferUndoInsufficient');
-
-  /// `transfer_gone`: one leg no longer exists.
-  String get transferGone => translate('transferGone');
   String get undoTransfer => translate('undoTransfer');
   String get undoTransferConfirm => translate('undoTransferConfirm');
   String get transferUndone => translate('transferUndone');
   String get transferOnlyMakerUndo => translate('transferOnlyMakerUndo');
+
+  // ---- Choosing an account, and moving money ----
+  String get accountPaidFrom => translate('accountPaidFrom');
+  String get accountReceivedInto => translate('accountReceivedInto');
+
+  /// A family bill a member paid from their own account: "Paid by Aye".
+  String accountPaidBy(String name) => translate('accountPaidBy').replaceAll('{name}', name);
+  String get moveFrom => translate('moveFrom');
+  String get moveTo => translate('moveTo');
+  String get moveChooseAccount => translate('moveChooseAccount');
+  String get moveBetweenMine => translate('moveBetweenMine');
+  String get moveMoneyHint => translate('moveMoneyHint');
+
+  /// Shown on a family bill's payment: it is undone by deleting the bill.
+  String get moveIsPaymentNote => translate('moveIsPaymentNote');
+  String get moveNeedsAccounts => translate('moveNeedsAccounts');
+  String get voiceMoveChooseAccounts => translate('voiceMoveChooseAccounts');
+  String get voiceMoveNeedsTwoAccounts => translate('voiceMoveNeedsTwoAccounts');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

@@ -4480,7 +4480,8 @@ async def _transaction_inprocess_checks(uid):
         # --- explicit closed schemas
         item = tr._TX_ITEM_SCHEMA
         multi = tr._MULTI_JSON_SCHEMA
-        fields = {"type", "main_category", "sub_category", "date", "description", "amount", "currency", "confidence", "reasoning"}
+        fields = {"kind", "type", "main_category", "sub_category", "date", "description", "amount", "currency", "account",
+                  "to_account", "confidence", "reasoning"}
         check(item.get("additionalProperties") is False and set(item["required"]) == fields and set(item["properties"]) == fields
               and multi.get("additionalProperties") is False and multi["properties"]["transactions"]["items"] is not None
               and multi["properties"]["transactions"]["items"].get("additionalProperties") is False

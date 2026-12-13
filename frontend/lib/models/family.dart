@@ -240,30 +240,3 @@ class FamilyOverview {
     );
   }
 }
-
-/// Which way a transfer moves money.
-enum TransferDirection {
-  /// Out of the caller's wallet into the family's.
-  toFamily('to_family'),
-
-  /// Out of the family's wallet into the caller's.
-  toPersonal('to_personal');
-
-  final String wireName;
-  const TransferDirection(this.wireName);
-}
-
-/// The answer of `POST /api/transfers`: the transfer and its two legs.
-class TransferResult {
-  final String transferId;
-  final String? personalTransactionId;
-  final String? familyTransactionId;
-
-  const TransferResult({required this.transferId, this.personalTransactionId, this.familyTransactionId});
-
-  factory TransferResult.fromJson(Map<String, dynamic> json) => TransferResult(
-        transferId: json['transfer_id'] as String,
-        personalTransactionId: _string(json['personal_transaction_id']),
-        familyTransactionId: _string(json['family_transaction_id']),
-      );
-}

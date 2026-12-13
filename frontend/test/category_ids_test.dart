@@ -98,6 +98,7 @@ class _RecordingTransactions extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
     BookMode? bookOverride,
   }) async {
     calls++;
@@ -130,6 +131,7 @@ class _RecordingUpdates extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) async {
     calls++;
     main = mainCategory;
@@ -294,7 +296,7 @@ void main() {
       requests = [];
       ApiService.httpClientOverride = MockClient((request) async {
         requests.add(request);
-        final payload = request.url.path.endsWith('batch-create') ? [_txJson()] : _txJson();
+        final payload = request.url.path.endsWith('batch-create') ? {'transactions': [_txJson()], 'moves': []} : _txJson();
         return http.Response(jsonEncode(payload), 200, headers: {'content-type': 'application/json'});
       });
       ApiService.timezoneOverride = () async => 'Asia/Yangon';
@@ -350,7 +352,9 @@ void main() {
           confidence: 1,
         ),
       ]);
-      final list = jsonDecode(requests.last.body) as List;
+      final body = jsonDecode(requests.last.body) as Map;
+      expect(body['moves'], isEmpty);
+      final list = body['transactions'] as List;
       expect((list.single as Map)['category_id'], 'sub-rest');
       expect((list.single as Map)['sub_category'], 'Restaurants');
     });

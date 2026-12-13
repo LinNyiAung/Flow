@@ -5,8 +5,10 @@ import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -40,8 +42,9 @@ const double _kPinnedHeaderSlack = 36;
 /// amount label and amount) at [textScaler]. Only the text parts grow with
 /// the text scale; paddings stay fixed. ≈190 dp at scale 1.0. [withBookChip]:
 /// the "Adding to" chip above them (members of a family), ≈39 dp more.
+/// [withAccountField]: the "Paid from" field under the currency chips, ≈66 dp.
 @visibleForTesting
-double estimatedEntryHeaderHeight(TextScaler textScaler, {bool withBookChip = false}) {
+double estimatedEntryHeaderHeight(TextScaler textScaler, {bool withBookChip = false, bool withAccountField = false}) {
   // Toggle padding (4+4+10+10) + chip padding (7+7) + gaps (12 + 14 + 6 + 8)
   // + top padding 4.
   const fixed = 28.0 + 14.0 + 40.0 + 4.0;
@@ -52,15 +55,18 @@ double estimatedEntryHeaderHeight(TextScaler textScaler, {bool withBookChip = fa
       textScaler.scale(42);
   // Book chip: padding 6+6 and a 10 dp gap below, plus a 13 pt line.
   final chip = withBookChip ? 22.0 + textScaler.scale(13) * 1.3 : 0.0;
-  return fixed + text * 1.3 + chip;
+  final account = withAccountField ? 66.0 + textScaler.scale(15) * 0.3 : 0.0;
+  return fixed + text * 1.3 + chip + account;
 }
 
 /// Minimum body height for pinning the type toggle + amount above the
 /// scrolling area: header + full keypad + breathing room (≈460 dp at text
 /// scale 1.0; larger text needs more room, else everything scrolls).
 @visibleForTesting
-double pinnedHeaderMinHeight(TextScaler textScaler, {bool withBookChip = false}) =>
-    estimatedEntryHeaderHeight(textScaler, withBookChip: withBookChip) + _kKeypadHeight + _kPinnedHeaderSlack;
+double pinnedHeaderMinHeight(TextScaler textScaler, {bool withBookChip = false, bool withAccountField = false}) =>
+    estimatedEntryHeaderHeight(textScaler, withBookChip: withBookChip, withAccountField: withAccountField) +
+    _kKeypadHeight +
+    _kPinnedHeaderSlack;
 
 // Extension for safely finding an element in a list
 extension FirstWhereOrNullExtension<E> on Iterable<E> {
@@ -129,6 +135,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   List<String> _forWhom = const [];
 
   Currency _selectedCurrency = Currency.usd;
+
+  /// The account the person picked (an account id or `family_wallet`); null
+  /// is the default for the currency and book, re-picked whenever either
+  /// changes.
+  String? _accountId;
 
   String _amountText = '';
 
@@ -306,6 +317,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final family = Provider.of<FamilyProvider?>(context, listen: listen);
     return family != null && family.inFamily ? family : null;
   }
+
+  /// Whether this entry goes to the family book (a family and the chip on it).
+  bool _entryInFamilyBook() => _familyOrNull() != null && _targetBook() == BookMode.family;
+
+  /// The account field: not for a draft (its review screen saves it), and only
+  /// where the accounts are in the tree.
+  bool _showsAccountField() => !_isDraft && Provider.of<AccountProvider?>(context) != null;
 
   Future<void> _goVoice() async {
     if (showIfPaused(context, 'voice')) return;
@@ -656,7 +674,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             // with the text scale, so the threshold does too (otherwise the
             // scroll area could end up smaller than the keypad).
             _headerPinned = constraints.maxHeight >=
-                pinnedHeaderMinHeight(MediaQuery.textScalerOf(context), withBookChip: _familyOrNull() != null);
+                pinnedHeaderMinHeight(MediaQuery.textScalerOf(context),
+                    withBookChip: _familyOrNull() != null, withAccountField: _showsAccountField());
             if (_headerPinned) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -700,7 +719,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         button: !_isDraft,
         child: InkWell(
           key: AddTransactionScreen.bookChipKey,
-          onTap: _isDraft ? null : () => setState(() => _flippedBook = toFamily ? BookMode.personal : BookMode.family),
+          onTap: _isDraft
+              ? null
+              : () => setState(() {
+                    _flippedBook = toFamily ? BookMode.personal : BookMode.family;
+                    _accountId = null; // the other book has its own default
+                  }),
           borderRadius: BorderRadius.circular(20),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -771,6 +795,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                 spacing: 8,
                 children: _kCurrencyOrder.map((currency) => _currencyPill(currency)).toList(),
               ),
+              if (_showsAccountField()) ...[
+                const SizedBox(height: 10),
+                AccountPickerField(
+                  currency: _selectedCurrency,
+                  isFamilyBook: _entryInFamilyBook(),
+                  selectedId: _accountId,
+                  isIncome: _selectedType == TransactionType.inflow,
+                  onChanged: (id) => setState(() => _accountId = id),
+                  label: _selectedType == TransactionType.inflow
+                      ? localizations.accountReceivedInto
+                      : localizations.accountPaidFrom,
+                ),
+              ],
 
               // Amount display
               Padding(
@@ -1099,7 +1136,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final selected = _selectedCurrency == currency;
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
-      onTap: () => setState(() => _selectedCurrency = currency),
+      onTap: () => setState(() {
+        if (currency != _selectedCurrency) _accountId = null; // re-pick the default
+        _selectedCurrency = currency;
+      }),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -1326,6 +1366,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
     setState(() {
       _selectedCurrency = targetCurrency;
+      _accountId = null;
       _amountText = _formatAmountForField(convertedAmount);
     });
 
@@ -1395,6 +1436,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
+    // A personal entry in a currency with no account asks for one first.
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
+    final account = await AccountPickerField.idForSave(
+      context,
+      currency: _selectedCurrency,
+      isFamilyBook: toFamily && family != null,
+      selectedId: _accountId,
+      isIncome: _selectedType == TransactionType.inflow,
+    );
+    if (!account.proceed || !mounted) return;
+
     setState(() {
       _isSaving = true;
       _saveError = null;
@@ -1414,10 +1466,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       currency: _selectedCurrency,
       context: context,
       recurrence: _recurrence,
+      accountId: account.id,
     );
     if (!mounted) return;
 
     if (success) {
+      // The balances moved (and the server remembers the account used).
+      accounts?.load();
       Navigator.pop(context, true);
     } else {
       setState(() {

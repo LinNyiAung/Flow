@@ -6,7 +6,9 @@ import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
-import 'package:frontend/screens/transactions/transfer_detail_view.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/screens/transactions/move_detail_view.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
@@ -38,7 +40,11 @@ extension FirstWhereOrNullExtension<E> on Iterable<E> {
 class EditTransactionScreen extends StatefulWidget {
   final Transaction transaction; // The transaction to be edited
 
-  EditTransactionScreen({required this.transaction});
+  /// The other entries on the list it was opened from: a move's other leg is
+  /// among them (for its "From → To").
+  final List<Transaction> siblings;
+
+  EditTransactionScreen({required this.transaction, this.siblings = const []});
 
   @override
   _EditTransactionScreenState createState() => _EditTransactionScreenState();
@@ -79,12 +85,21 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// only when it differs from the entry's.
   late List<String> _forWhom;
 
+  /// The account the form holds: an account id, `family_wallet`, or null for
+  /// the default in the current currency (re-picked when the currency changes).
+  String? _accountId;
+
+  /// What the entry shows when the form opens (see [_openingAccountId]).
+  String? _openingAccount;
+
   @override
   void initState() {
     super.initState();
     _forWhom = widget.transaction.forWhom;
-    // A transfer opens read-only (TransferDetailView): no form, no categories.
-    if (widget.transaction.isTransfer) {
+    _openingAccount = _openingAccountId();
+    _accountId = _openingAccount;
+    // A move opens read-only (MoveDetailView): no form, no categories.
+    if (widget.transaction.isMove) {
       _amountText = '';
       _descriptionController = TextEditingController();
       _selectedType = widget.transaction.type;
@@ -525,6 +540,64 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
+  /// The account the entry opens on. Personal book: its account. Family book:
+  /// the payer's own account when I paid it (the response's `account_id` is the
+  /// wallet; sending it back would drop the payment), else the family wallet.
+  String? _openingAccountId() {
+    final t = widget.transaction;
+    if (!showsFamilyBook(context, listen: false)) return t.accountId;
+    return t.paidFromAccountId ?? familyWalletId;
+  }
+
+  /// The account to hold after the currency changed to [currency]: null is the
+  /// default (the personal default, or the family wallet). The payer of a family
+  /// bill keeps the payment by moving to their own non-archived account in the
+  /// new currency (the server moves both legs); with none, the field falls back
+  /// to the Family wallet, which drops the payment, and says so by showing it.
+  String? _accountForNewCurrency(Currency currency) {
+    if (widget.transaction.paidFromAccountId == null || !showsFamilyBook(context, listen: false)) return null;
+    return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.name)?.id;
+  }
+
+  /// Whether I may choose this family entry's account: I paid it from my own
+  /// account, or I added it and it is on the wallet.
+  bool _mayPickFamilyAccount() {
+    final t = widget.transaction;
+    if (t.paidFromAccountId != null) return true;
+    if (t.paidByMoveId != null) return false; // another member's payment
+    final me = Provider.of<FamilyProvider?>(context, listen: false)?.me?.id;
+    return me != null && t.addedBy?.memberId == me;
+  }
+
+  /// "Paid from" / "Received into" (personal book, and the family entries I may
+  /// choose for), or "Paid by (name)" on another member's payment; nothing
+  /// without the accounts in the tree or where there is nothing to show.
+  Widget _accountSection(AppLocalizations l) {
+    if (Provider.of<AccountProvider?>(context) == null) return const SizedBox.shrink();
+    final familyBook = showsFamilyBook(context);
+    final t = widget.transaction;
+    final label = _selectedType == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom;
+    if (familyBook) {
+      final family = Provider.of<FamilyProvider?>(context);
+      final canChange = !(family?.readOnly ?? false) && canChangeEntry(t, familyBook: true, family: family);
+      if (t.paidByMoveId != null && t.paidFromAccountId == null && t.addedBy != null) {
+        return Padding(padding: const EdgeInsets.only(top: 14), child: PaidByLine(name: memberRefName(l, t.addedBy!, family)));
+      }
+      if (!canChange || !_mayPickFamilyAccount()) return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: AccountPickerField(
+        currency: _selectedCurrency,
+        isFamilyBook: familyBook,
+        selectedId: _accountId,
+        isIncome: _selectedType == TransactionType.inflow,
+        onChanged: (id) => setState(() => _accountId = id),
+        label: label,
+      ),
+    );
+  }
+
   /// "Added by (name)" (family entries) and, when the entry can't be
   /// changed, why: a short block above the form.
   Widget _entryInfo(AppLocalizations l, ColorScheme scheme, {String? addedBy, String? lockReason}) {
@@ -556,8 +629,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Transfers can't be edited: a read-only view, with Undo for its maker.
-    if (widget.transaction.isTransfer) return TransferDetailView(transaction: widget.transaction);
+    // Moves can't be edited: a read-only view, with Undo for its maker.
+    if (widget.transaction.isMove) {
+      return MoveDetailView(transaction: widget.transaction, siblings: widget.siblings);
+    }
 
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
@@ -661,6 +736,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                   ],
                 ),
               ),
+
+              _accountSection(localizations),
 
               SizedBox(height: 14),
 
@@ -1223,6 +1300,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     // ONLY UPDATE LOCAL STATE - don't save to backend
     setState(() {
       _selectedCurrency = targetCurrency;
+      // Another currency needs another account: re-pick its default (back in
+      // the entry's own currency, its own account again).
+      _accountId = targetCurrency == widget.transaction.currency ? _openingAccount : _accountForNewCurrency(targetCurrency);
       _amountText = _formatAmountForField(convertedAmount);
     });
 
@@ -1319,6 +1399,25 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
+    // The account, only when it changed (or a payer's own: never the wallet's
+    // id, which would drop their payment); a personal entry moved to a
+    // currency with no account asks for one first.
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
+    final inFamilyBook = showsFamilyBook(context, listen: false);
+    String? accountToSend;
+    final payer = inFamilyBook && widget.transaction.paidFromAccountId != null;
+    if (accounts != null && (!inFamilyBook || _mayPickFamilyAccount()) && (payer || _accountId != _openingAccount)) {
+      final chosen = await AccountPickerField.idForSave(
+        context,
+        currency: _selectedCurrency,
+        isFamilyBook: inFamilyBook,
+        selectedId: _accountId,
+        isIncome: _selectedType == TransactionType.inflow,
+      );
+      if (!chosen.proceed || !mounted) return;
+      if (chosen.id != null && (payer || chosen.id != _openingAccount)) accountToSend = chosen.id;
+    }
+
     TransactionRecurrence? recurrenceToSend;
     if (widget.transaction.parentTransactionId != null) {
       // Auto-created child of a recurring transaction: its recurrence can't
@@ -1360,10 +1459,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       context: context,
       recurrence: recurrenceToSend,
       forWhom: forWhomToSend,
+      accountId: accountToSend,
     );
     if (!mounted) return;
 
     if (success) {
+      accounts?.load();
       Navigator.pop(context, true);
     } else {
       setState(() {
@@ -1440,12 +1541,14 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   Future<bool> _deleteTransaction() async {
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
     final success = await transactionProvider.deleteTransaction(
       widget.transaction.id,
       context: context,
     );
 
     if (success) {
+      accounts?.load();
       if (mounted) {
         setState(() {
           _isDeleting = false;

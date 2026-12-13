@@ -152,6 +152,9 @@ class TransactionCreate(BaseModel):
     currency: Currency = Currency.USD  # NEW
     # Family book: the member ids it was for (None or [] = Whole family). Must be empty in a personal book.
     for_whom: Optional[List[str]] = _Field(default=None, max_length=100)
+    # The account the entry is on (one of the caller's own in a personal book; in a family book the wallet in the
+    # entry's currency). Left out: the book's default account in the currency.
+    account_id: Optional[str] = None
 
 class TransactionUpdate(BaseModel):
     type: Optional[TransactionType] = None
@@ -165,6 +168,7 @@ class TransactionUpdate(BaseModel):
     currency: Optional[Currency] = None  # NEW
     # Family book: None (left out) keeps who it was for; [] makes it Whole family.
     for_whom: Optional[List[str]] = _Field(default=None, max_length=100)
+    account_id: Optional[str] = None  # None (left out) keeps the account
 
 
 class AddedBy(BaseModel):
@@ -194,8 +198,13 @@ class TransactionResponse(BaseModel):
     # Family book: who recorded it (null in a personal book or when not recorded) and who it was for ([] = Whole family).
     added_by: Optional[AddedBy] = None
     for_whom: List[str] = []
-    # A leg of a transfer between a personal wallet and the family wallet (null for a normal entry).
-    transfer_id: Optional[str] = None
+    # The account the entry is on; for a leg of a move, the move and its kind; for a family bill paid from a personal
+    # account, the payment's move (paid_from_account_id is set only for the member who paid, from Task 5 on).
+    account_id: Optional[str] = None
+    move_id: Optional[str] = None
+    move_kind: Optional[str] = None
+    paid_by_move_id: Optional[str] = None
+    paid_from_account_id: Optional[str] = None
 
 class CategorySubResponse(BaseModel):
     id: str
@@ -222,6 +231,11 @@ class TransactionExtraction(BaseModel):
     currency: Currency = Currency.USD  # NEW
     confidence: float
     reasoning: Optional[str] = None
+    # "move": money moved between two of the person's own accounts (type and categories are then ""). The ids are the
+    # accounts the AI named, when they match one of theirs; always null in a family book, which never lists accounts.
+    kind: str = "entry"
+    account_id: Optional[str] = None
+    to_account_id: Optional[str] = None
 
 class TextExtractionRequest(BaseModel):
     # At most about 7 minutes of speech (every character is paid for in the prompt).

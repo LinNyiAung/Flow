@@ -94,6 +94,7 @@ class TransactionProvider with ChangeNotifier {
   BuildContext? context,
   TransactionRecurrence? recurrence,
   List<String>? forWhom,
+  String? accountId,
   BookMode? bookOverride,
 }) async {
   _setLoading(true);
@@ -114,6 +115,7 @@ class TransactionProvider with ChangeNotifier {
       currency: currency,  // NEW
       recurrence: recurrence,
       forWhom: forWhom,
+      accountId: accountId,
       bookOverride: otherBook ? bookOverride : null,
     );
 
@@ -145,6 +147,7 @@ Future<bool> updateTransaction({
   BuildContext? context,
   TransactionRecurrence? recurrence,
   List<String>? forWhom,
+  String? accountId,
 }) async {
   _setLoading(true);
   _setWriteError(null);
@@ -162,6 +165,7 @@ Future<bool> updateTransaction({
       currency: currency,  // NEW
       recurrence: recurrence,
       forWhom: forWhom,
+      accountId: accountId,
     );
 
     final index = _transactions.indexWhere((t) => t.id == transactionId);
@@ -204,10 +208,10 @@ Future<bool> updateTransaction({
     }
   }
 
-  /// Undoes a transfer the user made: both legs go together. Throws the
+  /// Undoes a move the user made: both legs go together. Throws the
   /// server's refusal (an [ApiException] with its code) for the caller to
   /// explain; on success both legs leave the list and the balance reloads.
-  Future<void> undoTransfer(String transferId, {BuildContext? context}) async {
+  Future<void> undoMove(String moveId, {BuildContext? context}) async {
     // Looked up before the request: [context] may be gone once it answers.
     ChatProvider? chat;
     if (context != null) {
@@ -217,9 +221,9 @@ Future<bool> updateTransaction({
         // No chat in the tree (tests): nothing to refresh.
       }
     }
-    await ApiService.undoTransfer(transferId);
-    _transactions.removeWhere((t) => t.transferId == transferId);
-    _weekOutflows = _weekOutflows.where((t) => t.transferId != transferId).toList();
+    await ApiService.undoMove(moveId);
+    _transactions.removeWhere((t) => t.moveId == moveId);
+    _weekOutflows = _weekOutflows.where((t) => t.moveId != moveId).toList();
     notifyListeners();
     await Future.wait([fetchBalance(), fetchWeekSpending()]);
     chat?.refreshAiData();
@@ -275,8 +279,8 @@ Future<bool> updateTransaction({
         limit: 10000,
       );
       if (gen != _generation || requestId != _weekRequestId) return;
-      // A transfer to the family wallet is not spending.
-      _weekOutflows = result.where((t) => !t.isTransfer).toList();
+      // A move between accounts is not spending.
+      _weekOutflows = result.where((t) => !t.isMove).toList();
       notifyListeners();
     } catch (e) {
       debugPrint("Error fetching week spending: $e");

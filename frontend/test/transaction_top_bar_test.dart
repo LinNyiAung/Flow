@@ -33,6 +33,7 @@ class _FakeTransactions extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) async {
     updates.add(amount ?? -1);
     return true;
@@ -60,6 +61,7 @@ class _RejectingTransactions extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) async =>
       false;
 }
@@ -84,6 +86,7 @@ class _SlowTransactions extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
   }) {
     calls++;
     return pending.future;
@@ -110,6 +113,7 @@ class _RejectingNewEntry extends TransactionProvider {
     BuildContext? context,
     TransactionRecurrence? recurrence,
     List<String>? forWhom,
+    String? accountId,
     BookMode? bookOverride,
   }) async =>
       false;

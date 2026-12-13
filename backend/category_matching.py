@@ -115,7 +115,6 @@ _SUB_HINTS: Sequence[Tuple[Tuple[str, ...], str]] = (
     (("laptop", "headphones", "gadget"), "outflow:shopping_lifestyle/electronics"),
     (("flight", "flights", "airfare", "airline", "plane ticket"), "outflow:travel_vacation/flights"),
     (("hotel", "airbnb", "hostel", "accommodation"), "outflow:travel_vacation/accommodation"),
-    (("atm", "cash withdrawal", "withdrawal"), "outflow:other_adjustments/cash_withdrawal"),
     (("bank fee", "bank fees", "bank charge", "service charge", "transfer fee"), "outflow:financial_expenses/bank_fees"),
     (("loan", "loan repayment", "installment", "instalment"), "outflow:financial_expenses/loan_repayment"),
     (("credit card",), "outflow:financial_expenses/credit_card_payment"),

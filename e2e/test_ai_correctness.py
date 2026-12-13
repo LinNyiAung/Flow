@@ -110,10 +110,12 @@ def section_chat():
         _entry(c, p, last_month_mid, 30000, sub="Restaurants")
         _entry(c, p, today - timedelta(days=200), 99000)
         # THB: only the leg of a transfer (as a move between the personal and the family wallet leaves)
+        move = str(uuid.uuid4())
+        db.sql("INSERT INTO money_moves (id, kind, created_by) VALUES (%s, 'family_wallet', %s)", move, p["id"])
         db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, "
-               "transfer_id) VALUES (%s, %s, 'inflow', %s, 50, 'thb', %s, %s)",
+               "move_id, account_id) VALUES (%s, %s, 'inflow', %s, 50, 'thb', %s, %s, %s)",
                str(uuid.uuid4()), p["book"], db.category_id("inflow", "Transfer", "Family wallet", transfer=True),
-               datetime.combine(today, datetime.min.time()), str(uuid.uuid4()))
+               datetime.combine(today, datetime.min.time()), move, db.account_id(p["book"], "thb"))
 
         async def build():
             from ai_chatbot import FinancialDataProcessor, financial_chatbot
@@ -163,7 +165,7 @@ def section_chat():
               "chat: each category's total says from which date it counts", docs[-1500:])
         check("Average Transaction" not in docs and "Average income entry" in docs and "average spending entry" in docs,
               "chat: income and spending are averaged apart (one average of both meant nothing)", docs[:1500])
-        check("Moved between wallets" in thb and "50.00 in" in thb,
+        check("Moved between accounts and the family wallet" in thb and "50.00 in" in thb,
               "chat: the summary shows moves between wallets (in the balance, not income), so the balance adds up", thb)
     finally:
         _cleanup(made)

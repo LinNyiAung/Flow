@@ -6,12 +6,13 @@ import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/chat_provider.dart';
-import 'package:frontend/models/family.dart';
-import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/goal_provider.dart';
-import 'package:frontend/screens/family/transfer_sheet.dart';
-import 'package:frontend/screens/transactions/transfer_detail_view.dart';
+import 'package:frontend/screens/transactions/move_detail_view.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/screens/accounts/move_money_screen.dart';
+import 'package:frontend/utils/entry_account_note.dart';
+import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
@@ -595,7 +596,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         ? '${localizations.amountSetAsideForGoals.replaceAll('{amount}', formatMoney(allocated, currency))} · $totalText'
         : totalText;
 
-    return HeroCard(
+    final hero = HeroCard(
       label: localizations.availableToSpend,
       value: formatMoney(available, currency),
       supporting: supporting,
@@ -639,6 +640,17 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
           iconColor: scheme.error,
         ),
       ],
+    );
+    // In the personal book the balance opens the accounts it is made of.
+    if (showsFamilyBook(context)) return hero;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () async {
+        await Navigator.pushNamed(context, '/accounts');
+        // A move made there changed balances and entries.
+        if (mounted) _refreshData();
+      },
+      child: hero,
     );
   }
 
@@ -1244,16 +1256,21 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     // Per the component spec: outflow amounts stay neutral onSurface, only
     // inflow is coloured — the icon tint above still signals direction.
     final moneyColor = isInflow ? scheme.primary : scheme.onSurface;
-    // A transfer leg: the transfer icon and label, never its category; in
-    // the family book, who moved the money.
-    final isTransfer = transaction.isTransfer;
+    // A move leg: the move icon and "From → To", never its category; in the
+    // family book, who moved the money. An entry: its category, and the account
+    // it is on (Personal) or "Paid by (name)" (Family).
+    final isMove = transaction.isMove;
     final familyBook = showsFamilyBook(context);
-    final secondLine = isTransfer
+    final accountNote = isMove ? null : entryAccountNote(context, localizations, transaction, familyBook: familyBook);
+    final secondLine = isMove
         ? (familyBook && transaction.addedBy != null
             ? localizations.addedByName(memberRefName(
                 localizations, transaction.addedBy!, Provider.of<FamilyProvider?>(context, listen: false)))
             : null)
-        : categoryLabel(context, transaction.mainCategory, transaction.mainCategoryMy);
+        : [
+            categoryLabel(context, transaction.mainCategory, transaction.mainCategoryMy),
+            if (accountNote != null) accountNote,
+          ].join(' · ');
 
     return InkWell(
       onTap: () => _navigateToEditTransaction(transaction),
@@ -1266,12 +1283,12 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: isTransfer ? scheme.secondaryContainer : tint,
+                color: isMove ? scheme.secondaryContainer : tint,
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                isTransfer ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
-                color: isTransfer ? scheme.onSecondaryContainer : ink,
+                isMove ? Icons.swap_horiz_rounded : CategoryIconDirectory.iconFor(transaction.mainCategoryId, transaction.mainCategory),
+                color: isMove ? scheme.onSecondaryContainer : ink,
               ),
             ),
             SizedBox(width: responsive.sp16),
@@ -1280,8 +1297,15 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isTransfer
-                        ? transferLabel(localizations, transaction, familyBook: familyBook)
+                    isMove
+                        ? moveRouteText(
+                            localizations,
+                            transaction,
+                            familyBook: familyBook,
+                            accounts: Provider.of<AccountProvider?>(context)?.accounts ?? const [],
+                            siblings: Provider.of<TransactionProvider>(context, listen: false).transactions,
+                            family: Provider.of<FamilyProvider?>(context, listen: false),
+                          )
                         : categoryLabel(context, transaction.subCategory, transaction.subCategoryMy),
                     style: TextStyle(
                       fontSize: responsive.fontSize(mobile: 15),
@@ -1682,15 +1706,6 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
   void _showAddTransactionOptions() {
     final localizations = AppLocalizations.of(context);
     final responsive = ResponsiveHelper(context);
-    // Members of a family can move money between their wallet and the
-    // family's (not while the family is read-only).
-    final family = Provider.of<FamilyProvider?>(context, listen: false);
-    final transfer = transferActionFor(
-      inFamily: family?.inFamily ?? false,
-      readOnly: family?.readOnly ?? false,
-      mode: Provider.of<BookModeProvider?>(context, listen: false)?.mode ?? BookMode.personal,
-    );
-
     showAppBottomSheet<void>(
       context: context,
       builder: (context) {
@@ -1759,26 +1774,23 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                 }
               },
             ),
-            if (transfer != null) ...[
-              SizedBox(height: responsive.sp12),
-              _buildAddOption(
-                icon: Icons.swap_horiz_rounded,
-                title: transfer == TransferDirection.toFamily
-                    ? localizations.moveToFamilyWallet
-                    : localizations.takeFromFamilyWallet,
-                subtitle: transfer == TransferDirection.toFamily
-                    ? localizations.moveToFamilyHint
-                    : localizations.takeFromFamilyHint,
-                onTap: () async {
-                  Navigator.pop(context);
-                  final moved = await showTransferSheet(this.context, direction: transfer);
-                  if (moved == true && mounted) {
-                    _refreshData();
-                    _showSuccessSnackBar(localizations.transferDone);
-                  }
-                },
-              ),
-            ],
+            SizedBox(height: responsive.sp12),
+            _buildAddOption(
+              icon: Icons.swap_horiz_rounded,
+              title: localizations.transferMoveButton,
+              subtitle: localizations.moveMoneyHint,
+              onTap: () async {
+                Navigator.pop(context);
+                final moved = await Navigator.push<bool>(
+                  this.context,
+                  MaterialPageRoute(builder: (_) => const MoveMoneyScreen()),
+                );
+                if (moved == true && mounted) {
+                  _refreshData();
+                  _showSuccessSnackBar(localizations.transferDone);
+                }
+              },
+            ),
           ],
         );
       },
@@ -1841,6 +1853,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       MaterialPageRoute(
         builder: (_) => EditTransactionScreen(
           transaction: transaction,
+          siblings: Provider.of<TransactionProvider>(context, listen: false).transactions,
         ), // Pass transaction data
       ),
     );
@@ -1853,7 +1866,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       // Transaction deleted
       _refreshData(); // Refresh data
       _showSuccessSnackBar(localizations.transactionDeleted);
-    } else if (result == TransferDetailView.undoneResult) {
+    } else if (result == MoveDetailView.undoneResult) {
       _refreshData();
       _showSuccessSnackBar(localizations.transferUndone);
     }
