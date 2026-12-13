@@ -21,6 +21,7 @@ import 'package:frontend/models/notification.dart';
 import 'package:frontend/models/notification_preferences.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/models/recurring_transaction.dart';
+import 'package:frontend/models/repeat.dart';
 import 'package:frontend/models/report.dart';
 import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/platform/streaming_client.dart';
@@ -1882,6 +1883,29 @@ class ApiService {
           (h) => _client.post(Uri.parse('$baseUrl/api/accounts/$id/set-balance'),
               headers: h, body: jsonEncode({'balance': balance})),
           'Failed to set the balance'));
+
+  // Repeats. Refusals (`not_found`, `stopped`, `payer_only`,
+  // `schedule_incomplete`) carry the server's message, like the accounts.
+
+  /// The book's repeats: active first, then the stopped and ended ones.
+  static Future<List<Repeat>> getRepeats() async {
+    final body = await _accountCall(
+        (h) => _client.get(Uri.parse('$baseUrl/api/repeats'), headers: h), 'Failed to load repeats');
+    return [for (final item in (body['items'] as List? ?? const [])) Repeat.fromJson(Map<String, dynamic>.from(item as Map))];
+  }
+
+  static Future<Repeat> getRepeat(String id) async => Repeat.fromJson(await _accountCall(
+      (h) => _client.get(Uri.parse('$baseUrl/api/repeats/$id'), headers: h), 'Failed to load the repeat'));
+
+  /// Changes a repeat; [fields] holds only the changed `RepeatUpdate` keys
+  /// (`description: null` clears the note).
+  static Future<Repeat> updateRepeat(String id, Map<String, dynamic> fields) async =>
+      Repeat.fromJson(await _accountCall(
+          (h) => _client.patch(Uri.parse('$baseUrl/api/repeats/$id'), headers: h, body: jsonEncode(fields)),
+          'Failed to update the repeat'));
+
+  static Future<Repeat> stopRepeat(String id) async => Repeat.fromJson(await _accountCall(
+      (h) => _client.post(Uri.parse('$baseUrl/api/repeats/$id/stop'), headers: h), 'Failed to stop the repeat'));
 
   /// One page of the account's entries, newest first, with the running balance;
   /// pass the previous page's `next` as [before] for the following page.

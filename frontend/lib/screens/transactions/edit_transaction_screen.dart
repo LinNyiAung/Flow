@@ -16,7 +16,9 @@ import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
-import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/models/repeat.dart';
+import 'package:frontend/screens/repeats/repeat_screen.dart';
+import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart'; // Import for date formatting
 import '../../models/transaction.dart';
@@ -88,10 +90,14 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// What the entry shows when the form opens (see [_openingAccountId]).
   String? _openingAccount;
 
+  /// The repeat the entry is part of, once read (see [_loadRepeat]).
+  Repeat? _repeat;
+
   @override
   void initState() {
     super.initState();
     _forWhom = widget.transaction.forWhom;
+    if (widget.transaction.repeatId != null) _loadRepeat(quiet: true);
     _openingAccount = _openingAccountId();
     _accountId = _openingAccount;
     // A move opens read-only (MoveDetailView): no form, no categories.
@@ -502,15 +508,27 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
-  /// Opens the repeat this entry belongs to. Until the repeat screen exists it
-  /// shows the entries of that repeat.
-  void _openRepeat() {
+  /// The repeat this entry belongs to, once it is read: its schedule goes on
+  /// the "Part of a repeat" row. A failed read leaves the row with just the
+  /// label (tapping it tries again, and says why it failed; [quiet] does not).
+  Future<Repeat?> _loadRepeat({bool quiet = false}) async {
     final repeatId = widget.transaction.repeatId;
-    if (repeatId == null) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => TransactionsListScreen(initialRepeatId: repeatId)),
-    );
+    if (repeatId == null) return null;
+    try {
+      final repeat = await ApiService.getRepeat(repeatId);
+      if (mounted) setState(() => _repeat = repeat);
+      return repeat;
+    } catch (e) {
+      if (mounted && !quiet) _showError(e.toString().replaceAll('Exception: ', ''));
+      return null;
+    }
+  }
+
+  /// Opens the repeat this entry belongs to.
+  Future<void> _openRepeat() async {
+    final repeat = _repeat ?? await _loadRepeat();
+    if (repeat == null || !mounted) return;
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
   }
 
   /// The account the entry opens on. Personal book: its account. Family book:
@@ -872,7 +890,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                             SizedBox(width: 14),
                             Expanded(
                               child: Text(
-                                localizations.partOfRepeat,
+                                _repeat == null
+                                    ? localizations.partOfRepeat
+                                    : '${localizations.partOfRepeat} · ${repeatScheduleText(_repeat!.schedule, localizations)}',
                                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

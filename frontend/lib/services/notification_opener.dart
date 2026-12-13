@@ -14,6 +14,8 @@ import 'package:frontend/screens/family/family_screen.dart';
 import 'package:frontend/screens/goals/goal_detail_screen.dart';
 import 'package:frontend/screens/insights/custom_insight_report_screen.dart';
 import 'package:frontend/screens/insights/insights_screen.dart';
+import 'package:frontend/screens/repeats/repeat_screen.dart';
+import 'package:frontend/services/api_service.dart';
 
 /// Opens what a tapped notice is about, from the notifications list or from
 /// a tapped push.
@@ -138,6 +140,20 @@ class NotificationOpener {
     if (type == NotificationType.weekly_insights_generated.name ||
         type == NotificationType.monthly_insights_generated.name) {
       return () async => _named('/insights');
+    }
+    if (type == NotificationType.recurring_transaction_ended.name ||
+        type == NotificationType.recurring_transaction_disabled.name) {
+      // The repeat it is about; an older notice, or a repeat that is gone,
+      // opens the entries as before.
+      return () async {
+        if (id != null) {
+          try {
+            final repeat = await ApiService.getRepeat(id);
+            return MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat));
+          } catch (_) {}
+        }
+        return _named('/transactions');
+      };
     }
     if (notificationBelongsToBook(type)) {
       // Entries: large or unusual spending, reminders, recurring entries.

@@ -783,6 +783,21 @@ class AppLocalizations {
       'repeatWeeklyOn': 'Every {day}',
       'repeatMonthlyOn': 'Monthly on the {day}',
       'repeatAnnuallyOn': 'Every year on {day} {month}',
+      'repeatsTitle': 'Repeats',
+      'repeatsActive': 'Active',
+      'repeatsStopped': 'Stopped',
+      'repeatsEmpty': 'No repeats yet. Turn on Repeat when you add an entry to make one.',
+      'repeatNextOn': 'next: {date}',
+      'repeatStoppedOn': 'stopped {date}',
+      'repeatEndedOn': 'ended {date}',
+      'repeatSetUpBy': 'Set up by {name}',
+      'repeatChangesFromNext': 'Changes apply from the next copy.',
+      'repeatStopButton': 'Stop repeat',
+      'repeatStopTitle': 'Stop this repeat?',
+      'repeatStopBody': 'No more entries will be made. The ones already made stay, and a stopped repeat cannot be started again.',
+      'repeatNowStopped': 'Repeat stopped',
+      'repeatUpdated': 'Repeat updated',
+      'repeatSeeEntries': 'Entries it made',
       'doneLabel': 'Done',
       'offLabel': 'Off',
       'egExchangeRateHint': 'e.g., 3000',
@@ -2136,6 +2151,21 @@ class AppLocalizations {
       'repeatWeeklyOn': '{day}တိုင်း',
       'repeatMonthlyOn': 'လတိုင်း {day} ရက်နေ့',
       'repeatAnnuallyOn': 'နှစ်တိုင်း {month} {day} ရက်',
+      'repeatsTitle': 'ထပ်တလဲလဲများ',
+      'repeatsActive': 'လက်ရှိ',
+      'repeatsStopped': 'ရပ်ထားသည်',
+      'repeatsEmpty': 'ထပ်တလဲလဲ မရှိသေးပါ။ စာရင်းထည့်ရာတွင် ထပ်တလဲလဲကို ဖွင့်လိုက်ပါက တစ်ခု ဖြစ်လာမည်။',
+      'repeatNextOn': 'နောက်တစ်ကြိမ်: {date}',
+      'repeatStoppedOn': '{date} တွင် ရပ်ခဲ့သည်',
+      'repeatEndedOn': '{date} တွင် ပြီးဆုံးခဲ့သည်',
+      'repeatSetUpBy': '{name} က ပြုလုပ်ထားသည်',
+      'repeatChangesFromNext': 'ပြောင်းလဲမှုများသည် နောက်တစ်ကြိမ်မှစ၍ သက်ရောက်မည်။',
+      'repeatStopButton': 'ထပ်တလဲလဲကို ရပ်မည်',
+      'repeatStopTitle': 'ဤထပ်တလဲလဲကို ရပ်မလား။',
+      'repeatStopBody': 'နောက်ထပ် စာရင်းများ မဖြစ်တော့ပါ။ ဖြစ်ပြီးသားများ ရှိနေမည်ဖြစ်ပြီး ရပ်ထားသော ထပ်တလဲလဲကို ပြန်စ၍ မရပါ။',
+      'repeatNowStopped': 'ထပ်တလဲလဲကို ရပ်လိုက်ပါပြီ',
+      'repeatUpdated': 'ထပ်တလဲလဲကို ပြင်ပြီးပါပြီ',
+      'repeatSeeEntries': 'ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
       'doneLabel': 'ပြီးပါပြီ',
       'offLabel': 'ပိတ်ထားသည်',
       'egExchangeRateHint': 'ဥပမာ၊ ၃၀၀၀',
@@ -3572,6 +3602,21 @@ class AppLocalizations {
   String get repeatLabel => translate('repeatLabel');
   String get partOfRepeat => translate('partOfRepeat');
   String get repeatKeepsGoing => translate('repeatKeepsGoing');
+  String get repeatsTitle => translate('repeatsTitle');
+  String get repeatsActive => translate('repeatsActive');
+  String get repeatsStopped => translate('repeatsStopped');
+  String get repeatsEmpty => translate('repeatsEmpty');
+  String repeatNextOn(String date) => translate('repeatNextOn').replaceAll('{date}', date);
+  String repeatStoppedOn(String date) => translate('repeatStoppedOn').replaceAll('{date}', date);
+  String repeatEndedOn(String date) => translate('repeatEndedOn').replaceAll('{date}', date);
+  String repeatSetUpBy(String name) => translate('repeatSetUpBy').replaceAll('{name}', name);
+  String get repeatChangesFromNext => translate('repeatChangesFromNext');
+  String get repeatStopButton => translate('repeatStopButton');
+  String get repeatStopTitle => translate('repeatStopTitle');
+  String get repeatStopBody => translate('repeatStopBody');
+  String get repeatNowStopped => translate('repeatNowStopped');
+  String get repeatUpdated => translate('repeatUpdated');
+  String get repeatSeeEntries => translate('repeatSeeEntries');
   String get doneLabel => translate('doneLabel');
   String get offLabel => translate('offLabel');
   String get egExchangeRateHint => translate('egExchangeRateHint');

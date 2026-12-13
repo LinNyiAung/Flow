@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,8 +9,11 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/repeat_text.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -87,6 +92,47 @@ void main() {
       expect(find.byKey(const ValueKey('entry-part-of-repeat')), findsOneWidget);
       expect(find.text(en.partOfRepeat), findsOneWidget);
       expect(find.byType(Switch), findsNothing);
+    });
+
+    testWidgets('the part-of-repeat row adds the schedule once the repeat is read', (tester) async {
+      ApiService.httpClientOverride = MockClient((request) async {
+        expect(request.url.path, '/api/repeats/r1');
+        return http.Response(
+            jsonEncode({
+              'id': 'r1',
+              'book_id': 'u1',
+              'type': 'outflow',
+              'category_id': 'c1',
+              'main_category': 'Housing',
+              'sub_category': 'Rent',
+              'amount': 300,
+              'currency': 'usd',
+              'for_whom': [],
+              'schedule': {'frequency': 'monthly', 'day_of_month': 1},
+              'starts_at': '2026-11-01T09:00:00',
+              'status': 'active',
+              'can_change': true,
+              'can_stop': true,
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'});
+      });
+      addTearDown(() => ApiService.httpClientOverride = null);
+      await _openEdit(tester, _entry(repeatId: 'r1'));
+      expect(find.text('${en.partOfRepeat} · Monthly on the 1st'), findsOneWidget);
+    });
+
+    testWidgets('the row keeps the plain label when the repeat cannot be read', (tester) async {
+      ApiService.httpClientOverride = MockClient((request) async => http.Response(
+          jsonEncode({
+            'detail': {'code': 'not_found', 'message': 'Repeat not found.'}
+          }),
+          404,
+          headers: {'content-type': 'application/json; charset=utf-8'}));
+      addTearDown(() => ApiService.httpClientOverride = null);
+      await _openEdit(tester, _entry(repeatId: 'r1'));
+      expect(find.text(en.partOfRepeat), findsOneWidget);
+      expect(find.textContaining('${en.partOfRepeat} ·'), findsNothing);
     });
 
     testWidgets('an entry without a repeat shows neither', (tester) async {

@@ -1,0 +1,492 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:frontend/models/recurring_transaction.dart';
+import 'package:frontend/models/repeat.dart';
+import 'package:frontend/models/transaction.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/providers/repeat_provider.dart';
+import 'package:frontend/screens/repeats/repeats_screen.dart';
+import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/category_names.dart';
+import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/repeat_text.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart';
+import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:provider/provider.dart';
+
+/// One repeat: its template (amount, category, account, note, who it is for)
+/// and its schedule. Those who may change it edit them with the same pickers
+/// as adding an entry; changes apply from the next copy. Those who may stop it
+/// get Stop (with a confirm). A link lists the entries it made.
+class RepeatScreen extends StatefulWidget {
+  const RepeatScreen({super.key, required this.repeat});
+
+  final Repeat repeat;
+
+  @override
+  State<RepeatScreen> createState() => _RepeatScreenState();
+}
+
+class _RepeatScreenState extends State<RepeatScreen> {
+  late Repeat _repeat;
+
+  // The form: the repeat's fields as edited so far.
+  late double _amount;
+  late Currency _currency;
+  String? _categoryId;
+  late String _mainCategory;
+  late String _subCategory;
+  String? _mainCategoryMy;
+  String? _subCategoryMy;
+  String? _accountId;
+  bool _accountChanged = false;
+  late String _note;
+  late List<String> _forWhom;
+  late RecurrenceConfig _schedule;
+
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(widget.repeat);
+  }
+
+  /// Puts [repeat] in the form (the repeat as the server has it).
+  void _load(Repeat repeat) {
+    _repeat = repeat;
+    _amount = repeat.amount;
+    _currency = repeat.currency;
+    _categoryId = repeat.categoryId;
+    _mainCategory = repeat.mainCategory;
+    _subCategory = repeat.subCategory;
+    _mainCategoryMy = repeat.mainCategoryMy;
+    _subCategoryMy = repeat.subCategoryMy;
+    _accountId = repeat.accountId;
+    _accountChanged = false;
+    _note = repeat.note ?? '';
+    _forWhom = repeat.forWhom;
+    _schedule = repeat.schedule;
+  }
+
+  /// A stopped repeat cannot be changed; an ended one can (a later end date
+  /// brings it back).
+  bool get _editable => _repeat.canChange && _repeat.status != Repeat.statusStopped;
+
+  bool get _familyBook => showsFamilyBook(context, listen: false) || _repeat.addedBy != null;
+
+  String _scheduleJson(RecurrenceConfig c) => jsonEncode(c.toJson());
+
+  /// Only the fields that differ from the repeat, as `RepeatUpdate` keys.
+  Map<String, dynamic> _changes() => {
+        if (_amount != _repeat.amount) 'amount': _amount,
+        if (_currency != _repeat.currency) 'currency': _currency.name,
+        if (_categoryId != null && _categoryId != _repeat.categoryId) 'category_id': _categoryId,
+        if (_accountChanged) 'account_id': _accountId,
+        if (_note != (_repeat.note ?? '')) 'description': _note.isEmpty ? null : _note,
+        if (!_sameIds(_forWhom, _repeat.forWhom)) 'for_whom': _forWhom,
+        if (_scheduleJson(_schedule) != _scheduleJson(_repeat.schedule)) 'schedule': _schedule.toJson(),
+      };
+
+  bool _sameIds(List<String> a, List<String> b) => a.length == b.length && a.toSet().containsAll(b);
+
+  void _say(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _message(Object e) => e.toString().replaceAll('Exception: ', '');
+
+  Future<void> _save() async {
+    final changes = _changes();
+    if (changes.isEmpty || _saving) return;
+    final l = AppLocalizations.of(context);
+    final provider = context.read<RepeatProvider>();
+    setState(() => _saving = true);
+    try {
+      final updated = await provider.update(_repeat.id, changes);
+      if (!mounted) return;
+      setState(() {
+        _load(updated);
+        _saving = false;
+      });
+      _say(l.repeatUpdated);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _say(_message(e));
+    }
+  }
+
+  Future<void> _stop() async {
+    final l = AppLocalizations.of(context);
+    final provider = context.read<RepeatProvider>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.repeatStopTitle),
+        content: Text(l.repeatStopBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.dialogCancel)),
+          TextButton(
+            key: const ValueKey('repeat-stop-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.repeatStopButton),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final stopped = await provider.stop(_repeat.id);
+      if (!mounted) return;
+      setState(() => _load(stopped));
+      _say(l.repeatNowStopped);
+    } catch (e) {
+      if (mounted) _say(_message(e));
+    }
+  }
+
+  Future<void> _editAmount() async {
+    final value = await showAmountEntryDialog(context, currency: _currency, initialAmount: _amount);
+    if (value != null && mounted) setState(() => _amount = value);
+  }
+
+  Future<void> _editNote() async {
+    final l = AppLocalizations.of(context);
+    final controller = TextEditingController(text: _note);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.descriptionLabel),
+        content: TextField(
+          controller: controller,
+          maxLines: 3,
+          autofocus: true,
+          decoration: InputDecoration(hintText: l.descriptionHint),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.dialogCancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: Text(l.save)),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result != null && mounted) setState(() => _note = result.trim());
+  }
+
+  Future<void> _pickCurrency() async {
+    final picked = await showModalBottomSheet<Currency>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final c in Currency.values)
+              ListTile(
+                title: Text('${c.symbol} - ${c.displayName}'),
+                trailing: c == _currency ? const Icon(Icons.check_rounded) : null,
+                onTap: () => Navigator.pop(sheetContext, c),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || picked == _currency || !mounted) return;
+    setState(() {
+      _currency = picked;
+      // The account was in the old currency: the default one in the new
+      // currency (sent as no account), or the repeat's own when back to its
+      // currency.
+      final back = picked == _repeat.currency;
+      _accountId = back ? _repeat.accountId : null;
+      _accountChanged = !back;
+    });
+  }
+
+  Future<void> _pickCategory() async {
+    final l = AppLocalizations.of(context);
+    final List<Category> categories;
+    try {
+      categories = await ApiService.getCategories(_repeat.type);
+    } catch (e) {
+      if (mounted) _say(_message(e));
+      return;
+    }
+    if (!mounted) return;
+    final picked = await showAppBottomSheet<(Category, SubCategory)>(
+      context: context,
+      builder: (sheetContext) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.7,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final cat in categories)
+                    if (cat.subs.isNotEmpty)
+                      ExpansionTile(
+                        initiallyExpanded: cat.subById(_categoryId) != null,
+                        title: Text(categoryLabel(context, cat.mainCategory, cat.nameMy)),
+                        children: [
+                          for (final sub in cat.subs)
+                            ListTile(
+                              title: Text(categoryLabel(context, sub.name, sub.nameMy)),
+                              trailing: sub.id == _categoryId ? const Icon(Icons.check_circle_rounded) : null,
+                              onTap: () => Navigator.pop(sheetContext, (cat, sub)),
+                            ),
+                        ],
+                      ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _categoryId = picked.$2.id;
+      _mainCategory = picked.$1.mainCategory;
+      _mainCategoryMy = picked.$1.nameMy;
+      _subCategory = picked.$2.name;
+      _subCategoryMy = picked.$2.nameMy;
+    });
+  }
+
+  Future<void> _editForWhom() async {
+    final picked = await showForWhomSheet(context, selected: _forWhom);
+    if (picked != null && mounted) setState(() => _forWhom = picked);
+  }
+
+  void _editSchedule() {
+    final l = AppLocalizations.of(context);
+    showAppBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l.repeatLabel, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            RecurrenceSettings(
+              initialRecurrence: TransactionRecurrence(enabled: true, config: _schedule),
+              transactionDate: _repeat.startsAt ?? DateTime.now(),
+              onRecurrenceChanged: (recurrence) {
+                final config = recurrence?.config;
+                if (config != null && mounted) setState(() => _schedule = config);
+              },
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(onPressed: () => Navigator.pop(sheetContext), child: Text(l.doneLabel)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final family = Provider.of<FamilyProvider?>(context);
+    final editable = _editable;
+    final statusLine = repeatStatusLine(context, _repeat);
+    final scheduleText = [
+      repeatScheduleText(_schedule, l),
+      if (_schedule.endDate != null) AppDates.full(context, _schedule.endDate!),
+    ].join(' · ');
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(repeatTitle(context, _repeat), maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (editable)
+            AppBarSaveButton(
+              key: const ValueKey('repeat-save'),
+              label: l.save,
+              saving: _saving,
+              onPressed: _changes().isEmpty ? null : _save,
+            ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          if (statusLine.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                statusLine,
+                key: const ValueKey('repeat-status'),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          if (_repeat.addedBy != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                l.repeatSetUpBy(memberRefName(l, _repeat.addedBy!, family)),
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _FieldRow(
+                  key: const ValueKey('repeat-amount'),
+                  icon: Icons.payments_outlined,
+                  label: l.amountLabel,
+                  value: formatMoney(_amount, _currency),
+                  onTap: editable ? _editAmount : null,
+                ),
+                if (editable)
+                  _FieldRow(
+                    key: const ValueKey('repeat-currency'),
+                    icon: Icons.currency_exchange_rounded,
+                    label: l.currency,
+                    value: '${_currency.symbol} ${_currency.name.toUpperCase()}',
+                    onTap: _pickCurrency,
+                  ),
+                _FieldRow(
+                  key: const ValueKey('repeat-category'),
+                  icon: Icons.category_rounded,
+                  label: l.categoryLabel,
+                  value: categoryPathLabel(context,
+                      main: _mainCategory, mainMy: _mainCategoryMy, sub: _subCategory, subMy: _subCategoryMy),
+                  onTap: editable ? _pickCategory : null,
+                ),
+                if (editable && !_familyBook)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: AccountPickerField(
+                      currency: _currency,
+                      isFamilyBook: false,
+                      selectedId: _accountId,
+                      isIncome: _repeat.type == TransactionType.inflow,
+                      label: _repeat.type == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom,
+                      onChanged: (id) => setState(() {
+                        _accountId = id;
+                        _accountChanged = id != _repeat.accountId;
+                      }),
+                    ),
+                  ),
+                _FieldRow(
+                  key: const ValueKey('repeat-note'),
+                  icon: Icons.notes_rounded,
+                  label: l.descriptionLabel,
+                  value: _note.isEmpty ? '-' : _note,
+                  onTap: editable ? _editNote : null,
+                ),
+                if (_familyBook)
+                  _FieldRow(
+                    key: const ValueKey('repeat-for-whom'),
+                    icon: Icons.groups_rounded,
+                    label: l.forWhomLabel,
+                    value: forWhomSummary(l, _forWhom, family),
+                    onTap: editable ? _editForWhom : null,
+                  ),
+                _FieldRow(
+                  key: const ValueKey('repeat-schedule'),
+                  icon: Icons.repeat_rounded,
+                  label: l.repeatLabel,
+                  value: scheduleText,
+                  onTap: editable ? _editSchedule : null,
+                ),
+              ],
+            ),
+          ),
+          if (editable)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+              child: Text(l.repeatChangesFromNext, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            ),
+          const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            child: _FieldRow(
+              key: const ValueKey('repeat-entries'),
+              icon: Icons.list_alt_rounded,
+              label: l.repeatSeeEntries,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => TransactionsListScreen(initialRepeatId: _repeat.id)),
+              ),
+              chevron: true,
+            ),
+          ),
+          if (_repeat.canStop && _repeat.isActive) ...[
+            const SizedBox(height: 24),
+            OutlinedButton.icon(
+              key: const ValueKey('repeat-stop'),
+              onPressed: _stop,
+              icon: const Icon(Icons.stop_circle_outlined),
+              label: Text(l.repeatStopButton),
+              style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A label with its value; tappable (with a chevron) only where it can change.
+class _FieldRow extends StatelessWidget {
+  const _FieldRow({super.key, required this.icon, required this.label, this.value, this.onTap, this.chevron = false});
+
+  final IconData icon;
+  final String label;
+  final String? value;
+  final VoidCallback? onTap;
+  final bool chevron;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(icon, color: scheme.onSurface),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  if (value != null) ...[
+                    const SizedBox(height: 2),
+                    Text(value!, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  ],
+                ],
+              ),
+            ),
+            if (onTap != null && (chevron || value != null)) Icon(Icons.chevron_right_rounded, color: scheme.outline),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -345,8 +345,9 @@ void main() {
     Finder inChip(Finder matching) => find.descendant(of: find.byKey(BookChip.chipKey), matching: matching);
     Finder inBar(Finder matching) => find.descendant(of: find.byType(AppBar), matching: matching);
 
-    Future<void> pumpList(WidgetTester tester, BookModeProvider books, Locale locale, String name) async {
-      tester.view.physicalSize = const Size(360 * 3, 780 * 3);
+    Future<void> pumpList(WidgetTester tester, BookModeProvider books, Locale locale, String name,
+        {double width = 360}) async {
+      tester.view.physicalSize = Size(width * 3, 780 * 3);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(MultiProvider(
@@ -377,12 +378,13 @@ void main() {
 
     testWidgets('the transactions list says which book is open', (tester) async {
       final books = BookModeProvider();
-      await pumpList(tester, books, const Locale('en'), 'Aung family');
+      // 390 wide: with the filter, Repeats and bell buttons the chip has room for its name.
+      await pumpList(tester, books, const Locale('en'), 'Aung family', width: 390);
       expect(find.text(en.allTransactionsTitle), findsOneWidget);
       expect(inChip(find.text(en.bookPersonal)), findsOneWidget);
 
       await tester.runAsync(() => books.setMode(BookMode.family));
-      await pumpList(tester, books, const Locale('en'), 'Aung family');
+      await pumpList(tester, books, const Locale('en'), 'Aung family', width: 390);
       // The title stays plain; the chip names the family.
       expect(find.text(en.allTransactionsTitle), findsOneWidget);
       expect(inBar(find.textContaining(' · ')), findsNothing);

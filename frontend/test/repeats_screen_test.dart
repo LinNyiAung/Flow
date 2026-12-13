@@ -1,0 +1,369 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/family.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/budget_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/providers/goal_provider.dart';
+import 'package:frontend/providers/notification_provider.dart';
+import 'package:frontend/providers/plan_provider.dart';
+import 'package:frontend/providers/repeat_provider.dart';
+import 'package:frontend/screens/repeats/repeat_screen.dart';
+import 'package:frontend/screens/repeats/repeats_screen.dart';
+import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/services/notification_opener.dart';
+import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final List<http.Request> requests = [];
+
+/// What GET /api/repeats answers, and what the repeat's own GET, stop and
+/// patch answer (by id). A null entry in [_missing] ids answers 404.
+List<Map<String, dynamic>> _repeats = [];
+final Set<String> _missing = {};
+
+http.Response _json(Object? body, [int status = 200]) =>
+    http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
+
+Map<String, dynamic> repeat(
+  String id, {
+  String sub = 'Rent',
+  String? description,
+  double amount = 300,
+  String currency = 'usd',
+  String status = 'active',
+  String? stoppedOn,
+  String? nextDate = '2027-01-01',
+  bool canChange = true,
+  bool canStop = true,
+  Map<String, dynamic>? addedBy,
+  Map<String, dynamic>? schedule,
+}) =>
+    {
+      'id': id,
+      'book_id': 'u1',
+      'type': 'outflow',
+      'category_id': 'c-$sub',
+      'main_category': 'Housing',
+      'sub_category': sub,
+      'main_category_my': null,
+      'sub_category_my': null,
+      'amount': amount,
+      'currency': currency,
+      'account_id': null,
+      'description': description,
+      'for_whom': <String>[],
+      'added_by': addedBy,
+      'paid_from_account_id': null,
+      'schedule': schedule ?? {'frequency': 'monthly', 'day_of_month': 1},
+      'starts_at': '2026-11-01T09:00:00',
+      'status': status,
+      'stopped_on': stoppedOn,
+      'next_date': status == 'active' ? nextDate : null,
+      'can_change': canChange,
+      'can_stop': canStop,
+    };
+
+void _installApi() {
+  ApiService.httpClientOverride = MockClient((request) async {
+    requests.add(request);
+    final path = request.url.path;
+    if (path == '/api/repeats' && request.method == 'GET') return _json({'items': _repeats});
+    final match = RegExp(r'^/api/repeats/([^/]+)(/stop)?$').firstMatch(path);
+    if (match != null) {
+      final id = match.group(1)!;
+      final index = _repeats.indexWhere((r) => r['id'] == id);
+      if (_missing.contains(id) || index < 0) {
+        return _json({
+          'detail': {'code': 'not_found', 'message': 'Repeat not found.'}
+        }, 404);
+      }
+      if (match.group(2) != null) {
+        _repeats[index] = {..._repeats[index], 'status': 'stopped', 'stopped_on': '2026-12-14', 'next_date': null, 'can_stop': false};
+      } else if (request.method == 'PATCH') {
+        _repeats[index] = {..._repeats[index], ...jsonDecode(request.body) as Map<String, dynamic>};
+      }
+      return _json(_repeats[index]);
+    }
+    if (path == '/api/accounts') return _json({'accounts': [], 'last_used': {}, 'family_wallet': null});
+    if (path == '/api/transactions') return _json([]);
+    if (path.startsWith('/api/categories')) return _json([]);
+    return _json({});
+  });
+}
+
+Widget _app(Widget home, {FamilyProvider? family, GlobalKey<NavigatorState>? navigatorKey, String lang = 'en'}) =>
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => RepeatProvider()),
+        ChangeNotifierProvider(create: (_) => AccountProvider()),
+        ChangeNotifierProvider<NotificationProvider>(create: (_) => _FakeNotifications()),
+        ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+        if (family != null) ChangeNotifierProvider<FamilyProvider>.value(value: family),
+      ],
+      child: MaterialApp(
+        navigatorKey: navigatorKey,
+        locale: Locale(lang),
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('en'), Locale('my')],
+        home: home,
+      ),
+    );
+
+Future<void> _pumpList(WidgetTester tester, {FamilyProvider? family}) async {
+  tester.view.physicalSize = const Size(390 * 3, 900 * 3);
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(_app(const RepeatsScreen(), family: family));
+  await tester.pumpAndSettle();
+}
+
+/// Opens the repeat from the list, the way a person does.
+Future<void> _openFromList(WidgetTester tester, String text) async {
+  await _pumpList(tester);
+  await tester.tap(find.text(text));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  final en = AppLocalizations(const Locale('en'));
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({'access_token': 'tok'});
+    requests.clear();
+    _repeats = [];
+    _missing.clear();
+    _installApi();
+  });
+  tearDown(() => ApiService.httpClientOverride = null);
+
+  group('the list', () {
+    testWidgets('active ones come first under Active, an ended one under Stopped with its date', (tester) async {
+      _repeats = [
+        repeat('r1', sub: 'Rent', amount: 300000, currency: 'mmk'),
+        repeat('r2', sub: 'Netflix', amount: 15.99, nextDate: '2026-12-12'),
+        repeat('r3', sub: 'Phone', amount: 10000, currency: 'mmk', status: 'ended', stoppedOn: '2026-10-20'),
+      ];
+      await _pumpList(tester);
+
+      double y(Finder f) => tester.getTopLeft(f).dy;
+      final active = find.text(en.repeatsActive);
+      final stopped = find.text(en.repeatsStopped);
+      expect(active, findsOneWidget);
+      expect(stopped, findsOneWidget);
+      expect(y(active), lessThan(y(find.text('Rent'))));
+      expect(y(find.text('Rent')), lessThan(y(find.text('Netflix'))));
+      expect(y(find.text('Netflix')), lessThan(y(stopped)));
+      expect(y(stopped), lessThan(y(find.text('Phone'))));
+
+      expect(find.textContaining(en.repeatEndedOn(AppDates.fullIn(DateTime(2026, 10, 20), locale: 'en'))),
+          findsOneWidget);
+      expect(find.textContaining(en.repeatNextOn(AppDates.fullIn(DateTime(2027, 1, 1), locale: 'en'))),
+          findsOneWidget);
+      expect(find.textContaining('Monthly on the 1st'), findsNWidgets(3));
+      expect(find.text('K300,000'), findsOneWidget);
+    });
+
+    testWidgets('the note is the name when there is one', (tester) async {
+      _repeats = [repeat('r1', description: 'Flat rent')];
+      await _pumpList(tester);
+      expect(find.text('Flat rent'), findsOneWidget);
+      expect(find.text('Rent'), findsNothing);
+    });
+
+    testWidgets('a stopped one with no date says just Stopped', (tester) async {
+      _repeats = [repeat('r1', status: 'stopped')];
+      await _pumpList(tester);
+      // The header and the row's own line.
+      expect(find.textContaining(en.repeatsStopped), findsNWidgets(2));
+      expect(find.textContaining('stopped 2'), findsNothing);
+    });
+
+    testWidgets('no repeats shows the empty explanation', (tester) async {
+      await _pumpList(tester);
+      expect(find.text(en.repeatsEmpty), findsOneWidget);
+      expect(find.text(en.repeatsActive), findsNothing);
+    });
+
+    testWidgets('a family book shows who set it up', (tester) async {
+      _repeats = [
+        repeat('r1', addedBy: {'member_id': 'm1', 'display_name': 'Aye'}),
+      ];
+      final family = FamilyProvider()..debugApply(FamilyOverview(family: Family(id: 'f1', name: 'Home')));
+      await _pumpList(tester, family: family);
+      expect(find.textContaining(en.repeatSetUpBy('Aye')), findsOneWidget);
+    });
+  });
+
+  group('one repeat', () {
+    testWidgets('who may only stop it sees Stop and nothing to edit', (tester) async {
+      _repeats = [repeat('r1', canChange: false, canStop: true)];
+      await _openFromList(tester, 'Rent');
+      expect(find.byKey(const ValueKey('repeat-stop')), findsOneWidget);
+      expect(find.byKey(const ValueKey('repeat-save')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('repeat-amount')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget, reason: 'only the entries link');
+    });
+
+    testWidgets('who may not stop it sees no Stop (Review Focus 4)', (tester) async {
+      _repeats = [repeat('r1', canChange: false, canStop: false)];
+      await _openFromList(tester, 'Rent');
+      expect(find.byKey(const ValueKey('repeat-stop')), findsNothing);
+      expect(find.byKey(const ValueKey('repeat-entries')), findsOneWidget);
+    });
+
+    testWidgets('a stopped repeat has no Stop even when allowed', (tester) async {
+      _repeats = [repeat('r1', status: 'stopped', stoppedOn: '2026-11-03')];
+      await _openFromList(tester, 'Rent');
+      expect(find.byKey(const ValueKey('repeat-stop')), findsNothing);
+    });
+
+    testWidgets('the note says changes apply from the next copy', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      expect(find.text(en.repeatChangesFromNext), findsOneWidget);
+    });
+
+    testWidgets('Stop then confirm stops it once and shows it stopped', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      await tester.tap(find.byKey(const ValueKey('repeat-stop')));
+      await tester.pumpAndSettle();
+      expect(find.text(en.repeatStopTitle), findsOneWidget);
+      expect(requests.where((r) => r.url.path.endsWith('/stop')), isEmpty, reason: 'nothing before the confirm');
+      await tester.tap(find.byKey(const ValueKey('repeat-stop-confirm')));
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'POST' && r.url.path == '/api/repeats/r1/stop').length, 1);
+      expect(find.byKey(const ValueKey('repeat-stop')), findsNothing);
+      expect(find.textContaining(en.repeatStoppedOn(AppDates.fullIn(DateTime(2026, 12, 14), locale: 'en'))),
+          findsOneWidget);
+    });
+
+    testWidgets('changing the amount and saving sends the amount only', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      final save = find.byKey(const ValueKey('repeat-save'));
+      expect(tester.widget<AppBarSaveButton>(save).onPressed, isNull, reason: 'nothing changed yet');
+      await tester.tap(find.byKey(const ValueKey('repeat-amount')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '350');
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final patch = requests.singleWhere((r) => r.method == 'PATCH');
+      expect(patch.url.path, '/api/repeats/r1');
+      expect(jsonDecode(patch.body), {'amount': 350});
+      expect(find.text(en.repeatUpdated), findsOneWidget);
+    });
+
+    testWidgets('a refused change shows the server message', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      _missing.add('r1');
+      await tester.tap(find.byKey(const ValueKey('repeat-amount')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '350');
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('repeat-save')));
+      await tester.pumpAndSettle();
+      expect(find.text('Repeat not found.'), findsOneWidget);
+    });
+
+    testWidgets('the entries link opens the entries list for this repeat', (tester) async {
+      _repeats = [repeat('r1')];
+      await _openFromList(tester, 'Rent');
+      await tester.ensureVisible(find.byKey(const ValueKey('repeat-entries')));
+      await tester.tap(find.byKey(const ValueKey('repeat-entries')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final list = tester.widget<TransactionsListScreen>(find.byType(TransactionsListScreen));
+      expect(list.initialRepeatId, 'r1');
+    });
+  });
+
+  group('the entries screen and the opener', () {
+    testWidgets('its app bar has the Repeats button, which opens /repeats', (tester) async {
+      tester.view.physicalSize = const Size(390 * 3, 900 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<NotificationProvider>(create: (_) => _FakeNotifications()),
+          ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en'), Locale('my')],
+          routes: {'/repeats': (_) => const Scaffold(body: Text('repeats page'))},
+          home: TransactionsListScreen(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('entries-repeats')));
+      await tester.pumpAndSettle();
+      expect(find.text('repeats page'), findsOneWidget);
+    });
+
+    testWidgets('an ended notice for a repeat that is gone falls back to the entries', (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: key,
+        home: const Scaffold(body: Text('home')),
+        onGenerateRoute: (settings) => settings.name == '/transactions'
+            ? MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('entries page')))
+            : null,
+      ));
+      final opener = NotificationOpener(navigatorKey: key, budgets: BudgetProvider(), goals: GoalProvider());
+      _missing.add('gone');
+      for (final type in ['recurring_transaction_ended', 'recurring_transaction_disabled']) {
+        final opened = opener.open(type, subjectId: 'gone');
+        await tester.pumpAndSettle();
+        expect(await opened, isTrue, reason: type);
+        expect(find.text('entries page'), findsOneWidget, reason: type);
+        key.currentState!.pop();
+        await tester.pumpAndSettle();
+      }
+      expect(requests.where((r) => r.url.path == '/api/repeats/gone').length, 2);
+    });
+
+    testWidgets('an ended notice for a repeat opens its screen', (tester) async {
+      _repeats = [repeat('r1', status: 'ended', stoppedOn: '2026-10-20')];
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(_app(const SizedBox(), navigatorKey: key));
+      await tester.pumpAndSettle(); // the localizations load first
+      final opener = NotificationOpener(navigatorKey: key, budgets: BudgetProvider(), goals: GoalProvider());
+      final opened = opener.open('recurring_transaction_ended', subjectId: 'r1');
+      await tester.pumpAndSettle();
+      expect(await opened, isTrue);
+      expect(find.byType(RepeatScreen), findsOneWidget);
+    });
+  });
+}
+
+class _FakeNotifications extends NotificationProvider {
+  @override
+  Future<void> fetchUnreadCount() async {}
+}

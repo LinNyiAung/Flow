@@ -8,7 +8,9 @@ import 'package:frontend/platform/platform_info.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:frontend/app_navigator.dart';
 import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/repeat_provider.dart';
 import 'package:frontend/screens/accounts/accounts_screen.dart';
+import 'package:frontend/screens/repeats/repeats_screen.dart';
 import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/providers/app_version_provider.dart';
 import 'package:frontend/screens/maintenance/maintenance_screen.dart';
@@ -144,6 +146,7 @@ class _MyAppState extends State<MyApp> {
 
   /// The person's own accounts: theirs in either book, so a mode change keeps them.
   final AccountProvider _accountProvider = AccountProvider();
+  final RepeatProvider _repeatProvider = RepeatProvider();
   final InsightProvider _insightProvider = InsightProvider();
   final CustomInsightProvider _customInsightProvider = CustomInsightProvider();
   final BudgetProvider _budgetProvider = BudgetProvider();
@@ -308,6 +311,7 @@ class _MyAppState extends State<MyApp> {
     _transactionProvider.reset();
     _chatProvider.resetBook();
     _goalProvider.reset();
+    _repeatProvider.reset();
     _insightProvider.reset();
     _customInsightProvider.reset();
     _budgetProvider.reset();
@@ -359,6 +363,7 @@ class _MyAppState extends State<MyApp> {
     '/ai-chat': (context) => AiChatScreen(),
     '/goals': (context) => GoalsScreen(),
     '/accounts': (context) => const AccountsScreen(),
+    '/repeats': (context) => const RepeatsScreen(),
     '/outflow-analytics': (context) => OutflowAnalyticsScreen(),
     '/inflow-analytics': (context) => InflowAnalyticsScreen(),
     '/insights': (context) => InsightsScreen(),
@@ -393,6 +398,7 @@ class _MyAppState extends State<MyApp> {
         ChangeNotifierProvider.value(value: _chatProvider),
         ChangeNotifierProvider.value(value: _goalProvider),
         ChangeNotifierProvider.value(value: _accountProvider),
+        ChangeNotifierProvider.value(value: _repeatProvider),
         ChangeNotifierProvider.value(value: _insightProvider),
         ChangeNotifierProvider.value(value: _customInsightProvider),
         ChangeNotifierProvider.value(value: _budgetProvider),

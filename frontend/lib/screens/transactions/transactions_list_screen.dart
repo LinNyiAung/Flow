@@ -391,6 +391,17 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
               tooltip: localizations.clearAllFiltersButton,
               onPressed: _clearAllFilters,
             ),
+          IconButton(
+            key: const ValueKey('entries-repeats'),
+            icon: Icon(Icons.repeat_rounded),
+            tooltip: localizations.repeatsTitle,
+            style: IconButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: Size(32, 40),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => Navigator.pushNamed(context, '/repeats'),
+          ),
           Consumer<NotificationProvider>(
             builder: (context, notificationProvider, child) {
               return Stack(
