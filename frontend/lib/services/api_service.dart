@@ -1648,7 +1648,6 @@ class ApiService {
   static Future<List<Goal>> getGoals({
     GoalStatus? statusFilter,
     Currency? currency, // NEW
-    String? repeatId,
   }) async {
     String url = '$baseUrl/api/goals';
 

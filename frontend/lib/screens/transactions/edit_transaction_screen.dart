@@ -16,7 +16,6 @@ import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
-import 'package:frontend/widgets/blocking_progress.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart'; // Import for date formatting
