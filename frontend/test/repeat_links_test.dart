@@ -146,6 +146,8 @@ void main() {
       await tester.tap(find.byIcon(Icons.delete_outline_rounded));
       await tester.pumpAndSettle();
       expect(find.text(en.repeatKeepsGoing), findsOneWidget);
+      // The spec's wording.
+      expect(find.text('The repeat keeps going. You can stop it in Repeats.'), findsOneWidget);
     });
 
     testWidgets('the delete sheet of a plain entry does not', (tester) async {

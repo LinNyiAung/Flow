@@ -31,6 +31,12 @@ final List<http.Request> requests = [];
 List<Map<String, dynamic>> _repeats = [];
 final Set<String> _missing = {};
 
+/// What GET /api/accounts lists (the person's accounts).
+List<Map<String, dynamic>> _accounts = [];
+
+Map<String, dynamic> account(String id, String currency) =>
+    {'id': id, 'name': 'Cash $currency', 'kind': 'cash', 'currency': currency, 'balance': 0, 'position': 0};
+
 http.Response _json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
 
@@ -47,6 +53,8 @@ Map<String, dynamic> repeat(
   bool canStop = true,
   Map<String, dynamic>? addedBy,
   Map<String, dynamic>? schedule,
+  String? accountId,
+  String? paidFromAccountId,
 }) =>
     {
       'id': id,
@@ -59,11 +67,11 @@ Map<String, dynamic> repeat(
       'sub_category_my': null,
       'amount': amount,
       'currency': currency,
-      'account_id': null,
+      'account_id': accountId,
       'description': description,
       'for_whom': <String>[],
       'added_by': addedBy,
-      'paid_from_account_id': null,
+      'paid_from_account_id': paidFromAccountId,
       'schedule': schedule ?? {'frequency': 'monthly', 'day_of_month': 1},
       'starts_at': '2026-11-01T09:00:00',
       'status': status,
@@ -94,7 +102,7 @@ void _installApi() {
       }
       return _json(_repeats[index]);
     }
-    if (path == '/api/accounts') return _json({'accounts': [], 'last_used': {}, 'family_wallet': null});
+    if (path == '/api/accounts') return _json({'accounts': _accounts, 'last_used': {}, 'family_wallet': null});
     if (path == '/api/transactions') return _json([]);
     if (path == '/api/categories/outflow') {
       return _json([
@@ -160,6 +168,7 @@ void main() {
     requests.clear();
     _repeats = [];
     _missing.clear();
+    _accounts = [];
     _installApi();
   });
   tearDown(() => ApiService.httpClientOverride = null);
@@ -296,14 +305,47 @@ void main() {
     const mmk = 'K - Myanmar Kyat (MMK)';
     const usd = '\$ - US Dollar (USD)';
 
-    testWidgets('personal book: a currency change sends currency and no account, and back sends nothing', (tester) async {
-      _repeats = [repeat('r1')];
+    testWidgets('personal book: a currency change sends the currency and the account in it the picker shows',
+        (tester) async {
+      _accounts = [account('a-usd', 'usd'), account('a-mmk', 'mmk')];
+      _repeats = [repeat('r1', accountId: 'a-usd')];
       await _openFromList(tester, 'Rent');
       await pickCurrency(tester, mmk);
       await tester.tap(find.byKey(const ValueKey('repeat-save')));
       await tester.pumpAndSettle();
       final patch = requests.singleWhere((r) => r.method == 'PATCH');
-      expect(jsonDecode(patch.body), {'currency': 'mmk', 'account_id': null});
+      // Not null: the server keeps an account in the old currency for null and refuses the change.
+      expect(jsonDecode(patch.body), {'currency': 'mmk', 'account_id': 'a-mmk'});
+      expect(find.text(en.repeatUpdated), findsOneWidget);
+    });
+
+    testWidgets('personal book: a currency with no account asks for one first; dismissed, nothing is sent',
+        (tester) async {
+      _accounts = [account('a-usd', 'usd')];
+      _repeats = [repeat('r1', accountId: 'a-usd')];
+      await _openFromList(tester, 'Rent');
+      await pickCurrency(tester, mmk);
+      expect(find.text(en.accountAdd), findsOneWidget, reason: 'the account field offers to add one');
+      await tester.tap(find.byKey(const ValueKey('repeat-save')));
+      await tester.pumpAndSettle();
+      expect(find.text(en.accountAdd), findsNWidgets(2), reason: 'and the "Add an account" sheet is open');
+      Navigator.of(tester.element(find.text(en.accountAdd).last)).pop();
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
+    });
+
+    testWidgets('a repeat paid from the payer\'s own account shows its currency but cannot change it', (tester) async {
+      _repeats = [
+        repeat('r1', addedBy: {'member_id': 'm1', 'display_name': 'Aye'}, paidFromAccountId: 'kbz'),
+      ];
+      await _openFromList(tester, 'Rent');
+      final row = find.byKey(const ValueKey('repeat-currency'));
+      expect(row, findsOneWidget);
+      expect(find.descendant(of: row, matching: find.textContaining('USD')), findsOneWidget);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.text(mmk), findsNothing, reason: 'no currency sheet');
+      expect(find.descendant(of: row, matching: find.byIcon(Icons.chevron_right_rounded)), findsNothing);
     });
 
     testWidgets('changing the currency back leaves nothing to save', (tester) async {

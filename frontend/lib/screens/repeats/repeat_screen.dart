@@ -109,10 +109,25 @@ class _RepeatScreenState extends State<RepeatScreen> {
   String _message(Object e) => e.toString().replaceAll('Exception: ', '');
 
   Future<void> _save() async {
-    final changes = _changes();
+    var changes = _changes();
     if (changes.isEmpty || _saving) return;
     final l = AppLocalizations.of(context);
     final provider = context.read<RepeatProvider>();
+    // Personal book, new currency: the account must be in it (the server
+    // refuses one in the old currency). Send the account the picker shows
+    // (the default in the new currency); with none in it yet, "Add an
+    // account" opens first, as when adding an entry.
+    if (!_familyBook && changes.containsKey('currency')) {
+      final chosen = await AccountPickerField.idForSave(
+        context,
+        currency: _currency,
+        isFamilyBook: false,
+        selectedId: _accountId,
+        isIncome: _repeat.type == TransactionType.inflow,
+      );
+      if (!chosen.proceed || !mounted) return;
+      if (chosen.id != null) changes = {...changes, 'account_id': chosen.id};
+    }
     setState(() => _saving = true);
     try {
       final updated = await provider.update(_repeat.id, changes);
@@ -366,7 +381,10 @@ class _RepeatScreenState extends State<RepeatScreen> {
                     icon: Icons.currency_exchange_rounded,
                     label: l.currency,
                     value: '${_currency.symbol} ${_currency.name.toUpperCase()}',
-                    onTap: _pickCurrency,
+                    // A repeat paid from the payer's own account stays in that
+                    // account's currency (the server refuses a change, and this
+                    // screen has no family account picker).
+                    onTap: _repeat.paidFromAccountId == null ? _pickCurrency : null,
                   ),
                 _FieldRow(
                   key: const ValueKey('repeat-category'),
