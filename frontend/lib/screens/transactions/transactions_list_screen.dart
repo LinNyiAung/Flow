@@ -48,6 +48,7 @@ class TransactionsListScreen extends StatefulWidget {
     this.initialStartDate,
     this.initialEndDate,
     this.initialCurrency,
+    this.initialRepeatId,
   });
 
   /// Filters to start with (e.g. one day's spending from Home's Spending
@@ -56,6 +57,9 @@ class TransactionsListScreen extends StatefulWidget {
   final DateTime? initialStartDate;
   final DateTime? initialEndDate;
   final Currency? initialCurrency;
+
+  /// Shows only the entries of this repeat; kept while paging.
+  final String? initialRepeatId;
 
   @override
   _TransactionsListScreenState createState() => _TransactionsListScreenState();
@@ -125,6 +129,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         startDate: _apiStartDate,
         endDate: _apiEndDate,
         currency: _selectedCurrency,
+        repeatId: widget.initialRepeatId,
         limit: limit,
         skip: 0,
       );
@@ -175,6 +180,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         startDate: _apiStartDate,
         endDate: _apiEndDate,
         currency: _selectedCurrency,
+        repeatId: widget.initialRepeatId,
         limit: _currentLimit,
         skip: 0,
       );
@@ -806,10 +812,8 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       }
     } else {
       subtitle = categoryLabel(context, transaction.mainCategory, transaction.mainCategoryMy);
-      if (transaction.recurrence?.enabled ?? false) {
-        subtitle += ' · ${transaction.recurrence!.config!.getDisplayText()}';
-      } else if (transaction.parentTransactionId != null) {
-        subtitle += ' · ${localizations.autoCreated}';
+      if (transaction.repeatId != null) {
+        subtitle += ' · ${localizations.partOfRepeat}';
       }
       // The account it is on (Personal), or "Paid by (name)" (Family).
       final account = entryAccountNote(context, localizations, transaction, familyBook: familyBook);
@@ -833,6 +837,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
             )
           : categoryLabel(context, transaction.subCategory, transaction.subCategoryMy),
       subtitle: subtitle,
+      subtitleIcon: !isMove && transaction.repeatId != null ? Icons.repeat_rounded : null,
       onTap: () => _navigateToEditTransaction(transaction),
       trailing: Padding(
         padding: const EdgeInsets.only(left: 8),

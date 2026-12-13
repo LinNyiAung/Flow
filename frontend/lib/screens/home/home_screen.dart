@@ -1315,7 +1315,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (transaction.recurrence?.enabled ?? false) ...[
+                  if (transaction.repeatId != null) ...[
                     SizedBox(height: responsive.sp4),
                     Row(
                       children: [
@@ -1327,35 +1327,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                         SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            transaction.recurrence!.config!.getDisplayText(),
+                            localizations.partOfRepeat,
                             style: TextStyle(
                               fontSize: responsive.fs11,
                               color: scheme.primary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (transaction.parentTransactionId != null) ...[
-                    SizedBox(height: responsive.sp4),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.auto_awesome_rounded,
-                          size: responsive.icon16,
-                          color: scheme.tertiary,
-                        ),
-                        SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            localizations.autoCreated,
-                            style: TextStyle(
-                              fontSize: responsive.fs11,
-                              color: scheme.tertiary,
                               fontWeight: FontWeight.w500,
                             ),
                             maxLines: 1,

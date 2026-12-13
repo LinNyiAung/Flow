@@ -3,7 +3,6 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
-import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -18,7 +17,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/blocking_progress.dart';
-import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart'; // Import for date formatting
 import '../../models/transaction.dart';
@@ -62,8 +61,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   List<Category> _categories = []; // List to hold fetched categories
   bool _isLoadingCategories = false;
   late DateTime _selectedDate; // Will be initialized with the transaction's date
-
-  TransactionRecurrence? _recurrence;
 
   late Currency _selectedCurrency;
 
@@ -116,7 +113,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     _selectedSubCategory = widget.transaction.subCategory;
     _selectedCategoryId = widget.transaction.categoryId;
     _selectedDate = widget.transaction.date; // Initialize with the transaction's date
-    _recurrence = widget.transaction.recurrence;
     _selectedCurrency = widget.transaction.currency;
 
     _loadCategories(); // Load categories specific to the transaction's type
@@ -507,36 +503,14 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
-  void _openRepeatSheet() {
-    final localizations = AppLocalizations.of(context);
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(localizations.repeatLabel, style: Theme.of(context).textTheme.titleLarge),
-              SizedBox(height: 12),
-              RecurrenceSettings(
-                initialRecurrence: _recurrence,
-                transactionDate: _selectedDate,
-                onRecurrenceChanged: (recurrence) {
-                  setState(() {
-                    _recurrence = recurrence;
-                  });
-                },
-              ),
-              SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(onPressed: () => Navigator.pop(sheetContext), child: Text(localizations.doneLabel)),
-              ),
-            ],
-          ),
-        );
-      },
+  /// Opens the repeat this entry belongs to. Until the repeat screen exists it
+  /// shows the entries of that repeat.
+  void _openRepeat() {
+    final repeatId = widget.transaction.repeatId;
+    if (repeatId == null) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => TransactionsListScreen(initialRepeatId: repeatId)),
     );
   }
 
@@ -878,156 +852,37 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 ),
               ),
 
-              // Repeat row — only for transactions that are not themselves auto-created
-              if (widget.transaction.parentTransactionId == null) ...[
-                SizedBox(height: 14),
-                Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).cardTheme.color,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: _openRepeatSheet,
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Icon(Icons.autorenew_rounded, color: scheme.onSurface),
-                          SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(localizations.repeatLabel, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                                SizedBox(height: 2),
-                                Text(
-                                  _recurrence?.enabled == true ? _recurrence!.config!.getDisplayText() : localizations.offLabel,
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          Switch(
-                            value: _recurrence?.enabled ?? false,
-                            onChanged: (value) {
-                              if (value) {
-                                _openRepeatSheet();
-                              } else {
-                                setState(() => _recurrence = null);
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-
-              // Auto-created schedule card
-              if (widget.transaction.parentTransactionId != null)
-                FutureBuilder<Transaction?>(
-                  future: ApiService.getTransaction(widget.transaction.parentTransactionId!),
-                  builder: (context, snapshot) {
-                    final parentRecurrenceEnabled = snapshot.hasData && snapshot.data?.recurrence?.enabled == true;
-
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 14),
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: scheme.tertiaryContainer, borderRadius: BorderRadius.circular(16)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(Icons.autorenew_rounded, color: scheme.tertiary),
-                                SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    localizations.autoCreatedTransactionTitle,
-                                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onTertiaryContainer),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            SizedBox(height: 6),
-                            Text(
-                              parentRecurrenceEnabled
-                                  ? localizations.autoCreatedDescriptionRecurring
-                                  : localizations.autoCreatedDescriptionDisabled,
-                              style: TextStyle(fontSize: 12, color: scheme.onTertiaryContainer, height: 1.4),
-                            ),
-                            SizedBox(height: 14),
-                            if (parentRecurrenceEnabled)
-                              SizedBox(
-                                width: double.infinity,
-                                child: FilledButton.icon(
-                                  onPressed: _showDisableRecurrenceDialog,
-                                  style: FilledButton.styleFrom(backgroundColor: scheme.tertiary),
-                                  icon: Icon(Icons.stop_circle_rounded),
-                                  label: Text(localizations.stopFutureAutoCreation),
-                                ),
-                              ),
-                            SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: _viewParentTransaction,
-                                icon: Icon(Icons.repeat_rounded),
-                                label: Text(localizations.viewParentTransaction),
-                              ),
-                            ),
-                            if (!parentRecurrenceEnabled && snapshot.hasData)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 12),
-                                child: Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(8)),
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.info_outline_rounded, color: scheme.onSurfaceVariant, size: 16),
-                                      SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          localizations.recurringScheduleStopped,
-                                          style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant, height: 1.3),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-
-              if (widget.transaction.parentTransactionId != null)
+              if (widget.transaction.repeatId != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
                   child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(12)),
-                    child: Row(
-                      children: [
-                        Icon(Icons.info_outline_rounded, color: scheme.onSurfaceVariant),
-                        SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            localizations.recurringSettingsStopDes,
-                            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.3),
-                          ),
+                    key: const ValueKey('entry-part-of-repeat'),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).cardTheme.color,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: _openRepeat,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Icon(Icons.autorenew_rounded, color: scheme.onSurface),
+                            SizedBox(width: 14),
+                            Expanded(
+                              child: Text(
+                                localizations.partOfRepeat,
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1123,62 +978,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             ? Icon(Icons.backspace_rounded, size: 20)
             : Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
       ),
-    );
-  }
-
-  void _showDisableRecurrenceDialog() {
-    final localizations = AppLocalizations.of(context);
-
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        final scheme = Theme.of(context).colorScheme;
-        return AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.stop_circle_rounded, color: scheme.tertiary),
-              SizedBox(width: 12),
-              Expanded(child: Text(localizations.stopRecurringDialogTitle, style: TextStyle(fontWeight: FontWeight.bold))),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(localizations.stopRecurringDialogContent),
-              SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: scheme.tertiaryContainer, borderRadius: BorderRadius.circular(8)),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline_rounded, color: scheme.tertiary, size: 20),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        localizations.stopRecurringDialogInfo,
-                        style: TextStyle(fontSize: 12, color: scheme.onTertiaryContainer),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: Text(localizations.dialogCancel)),
-            FilledButton.icon(
-              onPressed: () {
-                Navigator.pop(context);
-                _disableParentRecurrence();
-              },
-              style: FilledButton.styleFrom(backgroundColor: scheme.tertiary),
-              icon: Icon(Icons.stop_rounded),
-              label: Text(localizations.stopRecurringButton),
-            ),
-          ],
-        );
-      },
     );
   }
 
@@ -1311,65 +1110,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
-  void _disableParentRecurrence() async {
-    final localizations = AppLocalizations.of(context);
-
-    final closeProgress = showBlockingProgress(context);
-    try {
-      await ApiService.disableParentTransactionRecurrence(widget.transaction.id);
-
-      closeProgress();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(localizations.successAutoCreationStopped)),
-        );
-      }
-
-      if (mounted) {
-        final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-        transactionProvider.fetchTransactions();
-      }
-    } catch (e) {
-      closeProgress();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
-        );
-      }
-    }
-  }
-
-  void _viewParentTransaction() async {
-    final localizations = AppLocalizations.of(context);
-    if (widget.transaction.parentTransactionId == null) return;
-
-    final closeProgress = showBlockingProgress(context);
-    try {
-      final parentTransaction = await ApiService.getTransaction(widget.transaction.parentTransactionId!);
-      closeProgress();
-      if (!mounted) return;
-
-      final result = await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => EditTransactionScreen(transaction: parentTransaction)),
-      );
-
-      if (!mounted) return;
-      if (result == true || result == 'deleted') {
-        Navigator.pop(context, result);
-      }
-    } catch (e) {
-      closeProgress();
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${localizations.errorLoadParentFailed} ${e.toString().replaceAll('Exception: ', '')}')),
-      );
-    }
-  }
-
   // Function to handle the update transaction logic
   void _updateTransaction() async {
     if (_isSaving) return;
@@ -1418,24 +1158,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       if (chosen.id != null && (payer || chosen.id != _openingAccount)) accountToSend = chosen.id;
     }
 
-    TransactionRecurrence? recurrenceToSend;
-    if (widget.transaction.parentTransactionId != null) {
-      // Auto-created child of a recurring transaction: its recurrence can't
-      // be edited here (the Repeat row is hidden), so omit `recurrence`
-      // entirely — sending a fresh {enabled:false, parent_transaction_id:null}
-      // object would detach it from its parent.
-      recurrenceToSend = null;
-    } else if (_recurrence != null && _recurrence!.enabled) {
-      recurrenceToSend = _recurrence;
-    } else {
-      recurrenceToSend = TransactionRecurrence(
-        enabled: false,
-        config: null,
-        lastCreatedDate: null,
-        parentTransactionId: _recurrence?.parentTransactionId,
-      );
-    }
-
     // Family book: who it is for, only when it changed (null keeps it).
     final original = widget.transaction.forWhom.toSet();
     final forWhomChanged = _forWhom.length != original.length || !_forWhom.every(original.contains);
@@ -1457,7 +1179,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       amount: amount,
       currency: _selectedCurrency,
       context: context,
-      recurrence: recurrenceToSend,
       forWhom: forWhomToSend,
       accountId: accountToSend,
     );
@@ -1501,6 +1222,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 Text(localizations.deleteTransactionTitle, style: Theme.of(context).textTheme.titleLarge),
                 SizedBox(height: 8),
                 Text(localizations.deleteConfirmMessage, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
+                if (widget.transaction.repeatId != null) ...[
+                  SizedBox(height: 8),
+                  Text(localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
+                ],
                 SizedBox(height: 18),
                 SizedBox(
                   width: double.infinity,

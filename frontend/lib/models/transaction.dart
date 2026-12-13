@@ -1,7 +1,6 @@
 import 'package:frontend/models/family.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_parsing.dart';
-import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/user.dart';
 
 enum TransactionType { inflow, outflow }
@@ -26,8 +25,9 @@ class Transaction {
   final Currency currency; // NEW
   final DateTime createdAt;
   final DateTime updatedAt;
-  final TransactionRecurrence? recurrence;
-  final String? parentTransactionId;
+
+  /// The repeat this entry belongs to (the first entry too); null otherwise.
+  final String? repeatId;
 
   /// Family book: who recorded it (null in a personal book).
   final FamilyMemberRef? addedBy;
@@ -70,8 +70,7 @@ class Transaction {
     required this.currency, // NEW
     required this.createdAt,
     required this.updatedAt,
-    this.recurrence,
-    this.parentTransactionId,
+    this.repeatId,
     this.addedBy,
     this.forWhom = const [],
     this.accountId,
@@ -103,10 +102,7 @@ class Transaction {
       currency: Currency.fromString(json['currency'] ?? 'usd'), // NEW
       createdAt: parseInstant(json['created_at']),
       updatedAt: parseInstant(json['updated_at']),
-      recurrence: json['recurrence'] != null
-          ? TransactionRecurrence.fromJson(json['recurrence'])
-          : null,
-      parentTransactionId: json['parent_transaction_id'],
+      repeatId: json['repeat_id'] as String?,
       addedBy: FamilyMemberRef.tryParse(json['added_by']),
       forWhom: json['for_whom'] is List
           ? List<String>.unmodifiable((json['for_whom'] as List).whereType<String>())
@@ -129,7 +125,6 @@ class Transaction {
       'description': description,
       'amount': amount,
       'currency': currency.name, // NEW
-      if (recurrence != null) 'recurrence': recurrence!.toJson(),
     };
     if (forUpdate) {
       data.remove('created_at');

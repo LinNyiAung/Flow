@@ -16,6 +16,7 @@ import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart'; // Import for date formatting
 import '../../models/transaction.dart';
@@ -1050,7 +1051,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                     SizedBox(height: 2),
                                     Text(
                                       _recurrence?.enabled == true
-                                          ? _recurrence!.config!.getDisplayText()
+                                          ? repeatScheduleText(_recurrence!.config!, localizations)
                                           : localizations.offLabel,
                                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
                                       maxLines: 1,

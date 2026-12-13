@@ -1290,32 +1290,6 @@ class ApiService {
     }
   }
 
-  static Future<void> disableTransactionRecurrence(String transactionId) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/transactions/$transactionId/disable-recurrence'),
-      headers: await _getHeaders(),
-    );
-
-    if (response.statusCode != 200) {
-      throw apiError(response, 'Failed to disable recurrence');
-    }
-  }
-
-  static Future<void> disableParentTransactionRecurrence(
-    String transactionId,
-  ) async {
-    final response = await _client.post(
-      Uri.parse(
-        '$baseUrl/api/transactions/$transactionId/disable-parent-recurrence',
-      ),
-      headers: await _getHeaders(),
-    );
-
-    if (response.statusCode != 200) {
-      throw apiError(response, 'Failed to disable parent recurrence');
-    }
-  }
-
   static Future<List<DateTime>> previewRecurrence({
     required TransactionRecurrence recurrence,
     required DateTime startDate,
@@ -1363,6 +1337,7 @@ class ApiService {
     DateTime? startDate,
     DateTime? endDate,
     Currency? currency, // NEW
+    String? repeatId,
   }) async {
     String url = '$baseUrl/api/transactions?limit=$limit&skip=$skip';
 
@@ -1372,6 +1347,9 @@ class ApiService {
     if (currency != null) {
       // NEW
       url += '&currency=${currency.name}';
+    }
+    if (repeatId != null) {
+      url += '&repeat_id=${Uri.encodeComponent(repeatId)}';
     }
     // Transaction dates are local date-times, so the start bound is too. The
     // end is the last day included (its time is ignored), sent as a day: the
@@ -1417,7 +1395,6 @@ class ApiService {
     String? description,
     double? amount,
     Currency? currency, // NEW
-    TransactionRecurrence? recurrence,
     List<String>? forWhom,
     String? accountId,
   }) async {
@@ -1434,9 +1411,6 @@ class ApiService {
     if (description != null) updateData['description'] = description;
     if (amount != null) updateData['amount'] = amount;
     if (currency != null) updateData['currency'] = currency.name; // NEW
-    if (recurrence != null) {
-      updateData['recurrence'] = recurrence.toJson();
-    }
     if (updateData.isEmpty) {
       throw Exception('No fields provided for update');
     }
@@ -1674,6 +1648,7 @@ class ApiService {
   static Future<List<Goal>> getGoals({
     GoalStatus? statusFilter,
     Currency? currency, // NEW
+    String? repeatId,
   }) async {
     String url = '$baseUrl/api/goals';
 

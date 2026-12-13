@@ -777,6 +777,12 @@ class AppLocalizations {
       'chooseCategoryFallback': 'Choose a category',
       'categoryAndSubCategoryFallback': 'Category and sub-category',
       'repeatLabel': 'Repeat',
+      'partOfRepeat': 'Part of a repeat',
+      'repeatKeepsGoing': 'The repeat keeps going. Only this entry is deleted.',
+      'repeatDaily': 'Daily',
+      'repeatWeeklyOn': 'Every {day}',
+      'repeatMonthlyOn': 'Monthly on the {day}',
+      'repeatAnnuallyOn': 'Every year on {day} {month}',
       'doneLabel': 'Done',
       'offLabel': 'Off',
       'egExchangeRateHint': 'e.g., 3000',
@@ -2124,6 +2130,12 @@ class AppLocalizations {
       'chooseCategoryFallback': 'အမျိုးအစားတစ်ခု ရွေးပါ',
       'categoryAndSubCategoryFallback': 'အမျိုးအစားနှင့် အမျိုးအစားခွဲ',
       'repeatLabel': 'ထပ်တလဲလဲ',
+      'partOfRepeat': 'ထပ်တလဲလဲ ပေးချေမှု၏ အစိတ်အပိုင်း',
+      'repeatKeepsGoing': 'ထပ်တလဲလဲ ပေးချေမှုသည် ဆက်လက်ရှိနေမည်။ ဤစာရင်းတစ်ခုတည်းကိုသာ ဖျက်မည်။',
+      'repeatDaily': 'နေ့စဉ်',
+      'repeatWeeklyOn': '{day}တိုင်း',
+      'repeatMonthlyOn': 'လတိုင်း {day} ရက်နေ့',
+      'repeatAnnuallyOn': 'နှစ်တိုင်း {month} {day} ရက်',
       'doneLabel': 'ပြီးပါပြီ',
       'offLabel': 'ပိတ်ထားသည်',
       'egExchangeRateHint': 'ဥပမာ၊ ၃၀၀၀',
@@ -3558,6 +3570,8 @@ class AppLocalizations {
   String get chooseCategoryFallback => translate('chooseCategoryFallback');
   String get categoryAndSubCategoryFallback => translate('categoryAndSubCategoryFallback');
   String get repeatLabel => translate('repeatLabel');
+  String get partOfRepeat => translate('partOfRepeat');
+  String get repeatKeepsGoing => translate('repeatKeepsGoing');
   String get doneLabel => translate('doneLabel');
   String get offLabel => translate('offLabel');
   String get egExchangeRateHint => translate('egExchangeRateHint');

@@ -145,7 +145,6 @@ Future<bool> updateTransaction({
   double? amount,
   Currency? currency,  // NEW
   BuildContext? context,
-  TransactionRecurrence? recurrence,
   List<String>? forWhom,
   String? accountId,
 }) async {
@@ -163,7 +162,6 @@ Future<bool> updateTransaction({
       description: description,
       amount: amount,
       currency: currency,  // NEW
-      recurrence: recurrence,
       forWhom: forWhom,
       accountId: accountId,
     );

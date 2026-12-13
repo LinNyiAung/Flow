@@ -129,7 +129,6 @@ class _RecordingUpdates extends TransactionProvider {
     double? amount,
     Currency? currency,
     BuildContext? context,
-    TransactionRecurrence? recurrence,
     List<String>? forWhom,
     String? accountId,
   }) async {

@@ -81,37 +81,6 @@ class RecurrenceConfig {
       if (endDate != null) 'end_date': toCalendarDateString(endDate!),
     };
   }
-
-  String getDisplayText() {
-    switch (frequency) {
-      case RecurrenceFrequency.daily:
-        return 'Every day';
-      case RecurrenceFrequency.weekly:
-        final days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-        return 'Every ${days[dayOfWeek ?? 0]}';
-      case RecurrenceFrequency.monthly:
-        return 'Every ${_getOrdinal(dayOfMonth ?? 1)} of the month';
-      case RecurrenceFrequency.annually:
-        final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        return 'Every ${months[(month ?? 1) - 1]} ${dayOfYear ?? 1}';
-    }
-  }
-
-  String _getOrdinal(int number) {
-    if (number >= 11 && number <= 13) {
-      return '${number}th';
-    }
-    switch (number % 10) {
-      case 1:
-        return '${number}st';
-      case 2:
-        return '${number}nd';
-      case 3:
-        return '${number}rd';
-      default:
-        return '${number}th';
-    }
-  }
 }
 
 class TransactionRecurrence {

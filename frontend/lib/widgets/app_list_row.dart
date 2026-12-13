@@ -11,6 +11,7 @@ class AppListRow extends StatelessWidget {
     required this.icon,
     required this.title,
     this.subtitle,
+    this.subtitleIcon,
     this.iconBg,
     this.iconColor,
     this.trailingText,
@@ -22,6 +23,9 @@ class AppListRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? subtitle;
+
+  /// A small icon before the subtitle (e.g. the repeat mark).
+  final IconData? subtitleIcon;
   final Color? iconBg;
   final Color? iconColor;
   final String? trailingText;
@@ -61,11 +65,21 @@ class AppListRow extends StatelessWidget {
                   ),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
-                    Text(
-                      subtitle!,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Row(
+                      children: [
+                        if (subtitleIcon != null) ...[
+                          Icon(subtitleIcon, size: 14, color: scheme.onSurfaceVariant),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
+                          child: Text(
+                            subtitle!,
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ],

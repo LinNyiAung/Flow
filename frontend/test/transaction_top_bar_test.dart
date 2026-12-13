@@ -31,7 +31,6 @@ class _FakeTransactions extends TransactionProvider {
     double? amount,
     Currency? currency,
     BuildContext? context,
-    TransactionRecurrence? recurrence,
     List<String>? forWhom,
     String? accountId,
   }) async {
@@ -59,7 +58,6 @@ class _RejectingTransactions extends TransactionProvider {
     double? amount,
     Currency? currency,
     BuildContext? context,
-    TransactionRecurrence? recurrence,
     List<String>? forWhom,
     String? accountId,
   }) async =>
@@ -84,7 +82,6 @@ class _SlowTransactions extends TransactionProvider {
     double? amount,
     Currency? currency,
     BuildContext? context,
-    TransactionRecurrence? recurrence,
     List<String>? forWhom,
     String? accountId,
   }) {
