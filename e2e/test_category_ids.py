@@ -331,6 +331,7 @@ def section_seed():
         # Empty the list. Entries and budget lines must point at a category, so they go first: this section clears the
         # throwaway database's entries and budget lines (it runs after every suite that needs them).
         db.sql("DELETE FROM transactions")
+        db.sql("DELETE FROM repeats")  # a repeat points at its category too (earlier suites leave some)
         db.sql("DELETE FROM budget_allocations")
         db.sql("DELETE FROM categories WHERE parent_id IS NOT NULL")
         db.sql("DELETE FROM categories")
