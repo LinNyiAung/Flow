@@ -28,14 +28,16 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 # The data copy, frozen here. Payer and pay-from account: a family bill paid from a member's account has the move
-# (paid_by_move_id) the member made (created_by) and an outflow leg on the member's account.
+# (paid_by_move_id) the member made (created_by) and an outflow leg on the member's account. As under the old rule, the
+# payment only went on while that leg still equalled the bill (an admin's edit of the bill's amount or currency stopped
+# it), so a leg that differs gives no payer and no pay-from account: the repeat is paid from the wallet.
 _COPY_REPEATS = """
 INSERT INTO repeats (id, book_id, added_by_member_id, type, category_id, amount, currency, account_id, description,
     payer_user_id, pay_from_account_id, frequency, day_of_week, day_of_month, month, day_of_year, end_date,
     starts_at, last_created_date, status, stopped_on, created_at, updated_at)
 SELECT t.id, t.book_id, t.added_by_member_id, t.type, t.category_id, t.amount, t.currency, t.account_id, t.description,
-    mv.created_by, leg.account_id, t.recurrence_frequency, t.recurrence_day_of_week, t.recurrence_day_of_month,
-    t.recurrence_month, t.recurrence_day_of_year, t.recurrence_end_date,
+    CASE WHEN leg.account_id IS NOT NULL THEN mv.created_by END, leg.account_id,
+    t.recurrence_frequency, t.recurrence_day_of_week, t.recurrence_day_of_month, t.recurrence_month, t.recurrence_day_of_year, t.recurrence_end_date,
     t.date, COALESCE(t.recurrence_last_created_date, t.date::date),
     CASE WHEN t.recurrence_end_date < CURRENT_DATE THEN 'ended'
          WHEN t.recurrence_enabled THEN 'active' ELSE 'stopped' END,
@@ -44,7 +46,8 @@ SELECT t.id, t.book_id, t.added_by_member_id, t.type, t.category_id, t.amount, t
 FROM transactions t
 LEFT JOIN money_moves mv ON mv.id = t.paid_by_move_id
 LEFT JOIN LATERAL (SELECT l.account_id FROM transactions l
-                   WHERE l.move_id = t.paid_by_move_id AND l.type = 'outflow' ORDER BY l.id LIMIT 1) leg ON true
+                   WHERE l.move_id = t.paid_by_move_id AND l.type = 'outflow'
+                     AND l.amount = t.amount AND l.currency = t.currency ORDER BY l.id LIMIT 1) leg ON true
 WHERE t.recurrence_frequency IS NOT NULL
 """
 _COPY_BENEFICIARIES = """

@@ -2,9 +2,9 @@
 docs/superpowers/specs/2026-12-13-repeats-design.md). Copies are made by recurring_transaction_service; an entry
 starts a repeat through POST /api/transactions. The book comes from get_book (X-Book), as for entries.
 
-Who may act: changing needs a writable book, `can_change_entry` on the repeat and, for a repeat paid from a member's own
-account, that member; a stopped repeat can't be changed. Stopping needs `can_change_entry` only (the repair rule: it
-works in a read-only family too). Refusals are HTTPException(status, {"code", "message"}) with the message
+Who may act: changing needs a writable book, `can_change_entry` on the repeat and, while its copies are still paid from a
+member's own account (moves.repeat_payer), that member; a stopped repeat can't be changed. Stopping needs
+`can_change_entry` only (the repair rule: it works in a read-only family too). Refusals are HTTPException(status, {"code", "message"}) with the message
 repeat_<code>_msg in the caller's language."""
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
@@ -16,6 +16,7 @@ from accounts.errors import refuse as refuse_account
 from category_picking import pick_category
 from families.book import Book, can_change_entry, clean_for_whom, get_book, refuse, require_change_entry, require_writable
 from models import AddedBy, Currency
+from moves import repeat_payer
 from notification_service import translate
 from plans.access import user_language
 from recurrence_models import RecurrenceConfig
@@ -54,14 +55,18 @@ def _next_date(repeat: Dict[str, Any]):
     return nxt.date() if nxt else None
 
 
-def _is_payer_blocked(book: Book, repeat: Dict[str, Any]) -> bool:
-    """True when the repeat is paid from a member's own account and the caller isn't that member."""
-    payer = repeat.get("payer_user_id")
-    return bool(payer) and payer != book.person["_id"]
+async def _is_payer_blocked(book: Book, repeat: Dict[str, Any]) -> bool:
+    """True when the repeat's copies are still paid from a member's own account (moves.repeat_payer: the payer is still
+    the active member who set it up and the account is still usable) and the caller isn't that member. Once the payment
+    can't happen (the payer left, the account was deleted or archived) the lock is gone: copies come from the wallet."""
+    if not repeat.get("payer_user_id"):
+        return False
+    paid = await repeat_payer(repeat)
+    return paid is not None and paid[1] != book.person["_id"]
 
 
-def _can_change(book: Book, repeat: Dict[str, Any]) -> bool:
-    return (not book.read_only and can_change_entry(book, repeat) and not _is_payer_blocked(book, repeat)
+def _can_change(book: Book, repeat: Dict[str, Any], payer_blocked: bool) -> bool:
+    return (not book.read_only and can_change_entry(book, repeat) and not payer_blocked
             and repeat["status"] != "stopped")
 
 
@@ -76,8 +81,9 @@ async def _names(book: Book) -> Dict[str, str]:
     return {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])}
 
 
-def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -> RepeatResponse:
+async def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -> RepeatResponse:
     added = repeat.get("added_by_member_id")
+    payer_blocked = await _is_payer_blocked(book, repeat)
     return RepeatResponse(
         id=repeat["_id"], book_id=repeat["book_id"], type=repeat["type"], category_id=repeat["category_id"],
         main_category=repeat["main_category"], sub_category=repeat["sub_category"],
@@ -88,7 +94,7 @@ def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -> Repe
         paid_from_account_id=repeat.get("pay_from_account_id") if repeat.get("payer_user_id") == book.person["_id"] else None,
         schedule=RecurrenceConfig(**repeat["config"]), starts_at=repeat["starts_at"], status=repeat["status"],
         stopped_on=repeat.get("stopped_on"), next_date=_next_date(repeat),
-        can_change=_can_change(book, repeat), can_stop=_can_stop(book, repeat))
+        can_change=_can_change(book, repeat, payer_blocked), can_stop=_can_stop(book, repeat))
 
 
 async def _get(book: Book, repeat_id: str) -> Dict[str, Any]:
@@ -103,7 +109,7 @@ async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
     """The book's repeats: the active ones by next copy (earliest first), then the stopped and ended ones by the day they
     stopped (latest first; those with no date last)."""
     names = await _names(book)
-    items = [_response(book, doc, names) for doc in await repeats_db.list_repeats(book.id)]
+    items = [await _response(book, doc, names) for doc in await repeats_db.list_repeats(book.id)]
     active = sorted((i for i in items if i.status == "active"), key=lambda i: (i.next_date is None, i.next_date or 0, i.id))
     done = [i for i in items if i.status != "active"]
     done.sort(key=lambda i: i.id)
@@ -113,7 +119,7 @@ async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
 
 @router.get("/{repeat_id}", response_model=RepeatResponse)
 async def get_repeat(repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> RepeatResponse:
-    return _response(book, await _get(book, repeat_id), await _names(book))
+    return await _response(book, await _get(book, repeat_id), await _names(book))
 
 
 async def _account_fields(book: Book, repeat: Dict[str, Any], account_id: Optional[str], currency: str) -> Dict[str, Any]:
@@ -152,10 +158,16 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
     require_writable(book)
     repeat = await _get(book, repeat_id)
     require_change_entry(book, repeat)
-    if _is_payer_blocked(book, repeat):
+    if await _is_payer_blocked(book, repeat):
         _refuse(book.person, 403, "payer_only")
     if repeat["status"] == "stopped":
         _refuse(book.person, 409, "stopped")
+    # A payer left over from a payment that can no longer happen (the payer left, the account is gone): someone else's
+    # change drops it, so the repeat is plainly on the wallet from now on.
+    stored = repeat
+    stale_payer = bool(repeat.get("payer_user_id")) and repeat["payer_user_id"] != book.person["_id"]
+    if stale_payer:
+        repeat = {**repeat, "payer_user_id": None, "pay_from_account_id": None}
 
     fields: Dict[str, Any] = {}
     currency = body.currency.value if body.currency else repeat["currency"]
@@ -189,11 +201,14 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
                 fields["stopped_on"] = config.end_date  # still ended: on its (new) end date
 
     if not fields:
-        return _response(book, repeat, await _names(book))
+        return await _response(book, stored, await _names(book))
+    if stale_payer:
+        fields.setdefault("payer_user_id", None)
+        fields.setdefault("pay_from_account_id", None)
     updated = await repeats_db.update_repeat(repeat_id, book.id, fields)
     if updated is None:
         _refuse(book.person, 404, "not_found")
-    return _response(book, updated, await _names(book))
+    return await _response(book, updated, await _names(book))
 
 
 @router.post("/{repeat_id}/stop", response_model=RepeatResponse)
@@ -206,4 +221,4 @@ async def stop_repeat_route(repeat_id: str = RepeatId, book: Book = Depends(get_
         _refuse(book.person, 409, "stopped")
     if not await stop_repeat(repeat, local_today(await book_zone(book.id))):
         _refuse(book.person, 409, "stopped")  # stopped by someone else a moment ago
-    return _response(book, await _get(book, repeat_id), await _names(book))
+    return await _response(book, await _get(book, repeat_id), await _names(book))

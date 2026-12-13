@@ -185,12 +185,25 @@ def section_migration():
         move = f"rp-{tag}-move"
         moves.append(move)
         _insert("money_moves", id=move, kind="family_payment", created_by=payer)
-        _entry(payer_book, pay_acc, GROC, _noon(today - timedelta(days=35)), move=move, tx_id=f"{F}:out")
-        _entry(fbook, wallet, SALARY, _noon(today - timedelta(days=35)), move=move, type_="inflow", tx_id=f"{F}:in")
+        # (its legs equal the bill: 25 usd, as the payer made it)
+        _entry(payer_book, pay_acc, GROC, _noon(today - timedelta(days=35)), amount=25, move=move, tx_id=f"{F}:out")
+        _entry(fbook, wallet, SALARY, _noon(today - timedelta(days=35)), amount=25, move=move, type_="inflow",
+               tx_id=f"{F}:in")
         _entry(fbook, wallet, GROC, _noon(today - timedelta(days=35)), amount=25, tx_id=F, paid_by=move, member=fm1,
                enabled=True, frequency="monthly", day_of_month=10, pointer=today - timedelta(days=5))
         for m in (fm1, fm2):
             _insert("transaction_beneficiaries", transaction_id=F, member_id=m)
+        # F2: a paid family bill whose amount an admin changed afterwards (25 -> 30): the leg no longer equals the bill,
+        # so under the old rule the payment had stopped and copies came from the wallet
+        F2 = f"rp-{tag}-F2"
+        move2 = f"rp-{tag}-move2"
+        moves.append(move2)
+        _insert("money_moves", id=move2, kind="family_payment", created_by=payer)
+        _entry(payer_book, pay_acc, GROC, _noon(today - timedelta(days=33)), amount=25, move=move2, tx_id=f"{F2}:out")
+        _entry(fbook, wallet, SALARY, _noon(today - timedelta(days=33)), amount=25, move=move2, type_="inflow",
+               tx_id=f"{F2}:in")
+        _entry(fbook, wallet, GROC, _noon(today - timedelta(days=33)), amount=30, tx_id=F2, paid_by=move2, member=fm1,
+               enabled=True, frequency="monthly", day_of_month=12, pointer=today - timedelta(days=3))
         # C2: a copy of P with its own weekly schedule; an orphan copy (its parent was deleted)
         c2_date = today - timedelta(days=20)
         _entry(book, acc, GROC, _noon(c2_date), parent=P, tx_id=C2, enabled=True, frequency="weekly", day_of_week=4,
@@ -240,6 +253,11 @@ def section_migration():
               and rf["account_id"] == wallet and rf["added_by_member_id"] == fm1 and rf["book_id"] == fbook
               and rf["amount"] == Decimal(25),
               "migration: F's payer is the move's created_by and its pay-from account the out-leg's account", rf)
+        rf2 = _repeat_row(F2)
+        check(rf2 and rf2["status"] == "active" and rf2["payer_user_id"] is None and rf2["pay_from_account_id"] is None
+              and rf2["account_id"] == wallet and rf2["amount"] == Decimal(30) and _repeat_of(F2) == F2,
+              "migration: F2 (an admin changed the paid bill's amount, so its leg differs) migrates with no payer and "
+              "no pay-from account: it stays stopped from paying", rf2)
         tagged = {r["member_id"] for r in db.sql("SELECT member_id FROM repeat_beneficiaries WHERE repeat_id = %s", F)}
         check(tagged == {fm1, fm2}, "migration: F's two members are in repeat_beneficiaries", tagged)
         check({r["repeat_id"] for r in db.sql("SELECT repeat_id FROM repeat_beneficiaries WHERE repeat_id = ANY(%s)",
@@ -326,8 +344,12 @@ def section_migration():
         check(ok, "migration: upgrade head runs again after the round trip", out)
         if ok:
             ids = {r["id"] for r in db.sql("SELECT id FROM repeats WHERE book_id = ANY(%s)", [book, fbook])}
-            check(ids == {P, D, E, F, C2, g1}, "migration: the second upgrade makes P, D, E, F, C2 and G's oldest copy "
-                  "repeats (H was dropped)", ids)
+            check(ids == {P, D, E, F, F2, C2, g1}, "migration: the second upgrade makes P, D, E, F, F2, C2 and G's "
+                  "oldest copy repeats (H was dropped)", ids)
+            r2 = _repeat_row(F2)
+            check(r2 and r2["payer_user_id"] is None and r2["pay_from_account_id"] is None
+                  and _repeat_row(F)["payer_user_id"] == payer,
+                  "migration: after the round trip F keeps its payer and F2 still has none", (r2, _repeat_row(F)))
         SEED.update(P=P, book=book, owner=owner, today=today, copy_today=copy_today, p_date=p_date)
     finally:
         ok, out = t.alembic("upgrade", "head")  # whatever happened above, leave the database at head
@@ -1076,6 +1098,50 @@ def section_routes():
         told = db.sql("SELECT user_id FROM notifications WHERE type = 'recurring_transaction_disabled' AND repeat_id = %s", RP)
         check([t_["user_id"] for t_ in told] == [member["id"]],
               "routes: the stop notice goes to the member who set the repeat up, not to the admin who stopped it", told)
+
+        # ---- the payer_only lock lasts only while the payment can still happen (moves.repeat_payer's rule)
+        leaver = _person(c, tag, made, "Leaver")
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Leaver', 'account', 'member')", f"rp-{tag}-leaver", fam[0]["id"], leaver["id"])
+        _hold_jobs(leaver["id"], fbook)
+        lh = {**leaver["h"], "X-Book": "family"}
+        lacc = c.post("/api/accounts", headers=leaver["h"], json={"name": "LCash", "kind": "cash", "currency": "usd",
+                                                                  "opening_balance": 100}).json()["id"]
+        kbz2 = c.post("/api/accounts", headers=member["h"], json={"name": "KBZPay 2", "kind": "mobile_wallet",
+                                                                  "currency": "usd", "opening_balance": 100}).json()["id"]
+        RL = start({"frequency": "daily"}, 6, when=_noon(ftoday), headers=lh, account_id=lacc)
+        RD = start({"frequency": "daily"}, 7, when=_noon(ftoday), headers=mh, account_id=kbz2)
+        check(row(RL) and row(RL)["payer_user_id"] == leaver["id"] and row(RL)["pay_from_account_id"] == lacc
+              and row(RD) and row(RD)["payer_user_id"] == member["id"] and row(RD)["pay_from_account_id"] == kbz2,
+              "routes: setup, two paid repeats (the leaver's and the member's)", (row(RL), row(RD)))
+        # (c) regression guard: while the payer is a member and the account is there, an admin is still locked out
+        r, g = patch(RD, {"amount": 9}, oh), get(RD, oh).json()
+        check(r.status_code == 403 and _code(r) == "payer_only" and g.get("can_change") is False
+              and row(RD)["amount"] == Decimal(7) and row(RD)["payer_user_id"] == member["id"],
+              "routes: while the payer is still a member with the account, an admin's PATCH is 403 payer_only",
+              (r.status_code, r.text[:200], g))
+        # (a) the payer leaves the family: copies come from the wallet, so the owner and admins may change it
+        lr = c.post("/api/family/leave", headers=leaver["h"])
+        g = get(RL, oh).json()
+        r = patch(RL, {"amount": 9}, oh)
+        rl = row(RL)
+        check(lr.status_code == 200 and g.get("can_change") is True and r.status_code == 200
+              and r.json().get("can_change") is True and rl["amount"] == Decimal(9)
+              and rl["payer_user_id"] is None and rl["pay_from_account_id"] is None,
+              "routes: once the payer has left, an admin's GET has can_change true and PATCH is 200, clearing the "
+              "payer and the pay-from account", (lr.status_code, g, r.status_code, r.text[:200], rl))
+        # (b) the pay-from account is deleted (its first entry and payment go first, so it has no entries)
+        d1 = c.delete(f"/api/transactions/{RD}", headers=mh)
+        d2 = c.delete(f"/api/accounts/{kbz2}", headers=member["h"])
+        mid = row(RD)
+        g = get(RD, oh).json()
+        r = patch(RD, {"amount": 9}, oh)
+        rd = row(RD)
+        check(d1.status_code == 200 and d2.status_code == 200 and mid["pay_from_account_id"] is None
+              and mid["payer_user_id"] == member["id"] and g.get("can_change") is True and r.status_code == 200
+              and rd["amount"] == Decimal(9) and rd["payer_user_id"] is None and rd["pay_from_account_id"] is None,
+              "routes: once the pay-from account is deleted, an admin's GET has can_change true and PATCH is 200, "
+              "clearing the payer", (d1.status_code, d2.status_code, d2.text[:200], mid, g, r.status_code, r.text[:200], rd))
 
         # ---- a read-only family: the setter may stop, not change
         db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL, trial_ends_at = NULL "
