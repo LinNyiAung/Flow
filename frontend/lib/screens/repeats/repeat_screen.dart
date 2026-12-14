@@ -21,6 +21,7 @@ import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 import 'package:provider/provider.dart';
@@ -207,16 +208,19 @@ class _RepeatScreenState extends State<RepeatScreen> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final c in CurrencyDirectory.all)
-              ListTile(
-                title: Text('${c.symbol} - ${c.name} (${c.displayCode})'),
-                trailing: c == _currency ? const Icon(Icons.check_rounded) : null,
-                onTap: () => Navigator.pop(sheetContext, c),
-              ),
-          ],
+        child: CurrencyListBuilder(
+          builder: (_) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Its own currency stays on offer (first) when switched off.
+              for (final c in CurrencyDirectory.choices(own: _repeat.currency))
+                ListTile(
+                  title: Text('${c.symbol} - ${c.labelFor(Localizations.localeOf(context).languageCode)}'),
+                  trailing: c == _currency ? const Icon(Icons.check_rounded) : null,
+                  onTap: () => Navigator.pop(sheetContext, c),
+                ),
+            ],
+          ),
         ),
       ),
     );

@@ -385,7 +385,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${currency.symbol} ${currency.name} (${currency.displayCode})',
+                                  '${currency.symbol} ${currency.labelFor(Localizations.localeOf(sheetContext).languageCode)}',
                                   style: Theme.of(sheetContext).textTheme.titleMedium,
                                 ),
                               ),

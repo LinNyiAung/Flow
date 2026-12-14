@@ -655,7 +655,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
               title: Text(
                 currency == null
                     ? localizations.filterChipAll
-                    : '${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})',
+                    : '${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}',
               ),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)

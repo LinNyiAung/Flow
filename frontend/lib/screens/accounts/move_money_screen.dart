@@ -157,9 +157,11 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
       } else {
         _toId = picked;
       }
-      // Kyat is whole: drop any decimals typed for another currency.
-      if (_currency(provider)?.decimals == 0 && _amount.text.contains('.')) {
-        _amount.text = _amount.text.split('.').first;
+      // Drop decimals the new currency does not have.
+      final decimals = _currency(provider)?.decimals;
+      if (decimals != null && _amount.text.contains('.')) {
+        final parts = _amount.text.split('.');
+        _amount.text = decimals == 0 ? parts.first : '${parts.first}.${parts[1].substring(0, parts[1].length.clamp(0, decimals))}';
       }
     });
   }
@@ -195,7 +197,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
       await ApiService.createMove(
         fromAccountId: from,
         toAccountId: to,
-        amount: currency?.decimals == 0 ? amount.roundToDouble() : amount,
+        amount: currency == null ? amount : double.parse(amount.toStringAsFixed(currency.decimals)),
         date: _date,
         description: _note.text,
       );
@@ -221,7 +223,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     final scheme = Theme.of(context).colorScheme;
     final provider = context.watch<AccountProvider>();
     final currency = _currency(provider);
-    final whole = currency?.decimals == 0;
+    final decimals = currency?.decimals ?? 2;
     final canSubmit = !_busy && _parsedAmount != null && _fromId != null && _toId != null;
 
     return Scaffold(
@@ -256,8 +258,8 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                       key: MoveMoneyScreen.amountKey,
                       controller: _amount,
                       textAlign: TextAlign.center,
-                      keyboardType: TextInputType.numberWithOptions(decimal: !whole),
-                      inputFormatters: [_AmountFormatter(whole: whole)],
+                      keyboardType: TextInputType.numberWithOptions(decimal: decimals > 0),
+                      inputFormatters: [_AmountFormatter(decimals: decimals)],
                       style: AppTheme.money(28, weight: FontWeight.w800, color: scheme.onSurface),
                       decoration: InputDecoration(
                         labelText: currency == null ? l.amountLabel : '${l.amountLabel} · ${currency.displayCode}',
@@ -393,19 +395,16 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
   }
 }
 
-/// Digits only for kyat (whole); up to two decimals otherwise; 12 digits at
-/// most. An edit that doesn't fit is ignored.
+/// Digits only, with at most [decimals] after the point (0: whole numbers, no
+/// point); 12 digits before it at most. An edit that doesn't fit is ignored.
 class _AmountFormatter extends TextInputFormatter {
-  _AmountFormatter({required this.whole});
+  _AmountFormatter({required this.decimals});
 
-  final bool whole;
-
-  static final _wholePattern = RegExp(r'^\d{0,12}$');
-  static final _decimalPattern = RegExp(r'^\d{0,12}(\.\d{0,2})?$');
+  final int decimals;
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final ok = (whole ? _wholePattern : _decimalPattern).hasMatch(newValue.text);
-    return ok ? newValue : oldValue;
+    final pattern = decimals == 0 ? RegExp(r'^\d{0,12}$') : RegExp('^\\d{0,12}(\\.\\d{0,$decimals})?\$');
+    return pattern.hasMatch(newValue.text) ? newValue : oldValue;
   }
 }

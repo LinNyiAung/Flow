@@ -368,7 +368,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
               title: Text(
                 currency == null
                     ? localizations.allCurrencies
-                    : '${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})',
+                    : '${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}',
               ),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)

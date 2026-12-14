@@ -10,6 +10,7 @@ import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -132,7 +133,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   /// Family book: who it was for (member ids); empty is Whole family.
   List<String> _forWhom = const [];
 
-  Currency _selectedCurrency = Currency.usd;
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
 
   /// The account the person picked (an account id or `family_wallet`); null
   /// is the default for the currency and book, re-picked whenever either
@@ -163,7 +164,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       _selectedDate = draft.date;
       _descriptionController.text = draft.description?.trim() ?? '';
       _selectedCurrency = draft.currency;
-      _amountText = draft.needsAmount ? '' : _formatAmountForField(draft.amount);
+      _amountText = draft.needsAmount ? '' : _formatAmountForField(draft.amount, draft.currency);
       _forWhom = draft.forWhom ?? const [];
       _flippedBook = widget.draftBook;
     }
@@ -172,7 +173,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       // A draft keeps the currency it was read in.
       if (!_isDraft) {
         setState(() {
-          _selectedCurrency = bookCurrency(context, listen: false);
+          _selectedCurrency = CurrencyDirectory.startingCurrency(bookCurrency(context, listen: false));
         });
       }
       // On small phones the keypad starts below the fold — reveal its first
@@ -345,13 +346,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           _amountText = _amountText.substring(0, _amountText.length - 1);
         }
       } else if (key == '.') {
-        if (!_amountText.contains('.')) {
+        if (_selectedCurrency.decimals > 0 && !_amountText.contains('.')) {
           _amountText = _amountText.isEmpty ? '0.' : '$_amountText.';
         }
       } else {
         if (_amountText.contains('.')) {
           final decimals = _amountText.split('.')[1];
-          if (decimals.length >= 2) return;
+          if (decimals.length >= _selectedCurrency.decimals) return;
         }
         if (_amountText.replaceAll('.', '').length >= 12) return;
         if (_amountText == '0') {
@@ -382,14 +383,23 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     return double.tryParse(text);
   }
 
-  String _formatAmountForField(double amount) {
-    if (amount == amount.roundToDouble()) {
-      return amount.toInt().toString();
+  /// [amount] as typed text in [currency]: its decimals, without trailing zeros.
+  String _formatAmountForField(double amount, Currency currency) {
+    var s = amount.toStringAsFixed(currency.decimals);
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'0+$'), '');
+      if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     }
-    var s = amount.toStringAsFixed(2);
-    if (s.endsWith('0')) s = s.substring(0, s.length - 1);
-    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     return s;
+  }
+
+  /// Cuts typed decimals the currency does not have.
+  String _trimAmountTo(String text, Currency currency) {
+    final dot = text.indexOf('.');
+    if (dot == -1) return text;
+    if (currency.decimals == 0) return text.substring(0, dot);
+    final end = dot + 1 + currency.decimals;
+    return end >= text.length ? text : text.substring(0, end);
   }
 
   String _dateRowLabel() {
@@ -788,10 +798,15 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
               SizedBox(height: 12),
 
               // Currency chips
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                children: CurrencyDirectory.all.map((currency) => _currencyPill(currency)).toList(),
+              CurrencyListBuilder(
+                builder: (_) => Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  // A draft keeps the currency it was read in, even if switched off.
+                  children: CurrencyDirectory.choices(own: widget.draft?.currency)
+                      .map((currency) => _currencyPill(currency))
+                      .toList(),
+                ),
               ),
               if (_showsAccountField()) ...[
                 const SizedBox(height: 10),
@@ -1137,6 +1152,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       onTap: () => setState(() {
         if (currency != _selectedCurrency) _accountId = null; // re-pick the default
         _selectedCurrency = currency;
+        _amountText = _trimAmountTo(_amountText, currency);
       }),
       borderRadius: BorderRadius.circular(8),
       child: Container(
@@ -1267,7 +1283,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
                           Expanded(
                             child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.name} (${_selectedCurrency.displayCode})',
+                              '${_selectedCurrency.symbol} ${_selectedCurrency.labelFor(Localizations.localeOf(context).languageCode)}',
                               textAlign: TextAlign.end,
                               style: TextStyle(fontWeight: FontWeight.bold),
                               maxLines: 1,
@@ -1284,8 +1300,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       isExpanded: true,
                       hint: Text(localizations.selectTargetCurrency),
                       value: targetCurrency,
-                      items: CurrencyDirectory.all.where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(value: currency, child: Text('${currency.symbol} - ${currency.name} (${currency.displayCode})'));
+                      items: CurrencyDirectory.choices(own: widget.draft?.currency).where((c) => c != _selectedCurrency).map((currency) {
+                        return DropdownMenuItem(
+                            value: currency,
+                            child: Text(
+                                '${currency.symbol} - ${currency.labelFor(Localizations.localeOf(context).languageCode)}'));
                       }).toList(),
                       onChanged: (value) => setDialogState(() => targetCurrency = value),
                     ),
@@ -1365,7 +1384,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     setState(() {
       _selectedCurrency = targetCurrency;
       _accountId = null;
-      _amountText = _formatAmountForField(convertedAmount);
+      _amountText = _formatAmountForField(convertedAmount, targetCurrency);
     });
 
     ScaffoldMessenger.of(context).showSnackBar(

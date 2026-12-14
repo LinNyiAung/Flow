@@ -115,7 +115,7 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
                         ChoiceChip(
                           key: ValueKey('spending-pace-currency-${c.code}'),
                           label: Text(c.symbol),
-                          tooltip: '${c.name} (${c.displayCode})',
+                          tooltip: c.labelFor(Localizations.localeOf(context).languageCode),
                           selected: c == currency,
                           showCheckmark: false,
                           visualDensity: VisualDensity.compact,

@@ -5,6 +5,7 @@ import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:provider/provider.dart';
 
 /// Parses a typed amount ("1,500.50", "-20"); null when it is not a number.
@@ -46,7 +47,10 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   late final TextEditingController _opening = TextEditingController(
       text: widget.account == null || widget.account!.openingBalance == 0 ? '' : '${widget.account!.openingBalance}');
   late String _kind = widget.account?.kind ?? 'cash';
-  late Currency _currency = widget.account?.currencyEnum ?? widget.currency ?? Currency.mmk;
+  // A new account starts in a currency that can be chosen: the one asked for
+  // (or kyat), else the first active one.
+  late Currency _currency =
+      widget.account?.currencyEnum ?? CurrencyDirectory.startingCurrency(widget.currency ?? Currency.mmk);
   bool _saving = false;
   String? _error;
 
@@ -125,13 +129,16 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
             ),
             if (!editing) ...[
               const SizedBox(height: 12),
-              DropdownButtonFormField<Currency>(
-                value: _currency,
-                decoration: InputDecoration(labelText: l.currency),
-                items: [
-                  for (final c in CurrencyDirectory.active) DropdownMenuItem(value: c, child: Text(c.displayCode)),
-                ],
-                onChanged: (v) => setState(() => _currency = v ?? _currency),
+              CurrencyListBuilder(
+                builder: (_) => DropdownButtonFormField<Currency>(
+                  value: _currency,
+                  decoration: InputDecoration(labelText: l.currency),
+                  items: [
+                    for (final c in CurrencyDirectory.choices(own: _currency))
+                      DropdownMenuItem(value: c, child: Text(c.displayCode)),
+                  ],
+                  onChanged: (v) => setState(() => _currency = v ?? _currency),
+                ),
               ),
             ],
             const SizedBox(height: 12),

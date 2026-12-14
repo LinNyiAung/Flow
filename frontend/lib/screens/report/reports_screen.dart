@@ -616,7 +616,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               title: Text(
                 currency == null
                     ? localizations.allCurrencies
-                    : '${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})',
+                    : '${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}',
               ),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)
@@ -1068,7 +1068,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '${currency.name} (${currency.displayCode})',
+                        currency.labelFor(Localizations.localeOf(context).languageCode),
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.primary),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

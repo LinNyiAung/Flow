@@ -1,4 +1,5 @@
 import 'package:frontend/services/currency_directory.dart';
+import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/category_names.dart';
@@ -67,7 +68,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
   bool _isLoading = false;
   bool _autoCreateEnabled = false;
   bool _autoCreateWithAi = false;
-  Currency _selectedCurrency = Currency.usd;
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
 
   @override
   void initState() {
@@ -78,7 +79,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     // Default currency: the book's (a family book's is the family's)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       setState(() {
-        _selectedCurrency = bookCurrency(context, listen: false);
+        _selectedCurrency = CurrencyDirectory.startingCurrency(bookCurrency(context, listen: false));
       });
     });
   }
@@ -546,17 +547,16 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             // Currency Selector
             Text(localizations.currency, style: _sectionLabelStyle(context)),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                for (final currency in CurrencyDirectory.active) ...[
-                  _currencyChip(currency),
-                  const SizedBox(width: 8),
-                ],
-              ],
+            CurrencyListBuilder(
+              builder: (_) => Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [for (final currency in CurrencyDirectory.choices()) _currencyChip(currency)],
+              ),
             ),
             const SizedBox(height: 8),
             Text(
-              '${localizations.onlyTransactionsInPrefix} ${_selectedCurrency.name} (${_selectedCurrency.displayCode}) ${localizations.willAffectThisBudgetSuffix}',
+              '${localizations.onlyTransactionsInPrefix} ${_selectedCurrency.labelFor(Localizations.localeOf(context).languageCode)} ${localizations.willAffectThisBudgetSuffix}',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
             ),
 

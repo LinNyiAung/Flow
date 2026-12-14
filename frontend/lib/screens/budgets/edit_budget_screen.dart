@@ -287,7 +287,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
                   const SizedBox(height: 10),
                   _lockedField(
                     localizations.currencyC,
-                    '${widget.budget.currency.symbol}  ${widget.budget.currency.name} (${widget.budget.currency.displayCode})',
+                    '${widget.budget.currency.symbol}  ${widget.budget.currency.labelFor(Localizations.localeOf(context).languageCode)}',
                   ),
                   const SizedBox(height: 10),
                   Text(

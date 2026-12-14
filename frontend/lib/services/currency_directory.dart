@@ -27,6 +27,23 @@ class CurrencyDirectory {
   /// The currencies that can be chosen for something new.
   static List<Currency> get active => _list.where((c) => c.active).toList();
 
+  /// What a picker offers: the active currencies (the built-ins if none is
+  /// active, which the server does not allow). For an existing thing pass its
+  /// own currency as [own]: it comes first when it is switched off.
+  static List<Currency> choices({Currency? own}) {
+    var list = active;
+    if (list.isEmpty) list = List<Currency>.of(Currency.builtIns);
+    if (own != null && !list.contains(own)) list = [own, ...list];
+    return list;
+  }
+
+  /// The start value of a picker for something new: [preferred] when it can be
+  /// chosen, else the first active currency.
+  static Currency startingCurrency(Currency preferred) {
+    final list = choices();
+    return list.contains(preferred) ? list.firstWhere((c) => c == preferred) : list.first;
+  }
+
   /// The currency with [code] (any case), or null when the list does not have it.
   static Currency? byCode(String code) {
     final lower = code.toLowerCase();

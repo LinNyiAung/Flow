@@ -673,7 +673,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
           for (final currency in CurrencyDirectory.all)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})'),
+              title: Text('${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}'),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)
                   : null,

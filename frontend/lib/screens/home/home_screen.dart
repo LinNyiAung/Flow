@@ -1489,7 +1489,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                                 SizedBox(width: responsive.sp12),
                                 Flexible(
                                   child: Text(
-                                    '${currency.name} (${currency.displayCode})',
+                                    currency.labelFor(Localizations.localeOf(context).languageCode),
                                     style: TextStyle(
                                       fontSize: responsive.fontSize(mobile: 15),
                                       fontWeight: FontWeight.w700,

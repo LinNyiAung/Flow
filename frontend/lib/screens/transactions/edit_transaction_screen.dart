@@ -112,7 +112,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     }
 
     // Initialize form fields with the data from the passed transaction
-    _amountText = _formatAmountForField(widget.transaction.amount);
+    _amountText = _formatAmountForField(widget.transaction.amount, widget.transaction.currency);
     _descriptionController = TextEditingController(text: widget.transaction.description ?? '');
     _selectedType = widget.transaction.type;
     _selectedMainCategory = widget.transaction.mainCategory;
@@ -291,13 +291,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
           _amountText = _amountText.substring(0, _amountText.length - 1);
         }
       } else if (key == '.') {
-        if (!_amountText.contains('.')) {
+        if (_selectedCurrency.decimals > 0 && !_amountText.contains('.')) {
           _amountText = _amountText.isEmpty ? '0.' : '$_amountText.';
         }
       } else {
         if (_amountText.contains('.')) {
           final decimals = _amountText.split('.')[1];
-          if (decimals.length >= 2) return;
+          if (decimals.length >= _selectedCurrency.decimals) return;
         }
         if (_amountText.replaceAll('.', '').length >= 12) return;
         if (_amountText == '0') {
@@ -328,13 +328,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     return double.tryParse(text);
   }
 
-  String _formatAmountForField(double amount) {
-    if (amount == amount.roundToDouble()) {
-      return amount.toInt().toString();
+  /// [amount] as typed text in [currency]: its decimals, without trailing zeros.
+  String _formatAmountForField(double amount, Currency currency) {
+    var s = amount.toStringAsFixed(currency.decimals);
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'0+$'), '');
+      if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     }
-    var s = amount.toStringAsFixed(2);
-    if (s.endsWith('0')) s = s.substring(0, s.length - 1);
-    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     return s;
   }
 
@@ -1027,7 +1027,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                           Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
                           Expanded(
                             child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.name} (${_selectedCurrency.displayCode})',
+                              '${_selectedCurrency.symbol} ${_selectedCurrency.labelFor(Localizations.localeOf(context).languageCode)}',
                               textAlign: TextAlign.end,
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
@@ -1042,8 +1042,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       isExpanded: true,
                       hint: Text(localizations.selectTargetCurrency),
                       value: targetCurrency,
-                      items: CurrencyDirectory.all.where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(value: currency, child: Text('${currency.symbol} - ${currency.name} (${currency.displayCode})'));
+                      items: CurrencyDirectory.choices(own: widget.transaction.currency).where((c) => c != _selectedCurrency).map((currency) {
+                        return DropdownMenuItem(
+                            value: currency,
+                            child: Text(
+                                '${currency.symbol} - ${currency.labelFor(Localizations.localeOf(context).languageCode)}'));
                       }).toList(),
                       onChanged: (value) => setDialogState(() => targetCurrency = value),
                     ),
@@ -1122,7 +1125,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       // Another currency needs another account: re-pick its default (back in
       // the entry's own currency, its own account again).
       _accountId = targetCurrency == widget.transaction.currency ? _openingAccount : _accountForNewCurrency(targetCurrency);
-      _amountText = _formatAmountForField(convertedAmount);
+      _amountText = _formatAmountForField(convertedAmount, targetCurrency);
     });
 
     ScaffoldMessenger.of(context).showSnackBar(

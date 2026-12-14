@@ -99,6 +99,9 @@ class Currency {
     return languageCode == 'my' && my != null && my.isNotEmpty ? my : name;
   }
 
+  /// The name with its code, e.g. "US Dollar (USD)", in [languageCode].
+  String labelFor(String languageCode) => '${nameFor(languageCode)} ($displayCode)';
+
   /// The code in capitals ("MMK").
   String get displayCode => code.toUpperCase();
 

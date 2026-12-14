@@ -1,4 +1,5 @@
 import 'package:frontend/services/currency_directory.dart';
+import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -34,7 +35,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
   DateTime? _targetDate;
   bool _isLoading = false;
 
-  Currency _selectedCurrency = Currency.usd;
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
 
   @override
   void initState() {
@@ -42,7 +43,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
       setState(() {
-        _selectedCurrency = bookCurrency(context, listen: false);
+        _selectedCurrency = CurrencyDirectory.startingCurrency(bookCurrency(context, listen: false));
       });
       // Fetch balance for default currency
       transactionProvider.fetchBalance(currency: _selectedCurrency);
@@ -234,10 +235,11 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
 
               _sectionLabel(localizations.currency),
               const SizedBox(height: 8),
-              Wrap(
+              CurrencyListBuilder(
+                builder: (_) => Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: CurrencyDirectory.active.map((currency) {
+                children: CurrencyDirectory.choices().map((currency) {
                   final selected = _selectedCurrency == currency;
                   return ChoiceChip(
                     label: Text('${currency.symbol} ${currency.displayCode}'),
@@ -258,6 +260,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
                     },
                   );
                 }).toList(),
+                ),
               ),
 
               const SizedBox(height: 18),

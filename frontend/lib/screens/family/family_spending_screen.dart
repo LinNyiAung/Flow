@@ -130,7 +130,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
             ListTile(
               key: Key('family-spending-currency-${c.code}'),
               contentPadding: EdgeInsets.zero,
-              title: Text('${c.symbol} ${c.displayCode} · ${c.name} (${c.displayCode})'),
+              title: Text('${c.symbol} ${c.displayCode} · ${c.labelFor(Localizations.localeOf(context).languageCode)}'),
               trailing: c == _currency ? Icon(Icons.check_circle_rounded, color: Theme.of(context).colorScheme.primary) : null,
               onTap: () {
                 Navigator.pop(sheet);
