@@ -95,7 +95,7 @@ void main() {
         _tx(DateTime(2026, 11, 4), 1000),
       ], today: _today);
 
-      expect(pace.currencyOptions(Currency.thb), [Currency.thb, Currency.usd, Currency.mmk]);
+      expect(pace.currencyOptions(Currency.thb), [Currency.thb, Currency.mmk, Currency.usd]);
     });
 
     test('with no spending the default currency is the only option', () {

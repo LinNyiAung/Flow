@@ -48,6 +48,7 @@ import 'package:frontend/screens/subscription/subscription_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/update/force_update_screen.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/services/fcm_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_opener.dart';
@@ -116,6 +117,11 @@ void main() async {
     await FCMService().initialize();
     await NotificationService().initialize();
   }
+
+  // The saved currency list first (so amounts show right at once), then a
+  // fresh copy in the background.
+  await CurrencyDirectory.loadSaved();
+  unawaited(CurrencyDirectory.refresh());
 
   runApp(MyApp(initialLocale: Locale(languageCode)));
 }
@@ -188,7 +194,15 @@ class _MyAppState extends State<MyApp> {
   void initState() {
     super.initState();
     _lifecycleListener = AppLifecycleListener(
-      onResume: PlatformInfo.isWeb ? _refreshOnResume : _renewOnResume,
+      onResume: () {
+        // The currency list can change under the app (an admin edit).
+        unawaited(CurrencyDirectory.refresh());
+        if (PlatformInfo.isWeb) {
+          _refreshOnResume();
+        } else {
+          _renewOnResume();
+        }
+      },
     );
     _authProvider.onSessionReset = _resetUserState;
     _authProvider.onLanguagePreference =

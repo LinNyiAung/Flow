@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/models/account.dart';
@@ -128,7 +129,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
                 value: _currency,
                 decoration: InputDecoration(labelText: l.currency),
                 items: [
-                  for (final c in Currency.values) DropdownMenuItem(value: c, child: Text(c.name.toUpperCase())),
+                  for (final c in CurrencyDirectory.active) DropdownMenuItem(value: c, child: Text(c.displayCode)),
                 ],
                 onChanged: (v) => setState(() => _currency = v ?? _currency),
               ),

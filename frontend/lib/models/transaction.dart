@@ -124,7 +124,7 @@ class Transaction {
       'date': toWallClockString(date),
       'description': description,
       'amount': amount,
-      'currency': currency.name, // NEW
+      'currency': currency.code, // NEW
     };
     if (forUpdate) {
       data.remove('created_at');

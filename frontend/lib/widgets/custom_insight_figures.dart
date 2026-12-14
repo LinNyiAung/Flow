@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import 'package:frontend/models/custom_insight.dart';
 import 'package:frontend/models/user.dart';
@@ -9,17 +8,10 @@ import 'package:frontend/utils/money.dart';
 /// The most top-spending categories a card lists.
 const int customInsightMaxTopCategories = 5;
 
-final NumberFormat _amountFormat = NumberFormat('#,##0.00', 'en_US');
-
-/// "$1,250.00", "-K500": the amount as [formatMoney] shows it (the code and
+/// "$1,250.00", "-K500": the amount as [formatMoney] shows it (no symbol and
 /// two decimals for a currency the app doesn't know).
-String customInsightMoney(String currency, double amount) {
-  final code = currency.toLowerCase();
-  final known = Currency.values.where((c) => c.name == code).firstOrNull;
-  if (known != null) return formatMoney(amount, known);
-  final text = '${currency.toUpperCase()} ${_amountFormat.format(amount.abs())}';
-  return amount < 0 ? '-$text' : text;
-}
+String customInsightMoney(String currency, double amount) =>
+    formatMoney(amount, Currency.fromString(currency));
 
 /// "+12.5%" / "-3.0%".
 String _signedPercent(double pct) => '${pct > 0 ? '+' : ''}${pct.toStringAsFixed(1)}%';

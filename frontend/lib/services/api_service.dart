@@ -1036,7 +1036,7 @@ class ApiService {
     final response = await _client.put(
       Uri.parse('$baseUrl/api/auth/currency'),
       headers: await _getHeaders(),
-      body: jsonEncode({'default_currency': currency.name}),
+      body: jsonEncode({'default_currency': currency.code}),
     );
 
     if (response.statusCode == 200) {
@@ -1138,6 +1138,19 @@ class ApiService {
     } else {
       throw apiError(response, 'Failed to get plan');
     }
+  }
+
+  /// The currency list (every currency, switched-off ones included, in
+  /// position order). Public: sends no auth header.
+  static Future<List<Currency>> getCurrencies() async {
+    final response = await _client.get(Uri.parse('$baseUrl/api/currencies'));
+    if (response.statusCode != 200) {
+      throw apiError(response, 'Failed to load currencies');
+    }
+    final decoded = jsonDecode(response.body);
+    final items = decoded is Map ? decoded['items'] : null;
+    if (items is! List) throw ApiException('Failed to load currencies');
+    return items.whereType<Map>().map((m) => Currency.fromJson(Map<String, dynamic>.from(m))).toList();
   }
 
   /// The owner's contact details from the public plan endpoint (no sign-in
@@ -1265,7 +1278,7 @@ class ApiService {
       'date': toWallClockString(date),
       'description': description,
       'amount': amount,
-      'currency': currency.name, // NEW
+      'currency': currency.code, // NEW
     };
     if (recurrence != null) {
       body['recurrence'] = recurrence.toJson();
@@ -1347,7 +1360,7 @@ class ApiService {
     }
     if (currency != null) {
       // NEW
-      url += '&currency=${currency.name}';
+      url += '&currency=${currency.code}';
     }
     if (repeatId != null) {
       url += '&repeat_id=${Uri.encodeComponent(repeatId)}';
@@ -1411,7 +1424,7 @@ class ApiService {
     if (date != null) updateData['date'] = toWallClockString(date);
     if (description != null) updateData['description'] = description;
     if (amount != null) updateData['amount'] = amount;
-    if (currency != null) updateData['currency'] = currency.name; // NEW
+    if (currency != null) updateData['currency'] = currency.code; // NEW
     if (updateData.isEmpty) {
       throw Exception('No fields provided for update');
     }
@@ -1456,7 +1469,7 @@ class ApiService {
   static Future<Balance> getBalance({Currency? currency}) async {
     String url = '$baseUrl/api/dashboard/balance';
     if (currency != null) {
-      url += '?currency=${currency.name}';
+      url += '?currency=${currency.code}';
     }
     final response = await _client.get(
       Uri.parse(url),
@@ -1635,7 +1648,7 @@ class ApiService {
         'target_date': targetDate == null ? null : toCalendarDateString(targetDate),
         'goal_type': goalType.name,
         'initial_contribution': initialContribution,
-        'currency': currency.name, // NEW
+        'currency': currency.code, // NEW
       }),
     );
 
@@ -1658,7 +1671,7 @@ class ApiService {
     }
     if (currency != null) {
       // NEW
-      queryParams.add('currency=${currency.name}');
+      queryParams.add('currency=${currency.code}');
     }
 
     if (queryParams.isNotEmpty) {
@@ -1683,7 +1696,7 @@ class ApiService {
     String url = '$baseUrl/api/goals/summary';
     if (currency != null) {
       // NEW
-      url += '?currency=${currency.name}';
+      url += '?currency=${currency.code}';
     }
 
     final response = await _client.get(
@@ -1833,7 +1846,7 @@ class ApiService {
               body: jsonEncode({
                 'name': name,
                 'kind': kind,
-                'currency': currency.name,
+                'currency': currency.code,
                 'opening_balance': openingBalance,
               })),
           'Failed to create the account'));
@@ -1852,7 +1865,7 @@ class ApiService {
                 if (name != null) 'name': name,
                 if (kind != null) 'kind': kind,
                 if (openingBalance != null) 'opening_balance': openingBalance,
-                if (currency != null) 'currency': currency.name,
+                if (currency != null) 'currency': currency.code,
               })),
           'Failed to update the account'));
 
@@ -2128,7 +2141,7 @@ class ApiService {
 
     if (currency != null) {
       // NEW
-      requestBody['currency'] = currency.name;
+      requestBody['currency'] = currency.code;
     }
 
     if (period == ReportPeriod.custom) {
@@ -2164,7 +2177,7 @@ class ApiService {
 
     if (currency != null) {
       // NEW
-      requestBody['currency'] = currency.name;
+      requestBody['currency'] = currency.code;
     }
 
     if (period == ReportPeriod.custom) {
@@ -2425,7 +2438,7 @@ class ApiService {
       'period': period.name,
       'start_date': toCalendarDateString(startDate),
       'analysis_months': analysisMonths,
-      'currency': currency.name, // NEW
+      'currency': currency.code, // NEW
     };
 
     if (endDate != null) {
@@ -2476,7 +2489,7 @@ class ApiService {
       'total_budget': totalBudget,
       'auto_create_enabled': autoCreateEnabled,
       'auto_create_with_ai': autoCreateWithAi,
-      'currency': currency.name, // NEW
+      'currency': currency.code, // NEW
     };
 
     if (endDate != null) {
@@ -2514,7 +2527,7 @@ class ApiService {
 
     if (currency != null) {
       // NEW
-      url += '&currency=${currency.name}';
+      url += '&currency=${currency.code}';
     }
 
     final response = await _client.get(
@@ -2537,7 +2550,7 @@ class ApiService {
     String url = '$baseUrl/api/budgets/summary';
 
     if (currency != null) {
-      url += '?currency=${currency.name}';
+      url += '?currency=${currency.code}';
     }
 
     final response = await _client.get(
@@ -2870,7 +2883,7 @@ class ApiService {
     final uri = _familyUri('/breakdown').replace(queryParameters: {
       'start_date': toCalendarDateString(start),
       'end_date': toCalendarDateString(end),
-      if (currency != null) 'currency': currency.name,
+      if (currency != null) 'currency': currency.code,
     });
     final response = await _client.get(uri, headers: await _getHeaders());
     if (response.statusCode == 200) {
@@ -2884,7 +2897,7 @@ class ApiService {
   static Future<FamilySpendingOverview> getFamilySpending(DateTime month, {Currency? currency}) async {
     final uri = _familyUri('/spending').replace(queryParameters: {
       'month': spendingMonthParam(month),
-      if (currency != null) 'currency': currency.name,
+      if (currency != null) 'currency': currency.code,
     });
     final response = await _client.get(uri, headers: await _getHeaders());
     if (response.statusCode == 200) {
@@ -2900,7 +2913,7 @@ class ApiService {
     final uri = _familyUri('/spending/person').replace(queryParameters: {
       'month': spendingMonthParam(month),
       if (memberId != null) 'member_id': memberId,
-      if (currency != null) 'currency': currency.name,
+      if (currency != null) 'currency': currency.code,
     });
     final response = await _client.get(uri, headers: await _getHeaders());
     if (response.statusCode == 200) {

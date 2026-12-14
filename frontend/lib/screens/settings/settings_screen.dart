@@ -237,7 +237,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 AppListRow(
                   icon: Icons.payments_rounded,
                   title: localizations.currency,
-                  subtitle: authProvider.defaultCurrency.displayName,
+                  subtitle: '${authProvider.defaultCurrency.name} (${authProvider.defaultCurrency.displayCode})',
                   onTap: () {
                     Navigator.pushNamed(context, '/currency-settings');
                   },

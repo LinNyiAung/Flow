@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/user.dart';
@@ -28,7 +29,7 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
 
     if (success) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${localizations.defaultCurrencyUpdatedTo} ${currency.displayName}')),
+        SnackBar(content: Text('${localizations.defaultCurrencyUpdatedTo} ${currency.name} (${currency.displayCode})')),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -59,8 +60,8 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
           Card(
             child: Column(
               children: [
-                for (final currency in Currency.values) ...[
-                  if (currency != Currency.values.first) const Divider(endIndent: 16),
+                for (final currency in CurrencyDirectory.active) ...[
+                  if (currency != CurrencyDirectory.active.first) const Divider(endIndent: 16),
                   _buildCurrencyOption(
                     currency: currency,
                     isSelected: currentCurrency == currency,
@@ -135,7 +136,7 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    currency.displayName,
+                    '${currency.name} (${currency.displayCode})',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

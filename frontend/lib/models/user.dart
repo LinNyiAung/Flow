@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/date_parsing.dart';
 
 /// The plans a user can be on. The server stores `free`, `plus` or `pro`;
@@ -16,39 +17,99 @@ enum Plan {
   }
 }
 
-enum Currency {
-  usd,
-  mmk,
-  thb;
+/// One currency of the server's list. Symbol, names and decimals come from the
+/// list ([CurrencyDirectory]); no logic may branch on a particular code.
+/// Equal when the codes are equal.
+class Currency {
+  final String code;
+  final String symbol;
+  final String name;
+  final String? nameMy;
+  final int decimals;
+  final int position;
+  final bool active;
 
-  static Currency fromString(String value) {
-    return Currency.values.firstWhere(
-      (e) => e.name == value.toLowerCase(),
-      orElse: () => Currency.usd,
-    );
-  }
+  const Currency({
+    required this.code,
+    required this.symbol,
+    required this.name,
+    this.nameMy,
+    required this.decimals,
+    this.position = 0,
+    this.active = true,
+  });
 
-  String get symbol {
-    switch (this) {
-      case Currency.usd:
-        return '\$';
-      case Currency.mmk:
-        return 'K';
-      case Currency.thb:
-        return '฿';
+  /// A code the list does not know: no symbol, two decimals, switched off.
+  Currency.unknown(String code)
+      : code = code.toLowerCase(),
+        symbol = '',
+        name = code.toUpperCase(),
+        nameMy = null,
+        decimals = 2,
+        position = 0,
+        active = false;
+
+  // The three built-ins: defaults and the fallback until the list loads.
+  // Defaults only; never branch on them.
+  static const Currency mmk =
+      Currency(code: 'mmk', symbol: 'K', name: 'Myanmar Kyat', nameMy: 'မြန်မာကျပ်', decimals: 0, position: 1);
+  static const Currency usd =
+      Currency(code: 'usd', symbol: '\$', name: 'US Dollar', nameMy: 'အမေရိကန်ဒေါ်လာ', decimals: 2, position: 2);
+  static const Currency thb =
+      Currency(code: 'thb', symbol: '฿', name: 'Thai Baht', nameMy: 'ထိုင်းဘတ်', decimals: 2, position: 3);
+
+  /// The built-ins in position order.
+  static const List<Currency> builtIns = [mmk, usd, thb];
+
+  /// The currency with [code] (any case): the list's entry, else a built-in,
+  /// else [Currency.unknown]. Never another currency.
+  static Currency fromString(String code) {
+    final lower = code.toLowerCase();
+    final known = CurrencyDirectory.byCode(lower);
+    if (known != null) return known;
+    for (final c in builtIns) {
+      if (c.code == lower) return c;
     }
+    return Currency.unknown(code);
   }
 
-  String get displayName {
-    switch (this) {
-      case Currency.usd:
-        return 'US Dollar (USD)';
-      case Currency.mmk:
-        return 'Myanmar Kyat (MMK)';
-      case Currency.thb:
-        return 'Thai Baht (THB)';
-    }
+  factory Currency.fromJson(Map<String, dynamic> json) => Currency(
+        code: (json['code'] as String).toLowerCase(),
+        symbol: (json['symbol'] as String?) ?? '',
+        name: json['name'] as String,
+        nameMy: json['name_my'] as String?,
+        decimals: (json['decimals'] as num).toInt(),
+        position: (json['position'] as num?)?.toInt() ?? 0,
+        active: (json['active'] as bool?) ?? true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'symbol': symbol,
+        'name': name,
+        'name_my': nameMy,
+        'decimals': decimals,
+        'position': position,
+        'active': active,
+      };
+
+  /// The name in [languageCode]: the Myanmar name for `'my'` when set.
+  String nameFor(String languageCode) {
+    final my = nameMy;
+    return languageCode == 'my' && my != null && my.isNotEmpty ? my : name;
   }
+
+  /// The code in capitals ("MMK").
+  String get displayCode => code.toUpperCase();
+
+  @override
+  bool operator ==(Object other) => other is Currency && other.code == code;
+
+  @override
+  int get hashCode => code.hashCode;
+
+  @override
+  String toString() => 'Currency($code)';
 }
 
 class User {
@@ -164,7 +225,7 @@ class User {
       'subscription_expires_at': subscriptionExpiresAt?.toIso8601String(),
       'is_trial': isTrial,
       'trial_ends_at': trialEndsAt?.toIso8601String(),
-      'default_currency': defaultCurrency.name,
+      'default_currency': defaultCurrency.code,
       'is_verified': isVerified,
       'has_claimed_free_trial': hasClaimedFreeTrial,
       if (language != null) 'language': language,

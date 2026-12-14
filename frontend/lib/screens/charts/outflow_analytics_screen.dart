@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/category_groups.dart';
@@ -635,7 +636,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   Widget _currencyFilterChip() {
     final scheme = Theme.of(context).colorScheme;
     final currency = _selectedCurrency ?? Currency.usd;
-    final label = '${currency.symbol} ${currency.name.toUpperCase()}';
+    final label = '${currency.symbol} ${currency.displayCode}';
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -672,10 +673,10 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
         children: [
           Text(localizations.currency, style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),
-          for (final currency in Currency.values)
+          for (final currency in CurrencyDirectory.all)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('${currency.symbol} ${currency.name.toUpperCase()} · ${currency.displayName}'),
+              title: Text('${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})'),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)
                   : null,

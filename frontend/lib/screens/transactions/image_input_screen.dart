@@ -583,7 +583,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
           ),
           SizedBox(height: 14),
           _dataRow(localizations.dataLabelType, data.type.name.toUpperCase()),
-          _dataRow(localizations.currency, data.currency.displayName),
+          _dataRow(localizations.currency, '${data.currency.name} (${data.currency.displayCode})'),
           _dataRow(localizations.dataLabelCategory, '${data.mainCategory} > ${data.subCategory}'),
           _dataRow(localizations.dataLabelDate, AppDates.full(context, data.date)),
           if (data.description != null) _dataRow(localizations.dataLabelDescription, data.description!),

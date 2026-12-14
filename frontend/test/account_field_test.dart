@@ -440,7 +440,7 @@ void main() {
         );
         await _tap(tester, find.text(_en.convertCurrency));
         await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
-        await _tap(tester, find.textContaining(currency.displayName).last);
+        await _tap(tester, find.textContaining('${currency.name} (${currency.displayCode})').last);
         await tester.enterText(find.byType(TextField).last, '2');
         await _tap(tester, find.text(_en.convert));
         expect(_fieldName(tester), expectName ?? _en.accountFamilyWallet);

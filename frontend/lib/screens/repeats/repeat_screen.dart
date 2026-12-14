@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -90,7 +91,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
   /// Only the fields that differ from the repeat, as `RepeatUpdate` keys.
   Map<String, dynamic> _changes() => {
         if (_amount != _repeat.amount) 'amount': _amount,
-        if (_currency != _repeat.currency) 'currency': _currency.name,
+        if (_currency != _repeat.currency) 'currency': _currency.code,
         if (_categoryId != null && _categoryId != _repeat.categoryId) 'category_id': _categoryId,
         if (_accountChanged) 'account_id': _accountId,
         if (_note != (_repeat.note ?? '')) 'description': _note.isEmpty ? null : _note,
@@ -209,9 +210,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final c in Currency.values)
+            for (final c in CurrencyDirectory.all)
               ListTile(
-                title: Text('${c.symbol} - ${c.displayName}'),
+                title: Text('${c.symbol} - ${c.name} (${c.displayCode})'),
                 trailing: c == _currency ? const Icon(Icons.check_rounded) : null,
                 onTap: () => Navigator.pop(sheetContext, c),
               ),
@@ -380,7 +381,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
                     key: const ValueKey('repeat-currency'),
                     icon: Icons.currency_exchange_rounded,
                     label: l.currency,
-                    value: '${_currency.symbol} ${_currency.name.toUpperCase()}',
+                    value: '${_currency.symbol} ${_currency.displayCode}',
                     // A repeat paid from the payer's own account stays in that
                     // account's currency (the server refuses a change, and this
                     // screen has no family account picker).

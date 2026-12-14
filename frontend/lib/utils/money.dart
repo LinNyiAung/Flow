@@ -3,8 +3,9 @@ import 'package:frontend/models/user.dart';
 
 /// The app's one way to show an amount of money.
 ///
-/// - Kyat is always whole ("K90,150"); dollars and baht keep two decimals
-///   ("$1,300.00", "฿52.50").
+/// - The symbol comes first, then the number with the currency's decimals
+///   ("K90,150" with 0, "$1,300.00" and "฿52.50" with 2). A code the list does
+///   not know has no symbol and two decimals ("5.00").
 /// - A minus goes before the symbol: "-$46.84", never "$-46.84".
 /// - [showPlus] adds "+" to positive amounts ("+$8.80"), for gains/changes.
 /// - Neither sign shows when the amount rounds to zero ("K0", "$0.00").
@@ -35,7 +36,13 @@ bool roundsToZero(num amount, Currency currency) =>
 /// excess reads as "Remaining K0".
 bool isOverCap(num spent, num cap, Currency currency) => spent > cap && !roundsToZero(spent - cap, currency);
 
-final _wholeFormat = NumberFormat('#,##0', 'en_US');
-final _centsFormat = NumberFormat('#,##0.00', 'en_US');
+final Map<int, NumberFormat> _formats = {};
 
-NumberFormat _formatFor(Currency currency) => currency == Currency.mmk ? _wholeFormat : _centsFormat;
+/// One format per number of decimals: `#,##0` for 0, else `#,##0.` + zeros.
+NumberFormat _formatFor(Currency currency) {
+  final d = currency.decimals;
+  return _formats.putIfAbsent(
+    d,
+    () => NumberFormat(d <= 0 ? '#,##0' : '#,##0.${'0' * d}', 'en_US'),
+  );
+}

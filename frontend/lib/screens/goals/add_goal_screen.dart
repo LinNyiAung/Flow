@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -236,10 +237,10 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: Currency.values.map((currency) {
+                children: CurrencyDirectory.active.map((currency) {
                   final selected = _selectedCurrency == currency;
                   return ChoiceChip(
-                    label: Text('${currency.symbol} ${currency.name.toUpperCase()}'),
+                    label: Text('${currency.symbol} ${currency.displayCode}'),
                     selected: selected,
                     labelStyle: TextStyle(
                       fontSize: 13,

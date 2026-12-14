@@ -1,5 +1,6 @@
 import '../models/transaction.dart';
 import '../models/user.dart';
+import '../services/currency_directory.dart';
 
 /// Last-7-days spending for Home's "Spending pace" card, bucketed by calendar
 /// day and kept per currency (amounts in different currencies are never
@@ -19,7 +20,11 @@ class SpendingPace {
   /// [defaultCurrency] first when it has any. With no spending at all, just
   /// [defaultCurrency].
   List<Currency> currencyOptions(Currency defaultCurrency) {
-    final withSpending = Currency.values.where(_totals.containsKey).toList();
+    final listed = CurrencyDirectory.all;
+    final withSpending = [
+      ...listed.where(_totals.containsKey),
+      ..._totals.keys.where((c) => !listed.contains(c)),
+    ];
     if (withSpending.isEmpty) return [defaultCurrency];
     if (withSpending.remove(defaultCurrency)) withSpending.insert(0, defaultCurrency);
     return withSpending;

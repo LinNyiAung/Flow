@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -28,10 +29,6 @@ import 'image_input_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
-
-/// Display order for currency chips — MMK first, matching the product's
-/// Myanmar-first audience rather than the model's declaration order.
-const _kCurrencyOrder = [Currency.mmk, Currency.usd, Currency.thb];
 
 /// Keypad height: 4 rows of 52 dp keys + 3 gaps of 8 dp.
 const double _kKeypadHeight = 4 * 52 + 3 * 8;
@@ -794,7 +791,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 8,
-                children: _kCurrencyOrder.map((currency) => _currencyPill(currency)).toList(),
+                children: CurrencyDirectory.all.map((currency) => _currencyPill(currency)).toList(),
               ),
               if (_showsAccountField()) ...[
                 const SizedBox(height: 10),
@@ -820,7 +817,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            '${localizations.amountLabel} · ${_selectedCurrency.name.toUpperCase()}',
+                            '${localizations.amountLabel} · ${_selectedCurrency.displayCode}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
@@ -1150,7 +1147,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           border: selected ? null : Border.all(color: scheme.outline),
         ),
         child: Text(
-          '${currency.symbol} ${currency.name.toUpperCase()}',
+          '${currency.symbol} ${currency.displayCode}',
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
@@ -1270,7 +1267,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
                           Expanded(
                             child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.displayName}',
+                              '${_selectedCurrency.symbol} ${_selectedCurrency.name} (${_selectedCurrency.displayCode})',
                               textAlign: TextAlign.end,
                               style: TextStyle(fontWeight: FontWeight.bold),
                               maxLines: 1,
@@ -1287,8 +1284,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       isExpanded: true,
                       hint: Text(localizations.selectTargetCurrency),
                       value: targetCurrency,
-                      items: Currency.values.where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(value: currency, child: Text('${currency.symbol} - ${currency.displayName}'));
+                      items: CurrencyDirectory.all.where((c) => c != _selectedCurrency).map((currency) {
+                        return DropdownMenuItem(value: currency, child: Text('${currency.symbol} - ${currency.name} (${currency.displayCode})'));
                       }).toList(),
                       onChanged: (value) => setDialogState(() => targetCurrency = value),
                     ),

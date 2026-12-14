@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -547,7 +548,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// to the Family wallet, which drops the payment, and says so by showing it.
   String? _accountForNewCurrency(Currency currency) {
     if (widget.transaction.paidFromAccountId == null || !showsFamilyBook(context, listen: false)) return null;
-    return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.name)?.id;
+    return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.code)?.id;
   }
 
   /// Whether I may choose this family entry's account: I paid it from my own
@@ -695,7 +696,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 child: Column(
                   children: [
                     Text(
-                      '${localizations.amountLabel} · ${_selectedCurrency.name.toUpperCase()}',
+                      '${localizations.amountLabel} · ${_selectedCurrency.displayCode}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
@@ -1026,7 +1027,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                           Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
                           Expanded(
                             child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.displayName}',
+                              '${_selectedCurrency.symbol} ${_selectedCurrency.name} (${_selectedCurrency.displayCode})',
                               textAlign: TextAlign.end,
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
@@ -1041,8 +1042,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       isExpanded: true,
                       hint: Text(localizations.selectTargetCurrency),
                       value: targetCurrency,
-                      items: Currency.values.where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(value: currency, child: Text('${currency.symbol} - ${currency.displayName}'));
+                      items: CurrencyDirectory.all.where((c) => c != _selectedCurrency).map((currency) {
+                        return DropdownMenuItem(value: currency, child: Text('${currency.symbol} - ${currency.name} (${currency.displayCode})'));
                       }).toList(),
                       onChanged: (value) => setDialogState(() => targetCurrency = value),
                     ),

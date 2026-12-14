@@ -166,7 +166,7 @@ class ExtractedTransactionData {
       'date': toWallClockString(date),
       'description': description,
       'amount': amount,
-      'currency': currency.name,  // ADDED CURRENCY
+      'currency': currency.code,  // ADDED CURRENCY
       // As New entry sends it: family book only; [] is Whole family.
       if (forWhom != null) 'for_whom': forWhom,
       // null: the server picks the default account.

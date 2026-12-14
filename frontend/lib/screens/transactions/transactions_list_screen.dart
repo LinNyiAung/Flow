@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -605,7 +606,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     final scheme = Theme.of(context).colorScheme;
     final label = _selectedCurrency == null
         ? localizations.filterChipAll
-        : '${_selectedCurrency!.symbol} ${_selectedCurrency!.name.toUpperCase()}';
+        : '${_selectedCurrency!.symbol} ${_selectedCurrency!.displayCode}';
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -638,7 +639,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final options = <Currency?>[null, ...Currency.values];
+    final options = <Currency?>[null, ...CurrencyDirectory.all];
 
     showAppBottomSheet<void>(
       context: context,
@@ -654,7 +655,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
               title: Text(
                 currency == null
                     ? localizations.filterChipAll
-                    : '${currency.symbol} ${currency.name.toUpperCase()} · ${currency.displayName}',
+                    : '${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})',
               ),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)

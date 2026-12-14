@@ -1,3 +1,4 @@
+import 'package:frontend/models/user.dart';
 import 'package:frontend/utils/date_parsing.dart';
 
 enum NotificationType {
@@ -126,7 +127,11 @@ class AppNotification {
   final String title;
   final String message;
   final String? subjectId;
-  final String? goalName;
+  /// What the notice is about (goal, budget or family name, a description); label from the server.
+  final String? label;
+
+  /// The category the notice is about, when it is about one.
+  final String? categoryId;
   final String? currency;  // NEW - add currency field
   final DateTime createdAt;
   final bool isRead;
@@ -142,7 +147,8 @@ class AppNotification {
     required this.title,
     required this.message,
     this.subjectId,
-    this.goalName,
+    this.label,
+    this.categoryId,
     this.currency,  // NEW
     required this.createdAt,
     required this.isRead,
@@ -166,7 +172,8 @@ class AppNotification {
       title: json['title'],
       message: json['message'],
       subjectId: json['subject_id'],
-      goalName: json['goal_name'],
+      label: json['label'],
+      categoryId: json['category_id'],
       currency: json['currency'],  // NEW
       createdAt: parseInstant(json['created_at']),
       isRead: json['is_read'],
@@ -182,7 +189,8 @@ class AppNotification {
       title: title,
       message: message,
       subjectId: subjectId,
-      goalName: goalName,
+      label: label,
+      categoryId: categoryId,
       currency: currency,
       createdAt: createdAt,
       isRead: isRead ?? this.isRead,
@@ -198,7 +206,8 @@ class AppNotification {
       'title': title,
       'message': message,
       'subject_id': subjectId,
-      'goal_name': goalName,
+      'label': label,
+      'category_id': categoryId,
       'currency': currency,  // NEW
       'created_at': createdAt.toIso8601String(),
       'is_read': isRead,
@@ -208,12 +217,8 @@ class AppNotification {
   
   // NEW - Helper method to get currency symbol
   String getCurrencySymbol() {
-    if (currency == 'mmk') {
-      return 'K';
-    } else if (currency == 'thb') {
-      return '฿';
-    }
-    return '\$';
+    final code = currency;
+    return code == null ? '' : Currency.fromString(code).symbol;
   }
   
   // NEW - Helper method to check if notification is currency-related

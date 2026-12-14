@@ -158,7 +158,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
         _toId = picked;
       }
       // Kyat is whole: drop any decimals typed for another currency.
-      if (_currency(provider) == Currency.mmk && _amount.text.contains('.')) {
+      if (_currency(provider)?.decimals == 0 && _amount.text.contains('.')) {
         _amount.text = _amount.text.split('.').first;
       }
     });
@@ -195,7 +195,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
       await ApiService.createMove(
         fromAccountId: from,
         toAccountId: to,
-        amount: currency == Currency.mmk ? amount.roundToDouble() : amount,
+        amount: currency?.decimals == 0 ? amount.roundToDouble() : amount,
         date: _date,
         description: _note.text,
       );
@@ -221,7 +221,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     final scheme = Theme.of(context).colorScheme;
     final provider = context.watch<AccountProvider>();
     final currency = _currency(provider);
-    final whole = currency == Currency.mmk;
+    final whole = currency?.decimals == 0;
     final canSubmit = !_busy && _parsedAmount != null && _fromId != null && _toId != null;
 
     return Scaffold(
@@ -260,7 +260,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                       inputFormatters: [_AmountFormatter(whole: whole)],
                       style: AppTheme.money(28, weight: FontWeight.w800, color: scheme.onSurface),
                       decoration: InputDecoration(
-                        labelText: currency == null ? l.amountLabel : '${l.amountLabel} · ${currency.name.toUpperCase()}',
+                        labelText: currency == null ? l.amountLabel : '${l.amountLabel} · ${currency.displayCode}',
                         prefixText: currency == null ? null : '${currency.symbol} ',
                         hintText: '0',
                       ),

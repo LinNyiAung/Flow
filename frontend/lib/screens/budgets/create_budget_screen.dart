@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/category_names.dart';
@@ -547,7 +548,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             const SizedBox(height: 8),
             Row(
               children: [
-                for (final currency in Currency.values) ...[
+                for (final currency in CurrencyDirectory.active) ...[
                   _currencyChip(currency),
                   const SizedBox(width: 8),
                 ],
@@ -555,7 +556,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             ),
             const SizedBox(height: 8),
             Text(
-              '${localizations.onlyTransactionsInPrefix} ${_selectedCurrency.displayName} ${localizations.willAffectThisBudgetSuffix}',
+              '${localizations.onlyTransactionsInPrefix} ${_selectedCurrency.name} (${_selectedCurrency.displayCode}) ${localizations.willAffectThisBudgetSuffix}',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
             ),
 
@@ -693,7 +694,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
           border: Border.all(color: selected ? scheme.primary : scheme.outline),
         ),
         child: Text(
-          '${currency.symbol} ${currency.name.toUpperCase()}',
+          '${currency.symbol} ${currency.displayCode}',
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,

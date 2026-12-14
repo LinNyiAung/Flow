@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/models/family.dart';
@@ -419,7 +420,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             if (report != null)
               Text(
                 '${AppDates.range(context, report.startDate, report.endDate)} · '
-                '${report.currency.name.toUpperCase()} · ${localizations.entriesCount(report.totalTransactions)}',
+                '${report.currency.displayCode} · ${localizations.entriesCount(report.totalTransactions)}',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
               ),
             const SizedBox(height: 18),
@@ -555,7 +556,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final scheme = Theme.of(context).colorScheme;
     final label = _selectedCurrency == null
         ? localizations.allCurrencies
-        : '${_selectedCurrency!.symbol} ${_selectedCurrency!.name.toUpperCase()}';
+        : '${_selectedCurrency!.symbol} ${_selectedCurrency!.displayCode}';
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -581,7 +582,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   // matches the currency pill on the Dashboard's "Available to spend" card.
   Widget _currencyHeroChip() {
     final scheme = Theme.of(context).colorScheme;
-    final label = _selectedCurrency == null ? '' : _selectedCurrency!.name.toUpperCase();
+    final label = _selectedCurrency == null ? '' : _selectedCurrency!.displayCode;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -599,7 +600,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final options = <Currency?>[null, ...Currency.values];
+    final options = <Currency?>[null, ...CurrencyDirectory.all];
 
     showAppBottomSheet<void>(
       context: context,
@@ -615,7 +616,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               title: Text(
                 currency == null
                     ? localizations.allCurrencies
-                    : '${currency.symbol} ${currency.name.toUpperCase()} · ${currency.displayName}',
+                    : '${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})',
               ),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)
@@ -1067,7 +1068,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        currency.displayName,
+                        '${currency.name} (${currency.displayCode})',
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.primary),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

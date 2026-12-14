@@ -128,9 +128,9 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
           const SizedBox(height: 12),
           for (final c in options)
             ListTile(
-              key: Key('family-spending-currency-${c.name}'),
+              key: Key('family-spending-currency-${c.code}'),
               contentPadding: EdgeInsets.zero,
-              title: Text('${c.symbol} ${c.name.toUpperCase()} · ${c.displayName}'),
+              title: Text('${c.symbol} ${c.displayCode} · ${c.name} (${c.displayCode})'),
               trailing: c == _currency ? Icon(Icons.check_circle_rounded, color: Theme.of(context).colorScheme.primary) : null,
               onTap: () {
                 Navigator.pop(sheet);
@@ -192,7 +192,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
             key: const Key('family-spending-currency'),
             onPressed: _pickCurrency,
             icon: Icon(Icons.expand_more_rounded, size: 18, color: scheme.onSurfaceVariant),
-            label: Text(currency.name.toUpperCase()),
+            label: Text(currency.displayCode),
           ),
       ],
     );

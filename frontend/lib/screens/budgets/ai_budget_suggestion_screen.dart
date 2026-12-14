@@ -235,7 +235,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
             ),
             const SizedBox(height: 20),
             Text(
-              '${localizations.analyzingYourPrefix} ${widget.currency.displayName} ${localizations.spendingPatternsSuffix}',
+              '${localizations.analyzingYourPrefix} ${widget.currency.name} (${widget.currency.displayCode}) ${localizations.spendingPatternsSuffix}',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
               textAlign: TextAlign.center,
             ),
@@ -441,7 +441,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
                 localizations.duration,
                 AppDates.range(context, _suggestion!.startDate, _suggestion!.endDate),
               ),
-              _buildInfoRow(Icons.attach_money_rounded, localizations.currency, _suggestion!.currency.displayName),
+              _buildInfoRow(Icons.attach_money_rounded, localizations.currency, '${_suggestion!.currency.name} (${_suggestion!.currency.displayCode})'),
               _buildInfoRow(
                 Icons.attach_money_rounded,
                 localizations.totalBudget,

@@ -113,9 +113,9 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
                     children: [
                       for (final c in options)
                         ChoiceChip(
-                          key: ValueKey('spending-pace-currency-${c.name}'),
+                          key: ValueKey('spending-pace-currency-${c.code}'),
                           label: Text(c.symbol),
-                          tooltip: c.displayName,
+                          tooltip: '${c.name} (${c.displayCode})',
                           selected: c == currency,
                           showCheckmark: false,
                           visualDensity: VisualDensity.compact,

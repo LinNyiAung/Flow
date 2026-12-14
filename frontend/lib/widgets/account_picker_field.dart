@@ -90,7 +90,7 @@ class AccountPickerField extends StatefulWidget {
     bool isIncome = false,
     bool walletOnly = false,
   }) {
-    final code = currency.name;
+    final code = currency.code;
     if (_walletOnly(isFamilyBook, isIncome, walletOnly)) return [AccountChoice(id: familyWalletId, name: l.accountFamilyWallet)];
     return [
       if (isFamilyBook) AccountChoice(id: familyWalletId, name: l.accountFamilyWallet),
@@ -115,10 +115,10 @@ class AccountPickerField extends StatefulWidget {
     if (selectedId != null) {
       if (isFamilyBook && selectedId == familyWalletId) return selectedId;
       final account = provider.byId(selectedId);
-      if (account != null && account.currency == currency.name) return selectedId;
+      if (account != null && account.currency == currency.code) return selectedId;
     }
     if (isFamilyBook) return familyWalletId;
-    return provider.defaultFor(currency.name)?.id;
+    return provider.defaultFor(currency.code)?.id;
   }
 
   /// The account to send when saving. Reads the accounts first if they were

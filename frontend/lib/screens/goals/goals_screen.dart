@@ -219,7 +219,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        _selectedCurrency.name.toUpperCase(),
+                                        _selectedCurrency.displayCode,
                                         style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w800,
@@ -385,7 +385,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${currency.symbol} ${currency.displayName}',
+                                  '${currency.symbol} ${currency.name} (${currency.displayCode})',
                                   style: Theme.of(sheetContext).textTheme.titleMedium,
                                 ),
                               ),

@@ -610,7 +610,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              currency.name.toUpperCase(),
+              currency.displayCode,
               style: TextStyle(
                 fontSize: responsive.fs12,
                 fontWeight: FontWeight.w600,
@@ -1489,7 +1489,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                                 SizedBox(width: responsive.sp12),
                                 Flexible(
                                   child: Text(
-                                    currency.displayName,
+                                    '${currency.name} (${currency.displayCode})',
                                     style: TextStyle(
                                       fontSize: responsive.fontSize(mobile: 15),
                                       fontWeight: FontWeight.w700,
@@ -1543,7 +1543,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                           Padding(
                             padding: const EdgeInsets.only(bottom: 3),
                             child: Text(
-                              currency.name.toUpperCase(),
+                              currency.displayCode,
                               style: TextStyle(
                                 fontSize: responsive.fs11,
                                 fontWeight: FontWeight.w600,

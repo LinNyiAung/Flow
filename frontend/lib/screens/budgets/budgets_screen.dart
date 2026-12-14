@@ -1,3 +1,4 @@
+import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -270,7 +271,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
     }
 
     return HeroCard(
-      label: '${localizations.budgetSummary} · ${summary.currency.name.toUpperCase()}',
+      label: '${localizations.budgetSummary} · ${summary.currency.displayCode}',
       value: summary.displayTotalSpent,
       supporting:
           '${localizations.total} ${summary.displayTotalAllocated} · ${summary.percentageUsed.toStringAsFixed(0)}% ${localizations.used}',
@@ -320,7 +321,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
     final scheme = Theme.of(context).colorScheme;
     final label = _selectedCurrency == null
         ? localizations.allCurrencies
-        : '${_selectedCurrency!.symbol} ${_selectedCurrency!.name.toUpperCase()}';
+        : '${_selectedCurrency!.symbol} ${_selectedCurrency!.displayCode}';
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -351,7 +352,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final options = <Currency?>[null, ...Currency.values];
+    final options = <Currency?>[null, ...CurrencyDirectory.all];
 
     showAppBottomSheet<void>(
       context: context,
@@ -367,7 +368,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
               title: Text(
                 currency == null
                     ? localizations.allCurrencies
-                    : '${currency.symbol} ${currency.name.toUpperCase()} · ${currency.displayName}',
+                    : '${currency.symbol} ${currency.displayCode} · ${currency.name} (${currency.displayCode})',
               ),
               trailing: _selectedCurrency == currency
                   ? Icon(Icons.check_circle_rounded, color: scheme.primary)
@@ -513,7 +514,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${localizations.budgetPeriodLabel(budget.period).toUpperCase()} · ${budget.currency.name.toUpperCase()}',
+                        '${localizations.budgetPeriodLabel(budget.period).toUpperCase()} · ${budget.currency.displayCode}',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w500,

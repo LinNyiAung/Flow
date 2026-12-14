@@ -24,7 +24,7 @@ enum VoiceMoveProblem {
 /// non-archived accounts in it (never the family wallet).
 List<Account> voiceMoveAccounts(AccountProvider? provider, ExtractedTransactionData item) => [
       for (final a in provider?.activeAccounts ?? const <Account>[])
-        if (a.currency == item.currency.name) a,
+        if (a.currency == item.currency.code) a,
     ];
 
 /// The side ids of [item] that are still usable: an account that is on the

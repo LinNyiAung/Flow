@@ -822,7 +822,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       _infoRow(localizations.targetAmount, _currentGoal.displayTargetAmount),
       _infoRow(localizations.currentAmount, _currentGoal.displayCurrentAmount),
       _infoRow(localizations.remaining, _currentGoal.displayRemainingAmount),
-      _infoRow(localizations.currency, _currentGoal.currency.displayName, muted: true),
+      _infoRow(localizations.currency, '${_currentGoal.currency.name} (${_currentGoal.currency.displayCode})', muted: true),
       _infoRow(localizations.created, AppDates.full(context, _currentGoal.createdAt), muted: true),
       if (_currentGoal.achievedAt != null)
         _infoRow(localizations.achieved, AppDates.full(context, _currentGoal.achievedAt!), muted: true),

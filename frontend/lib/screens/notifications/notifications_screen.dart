@@ -267,8 +267,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   String _buildSubtitle(AppNotification notification) {
     final parts = <String>[notification.message];
-    if (notification.goalName != null) parts.add(notification.goalName!);
-    if (notification.currency != null) parts.add(notification.getCurrencySymbol());
+    if (notification.label != null) parts.add(notification.label!);
+    if (notification.currency != null) {
+      final symbol = notification.getCurrencySymbol();
+      if (symbol.isNotEmpty) parts.add(symbol);
+    }
     return parts.join('  ·  ');
   }
 
