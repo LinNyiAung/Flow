@@ -11,6 +11,7 @@ Conventions (see docs/postgres-migration-plan.md):
 - Book data (transactions, budgets, goals, insights, custom insights) is keyed by book_id -> books.id, never by a
   person's id: a person's personal book has its own id. users holds people only.
 """
+import sqlalchemy
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, Date, DateTime, Double, ForeignKey, Index, Integer, MetaData,
     Numeric, SmallInteger, Table, Text, UniqueConstraint, func, text,
@@ -855,6 +856,62 @@ payments = Table(
     CheckConstraint("amount_mmk BETWEEN 0 AND 100000000", name="amount_range"),
 )
 Index("ix_payments_paid_at", payments.c.paid_at)
+
+# ---------------------------------------------------------------- plan history
+# One row per stretch of a paid plan (Plus or Pro) a person had. Open (ended_at NULL) is the current one, at most one per
+# person; ends_at NULL is a lifetime plan. A person with no open row is on Free. At most one 'trial' row per person: the
+# free trial is claimed once. granted_by / ended_by are admin ids with no foreign key (the history outlives an admin).
+plan_periods = Table(
+    "plan_periods", metadata,
+    Column("id", Text, primary_key=True),
+    _user_fk(),
+    Column("plan", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("starts_at", TS, nullable=False),
+    Column("ends_at", TS),  # NULL = lifetime
+    Column("ended_at", TS),  # NULL = the current period
+    Column("end_reason", Text),
+    Column("granted_by", Text),
+    Column("ended_by", Text),
+    Column("upgrade_request_id", Text, ForeignKey("upgrade_requests.id", ondelete="SET NULL")),
+    Column("payment_id", Text, ForeignKey("payments.id", ondelete="SET NULL")),
+    Column("reminder_soon_at", TS),  # when "your plan ends soon" went out for this period's end date
+    Column("reminder_last_at", TS),  # when "your plan ends today" went out
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("plan IN ('plus','pro')", name="plan"),
+    CheckConstraint("source IN ('trial','admin','request','migrated')", name="source"),
+    CheckConstraint("end_reason IN ('expired','replaced','ended_by_admin')", name="end_reason"),
+    CheckConstraint("(ended_at IS NULL) = (end_reason IS NULL)", name="ended_with_reason"),
+    CheckConstraint("ends_at IS NULL OR ends_at >= starts_at", name="ends_after_start"),
+    CheckConstraint("ended_at IS NULL OR ended_at >= starts_at", name="ended_after_start"),
+)
+Index("uq_plan_periods_open_user", plan_periods.c.user_id, unique=True,
+      postgresql_where=plan_periods.c.ended_at.is_(None))
+Index("uq_plan_periods_trial_user", plan_periods.c.user_id, unique=True,
+      postgresql_where=plan_periods.c.source == "trial")
+Index("ix_plan_periods_user_ended", plan_periods.c.user_id, plan_periods.c.ended_at.desc())
+Index("ix_plan_periods_upgrade_request_id", plan_periods.c.upgrade_request_id)
+Index("ix_plan_periods_payment_id", plan_periods.c.payment_id)
+
+# A person's plan now, derived from plan_periods: the migration creates this view (it is not in `metadata`, so the test
+# reset's TRUNCATE and Alembic's autogenerate skip it). One row per user.
+user_plan_now = sqlalchemy.table(
+    "user_plan_now",
+    sqlalchemy.column("user_id", Text),
+    sqlalchemy.column("period_id", Text),
+    sqlalchemy.column("plan", Text),
+    sqlalchemy.column("source", Text),
+    sqlalchemy.column("starts_at", TS),
+    sqlalchemy.column("ends_at", TS),
+    sqlalchemy.column("ended_at", TS),
+    sqlalchemy.column("end_reason", Text),
+    sqlalchemy.column("reminder_soon_at", TS),
+    sqlalchemy.column("reminder_last_at", TS),
+    sqlalchemy.column("subscription_type", Text),
+    sqlalchemy.column("subscription_expires_at", TS),
+    sqlalchemy.column("trial_ends_at", TS),
+    sqlalchemy.column("has_claimed_free_trial", Boolean),
+)
 
 # Regular costs other than AI (hosting, a domain and so on); counted in every month from from_month to to_month.
 bills = Table(
