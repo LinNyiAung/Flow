@@ -160,6 +160,14 @@ async def startup_db_client():
         print(f"⚠️ Could not load the app control settings at startup ({type(e).__name__}); will retry")
     app.state.app_control_refresh = app_control.start_refresh_loop()
 
+    # The currency list: same pattern. Until a load succeeds the built-in list (usd, mmk, thb) answers.
+    # Loaded before the tunables: their per-currency amounts are parsed against this list.
+    try:
+        await currency_list.load()
+    except Exception as e:
+        print(f"⚠️ Could not load currencies at startup ({type(e).__name__}); will retry")
+    app.state.currency_refresh = currency_list.start_refresh_loop(60)
+
     # Tunable numbers and times: same pattern. Until a load succeeds the defaults apply.
     try:
         await tunables.load()
@@ -173,13 +181,6 @@ async def startup_db_client():
     except Exception as e:
         print(f"⚠️ Could not load the text overrides at startup ({type(e).__name__}); will retry")
     app.state.text_overrides_refresh = text_overrides.start_refresh_loop()
-
-    # The currency list: same pattern. Until a load succeeds the built-in list (usd, mmk, thb) answers.
-    try:
-        await currency_list.load()
-    except Exception as e:
-        print(f"⚠️ Could not load currencies at startup ({type(e).__name__}); will retry")
-    app.state.currency_refresh = currency_list.start_refresh_loop(60)
 
     try:
         from scheduler import start_scheduler
