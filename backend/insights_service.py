@@ -670,15 +670,6 @@ async def report_budgets(book_id: str, start, end) -> list:
     return await budgets_db.budgets_overlapping(book_id, start, end)
 
 
-def currency_label(code: str) -> tuple[str, str]:
-    """(symbol, display code) the insight contexts print money with: $ / USD, K / MMK, ฿ / THB (from the list)."""
-    return (currency_list.symbol(code), currency_list.display_code(code))
-
-
-def _weekly_money(code: str, amount: float) -> str:
-    return f"{currency_list.symbol(code)}{amount:,.2f}"
-
-
 def budget_days(budget, today: Optional[date] = None) -> str:
     """", Nov 01 to Nov 30, 2026" (", ended" after it when `today` is past its last day); "" for a budget without
     dates."""
@@ -688,11 +679,11 @@ def budget_days(budget, today: Optional[date] = None) -> str:
     return f", {start:%b %d} to {end:%b %d, %Y}" + (", ended" if today and end < today else "")
 
 
-def goals_budgets_context(goals, budgets, money=_weekly_money, *, header: str = "ACTIVE BUDGETS",
+def goals_budgets_context(goals, budgets, *, header: str = "ACTIVE BUDGETS",
                           today: Optional[date] = None) -> str:
     """The goals and budgets block of an insight context (weekly and custom): per currency, at most 5 active goals
     with their progress, then each budget (with its days, when it has them) with its total and at most 5 category
-    allocations. "" when both are empty. money(currency code, amount) formats each amount (the weekly format by default).
+    allocations. "" when both are empty. Amounts are in the one amount format (currency_list.format_amount).
     header: the budgets block's title; today: marks budgets that have ended."""
     context = ""
     if goals:
@@ -702,13 +693,13 @@ def goals_budgets_context(goals, budgets, money=_weekly_money, *, header: str = 
             goals_by_currency.setdefault(g.get("currency", "usd"), []).append(g)
 
         for curr, curr_goals in goals_by_currency.items():
-            sym, name = currency_label(curr)
+            name = currency_list.display_code(curr)
             active_goals = [g for g in curr_goals if g["status"] == "active"]
 
             context += f"{name} Goals:\n"
             for goal in active_goals[:5]:
                 progress = (goal["current_amount"] / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0
-                context += f"  - {goal['name']}: {money(curr, goal['current_amount'])} / {money(curr, goal['target_amount'])} ({progress:.1f}%)\n"
+                context += f"  - {goal['name']}: {currency_list.format_amount(goal['current_amount'], curr)} / {currency_list.format_amount(goal['target_amount'], curr)} ({progress:.1f}%)\n"
             context += "\n"
 
     if budgets:
@@ -718,19 +709,19 @@ def goals_budgets_context(goals, budgets, money=_weekly_money, *, header: str = 
             budgets_by_currency.setdefault(b.get("currency", "usd"), []).append(b)
 
         for curr, curr_budgets in budgets_by_currency.items():
-            sym, name = currency_label(curr)
+            name = currency_list.display_code(curr)
 
             context += f"{name} Budgets:\n"
             for budget in curr_budgets:
                 utilization = budget.get("percentage_used", 0)
                 status_emoji = "✅" if utilization < 80 else "⚠️" if utilization < 100 else "🚨"
                 context += f"  {status_emoji} {budget['name']} ({budget['period']}{budget_days(budget, today)}):\n"
-                context += f"     Total: {money(curr, budget['total_spent'])} / {money(curr, budget['total_budget'])} ({utilization:.1f}%)\n"
+                context += f"     Total: {currency_list.format_amount(budget['total_spent'], curr)} / {currency_list.format_amount(budget['total_budget'], curr)} ({utilization:.1f}%)\n"
 
                 # Show category breakdowns
                 for cat_budget in budget.get('category_budgets', [])[:5]:
                     cat_util = cat_budget.get('percentage_used', 0)
-                    context += f"       - {allocation_label(cat_budget)}: {money(curr, cat_budget['spent_amount'])} / {money(curr, cat_budget['allocated_amount'])} ({cat_util:.1f}%)\n"
+                    context += f"       - {allocation_label(cat_budget)}: {currency_list.format_amount(cat_budget['spent_amount'], curr)} / {currency_list.format_amount(cat_budget['allocated_amount'], curr)} ({cat_util:.1f}%)\n"
                 context += "\n"
     return context
 
@@ -797,15 +788,14 @@ Total Transactions: {total_tx}
         # Fallback for currency code if missing
         if not currency: currency = "usd"
 
-        currency_symbol = currency_list.symbol(currency)
         currency_name = currency_list.display_code(currency)
 
         net = data['inflow'] - data['outflow']
 
         context += f"\n{currency_name}:\n"
-        context += f"  Income: {currency_symbol}{data['inflow']:,.2f}\n"
-        context += f"  Expenses: {currency_symbol}{data['outflow']:,.2f}\n"
-        context += f"  Net: {currency_symbol}{net:,.2f}\n"
+        context += f"  Income: {currency_list.format_amount(data['inflow'], currency)}\n"
+        context += f"  Expenses: {currency_list.format_amount(data['outflow'], currency)}\n"
+        context += f"  Net: {currency_list.format_amount(net, currency)}\n"
         context += f"  Transactions: {data['count']}\n"
 
         # Top spending categories from aggregation
@@ -813,7 +803,7 @@ Total Transactions: {total_tx}
         top_items = curr_cats.get(currency, [])
         if top_items:
             for item in top_items:
-                context += f"    - {item['category']}: {currency_symbol}{item['amount']:,.2f}\n"
+                context += f"    - {item['category']}: {currency_list.format_amount(item['amount'], currency)}\n"
         else:
             context += "    - No expenses recorded\n"
 
@@ -830,7 +820,6 @@ Total Transactions: {total_tx}
         for currency in all_currencies:
             if not currency: continue
 
-            currency_symbol = currency_list.symbol(currency)
             currency_name = currency_list.display_code(currency)
 
             current = curr_summary.get(currency, {"inflow": 0, "outflow": 0})
@@ -841,8 +830,8 @@ Total Transactions: {total_tx}
             expense_change = change_text(prev["outflow"], current["outflow"], before)
 
             context += f"{currency_name}:\n"
-            context += f"  Income: {currency_symbol}{prev['inflow']:,.2f} → {currency_symbol}{current['inflow']:,.2f} ({income_change})\n"
-            context += f"  Expenses: {currency_symbol}{prev['outflow']:,.2f} → {currency_symbol}{current['outflow']:,.2f} ({expense_change})\n\n"
+            context += f"  Income: {currency_list.format_amount(prev['inflow'], currency)} → {currency_list.format_amount(current['inflow'], currency)} ({income_change})\n"
+            context += f"  Expenses: {currency_list.format_amount(prev['outflow'], currency)} → {currency_list.format_amount(current['outflow'], currency)} ({expense_change})\n\n"
 
     context += goals_budgets_context(
         goals, budgets, today=today,
@@ -1401,15 +1390,14 @@ Total Transactions: {total_tx}
     for currency, data in curr_summary.items():
         if not currency: currency = "usd"
 
-        currency_symbol = currency_list.symbol(currency)
         currency_name = currency_list.display_code(currency)
 
         net = data['inflow'] - data['outflow']
 
         context += f"\n{currency_name}:\n"
-        context += f"  Income: {currency_symbol}{data['inflow']:,.2f}\n"
-        context += f"  Expenses: {currency_symbol}{data['outflow']:,.2f}\n"
-        context += f"  Net: {currency_symbol}{net:,.2f}\n"
+        context += f"  Income: {currency_list.format_amount(data['inflow'], currency)}\n"
+        context += f"  Expenses: {currency_list.format_amount(data['outflow'], currency)}\n"
+        context += f"  Net: {currency_list.format_amount(net, currency)}\n"
         context += f"  Transactions: {data['count']}\n"
 
         # Top spending categories
@@ -1417,7 +1405,7 @@ Total Transactions: {total_tx}
         top_items = curr_cats.get(currency, [])
         if top_items:
             for item in top_items:
-                context += f"    - {item['category']}: {currency_symbol}{item['amount']:,.2f}\n"
+                context += f"    - {item['category']}: {currency_list.format_amount(item['amount'], currency)}\n"
         else:
             context += "    - No expenses recorded\n"
 
@@ -1433,7 +1421,6 @@ Total Transactions: {total_tx}
         for currency in all_currencies:
             if not currency: continue
 
-            currency_symbol = currency_list.symbol(currency)
             currency_name = currency_list.display_code(currency)
 
             current = curr_summary.get(currency, {"inflow": 0, "outflow": 0})
@@ -1444,8 +1431,8 @@ Total Transactions: {total_tx}
             expense_change = change_text(prev["outflow"], current["outflow"], before)
 
             context += f"{currency_name}:\n"
-            context += f"  Income: {currency_symbol}{prev['inflow']:,.2f} → {currency_symbol}{current['inflow']:,.2f} ({income_change})\n"
-            context += f"  Expenses: {currency_symbol}{prev['outflow']:,.2f} → {currency_symbol}{current['outflow']:,.2f} ({expense_change})\n\n"
+            context += f"  Income: {currency_list.format_amount(prev['inflow'], currency)} → {currency_list.format_amount(current['inflow'], currency)} ({income_change})\n"
+            context += f"  Expenses: {currency_list.format_amount(prev['outflow'], currency)} → {currency_list.format_amount(current['outflow'], currency)} ({expense_change})\n\n"
 
     # Goals - Logic remains same
     if goals:
@@ -1457,14 +1444,13 @@ Total Transactions: {total_tx}
             goals_by_currency[curr].append(g)
 
         for curr, curr_goals in goals_by_currency.items():
-            sym = currency_list.symbol(curr)
             name = currency_list.display_code(curr)
             active_goals = [g for g in curr_goals if g["status"] == "active"]
 
             context += f"{name} Goals:\n"
             for goal in active_goals[:5]:
                 progress = (goal["current_amount"] / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0
-                context += f"  - {goal['name']}: {sym}{goal['current_amount']:,.2f} / {sym}{goal['target_amount']:,.2f} ({progress:.1f}%)\n"
+                context += f"  - {goal['name']}: {currency_list.format_amount(goal['current_amount'], curr)} / {currency_list.format_amount(goal['target_amount'], curr)} ({progress:.1f}%)\n"
             context += "\n"
 
     # The budgets that ran during the report's month (report_budgets), each with its days
@@ -1478,7 +1464,6 @@ Total Transactions: {total_tx}
             budgets_by_currency[curr].append(b)
 
         for curr, curr_budgets in budgets_by_currency.items():
-            sym = currency_list.symbol(curr)
             name = currency_list.display_code(curr)
 
             context += f"{name} Budgets:\n"
@@ -1486,12 +1471,12 @@ Total Transactions: {total_tx}
                 utilization = budget.get("percentage_used", 0)
                 status_emoji = "✅" if utilization < 80 else "⚠️" if utilization < 100 else "🚨"
                 context += f"  {status_emoji} {budget['name']} ({budget['period']}{budget_days(budget, today)}):\n"
-                context += f"     Total: {sym}{budget['total_spent']:,.2f} / {sym}{budget['total_budget']:,.2f} ({utilization:.1f}%)\n"
+                context += f"     Total: {currency_list.format_amount(budget['total_spent'], curr)} / {currency_list.format_amount(budget['total_budget'], curr)} ({utilization:.1f}%)\n"
 
                 # Show category breakdowns
                 for cat_budget in budget.get('category_budgets', [])[:8]:
                     cat_util = cat_budget.get('percentage_used', 0)
-                    context += f"       - {allocation_label(cat_budget)}: {sym}{cat_budget['spent_amount']:,.2f} / {sym}{cat_budget['allocated_amount']:,.2f} ({cat_util:.1f}%)\n"
+                    context += f"       - {allocation_label(cat_budget)}: {currency_list.format_amount(cat_budget['spent_amount'], curr)} / {currency_list.format_amount(cat_budget['allocated_amount'], curr)} ({cat_util:.1f}%)\n"
                 context += "\n"
 
     # Previous insight

@@ -282,7 +282,7 @@ PREVIOUS PERIOD (same length, for comparison): {prev_start.strftime('%B %d, %Y')
             change = f"{pct:+.1f}%" if pct is not None else f"no {label.lower()} in the previous period"
             context += f"    {label}: {_money(code, prev)} → {_money(code, now)} ({change})\n"
 
-    goals_budgets = goals_budgets_context(goals, _latest_budgets(budgets), money=_money)
+    goals_budgets = goals_budgets_context(goals, _latest_budgets(budgets))
     if goals_budgets:
         as_of = today.strftime('%B %d, %Y')
         context += (f"\n\n=== GOALS AND BUDGETS AS OF TODAY ({as_of}) ===\n"

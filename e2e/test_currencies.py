@@ -772,6 +772,13 @@ def section_text():
         check('"mmk" (K), "usd" ($), "thb" (฿)' in rules and "no decimals" not in rules,
               "text: the reader's currency sentence is built from the list", rules[:200])
 
+        # ---- an amount in an AI context is in the one format: kyat has no .00 (weekly/custom share this block)
+        import insights_service as isv
+        goal = {"name": "G", "status": "active", "current_amount": 1000, "target_amount": 5000, "currency": "mmk"}
+        ctx = isv.goals_budgets_context([goal, {**goal, "currency": "usd", "name": "U"}], [])
+        check("G: K1,000 / K5,000 (" in ctx and ".00" not in ctx.split("USD")[0] and "U: $1,000.00 / $5,000.00" in ctx,
+              "text: a kyat amount in an insight context has no .00 (a dollar amount has cents)", ctx)
+
         # ---- the family breakdown rounds at the currency's decimals (xts: 3)
         db.sql("INSERT INTO currencies (code, symbol, name, name_my, decimals, position, active, aliases) "
                "VALUES ('xts', 'X', 'Test Currency', NULL, 3, 9, true, '{}') ON CONFLICT (code) DO NOTHING")

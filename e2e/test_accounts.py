@@ -2066,10 +2066,10 @@ def section_chat():
               "chat: the personal summary has one line per account with its balance (archived ones marked)", lines)
         check(all(line in docs and line in prompt for line in lines),
               "chat: the summary text and the prompt both carry every account line")
-        check("Current Balance: K14,150.00" in docs and "Total Balance: K14,150.00" in prompt,
+        check("Current Balance: K14,150" in docs and "Total Balance: K14,150" in prompt,
               "chat: the MMK balance is the sum of the accounts (the opening balances count, the move doesn't)",
               docs[:700])
-        check("Total Expenses (all time): K1,000.00" in docs and "Total Income (all time): K0.00" in docs,
+        check("Total Expenses (all time): K1,000" in docs and "Total Income (all time): K0" in docs,
               "chat: the move is neither income nor spending", docs[:700])
         check("USD SUMMARY" in docs and "Current Balance: $20.00" in docs,
               "chat: a currency that has an account but no entries still has its balance")
@@ -2083,7 +2083,7 @@ def section_chat():
               and "Family wallet (MMK): K1,050" in fprompt,
               "chat: the family context holds no personal account name, id or balance", fdocs[:600])
         fdoc = fdocs[fdocs.find("MMK SUMMARY"):][:900]
-        check("K50.00 in" in fdoc and "K150.00" not in fdoc,
+        check("K50 in" in fdoc and "K150 in" not in fdoc,
               "chat: the family summary counts only the real move as moved in (K50), not the payment's leg (K150)", fdoc)
         moved = [x for x in fprompt.splitlines() if "moved" in x and "into the family wallet" in x]
         check(len(moved) == 1 and "K50" in moved[0] and "K100" not in moved[0]

@@ -599,7 +599,7 @@ async def generation_checks(t, h):
         p = cis.custom_system_prompt()
         heads = [p.find(x) for x in ("## Summary", "## What I found", "## What to do next")]
         check(-1 not in heads and heads == sorted(heads) and "[[NOT_FINANCE]]" in p and "450" in p and "English" in p
-              and "table" in p.lower() and "$X.XX (USD)" in p,
+              and "table" in p.lower() and "$1,234.50 (USD)" in p and "K1,234 (MMK)" in p,
               "custom_prompt: fixed outline in order, the off-topic marker, 450 words, English, no tables, money format")
         goal = {"currency": "usd", "status": "active", "name": "Trip", "current_amount": 50.0, "target_amount": 200.0}
         budget = {"currency": "usd", "name": "Food", "period": "monthly", "percentage_used": 50.0, "total_spent": 100.0,
