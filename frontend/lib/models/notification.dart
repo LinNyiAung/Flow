@@ -44,7 +44,7 @@ enum NotificationType {
   // A custom insight could not be made (or was refused).
   // ignore: constant_identifier_names
   custom_insight_failed,
-  // You were invited to a family; `subject_id` is the invite's id, `goal_name` the family's name.
+  // You were invited to a family; `subject_id` is the invite's id, `label` the family's name.
   // ignore: constant_identifier_names
   family_invite,
   // Someone joined your family (sent to its admins); `subject_id` is the family's id.

@@ -802,7 +802,7 @@ void main() {
       await _tapSome(tester, find.text('Restaurants'));
       expect(find.byType(AddTransactionScreen), findsOneWidget);
       expect(inForm(find.text('Lunch at the noodle shop')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.text('12')),
+      expect(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.text('12.00')),
           findsOneWidget);
       expect(inForm(find.text('Restaurants')), findsWidgets);
       expect(inForm(find.textContaining(AppDates.fullIn(day10))), findsOneWidget);
@@ -961,7 +961,7 @@ void main() {
       await _tapAndSettle(tester, find.byKey(ImageInputScreen.editKey));
       expect(find.byType(AddTransactionScreen), findsOneWidget);
       expect(inForm(find.text('Lunch at the noodle shop')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.text('12')),
+      expect(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.text('12.00')),
           findsOneWidget);
 
       await pickSubCategory(tester, 'Groceries');

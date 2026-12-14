@@ -25,14 +25,14 @@ String formatMoney(num amount, Currency currency, {bool showPlus = false}) {
 /// for layouts that draw the symbol themselves.
 String formatMoneyNumber(num amount, Currency currency) => _formatFor(currency).format(amount);
 
-/// Whether [amount] reads as zero once rounded for display: whole kyat for
-/// MMK, cents otherwise. So a rounded-away amount shows no sign ("-K0",
+/// Whether [amount] reads as zero once rounded for display: to the currency's
+/// decimals (from the currency list). So a rounded-away amount shows no sign ("-K0",
 /// "+$0.00"), and "over by" checks can ignore an excess too small to show.
 bool roundsToZero(num amount, Currency currency) =>
     _formatFor(currency).format(amount.abs()) == _formatFor(currency).format(0);
 
-/// Whether [spent] is over [cap] by an amount that shows: at least a whole
-/// kyat for MMK, a cent otherwise. So "Over by K0" never appears; a smaller
+/// Whether [spent] is over [cap] by an amount that shows: at least one unit of
+/// the currency's last decimal. So "Over by K0" never appears; a smaller
 /// excess reads as "Remaining K0".
 bool isOverCap(num spent, num cap, Currency currency) => spent > cap && !roundsToZero(spent - cap, currency);
 

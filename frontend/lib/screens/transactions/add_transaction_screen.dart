@@ -164,7 +164,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       _selectedDate = draft.date;
       _descriptionController.text = draft.description?.trim() ?? '';
       _selectedCurrency = draft.currency;
-      _amountText = draft.needsAmount ? '' : _formatAmountForField(draft.amount, draft.currency);
+      _amountText = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
       _forWhom = draft.forWhom ?? const [];
       _flippedBook = widget.draftBook;
     }
@@ -390,6 +390,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       s = s.replaceFirst(RegExp(r'0+$'), '');
       if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     }
+    return s;
+  }
+
+  /// A read amount as typed text: the currency's decimals at least, two at
+  /// most, trailing zeros beyond the currency's decimals trimmed.
+  String _formatReadAmount(double amount, Currency currency) {
+    var s = amount.toStringAsFixed(2);
+    var frac = s.length - s.indexOf('.') - 1;
+    while (frac > currency.decimals && s.endsWith('0')) {
+      s = s.substring(0, s.length - 1);
+      frac--;
+    }
+    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     return s;
   }
 

@@ -206,6 +206,21 @@ void main() {
       expect(find.textContaining('XTS'), findsNothing);
     });
 
+    testWidgets('a default currency that is switched off is still listed first and selected', (tester) async {
+      // No signed-in user: the default is usd.
+      await _useList([
+        _c('mmk', 'K', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
+        _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2, active: false),
+        _c('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
+      ]);
+      await _pump(tester, CurrencySettingsScreen());
+      final texts = tester.widgetList<Text>(find.textContaining(' (')).map((t) => t.data).toList();
+      expect(texts, ['US Dollar (USD)', 'Myanmar Kyat (MMK)', 'Thai Baht (THB)']);
+      expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+      final row = find.ancestor(of: find.text('US Dollar (USD)'), matching: find.byType(Row)).first;
+      expect(find.descendant(of: row, matching: find.byIcon(Icons.check_circle_rounded)), findsOneWidget);
+    });
+
     testWidgets('Myanmar shows the Myanmar name with the code', (tester) async {
       await _useList(_list());
       await _pump(tester, CurrencySettingsScreen(), locale: const Locale('my'));

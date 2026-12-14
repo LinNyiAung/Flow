@@ -112,7 +112,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     }
 
     // Initialize form fields with the data from the passed transaction
-    _amountText = _formatAmountForField(widget.transaction.amount, widget.transaction.currency);
+    _amountText = _formatStoredAmount(widget.transaction.amount, widget.transaction.currency);
     _descriptionController = TextEditingController(text: widget.transaction.description ?? '');
     _selectedType = widget.transaction.type;
     _selectedMainCategory = widget.transaction.mainCategory;
@@ -335,6 +335,20 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       s = s.replaceFirst(RegExp(r'0+$'), '');
       if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     }
+    return s;
+  }
+
+  /// A stored [amount] as typed text: the currency's decimals at least, two at
+  /// most, trailing zeros beyond the currency's decimals trimmed. Keeps the
+  /// value as it was saved (an older build allowed cents on kyat).
+  String _formatStoredAmount(double amount, Currency currency) {
+    var s = amount.toStringAsFixed(2);
+    var frac = s.length - s.indexOf('.') - 1;
+    while (frac > currency.decimals && s.endsWith('0')) {
+      s = s.substring(0, s.length - 1);
+      frac--;
+    }
+    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
     return s;
   }
 
@@ -1199,7 +1213,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       date: _selectedDate,
       // Always sent: an empty string tells the server to clear the note.
       description: _descriptionController.text.trim(),
-      amount: amount,
+      // Only when changed: a stored value the field cannot show exactly stays.
+      amount: amount == widget.transaction.amount ? null : amount,
       currency: _selectedCurrency,
       context: context,
       forWhom: forWhomToSend,

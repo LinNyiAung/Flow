@@ -62,7 +62,7 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
           Card(
             child: CurrencyListBuilder(
               builder: (context) {
-                final choices = CurrencyDirectory.choices();
+                final choices = CurrencyDirectory.choices(own: currentCurrency);
                 return Column(
                   children: [
                     for (final currency in choices) ...[

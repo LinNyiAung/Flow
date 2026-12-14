@@ -221,8 +221,86 @@ void main() {
 
       await tester.tap(save);
       await tester.pumpAndSettle();
-      expect(transactions.updates, [12.5]);
+      // The amount was not touched: it is not sent.
+      expect(transactions.updates, [-1]);
       expect(result, true);
+    });
+
+    Transaction entry(double amount, Currency currency) {
+      final d = DateTime(2026, 11, 10, 12);
+      return Transaction(
+        id: 't1',
+        bookId: 'u1',
+        type: TransactionType.outflow,
+        mainCategory: 'Food & Daily Living',
+        subCategory: 'Restaurants',
+        date: d,
+        amount: amount,
+        currency: currency,
+        createdAt: d,
+        updatedAt: d,
+      );
+    }
+
+    testWidgets('editing only the note of a kyat entry with decimals sends no amount', (tester) async {
+      final transactions = _FakeTransactions();
+      await _pump(
+        tester,
+        (_) => EditTransactionScreen(transaction: entry(42153.7, Currency.mmk)),
+        locale: const Locale('en'),
+        size: const Size(390, 844),
+        transactions: transactions,
+      );
+      expect(find.text('42,153.7'), findsWidgets);
+      await tester.tap(_inBar(find.text(en.save)));
+      await tester.pumpAndSettle();
+      expect(transactions.updates, [-1]);
+    });
+
+    testWidgets('a K0.40 entry pre-fills 0.4 and saves without retyping', (tester) async {
+      final transactions = _FakeTransactions();
+      await _pump(
+        tester,
+        (_) => EditTransactionScreen(transaction: entry(0.4, Currency.mmk)),
+        locale: const Locale('en'),
+        size: const Size(390, 844),
+        transactions: transactions,
+      );
+      expect(find.text('0.4'), findsWidgets);
+      await tester.tap(_inBar(find.text(en.save)));
+      await tester.pumpAndSettle();
+      expect(transactions.updates, [-1]);
+    });
+
+    testWidgets('a USD 12.5 entry pre-fills 12.50', (tester) async {
+      await _pump(
+        tester,
+        (_) => EditTransactionScreen(transaction: entry(12.5, Currency.usd)),
+        locale: const Locale('en'),
+        size: const Size(390, 844),
+        transactions: _FakeTransactions(),
+      );
+      expect(find.text('12.50'), findsWidgets);
+    });
+
+    testWidgets('a changed amount is sent', (tester) async {
+      final transactions = _FakeTransactions();
+      await _pump(
+        tester,
+        (_) => EditTransactionScreen(transaction: entry(12.5, Currency.usd)),
+        locale: const Locale('en'),
+        size: const Size(390, 2000),
+        transactions: transactions,
+      );
+      await tester.ensureVisible(find.byIcon(Icons.backspace_rounded));
+      await tester.tap(find.byIcon(Icons.backspace_rounded));
+      await tester.pump();
+      await tester.ensureVisible(find.text('7'));
+      await tester.tap(find.text('7'));
+      await tester.pump();
+      await tester.tap(_inBar(find.text(en.save)));
+      await tester.pumpAndSettle();
+      expect(transactions.updates, [12.57]);
     });
 
     testWidgets('a rejected save says so in a snackbar, not only in the box at the bottom', (tester) async {
