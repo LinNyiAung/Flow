@@ -433,7 +433,7 @@ def section_extraction():
                     "date": "2026-11-20", "description": "lunch", "amount": 25, "currency": currency,
                     "confidence": 0.9, "reasoning": "a receipt"}
             x = await tr._build_extraction(item, "mmk", keep_invalid, today=date(2026, 11, 24))
-            return None if x is None else (x.amount, x.currency.value, x.confidence, x.reasoning or "")
+            return None if x is None else (x.amount, x.currency, x.confidence, x.reasoning or "")
         try:
             return _backend_async(go)
         except Exception as e:  # noqa: BLE001
@@ -508,8 +508,8 @@ def section_budget_prompts():
           "budget prompts: the '80% of income' rule only when there is income; otherwise base it on spending alone")
     check('Write "reasoning" in Myanmar (Burmese)' in no_income and 'Write "reasoning" in English' in with_income,
           "budget prompts: the reasoning is in the user's language")
-    check("Use only numbers from the data" in with_income and "whole kyat" in with_income,
-          "budget prompts: only numbers from the data; MMK in whole kyat")
+    check("Use only numbers from the data" in with_income and "no decimals" in with_income,
+          "budget prompts: only numbers from the data; MMK with no decimals")
     check("ONLY when the spending data shows spending in that sub-category" in with_income
           and "as much as possible" not in with_income,
           "budget prompts: a sub-category only where there was spending in it (no longer 'as much as possible')")

@@ -93,20 +93,13 @@ def _extraction_date(value, today: date) -> datetime:
         return as_wall_clock(today)
 
 
-# Ways the model may name a supported currency besides its code.
-_CURRENCY_ALIASES = {"k": "mmk", "ks": "mmk", "kyat": "mmk", "kyats": "mmk", "ကျပ်": "mmk",
-                     "$": "usd", "us$": "usd", "dollar": "usd", "dollars": "usd",
-                     "฿": "thb", "baht": "thb", "บาท": "thb"}
-
-
 def _named_currency(value) -> Optional[str]:
-    """The supported currency code `value` names ("MMK", "Ks", "$"...), "" when it names none (missing or blank),
-    None when it names a currency the app doesn't record (e.g. "SGD")."""
+    """The supported currency code `value` names ("MMK", "Ks", "$"...: the list's codes and aliases), "" when it names
+    none (missing or blank), None when it names a currency the app doesn't record (e.g. "SGD")."""
     text = str(value).strip().lower() if value is not None else ""
     if not text:
         return ""
-    text = _CURRENCY_ALIASES.get(text, text)
-    return text if text in currency_list.codes() else None
+    return currency_list.alias_map().get(text)
 
 
 def _extraction_currency(value, default: str) -> str:
@@ -298,12 +291,24 @@ def _amount_rules() -> str:
      thousands."""
 
 
+def _currency_words() -> str:
+    """'Use "mmk" for K, ks, kyat, kyats, ကျပ် or MMK; "usd" for ...': each currency's sign, aliases and code, from the list."""
+    parts = []
+    for info in currency_list.all():
+        words: List[str] = []
+        for word in (info.symbol, *info.aliases, currency_list.display_code(info.code)):
+            if word and word.lower() not in (w.lower() for w in words):
+                words.append(word)
+        parts.append(f'"{info.code}" for {", ".join(words[:-1])} or {words[-1]}' if len(words) > 1
+                     else f'"{info.code}" for {words[0]}')
+    return "Use " + "; ".join(parts) + "."
+
+
 def _currency_rules(default_currency: str) -> str:
     return f"""CURRENCY:
-   - The app records only "usd", "mmk" and "thb". Use "mmk" for K, Ks, Kyat, ကျပ် or MMK; "usd" for $, USD or
-     dollars; "thb" for ฿, THB, baht or บาท.
+   - The app records only {currency_list.prompt_list()}. {_currency_words()}
    - If an amount is in any other currency, return that currency's code as written (for example "SGD"). Never
-     convert it, and never relabel it as one of the three.
+     convert it, and never relabel it as one of the recorded ones.
    - If no currency is mentioned, use the user's default currency: "{default_currency}"."""
 
 

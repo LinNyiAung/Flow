@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, tzinfo, UTC
 from account_guard import is_suspended
 from notification_service import notify_monthly_insights_generated, notify_weekly_insights_generated
 import app_control
+import currency_list
 from plans import quota
 from plans import store as plan_store
 from plans.access import effective_plan
@@ -574,7 +575,10 @@ async def get_financial_summary(book_id, start_date, end_date):
 
 
 # The rules both period reports share (weekly and monthly): only the given figures, nothing invented.
-REPORT_GROUND_RULES = """NUMBERS (most important):
+def report_ground_rules() -> str:
+    """The rules text, with the money-format line built from the currency list when it is asked for."""
+    no_decimals = currency_list.no_decimals_text()
+    return f"""NUMBERS (most important):
 - Use only the figures in the data. Never invent a number, a transaction, a cause or a trend, and never recompute
   totals, percentages or changes: quote them as given. A change shown as "none the week before" means there was
   nothing to compare with; say that, don't make up a percentage.
@@ -588,7 +592,7 @@ SAFETY:
 
 FORMAT:
 - Markdown headings, bullet lists and **bold**; a few emojis are fine. No tables.
-- Money as in the data: K150,000 (MMK) with no decimals for kyat, $12.50 (USD), ฿300.00 (THB)."""
+- Money as in the data: {", ".join(currency_list.examples(150000))}{f" ({no_decimals})" if no_decimals else ""}."""
 
 
 def _build_weekly_system_prompt(personality: Optional[str] = None):
@@ -611,7 +615,7 @@ SECTIONS (each only when the data has something for it):
 6. **✨ Wins** and **⚠️ To watch**: only what the figures above show.
 7. **💡 For this week**: 2-4 specific, practical suggestions based on those figures.
 
-{REPORT_GROUND_RULES}
+{report_ground_rules()}
 - At most 600 words; shorter when there is little data.
 - The report covers the REPORT PERIOD in the data, whatever day it is written."""
 
@@ -667,13 +671,12 @@ async def report_budgets(book_id: str, start, end) -> list:
 
 
 def currency_label(code: str) -> tuple[str, str]:
-    """(symbol, name) the insight contexts print money with: $ / USD, K / MMK, otherwise ฿ / THB."""
-    return ("$" if code == "usd" else ("K" if code == "mmk" else "฿"),
-            "USD" if code == "usd" else ("MMK" if code == "mmk" else "THB"))
+    """(symbol, display code) the insight contexts print money with: $ / USD, K / MMK, ฿ / THB (from the list)."""
+    return (currency_list.symbol(code), currency_list.display_code(code))
 
 
-def _weekly_money(sym: str, amount: float) -> str:
-    return f"{sym}{amount:,.2f}"
+def _weekly_money(code: str, amount: float) -> str:
+    return f"{currency_list.symbol(code)}{amount:,.2f}"
 
 
 def budget_days(budget, today: Optional[date] = None) -> str:
@@ -689,7 +692,7 @@ def goals_budgets_context(goals, budgets, money=_weekly_money, *, header: str = 
                           today: Optional[date] = None) -> str:
     """The goals and budgets block of an insight context (weekly and custom): per currency, at most 5 active goals
     with their progress, then each budget (with its days, when it has them) with its total and at most 5 category
-    allocations. "" when both are empty. money(symbol, amount) formats each amount (the weekly format by default).
+    allocations. "" when both are empty. money(currency code, amount) formats each amount (the weekly format by default).
     header: the budgets block's title; today: marks budgets that have ended."""
     context = ""
     if goals:
@@ -705,7 +708,7 @@ def goals_budgets_context(goals, budgets, money=_weekly_money, *, header: str = 
             context += f"{name} Goals:\n"
             for goal in active_goals[:5]:
                 progress = (goal["current_amount"] / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0
-                context += f"  - {goal['name']}: {money(sym, goal['current_amount'])} / {money(sym, goal['target_amount'])} ({progress:.1f}%)\n"
+                context += f"  - {goal['name']}: {money(curr, goal['current_amount'])} / {money(curr, goal['target_amount'])} ({progress:.1f}%)\n"
             context += "\n"
 
     if budgets:
@@ -722,12 +725,12 @@ def goals_budgets_context(goals, budgets, money=_weekly_money, *, header: str = 
                 utilization = budget.get("percentage_used", 0)
                 status_emoji = "✅" if utilization < 80 else "⚠️" if utilization < 100 else "🚨"
                 context += f"  {status_emoji} {budget['name']} ({budget['period']}{budget_days(budget, today)}):\n"
-                context += f"     Total: {money(sym, budget['total_spent'])} / {money(sym, budget['total_budget'])} ({utilization:.1f}%)\n"
+                context += f"     Total: {money(curr, budget['total_spent'])} / {money(curr, budget['total_budget'])} ({utilization:.1f}%)\n"
 
                 # Show category breakdowns
                 for cat_budget in budget.get('category_budgets', [])[:5]:
                     cat_util = cat_budget.get('percentage_used', 0)
-                    context += f"       - {allocation_label(cat_budget)}: {money(sym, cat_budget['spent_amount'])} / {money(sym, cat_budget['allocated_amount'])} ({cat_util:.1f}%)\n"
+                    context += f"       - {allocation_label(cat_budget)}: {money(curr, cat_budget['spent_amount'])} / {money(curr, cat_budget['allocated_amount'])} ({cat_util:.1f}%)\n"
                 context += "\n"
     return context
 
@@ -794,8 +797,8 @@ Total Transactions: {total_tx}
         # Fallback for currency code if missing
         if not currency: currency = "usd"
 
-        currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-        currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+        currency_symbol = currency_list.symbol(currency)
+        currency_name = currency_list.display_code(currency)
 
         net = data['inflow'] - data['outflow']
 
@@ -827,8 +830,8 @@ Total Transactions: {total_tx}
         for currency in all_currencies:
             if not currency: continue
 
-            currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-            currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+            currency_symbol = currency_list.symbol(currency)
+            currency_name = currency_list.display_code(currency)
 
             current = curr_summary.get(currency, {"inflow": 0, "outflow": 0})
             prev = prev_summary.get(currency, {"inflow": 0, "outflow": 0})
@@ -915,7 +918,7 @@ CRITICAL RULES:
 1. Maintain ALL formatting including markdown (##, **, bullets, emojis)
 2. Keep financial terms clear and understandable in Myanmar
 3. Copy every number, percentage, date and amount exactly as written, in the same digits (don't convert them to
-   Myanmar digits), with its currency sign or code unchanged (K, Ks, MMK, $, USD, ฿, THB). Keep names of goals,
+   Myanmar digits), with its currency sign or code unchanged ({currency_list.signs_and_codes_text()}). Keep names of goals,
    budgets, categories and people as written.
 4. Keep emojis exactly as they are
 5. Maintain the same structure and sections
@@ -1332,7 +1335,7 @@ SECTIONS (each only when the data has something for it):
 6. **✨ Wins** and **⚠️ To watch**: only what the figures above show.
 7. **💡 For this month**: 3-5 specific, practical suggestions based on those figures.
 
-{REPORT_GROUND_RULES}
+{report_ground_rules()}
 - At most 900 words; shorter when there is little data.
 - The report covers the REPORT PERIOD in the data, whatever day it is written."""
 
@@ -1398,8 +1401,8 @@ Total Transactions: {total_tx}
     for currency, data in curr_summary.items():
         if not currency: currency = "usd"
 
-        currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-        currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+        currency_symbol = currency_list.symbol(currency)
+        currency_name = currency_list.display_code(currency)
 
         net = data['inflow'] - data['outflow']
 
@@ -1430,8 +1433,8 @@ Total Transactions: {total_tx}
         for currency in all_currencies:
             if not currency: continue
 
-            currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-            currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+            currency_symbol = currency_list.symbol(currency)
+            currency_name = currency_list.display_code(currency)
 
             current = curr_summary.get(currency, {"inflow": 0, "outflow": 0})
             prev = prev_summary.get(currency, {"inflow": 0, "outflow": 0})
@@ -1454,8 +1457,8 @@ Total Transactions: {total_tx}
             goals_by_currency[curr].append(g)
 
         for curr, curr_goals in goals_by_currency.items():
-            sym = "$" if curr == "usd" else ("K" if curr == "mmk" else "฿")
-            name = "USD" if curr == "usd" else ("MMK" if curr == "mmk" else "THB")
+            sym = currency_list.symbol(curr)
+            name = currency_list.display_code(curr)
             active_goals = [g for g in curr_goals if g["status"] == "active"]
 
             context += f"{name} Goals:\n"
@@ -1475,8 +1478,8 @@ Total Transactions: {total_tx}
             budgets_by_currency[curr].append(b)
 
         for curr, curr_budgets in budgets_by_currency.items():
-            sym = "$" if curr == "usd" else ("K" if curr == "mmk" else "฿")
-            name = "USD" if curr == "usd" else ("MMK" if curr == "mmk" else "THB")
+            sym = currency_list.symbol(curr)
+            name = currency_list.display_code(curr)
 
             context += f"{name} Budgets:\n"
             for budget in curr_budgets:

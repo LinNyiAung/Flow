@@ -11,6 +11,7 @@ from notification_service import notify_budget_auto_created, translate
 from tz_utils import as_calendar_date, day_bounds, local_now, local_today
 from user_zones import book_zone
 import app_control
+import currency_list
 from plans import quota
 from plans.access import effective_plan
 from plans.catalog import PAID_PLANS
@@ -38,8 +39,6 @@ logger = logging.getLogger(__name__)
 class AIRequestRejected(Exception):
     """The budget_suggestion provider refused the request itself (no fallback). Carries no provider text."""
 
-
-_CURRENCY_SYMBOLS = {"usd": "$", "mmk": "K", "thb": "฿"}
 
 # Spending averages cover at least this many days (BudgetAnalyzer.analyze_spending_patterns), so a few days of entries
 # aren't stretched into a month.
@@ -267,7 +266,7 @@ def suggestion_system_prompt(categories_list: str, days_in_period: int, currency
         "8. The data has no income in this currency, so don't assume one: base the budget on spending alone.")
     return f"""You are a financial budgeting expert. Suggest a realistic budget from the user's own spending data.
 
-The budget period spans {days_in_period} days. Every amount is in {code}{" (whole kyat, no decimals)" if code == "MMK" else ""}.
+The budget period spans {days_in_period} days. Every amount is in {code}{" (no decimals)" if currency_list.decimals(code) == 0 else ""}.
 
 AVAILABLE CATEGORIES WITH SUB-CATEGORIES:
 {categories_list}
@@ -654,7 +653,7 @@ class BudgetAnalyzer:
         """Generate basic budget suggestions without AI: main-only lines, found by id (the defaults by their keys)."""
         categories = []
         reasoning_parts = []
-        symbol = _CURRENCY_SYMBOLS.get(currency, "")
+        symbol = currency_list.symbol(currency)
         # With include_categories, only those categories' mains (a request that names none of ours asks for nothing).
         asked_mains = {index.main_of(c).id for c in _asked_ids(index, include_categories)}
 
@@ -727,7 +726,7 @@ class BudgetAnalyzer:
                     is_exceeded=False
                 ))
 
-                places = 0 if currency == "mmk" else 2  # kyat in whole kyat, as the amount itself
+                places = currency_list.decimals(currency)  # as the amount itself
                 reasoning_parts.append(
                     f"{main.name}: {symbol}{amount:,.{places}f} (based on {symbol}{monthly_avg:,.{places}f}/month average, {stats['variability']} variability)"
                 )
@@ -1069,7 +1068,7 @@ async def _ai_category_budgets(
     try:
         code = (parent_budget.get("currency") or "usd").upper()
         parent_days = (as_calendar_date(parent_end) - as_calendar_date(parent_start)).days + 1
-        places = 0 if code == "MMK" else 2
+        places = currency_list.decimals(code)
         context = {
             "currency": code,
             "period_type": period.value,
@@ -1095,7 +1094,7 @@ PREVIOUS BUDGET PERFORMANCE (every amount in {code}):
 - Total Spent: {parent_budget['total_spent']:,.{places}f} {code}
 - Utilization: {parent_budget['percentage_used']:.1f}%
 
-Keep every allocated_amount in {code}{" and in whole kyat (no decimals)" if code == "MMK" else ""}. Budget only the
+Keep every allocated_amount in {code}{" and with no decimals" if currency_list.decimals(code) == 0 else ""}. Budget only the
 categories the previous budget had.
 
 AVAILABLE CATEGORIES WITH SUB-CATEGORIES:
@@ -1155,8 +1154,8 @@ AUTO_BUDGET_MIN_FACTOR, AUTO_BUDGET_MAX_FACTOR = 0.5, 2.0
 
 
 def _round_amount(amount: float, currency: Optional[str]) -> float:
-    """MMK in whole kyat, other currencies to the cent."""
-    return float(round(amount)) if (currency or "").lower() == "mmk" else round(amount, 2)
+    """To the currency's decimals (kyat whole, dollars to the cent)."""
+    return currency_list.round_amount(amount, currency)
 
 
 def _guard_auto_budget(ai_lines: List[CategoryBudget], parent_budget: Dict, days_in_period: int) -> List[CategoryBudget]:

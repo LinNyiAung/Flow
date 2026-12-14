@@ -12,6 +12,7 @@ from sql import notifications as notifications_db
 from sql import notification_prefs as prefs_db
 from sql import books as books_db
 from sql import users as users_db
+import currency_list
 import tunables
 from plans.access import format_day
 from tz_utils import (
@@ -374,16 +375,6 @@ NOTIFICATION_TRANSLATIONS = {
 }
 
 
-def format_currency_amount(amount: float, currency: str) -> str:
-    """Format amount with appropriate currency symbol"""
-    if currency == "mmk":
-        return f"{amount:,.0f} K"
-    elif currency == "usd":  # usd
-        return f"${amount:,.2f}"
-    else:  
-        return f"฿{amount:,.2f}"
-
-
 async def get_user_language(user_id: str) -> str:
     """Get user's preferred language from user preferences or default to 'en'"""
     # [FIX] Added await
@@ -685,7 +676,7 @@ async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, 
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
 
-    milestone_interval = 1000000 if currency == "mmk" else 1000
+    milestone_interval = {"mmk": 1_000_000}.get(currency, 1_000)  # a step per currency; any other code: 1,000
 
     old_milestone = int(old_amount / milestone_interval)
     new_milestone = int(new_amount / milestone_interval)
@@ -695,7 +686,7 @@ async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, 
         await create_notification_from_key(
             book_id, "goal_milestone", "goal_milestone_title", "goal_milestone_msg",
             subject={"goal_id": goal_id}, goal_name=goal_name, currency=currency,
-            amount=format_currency_amount(milestone_amount, currency),
+            amount=currency_list.format_amount(milestone_amount, currency),
         )
 
 
@@ -760,7 +751,7 @@ async def goal_deadline_reminders_for_person(person_id: str, today: date, tz: tz
                     currency=currency,
                     extra={"reminder_threshold": threshold, "reminder_target_date": target_key},
                     days=lambda lang, d=days_remaining: _days_text(d, lang),
-                    remaining=format_currency_amount(remaining, currency),
+                    remaining=currency_list.format_amount(remaining, currency),
                 )
             except Exception as e:
                 print(f"❌ Error checking target date for goal {goal.get('_id')} for {person_id}: {e}")
@@ -868,7 +859,7 @@ async def notify_budget_now_active_once(budget: Dict) -> bool:
     await create_notification_from_key(
         book_id, "budget_now_active", "budget_now_active_title", "budget_now_active_msg",
         subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, budget_name=budget_name,
-        amount=format_currency_amount(budget.get("total_budget") or 0, currency),
+        amount=currency_list.format_amount(budget.get("total_budget") or 0, currency),
     )
     return True
 
@@ -878,7 +869,7 @@ async def notify_budget_started(book_id: str, budget_id: str, budget_name: str, 
     await create_notification_from_key(
         book_id, "budget_started", "budget_started_title", "budget_started_msg",
         subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, budget_name=budget_name, period=period,
-        amount=format_currency_amount(total_budget, currency),
+        amount=currency_list.format_amount(total_budget, currency),
     )
 
 
@@ -935,7 +926,7 @@ async def check_large_transaction(book_id: str, transaction: Dict, user_spending
             if lang == "my" and description:
                 merchant_info = f" {description} တွင်"
 
-            formatted_amount = format_currency_amount(amount, currency)
+            formatted_amount = currency_list.format_amount(amount, currency)
 
             title = translate("large_transaction_title", lang)
             message = translate("large_transaction_msg", lang, 
@@ -1026,8 +1017,8 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
                 )
 
                 if not existing:
-                    formatted_this_week = format_currency_amount(this_week_amount, currency)
-                    formatted_avg = format_currency_amount(weekly_avg, currency)
+                    formatted_this_week = currency_list.format_amount(this_week_amount, currency)
+                    formatted_avg = currency_list.format_amount(weekly_avg, currency)
 
                     title = translate("unusual_spending_title", lang)
                     message = translate("unusual_spending_msg", lang, 
@@ -1117,7 +1108,7 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
             if existing:
                 continue
 
-            formatted_amount = format_currency_amount(occurrences[-1]["amount"], currency)
+            formatted_amount = currency_list.format_amount(occurrences[-1]["amount"], currency)
             title = translate("payment_reminder_title", lang)
             message = translate("payment_reminder_msg", lang,
                                 description=occurrences[-1]["description"],

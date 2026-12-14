@@ -10,6 +10,10 @@ Sections:
     no account opened on demand in it (personal and family book), a repeat that cannot make its copy is skipped, the
     unknown code is a 422, the Myanmar message, and the Numbers & times amounts (partial maps, the list's keys, no cap).
 
+  guard -- no backend module but currency_list.py spells out a currency symbol or kind (Task 3).
+  text -- the one amount format in the notices, the reader's currency names and the family breakdown's decimals, all
+    from the list (Task 3).
+
 Every section that inserts the test currency `xts` removes it (and what uses it) before it ends.
 """
 import asyncio
@@ -664,7 +668,144 @@ def section_rules():
             _wait_for_list(lambda d: "xts" not in d)
 
 
-SECTIONS = {"list": section_list, "rules": section_rules}
+# ---------------------------------------------------------------------------------------------------------- guard
+GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"USD" if']
+GUARD_SKIP_FILES = {"currency_list.py", "generate_mock_data.py",  # the list itself; the mock-data script
+                    "admin_routes.py"}  # business money (with money_*.py, plans/, sql/money.py, sql/plans.py)
+GUARD_SKIP_DIRS = {"plans", "alembic"}
+
+
+def section_guard():
+    """No server code but the list knows a currency's symbol or kind: a line that spells one out is a BUG."""
+    import glob
+    root = stubenv.BACKEND
+    files = glob.glob(os.path.join(root, "*.py")) + glob.glob(os.path.join(root, "*", "*.py"))
+    scanned, hits = 0, []
+    for path in sorted(files):
+        rel = os.path.relpath(path, root).replace("\\", "/")
+        parts = rel.split("/")
+        if (parts[-1] in GUARD_SKIP_FILES or parts[-1].startswith("money_") or parts[0] in GUARD_SKIP_DIRS
+                or rel in ("sql/money.py", "sql/plans.py")):
+            continue
+        scanned += 1
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                for pat in GUARD_PATTERNS:
+                    if pat in line:
+                        hits.append(f"{rel}:{n}: {line.strip()[:90]}")
+                        break
+    check(scanned > 40, "guard: the scan reads the backend's modules", scanned)
+    for hit in hits:
+        check(False, "guard: a currency's symbol or kind is spelled out outside the list", hit)
+    check(not hits, "guard: no module but the list spells out a currency symbol or kind")
+
+
+# ----------------------------------------------------------------------------------------------------------- text
+def section_text():
+    """Text and amounts come from the list (Task 3): the one amount format in the notices, the reader's names for
+    currencies, and the family breakdown's rounding at a currency's decimals."""
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:8]
+    made = []
+    cwd = os.getcwd()
+    groc = _cat(GROC)["id"]
+    try:
+        os.chdir(stubenv.BACKEND)
+        db.sql("DELETE FROM currencies WHERE code = 'xts'")
+        a = _person(c, tag, made, "T")
+        _hold_jobs(a["id"], a["book"])
+        today = _book_today(a["book"])
+
+        def post(body):
+            return c.post("/api/transactions", headers=a["h"], json={
+                "type": "outflow", "category_id": groc, "date": datetime.now().replace(microsecond=0).isoformat(), **body})
+
+        def notices(kind):
+            return [r["message"] for r in db.sql("SELECT message FROM notifications WHERE user_id = %s AND type = %s",
+                                                 a["id"], kind)]
+
+        def wait_notice(kind):
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                got = notices(kind)
+                if got:
+                    return got
+                time.sleep(1)
+            return []
+
+        # ---- a large kyat expense: K150,000, not 150,000 K
+        for _ in range(5):  # a spending profile first: the bar is the larger of the setting and a multiple of the average
+            post({"amount": 1000, "currency": "mmk"})
+        r = post({"amount": 150000, "currency": "mmk"})
+        got = wait_notice("large_transaction")
+        check(r.status_code == 200 and len(got) == 1 and "K150,000" in got[0] and "150,000 K" not in got[0],
+              "text: a large kyat expense's notice shows K150,000", (r.status_code, got))
+
+        # ---- the repeat's "created" notice: K5,000 (no .00 for kyat)
+        acct = c.post("/api/accounts", headers=a["h"], json={"name": "Kyat T", "kind": "cash", "currency": "mmk",
+                                                              "opening_balance": 0}).json().get("id")
+        start = datetime.combine(today, dtime(10, 30))
+        r = c.post("/api/transactions", headers=a["h"], json={
+            "type": "outflow", "category_id": groc, "amount": 5000, "currency": "mmk", "account_id": acct,
+            "date": start.isoformat(),
+            "recurrence": {"enabled": True, "config": {"frequency": "monthly", "day_of_month": today.day}}})
+        rep = r.json().get("id") if r.status_code == 200 else None
+        db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", _month_back(today), rep)
+        _run_job(a["book"])
+        got = notices("recurring_transaction_created")
+        check(len(got) == 1 and "K5,000 " in got[0] and "5,000.00" not in got[0] and "5000.00" not in got[0],
+              "text: a kyat repeat's created notice shows K5,000", got)
+
+        # ---- the reader's names for currencies come from the list
+        async def named():
+            import currency_list as cl
+            import transaction_routes as tr
+            await cl.load()
+            return (tr._named_currency("Ks"), tr._named_currency("SGD"), tr._named_currency("฿"),
+                    tr._named_currency(" "), tr._named_currency("USD"), hasattr(tr, "_CURRENCY_ALIASES"),
+                    tr._currency_rules("mmk"))
+        ks, sgd, baht, blank, usd, old, rules = _backend_async(named)
+        check(ks == "mmk" and sgd is None and baht == "thb" and blank == "" and usd == "usd",
+              "text: _named_currency reads the list's aliases (Ks -> mmk, SGD -> None)", (ks, sgd, baht, blank, usd))
+        check(not old, "text: the reader's own alias table is gone")
+        check('"mmk" (K), "usd" ($), "thb" (฿)' in rules and "no decimals" not in rules,
+              "text: the reader's currency sentence is built from the list", rules[:200])
+
+        # ---- the family breakdown rounds at the currency's decimals (xts: 3)
+        db.sql("INSERT INTO currencies (code, symbol, name, name_my, decimals, position, active, aliases) "
+               "VALUES ('xts', 'X', 'Test Currency', NULL, 3, 9, true, '{}') ON CONFLICT (code) DO NOTHING")
+        ready = _wait_for_list(lambda d: "xts" in d and d["xts"]["decimals"] == 3)
+        check(ready is not None, "text: setup, xts (3 decimals) is in the server's list")
+
+        async def breakdown():
+            import currency_list as cl
+            from families import breakdown as bd
+            await cl.load()
+            members = [{"id": "m1", "display_name": "One", "status": "active"},
+                       {"id": "m2", "display_name": "Two", "status": "active"}]
+            shares = [{"id": "e1", "amount": 1.0005, "member_id": "m1"}, {"id": "e1", "amount": 1.0005, "member_id": "m2"}]
+            return (bd.compute("xts", shares, members), bd.compute("usd", shares, members),
+                    bd.compute("mmk", shares, members))
+        xts, usd, mmk = _backend_async(breakdown)
+        check(xts["total_spent"] == 1.001 and [r["amount"] for r in xts["rows"]] == [0.501, 0.5],
+              "text: a family breakdown in xts rounds to 3 places", xts)
+        check(usd["total_spent"] == 1.0 and mmk["total_spent"] == 1.0, "text: usd rounds to 2 places, mmk to none",
+              (usd, mmk))
+    finally:
+        os.chdir(cwd)
+        try:
+            if made:
+                db.sql("DELETE FROM notifications WHERE user_id = ANY(%s)", made)
+                db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+            db.sql("DELETE FROM currencies WHERE code = 'xts'")
+        finally:
+            import currency_list as cl
+            cl._reset()
+            _wait_for_list(lambda d: "xts" not in d)
+
+
+SECTIONS = {"list": section_list, "rules": section_rules, "guard": section_guard, "text": section_text}
 
 def main():
     wanted = sys.argv[1:] or list(SECTIONS)

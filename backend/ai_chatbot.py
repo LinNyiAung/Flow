@@ -242,13 +242,9 @@ class BookVectorStoreCache:
         return entry.store, release
 
 
-_SYMBOLS = {"usd": "$", "mmk": "K", "thb": "฿"}
-
-
 def _money(currency: str, amount: float) -> str:
-    """e.g. "$250.00 (USD)", "K30,000 (MMK)" (MMK in whole kyat)."""
-    places = 0 if currency == "mmk" else 2
-    return f"{_SYMBOLS.get(currency, '')}{amount:,.{places}f} ({currency.upper()})"
+    """e.g. "$250.00 (USD)", "K30,000 (MMK)" (the currency's own decimals)."""
+    return currency_list.format_amount(amount, currency, with_code=True)
 
 
 _LANGUAGE_NAMES = {"en": "English", "my": "Myanmar"}
@@ -493,8 +489,7 @@ class FinancialDataProcessor:
         so no personal account (name, id or balance) can come through here."""
         balances = await accounts_db.account_balances(self.book_id)
         def balance(a: Dict[str, Any]) -> str:
-            places = 0 if a["currency"] == "mmk" else 2
-            return f"{_SYMBOLS.get(a['currency'], '')}{balances.get(a['_id'], 0):,.{places}f}"
+            return currency_list.format_amount(balances.get(a["_id"], 0), a["currency"])
 
         return [f"{a['name']} ({a['currency'].upper()}){' (archived)' if a['archived_at'] else ''}: {balance(a)}"
                 for a in await accounts_db.list_accounts(self.book_id)]
@@ -573,8 +568,8 @@ class FinancialDataProcessor:
             goals_text += "═══════════════════════════════════════════════════\n\n"
 
             for currency, curr_goals in goals_by_currency.items():
-                currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_symbol = currency_list.symbol(currency)
+                currency_name = currency_list.display_code(currency)
 
                 active_goals = [g for g in curr_goals if g["status"] == "active"]
                 achieved_goals = [g for g in curr_goals if g["status"] == "achieved"]
@@ -653,8 +648,8 @@ class FinancialDataProcessor:
             budgets_text += "╚═══════════════════════════════════════════════════╝\n\n"
 
             for currency, curr_budgets in budgets_by_currency.items():
-                currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_symbol = currency_list.symbol(currency)
+                currency_name = currency_list.display_code(currency)
 
                 # No totals across budgets: they can overlap (one entry counting toward two), so a sum would count
                 # spending twice. Each budget stands on its own below.
@@ -724,8 +719,8 @@ class FinancialDataProcessor:
             days_ago = (local_today(self.tz) - date_obj.date()).days
 
             currency = t.get("currency", "usd")
-            currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-            currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+            currency_symbol = currency_list.symbol(currency)
+            currency_name = currency_list.display_code(currency)
 
 
             recency_indicator = "🔴 TODAY" if days_ago == 0 else f"📅 {days_ago} days ago"
@@ -758,8 +753,8 @@ class FinancialDataProcessor:
 
         if summary.get("currencies"):
             for currency, data in summary["currencies"].items():
-                currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_symbol = currency_list.symbol(currency)
+                currency_name = currency_list.display_code(currency)
 
                 summary_text += f"💰 {currency_name} SUMMARY:\n"
                 summary_text += f"Current Balance: {currency_symbol}{data.get('balance', 0):,.2f}\n"
@@ -817,8 +812,8 @@ class FinancialDataProcessor:
         # === INDIVIDUAL GOAL DETAILS (with currency) ===
         for goal in goals:
             currency = goal.get("currency", "usd")
-            currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-            currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+            currency_symbol = currency_list.symbol(currency)
+            currency_name = currency_list.display_code(currency)
 
             goal_text = f"═══════════════════════════════════════════════════\n"
             goal_text += f"║   GOAL: {goal['name'][:40].center(40)}   ║\n"
@@ -879,8 +874,8 @@ class FinancialDataProcessor:
         # === INDIVIDUAL BUDGET DETAILS (with currency) ===
         for budget in budgets:
             currency = budget.get("currency", "usd")
-            currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-            currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+            currency_symbol = currency_list.symbol(currency)
+            currency_name = currency_list.display_code(currency)
 
             start_date = as_calendar_date(budget["start_date"])
             end_date = as_calendar_date(budget["end_date"])
@@ -992,8 +987,8 @@ class FinancialDataProcessor:
             daily_text += f"Daily Summary: {len(daily_transactions)} transactions\n\n"
 
             for currency, totals in currency_totals.items():
-                currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_symbol = currency_list.symbol(currency)
+                currency_name = currency_list.display_code(currency)
 
                 daily_text += f"{currency_name}:\n"
                 daily_text += f"  Income: +{currency_symbol}{totals['inflow']:,.2f}\n"
@@ -1003,8 +998,8 @@ class FinancialDataProcessor:
             daily_text += "Transactions:\n"
             for t in daily_transactions:
                 currency = t.get("currency", "usd")
-                currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_symbol = currency_list.symbol(currency)
+                currency_name = currency_list.display_code(currency)
 
                 daily_text += f"  • {t['type'].title()}: {currency_symbol}{t['amount']:,.2f} ({currency_name}) - {t['main_category']} > {t['sub_category']}"
                 if t.get("description"):
@@ -1041,8 +1036,8 @@ class FinancialDataProcessor:
         window_from = min((as_calendar_date(t["date"]) for t in transactions), default=None)
         window_label = f"since {window_from:%b %d, %Y}" if window_from else "recent entries"
         for currency, categories in categories_by_currency.items():
-            currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-            currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+            currency_symbol = currency_list.symbol(currency)
+            currency_name = currency_list.display_code(currency)
 
             for data in sorted(categories.values(), key=lambda d: d["total"], reverse=True)[:8]:
                 category = data["label"]
@@ -1231,10 +1226,10 @@ class FinancialChatbot:
 - Maintain consistency - don't mix languages unless the user does
 
 💱 MULTI-CURRENCY CAPABILITY:
-- The user can have transactions, goals, and budgets in multiple currencies (USD, MMK, THB)  
-- ALWAYS specify the currency when discussing amounts (e.g., "$100.00 (USD)", "K50,000 (MMK)", or "฿1,000.00 (THB)")
+- The user can have transactions, goals, and budgets in multiple currencies ({currency_list.codes_text()})
+- ALWAYS specify the currency when discussing amounts (e.g., {", ".join(f'"{x}"' for x in currency_list.examples(50000))})
 - When comparing amounts across currencies, mention they are in different currencies
-- Currency symbols: USD uses "$", MMK uses "K" or "Ks", THB uses "฿"  
+- Currency symbols: {currency_list.signs_text()}
 - NEVER mix currencies in calculations without explicit conversion
 - If asked about "total balance" or "overall finances", break down by currency
 - When discussing goals or budgets, always mention which currency they are in
@@ -1275,10 +1270,10 @@ Your capabilities:
 
 2. CURRENCY AWARENESS:
 - ALWAYS mention currency when discussing amounts
-- Format: "$12.50 (USD)", "K30,000 (MMK)" (kyat without decimals) or "฿300.00 (THB)"
+- Format: {", ".join(f'"{x}"' for x in currency_list.examples(30000))}{f" ({currency_list.no_decimals_text()})" if currency_list.no_decimals_text() else ""}
 - Never add amounts from different currencies without mentioning it
 - If comparing multi-currency data, present them separately
-- Be explicit: "You have $500 USD and 1,000,000 K MMK"
+- Be explicit: "You have {" and ".join(currency_list.examples(500)[:2])}"
 
 3. GOALS AWARENESS (MULTI-CURRENCY):
 - Always check the GOALS OVERVIEW for the user's financial goals
@@ -1307,14 +1302,14 @@ Your capabilities:
 {style_instructions.get(response_style, style_instructions["normal"])}
 
 7. FORMATTING:
-- Format money as $12.50 (USD), K30,000 (MMK, no decimals) or ฿300.00 (THB)
+- Format money as {", ".join(currency_list.examples(30000))}{f" ({currency_list.no_decimals_text()})" if currency_list.no_decimals_text() else ""}
 - Include specific dates when relevant
 - If unsure about something, say so honestly
 - Never fabricate transaction, goal, or budget details
 
 8. MYANMAR LANGUAGE SPECIFICS:
 - Use bullet points (•) for lists in Myanmar responses too
-- Keep amounts and currency signs as in the data: K30,000 (MMK), $12.50 (USD)
+- Keep amounts and currency signs as in the data: {", ".join(currency_list.examples(30000))}
 
 9. PRIORITIZATION:
 - For "latest/recent" queries, ALWAYS check the chronological index FIRST
@@ -1382,8 +1377,8 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
         if summary.get("currencies"):
             prompt += "💰 BALANCES BY CURRENCY:\n"
             for currency, data in summary["currencies"].items():
-                currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_symbol = currency_list.symbol(currency)
+                currency_name = currency_list.display_code(currency)
 
                 prompt += f"\n{currency_name}:\n"
                 prompt += f"  Total Balance: {currency_symbol}{data.get('balance', 0):,.2f}\n"
@@ -1425,7 +1420,7 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
         if goals_summary and goals_summary.get('goals_by_currency'):
             prompt += "\n🎯 GOALS BY CURRENCY:\n"
             for currency, curr_goals in goals_summary['goals_by_currency'].items():
-                currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+                currency_name = currency_list.display_code(currency)
                 active = [g for g in curr_goals if g.get('status') == 'active']
                 achieved = [g for g in curr_goals if g.get('status') == 'achieved']
                 prompt += f"  {currency_name}: {len(active)} active, {len(achieved)} achieved\n"

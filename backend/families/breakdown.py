@@ -7,7 +7,7 @@ Spending is counted by who it was for, never by who added it:
 - an entry for nobody in particular counts on its own "Whole family" row (member_id None), never divided;
 - members who left, and removed placeholders, keep their rows (status "former").
 
-Rounding (ruling R11) is per entry, at the currency's display precision (MMK whole kyat, others cents): the entry's
+Rounding (ruling R11) is per entry, at the currency's decimals from the currency list (kyat whole, dollars cents): the entry's
 amount is taken at that precision, each of its n members gets floor(amount / n), and the entry's leftover
 (amount - n * share) goes to its first listed member (the order outflow_shares gives: the family's join order). So no
 row is ever negative, and the rows sum exactly to total_spent (the sum of the entries' amounts).
@@ -17,15 +17,15 @@ from datetime import datetime
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Mapping, Optional
 
+import currency_list
 from sql import books as books_db
 from sql import families as fdb
 
 WHOLE_FAMILY = "Whole family"
-_DECIMAL_PLACES = {"mmk": 0}  # every other currency: cents
 
 
 def _quantum(currency: str) -> Decimal:
-    return Decimal(1).scaleb(-_DECIMAL_PLACES.get(currency, 2))
+    return Decimal(1).scaleb(-currency_list.decimals(currency))
 
 
 def entry_shares(currency: str, shares: List[Mapping[str, Any]],

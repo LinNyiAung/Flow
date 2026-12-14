@@ -331,17 +331,16 @@ async def _process_repeat(
             logger.error(f"Could not find who to notify for repeat {repeat['_id']}: {e}")
 
     if created and recipient:
-        currency_map = {"usd": "$", "mmk": "K", "thb": "฿"}
-        currency_symbol = currency_map.get(repeat["currency"], "$")
+        amount_text = currency_list.format_amount(repeat["amount"], repeat["currency"])
         if created == 1:
             message = (
-                f"Your recurring {repeat['type']} of {currency_symbol}{repeat['amount']:.2f} "
+                f"Your recurring {repeat['type']} of {amount_text} "
                 f"for '{label}' has been automatically created."
             )
         else:
             message = (
                 f"{created} occurrences of your recurring {repeat['type']} of "
-                f"{currency_symbol}{repeat['amount']:.2f} for '{label}' have been automatically created."
+                f"{amount_text} for '{label}' have been automatically created."
             )
         try:
             await create_notification(

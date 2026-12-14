@@ -24,9 +24,10 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from insights_service import (
-    InsightAIError, currency_label, get_financial_summary, goals_budgets_context, run_insight_model,
+    InsightAIError, get_financial_summary, goals_budgets_context, run_insight_model,
     _insight_profile as insight_profile,
 )
+import currency_list
 from notification_service import notify_custom_insight_failed, notify_custom_insight_ready
 from plans import quota
 from sql import books as books_db
@@ -191,6 +192,7 @@ async def compute_figures(book_id: str, start: date, end: date) -> dict:
 def custom_system_prompt(personality: Optional[str] = None) -> str:
     """The custom-insight system prompt. personality: the admin-editable text; None means the current saved text."""
     import persona
+    no_decimals = currency_list.no_decimals_text()
     return f"""You are Ko Toe Pwar (ကိုတိုးပွား), the friendly money helper of the Toe Pwar app: a financial analyst. You write a custom insight report about one user's own finances for a date range they picked.
 
 {persona.personality_block(personality)}
@@ -211,7 +213,7 @@ With an instruction, answer it inside this outline. Without one, write the full 
 FORMAT:
 - Use Markdown headings, bullet lists and **bold** only. No tables, code, links or images.
 - At most 450 words.
-- Format money as $X.XX (USD), X K (MMK), or ฿X.XX (THB).
+- Format money as {", ".join(currency_list.examples(1234.5))}{f" ({no_decimals})" if no_decimals else ""}.
 - Write in English, even when the instruction is in another language.
 
 NUMBERS:
@@ -223,9 +225,9 @@ MAX_CONTEXT_BUDGETS = 10  # a long range can overlap many budgets: the most rece
 _CONTROL_RUN = re.compile(r"\s*[\x00-\x1f\x7f-\x9f  ]+\s*")  # newlines, tabs, other C0/C1 controls
 
 
-def _money(sym: str, amount: float) -> str:
-    """$1,234.50, and -$50.00 for a negative amount (the sign before the symbol)."""
-    return f"-{sym}{-amount:,.2f}" if amount < 0 else f"{sym}{abs(amount):,.2f}"
+def _money(code: str, amount: float) -> str:
+    """$1,234.50, K1,235 (the currency's own decimals), and -$50.00 for a negative amount (the sign before the symbol)."""
+    return currency_list.format_amount(amount, code)
 
 
 def _prompt_safe(instruction: str) -> str:
@@ -262,23 +264,23 @@ PREVIOUS PERIOD (same length, for comparison): {prev_start.strftime('%B %d, %Y')
     if not currencies:
         context += "\nNo transactions in this period.\n"
     for c in currencies:
-        sym, name = currency_label(c["currency"])
-        context += f"\n{name}:\n"
-        context += f"  Income: {_money(sym, c['income'])}\n"
-        context += f"  Spending: {_money(sym, c['spending'])}\n"
-        context += f"  Net: {_money(sym, c['net'])}\n"
+        code = c["currency"]
+        context += f"\n{currency_list.display_code(code)}:\n"
+        context += f"  Income: {_money(code, c['income'])}\n"
+        context += f"  Spending: {_money(code, c['spending'])}\n"
+        context += f"  Net: {_money(code, c['net'])}\n"
         context += f"  Transactions: {c['transactions']}\n"
         context += "\n  Top Spending Categories:\n"
         if c["top_categories"]:
             for cat in c["top_categories"]:
-                context += f"    - {cat['main_category']} > {cat['sub_category']}: {_money(sym, cat['amount'])}\n"
+                context += f"    - {cat['main_category']} > {cat['sub_category']}: {_money(code, cat['amount'])}\n"
         else:
             context += "    - No expenses recorded\n"
         context += "\n  Compared with the previous period:\n"
         for label, prev, now, pct in (("Income", c["previous_income"], c["income"], c["income_change_pct"]),
                                       ("Spending", c["previous_spending"], c["spending"], c["spending_change_pct"])):
             change = f"{pct:+.1f}%" if pct is not None else f"no {label.lower()} in the previous period"
-            context += f"    {label}: {_money(sym, prev)} → {_money(sym, now)} ({change})\n"
+            context += f"    {label}: {_money(code, prev)} → {_money(code, now)} ({change})\n"
 
     goals_budgets = goals_budgets_context(goals, _latest_budgets(budgets), money=_money)
     if goals_budgets:

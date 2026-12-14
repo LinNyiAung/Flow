@@ -162,6 +162,32 @@ def prompt_list() -> str:
     """For the readers' prompts: '"mmk" (K), "usd" ($), "thb" (฿)'. Every currency is listed, switched off or not."""
     return ", ".join(f'"{i.code}" ({i.symbol})' for i in _items)
 
+
+def codes_text() -> str:
+    """For prompts: 'USD, MMK, THB' (every currency's display code, in list order)."""
+    return ", ".join(display_code(i.code) for i in _items)
+
+
+def signs_text() -> str:
+    """For prompts: 'USD uses "$", MMK uses "K", THB uses "฿"'."""
+    return ", ".join(f'{display_code(i.code)} uses "{i.symbol}"' for i in _items)
+
+
+def signs_and_codes_text() -> str:
+    """For prompts: 'K, MMK, $, USD, ฿, THB' (each currency's sign, then its code)."""
+    return ", ".join(f"{i.symbol}, {display_code(i.code)}" for i in _items)
+
+
+def examples(amount: float = 30000) -> List[str]:
+    """For prompts: one amount in each currency with its code, in the one format: ['K30,000 (MMK)', '$30,000.00 (USD)', ...]."""
+    return [format_amount(amount, i.code, with_code=True) for i in _items]
+
+
+def no_decimals_text() -> str:
+    """For prompts: 'MMK without decimals' for the currencies whose decimals are 0 (joined with ' and '), '' when none."""
+    return " and ".join(f"{display_code(i.code)} without decimals" for i in _items if i.decimals == 0)
+
+
 def refusal(language: str) -> dict:
     """The body of the refusal for a switched-off currency, in `language`."""
     from notification_service import translate  # late: notification_service reads this module

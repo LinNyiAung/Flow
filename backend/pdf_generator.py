@@ -9,6 +9,7 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from datetime import datetime, UTC, tzinfo
 from io import BytesIO
 from xml.sax.saxutils import escape as _xml_escape
+import currency_list
 from report_models import FinancialReport
 
 
@@ -41,8 +42,8 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     if currency is None:
         currency = report.currency if hasattr(report, 'currency') else "usd"
     
-    currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
-    currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
+    def money(amount, with_code=False):
+        return currency_list.format_amount(amount, currency, with_code=with_code)
     
     # Convert UTC times to user's local time
     local_generated_at = report.generated_at.astimezone(user_tz)
@@ -124,10 +125,10 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     
     summary_data = [
         ['Metric', 'Amount'],
-        ['Total Income', f"{currency_symbol}{report.total_inflow:,.2f} ({currency_name})"],
-        ['Total Expenses', f"{currency_symbol}{report.total_outflow:,.2f} ({currency_name})"],
-        ['Net Balance', f"{currency_symbol}{report.net_balance:,.2f} ({currency_name})"],
-        ['Allocated to Goals', f"{currency_symbol}{report.total_allocated_to_goals:,.2f} ({currency_name})"],
+        ['Total Income', money(report.total_inflow, with_code=True)],
+        ['Total Expenses', money(report.total_outflow, with_code=True)],
+        ['Net Balance', money(report.net_balance, with_code=True)],
+        ['Allocated to Goals', money(report.total_allocated_to_goals, with_code=True)],
         ['Total Transactions', str(report.total_transactions)],
     ]
     
@@ -155,8 +156,8 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     elements.append(avg_heading)
     
     avg_data = [
-        ['Average Daily Income', f"{currency_symbol}{report.average_daily_inflow:,.2f}"],
-        ['Average Daily Expenses', f"{currency_symbol}{report.average_daily_outflow:,.2f}"],
+        ['Average Daily Income', money(report.average_daily_inflow)],
+        ['Average Daily Expenses', money(report.average_daily_outflow)],
     ]
     
     avg_table = Table(avg_data, colWidths=[3*inch, 2*inch])
@@ -181,7 +182,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         for cat in report.inflow_by_category[:10]:  # Top 10
             income_data.append([
                 cat.category,
-                f"{currency_symbol}{cat.amount:,.2f}",
+                money(cat.amount),
                 f"{cat.percentage:.1f}%",
                 str(cat.transaction_count)
             ])
@@ -214,7 +215,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         for cat in report.outflow_by_category[:10]:  # Top 10
             expense_data.append([
                 cat.category,
-                f"{currency_symbol}{cat.amount:,.2f}",
+                money(cat.amount),
                 f"{cat.percentage:.1f}%",
                 str(cat.transaction_count)
             ])
@@ -247,8 +248,8 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         for goal in report.goals:
             goals_data.append([
                 goal.name,
-                f"{currency_symbol}{goal.target_amount:,.2f}",
-                f"{currency_symbol}{goal.current_amount:,.2f}",
+                money(goal.target_amount),
+                money(goal.current_amount),
                 f"{goal.progress_percentage:.1f}%",
                 goal.status.upper()
             ])
