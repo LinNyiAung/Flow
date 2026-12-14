@@ -673,7 +673,9 @@ class BudgetAnalyzer:
                     continue
                 if not wanted(main):
                     continue
-                amount = amounts.get(currency, amounts["usd"])
+                amount = amounts.get(currency)
+                if amount is None:  # no starting amounts for this currency: no default line
+                    continue
 
                 # Scale to period
                 if days_in_period <= 7:

@@ -157,7 +157,7 @@ def section_store():
         await tn.load()
         res["bad_json"] = [tn.get(k) for k in KEYS] == [s.default for s in tn.CATALOGUE]
         # out-of-range and wrong-kind stored values fall back to defaults
-        _set_raw(json.dumps({"version": 1, "trial_days": 6, "reminders_time": "09:10", "large_expense_min": {"usd": 5},
+        _set_raw(json.dumps({"version": 1, "trial_days": 6, "reminders_time": "09:10", "large_expense_min": {"usd": 0},
                              "goal_reminder_days": [3, 3], "invite_days": True}), E2E_KEY)
         await tn.load()
         res["bad_range"] = [tn.get(k) for k in KEYS] == [s.default for s in tn.CATALOGUE]
@@ -227,8 +227,8 @@ def section_store():
         tn._values = {}
         tn._version = 0
 
-    check(res["defaults"] == (30, [14, 7, 3, 1], 2000, 100, 100000, time(9, 0), 0),
-          "store: with nothing stored the defaults apply and the version is 0", res["defaults"])
+    check(res["defaults"] == (30, [14, 7, 3, 1], 2000, None, 100000, time(9, 0), 0),
+          "store: with nothing stored the defaults apply (a currency with no amount gives None) and the version is 0", res["defaults"])
     check([c["key"] for c in res["catalogue"]] == KEYS, "store: the catalogue lists the 13 keys in group order",
           [c["key"] for c in res["catalogue"]])
     check([c["group"] for c in res["catalogue"]] == ["Trial and plans"] * 2 + ["Reminders"] * 2 + ["Unusual spending"] * 4
@@ -250,7 +250,8 @@ def section_store():
               ({"large_expense_multiple": 1.4}, "large_expense_multiple"),
               ({"large_expense_multiple": True}, "large_expense_multiple"),
               ({"large_expense_min": {"mmk": 0, "usd": 100, "thb": 2000}}, "large_expense_min"),
-              ({"large_expense_min": {"mmk": 100000}}, "large_expense_min"),
+              ({"large_expense_min": {"zzz": 5}}, "large_expense_min"), ({"large_expense_min": {}}, "large_expense_min"),
+              ({"large_expense_min": {"usd": True}}, "large_expense_min"),
               ({"large_expense_min": {"usd": 100001, "mmk": 1, "thb": 1}}, "large_expense_min"),
               ({"unusual_week_min_diff": {"mmk": 1, "usd": 1, "thb": 2000001}}, "unusual_week_min_diff"),
               ({"reminders_time": "06:45"}, "reminders_time"), ({"reminders_time": "09:10"}, "reminders_time"),
@@ -269,6 +270,9 @@ def section_store():
     check(_errors(tn, {"trial_days": 7, "ends_soon_days": 6, "unusual_week_multiple": 1.1, "reminders_time": "21:00",
                        "weekly_report_time": "01:00", "large_expense_min": {"mmk": 1, "usd": 0.5, "thb": 2000000}}) is None,
           "store: validate accepts the edges of the ranges")
+    part = tn.validate({"large_expense_min": {"mmk": 200000}})["large_expense_min"]
+    check(part == {"mmk": 200000, "usd": 100, "thb": 2000},
+          "store: a partial amounts map is merged over the default per currency", part)
     check(tn.validate({"goal_reminder_days": [1, 14, 7]})["goal_reminder_days"] == [14, 7, 1],
           "store: goal reminder days are stored high to low")
     check(tn.validate({})["trial_days"] == 30 and len(tn.validate({})) == 13,
@@ -677,10 +681,10 @@ def section_numbers():
 
         async def run_large_min():
             return (await large(400, "usd", {"avg_transaction": 10}), await large(500, "usd", {"avg_transaction": 10}),
-                    await large(1000, "eur", {"avg_transaction": 10}))
+                    await large(1000, "eur", {"avg_transaction": 10}))  # eur: no amount, no check
         with _with_values({"large_expense_min": {"mmk": 100000, "usd": 500, "thb": 2000}}):
             res = _backend_async(run_large_min)
-        check(res == (0, 1, 1), "numbers: rule 1 follows large_expense_min per currency (an unknown currency uses usd)", res)
+        check(res == (0, 1, 0), "numbers: rule 1 follows large_expense_min per currency (a currency with no amount is not checked)", res)
         db.sql("DELETE FROM notifications WHERE user_id = %s", u["id"])
 
         # ---- unusual spending, rule 2 (one category's week)

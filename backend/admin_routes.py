@@ -50,7 +50,7 @@ from admin_models import (
 )
 from firebase_service import send_push
 from subscription_service import active_paid_filter, active_plan_filter, effectively_free_filter, notify_plan_activated
-from models import Currency, SubscriptionType
+from models import SubscriptionType
 from plans import periods, quota, store
 from plans.access import effective_plan, is_trial
 from plans.catalog import FEATURES, PERIODS, PLAN_RANK
@@ -704,7 +704,7 @@ async def get_all_users(
             subscription_type=SubscriptionType(user.get("subscription_type", "free")),
             effective_plan=SubscriptionType(effective_plan(user, now)),
             subscription_expires_at=user.get("subscription_expires_at"),
-            default_currency=Currency(user.get("default_currency", "usd")),
+            default_currency=user.get("default_currency", "usd"),
             language=user.get("language", "en"),
             created_at=user["created_at"],
             total_transactions=user["total_transactions"],
@@ -769,7 +769,7 @@ async def build_user_detail(user: dict) -> UserDetailResponse:
         effective_plan=SubscriptionType(effective_plan(user)),
         subscription_expires_at=user.get("subscription_expires_at"),
         trial_ends_at=user.get("trial_ends_at") if is_trial(user) else None,
-        default_currency=Currency(user.get("default_currency", "usd")),
+        default_currency=user.get("default_currency", "usd"),
         language=user.get("language", "en"),
         created_at=user["created_at"],
         total_transactions=transaction_count,

@@ -5,6 +5,7 @@ from typing import Annotated as _Annotated, Literal as _Literal
 from datetime import datetime
 from enum import Enum
 
+import currency_list
 from recurrence_models import TransactionRecurrence
 from tz_utils import WallClock
 
@@ -13,11 +14,19 @@ class TransactionType(str, Enum):
     OUTFLOW = "outflow"
     
     
-class Currency(str, Enum):
-    USD = "usd"
-    MMK = "mmk"
-    THB = "thb"  
-    
+def _currency_code(value):
+    """A currency code from the server's list (currency_list), trimmed and lowercased; anything else is refused."""
+    if isinstance(value, str):
+        code = value.strip().lower()
+        if code in currency_list.codes():
+            return code
+    raise ValueError("unknown currency")
+
+
+# A currency code kept in the `currencies` table (switched-off ones included).
+CurrencyCode = _Annotated[str, _BeforeValidator(_currency_code)]
+
+
 def _normalize_email_input(value):
     """Strip whitespace and lowercase e-mail input before EmailStr validation."""
     if isinstance(value, str):
@@ -36,7 +45,7 @@ class LanguageUpdate(BaseModel):
     language: _Literal["en", "my"]
 
 class CurrencyUpdate(BaseModel):
-    default_currency: Currency
+    default_currency: CurrencyCode
 
 class SubscriptionType(str, Enum):
     FREE = "free"
@@ -59,7 +68,7 @@ class UserResponse(BaseModel):
     created_at: datetime
     subscription_type: SubscriptionType
     subscription_expires_at: Optional[datetime] = None
-    default_currency: Currency = Currency.USD
+    default_currency: CurrencyCode = "usd"
     is_verified: bool = False
     has_claimed_free_trial: bool = False  # <-- NEW FIELD
     language: Optional[str] = None
@@ -149,7 +158,7 @@ class TransactionCreate(BaseModel):
     description: Optional[str] = None
     recurrence: Optional[TransactionRecurrence] = None  # enabled with a config: the entry starts a repeat
     amount: PositiveAmount
-    currency: Currency = Currency.USD  # NEW
+    currency: CurrencyCode = "usd"  # NEW
     # Family book: the member ids it was for (None or [] = Whole family). Must be empty in a personal book.
     for_whom: Optional[List[str]] = _Field(default=None, max_length=100)
     # The account the entry is on (one of the caller's own in a personal book; in a family book the wallet in the
@@ -165,7 +174,7 @@ class TransactionUpdate(BaseModel):
     description: Optional[str] = None
     recurrence: Optional[TransactionRecurrence] = None  # ignored: a repeat is changed through the repeat itself
     amount: Optional[PositiveAmount] = None
-    currency: Optional[Currency] = None  # NEW
+    currency: Optional[CurrencyCode] = None  # NEW
     # Family book: None (left out) keeps who it was for; [] makes it Whole family.
     for_whom: Optional[List[str]] = _Field(default=None, max_length=100)
     account_id: Optional[str] = None  # None (left out) keeps the account
@@ -191,7 +200,7 @@ class TransactionResponse(BaseModel):
     description: Optional[str]
     repeat_id: Optional[str] = None  # the repeat that made it, or that it is the first entry of
     amount: float
-    currency: Currency  # NEW
+    currency: CurrencyCode  # NEW
     created_at: datetime
     updated_at: datetime
     # Family book: who recorded it (null in a personal book or when not recorded) and who it was for ([] = Whole family).
@@ -227,7 +236,7 @@ class TransactionExtraction(BaseModel):
     date: WallClock
     description: Optional[str] = None
     amount: float
-    currency: Currency = Currency.USD  # NEW
+    currency: CurrencyCode = "usd"  # NEW
     confidence: float
     reasoning: Optional[str] = None
     # "move": money moved between two of the person's own accounts (type and categories are then ""). The ids are the

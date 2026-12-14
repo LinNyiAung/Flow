@@ -3,7 +3,7 @@ from typing import Any, Optional, List, Dict
 from datetime import date, datetime
 from enum import Enum
 
-from models import Currency, NonNegativeAmount
+from models import CurrencyCode, NonNegativeAmount
 from tz_utils import CalendarDate
 
 
@@ -70,7 +70,7 @@ class BudgetCreate(BaseModel):
     description: Optional[str] = None
     auto_create_enabled: bool = False
     auto_create_with_ai: bool = False
-    currency: Currency  # NEW
+    currency: CurrencyCode  # NEW
 
     @model_validator(mode="after")
     def _check_dates(self):
@@ -109,7 +109,7 @@ class BudgetResponse(BaseModel):
     auto_create_enabled: bool = False
     auto_create_with_ai: bool = False
     parent_budget_id: Optional[str] = None
-    currency: Currency  # NEW
+    currency: CurrencyCode  # NEW
 
 class BudgetSummary(BaseModel):
     total_budgets: int
@@ -120,7 +120,7 @@ class BudgetSummary(BaseModel):
     total_allocated: float
     total_spent: float
     overall_remaining: float
-    currency: Currency  # NEW - for filtered summary
+    currency: CurrencyCode  # NEW - for filtered summary
 
 class AIBudgetRequest(BaseModel):
     period: BudgetPeriod
@@ -131,7 +131,7 @@ class AIBudgetRequest(BaseModel):
     include_categories: Optional[List[str]] = None
     analysis_months: Optional[int] = Field(default=3, ge=1, le=24)
     user_context: Optional[str] = None
-    currency: Currency  # NEW
+    currency: CurrencyCode  # NEW
 
     @field_validator("analysis_months", mode="after")
     @classmethod
@@ -154,14 +154,14 @@ class AIBudgetSuggestion(BaseModel):
     data_confidence: float
     warnings: List[str]
     analysis_summary: Dict[str, Any]
-    currency: Currency  # NEW
+    currency: CurrencyCode  # NEW
     # True when the AI answered; False for the rule-based suggestions that replace it (too little data, or no AI
     # could answer), which the app must not present as the AI's analysis.
     used_ai: bool = False
     
     
 class CurrencyBudgetSummary(BaseModel):
-    currency: Currency
+    currency: CurrencyCode
     total_budgets: int
     active_budgets: int
     completed_budgets: int

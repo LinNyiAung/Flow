@@ -26,7 +26,7 @@ from report_models import CategoryBreakdown, FinancialReport, GoalProgress, Repo
 import insight_schedule
 from insight_models import InsightResponse
 from models import (
-    CategoryResponse, Currency, TransactionType,
+    CategoryResponse, CurrencyCode, TransactionType,
 )
 from chat_models import (
     AIProvider, ChatRequest, ChatResponse, ChatMessage, MessageRole,
@@ -295,6 +295,17 @@ def _pg_sqlstate(exc: BaseException) -> Optional[str]:
 app.add_exception_handler(PlanError, plan_error_handler)
 
 
+@app.exception_handler(currency_list.CurrencyNotAvailable)
+async def currency_not_available_handler(request: Request, exc: currency_list.CurrencyNotAvailable):
+    """An account would have been opened in a switched-off currency: the same 422 as the routes' own refusal, in the
+    signed-in person's language (English when signed out)."""
+    from app_control_routes import _signed_in_user
+    from plans.access import user_language
+    user = await _signed_in_user(request.headers.get("authorization"))
+    language = user_language(user) if user else "en"
+    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": currency_list.refusal(language)})
+
+
 @app.exception_handler(DBAPIError)
 async def database_input_error_handler(request: Request, exc: DBAPIError):
     """
@@ -332,7 +343,7 @@ async def get_categories(transaction_type: TransactionType):
 
 @app.get("/api/dashboard/balance")
 async def get_balance(
-    currency: Optional[Currency] = None,
+    currency: Optional[CurrencyCode] = None,
     book: Book = Depends(get_book)
 ):
     """
@@ -340,7 +351,7 @@ async def get_balance(
     If currency is specified, returns balance for that currency only.
     Otherwise returns balances for all currencies.
     """
-    return await get_book_balance(book.id, currency.value if currency else None)
+    return await get_book_balance(book.id, currency)
 
 
 # ==================== AI CHATBOT ====================

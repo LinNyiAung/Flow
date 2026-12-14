@@ -9,7 +9,6 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from datetime import datetime, UTC, tzinfo
 from io import BytesIO
 from xml.sax.saxutils import escape as _xml_escape
-from models import Currency
 from report_models import FinancialReport
 
 
@@ -19,7 +18,7 @@ def _p(text) -> str:
 
 
 def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: tzinfo,
-                                  currency: Currency = None) -> BytesIO:
+                                  currency: str = None) -> BytesIO:
     """
     Generate a PDF financial report with currency support
 
@@ -27,7 +26,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         report: The financial report data
         user_name: Name of the user
         tz: the person's zone (user_zones.user_zone) the generated-at times are shown in
-        currency: Currency for formatting (from models.Currency enum)
+        currency: Currency for formatting (a currency code, e.g. "usd")
 
     Note: user-supplied strings are escaped before going into Paragraph markup. Table
     cells receive plain strings (not parsed as markup). The built-in Helvetica font has
@@ -40,10 +39,10 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     
     # Determine currency symbol
     if currency is None:
-        currency = report.currency if hasattr(report, 'currency') else Currency.USD
+        currency = report.currency if hasattr(report, 'currency') else "usd"
     
-    currency_symbol = "$" if currency == Currency.USD else ("K" if currency == Currency.MMK else "฿")
-    currency_name = "USD" if currency == Currency.USD else ("MMK" if currency == Currency.MMK else "THB")
+    currency_symbol = "$" if currency == "usd" else ("K" if currency == "mmk" else "฿")
+    currency_name = "USD" if currency == "usd" else ("MMK" if currency == "mmk" else "THB")
     
     # Convert UTC times to user's local time
     local_generated_at = report.generated_at.astimezone(user_tz)

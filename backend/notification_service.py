@@ -157,6 +157,7 @@ NOTIFICATION_TRANSLATIONS = {
         "account_account_invalid_msg": "Choose one of your own accounts for this entry.",
         "account_account_archived_msg": "That account is archived. Choose another account, or restore it first.",
         "account_account_currency_mismatch_msg": "The account's currency must match the entry's currency.",
+        "currency_not_available_msg": "This currency is no longer available for new items.",
         "repeat_not_found_msg": "That repeat can't be found.",
         "repeat_stopped_msg": "This repeat is stopped, so it can't be changed. Make a new repeat instead.",
         "repeat_payer_only_msg": "Only the person who pays this repeat from their own account can change it. You can still stop it.",
@@ -326,6 +327,7 @@ NOTIFICATION_TRANSLATIONS = {
         "account_account_invalid_msg": "ဤမှတ်တမ်းအတွက် သင့်ကိုယ်ပိုင်အကောင့်တစ်ခုကို ရွေးပါ။",
         "account_account_archived_msg": "ထိုအကောင့်ကို သိမ်းထားပါသည်။ အခြားအကောင့်ရွေးပါ သို့မဟုတ် အရင်ပြန်ဖွင့်ပါ။",
         "account_account_currency_mismatch_msg": "အကောင့်၏ ငွေကြေးသည် မှတ်တမ်း၏ ငွေကြေးနှင့် ကိုက်ညီရပါမည်။",
+        "currency_not_available_msg": "ဤငွေကြေးကို အသစ်ထည့်ရန် မရနိုင်တော့ပါ။",
         "repeat_not_found_msg": "ထိုထပ်တလဲလဲ စာရင်းကို မတွေ့ပါ။",
         "repeat_stopped_msg": "ဤထပ်တလဲလဲ စာရင်းကို ရပ်ထားပြီးဖြစ်သဖြင့် ပြင်၍မရပါ။ အသစ်တစ်ခု ပြုလုပ်ပါ။",
         "repeat_payer_only_msg": "ဤထပ်တလဲလဲ စာရင်းကို ကိုယ်ပိုင်အကောင့်မှ ပေးချေသူကိုယ်တိုင်သာ ပြင်နိုင်ပါသည်။ ရပ်ရန်မူ လုပ်နိုင်ပါသည်။",
@@ -916,6 +918,8 @@ async def check_large_transaction(book_id: str, transaction: Dict, user_spending
         return
 
     minimum = tunables.amount_for("large_expense_min", currency)
+    if minimum is None:  # no bar for this currency: nothing counts as large
+        return
     if user_spending_profile and "avg_transaction" in user_spending_profile:
         threshold = user_spending_profile["avg_transaction"] * tunables.get("large_expense_multiple")
         threshold = max(threshold, minimum)
@@ -1005,6 +1009,8 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
 
         week_multiple = tunables.get("unusual_week_multiple")
         min_diff = tunables.amount_for("unusual_week_min_diff", currency)
+        if min_diff is None:  # no bar for this currency: skip its check
+            continue
 
         for main_id, this_week_amount in this_week_by_category.items():
             if main_id not in last_month_by_category:

@@ -28,8 +28,9 @@ from goal_routes import to_cents
 from recurring_transaction_service import get_recurring_transaction_preview
 from recurrence_models import RecurrenceConfig, RecurrencePreviewRequest, TransactionRecurrence
 import budget_alerts
+import currency_list
 from models import (
-    AddedBy, Currency, MultipleTransactionExtraction,TextExtractionRequest, TransactionExtraction,
+    AddedBy, CurrencyCode, MultipleTransactionExtraction,TextExtractionRequest, TransactionExtraction,
     TransactionCreate, TransactionResponse, TransactionType,
     TransactionUpdate
 )
@@ -105,16 +106,15 @@ def _named_currency(value) -> Optional[str]:
     if not text:
         return ""
     text = _CURRENCY_ALIASES.get(text, text)
-    return text if text in {c.value for c in Currency} else None
+    return text if text in currency_list.codes() else None
 
 
-def _extraction_currency(value, default: str) -> Currency:
-    for candidate in (_named_currency(value) or None, default, Currency.USD.value):
-        try:
-            return Currency(str(candidate).strip().lower())
-        except (ValueError, AttributeError):
-            continue
-    return Currency.USD
+def _extraction_currency(value, default: str) -> str:
+    for candidate in (_named_currency(value) or None, default, "usd"):
+        code = str(candidate).strip().lower() if candidate else ""
+        if code in currency_list.codes():
+            return code
+    return "usd"
 
 
 async def _build_extraction(
@@ -187,7 +187,7 @@ async def _build_extraction(
         reasoning = " ".join([str(reasoning)] + notes) if reasoning else " ".join(notes)
 
     currency = _extraction_currency(data.get("currency"), default_currency)
-    usable = [a for a in accounts or [] if a["currency"] == currency.value]
+    usable = [a for a in accounts or [] if a["currency"] == currency]
     spoken = lambda key: data.get(key) if isinstance(data.get(key), str) else ""  # noqa: E731
     return TransactionExtraction(
         type=tx_type,
@@ -561,12 +561,16 @@ def _log_ai_usage(label: str, user_id: str, result) -> None:
 
 
 # --- Repeats ---
+def _starts_repeat(rec: Optional[TransactionRecurrence]) -> bool:
+    return bool(rec and rec.enabled and rec.config)
+
+
 def _new_repeat(entry: dict, rec: Optional[TransactionRecurrence], for_whom: List[str]) -> Optional[dict]:
     """The repeat (sql.repeats doc) a new entry starts when its `recurrence` is enabled with a config, else None. It
     takes the entry's id and values as its template, starts at the entry's date and time, and its pointer is the
     entry's date (the first copy is the next occurrence after it). Sets the entry's repeat_id. Who pays from their own
     account is added by moves.create_family_payment; nothing server-managed is taken from the client."""
-    if not (rec and rec.enabled and rec.config):
+    if not _starts_repeat(rec):
         return None
     entry["repeat_id"] = entry["_id"]
     return {"_id": entry["_id"], "book_id": entry["book_id"], "added_by_member_id": entry.get("added_by_member_id"),
@@ -633,7 +637,7 @@ def _transaction_response(t: dict, people: EntryPeople = _NO_PEOPLE) -> Transact
         date=t["date"],
         description=t.get("description"),
         amount=amount,
-        currency=Currency(t.get("currency", "usd")),
+        currency=t.get("currency", "usd"),
         created_at=t["created_at"],
         updated_at=t.get("updated_at", t["created_at"]),
         repeat_id=t.get("repeat_id"),
@@ -735,11 +739,13 @@ async def create_transaction(
 ):
     """Create new transaction in the request's book"""
     require_writable(book)
+    if _starts_repeat(transaction_data.recurrence):
+        currency_list.require_active(transaction_data.currency, book.person)  # a new repeat needs a switched-on currency
     index = await load_index()
     category = pick_category(index, transaction_data.type.value, transaction_data.category_id,
                              transaction_data.main_category, transaction_data.sub_category)
     for_whom = await clean_for_whom(book, transaction_data.for_whom) or []
-    account_id = await entry_accounts.for_create(book, transaction_data.account_id, transaction_data.currency.value,
+    account_id = await entry_accounts.for_create(book, transaction_data.account_id, transaction_data.currency,
                                                  own_account=True)
     paying = await entry_accounts.pays_from_own(book, account_id)  # a family bill paid from the caller's own account
     if paying and transaction_data.type != TransactionType.OUTFLOW:
@@ -758,7 +764,7 @@ async def create_transaction(
         "date": tx_date,
         "description": transaction_data.description,
         "amount": transaction_data.amount,
-        "currency": transaction_data.currency.value,
+        "currency": transaction_data.currency,
         "created_at": now,
         "updated_at": now,
         **_new_entry_fields(book),
@@ -781,7 +787,7 @@ async def create_transaction(
     # Check for large transaction
     try:
         user_transactions = await transactions_db.find_transactions(
-            book.id, type_="outflow", currency=transaction_data.currency.value, limit=50, include_transfers=False
+            book.id, type_="outflow", currency=transaction_data.currency, limit=50, include_transfers=False
         )
 
         if user_transactions:
@@ -799,7 +805,7 @@ async def create_transaction(
     except Exception as e:
         print(f"Error checking large transaction: {e}")
 
-    background_tasks.add_task(budget_alerts.check_book, book.id, transaction_data.currency.value)
+    background_tasks.add_task(budget_alerts.check_book, book.id, transaction_data.currency)
 
     return await _respond(book, new_transaction)
 
@@ -812,7 +818,7 @@ async def get_transactions(
     transaction_type: Optional[TransactionType] = None,
     start_date: Optional[WallClock] = None,
     end_date: Optional[WallClock] = None,
-    currency: Optional[Currency] = None,
+    currency: Optional[CurrencyCode] = None,
     repeat_id: Optional[str] = None,
 ):
     """Get user transactions with filters. start_date / end_date are local date-times or dates, compared directly with
@@ -828,7 +834,7 @@ async def get_transactions(
     transactions = await transactions_db.find_transactions(
         book.id,
         type_=transaction_type.value if transaction_type else None,
-        currency=currency.value if currency else None,
+        currency=currency,
         date_from=start_date,
         date_to=end_date,
         skip=skip,
@@ -913,7 +919,7 @@ async def update_transaction(
     for field in ["type", "main_category", "sub_category", "date", "description", "amount", "currency"]:
         value = getattr(transaction_data, field, None)
         if value is not None:
-            update_data[field] = value.value if field in ["type", "currency"] else value
+            update_data[field] = value.value if field == "type" else value
 
     # An empty description is how the app clears a note; store it as "no note".
     if isinstance(update_data.get("description"), str) and not update_data["description"].strip():
@@ -924,6 +930,8 @@ async def update_transaction(
     new_sub = update_data.get("sub_category", transaction["sub_category"])
     new_amount = update_data.get("amount", transaction["amount"])
     new_currency = update_data.get("currency", transaction.get("currency", "usd"))
+    if new_currency != transaction.get("currency", "usd"):
+        currency_list.require_active(new_currency, book.person)  # an entry can be moved only to a switched-on currency
     # A family bill the caller paid from their own account (`payment`): its payment is kept in step with their edits.
     # `named` is the account the request names: the wallet takes the payment away (`drop`), one of their own accounts
     # pays from there (`pay_from`). Anyone else naming an account outside the family's wallets is refused. The literal
@@ -1272,6 +1280,9 @@ async def batch_create_transactions(
     book's lock. Any refusal writes nothing."""
     require_writable(book)
     transactions_data = batch.transactions
+    for d in transactions_data:
+        if _starts_repeat(d.recurrence):
+            currency_list.require_active(d.currency, book.person)  # a new repeat needs a switched-on currency
     new_transactions = []
 
     now = datetime.now(UTC)
@@ -1283,7 +1294,7 @@ async def batch_create_transactions(
         refuse(book.person, 422, "move_invalid")
     for move in batch.moves:
         await family_payments.resolve_own(book.person, move.from_account_id, move.to_account_id)
-    accounts = [await entry_accounts.for_create(book, d.account_id, d.currency.value) for d in transactions_data]
+    accounts = [await entry_accounts.for_create(book, d.account_id, d.currency) for d in transactions_data]
     for number, transaction_data in enumerate(transactions_data, start=1):
         label = (transaction_data.description or "").strip()
         label = f" ('{label[:40]}')" if label else ""
@@ -1312,7 +1323,7 @@ async def batch_create_transactions(
             "date": tx_date,
             "description": transaction_data.description,
             "amount": transaction_data.amount,
-            "currency": transaction_data.currency.value,
+            "currency": transaction_data.currency,
             "created_at": now,
             "updated_at": now,
             "repeat_id": None,  # every row of the batch insert has the same columns; _new_repeat sets it

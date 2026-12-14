@@ -12,7 +12,6 @@ from report_models import (
     CategoryBreakdown, CurrencyReport, FinancialReport, GoalProgress, 
     MultiCurrencyFinancialReport, ReportPeriod, ReportRequest
 )
-from models import Currency
 from tz_utils import as_calendar_date, day_bounds, local_today
 from user_zones import user_zone
 
@@ -150,11 +149,11 @@ async def generate_report(
         # Determine currency - use requested or the book's (a family book's is its owner's)
         currency = report_request.currency
         if currency is None:
-            currency = Currency(await book_currency(book))
+            currency = await book_currency(book)
 
         # Totals and per-category sums are computed in the database (transfers left out: a currency with only
         # transfers in the window has no income or spending, so it reports as empty).
-        window = dict(currency=currency.value, date_from=start_date, date_to=end_date)
+        window = dict(currency=currency, date_from=start_date, date_to=end_date)
         totals = [s for s in await transactions_db.currency_totals(book.id, **window) if s["count"]]
         categories = await transactions_db.category_totals(book.id, **window)
         result = [{
@@ -174,7 +173,7 @@ async def generate_report(
         # Handle empty result
         if not result or not result[0]["totals"]:
             # [FIX] Async find
-            goals = await goals_db.list_goals(book.id, currency=currency.value)
+            goals = await goals_db.list_goals(book.id, currency=currency)
 
             goals_progress = [
                 GoalProgress(
@@ -239,7 +238,7 @@ async def generate_report(
         avg_daily_outflow = total_outflow / days_in_period if days_in_period > 0 else 0
 
         # [FIX] Async find for goals (second occurrence)
-        goals = await goals_db.list_goals(book.id, currency=currency.value)
+        goals = await goals_db.list_goals(book.id, currency=currency)
 
         goals_progress = [
             GoalProgress(
@@ -325,12 +324,7 @@ async def generate_multi_currency_report(
         # Generate report for each currency
         currency_reports = []
         for currency_str, transactions in transactions_by_currency.items():
-            try:
-                currency = Currency(currency_str)
-            except ValueError:
-                print(f"⚠️ Report: skipping transactions with unknown currency {currency_str!r}")
-                continue
-            report = generate_currency_report(transactions, currency, start_date, end_date)
+            report = generate_currency_report(transactions, currency_str, start_date, end_date)
             currency_reports.append(report)
 
         # [FIX] Async fetch all goals
@@ -344,7 +338,7 @@ async def generate_multi_currency_report(
                 current_amount=g["current_amount"],
                 progress_percentage=(g["current_amount"] / g["target_amount"] * 100) if g["target_amount"] > 0 else 0,
                 status=g["status"],
-                currency=Currency(g.get("currency", "usd"))
+                currency=g.get("currency", "usd")
             )
             for g in all_goals
         ]
@@ -392,7 +386,7 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
         # Determine currency: requested, or the book's
         currency = report_request.currency
         if currency is None:
-            currency = Currency(await book_currency(book))
+            currency = await book_currency(book)
 
         # Generate the report (reuse the generate_report logic)
         start_date, end_date = calculate_report_dates(
@@ -403,13 +397,13 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
         )
 
         transactions = await transactions_db.find_transactions(
-            book.id, currency=currency.value, date_from=start_date, date_to=end_date, include_transfers=False
+            book.id, currency=currency, date_from=start_date, date_to=end_date, include_transfers=False
         )
 
         currency_report = generate_currency_report(transactions, currency, start_date, end_date)
 
         # [FIX] Async fetch goals
-        goals = await goals_db.list_goals(book.id, currency=currency.value)
+        goals = await goals_db.list_goals(book.id, currency=currency)
 
         goals_progress = [
             GoalProgress(
@@ -464,7 +458,7 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
 
         # Create filename with currency
         period_name = report_request.period.value
-        filename = f"financial_report_{currency.value}_{period_name}_{start_date.strftime('%Y%m%d')}_{end_date.strftime('%Y%m%d')}.pdf"
+        filename = f"financial_report_{currency}_{period_name}_{start_date.strftime('%Y%m%d')}_{end_date.strftime('%Y%m%d')}.pdf"
 
         return StreamingResponse(
             pdf_buffer,

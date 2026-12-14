@@ -6,7 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, status
 from pydantic import BaseModel
 
 from accounts import service
-from models import Currency, FiniteAmount
+from models import CurrencyCode, FiniteAmount
 from transaction_routes import _entry_people, _transaction_response
 from utils import get_current_user
 
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 class AccountCreate(BaseModel):
     name: str
     kind: str
-    currency: Currency
+    currency: CurrencyCode
     opening_balance: FiniteAmount = 0
 
 
@@ -24,7 +24,7 @@ class AccountUpdate(BaseModel):
     name: Optional[str] = None
     kind: Optional[str] = None
     opening_balance: Optional[FiniteAmount] = None
-    currency: Optional[Currency] = None
+    currency: Optional[CurrencyCode] = None
 
 
 class AccountOrder(BaseModel):
@@ -46,7 +46,7 @@ async def list_accounts(user: dict = Depends(get_current_user)) -> Dict[str, Any
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_account(body: AccountCreate, user: dict = Depends(get_current_user)) -> Dict[str, Any]:
-    return await service.create(user, body.name, body.kind, body.currency.value, body.opening_balance)
+    return await service.create(user, body.name, body.kind, body.currency, body.opening_balance)
 
 
 @router.put("/order")
@@ -59,7 +59,7 @@ async def order_accounts(body: AccountOrder, user: dict = Depends(get_current_us
 async def update_account(body: AccountUpdate, account_id: str = AccountId,
                          user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     return await service.update(user, account_id, body.name, body.kind, body.opening_balance,
-                                body.currency.value if body.currency else None)
+                                body.currency)
 
 
 @router.post("/{account_id}/archive")

@@ -12,6 +12,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, status, Depends
 from fastapi.concurrency import run_in_threadpool
+import currency_list
 from sqlalchemy.exc import IntegrityError
 
 from email_service import send_otp_email, send_verification_email
@@ -24,7 +25,6 @@ from utils import (
     verify_password,
 )
 from models import (
-    Currency,
     CurrencyUpdate,
     DeleteAccountRequest,
     ForgotPasswordRequest,
@@ -142,7 +142,7 @@ def build_user_response(user: dict) -> UserResponse:
         created_at=user["created_at"],
         subscription_type=SubscriptionType(user.get("subscription_type") or "free"),
         subscription_expires_at=ensure_utc_datetime(user.get("subscription_expires_at")),
-        default_currency=Currency(user.get("default_currency") or "usd"),
+        default_currency=user.get("default_currency") or "usd",
         is_verified=bool(user.get("is_verified", False)),
         has_claimed_free_trial=bool(user.get("has_claimed_free_trial", False)),
         language=user.get("language"),
@@ -520,9 +520,10 @@ async def update_default_currency(
     currency_data: CurrencyUpdate,
     current_user: dict = Depends(get_current_user)
 ):
-    """Update user's default currency"""
+    """Update user's default currency (it has to be a switched-on currency)"""
+    currency_list.require_active(currency_data.default_currency, current_user)
     updated_user = await users_db.update_user_returning(
-        current_user["_id"], default_currency=currency_data.default_currency.value
+        current_user["_id"], default_currency=currency_data.default_currency
     )
     return build_user_response(updated_user)
 

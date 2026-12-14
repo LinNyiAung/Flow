@@ -10,7 +10,7 @@ from families import breakdown as family_breakdown
 from families import service
 from families import spending as family_spending
 from families.book import Book, get_book, refuse
-from models import Currency
+from models import CurrencyCode
 from plans.access import user_language
 from plans.contact import normalize_email
 from report_models import ReportPeriod
@@ -116,18 +116,16 @@ async def delete_family(body: ConfirmName, current_user: dict = Depends(get_curr
 
 @router.get("/breakdown")
 async def breakdown(start_date: CalendarDate = Query(...), end_date: CalendarDate = Query(...),
-                    currency: Optional[Currency] = None, book: Book = Depends(get_book)):
+                    currency: Optional[CurrencyCode] = None, book: Book = Depends(get_book)):
     """Spending per person it was for, start_date..end_date as whole calendar days (as custom reports take them),
     in `currency` (default: the family's, service.family_currency). Any active member; X-Book is optional here."""
     family = book.family if book.is_family else await service.family_of(book.person)
     date_from, date_to = calculate_report_dates(ReportPeriod.CUSTOM, start_date, end_date, user_zone(book.person))
-    code = currency.value if currency else await service.family_currency(family["id"])
-    if code not in {c.value for c in Currency}:
-        code = Currency.USD.value
+    code = currency or await service.family_currency(family["id"])
     return await family_breakdown.family_breakdown(family, code, date_from, date_to)
 
 
-async def _spending_scope(book: Book, month: str, currency: Optional[Currency]):
+async def _spending_scope(book: Book, month: str, currency: Optional[CurrencyCode]):
     """(family, person, currency code, the month's 1st) for a Family spending request; 409 no_family outside a family,
     422 invalid_month for a month that isn't YYYY-MM in 1900..2999."""
     family = book.family if book.is_family else await service.family_of(book.person)
@@ -135,14 +133,12 @@ async def _spending_scope(book: Book, month: str, currency: Optional[Currency]):
         first = family_spending.parse_month(month)
     except ValueError:
         refuse(book.person, status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_month")
-    code = currency.value if currency else await service.family_currency(family["id"])
-    if code not in {c.value for c in Currency}:
-        code = Currency.USD.value
+    code = currency or await service.family_currency(family["id"])
     return family, book.person, code, first
 
 
 @router.get("/spending")
-async def spending(month: str = Query(...), currency: Optional[Currency] = None, book: Book = Depends(get_book)):
+async def spending(month: str = Query(...), currency: Optional[CurrencyCode] = None, book: Book = Depends(get_book)):
     """The Family spending screen's month: spending per person it was for (the breakdown's rows) with each person's
     previous month, in `currency` (default: the family's). Any active member; X-Book is optional here."""
     family, person, code, first = await _spending_scope(book, month, currency)
@@ -150,7 +146,7 @@ async def spending(month: str = Query(...), currency: Optional[Currency] = None,
 
 
 @router.get("/spending/person")
-async def spending_person(month: str = Query(...), currency: Optional[Currency] = None,
+async def spending_person(month: str = Query(...), currency: Optional[CurrencyCode] = None,
                           member_id: Optional[str] = None, book: Book = Depends(get_book)):
     """One person's month on the Family spending screen (no member_id: Whole family): categories, the 6-month trend,
     the biggest entries and who added them. 404 not_found for a member_id that isn't in the caller's family."""

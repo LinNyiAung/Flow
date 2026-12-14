@@ -13,14 +13,12 @@ from dataclasses import dataclass
 from datetime import time
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
+import currency_list
 from sql import tunables as tunables_db
 
 logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = tunables_db.SETTINGS_KEY
-
-CURRENCIES = ("mmk", "usd", "thb")
-
 
 @dataclass(frozen=True)
 class Setting:
@@ -31,7 +29,7 @@ class Setting:
     label: str
     note: str
     min: Any = None  # amounts: None (anything above 0); time: "HH:MM"
-    max: Any = None  # amounts: {currency: largest}; time: "HH:MM"
+    max: Any = None  # amounts: {currency: largest} (a currency not named has no largest); time: "HH:MM"
 
 
 _AMOUNT_CAP = {"mmk": 100_000_000, "usd": 100_000, "thb": 2_000_000}
@@ -124,12 +122,19 @@ def _check(s: Setting, value: Any) -> Any:
             raise ValueError(f"Must be a number from {s.min} to {s.max}")
         return value
     if s.kind == "amounts":
-        if not isinstance(value, Mapping) or set(value) != set(CURRENCIES):
-            raise ValueError("Give an amount for each of mmk, usd and thb")
-        for cur in CURRENCIES:
-            if not _number(value[cur]) or not 0 < value[cur] <= s.max[cur]:
-                raise ValueError(f"The {cur} amount must be above 0 and at most {s.max[cur]:,}")
-        return {cur: value[cur] for cur in CURRENCIES}
+        # A partial map: the currencies named (each one in the currency list) are set, the rest keep the default
+        # amount (a currency with neither has no amount, and so no check).
+        listed = currency_list.codes()
+        if not isinstance(value, Mapping) or not value:
+            raise ValueError("Give an amount for at least one currency")
+        for cur, amount in value.items():
+            if cur not in listed:
+                raise ValueError(f"{cur} is not one of the currencies ({', '.join(listed)})")
+            cap = s.max.get(cur) if s.max else None
+            if not _number(amount) or not amount > 0 or (cap is not None and amount > cap):
+                raise ValueError(f"The {cur} amount must be above 0" + (f" and at most {cap:,}" if cap is not None else ""))
+        named = {**s.default, **value}
+        return {cur: named[cur] for cur in listed if cur in named}
     if s.kind == "time":
         ok = (isinstance(value, str) and len(value) == 5 and value[2] == ":" and value[:2].isdigit()
               and value[3:].isdigit() and value.isascii())
@@ -300,10 +305,9 @@ def get(key: str) -> Any:
     return copy.deepcopy(_values.get(key, s.default))
 
 
-def amount_for(key: str, currency: str) -> float:
-    """The currency's amount of a per-currency setting (the usd amount for any other currency)."""
-    amounts = get(key)
-    return amounts.get(currency.lower() if isinstance(currency, str) else "", amounts["usd"])
+def amount_for(key: str, currency: str) -> Optional[float]:
+    """The currency's amount of a per-currency setting; None when the currency has none (the caller skips its check)."""
+    return get(key).get(currency.lower() if isinstance(currency, str) else "")
 
 
 def time_of(key: str) -> time:
@@ -317,6 +321,12 @@ def version() -> int:
 
 def catalogue() -> List[dict]:
     """Every setting with its current value, for the admin panel."""
-    return [{"key": s.key, "kind": s.kind, "group": s.group, "label": s.label, "note": s.note,
-             "default": copy.deepcopy(s.default), "min": copy.deepcopy(s.min), "max": copy.deepcopy(s.max),
-             "value": get(s.key), "changed": s.key in _values and _values[s.key] != s.default} for s in CATALOGUE]
+    out = []
+    for s in CATALOGUE:
+        item = {"key": s.key, "kind": s.kind, "group": s.group, "label": s.label, "note": s.note,
+                "default": copy.deepcopy(s.default), "min": copy.deepcopy(s.min), "max": copy.deepcopy(s.max),
+                "value": get(s.key), "changed": s.key in _values and _values[s.key] != s.default}
+        if s.kind == "amounts":  # every currency of the list in order, each with its largest amount (None: no limit)
+            item["currencies"] = [{"code": c, "max": (s.max or {}).get(c)} for c in currency_list.codes()]
+        out.append(item)
+    return out

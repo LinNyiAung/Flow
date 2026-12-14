@@ -14,13 +14,14 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 import auth_routes
+import currency_list
 from account_guard import is_suspended
 from admin_models import UserDetailResponse
 from admin_routes import build_user_detail
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from firebase_service import send_push
 from email_service import send_email_changed_email
-from models import Currency, NormalizedEmail
+from models import CurrencyCode, NormalizedEmail
 from sql import devices as devices_db
 from sql import notifications as notifications_db
 from sql import users as users_db
@@ -55,7 +56,7 @@ class SuspendBody(BaseModel):
 class ProfileBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Optional[str] = None
-    default_currency: Optional[Currency] = None
+    default_currency: Optional[CurrencyCode] = None
 
     @field_validator("name")
     @classmethod
@@ -149,9 +150,10 @@ async def update_user_profile(body: ProfileBody, user_id: str = Path(...),
             changes.append(f"name: {user['name']} -> {new_name}")
     if body.default_currency is not None:
         old = user.get("default_currency") or "usd"
-        if body.default_currency.value != old:
-            await users_db.update_user(user_id, default_currency=body.default_currency.value)
-            changes.append(f"default_currency: {old} -> {body.default_currency.value}")
+        if body.default_currency != old:
+            currency_list.require_active(body.default_currency, current_admin)
+            await users_db.update_user(user_id, default_currency=body.default_currency)
+            changes.append(f"default_currency: {old} -> {body.default_currency}")
     if changes:
         await _log(current_admin, "user_profile_updated", user, "; ".join(changes))
     return await build_user_detail(await users_db.get_user(user_id))

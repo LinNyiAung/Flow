@@ -8,7 +8,8 @@ from pydantic import ValidationError
 
 
 from ai_providers.errors import AllProvidersFailed
-from models import Currency
+from models import CurrencyCode
+import currency_list
 from finite_utils import finite_or
 from families.book import Book, book_currency, get_book, require_admin, require_writable
 import app_control
@@ -80,7 +81,7 @@ def _budget_response(b: dict) -> BudgetResponse:
         auto_create_enabled=b.get("auto_create_enabled", False),
         auto_create_with_ai=b.get("auto_create_with_ai", False),
         parent_budget_id=b.get("parent_budget_id"),
-        currency=Currency(b.get("currency", "usd")),
+        currency=b.get("currency", "usd"),
         created_at=b["created_at"],
         updated_at=b["updated_at"]
     )
@@ -192,6 +193,7 @@ async def create_budget(
     """Create a new budget (manual or from AI suggestions) in the request's book"""
     require_writable(book)
     require_admin(book)
+    currency_list.require_active(budget_data.currency, book.person)
     try:
         lines = await _category_lines(budget_data.category_budgets)
         budget_id = str(uuid.uuid4())
@@ -233,7 +235,7 @@ async def create_budget(
             "auto_create_enabled": budget_data.auto_create_enabled,
             "auto_create_with_ai": budget_data.auto_create_with_ai,
             "parent_budget_id": None,
-            "currency": budget_data.currency.value,
+            "currency": budget_data.currency,
             # Already-running budgets get "budget_started" right below; upcoming ones get
             # the one-time "budget now active" when they start (see notify_budget_now_active_once).
             "started_notified": is_active,
@@ -246,7 +248,7 @@ async def create_budget(
         # Entries already in its days may make an alert due. The budget is saved: a failure here must not turn the
         # create into a 500 (a retry would make a second budget).
         try:
-            await budget_alerts.check_book(book.id, budget_data.currency.value)
+            await budget_alerts.check_book(book.id, budget_data.currency)
         except Exception:
             logger.exception("Budget alert check after create failed")
 
@@ -284,7 +286,7 @@ async def get_budgets(
     book: Book = Depends(get_book),
     active_only: bool = Query(default=False),
     period: Optional[BudgetPeriod] = None,
-    currency: Optional[Currency] = None
+    currency: Optional[CurrencyCode] = None
 ):
     """Get all budgets of the request's book"""
     try:
@@ -292,7 +294,7 @@ async def get_budgets(
         budgets = await budgets_db.list_budgets(
             book.id,
             period=period.value if period else None,
-            currency=currency.value if currency else None,
+            currency=currency,
             tz=await book_zone(book.id),
         )
 
@@ -312,16 +314,16 @@ async def get_budgets(
 @router.get("/summary", response_model=BudgetSummary)
 async def get_budgets_summary(
     book: Book = Depends(get_book),
-    currency: Optional[Currency] = Query(default=None)
+    currency: Optional[CurrencyCode] = Query(default=None)
 ):
     """Get summary of budgets for specific currency"""
     try:
         # If currency not specified, use the book's (a family book's is its owner's)
         if currency is None:
-            currency = Currency(await book_currency(book))
+            currency = await book_currency(book)
 
         tz = await book_zone(book.id)
-        budgets = await budgets_db.list_budgets(book.id, currency=currency.value, tz=tz)
+        budgets = await budgets_db.list_budgets(book.id, currency=currency, tz=tz)
 
         return BudgetSummary(**_summarize(budgets, tz), currency=currency)
 
@@ -350,7 +352,7 @@ async def get_multi_currency_budgets_summary(
             currency_groups.setdefault(budget.get("currency", "usd"), []).append(budget)
 
         currency_summaries = [
-            CurrencyBudgetSummary(currency=Currency(currency), **_summarize(budgets, tz))
+            CurrencyBudgetSummary(currency=currency, **_summarize(budgets, tz))
             for currency, budgets in currency_groups.items()
         ]
 

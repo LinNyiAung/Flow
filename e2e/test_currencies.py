@@ -6,6 +6,9 @@ Sections:
     the six checks replaced by seven foreign keys, an unknown code refused), a downgrade and upgrade with rows in each
     currency, GET /api/currencies (public, position order, no aliases), the 60 s reload of a row added to the table, and
     the formatting helpers of backend/currency_list.py.
+  rules -- validation by the list and the switched-off rules (Task 2): what a switched-off currency refuses and allows,
+    no account opened on demand in it (personal and family book), a repeat that cannot make its copy is skipped, the
+    unknown code is a 422, the Myanmar message, and the Numbers & times amounts (partial maps, the list's keys, no cap).
 
 Every section that inserts the test currency `xts` removes it (and what uses it) before it ends.
 """
@@ -14,7 +17,7 @@ import os
 import sys
 import time
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time as dtime, timedelta
 from decimal import Decimal
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
@@ -68,6 +71,19 @@ def _currency_rows():
 
 def _get_list():
     return httpx.get(f"{BASE}/api/currencies", timeout=30)
+
+
+def _wait_for_list(predicate, timeout=75):
+    """Poll GET /api/currencies until the server's list (a cache reloaded every 60 s) satisfies `predicate(by_code)`;
+    returns the by-code dict, or None on a timeout. Never trust the list to be current right after a change to the table."""
+    deadline = time.time() + timeout
+    while True:
+        by_code = {i["code"]: i for i in _get_list().json()["items"]}
+        if predicate(by_code):
+            return by_code
+        if time.time() >= deadline:
+            return None
+        time.sleep(2)
 
 
 def _insert(table, **cols):
@@ -196,19 +212,21 @@ def _endpoint():
 def _reload():
     try:
         db.sql("DELETE FROM currencies WHERE code = 'xts'")
+        # A run within 60 s of an earlier one: the server may still hold the deleted xts, so wait until it is gone.
+        check(_wait_for_list(lambda d: "xts" not in d) is not None, "reload: a deleted row leaves the list within 75 s")
         db.sql("INSERT INTO currencies (code, symbol, name, name_my, decimals, position, active, aliases) "
                "VALUES ('xts', 'X', 'Test Currency', NULL, 2, 9, false, '{}')")
-        found = None
-        deadline = time.time() + 75
-        while time.time() < deadline:
-            found = next((i for i in _get_list().json()["items"] if i["code"] == "xts"), None)
-            if found:
-                break
-            time.sleep(3)
+        got = _wait_for_list(lambda d: "xts" in d and d["xts"]["active"] is False and d["xts"]["decimals"] == 2)
+        found = got["xts"] if got else None
         check(found is not None and found["active"] is False and found["name_my"] is None,
               "reload: a row added to the table shows in the list within 75 s, switched off, with no Myanmar name", found)
+        db.sql("UPDATE currencies SET active = true, decimals = 3 WHERE code = 'xts'")
+        got = _wait_for_list(lambda d: "xts" in d and d["xts"]["active"] is True and d["xts"]["decimals"] == 3)
+        check(got is not None, "reload: a changed row (switched on, 3 decimals) shows in the list within 75 s",
+              got and got.get("xts"))
     finally:
         db.sql("DELETE FROM currencies WHERE code = 'xts'")
+        _wait_for_list(lambda d: "xts" not in d)
 
 
 def _helpers():
@@ -268,8 +286,385 @@ def section_list():
     _helpers()
 
 
-SECTIONS = {"list": section_list}
+# ---------------------------------------------------------------------------------------------------------- rules
+EN_MSG = "This currency is no longer available for new items."
+MY_MSG = "ဤငွေကြေးကို အသစ်ထည့်ရန် မရနိုင်တော့ပါ။"
 
+
+def _person(c, tag, made, name):
+    """A registered, verified Plus person (a family can be made): {id, h, book}."""
+    email = f"cur-{name.lower()}-{tag}@example.com"
+    c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
+    db.sql("UPDATE users SET is_verified = true, subscription_type = 'plus', subscription_expires_at = now() + "
+           "interval '30 days', trial_ends_at = NULL WHERE email = %s", email)
+    token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
+    uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
+    made.append(uid)
+    book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+    return {"id": uid, "h": {"Authorization": f"Bearer {token}"}, "book": book}
+
+
+def _hold_jobs(person, book):
+    """Hold the stub's local-jobs tick for this person and book for the days around today (as test_repeats), so only
+    this section's own runs make copies."""
+    import local_jobs
+    today = datetime.now().date()
+    for job in local_jobs.LOCAL_JOBS:
+        for offset in (-2, -1, 0, 1, 2):
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
+                   "ON CONFLICT DO NOTHING", job.id, person if job.subject == "person" else book,
+                   today + timedelta(days=offset))
+
+
+def _admin(c):
+    import admin_utils
+    from datetime import UTC
+    email, pw = f"cur-admin-{uuid.uuid4().hex[:8]}@example.com", "cur-admin-pass-1"
+    aid = str(uuid.uuid4())
+    db.admins.insert_one({"_id": aid, "name": "cur admin", "email": email,
+                          "password": admin_utils.get_password_hash(pw), "role": "admin",
+                          "created_at": datetime.now(UTC), "last_login": None})
+    r = c.post("/api/admin/login", json={"email": email, "password": pw})
+    return {"Authorization": "Bearer " + r.json().get("access_token", "")}, aid
+
+
+def _backend_async(fn):
+    """Run backend code in this process (its DB engine binds to the loop: one asyncio.run per call). Its module caches
+    are not the server's: it loads what it needs from the database first."""
+    async def go():
+        from sql import db as sqldb
+        try:
+            return await fn()
+        finally:
+            await sqldb.dispose_engine()
+    return asyncio.run(go())
+
+
+def _book_today(book_id):
+    async def go():
+        from tz_utils import local_today
+        from user_zones import book_zone
+        return local_today(await book_zone(book_id))
+    return _backend_async(go)
+
+
+def _run_job(book_id):
+    """The book's repeats run (the recurring_transactions job) as of the book's today, with the currency list loaded."""
+    async def go():
+        import currency_list as cl
+        import recurring_transaction_service as rts
+        from tz_utils import local_today
+        from user_zones import book_zone
+        stubenv.patch_loaded_modules()
+        await cl.load()
+        zone = await book_zone(book_id)
+        return await rts.recurring_for_book(book_id, local_today(zone), zone)
+    return _backend_async(go)
+
+
+def _in_process_amount(key, currency):
+    """tunables.amount_for as this process reads the stored settings (and the list) from the database."""
+    async def go():
+        import currency_list as cl
+        import tunables
+        await cl.load()
+        await tunables.load()
+        return tunables.amount_for(key, currency)
+    return _backend_async(go)
+
+
+def _month_back(d):
+    import calendar
+    y, m = (d.year, d.month - 1) if d.month > 1 else (d.year - 1, 12)
+    return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def _code(r):
+    try:
+        detail = r.json().get("detail")
+    except ValueError:
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+def _msg(r):
+    try:
+        detail = r.json().get("detail")
+    except ValueError:
+        return None
+    return detail.get("message") if isinstance(detail, dict) else None
+
+
+def _count(sql, *args):
+    return db.sql(sql, *args)[0]["n"]
+
+
+def section_rules():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:8]
+    made, families, admins = [], [], []
+    cwd = os.getcwd()
+    groc = _cat(GROC)["id"]
+    start_values = None
+    refused = lambda r: r.status_code == 422 and _code(r) == "currency_not_available"  # noqa: E731
+
+    def entry(h, currency, amount=10, when=None, account=None, repeat=None, extra=None):
+        body = {"type": "outflow", "category_id": groc, "amount": amount, "currency": currency,
+                "date": (when or datetime.now().replace(microsecond=0)).isoformat(), **(extra or {})}
+        if account:
+            body["account_id"] = account
+        if repeat:
+            body["recurrence"] = {"enabled": True, "config": repeat}
+        return c.post("/api/transactions", headers=h, json=body)
+
+    try:
+        os.chdir(stubenv.BACKEND)
+        # ---- set up: xts is in the list and switched on
+        try:
+            db.sql("DELETE FROM currencies WHERE code = 'xts'")
+        except Exception:  # noqa: BLE001 - left in use by an earlier failed run: the insert below says so
+            pass
+        _wait_for_list(lambda d: "xts" not in d)
+        db.sql("INSERT INTO currencies (code, symbol, name, name_my, decimals, position, active, aliases) "
+               "VALUES ('xts', 'X', 'Test Currency', NULL, 2, 9, true, '{}') ON CONFLICT (code) DO NOTHING")
+        ready = _wait_for_list(lambda d: "xts" in d and d["xts"]["active"] is True and d["xts"]["decimals"] == 2)
+        check(ready is not None, "rules: setup, xts is in the server's list, switched on")
+        a, b = _person(c, tag, made, "A"), _person(c, tag, made, "B")
+        _hold_jobs(a["id"], a["book"])
+        today = _book_today(a["book"])
+        start = datetime.combine(today, dtime(10, 30))
+        monthly = {"frequency": "monthly", "day_of_month": today.day}
+
+        def account(h, name, currency):
+            r = c.post("/api/accounts", headers=h, json={"name": name, "kind": "cash", "currency": currency,
+                                                          "opening_balance": 0})
+            return r.json().get("id") if r.status_code == 201 else None
+
+        x1, x2, kyat = account(a["h"], "Xts one", "xts"), account(a["h"], "Xts two", "xts"), account(a["h"], "Kyat", "mmk")
+        check(bool(x1 and x2 and kyat), "rules: setup, a person makes two xts accounts and a kyat one while xts is on")
+        som = datetime.now().replace(day=1).date()
+        r = c.post("/api/budgets", headers=a["h"], json={
+            "name": "Xts budget", "period": "monthly", "start_date": som.isoformat(), "currency": "xts",
+            "total_budget": 100, "category_budgets": [{"category_id": groc, "allocated_amount": 100}]})
+        budget = r.json().get("id") if r.status_code == 200 else None
+        check(bool(budget), "rules: setup, a budget in xts while it is on", (r.status_code, r.text[:200]))
+        r = c.post("/api/goals", headers=a["h"], json={"name": "Xts goal", "target_amount": 100, "goal_type": "savings",
+                                                        "currency": "xts"})
+        goal = r.json().get("id") if r.status_code == 200 else None
+        check(bool(goal), "rules: setup, a goal in xts while it is on", (r.status_code, r.text[:200]))
+        r = entry(a["h"], "xts", 10, start, x1, monthly)
+        rep_x1 = r.json().get("id") if r.status_code == 200 else None
+        r = entry(a["h"], "xts", 11, start, x1, monthly)
+        rep_x2 = r.json().get("id") if r.status_code == 200 else None
+        r = entry(a["h"], "mmk", 1000, start, kyat, monthly)
+        rep_mmk = r.json().get("id") if r.status_code == 200 else None
+        r = entry(a["h"], "mmk", 2000, start, kyat)
+        e_mmk = r.json().get("id") if r.status_code == 200 else None
+        check(all((rep_x1, rep_x2, rep_mmk, e_mmk)), "rules: setup, two xts repeats, a kyat repeat and a kyat entry")
+        ids_before = _count("SELECT count(*) AS n FROM transactions WHERE book_id = %s", a["book"])
+
+        # ---- switch xts off
+        db.sql("UPDATE currencies SET active = false WHERE code = 'xts'")
+        off = _wait_for_list(lambda d: "xts" in d and d["xts"]["active"] is False)
+        check(off is not None, "rules: xts shows as switched off in the server's list within 75 s")
+
+        # ---- refused: 422 currency_not_available
+        r = c.put("/api/auth/currency", headers=a["h"], json={"default_currency": "xts"})
+        check(refused(r) and _msg(r) == EN_MSG, "rules: the default currency can't be set to a switched-off one, with the "
+              "English message", (r.status_code, r.text[:200]))
+        r = c.post("/api/accounts", headers=a["h"], json={"name": "Xts late", "kind": "cash", "currency": "xts",
+                                                           "opening_balance": 0})
+        check(refused(r), "rules: a new account in a switched-off currency is refused", (r.status_code, r.text[:200]))
+        r = c.patch(f"/api/accounts/{kyat}", headers=a["h"], json={"currency": "xts"})
+        check(refused(r), "rules: an account can't be changed to a switched-off currency", (r.status_code, r.text[:200]))
+        r = c.post("/api/budgets", headers=a["h"], json={
+            "name": "Xts late", "period": "monthly", "start_date": som.isoformat(), "currency": "xts",
+            "total_budget": 100, "category_budgets": [{"category_id": groc, "allocated_amount": 100}]})
+        check(refused(r), "rules: a new budget in a switched-off currency is refused", (r.status_code, r.text[:200]))
+        r = c.post("/api/goals", headers=a["h"], json={"name": "Xts late", "target_amount": 100, "goal_type": "savings",
+                                                        "currency": "xts"})
+        check(refused(r), "rules: a new goal in a switched-off currency is refused", (r.status_code, r.text[:200]))
+        r = entry(a["h"], "xts", 10, None, x1, monthly)
+        check(refused(r), "rules: an entry that starts a repeat in a switched-off currency is refused",
+              (r.status_code, r.text[:200]))
+        r = c.post("/api/transactions/batch-create", headers=a["h"], json={"transactions": [{
+            "type": "outflow", "category_id": groc, "amount": 5, "currency": "xts", "account_id": x1,
+            "date": datetime.now().replace(microsecond=0).isoformat(),
+            "recurrence": {"enabled": True, "config": monthly}}]})
+        check(refused(r), "rules: a batch item that starts a repeat in a switched-off currency is refused",
+              (r.status_code, r.text[:200]))
+        check(_count("SELECT count(*) AS n FROM transactions WHERE book_id = %s", a["book"]) == ids_before,
+              "rules: the refused entries wrote nothing")
+        r = c.put(f"/api/transactions/{e_mmk}", headers=a["h"], json={"currency": "xts"})
+        check(refused(r), "rules: a kyat entry can't be changed to a switched-off currency", (r.status_code, r.text[:200]))
+        r = c.patch(f"/api/repeats/{rep_mmk}", headers=a["h"], json={"currency": "xts"})
+        check(refused(r), "rules: a kyat repeat can't be changed to a switched-off currency", (r.status_code, r.text[:200]))
+        admin_h, admin_id = _admin(c)
+        admins.append(admin_id)
+        r = c.put(f"/api/admin/users/{a['id']}/profile", headers=admin_h, json={"default_currency": "xts"})
+        check(refused(r), "rules: an admin can't set a person's default currency to a switched-off one",
+              (r.status_code, r.text[:200]))
+
+        # ---- allowed: everything else in a switched-off currency works
+        r = c.put(f"/api/budgets/{budget}", headers=a["h"], json={"name": "Xts budget renamed"})
+        check(r.status_code == 200 and r.json().get("name") == "Xts budget renamed",
+              "rules: the name of a budget in a switched-off currency can be changed", (r.status_code, r.text[:200]))
+        r = c.put(f"/api/goals/{goal}", headers=a["h"], json={"name": "Xts goal renamed"})
+        check(r.status_code == 200 and r.json().get("name") == "Xts goal renamed",
+              "rules: the name of a goal in a switched-off currency can be changed", (r.status_code, r.text[:200]))
+        r = entry(a["h"], "xts", 7)
+        check(r.status_code == 200 and r.json().get("account_id") in (x1, x2),
+              "rules: a new entry in a switched-off currency goes on the person's existing account in it",
+              (r.status_code, r.text[:200]))
+        r = c.post("/api/moves", headers=a["h"], json={"from_account_id": x1, "to_account_id": x2, "amount": 1,
+                                                        "date": datetime.now().replace(microsecond=0).isoformat()})
+        check(r.status_code in (200, 201), "rules: a move between two accounts in a switched-off currency works",
+              (r.status_code, r.text[:200]))
+        r = c.get("/api/budgets", headers=a["h"], params={"currency": "xts"})
+        check(r.status_code == 200 and [x["id"] for x in r.json()] == [budget],
+              "rules: the budgets of a switched-off currency can be listed", (r.status_code, r.text[:200]))
+        db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", _month_back(today), rep_x1)
+        _run_job(a["book"])
+        copies = db.sql("SELECT id FROM transactions WHERE repeat_id = %s AND id <> %s", rep_x1, rep_x1)
+        check(len(copies) == 1, "rules: a repeat in a switched-off currency still makes its copy", copies)
+
+        # ---- Review Focus 2: no account is opened on demand in a switched-off currency
+        r = entry(b["h"], "xts", 10)
+        check(refused(r) and _msg(r) == EN_MSG, "rules: Review Focus 2: an entry in a switched-off currency with no "
+              "account of the person's in it is refused, in English", (r.status_code, r.text[:200]))
+        check(_count("SELECT count(*) AS n FROM accounts WHERE book_id = %s AND currency = 'xts'", b["book"]) == 0,
+              "rules: Review Focus 2: no account was opened for that person")
+        fr = c.post("/api/family", headers=b["h"], json={"name": f"Cur fam {tag}"})
+        fam = db.sql("SELECT f.id, b.id AS book FROM families f JOIN books b ON b.family_id = f.id "
+                     "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'", b["id"])
+        if fam:
+            families.append(fam[0]["id"])
+            r = entry({**b["h"], "X-Book": "family"}, "xts", 10)
+            check(refused(r), "rules: Review Focus 2: a family entry in a switched-off currency with no wallet is refused",
+                  (r.status_code, r.text[:200]))
+            check(_count("SELECT count(*) AS n FROM accounts WHERE book_id = %s AND currency = 'xts'", fam[0]["book"]) == 0,
+                  "rules: Review Focus 2: no family wallet was opened")
+        else:
+            check(False, "rules: setup, a family", (fr.status_code, fr.text[:200]))
+
+        # ---- the Myanmar message, and the unknown code
+        r = c.put("/api/auth/language", headers=b["h"], json={"language": "my"})
+        r = entry(b["h"], "xts", 10)
+        check(refused(r) and _msg(r) == MY_MSG, "rules: a person whose language is Myanmar gets the Myanmar message "
+              "(the account refusal)", (r.status_code, r.text[:200]))
+        r = c.put("/api/auth/currency", headers=b["h"], json={"default_currency": "xts"})
+        check(refused(r) and _msg(r) == MY_MSG, "rules: the Myanmar message on the default currency refusal too",
+              (r.status_code, r.text[:200]))
+        r = entry(a["h"], "zzz", 10)
+        check(r.status_code == 422 and _code(r) is None, "rules: an unknown code on an entry is a validation 422",
+              (r.status_code, r.text[:200]))
+        r = c.get("/api/goals", headers=a["h"], params={"currency": "zzz"})
+        check(r.status_code == 422 and _code(r) is None, "rules: an unknown code in a goals filter is a 422",
+              (r.status_code, r.text[:200]))
+        r = c.get("/api/budgets", headers=a["h"], params={"currency": "XTS "})
+        check(r.status_code == 200, "rules: a code is trimmed and lowercased", (r.status_code, r.text[:200]))
+
+        # ---- Numbers & times: amounts per currency of the list
+        def tunables_state():
+            return c.get("/api/admin/tunables", headers=admin_h).json()
+
+        def put_amounts(key, value):
+            return c.put("/api/admin/tunables", headers=admin_h,
+                         json={"values": {key: value}, "version": tunables_state()["version"]})
+
+        body = tunables_state()
+        by_key = {s["key"]: s for s in body["settings"]}
+        start_values = {k: s["value"] for k, s in by_key.items()}
+        cur = by_key["large_expense_min"].get("currencies", [])
+        check([x["code"] for x in cur][:3] == ["mmk", "usd", "thb"] and "xts" in [x["code"] for x in cur]
+              and cur[0]["max"] == 100_000_000 and [x["max"] for x in cur if x["code"] == "xts"] == [None]
+              and "currencies" not in by_key["trial_days"],
+              "rules: the panel's amounts settings list every currency in order with its largest amount (null: none)", cur)
+        r = put_amounts("large_expense_min", {"mmk": 200000})
+        got = {s["key"]: s for s in r.json().get("settings", [])}.get("large_expense_min", {}).get("value") \
+            if r.status_code == 200 else None
+        check(r.status_code == 200 and got == {"mmk": 200000, "usd": 100, "thb": 2000},
+              "rules: a partial amounts map saves and reads back merged over the default", (r.status_code, got))
+        r = put_amounts("large_expense_min", {"zzz": 5})
+        check(r.status_code == 422 and _code(r) == "settings_invalid",
+              "rules: an amount for a code that is not in the list is 422 settings_invalid", (r.status_code, r.text[:200]))
+        r = put_amounts("large_expense_min", {"usd": 100001})
+        check(r.status_code == 422 and _code(r) == "settings_invalid",
+              "rules: an amount above the currency's largest is still refused", (r.status_code, r.text[:200]))
+        r = put_amounts("large_expense_min", {"xts": 999999999})
+        got = {s["key"]: s for s in r.json().get("settings", [])}.get("large_expense_min", {}).get("value") \
+            if r.status_code == 200 else None
+        check(r.status_code == 200 and got and got.get("xts") == 999999999 and got.get("mmk") == 100000,
+              "rules: a currency with no largest amount saves, 999999999", (r.status_code, got))
+        check(_in_process_amount("large_expense_min", "xts") == 999999999,
+              "rules: amount_for gives the xts amount")
+        put_amounts("large_expense_min", {"xts": 100})
+        db.sql("DELETE FROM notifications WHERE user_id = %s AND type = 'large_transaction'", a["id"])
+        r = entry(a["h"], "xts", 5000)
+        deadline, found = time.time() + 15, 0
+        while time.time() < deadline and not found:
+            found = _count("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND type = 'large_transaction'",
+                           a["id"])
+            time.sleep(1)
+        check(r.status_code == 200 and found == 1, "rules: with an xts amount set, a large xts expense makes its notice",
+              (r.status_code, found))
+        put_amounts("large_expense_min", start_values["large_expense_min"])
+        check(_in_process_amount("large_expense_min", "xts") is None,
+              "rules: after removing the setting amount_for xts is None")
+        db.sql("DELETE FROM notifications WHERE user_id = %s AND type = 'large_transaction'", a["id"])
+        r = entry(a["h"], "xts", 5000)
+        time.sleep(4)
+        check(r.status_code == 200 and _count("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND "
+                                              "type = 'large_transaction'", a["id"]) == 0,
+              "rules: with no xts amount a large xts expense makes no large expense notice", r.status_code)
+
+        # ---- Review Focus 3: a repeat with no account to put its copy on is skipped, the run goes on
+        db.sql("UPDATE accounts SET archived_at = now() WHERE book_id = %s AND currency = 'xts'", a["book"])
+        db.sql("UPDATE repeats SET last_created_date = %s WHERE id = ANY(%s)", _month_back(today), [rep_x2, rep_mmk])
+        try:
+            _run_job(a["book"])
+            crashed = None
+        except Exception as e:  # noqa: BLE001
+            crashed = f"{type(e).__name__}: {e}"
+        check(crashed is None, "rules: Review Focus 3: the run with an unplaceable xts repeat does not crash", crashed)
+        check(_count("SELECT count(*) AS n FROM transactions WHERE repeat_id = %s AND id <> %s", rep_x2, rep_x2) == 0,
+              "rules: Review Focus 3: no copy is made for the xts repeat")
+        check(db.sql("SELECT status FROM repeats WHERE id = %s", rep_x2)[0]["status"] == "active",
+              "rules: Review Focus 3: the xts repeat stays active")
+        check(_count("SELECT count(*) AS n FROM transactions WHERE repeat_id = %s AND id <> %s", rep_mmk, rep_mmk) == 1,
+              "rules: Review Focus 3: the kyat repeat in the same run still makes its copy")
+        check(_count("SELECT count(*) AS n FROM accounts WHERE book_id = %s AND currency = 'xts' AND archived_at IS NULL",
+                     a["book"]) == 0, "rules: Review Focus 3: no account was opened for it")
+    finally:
+        os.chdir(cwd)
+        try:
+            if start_values is not None:
+                hh, aid2 = _admin(c)
+                admins.append(aid2)
+                cur_v = c.get("/api/admin/tunables", headers=hh).json().get("version", 0)
+                c.put("/api/admin/tunables", headers=hh, json={"values": {"large_expense_min": start_values[
+                    "large_expense_min"]}, "version": cur_v})
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if families:
+                db.sql("DELETE FROM families WHERE id = ANY(%s)", families)
+            if made:
+                db.sql("DELETE FROM notifications WHERE user_id = ANY(%s)", made)
+                db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+            db.sql("DELETE FROM notifications WHERE currency = 'xts'")
+            db.sql("DELETE FROM currencies WHERE code = 'xts'")
+            if admins:
+                db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+                db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
+        finally:
+            import currency_list as cl
+            cl._reset()
+            _wait_for_list(lambda d: "xts" not in d)
+
+
+SECTIONS = {"list": section_list, "rules": section_rules}
 
 def main():
     wanted = sys.argv[1:] or list(SECTIONS)

@@ -10,7 +10,7 @@ or change things check `is_active` and refuse with `CurrencyNotAvailable`.
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -161,3 +161,16 @@ def alias_map() -> Dict[str, str]:
 def prompt_list() -> str:
     """For the readers' prompts: '"mmk" (K), "usd" ($), "thb" (฿)'. Every currency is listed, switched off or not."""
     return ", ".join(f'"{i.code}" ({i.symbol})' for i in _items)
+
+def refusal(language: str) -> dict:
+    """The body of the refusal for a switched-off currency, in `language`."""
+    from notification_service import translate  # late: notification_service reads this module
+    return {"code": "currency_not_available", "message": translate("currency_not_available_msg", language)}
+
+
+def require_active(code: str, user: Mapping[str, Any]) -> None:
+    """Refuse (422 currency_not_available, in the user's language) unless `code` is a switched-on currency."""
+    if not is_active(code):
+        from fastapi import HTTPException
+        from plans.access import user_language
+        raise HTTPException(status_code=422, detail=refusal(user_language(user)))

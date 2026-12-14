@@ -3,7 +3,7 @@ from typing import List, Optional
 from datetime import date, datetime
 from enum import Enum
 
-from models import AddedBy, Currency, FiniteAmount, NonNegativeAmount, PositiveAmount
+from models import AddedBy, CurrencyCode, FiniteAmount, NonNegativeAmount, PositiveAmount
 from tz_utils import CalendarDate
 
 class GoalType(str, Enum):
@@ -21,7 +21,7 @@ class GoalCreate(BaseModel):
     target_date: Optional[CalendarDate] = None
     goal_type: GoalType
     initial_contribution: Optional[NonNegativeAmount] = 0.0
-    currency: Currency = Currency.USD  # NEW
+    currency: CurrencyCode = "usd"  # NEW
 
     @field_validator("initial_contribution", mode="after")
     @classmethod
@@ -57,7 +57,7 @@ class GoalResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     achieved_at: Optional[datetime] = None
-    currency: Currency  # NEW
+    currency: CurrencyCode  # NEW
 
 class GoalEntryResponse(BaseModel):
     id: str
@@ -79,11 +79,11 @@ class GoalsSummary(BaseModel):
     total_allocated: float
     total_target: float
     overall_progress: float
-    currency: Optional[Currency] = None  # NEW - for currency-specific summary
+    currency: Optional[CurrencyCode] = None  # NEW - for currency-specific summary
 
 
 class CurrencySummary(BaseModel):
-    currency: Currency
+    currency: CurrencyCode
     active_goals: int
     achieved_goals: int
     total_allocated: float

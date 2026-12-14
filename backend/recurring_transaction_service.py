@@ -7,6 +7,7 @@ from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 from pydantic import ValidationError
 
 from recurrence_models import RecurrenceConfig, RecurrenceFrequency
+import currency_list
 import moves
 from sql import accounts as accounts_db
 from sql import families as families_db
@@ -297,13 +298,20 @@ async def _process_repeat(
             "added_by_member_id": repeat.get("added_by_member_id"),
         }
         # False = already created by a previous (possibly crashed) run: just advance the pointer.
-        if paid_by:
-            inserted = await moves.insert_paid_repeat(copy, *paid_by, for_whom)
-        else:
-            async with db_transaction():
-                inserted = await transactions_db.insert_transaction(copy)
-                if inserted and for_whom:
-                    await families_db.set_beneficiaries(new_id, for_whom)
+        try:
+            if paid_by:
+                inserted = await moves.insert_paid_repeat(copy, *paid_by, for_whom)
+            else:
+                async with db_transaction():
+                    inserted = await transactions_db.insert_transaction(copy)
+                    if inserted and for_whom:
+                        await families_db.set_beneficiaries(new_id, for_whom)
+        except currency_list.CurrencyNotAvailable:
+            # The currency is switched off and the repeat has no account left in it to put a copy on (no new account
+            # is opened in a switched-off currency). Skip this copy; the repeat stays active and the run goes on.
+            logger.warning(f"Repeat {repeat['_id']}: no copy made, currency {repeat['currency']} is not available "
+                           f"and the repeat has no usable account in it")
+            continue
         if inserted:
             created += 1
             last_new_id = new_id

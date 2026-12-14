@@ -20,7 +20,7 @@ from ai_providers.types import Prompt
 from budget_categories import allocation_label
 from budget_service import get_running_budgets
 from families.breakdown import family_breakdown
-from models import Currency
+import currency_list
 from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import transactions as transactions_db
@@ -242,7 +242,6 @@ class BookVectorStoreCache:
         return entry.store, release
 
 
-_CURRENCIES = tuple(c.value for c in Currency)
 _SYMBOLS = {"usd": "$", "mmk": "K", "thb": "฿"}
 
 
@@ -526,7 +525,7 @@ class FinancialDataProcessor:
             "Members: " + (", ".join(label(m) for m in members if m["status"] == "active") or "none"),
             f"This month so far: {date_from:%B %d} to {date_to:%B %d, %Y}",
         ]
-        for currency in _CURRENCIES:
+        for currency in currency_list.codes():
             breakdown = await family_breakdown(family, currency, date_from, date_to)
             if not breakdown["rows"]:
                 continue

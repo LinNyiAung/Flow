@@ -5,7 +5,8 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, status, Depends, Path, Query
 
-from models import AddedBy, Currency
+import currency_list
+from models import AddedBy, CurrencyCode
 from families.book import Book, get_book, require_admin, require_writable
 from utils import get_book_balance, get_book_money_lock
 from goal_models import CurrencySummary, GoalContribution, GoalCreate, GoalEntryResponse, GoalHistoryResponse, GoalResponse, GoalStatus, GoalType, GoalUpdate, GoalsSummary, MultiCurrencyGoalsSummary
@@ -48,6 +49,7 @@ async def create_goal(
     """Create a new financial goal in the request's book"""
     require_writable(book)
     require_admin(book)
+    currency_list.require_active(goal_data.currency, book.person)
     initial = to_cents(goal_data.initial_contribution or 0)
     target = to_cents(goal_data.target_amount)
     if target <= 0:
@@ -65,12 +67,12 @@ async def create_goal(
     async with get_book_money_lock(book.id):
         if initial > 0:
             # Check (inside the lock) that the user has enough available balance
-            balance_data = await get_book_balance(book.id, goal_data.currency.value)
+            balance_data = await get_book_balance(book.id, goal_data.currency)
             available_balance = to_cents(balance_data["available_balance"])
             if initial > available_balance:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Insufficient balance. Available for goals: {goal_data.currency.value.upper()} {available_balance:.2f}"
+                    detail=f"Insufficient balance. Available for goals: {goal_data.currency.upper()} {available_balance:.2f}"
                 )
 
         now = datetime.now(UTC)
@@ -88,7 +90,7 @@ async def create_goal(
             "target_date": goal_data.target_date,
             "goal_type": goal_data.goal_type.value,
             "status": status_value.value,
-            "currency": goal_data.currency.value,
+            "currency": goal_data.currency,
             "created_at": now,
             "updated_at": now,
             "achieved_at": achieved_at
@@ -124,13 +126,13 @@ async def create_goal(
 async def get_goals(
     book: Book = Depends(get_book),
     status_filter: Optional[GoalStatus] = None,
-    currency: Optional[Currency] = None  # enum -> unknown values are a 422, not a 500
+    currency: Optional[CurrencyCode] = None  # unknown codes are a 422, not a 500
 ):
     """Get all user goals"""
     goals = await goals_db.list_goals(
         book.id,
         status=status_filter.value if status_filter else None,
-        currency=currency.value if currency else None,
+        currency=currency,
     )
 
     return [
@@ -144,7 +146,7 @@ async def get_goals(
             goal_type=GoalType(g["goal_type"]),
             status=GoalStatus(g["status"]),
             progress_percentage=(g["current_amount"] / g["target_amount"] * 100) if g["target_amount"] > 0 else 0,
-            currency=Currency(g.get("currency", "usd")),
+            currency=g.get("currency", "usd"),
             created_at=g["created_at"],
             updated_at=g.get("updated_at", g["created_at"]),
             achieved_at=g.get("achieved_at")
@@ -156,10 +158,10 @@ async def get_goals(
 @router.get("/summary", response_model=GoalsSummary)
 async def get_goals_summary(
     book: Book = Depends(get_book),
-    currency: Optional[Currency] = None  # enum -> unknown values are a 422, not a 500
+    currency: Optional[CurrencyCode] = None  # unknown codes are a 422, not a 500
 ):
     """Get summary of all goals"""
-    goals = await goals_db.list_goals(book.id, currency=currency.value if currency else None)
+    goals = await goals_db.list_goals(book.id, currency=currency)
 
     total_goals = len(goals)
     active_goals = len([g for g in goals if g["status"] == "active"])
@@ -205,7 +207,7 @@ async def get_goal(
         goal_type=GoalType(goal["goal_type"]),
         status=GoalStatus(goal["status"]),
         progress_percentage=(goal["current_amount"] / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0,
-        currency=Currency(goal.get("currency", "usd")),
+        currency=goal.get("currency", "usd"),
         created_at=goal["created_at"],
         updated_at=goal.get("updated_at", goal["created_at"]),
         achieved_at=goal.get("achieved_at")
@@ -296,7 +298,7 @@ async def update_goal(
         goal_type=GoalType(updated_goal["goal_type"]),
         status=GoalStatus(updated_goal["status"]),
         progress_percentage=(updated_goal["current_amount"] / updated_goal["target_amount"] * 100) if updated_goal["target_amount"] > 0 else 0,
-        currency=Currency(updated_goal.get("currency", "usd")),
+        currency=updated_goal.get("currency", "usd"),
         created_at=updated_goal["created_at"],
         updated_at=updated_goal["updated_at"],
         achieved_at=updated_goal.get("achieved_at")
@@ -420,7 +422,7 @@ async def contribute_to_goal(
         goal_type=GoalType(updated_goal["goal_type"]),
         status=GoalStatus(updated_goal["status"]),
         progress_percentage=(updated_goal["current_amount"] / updated_goal["target_amount"] * 100) if updated_goal["target_amount"] > 0 else 0,
-        currency=Currency(updated_goal.get("currency", "usd")),
+        currency=updated_goal.get("currency", "usd"),
         created_at=updated_goal["created_at"],
         updated_at=updated_goal["updated_at"],
         achieved_at=updated_goal.get("achieved_at")
@@ -480,11 +482,6 @@ async def get_multi_currency_goals_summary(
     # Calculate summary for each currency
     currency_summaries = []
     for currency, goals in currency_groups.items():
-        try:
-            currency_enum = Currency(currency)
-        except ValueError:
-            print(f"⚠️ Skipping goals with unknown stored currency {currency!r} for user {book.id}")
-            continue
         active = [g for g in goals if g["status"] == "active"]
         achieved = [g for g in goals if g["status"] == "achieved"]
 
@@ -495,7 +492,7 @@ async def get_multi_currency_goals_summary(
         overall_progress = (total_allocated / total_target * 100) if total_target > 0 else 0
 
         currency_summaries.append(CurrencySummary(
-            currency=currency_enum,
+            currency=currency,
             active_goals=len(active),
             achieved_goals=len(achieved),
             total_allocated=total_allocated,

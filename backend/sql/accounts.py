@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import case, delete, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+import currency_list
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction
 from sql.docs import row_to_doc, transaction_doc
 from sql.tables import accounts as a, books, money_moves, transactions as t
@@ -29,11 +30,14 @@ def _next_position(book_id: str):
 
 
 async def family_wallet(book_id: str, currency: str) -> str:
-    """The id of the family book's wallet in `currency`, created when it has none."""
+    """The id of the family book's wallet in `currency`, created when it has none (not in a switched-off currency:
+    CurrencyNotAvailable)."""
     found = select(a.c.id).where(a.c.book_id == book_id, a.c.currency == currency, a.c.kind == "family_wallet")
     wallet = await fetch_value(found)
     if wallet:
         return wallet
+    if not currency_list.is_active(currency):
+        raise currency_list.CurrencyNotAvailable(currency)
     await execute(pg_insert(a).values(id=str(uuid.uuid4()), book_id=book_id, kind="family_wallet",
                                       name=FAMILY_WALLET_NAME, currency=currency, position=_next_position(book_id))
                   # The predicate must be a literal for Postgres to match it to the partial unique index.
@@ -46,7 +50,8 @@ async def default_account(book_id: str, currency: str) -> str:
     """The account a new entry in `book_id` and `currency` goes on when none was given.
 
     Personal book: the non-archived account in that currency used last (largest last_used_at), else the first by
-    position, else a new "Cash" account (kind cash). Family book: the family wallet in that currency."""
+    position, else a new "Cash" account (kind cash). Family book: the family wallet in that currency. A switched-off currency with
+    no account to use raises CurrencyNotAvailable instead of opening one."""
     if await fetch_value(select(books.c.kind).where(books.c.id == book_id)) == "family":
         return await family_wallet(book_id, currency)
     found = (select(a.c.id).where(a.c.book_id == book_id, a.c.currency == currency, a.c.archived_at.is_(None))
@@ -54,6 +59,8 @@ async def default_account(book_id: str, currency: str) -> str:
     account = await fetch_value(found)
     if account:
         return account
+    if not currency_list.is_active(currency):
+        raise currency_list.CurrencyNotAvailable(currency)  # no new account in a switched-off currency
     await execute(pg_insert(a).values(id=str(uuid.uuid4()), book_id=book_id, kind="cash", name=DEFAULT_CASH_NAME,
                                       currency=currency, position=_next_position(book_id))
                   .on_conflict_do_nothing(index_elements=[a.c.book_id, a.c.currency, func.lower(a.c.name)],

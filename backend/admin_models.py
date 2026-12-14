@@ -3,7 +3,7 @@ from typing import Literal, Optional, List
 from datetime import datetime
 from enum import Enum
 
-from models import SubscriptionType, Currency
+from models import SubscriptionType, CurrencyCode
 from notification_models import NotificationType
 
 MAX_TITLE = 100  # the Broadcast form's limits
@@ -66,7 +66,7 @@ class UserListResponse(BaseModel):
     subscription_type: SubscriptionType  # as stored; an expired Plus/Pro stays here until the hourly expiry job
     effective_plan: SubscriptionType  # the plan the user has now (plans.access.effective_plan): what the badge shows
     subscription_expires_at: Optional[datetime] = None
-    default_currency: Currency
+    default_currency: CurrencyCode
     created_at: datetime
     total_transactions: int = 0
     total_goals: int = 0
@@ -109,7 +109,7 @@ class UserDetailResponse(BaseModel):
     effective_plan: SubscriptionType  # the plan the user has now
     subscription_expires_at: Optional[datetime] = None
     trial_ends_at: Optional[datetime] = None  # set only while the person is on a free trial (the plan editor counts from now)
-    default_currency: Currency
+    default_currency: CurrencyCode
     language: str
     created_at: datetime
     total_transactions: int

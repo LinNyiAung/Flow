@@ -15,7 +15,8 @@ from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
 from category_picking import pick_category
 from families.book import Book, can_change_entry, clean_for_whom, get_book, refuse, require_change_entry, require_writable
-from models import AddedBy, Currency
+import currency_list
+from models import AddedBy
 from moves import repeat_payer
 from notification_service import translate
 from plans.access import user_language
@@ -88,7 +89,7 @@ async def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -
         id=repeat["_id"], book_id=repeat["book_id"], type=repeat["type"], category_id=repeat["category_id"],
         main_category=repeat["main_category"], sub_category=repeat["sub_category"],
         main_category_my=repeat.get("main_category_my"), sub_category_my=repeat.get("sub_category_my"),
-        amount=repeat["amount"], currency=Currency(repeat["currency"]), account_id=repeat.get("account_id"),
+        amount=repeat["amount"], currency=repeat["currency"], account_id=repeat.get("account_id"),
         description=repeat.get("description"), for_whom=list(repeat.get("for_whom") or []),
         added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
         paid_from_account_id=repeat.get("pay_from_account_id") if repeat.get("payer_user_id") == book.person["_id"] else None,
@@ -170,8 +171,10 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
         repeat = {**repeat, "payer_user_id": None, "pay_from_account_id": None}
 
     fields: Dict[str, Any] = {}
-    currency = body.currency.value if body.currency else repeat["currency"]
+    currency = body.currency or repeat["currency"]
     if body.currency:
+        if currency != repeat["currency"]:
+            currency_list.require_active(currency, book.person)  # a repeat can be moved only to a switched-on currency
         fields["currency"] = currency
     if body.amount is not None:
         fields["amount"] = body.amount

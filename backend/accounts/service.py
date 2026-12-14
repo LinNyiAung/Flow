@@ -16,6 +16,7 @@ from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.exc import IntegrityError
 
 import budget_alerts
+import currency_list
 from accounts.errors import refuse
 from category_defaults import CORRECTION_KEYS
 from families.book import Book, get_book, require_writable
@@ -118,6 +119,7 @@ async def list_for(user: dict) -> Dict[str, Any]:
 
 async def create(user: dict, name: str, kind: str, currency: str, opening_balance: float) -> Dict[str, Any]:
     name, kind = _name(user, name), _kind(user, kind)
+    currency_list.require_active(currency, user)  # no new account in a switched-off currency
     try:
         account_id = await accounts_db.create_account(user["personal_book_id"], kind, name, currency,
                                                       money(opening_balance))
@@ -141,6 +143,7 @@ async def update(user: dict, account_id: str, name: Optional[str], kind: Optiona
     try:
         async with get_book_money_lock(book_id):
             if currency is not None and currency != account["currency"]:
+                currency_list.require_active(currency, user)
                 if await accounts_db.has_entries(account_id):
                     refuse(user, 409, "account_has_entries")
                 fields["currency"] = currency
