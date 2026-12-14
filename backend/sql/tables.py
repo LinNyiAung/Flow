@@ -28,7 +28,6 @@ metadata = MetaData(naming_convention={
 TS = DateTime(timezone=True)
 WALL_CLOCK = DateTime(timezone=False)  # a local date and time, with no timezone
 MONEY = Numeric(18, 2)
-CURRENCIES = "('usd','mmk','thb')"
 
 
 def _user_fk(nullable: bool = False, ondelete: str = "CASCADE") -> Column:
@@ -64,7 +63,7 @@ users = Table(
     Column("plan_reminder_3d_for", TS),  # "your plan ends soon"
     Column("plan_reminder_last_for", TS),  # "your plan ends today"
     Column("has_claimed_free_trial", Boolean, nullable=False, server_default=text("false")),
-    Column("default_currency", Text, nullable=False, server_default="usd"),
+    Column("default_currency", Text, ForeignKey("currencies.code"), nullable=False, server_default="usd"),
     Column("language", Text, nullable=False, server_default="en"),
     Column("timezone", Text),  # the person's IANA zone, read from their phone; NULL: the default zone (tz_utils)
     Column("timezone_changed_at", TS),  # when timezone was last saved: it may change at most once per 24 hours
@@ -85,7 +84,6 @@ users = Table(
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)
     Column("created_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("subscription_type IN ('free','plus','pro')", name="subscription_type"),
-    CheckConstraint(f"default_currency IN {CURRENCIES}", name="default_currency"),
     CheckConstraint("language IN ('en','my')", name="language"),
     CheckConstraint("password_version >= 0", name="password_version"),
     CheckConstraint("char_length(suspended_reason) <= 500", name="suspended_reason_len"),
@@ -115,7 +113,7 @@ transactions = Table(
     Column("type", Text, nullable=False),
     Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a sub
     Column("amount", MONEY, nullable=False),
-    Column("currency", Text, nullable=False, server_default="usd"),
+    Column("currency", Text, ForeignKey("currencies.code"), nullable=False, server_default="usd"),
     Column("date", WALL_CLOCK, nullable=False),
     Column("description", Text),
     # The repeat that made this entry, or that it is the first entry of (a repeat's id is its first entry's id).
@@ -133,7 +131,6 @@ transactions = Table(
     Column("updated_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
     CheckConstraint("amount > 0 AND amount < 1e16", name="amount_positive_finite"),
-    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
 )
 Index("ix_transactions_book_date", transactions.c.book_id, transactions.c.date)
 Index("ix_transactions_book_type_date", transactions.c.book_id, transactions.c.type, transactions.c.date)
@@ -152,14 +149,13 @@ accounts = Table(
     _book_fk(index=False),
     Column("kind", Text, nullable=False),
     Column("name", Text, nullable=False),
-    Column("currency", Text, nullable=False),
+    Column("currency", Text, ForeignKey("currencies.code"), nullable=False),
     Column("opening_balance", MONEY, nullable=False, server_default="0"),
     Column("position", SmallInteger, nullable=False, server_default="0"),
     Column("archived_at", TS),
     Column("last_used_at", TS),  # the last personal entry or move created on it (the default account)
     Column("created_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("kind IN ('cash','mobile_wallet','bank','other','family_wallet')", name="kind"),
-    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
     CheckConstraint("opening_balance > -1e16 AND opening_balance < 1e16", name="opening_balance_finite"),
 )
 Index("ix_accounts_book_position", accounts.c.book_id, accounts.c.position)
@@ -265,7 +261,7 @@ repeats = Table(
     Column("type", Text, nullable=False),
     Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a sub
     Column("amount", MONEY, nullable=False),
-    Column("currency", Text, nullable=False),
+    Column("currency", Text, ForeignKey("currencies.code"), nullable=False),
     Column("account_id", Text, ForeignKey("accounts.id", ondelete="SET NULL"), index=True),
     Column("description", Text),
     Column("payer_user_id", Text, ForeignKey("users.id", ondelete="SET NULL"), index=True),
@@ -284,7 +280,6 @@ repeats = Table(
     Column("updated_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
     CheckConstraint("amount > 0 AND amount < 1e16", name="amount_positive_finite"),
-    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
     CheckConstraint("frequency IN ('daily','weekly','monthly','annually')", name="frequency"),
     CheckConstraint("status IN ('active','stopped','ended')", name="status"),
 )
@@ -305,7 +300,7 @@ goals = Table(
     Column("goal_type", Text, nullable=False),
     Column("status", Text, nullable=False, server_default="active"),
     Column("target_amount", MONEY, nullable=False),
-    Column("currency", Text, nullable=False, server_default="usd"),
+    Column("currency", Text, ForeignKey("currencies.code"), nullable=False, server_default="usd"),
     Column("target_date", Date),
     Column("achieved_at", TS),
     Column("created_at", TS, nullable=False, server_default=func.now()),
@@ -313,7 +308,6 @@ goals = Table(
     CheckConstraint("goal_type IN ('savings','debt_reduction','large_purchase')", name="goal_type"),
     CheckConstraint("status IN ('active','achieved')", name="status"),
     CheckConstraint("target_amount > 0 AND target_amount < 1e16", name="target_positive_finite"),
-    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
 )
 Index("ix_goals_book_status_currency", goals.c.book_id, goals.c.status, goals.c.currency)
 Index("ix_goals_status_target_date", goals.c.status, goals.c.target_date)
@@ -343,7 +337,7 @@ budgets = Table(
     Column("name", Text, nullable=False),
     Column("description", Text),
     Column("period", Text, nullable=False),
-    Column("currency", Text, nullable=False, server_default="usd"),
+    Column("currency", Text, ForeignKey("currencies.code"), nullable=False, server_default="usd"),
     Column("start_date", Date, nullable=False),
     Column("end_date", Date, nullable=False),  # the inclusive last day
     Column("total_budget", MONEY, nullable=False),
@@ -357,7 +351,6 @@ budgets = Table(
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("updated_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("period IN ('weekly','monthly','yearly','custom')", name="period"),
-    CheckConstraint(f"currency IN {CURRENCIES}", name="currency"),
     CheckConstraint("end_date >= start_date", name="dates_ordered"),
     CheckConstraint("total_budget >= 0 AND total_budget < 1e16", name="total_non_negative_finite"),
 )
@@ -407,7 +400,7 @@ notifications = Table(
     # The book the notice is about (a family book: the app opens it in Family mode); NULL: no book.
     _notice_link("book_id", "books"),
     Column("goal_name", Text),
-    Column("currency", Text),
+    Column("currency", Text, ForeignKey("currencies.code")),
     Column("is_read", Boolean, nullable=False, server_default=text("false")),
     Column("reminder_threshold", SmallInteger),
     Column("reminder_target_date", Date),
@@ -778,6 +771,21 @@ feedback = Table(
     CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="rating"),
 )
 Index("ix_feedback_created", feedback.c.created_at.desc())
+
+# The one list of currencies. `code` is lowercase and permanent; rows are never deleted (switching one off is `active`).
+# `aliases` are the words a reader maps to the code (K, ks, kyat). Every currency column references code.
+currencies = Table(
+    "currencies", metadata,
+    Column("code", Text, primary_key=True),
+    Column("symbol", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("name_my", Text),
+    Column("decimals", SmallInteger, nullable=False),
+    Column("position", SmallInteger, nullable=False),
+    Column("active", Boolean, nullable=False, server_default=text("true")),
+    Column("aliases", ARRAY(Text), nullable=False, server_default=text("'{}'")),
+    CheckConstraint("decimals BETWEEN 0 AND 4", name="decimals"),
+)
 
 # One row per category, main (parent_id NULL) or sub. The id is permanent; `key` is a fixed code word for the seeded
 # categories the code relies on (never shown or edited); name_my is the optional Myanmar name; icon is for mains.

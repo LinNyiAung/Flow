@@ -81,6 +81,7 @@ from plans_admin_routes import requests_router as upgrade_requests_admin_router
 from plans_admin_routes import router as plans_admin_router
 from plans_routes import plan_error_handler, router as plans_router
 import app_control
+import currency_list
 import tunables
 import text_overrides
 from text_admin_routes import router as text_admin_router
@@ -90,6 +91,7 @@ from user_admin_routes import admin_router as user_admin_router
 from category_admin_routes import router as category_admin_router
 from money_routes import router as money_router
 from broadcast_routes import router as broadcast_router
+from currency_routes import public_router as currency_public_router
 from app_control_routes import admin_router as app_control_admin_router, public_router as app_control_public_router
 from plans import periods, quota
 from plans import store as plan_store
@@ -122,6 +124,7 @@ app.include_router(upgrade_requests_admin_router)
 app.include_router(plans_router)
 app.include_router(app_control_admin_router)
 app.include_router(app_control_public_router)
+app.include_router(currency_public_router)
 app.include_router(text_admin_router)
 app.include_router(persona_admin_router)
 app.include_router(tunables_admin_router)
@@ -172,6 +175,13 @@ async def startup_db_client():
         print(f"⚠️ Could not load the text overrides at startup ({type(e).__name__}); will retry")
     app.state.text_overrides_refresh = text_overrides.start_refresh_loop()
 
+    # The currency list: same pattern. Until a load succeeds the built-in list (usd, mmk, thb) answers.
+    try:
+        await currency_list.load()
+    except Exception as e:
+        print(f"⚠️ Could not load currencies at startup ({type(e).__name__}); will retry")
+    app.state.currency_refresh = currency_list.start_refresh_loop(60)
+
     try:
         from scheduler import start_scheduler
         app.state.scheduler = start_scheduler()
@@ -192,6 +202,8 @@ async def shutdown_db_client():
         app.state.tunables_refresh.cancel()
     if hasattr(app.state, "text_overrides_refresh"):
         app.state.text_overrides_refresh.cancel()
+    if hasattr(app.state, "currency_refresh"):
+        app.state.currency_refresh.cancel()
     if hasattr(app.state, "scheduler"):
         app.state.scheduler.shutdown()
         print("🛑 Scheduler shut down successfully")
