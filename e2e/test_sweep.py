@@ -53,6 +53,9 @@ PUBLIC = {
     # Intentionally public: the app reads what is paused, maintenance and the announcement before sign-in (a token
     # is optional and only personalises the answer; see test_app_control.py section config).
     ("GET", "/api/app/config"),
+    # Intentionally public: the currency list (codes, symbols, names, decimals) holds nothing private; the app reads it
+    # before sign-in (see test_currencies.py).
+    ("GET", "/api/currencies"),
 }
 
 
