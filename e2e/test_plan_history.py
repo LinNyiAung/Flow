@@ -10,6 +10,8 @@ Sections:
     has not downgraded, a downgraded one, an expired trial, a claimed-and-free one, a clamp case), upgrades and checks
     the derived plan of each, the period rows, the schema guards, an up-down-up round trip and the foreign keys
     (Review Focus 5). It leaves the database at head: run nothing else against the stub at the same time.
+  store -- Task 2: backend/sql/plan_periods.py called directly: the closing rule, plan changes and reminder-stamp copying,
+    the trial claim, the expiry race, the job queries, reminder claims and the history with its admin names.
 """
 import asyncio
 import os
@@ -165,8 +167,184 @@ def migration_checks():
             check(ok and t.current_revision(conn) == at_head, "migration: the e2e database is left at head", out)
 
 
+def store_user(conn, uid):
+    conn.execute("INSERT INTO users (id, name, email, password) VALUES (%s, 't', %s, 'x')", (uid, f"{uid}@planhistory.test"))
+
+
+def store_admin(conn, aid):
+    conn.execute("INSERT INTO admins (id, name, email, password, role, created_at) VALUES (%s, 'Ada', %s, 'x', "
+                 "'super_admin', now())", (aid, f"{aid}@planhistory.test"))
+
+
+def store_rows(conn, uid):
+    cur = conn.execute("SELECT * FROM plan_periods WHERE user_id = %s ORDER BY starts_at, id", (uid,))
+    names = [c.name for c in cur.description]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+async def store_checks():
+    """Section "store" (Task 2): backend/sql/plan_periods.py called directly."""
+    from sqlalchemy.exc import IntegrityError
+    from sql.db import dispose_engine
+    try:
+        from sql import plan_periods as pp
+    except ImportError as e:
+        check(False, "store: backend/sql/plan_periods.py exists", e)
+        return
+
+    run = uuid.uuid4().hex[:6]
+    u = {k: f"ps-u{k}-{run}" for k in range(1, 16)}
+    A = f"ps-admin-{run}"
+    now = NOW
+    day = timedelta(days=1)
+    with t.connect() as conn:
+        try:
+            store_admin(conn, A)
+            for uid in u.values():
+                store_user(conn, uid)
+
+            # open_period, current, a second open period
+            p1 = await pp.open_period(u[1], "plus", "admin", now - day, None)
+            cur = await pp.current(u[1])
+            check(cur and cur["id"] == p1["id"] and cur["plan"] == "plus" and cur["ends_at"] is None,
+                  "store: open_period (lifetime plus) is the current period", cur)
+            try:
+                await pp.open_period(u[1], "pro", "admin", now, E)
+                check(False, "store: a second open period raises IntegrityError")
+            except IntegrityError:
+                check(True, "store: a second open period raises IntegrityError")
+
+            # close_current: replaced, and the closing rule for a lapsed period
+            c1 = await pp.close_current(u[1], now, "replaced", A)
+            check(c1 and c1["ended_at"] == now and c1["end_reason"] == "replaced" and c1["ended_by"] == A
+                  and await pp.current(u[1]) is None, "store: close_current closes at now with the reason and admin", c1)
+            check(await pp.close_current(u[1], now, "replaced", A) is None,
+                  "store: close_current with no current period returns None")
+            lapsed_end = now - timedelta(hours=1)
+            await pp.open_period(u[2], "plus", "admin", now - 3 * day, lapsed_end)
+            c2 = await pp.close_current(u[2], now, "ended_by_admin", A)
+            check(c2 and c2["end_reason"] == "expired" and c2["ended_at"] == lapsed_end and c2["ended_by"] is None,
+                  "store: a lapsed period closes 'expired' at its own ends_at, ended_by NULL", c2)
+
+            # change_plan: stamp copying
+            t1, t2, t3, t4, t5 = (now + timedelta(seconds=i) for i in range(1, 6))
+            q = await pp.open_period(u[3], "plus", "admin", now - 5 * day, E)
+            check(await pp.claim_reminder(q["id"], "soon", t1), "store: claim_reminder 'soon' on an open row is True")
+            n1 = await pp.change_plan(u[3], "pro", E, t2, A)
+            old = store_rows(conn, u[3])[0]
+            check(n1 and n1["plan"] == "pro" and n1["source"] == "admin" and n1["granted_by"] == A
+                  and n1["starts_at"] == t2 and n1["reminder_soon_at"] == t1 and old["end_reason"] == "replaced"
+                  and old["ended_by"] == A, "store: change_plan keeps the end date, copies the reminder stamp", n1)
+            n2 = await pp.change_plan(u[3], "pro", E + day, t3, A)
+            check(n2 and n2["reminder_soon_at"] is None and n2["reminder_last_at"] is None,
+                  "store: change_plan to a new end date starts with no reminder stamps", n2)
+            tr = await pp.open_period(u[4], "plus", "trial", now - day, E)
+            await pp.claim_reminder(tr["id"], "soon", t1)
+            n4 = await pp.change_plan(u[4], "plus", E, t2, A)
+            check(n4 and n4["reminder_soon_at"] is None and n4["source"] == "admin",
+                  "store: a stamp is not copied from a trial", n4)
+
+            # change_plan to Free, and the guard
+            before = store_rows(conn, u[3])
+            check(await pp.change_plan(u[3], "free", None, t4, A) is None, "store: change_plan to free returns None")
+            rows3 = store_rows(conn, u[3])
+            last = max(rows3, key=lambda r: r["ended_at"])
+            check(last["end_reason"] == "ended_by_admin" and last["ended_by"] == A and last["ended_at"] == t4
+                  and await pp.current(u[3]) is None, "store: free closes the current row 'ended_by_admin'", last)
+            check(await pp.change_plan(u[3], "free", None, t5, A) is None and store_rows(conn, u[3]) == rows3
+                  and len(rows3) == len(before), "store: free again changes no row")
+            try:
+                await pp.change_plan(u[3], "plus", now - timedelta(seconds=1), t5, A)
+                check(False, "store: a paid plan ending before now raises ValueError")
+            except ValueError:
+                check(store_rows(conn, u[3]) == rows3, "store: a paid plan ending before now raises ValueError, no change")
+
+            # claim_trial
+            check(await pp.claim_trial(u[5], now, E), "store: claim_trial on a person with no periods is True")
+            r5 = store_rows(conn, u[5])
+            check(len(r5) == 1 and (r5[0]["plan"], r5[0]["source"], r5[0]["ends_at"]) == ("plus", "trial", E)
+                  and r5[0]["ended_at"] is None, "store: the trial row is open plus/trial ending at ends_at", r5)
+            check(not await pp.claim_trial(u[5], now, E) and len(store_rows(conn, u[5])) == 1,
+                  "store: a second claim_trial is False, one trial row")
+            await pp.open_period(u[6], "pro", "admin", now - day, E)
+            check(not await pp.claim_trial(u[6], now, E) and len(store_rows(conn, u[6])) == 1,
+                  "store: claim_trial while a pro period runs is False, no trial row")
+            lapsed7 = now - timedelta(hours=2)
+            await pp.open_period(u[7], "plus", "admin", now - 3 * day, lapsed7)
+            check(await pp.claim_trial(u[7], now, E), "store: claim_trial over a lapsed period is True")
+            r7 = store_rows(conn, u[7])
+            check(len(r7) == 2 and r7[0]["end_reason"] == "expired" and r7[0]["ended_at"] == lapsed7
+                  and r7[1]["source"] == "trial" and r7[1]["ended_at"] is None,
+                  "store: the lapsed period is closed 'expired' at its ends_at and the trial is open", r7)
+            check(await pp.claim_trial(f"ps-nobody-{run}", now, E) is False, "store: claim_trial for no such user is False")
+
+            # job queries (before expiry below touches their rows)
+            mine = set(u.values())
+            await pp.open_period(u[10], "plus", "admin", now - 3 * day, now - timedelta(minutes=30))  # lapsed
+            await pp.open_period(u[11], "pro", "admin", now - day, None)  # lifetime
+            await pp.open_period(u[12], "pro", "admin", now - day, now + 20 * day)  # running
+            due = [d for d in await pp.due_to_expire(now) if d["_id"] in mine]
+            check({d["_id"] for d in due} == {u[10]}, "store: due_to_expire lists lapsed open rows only (not lifetime, "
+                  "running or closed)", [d["_id"] for d in due])
+            d = due[0] if due else {}
+            check(set(d) == {"_id", "period_id", "plan", "source", "ends_at", "language", "timezone"}
+                  and d.get("plan") == "plus" and d.get("language") == "en" and d.get("timezone") is None,
+                  "store: due_to_expire row shape", d)
+            await pp.open_period(u[13], "plus", "trial", now - day, now + day)  # trial in the window
+            await pp.open_period(u[14], "plus", "admin", now - day, now + 2 * day)  # paid in the window
+            await pp.open_period(u[15], "plus", "trial", now - day, now + 10 * day)  # trial outside it
+            soon_t = {d["_id"] for d in await pp.ending_soon(now, now + 3 * day, trial=True)} & mine
+            soon_p = {d["_id"] for d in await pp.ending_soon(now, now + 3 * day, trial=False)} & mine
+            check(soon_t == {u[13]} and soon_p == {u[14]}, "store: ending_soon splits trials from paid plans, in the window",
+                  (soon_t, soon_p))
+
+            # expiry races (Review Focus 2)
+            p9 = await pp.open_period(u[9], "plus", "admin", now - 3 * day, now - timedelta(minutes=10))
+            check(await pp.expire_if_unchanged(p9["id"], p9["ends_at"]), "store: expire_if_unchanged closes an unchanged row")
+            r9 = store_rows(conn, u[9])[0]
+            check(r9["ended_at"] == p9["ends_at"] and r9["end_reason"] == "expired" and r9["ended_by"] is None,
+                  "store: the expiry closes 'expired' at ends_at", r9)
+            check(not await pp.expire_if_unchanged(p9["id"], p9["ends_at"]), "store: a second expire_if_unchanged is False")
+            p8 = await pp.open_period(u[8], "plus", "admin", now - 3 * day, now - timedelta(hours=1))
+            new8 = await pp.change_plan(u[8], "plus", E, now, A)
+            check(not await pp.expire_if_unchanged(p8["id"], p8["ends_at"])
+                  and (await pp.current(u[8]))["id"] == new8["id"],
+                  "store: an admin change before the job's close wins; the job's close changes nothing")
+
+            # reminder claims
+            check(not await pp.claim_reminder(c2["id"], "soon", now), "store: claim_reminder on a closed row is False")
+            pr = await pp.open_period(u[1], "plus", "admin", now, now + 2 * day)  # u1 has no open period any more
+            won = await asyncio.gather(*[pp.claim_reminder(pr["id"], "last", now) for _ in range(4)])
+            check(sorted(won) == [False, False, False, True], "store: four concurrent claim_reminder give one True", won)
+
+            # history
+            await pp.change_plan(u[3], "plus", E, now + timedelta(seconds=10), A)  # one more row, open
+            hist = await pp.history(u[3])
+            # the view's order: ended_at DESC NULLS FIRST, starts_at DESC, id DESC
+            want_order = sorted(hist, key=lambda r: (r["ended_at"] is None, r["ended_at"] or now, r["starts_at"], r["id"]),
+                                reverse=True)
+            check(len(hist) == 4 and hist[0]["ended_at"] is None and hist == want_order
+                  and hist[-1]["starts_at"] == now - 5 * day,
+                  "store: history is newest first, the open row on top", [(r["plan"], r["ended_at"]) for r in hist])
+            check(all(r["granted_by_email"] == f"{A}@planhistory.test" and r["granted_by_name"] == "Ada"
+                      for r in hist if r["granted_by"] == A), "store: history carries the granting admin's name and e-mail")
+            ended = [r for r in hist if r["ended_by"] == A]
+            check(ended and all(r["ended_by_email"] == f"{A}@planhistory.test" for r in ended),
+                  "store: history carries the ending admin's e-mail")
+            conn.execute("DELETE FROM admins WHERE id = %s", (A,))
+            hist2 = await pp.history(u[3])
+            check(len(hist2) == len(hist) and all(r["granted_by_name"] is None and r["granted_by_email"] is None
+                                                  and r["ended_by_email"] is None for r in hist2),
+                  "store: after the admin is deleted the rows stay, with name and e-mail None")
+        finally:
+            conn.execute("DELETE FROM users WHERE id = ANY(%s)", (list(u.values()),))
+            conn.execute("DELETE FROM admins WHERE id = %s", (A,))
+            await dispose_engine()
+
+
 async def main():
     migration_checks()
+    await store_checks()
 
 
 if __name__ == "__main__":
