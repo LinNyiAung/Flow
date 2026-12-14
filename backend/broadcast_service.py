@@ -67,7 +67,6 @@ async def deliver(title: str, message: str, notification_type: str, target: str,
             "type": notification_type,
             "title": title,
             "message": message,
-            "goal_name": None,
             "currency": None,
             "created_at": now,
             "is_read": False

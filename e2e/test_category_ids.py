@@ -1129,14 +1129,14 @@ def section_readers():
 
         _backend_async(lambda: ns.analyze_unusual_spending(n["book"]))
         first = notices()
-        check(len(first) == 1 and first[0]["goal_name"] == food["id"] and food["name"] in first[0]["message"],
+        check(len(first) == 1 and first[0]["category_id"] == food["id"] and first[0]["label"] is None and food["name"] in first[0]["message"],
               "readers: an unusual-spending notice is keyed by the main's id and names the main",
-              [(x["goal_name"], x["message"]) for x in first])
+              [(x["category_id"], x["label"], x["message"]) for x in first])
         rename(food, f"Eating {tag}")
         _backend_async(lambda: ns.analyze_unusual_spending(n["book"]))
         check(len(notices()) == 1,
               "readers: an unusual-spending notice is not repeated after its main is renamed",
-              [(x["goal_name"], x["message"]) for x in notices()])
+              [(x["category_id"], x["message"]) for x in notices()])
         db.sql("DELETE FROM notifications WHERE user_id = %s", n["id"])
         db.sql("UPDATE users SET language = 'my' WHERE id = %s", n["id"])
         rename(food, f"Eating {tag}", f"စားသောက် {tag}")
@@ -1147,10 +1147,10 @@ def section_readers():
               [x["message"] for x in got])
         # the app's API gives the main's current English name, never the stored id
         def api_names(user, type_):
-            return [x["goal_name"] for x in c.get("/api/notifications", headers=user["h"]).json() if x["type"] == type_]
+            return [x["label"] for x in c.get("/api/notifications", headers=user["h"]).json() if x["type"] == type_]
 
         check(api_names(n, "unusual_spending") == [f"Eating {tag}"],
-              "readers: the notifications API shows an unusual-spending notice's goal_name as the main's current "
+              "readers: the notifications API shows an unusual-spending notice's label as the main's current "
               "English name (stored: the id)", api_names(n, "unusual_spending"))
         rename(food, f"Dining {tag}", f"စားသောက် {tag}")
         check(api_names(n, "unusual_spending") == [f"Dining {tag}"],
@@ -1183,10 +1183,10 @@ def section_readers():
 
         def remind():
             _backend_async(lambda: ns.payment_reminders_for_person(p["id"], date.today(), timezone.utc))
-            return db.sql("SELECT goal_name FROM notifications WHERE user_id = %s AND type = 'payment_reminder'",
+            return db.sql("SELECT category_id, label FROM notifications WHERE user_id = %s AND type = 'payment_reminder'",
                           p["id"])
         rows = remind()
-        check(len(rows) == 1 and rows[0]["goal_name"] == groc["id"]
+        check(len(rows) == 1 and rows[0]["category_id"] == groc["id"] and rows[0]["label"] is None
               and api_names(p, "payment_reminder") == [old_sub],
               "readers: a description-less payment reminder is stored by category id, and the API shows the "
               "category's English name", (rows, api_names(p, "payment_reminder")))

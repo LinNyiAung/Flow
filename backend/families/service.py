@@ -293,7 +293,7 @@ async def _notify(user_id: Optional[str], kind: str, key: str, subject: Dict[str
         lang = user_language(person)
         await notification_service.create_notification(
             user_id, kind, translate(f"{key}_title", lang), translate(f"{key}_msg", lang, **values),
-            goal_name=ref_name, links=subject)
+            label=ref_name, links=subject)
     except Exception:  # noqa: BLE001
         logger.exception("Could not send the %s notification", kind)
 

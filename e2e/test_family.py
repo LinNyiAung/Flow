@@ -2300,13 +2300,13 @@ def section_notifications():
         return {**u["h"], **(FAM if family else {})}
 
     def notes(uid, type_=None):
-        rows = db.sql("SELECT type, title, message, goal_id, budget_id, custom_insight_id, book_id, goal_name "
+        rows = db.sql("SELECT type, title, message, goal_id, budget_id, custom_insight_id, book_id, label "
                       "FROM notifications WHERE user_id = %s ORDER BY created_at, id", uid)
         return [r for r in rows if type_ is None or r["type"] == type_]
 
     def book_notes():
         """Every notice about the family book (book_id), whoever it went to."""
-        return db.sql("SELECT user_id, type, goal_name FROM notifications WHERE book_id = %s ORDER BY created_at, id", book)
+        return db.sql("SELECT user_id, type, label FROM notifications WHERE book_id = %s ORDER BY created_at, id", book)
 
     def api_notes(u, type_):
         """The person's notifications of this type as GET /api/notifications answers them."""
@@ -2530,7 +2530,7 @@ def section_notifications():
 
         p1, p2 = recurring(f"Milk {tag}", end=noon), recurring(f"Bread {tag}")
         n1 = run_recurring(p1)
-        kinds = {(n["type"], n["goal_name"]) for n in notes(D["id"]) if n["type"].startswith("recurring_")}
+        kinds = {(n["type"], n["label"]) for n in notes(D["id"]) if n["type"].startswith("recurring_")}
         check(n1 == 2 and kinds == {("recurring_transaction_created", f"Milk {tag}"),
                                     ("recurring_transaction_ended", f"Milk {tag}")},
               "notifications: Dad, who added the recurring entry, is told it was created and ended", (n1, kinds))
@@ -2541,7 +2541,7 @@ def section_notifications():
         check(others == [], "notifications: nobody but Dad (Mum included) gets the family's recurring notices", others)
         db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", d_mid)
         n2 = run_recurring(p2)
-        late = [n for n in book_notes() if n["goal_name"] == f"Bread {tag}"]
+        late = [n for n in book_notes() if n["label"] == f"Bread {tag}"]
         check(isinstance(n2, int) and n2 >= 2 and late == [], "notifications: once its adder is former, a recurring entry's notices go to nobody",
               (n2, late))
 

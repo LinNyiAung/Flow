@@ -33,7 +33,7 @@ class NotificationType(str, Enum):
     UPGRADE_REQUEST_DECLINED = "upgrade_request_declined"
     CUSTOM_INSIGHT_READY = "custom_insight_ready"
     CUSTOM_INSIGHT_FAILED = "custom_insight_failed"
-    FAMILY_INVITE = "family_invite"  # subject_id: the invite id, goal_name: the family name
+    FAMILY_INVITE = "family_invite"  # subject_id: the invite id, label: the family name
     FAMILY_INVITE_ACCEPTED = "family_invite_accepted"  # subject_id: the family id
     FAMILY_REMOVED = "family_removed"  # subject_id: the family id
     FAMILY_OWNER = "family_owner"  # subject_id: the family id (the owner's account was deleted; you own it now)
@@ -91,7 +91,9 @@ class NotificationResponse(BaseModel):
     # The notice's subject (the goal, budget, entry, custom insight, invite or family it is about: the one typed link
     # set); None when it has none or the thing was deleted.
     subject_id: Optional[str] = None
-    goal_name: Optional[str] = None
+    # What the notice is about in words; for a category-keyed notice the category's current English name.
+    label: Optional[str] = None
+    category_id: Optional[str] = None  # the category a category-keyed notice is about (unusual spending, a reminder)
     currency: Optional[str] = None  # NEW - add currency field
     created_at: datetime
     is_read: bool

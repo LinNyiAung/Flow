@@ -130,11 +130,11 @@ async def exists(user_id: Union[str, Iterable[str]], types: Union[str, Iterable[
                  budget_id: Optional[str] = None, transaction_id: Optional[str] = None,
                  repeat_id: Optional[str] = None, custom_insight_id: Optional[str] = None,
                  family_invite_id: Optional[str] = None, family_id: Optional[str] = None, book_id: Optional[str] = None,
-                 goal_name: Optional[str] = None, currency: Optional[str] = None, since: Optional[datetime] = None,
-                 no_subject: bool = False) -> bool:
+                 category_id: Optional[str] = None, label: Optional[str] = None, currency: Optional[str] = None,
+                 since: Optional[datetime] = None, no_subject: bool = False) -> bool:
     """De-duplication check: a notification of these type(s) exists for the user, or for any of the users given,
     optionally linked to this goal / budget / transaction / repeat / custom insight / invite / family / book, or with no
-    subject link at all (no_subject), with this name and currency, created at or after `since`."""
+    subject link at all (no_subject), with this category and/or label and this currency, created at or after `since`."""
     type_list = [types] if isinstance(types, str) else list(types)
     conds = [_owner(user_id), n.c.type.in_(type_list)]
     links = {"goal_id": goal_id, "budget_id": budget_id, "transaction_id": transaction_id,
@@ -143,8 +143,10 @@ async def exists(user_id: Union[str, Iterable[str]], types: Union[str, Iterable[
     conds.extend(n.c[link] == value for link, value in links.items() if value is not None)
     if no_subject:
         conds.extend(n.c[link].is_(None) for link in SUBJECT_LINKS)
-    if goal_name is not None:
-        conds.append(n.c.goal_name == goal_name)
+    if category_id is not None:
+        conds.append(n.c.category_id == category_id)
+    if label is not None:
+        conds.append(n.c.label == label)
     if currency is not None:
         conds.append(n.c.currency == currency)
     if since is not None:

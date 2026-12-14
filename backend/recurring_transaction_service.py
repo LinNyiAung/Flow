@@ -348,7 +348,7 @@ async def _process_repeat(
                 notification_type="recurring_transaction_created",
                 title="Recurring Transaction Created 🔄",
                 message=message,
-                goal_name=label,
+                label=label,
                 links={"transaction_id": last_new_id, "book_id": repeat["book_id"]},
             )
         except Exception as e:
@@ -361,7 +361,7 @@ async def _process_repeat(
                 notification_type="recurring_transaction_ended",
                 title="Recurring Transaction Ended 🏁",
                 message=f"Your recurring transaction '{label}' has reached its end date.",
-                goal_name=label,
+                label=label,
                 links={"repeat_id": repeat["_id"], "book_id": repeat["book_id"]},
             )
         except Exception as e:
@@ -428,7 +428,7 @@ async def stop_repeat(repeat: dict, today: date) -> bool:
                 notification_type="recurring_transaction_disabled",
                 title="Recurring Transaction Stopped 🛑",
                 message=f"Automatic creation has been stopped for '{label}'.",
-                goal_name=label,
+                label=label,
                 links={"repeat_id": repeat["_id"], "book_id": repeat["book_id"]},
             )
     except Exception as e:  # the repeat is stopped; a lost notice must not fail the request

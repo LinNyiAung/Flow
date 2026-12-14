@@ -13,6 +13,8 @@ Sections:
   guard -- no backend module but currency_list.py spells out a currency symbol or kind (Task 3).
   text -- the one amount format in the notices, the reader's currency names and the family breakdown's decimals, all
     from the list (Task 3).
+  notices -- notifications.goal_name became category_id and label (Task 4): the migration's split and round trip,
+    the API fields, no stale goal_name caller, the unusual-spending dedupe.
 
 Every section that inserts the test currency `xts` removes it (and what uses it) before it ends.
 """
@@ -812,7 +814,129 @@ def section_text():
             _wait_for_list(lambda d: "xts" not in d)
 
 
-SECTIONS = {"list": section_list, "rules": section_rules, "guard": section_guard, "text": section_text}
+# -------------------------------------------------------------------------------------------------------- notices
+REV_NOTICE_BEFORE = "e8a2c4f6b1d3"  # the revision the notification_label migration revises
+
+
+def section_notices():
+    """notifications.goal_name became category_id and label (Task 4): the migration's split and its round trip, the
+    API's fields, and the unusual-spending dedupe on category_id."""
+    import httpx
+    import test_plans as t  # noqa: E402  (alembic helper)
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:8]
+    made = []
+    cwd = os.getcwd()
+    cats = db.sql("SELECT id FROM categories WHERE parent_id IS NULL ORDER BY position LIMIT 2")
+    real_a, real_b = cats[0]["id"], cats[1]["id"]
+    try:
+        os.chdir(stubenv.BACKEND)
+        a = _person(c, tag, made, "N")
+        uid = a["id"]
+        ids = {k: str(uuid.uuid4()) for k in "abcdef"}
+        want_before = {"a": real_a, "b": real_b, "c": "rent", "d": real_a, "e": "Home", "f": None}
+        types = {"a": "unusual_spending", "b": "payment_reminder", "c": "payment_reminder", "d": "goal_progress",
+                 "e": "family_invite", "f": "goal_achieved"}
+        ok1, out1 = t.alembic("downgrade", REV_NOTICE_BEFORE)
+        check(ok1, "notices: downgrade to the revision before", out1)
+        try:
+            cols = {r["column_name"] for r in db.sql(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'notifications'")}
+            check("goal_name" in cols and "label" not in cols and "category_id" not in cols,
+                  "notices: after the downgrade the table has goal_name, not label and category_id", sorted(cols))
+            for k, i in ids.items():
+                _insert("notifications", id=i, user_id=uid, type=types[k], goal_name=want_before[k])
+        finally:
+            ok2, out2 = t.alembic("upgrade", "head")
+        check(ok2, "notices: upgrade to head with the six notices", out2)
+
+        def rows():
+            got = {r["id"]: r for r in db.sql("SELECT * FROM notifications WHERE user_id = %s", uid)}
+            return {k: (got[i]["category_id"], got[i]["label"]) for k, i in ids.items()}
+        got = rows()
+        want = {"a": (real_a, None), "b": (real_b, None), "c": (None, "rent"), "d": (None, real_a),
+                "e": (None, "Home"), "f": (None, None)}
+        check(got == want,
+              "notices: a and b (category notices keyed by a category id) get category_id; c, d (a goal notice) and e "
+              "get label; f has neither", got)
+        cols = {r["column_name"] for r in db.sql(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'notifications'")}
+        check("goal_name" not in cols and {"label", "category_id"} <= cols, "notices: goal_name is gone", sorted(cols))
+        fks = {r["conname"] for r in db.sql(
+            "SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = 'notifications'::regclass")}
+        check("fk_notifications_category_id_categories" in fks, "notices: category_id is a foreign key to categories",
+              sorted(fks))
+
+        # ---- the round trip gives goal_name back
+        ok3, out3 = t.alembic("downgrade", REV_NOTICE_BEFORE)
+        try:
+            back = {r["id"]: r["goal_name"] for r in db.sql("SELECT id, goal_name FROM notifications WHERE user_id = %s",
+                                                             uid)}
+            check(ok3 and {k: back.get(i) for k, i in ids.items()} == want_before,
+                  "notices: the downgrade gives goal_name back, equal to the original values for a to f",
+                  (out3[-200:], back))
+        finally:
+            ok4, out4 = t.alembic("upgrade", "head")
+        check(ok4 and rows() == want, "notices: upgrading again gives the same split", (out4[-200:], rows()))
+
+        # ---- the API: label is the category's current English name, category_id its id, no goal_name key
+        r = c.get("/api/notifications", headers=a["h"], params={"limit": 100})
+        items = r.json() if r.status_code == 200 else []
+        by_id = {i["id"]: i for i in items}
+        name_a = db.sql("SELECT name FROM categories WHERE id = %s", real_a)[0]["name"]
+        ia, ie = by_id.get(ids["a"], {}), by_id.get(ids["e"], {})
+        check(ia.get("label") == name_a and ia.get("category_id") == real_a,
+              "notices: the API shows notice a's label as the category's English name, and its category_id",
+              (name_a, ia))
+        check(ie.get("label") == "Home" and ie.get("category_id") is None,
+              "notices: a family-invite notice shows its label and no category_id", ie)
+        check(items and not any("goal_name" in i for i in items), "notices: no API item has a goal_name key")
+
+        # ---- create_notification refuses a stale goal_name caller
+        async def stale():
+            import notification_service as ns
+            try:
+                await ns.create_notification(uid, "goal_achieved", "T", "M", goal_name="x")
+            except TypeError:
+                return "TypeError"
+            return "accepted"
+        check(_backend_async(stale) == "TypeError", "notices: create_notification takes no goal_name any more")
+
+        # ---- dedupe: two unusual-spending runs on one main category and week make one notice
+        groc = _cat(GROC)
+        main_id = groc["parent_id"]
+        acc = str(uuid.uuid4())
+        _insert("accounts", id=acc, book_id=a["book"], kind="cash", name="Cash N", currency="usd")
+        now = datetime.now().replace(microsecond=0)
+        for back, amount in ((15, 10), (17, 10), (19, 10), (21, 10), (23, 10), (1, 900)):
+            _insert("transactions", id=str(uuid.uuid4()), book_id=a["book"], type="outflow", category_id=groc["id"],
+                    amount=Decimal(amount), currency="usd", date=now - timedelta(days=back), account_id=acc)
+        db.sql("DELETE FROM notifications WHERE user_id = %s", uid)
+
+        async def analyse():
+            import currency_list as cl
+            import notification_service as ns
+            import tunables
+            stubenv.patch_loaded_modules()
+            await cl.load()
+            await tunables.load()
+            await ns.analyze_unusual_spending(a["book"])
+            await ns.analyze_unusual_spending(a["book"])
+        _backend_async(analyse)
+        got = db.sql("SELECT category_id, label FROM notifications WHERE user_id = %s AND type = 'unusual_spending'", uid)
+        check(len(got) == 1 and got[0]["category_id"] == main_id and got[0]["label"] is None,
+              "notices: two unusual-spending runs on one main category and week make one notice, keyed by category_id",
+              got)
+    finally:
+        os.chdir(cwd)
+        t.alembic("upgrade", "head")
+        if made:
+            db.sql("DELETE FROM notifications WHERE user_id = ANY(%s)", made)
+            db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+
+
+SECTIONS = {"list": section_list, "rules": section_rules, "guard": section_guard, "text": section_text,
+            "notices": section_notices}
 
 def main():
     wanted = sys.argv[1:] or list(SECTIONS)

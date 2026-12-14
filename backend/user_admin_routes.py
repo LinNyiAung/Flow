@@ -168,7 +168,7 @@ async def message_user(body: MessageBody, user_id: str = Path(...),
     now = datetime.now(UTC)
     await notifications_db.insert_many([{
         "_id": str(uuid.uuid4()), "user_id": user_id, "type": body.notification_type, "title": body.title,
-        "message": body.message, "goal_name": None, "currency": None, "created_at": now, "is_read": False,
+        "message": body.message, "currency": None, "created_at": now, "is_read": False,
     }])
     # The notification is stored: a push that fails must not make this a 500 (the admin would send it twice).
     sent = 0

@@ -399,7 +399,10 @@ notifications = Table(
     _notice_link("family_id", "families"),
     # The book the notice is about (a family book: the app opens it in Family mode); NULL: no book.
     _notice_link("book_id", "books"),
-    Column("goal_name", Text),
+    # What the notice is about, in words (a goal or budget name, a family name, a repeat description), and, for a notice
+    # keyed by a category (unusual spending, a payment reminder of a category), that category (its dedupe key).
+    Column("label", Text),
+    Column("category_id", Text, ForeignKey("categories.id")),
     Column("currency", Text, ForeignKey("currencies.code")),
     Column("is_read", Boolean, nullable=False, server_default=text("false")),
     Column("reminder_threshold", SmallInteger),

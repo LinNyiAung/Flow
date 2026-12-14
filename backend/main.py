@@ -34,10 +34,9 @@ from chat_models import (
 
 from notification_models import FcmTokenRemove, FcmTokenUpdate, NotificationResponse, NotificationType, parse_notification_type
 from notification_service import (
-    CATEGORY_KEYED_TYPES,
     analyze_unusual_spending,
     notify_budget_started,
-    shown_goal_name,
+    shown_label,
     translate,
 )
 
@@ -1325,9 +1324,9 @@ async def get_notifications(
     try:
         notifications = await notifications_db.list_for_user(current_user["_id"], unread_only, limit)
 
-        # A category-keyed notice stores a category id in goal_name (its dedupe key); clients get the current English name
+        # A category-keyed notice stores a category id (its dedupe key); clients get the current English name as its label
         index = None
-        if any(n.get("type") in CATEGORY_KEYED_TYPES for n in notifications):
+        if any(n.get("category_id") for n in notifications):
             index = await load_category_index()
 
         results = []
@@ -1341,8 +1340,8 @@ async def get_notifications(
                     title=n.get("title") or "",
                     message=n.get("message") or "",
                     subject_id=n.get("subject_id"),
-                    goal_name=(shown_goal_name(index, n.get("goal_name")) if index is not None
-                               and n.get("type") in CATEGORY_KEYED_TYPES else n.get("goal_name")),
+                    label=shown_label(index, n) if index is not None else n.get("label"),
+                    category_id=n.get("category_id"),
                     currency=n.get("currency"),
                     created_at=n["created_at"],
                     is_read=bool(n.get("is_read", False)),

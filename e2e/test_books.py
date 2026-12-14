@@ -1266,7 +1266,7 @@ def section_notification_links():
                         async with transaction():  # a caller's transaction: it must survive the failed insert
                             sent = await ns.create_notification_from_key(
                                 P["book"], "budget_auto_created", "budget_auto_created_title",
-                                "budget_auto_created_msg", subject={"budget_id": raced}, goal_name=f"Raced {tag}",
+                                "budget_auto_created_msg", subject={"budget_id": raced}, notice_label=f"Raced {tag}",
                                 currency="usd", budget_name=f"Raced {tag}")
                             out["sent"] = len(sent)
                             out["after"] = await fetch_value(sa_select(1))  # the transaction still works

@@ -454,15 +454,12 @@ NOTIFICATION_LINKS: Dict[str, Optional[str]] = {
 }
 
 
-# Notice types whose stored goal_name can be a category id (a dedupe key), see shown_goal_name
-CATEGORY_KEYED_TYPES = ("unusual_spending", "payment_reminder")
-
-
-def shown_goal_name(index, goal_name: Optional[str]) -> Optional[str]:
-    """What a client sees as a notice's goal_name: the category's current English name when the stored value is a
-    category id, else the value unchanged (old English names, descriptions, goal names). index: sql.categories.load_index()."""
-    category = index.get(goal_name) if goal_name else None
-    return category.name if category is not None else goal_name
+def shown_label(index, notice: dict) -> Optional[str]:
+    """What a client sees as a notice's label: the category's current English name when the notice has a category_id
+    (it keeps no label of its own then), else its stored label. index: sql.categories.load_index()."""
+    category_id = notice.get("category_id")
+    category = index.get(category_id) if category_id else None
+    return category.name if category is not None else notice.get("label")
 
 
 async def create_notification(
@@ -470,12 +467,16 @@ async def create_notification(
     notification_type: str,
     title: str,
     message: str,
-    goal_name: Optional[str] = None,
+    label: Optional[str] = None,
+    category_id: Optional[str] = None,
     currency: Optional[str] = None,
     extra: Optional[dict] = None,
     links: Optional[Dict[str, Optional[str]]] = None,
 ) -> Optional[dict]:
     """Create a new notification (only if user has it enabled).
+
+    label: what the notice is about, in words (a goal or budget name, ...). category_id: for a notice keyed by a
+    category (its dedupe key); the notice shows the category's current name.
 
     links: the notice's typed links (sql.notifications.LINKS): its subject under the link its type names
     (NOTIFICATION_LINKS, e.g. {"budget_id": ...}) and the book it is about ({"book_id": ...}). A link whose row is
@@ -507,7 +508,8 @@ async def create_notification(
         "title": title,
         "message": message,
         **links,
-        "goal_name": goal_name,
+        "label": label,
+        "category_id": category_id,
         "currency": currency,
         "created_at": datetime.now(UTC),
         "is_read": False
@@ -530,14 +532,16 @@ async def create_notification(
         print(f"⚠️  User {user_id} has no signed-in device")
         return notification
 
-    if notification_type in CATEGORY_KEYED_TYPES:
+    shown = label
+    if category_id:
         from sql import categories as categories_db
-        goal_name = shown_goal_name(await categories_db.load_index(), goal_name)
+        shown = shown_label(await categories_db.load_index(), notification)
     fcm_data = {
         "notification_id": notification_id,
         "type": notification_type,
         "subject_id": subject_id or "",
-        "goal_name": goal_name or "",
+        "label": shown or "",
+        "category_id": category_id or "",
         "currency": currency or "",
     }
     if family:
@@ -584,24 +588,24 @@ async def create_person_notification_from_key(
     msg_key: str,
     *,
     links: Optional[Dict[str, Optional[str]]] = None,
-    goal_name: Any = None,
+    notice_label: Any = None,
     currency: Optional[str] = None,
     extra: Optional[dict] = None,
     **fmt: Any,
 ) -> Optional[dict]:
     """create_notification for one person, with the title and message rendered from NOTIFICATION_TRANSLATIONS in that
-    person's language. `goal_name` and the `fmt` values may be callables taking the language (e.g. a days phrase); the
-    templates' {goal_name} is the notification's goal_name. `links` as in create_notification. To tell everyone a
+    person's language. `notice_label` and the `fmt` values may be callables taking the language (e.g. a days phrase); the
+    templates' {goal_name} placeholder is the notification's label. `links` as in create_notification. To tell everyone a
     book's notice is for, use create_notification_from_key."""
     lang = await get_user_language(person_id)
-    name = _for_language(goal_name, lang)
+    name = _for_language(notice_label, lang)
     values = {"goal_name": name, **{k: _for_language(v, lang) for k, v in fmt.items()}}
     return await create_notification(
         user_id=person_id,
         notification_type=notification_type,
         title=translate(title_key, lang, **values),
         message=translate(msg_key, lang, **values),
-        goal_name=name,
+        label=name,
         currency=currency,
         extra=extra,
         links=links,
@@ -615,7 +619,7 @@ async def create_notification_from_key(
     msg_key: str,
     *,
     subject: Optional[Dict[str, str]] = None,
-    goal_name: Any = None,
+    notice_label: Any = None,
     currency: Optional[str] = None,
     extra: Optional[dict] = None,
     **fmt: Any,
@@ -635,7 +639,7 @@ async def create_notification_from_key(
         try:
             notification = await create_person_notification_from_key(
                 recipient, notification_type, title_key, msg_key,
-                links=links, goal_name=goal_name, currency=currency, extra=extra, **fmt,
+                links=links, notice_label=notice_label, currency=currency, extra=extra, **fmt,
             )
         except Exception as e:
             if not is_family:
@@ -647,7 +651,7 @@ async def create_notification_from_key(
     return sent
 
 
-async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float, goal_name: str):
+async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float, goal_label: str):
     """Check and create notifications based on goal progress"""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
@@ -660,17 +664,17 @@ async def check_goal_notifications(book_id: str, goal_id: str, old_progress: flo
             if milestone == 100:
                 await create_notification_from_key(
                     book_id, "goal_achieved", "goal_achieved_title", "goal_achieved_msg",
-                    subject={"goal_id": goal_id}, goal_name=goal_name, currency=currency,
+                    subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
                 )
             elif milestone in [25, 50, 75]:
                 emoji = "💪" if milestone == 25 else "🎯" if milestone == 50 else "🎉"
                 await create_notification_from_key(
                     book_id, "goal_progress", "goal_progress_title", "goal_progress_msg",
-                    subject={"goal_id": goal_id}, goal_name=goal_name, currency=currency, milestone=milestone,
+                    subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
                     emoji=emoji,
                 )
 
-async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_name: str):
+async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str):
     """Check for milestone amounts (every $1000 or 1M K)"""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
@@ -685,7 +689,7 @@ async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, 
         milestone_amount = new_milestone * milestone_interval
         await create_notification_from_key(
             book_id, "goal_milestone", "goal_milestone_title", "goal_milestone_msg",
-            subject={"goal_id": goal_id}, goal_name=goal_name, currency=currency,
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
             amount=currency_list.format_amount(milestone_amount, currency),
         )
 
@@ -747,7 +751,7 @@ async def goal_deadline_reminders_for_person(person_id: str, today: date, tz: tz
                     person_id, "goal_approaching_date", "goal_approaching_title",
                     "goal_approaching_msg_with_remaining" if remaining > 0 else "goal_approaching_msg_achieved",
                     links={"goal_id": goal_id, "book_id": book_id},
-                    goal_name=goal["name"],
+                    notice_label=goal["name"],
                     currency=currency,
                     extra={"reminder_threshold": threshold, "reminder_target_date": target_key},
                     days=lambda lang, d=days_remaining: _days_text(d, lang),
@@ -769,7 +773,7 @@ async def send_budget_alert(book_id: str, budget: dict, level: int, category_nam
     kind = "budget_threshold" if level == 80 else "budget_exceeded"
     await create_notification_from_key(
         book_id, kind, f"{kind}_title", f"{kind}_msg",
-        subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, label=budget_label,
+        subject={"budget_id": budget_id}, notice_label=budget_name, currency=currency, label=budget_label,
         budget_name=budget_name,
     )
 
@@ -803,7 +807,7 @@ async def budget_ending_reminders_for_person(person_id: str, today: date, tz: tz
                 person_id, "budget_ending_soon", "budget_ending_soon_title",
                 "budget_ending_today_msg" if days_until_end == 0 else "budget_ending_soon_msg",
                 links={"budget_id": budget_id, "book_id": book_id},
-                goal_name=budget_name,
+                notice_label=budget_name,
                 currency=budget.get("currency", "usd"),
                 budget_name=budget_name,
                 days=lambda lang, d=days_until_end: _days_text(d, lang),
@@ -858,7 +862,7 @@ async def notify_budget_now_active_once(budget: Dict) -> bool:
     currency = budget.get("currency", "usd")
     await create_notification_from_key(
         book_id, "budget_now_active", "budget_now_active_title", "budget_now_active_msg",
-        subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, budget_name=budget_name,
+        subject={"budget_id": budget_id}, notice_label=budget_name, currency=currency, budget_name=budget_name,
         amount=currency_list.format_amount(budget.get("total_budget") or 0, currency),
     )
     return True
@@ -868,7 +872,7 @@ async def notify_budget_started(book_id: str, budget_id: str, budget_name: str, 
     currency = await budgets_db.budget_currency(budget_id) or "usd"
     await create_notification_from_key(
         book_id, "budget_started", "budget_started_title", "budget_started_msg",
-        subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, budget_name=budget_name, period=period,
+        subject={"budget_id": budget_id}, notice_label=budget_name, currency=currency, budget_name=budget_name, period=period,
         amount=currency_list.format_amount(total_budget, currency),
     )
 
@@ -879,7 +883,7 @@ async def notify_budget_auto_created(book_id: str, budget_id: str, budget_name: 
     await create_notification_from_key(
         book_id, "budget_auto_created", "budget_auto_created_title",
         "budget_auto_created_msg_ai" if was_ai else "budget_auto_created_msg",
-        subject={"budget_id": budget_id}, goal_name=budget_name, currency=currency, budget_name=budget_name,
+        subject={"budget_id": budget_id}, notice_label=budget_name, currency=currency, budget_name=budget_name,
     )
 
 
@@ -938,7 +942,7 @@ async def check_large_transaction(book_id: str, transaction: Dict, user_spending
                 notification_type="large_transaction",
                 title=title,
                 message=message,
-                goal_name=f"Large {category} expense",
+                label=f"Large {category} expense",
                 currency=currency,
                 links={"transaction_id": transaction["_id"], "book_id": book_id},
             )
@@ -1010,10 +1014,10 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
             weekly_avg = last_month_by_category[main_id] / weeks_in_last_month
 
             if this_week_amount > weekly_avg * week_multiple and this_week_amount - weekly_avg > min_diff:
-                # The main's id is the dedupe key (goal_name is used for that only by these notices), so a rename
+                # The main's id is the dedupe key (category_id), so a rename
                 # doesn't repeat a notice
                 existing = await notifications_db.exists(
-                    person_id, "unusual_spending", goal_name=main_id, currency=currency, since=recent_notification_cutoff
+                    person_id, "unusual_spending", category_id=main_id, currency=currency, since=recent_notification_cutoff
                 )
 
                 if not existing:
@@ -1030,7 +1034,7 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
                         notification_type="unusual_spending",
                         title=title,
                         message=message,
-                        goal_name=main_id,
+                        category_id=main_id,
                         currency=currency,
                         links={"book_id": book_id},
                     )
@@ -1066,7 +1070,8 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
             # The pattern is the description, else the category (by id, so a rename keeps its reminder history); the
             # skip rule below reads the words the person sees (the description or the category's current name)
             words = (t.get("description") or "").lower().strip() or sub_category.lower().strip()
-            key = (t.get("description") or "").lower().strip() or t["category_id"]
+            description_key = (t.get("description") or "").lower().strip()
+            key = ("label", description_key) if description_key else ("category_id", t["category_id"])
 
             if len(words) < 3 or words in ["payment", "purchase", "expense"]:
                 continue
@@ -1079,7 +1084,7 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
                 "description": t.get("description") or sub_category or words
             })
 
-        for key, occurrences in recurring_patterns.items():
+        for (key_kind, key), occurrences in recurring_patterns.items():
             if len(occurrences) < 2:
                 continue
 
@@ -1103,7 +1108,7 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
                 continue
 
             existing = await notifications_db.exists(
-                person_id, "payment_reminder", goal_name=key, currency=currency, since=now - timedelta(days=7)
+                person_id, "payment_reminder", **{key_kind: key}, currency=currency, since=now - timedelta(days=7)
             )
             if existing:
                 continue
@@ -1119,7 +1124,7 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
                 notification_type="payment_reminder",
                 title=title,
                 message=message,
-                goal_name=key,
+                **{key_kind: key},
                 currency=currency,
                 links={"book_id": book_id},
             )
@@ -1141,7 +1146,7 @@ async def unusual_spending_for_person(person_id: str, today: date, tz: tzinfo) -
         await analyze_unusual_spending(book_id, tz)
 
 async def _notify_insights_generated(book_id: str, notification_type: str, title_key: str, msg_key: str,
-                                     goal_name_en: str, goal_name_my: str):
+                                     label_en: str, label_my: str):
     """The "insights ready" notice of a book, at most once per hour per book.
 
     The notice links its book (book_id): a family book's notice goes to every active account member, and the hourly
@@ -1155,7 +1160,7 @@ async def _notify_insights_generated(book_id: str, notification_type: str, title
 
     await create_notification_from_key(
         book_id, notification_type, title_key, msg_key,
-        goal_name=lambda lang: goal_name_en if lang == "en" else goal_name_my,
+        notice_label=lambda lang: label_en if lang == "en" else label_my,
         currency=None,
     )
 
