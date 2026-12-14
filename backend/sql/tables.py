@@ -864,7 +864,8 @@ Index("ix_payments_paid_at", payments.c.paid_at)
 plan_periods = Table(
     "plan_periods", metadata,
     Column("id", Text, primary_key=True),
-    _user_fk(),
+    # No plain user_id index: ix_plan_periods_user_ended below already leads with user_id.
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
     Column("plan", Text, nullable=False),
     Column("source", Text, nullable=False),
     Column("starts_at", TS, nullable=False),
