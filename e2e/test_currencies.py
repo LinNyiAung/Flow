@@ -9,6 +9,7 @@ Sections:
 
 Every section that inserts the test currency `xts` removes it (and what uses it) before it ends.
 """
+import asyncio
 import os
 import sys
 import time
@@ -158,6 +159,26 @@ def _downgrade_with_data():
         db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+def _notice_currencies():
+    import test_plans as t  # noqa: E402
+    uid = f"cur-nt-{uuid.uuid4().hex[:8]}"
+    try:
+        db.sql("INSERT INTO users (id, name, email, password) VALUES (%s, 'Cur', %s, 'x')", uid, f"{uid}@example.com")
+        ok1, out1 = t.alembic("downgrade", REV_BEFORE)
+        ids = {}
+        for cur in ("MMK", "sgd", "thb"):
+            ids[cur] = str(uuid.uuid4())
+            _insert("notifications", id=ids[cur], user_id=uid, type="goal_achieved", currency=cur)
+        ok2, out2 = t.alembic("upgrade", "head")
+        check(ok1 and ok2, "notice currencies: downgrade then upgrade succeed with stray notice currencies", out1 + out2)
+        got = {cur: db.sql("SELECT currency FROM notifications WHERE id = %s", i)[0]["currency"] for cur, i in ids.items()}
+        check(got == {"MMK": "mmk", "sgd": None, "thb": "thb"},
+              "notice currencies: 'MMK' becomes 'mmk', an unknown 'sgd' becomes NULL, 'thb' is kept", got)
+    finally:
+        t.alembic("upgrade", "head")
+        db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
 def _endpoint():
     r = _get_list()
     body = r.json() if r.status_code == 200 else {}
@@ -174,6 +195,7 @@ def _endpoint():
 
 def _reload():
     try:
+        db.sql("DELETE FROM currencies WHERE code = 'xts'")
         db.sql("INSERT INTO currencies (code, symbol, name, name_my, decimals, position, active, aliases) "
                "VALUES ('xts', 'X', 'Test Currency', NULL, 2, 9, false, '{}')")
         found = None
@@ -209,17 +231,38 @@ def _helpers():
     # Before the first load the built-in list answers (Review Focus 1): reset the cache to the built-ins.
     saved = cl._items
     try:
-        cl._items = cl.BUILT_IN
-        check(cl.get("thb").symbol == "฿" and cl.codes() == ("mmk", "usd", "thb"),
+        cl._set([cl.CurrencyInfo("xts", "X", "Test Currency", None, 2, 9, True, ())])
+        check(cl.get("thb") is None and cl.codes() == ("xts",), "helpers: a loaded list replaces the built-ins")
+        cl._reset()
+        check(cl.get("thb").symbol == "฿" and cl.codes() == ("mmk", "usd", "thb")
+              and cl.format_amount(1000, "mmk") == "K1,000",
               "helpers: before the first load the built-in list answers")
+
+        import sql.currencies as currencies_db
+        real = currencies_db.all_rows
+
+        async def failing():
+            raise RuntimeError("database down")
+        cl._set([cl.CurrencyInfo("xts", "X", "Test Currency", None, 2, 9, True, ())])
+        currencies_db.all_rows = failing
+        try:
+            try:
+                asyncio.run(cl.load())
+                raised = False
+            except RuntimeError:
+                raised = True
+        finally:
+            currencies_db.all_rows = real
+        check(raised and cl.codes() == ("xts",), "helpers: a failing load keeps the current list", cl.codes())
     finally:
-        cl._items = saved
+        cl._set(saved)
     check(cl.CurrencyNotAvailable("xts").code == "xts", "helpers: CurrencyNotAvailable carries its code")
 
 
 def section_list():
     _migration()
     _downgrade_with_data()
+    _notice_currencies()
     _endpoint()
     _reload()
     _helpers()

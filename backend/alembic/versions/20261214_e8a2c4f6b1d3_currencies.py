@@ -55,6 +55,14 @@ def upgrade() -> None:
     for table, column in _CHECKED:
         name = 'default_currency' if column == 'default_currency' else 'currency'
         op.drop_constraint(op.f(f'ck_{table}_{name}'), table, type_='check')
+    # notifications.currency had no check: normalise what the new key would refuse (never fails, prints the counts).
+    conn = op.get_bind()
+    lowered = conn.execute(sa.text(
+        "UPDATE notifications SET currency = lower(currency) WHERE currency <> lower(currency)")).rowcount
+    cleared = conn.execute(sa.text(
+        "UPDATE notifications SET currency = NULL WHERE currency IS NOT NULL "
+        "AND currency NOT IN (SELECT code FROM currencies)")).rowcount
+    print(f"currencies: notifications.currency lower-cased on {lowered} row(s), cleared on {cleared} row(s)")
     for table, column in _LINKED:
         op.create_foreign_key(op.f(f'fk_{table}_{column}_currencies'), table, 'currencies', [column], ['code'])
 

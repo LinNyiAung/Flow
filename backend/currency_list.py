@@ -38,6 +38,11 @@ _items: Tuple[CurrencyInfo, ...] = BUILT_IN  # the cache, in position order (tes
 _by_code: Dict[str, CurrencyInfo] = {i.code: i for i in BUILT_IN}
 
 
+def _reset() -> None:
+    """Back to the built-in list, as before any load."""
+    _set(BUILT_IN)
+
+
 class CurrencyNotAvailable(Exception):
     """A switched-off (or unknown) currency was named where only a switched-on one is allowed."""
 
