@@ -51,7 +51,8 @@ The same project folds in a smaller review finding: `notifications.goal_name` ho
 
 ## Anti-goals
 
-- A currency's entries changing amount, rounding or symbol after the move. Every amount must show exactly as before.
+- A currency's entries changing amount, rounding or symbol after the move. Every amount the app shows must look
+  exactly as before (the two server outputs that disagreed with the app are aligned to it, see "Builder's calls").
 - The app breaking or showing `$` for kyat when it can't reach the server.
 - A switched-off currency making old entries, budgets, goals, accounts or repeats fail to load, edit or delete.
 
@@ -185,6 +186,12 @@ Server and app ship together (as in the last projects):
 - Where Myanmar currency names show: the app (and the admin panel shows English). Server-written text keeps what it
   does today: AI prompts and replies use the codes (USD, MMK, THB) and symbols; notices and PDFs use symbols and codes.
 - The notification migration tests type and category id together; `goal_name` is dropped with no API alias.
+- One way to write an amount, server and app alike: symbol first, then the number with the currency's decimals
+  (`K1,000`, `$12.50`, `฿300.00`). Stored amounts never change. Two server outputs change shape to match: the
+  PDF report and the repeat "created" notice showed kyat with 2 decimals (`K1,000.00`), and notices wrote kyat as
+  `1,000 K`; both now show `K1,000` like the app.
+- The server's list cache reloads every 60 seconds (the Numbers & times pattern), so a developer change needs no
+  restart; the spec's "plus restart" is not required.
 - The app fetches the list once per start with a plain GET (no version or ETag). A developer switch-off reaches a phone
   at its next start; the server refuses anything not allowed in the meantime.
 - Also left to the builder: where the server module lives, how the app stores its saved copy, the migration's
