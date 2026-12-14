@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from plan_fixture import set_plan_sql, move_plan_end_sql  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
 import openai  # noqa: E402
@@ -48,7 +49,7 @@ async def main():
     # control: same user but lifetime premium (no expiry)
     for label, expiry in (("trial user (has expiry)", u.get("subscription_expires_at") or datetime.now(UTC) + timedelta(days=20)),
                           ("lifetime premium (no expiry)", None)):
-        await U.update_one({"_id": A}, {"$set": {"subscription_type": "plus", "subscription_expires_at": expiry}})
+        set_plan_sql(A, "plus", expiry)
         await I.delete_many({"user_id": A})
         await stubenv.run_local_job("weekly_insights", BOOK_A)
         n = await I.count_documents({"user_id": A, "insight_type": "weekly"})
@@ -56,7 +57,7 @@ async def main():
         # One insight per user per period (the insight_weekly provider chain), not one per provider.
         rec(f"weekly insight job generated exactly one insight for {label}", "PASS" if n == 1 else "BUG",
             f"{n} insight docs")
-    await U.update_one({"_id": A}, {"$set": {"subscription_expires_at": datetime.now(UTC) + timedelta(days=20)}})
+    move_plan_end_sql(A, datetime.now(UTC) + timedelta(days=20))
 
 
 asyncio.run(main())

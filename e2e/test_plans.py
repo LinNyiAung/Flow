@@ -245,6 +245,7 @@ def migration_checks():
 
 def behaviour_checks():
     """The renamed plan checks keep behaviour: plus and pro are the paid plans, free is not, an expired paid user is free."""
+    from plan_fixture import set_plan_sql
     c = httpx.Client(base_url="http://127.0.0.1:8765", timeout=60)
     db = __import__("pgcompat").get_db()
     now = datetime.now(UTC)
@@ -252,7 +253,9 @@ def behaviour_checks():
     def user(tag, sub, expires=None):
         email = f"pl-{tag}-{uuid.uuid4().hex[:5]}@example.com"
         c.post("/api/auth/register", json={"name": tag, "email": email, "password": "secret123"})
-        db.users.update_one({"email": email}, {"$set": {"is_verified": True, "subscription_type": sub, "subscription_expires_at": expires}})
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+        if sub != "free":
+            set_plan_sql(db.users.find_one({"email": email})["_id"], sub, expires)
         token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
         return email, {"Authorization": f"Bearer {token}"}
 

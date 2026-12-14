@@ -16,6 +16,7 @@ os.environ.setdefault("E2E_FAKE_AI", "1")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
 
@@ -3240,10 +3241,9 @@ async def chat_checks():
         AD = admin_login(c, made["admin"])
         admin_reset(c, AD)
         r = c.post("/api/auth/register", json={"name": "T8 Chat", "email": email, "password": pw})
-        db.users.update_one({"email": email}, {"$set": {
-            "is_verified": True, "subscription_type": "plus",
-            "subscription_expires_at": datetime.now(UTC) + timedelta(days=30)}})
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
         uid = db.users.find_one({"email": email})["_id"]
+        set_plan_sql(uid, "plus", in_days(30))
         U = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"email": email, "password": pw}).json()["access_token"]}
         r = c.post("/api/transactions", headers=U, json={
             "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 12.5,
@@ -3505,10 +3505,9 @@ async def insight_checks():
     def premium_user(label, with_tx=True):
         email, pw = f"t9-{label}-{uuid.uuid4().hex[:6]}@example.com", "T9InsightPass123"
         c.post("/api/auth/register", json={"name": f"T9 {label}", "email": email, "password": pw})
-        db.users.update_one({"email": email}, {"$set": {
-            "is_verified": True, "subscription_type": "plus",
-            "subscription_expires_at": datetime.now(UTC) + timedelta(days=30)}})
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
         uid = db.users.find_one({"email": email})["_id"]
+        set_plan_sql(uid, "plus", in_days(30))
         uids.append(uid)
         hdr = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"email": email, "password": pw}).json()["access_token"]}
         if with_tx:
@@ -3897,10 +3896,9 @@ async def budget_checks():
     def premium_user(label, n_tx=12):
         email, pw = f"t10-{label}-{uuid.uuid4().hex[:6]}@example.com", "T10BudgetPass123"
         c.post("/api/auth/register", json={"name": f"T10 {label}", "email": email, "password": pw})
-        db.users.update_one({"email": email}, {"$set": {
-            "is_verified": True, "subscription_type": "plus",
-            "subscription_expires_at": datetime.now(UTC) + timedelta(days=30)}})
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
         uid = db.users.find_one({"email": email})["_id"]
+        set_plan_sql(uid, "plus", in_days(30))
         uids.append(uid)
         hdr = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"email": email, "password": pw}).json()["access_token"]}
         for i in range(n_tx):
@@ -4234,10 +4232,9 @@ async def transaction_checks():
     def premium_user(label):
         email, pw = f"t11-{label}-{uuid.uuid4().hex[:6]}@example.com", "T11TxPass123"
         c.post("/api/auth/register", json={"name": f"T11 {label}", "email": email, "password": pw})
-        db.users.update_one({"email": email}, {"$set": {
-            "is_verified": True, "subscription_type": "plus",
-            "subscription_expires_at": datetime.now(UTC) + timedelta(days=30)}})
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
         uid = db.users.find_one({"email": email})["_id"]
+        set_plan_sql(uid, "plus", in_days(30))
         uids.append(uid)
         hdr = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"email": email, "password": pw}).json()["access_token"]}
         return uid, hdr
@@ -4670,10 +4667,9 @@ async def usage_stats_checks():
         AD = admin_login(c, made["admin"])
         admin_reset(c, AD)
         c.post("/api/auth/register", json={"name": "T12 Usage", "email": email, "password": pw})
-        db.users.update_one({"email": email}, {"$set": {
-            "is_verified": True, "subscription_type": "plus",
-            "subscription_expires_at": datetime.now(UTC) + timedelta(days=30)}})
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
         uid = db.users.find_one({"email": email})["_id"]
+        set_plan_sql(uid, "plus", in_days(30))
         U = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"email": email, "password": pw}).json()["access_token"]}
 
         def stats():

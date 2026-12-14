@@ -29,6 +29,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
 
@@ -301,8 +302,8 @@ def _person(c, tag, made, name):
     """A registered, verified Plus person (a family can be made): {id, h, book}."""
     email = f"cur-{name.lower()}-{tag}@example.com"
     c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
-    db.sql("UPDATE users SET is_verified = true, subscription_type = 'plus', subscription_expires_at = now() + "
-           "interval '30 days', trial_ends_at = NULL WHERE email = %s", email)
+    db.sql("UPDATE users SET is_verified = true WHERE email = %s", email)
+    set_plan_sql(db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"], "plus", in_days(30))
     token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
     uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
     made.append(uid)

@@ -12,6 +12,8 @@ Sections:
     (Review Focus 5). It leaves the database at head: run nothing else against the stub at the same time.
   store -- Task 2: backend/sql/plan_periods.py called directly: the closing rule, plan changes and reminder-stamp copying,
     the trial claim, the expiry race, the job queries, reminder claims and the history with its admin names.
+  fixture -- Task 3: e2e/plan_fixture.py (set_plan_sql, move_plan_end_sql, mark_trial_claimed_sql, periods_of) and the
+    pgcompat refusal of plan fields in users writes.
 """
 import asyncio
 import os
@@ -342,9 +344,93 @@ async def store_checks():
             await dispose_engine()
 
 
+def fixture_checks():
+    """Section "fixture" (Task 3): e2e/plan_fixture.py and the pgcompat guard."""
+    import pgcompat
+    try:
+        import plan_fixture as pf
+    except ImportError as e:
+        check(False, "fixture: e2e/plan_fixture.py exists", e)
+        return
+
+    run = uuid.uuid4().hex[:6]
+    u = f"pf-u-{run}"
+    day, hour = timedelta(days=1), timedelta(hours=1)
+    with t.connect() as conn:
+        try:
+            store_user(conn, u)
+
+            pf.set_plan_sql(u, "plus", E)
+            check(derived(conn, [u])[u] == ("plus", E, None, False), "fixture: a paid plan with an end", derived(conn, [u]).get(u))
+            old = conn.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
+                               "FROM users WHERE id = %s", (u,)).fetchone()
+            check(old == ("plus", E, None, False), "fixture: the old columns are mirrored", old)
+
+            pf.set_plan_sql(u, "plus", E, trial=True)
+            check(derived(conn, [u])[u] == ("plus", E, E, True), "fixture: a trial", derived(conn, [u]).get(u))
+            old = conn.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
+                               "FROM users WHERE id = %s", (u,)).fetchone()
+            check(old == ("plus", E, E, True), "fixture: a trial mirrors the old columns", old)
+
+            pf.set_plan_sql(u, "free")
+            check(derived(conn, [u])[u] == ("free", None, None, True),
+                  "fixture: free after a trial keeps the claim (closed trial marker)", derived(conn, [u]).get(u))
+            old = conn.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
+                               "FROM users WHERE id = %s", (u,)).fetchone()
+            check(old == ("free", None, None, True), "fixture: free mirrors the old columns", old)
+
+            pf.set_plan_sql(u, "pro", NOW - day)
+            got = derived(conn, [u])[u]
+            check(got[:3] == ("pro", NOW - day, None), "fixture: a paid plan whose end has passed", got)
+
+            pf.set_plan_sql(u, "plus", E)
+            n = pf.move_plan_end_sql(u, NOW - hour)
+            old = conn.execute("SELECT subscription_expires_at FROM users WHERE id = %s", (u,)).fetchone()[0]
+            check(n == 1 and derived(conn, [u])[u][1] == NOW - hour and old == NOW - hour,
+                  "fixture: move_plan_end_sql moves the end in the period and the column", (n, old))
+            check(pf.move_plan_end_sql(f"nobody-{run}", NOW) == 0, "fixture: move_plan_end_sql on nobody updates 0")
+
+            pf.set_plan_sql(u, "free", NOW - day)
+            got = derived(conn, [u])[u]
+            check(got[0] == "free" and got[1] == NOW - day, "fixture: free with a past end", got)
+
+            for bad, why in ((("free", NOW + day), "free with a future end"), (("plus", None, True), "a trial without an end"),
+                             (("free", NOW + day, True), "a free trial"), (("gold", E), "an unknown plan")):
+                try:
+                    pf.set_plan_sql(u, *bad)
+                    raised = False
+                except ValueError:
+                    raised = True
+                check(raised, f"fixture: set_plan_sql refuses {why}")
+
+            pf.set_plan_sql(u, "plus", E)
+            pf.mark_trial_claimed_sql(u)
+            pf.mark_trial_claimed_sql(u)
+            check(derived(conn, [u])[u] == ("plus", E, None, True) and len(pf.periods_of(u)) == 2,
+                  "fixture: mark_trial_claimed_sql adds one closed trial marker, once", [(p["plan"], p["source"]) for p in pf.periods_of(u)])
+            check(pf.periods_of(u)[0]["ended_at"] is None, "fixture: periods_of lists the open period first")
+
+            try:
+                pgcompat.get_db().users.update_one({"_id": u}, {"$set": {"subscription_type": "plus"}})
+                raised = False
+            except NotImplementedError as e:
+                raised = "plan_fixture" in str(e)
+            check(raised, "fixture: pgcompat refuses a plan field in a users $set")
+            try:
+                pgcompat.get_db().users.insert_one({"_id": f"{u}-x", "name": "t", "email": f"{u}-x@planhistory.test",
+                                                    "password": "x", "subscription_type": "plus"})
+                raised = False
+            except NotImplementedError:
+                raised = True
+            check(raised, "fixture: pgcompat refuses a plan field in a users insert")
+        finally:
+            conn.execute("DELETE FROM users WHERE id = ANY(%s)", ([u, f"{u}-x"],))
+
+
 async def main():
     migration_checks()
     await store_checks()
+    fixture_checks()
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, UTC
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from plan_fixture import set_plan_sql, move_plan_end_sql  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
 import httpx  # noqa: E402
@@ -40,9 +41,10 @@ def check(ok, name, detail=""):
 def user(tag, sub="free", expires=None, lang="en", fcm=None):
     email = f"px-{tag}-{uuid.uuid4().hex[:5]}@example.com"
     c.post("/api/auth/register", json={"name": tag, "email": email, "password": "secret123"})
-    db.users.update_one({"email": email}, {"$set": {"is_verified": True, "subscription_type": sub, "subscription_expires_at": expires,
-                                                   "language": lang}})
+    db.users.update_one({"email": email}, {"$set": {"is_verified": True, "language": lang}})
     u = db.users.find_one({"email": email})
+    if sub != "free":
+        set_plan_sql(u["_id"], sub, expires)
     if fcm:  # a signed-in device
         db.sql("INSERT INTO user_devices (id, user_id, token, session_expires_at) VALUES (%s, %s, %s, %s)",
                str(uuid.uuid4()), u["_id"], fcm, datetime.now(UTC) + timedelta(days=30))
@@ -79,7 +81,7 @@ real_downgrade = ss.users_db.downgrade_if_unchanged
 async def downgrade_after_admin_extension(user_id, stored_expiry, ended_at):
     # An admin extends 'race' after the job read it but before its conditional update lands.
     if user_id == race:
-        db.users.update_one({"_id": race}, {"$set": {"subscription_expires_at": now + timedelta(days=30)}})
+        move_plan_end_sql(race, now + timedelta(days=30))
     return await real_downgrade(user_id, stored_expiry, ended_at)
 
 pushes = []
@@ -144,7 +146,7 @@ check(st.get("paid_users") == truth_p and st.get("free_users") == truth_f and tr
       f"admin stats: paid {st.get('paid_users')} (plus {st.get('plus_users')} + pro {st.get('pro_users')}) + free {st.get('free_users')} = total {st.get('total_users')}")
 bs = c.get("/api/admin/broadcast-stats", headers=AD).json()
 check(bs.get("paid_users") == truth_p and bs.get("free_users") == truth_f, "broadcast reach counts use the same rule", json.dumps(bs))
-db.users.update_one({"_id": active}, {"$set": {"subscription_expires_at": now - timedelta(minutes=5)}})  # expired, job not run yet
+move_plan_end_sql(active, now - timedelta(minutes=5))  # expired, job not run yet
 bs2 = c.get("/api/admin/broadcast-stats", headers=AD).json()
 check(bs2.get("paid_users") == truth_p - 1 and bs2.get("free_users") == truth_f + 1, "a just-expired user moves from paid to free in admin counts before the job runs")
 

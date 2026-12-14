@@ -111,10 +111,10 @@ def _person(c, language="en"):
     db = pgcompat.get_db()
     email = f"live-ai-{uuid.uuid4().hex[:8]}@example.com"
     c.post("/api/auth/register", json={"name": "Live", "email": email, "password": "secret123"})
-    db.sql("UPDATE users SET is_verified = true, subscription_type = 'plus', language = %s, "
-           "subscription_expires_at = now() + interval '30 days', trial_ends_at = NULL WHERE lower(email) = %s",
-           language, email)
+    from plan_fixture import in_days, set_plan_sql
+    db.sql("UPDATE users SET is_verified = true, language = %s WHERE lower(email) = %s", language, email)
     uid = db.sql("SELECT id FROM users WHERE lower(email) = %s", email)[0]["id"]
+    set_plan_sql(uid, "plus", in_days(30))
     tok = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
     c.put("/api/auth/currency", headers=h, json={"default_currency": "mmk"})

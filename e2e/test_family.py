@@ -31,6 +31,7 @@ from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, move_plan_end_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
 
@@ -254,8 +255,7 @@ def _registrar(c, tag, made):
         uid = db.users.find_one({"email": email})["_id"]
         made.append(uid)
         expires = datetime.now(UTC) + timedelta(days=30) if plan != "free" else None
-        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = %s, trial_ends_at = NULL WHERE id = %s",
-               plan, expires, uid)
+        set_plan_sql(uid, plan, expires)
         return {"id": uid, "email": email, "name": name, "h": {"Authorization": f"Bearer {token}"},
                 "book": _personal_book(uid)}
     return register
@@ -556,7 +556,7 @@ def section_family_rules():
         r = c.post(f"/api/family/invites/{inv_g.get('id')}/accept", headers=G["h"])
         g_mid = (fam(G).json().get("me") or {}).get("member_id")
         check(r.status_code == 200 and g_mid, "family rules: a member joins the Pro family", f"{r.status_code} {r.text[:200]}")
-        db.sql("UPDATE users SET subscription_expires_at = now() - interval '1 minute' WHERE id = %s", X["id"])
+        move_plan_end_sql(X["id"], in_days(-1 / 1440))
         vx = fam(X).json()
         check((vx.get("family") or {}).get("read_only") is True, "family rules: the owner's plan lapsed, so the family is read-only",
               vx.get("family"))
@@ -593,7 +593,7 @@ def section_family_rules():
               "family rules: ownership is handed over; the old owner becomes admin", f"{r.status_code} {vb.get('me')}")
         check((vb.get("family") or {}).get("read_only") is True and vb.get("limits") == {"max_members": 0, "max_placeholders": 0},
               "family rules: with a Free owner the family is read-only and has the Free limits", (vb.get("family"), vb.get("limits")))
-        db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days' WHERE id = %s", B["id"])
+        set_plan_sql(B["id"], "plus", in_days(30))
         vb = fam(B).json()
         check((vb.get("family") or {}).get("read_only") is False and vb.get("limits") == {"max_members": 6, "max_placeholders": 20},
               "family rules: once the owner is on Plus the family is writable again", (vb.get("family"), vb.get("limits")))
@@ -977,15 +977,14 @@ def section_book_scope():
         r = c.delete("/api/insights", headers=H(D, True), params={"insight_type": "weekly"})
         check(_code(r, 403, "not_allowed") and book_insights() == stored,
               "book scope: a member (Dad) can't delete the family's insights (403 not_allowed)", f"{r.status_code} {r.text[:200]}")
-        db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days' "
-               "WHERE id = %s", D["id"])  # so only the admin rule can refuse him
+        set_plan_sql(D["id"], "plus", in_days(30))  # so only the admin rule can refuse him
         try:
             r = c.post("/api/insights/regenerate", headers=H(D, True), params={"insight_type": "weekly"})
             check(_code(r, 403, "not_allowed") and book_insights() == stored,
                   "book scope: a member (Dad, on Plus) can't regenerate the family's insights (403 not_allowed)",
                   f"{r.status_code} {r.text[:200]}")
         finally:
-            db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL WHERE id = %s", D["id"])
+            set_plan_sql(D["id"], "free")
         r = c.delete("/api/insights", headers=H(D), params={"insight_type": "weekly"})
         check(r.status_code == 200, "book scope: Dad still deletes his own personal insights", f"{r.status_code} {r.text[:200]}")
         r = c.post("/api/insights/regenerate", headers=H(M, True), params={"insight_type": "weekly"})
@@ -1004,7 +1003,7 @@ def section_book_scope():
         check(_code(r, 400, "invalid_book"), "book scope: an unknown X-Book value is 400 invalid_book", f"{r.status_code} {r.text[:200]}")
 
         # ---- Review Focus 3: the owner's plan lapses ----
-        db.sql("UPDATE users SET subscription_expires_at = now() - interval '1 day' WHERE id = %s", M["id"])
+        move_plan_end_sql(M["id"], in_days(-1))
         for who in (M, D):
             r = tx(who, True)
             check(_code(r, 403, "family_read_only"), f"book scope: a lapsed family refuses {who['name']}'s family POST transaction",
@@ -1046,7 +1045,7 @@ def section_book_scope():
         check(_code(r, 403, "family_read_only"), "book scope: read-only: creating a family custom insight is family_read_only",
               f"{r.status_code} {r.text[:200]}")
 
-        db.sql("UPDATE users SET subscription_expires_at = now() + interval '30 days' WHERE id = %s", M["id"])
+        move_plan_end_sql(M["id"], in_days(30))
         check(tx(M, True).status_code == 200, "book scope: renewing the owner's plan makes the family writable again")
 
         # R10: a family custom report is shared, so only an admin deletes it.
@@ -1682,7 +1681,7 @@ def section_recurring_children():
             "date": datetime.now(UTC).isoformat(), "amount": 3, "currency": "usd",
             "recurrence": {"enabled": True, "config": {"frequency": "monthly", "day_of_month": 1}}})
         dad_rec = r.json().get("id") if r.status_code == 200 else None
-        db.sql("UPDATE users SET subscription_expires_at = now() - interval '1 day' WHERE id = %s", M["id"])
+        move_plan_end_sql(M["id"], in_days(-1))
         view = c.get("/api/family", headers=D["h"]).json()
         check(dad_rec and (view.get("family") or {}).get("read_only") is True,
               "recurring: Dad's monthly family entry, then Mum's plan lapses (read-only)", dad_rec)
@@ -2080,7 +2079,7 @@ def section_transfers():
         r = move(M, "to_family", 1, headers=H(M, True))
         check(r.status_code == 200, "transfers: X-Book doesn't matter (the family is always the caller's own)",
               f"{r.status_code} {r.text[:200]}")
-        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL WHERE id = %s", M["id"])
+        set_plan_sql(M["id"], "free")
         r = move(D, "to_family", 1)
         check(_code(r, 403, "family_read_only"), "transfers: a read-only family refuses transfers (family_read_only)",
               f"{r.status_code} {r.text[:200]}")
@@ -2243,12 +2242,11 @@ def section_budgets_goals():
         # ---- read-only: a member's contribution is refused ----
         r = goal(A, name="RO")
         rid = r.json().get("id") if r.status_code == 200 else None
-        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL WHERE id = %s", A["id"])
+        set_plan_sql(A["id"], "free")
         r = put(S, 100, rid)
         check(_code(r, 403, "family_read_only"), "budgets and goals: a read-only family refuses contributions",
               f"{r.status_code} {r.text[:200]}")
-        db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = %s WHERE id = %s",
-               datetime.now(UTC) + timedelta(days=30), A["id"])
+        set_plan_sql(A["id"], "plus", in_days(30))
 
         # ---- personal books are unchanged: a plain member does everything in their own book ----
         r = bud(S, family=False, name="Mine")
@@ -2784,14 +2782,14 @@ def section_ai():
             db.admins.delete_many({"email": admins["super_admin"]})
 
         db.sql("DELETE FROM insights WHERE book_id = %s", book)
-        db.sql("UPDATE users SET subscription_type = 'free' WHERE id = %s", M["id"])
+        set_plan_sql(M["id"], "free")
         run_job("weekly")
         run_job("monthly")
         check(book_insights("weekly") == 0 and book_insights("monthly") == 0,
               "ai: the jobs make no family insight when the owner is Free", (book_insights("weekly"), book_insights("monthly")))
 
         # ---- the owner's cost cap: the jobs skip, on-demand refuses ----
-        db.sql("UPDATE users SET subscription_type = 'plus' WHERE id = %s", M["id"])
+        set_plan_sql(M["id"], "plus", in_days(30))  # M's end, from register(), was 30 days
         cap_row = str(uuid.uuid4())
         db.sql("INSERT INTO ai_usage (id, user_id, feature_type, provider, model_name, estimated_cost_usd) "
                "VALUES (%s, %s, 'chat', 'openai', 'gpt-test', 500)", cap_row, M["id"])

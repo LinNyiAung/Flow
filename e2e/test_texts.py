@@ -245,8 +245,7 @@ def _free_user(c, made):
     import uuid
     email = f"tx-free-{uuid.uuid4().hex[:8]}@example.com"
     c.post("/api/auth/register", json={"name": "Free", "email": email, "password": "secret123"})
-    db.sql("UPDATE users SET is_verified = true, subscription_type = 'free', subscription_expires_at = NULL, "
-           "trial_ends_at = NULL WHERE lower(email) = %s", email)
+    db.sql("UPDATE users SET is_verified = true WHERE lower(email) = %s", email)  # a new account is on Free
     rows = db.sql("SELECT id FROM users WHERE lower(email) = %s", email)
     made.append(rows[0]["id"])
     r = c.post("/api/auth/login", json={"email": email, "password": "secret123"})

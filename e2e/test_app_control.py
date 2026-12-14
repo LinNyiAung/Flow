@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, move_plan_end_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -261,8 +262,7 @@ def _person(c, made, label, plan="plus", language=None):
     uid = rows[0]["id"] if rows else None
     made.append(uid)
     if plan != "free":
-        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = now() + interval '30 days', "
-               "trial_ends_at = NULL WHERE id = %s", plan, uid)
+        set_plan_sql(uid, plan, in_days(30))
     if language:
         db.sql("UPDATE users SET language = %s WHERE id = %s", language, uid)
     r = c.post("/api/auth/login", json={"email": email, "password": "secret123"})
@@ -694,7 +694,7 @@ def section_config():
         a = c.get("/api/app/config", headers=plus["h"]).json().get("announcement") or {}
         check(a.get("id") == newer["id"], "config: of two live announcements the newer start wins", a)
         # a plan that expired counts as Free
-        db.sql("UPDATE users SET subscription_expires_at = now() - interval '1 day' WHERE id = %s", plus["id"])
+        move_plan_end_sql(plus["id"], in_days(-1))
         a = c.get("/api/app/config", headers=plus["h"]).json().get("announcement") or {}
         check(a.get("text") == "Free news", "config: an expired Plus plan is chosen as Free", a)
         # invalid tokens are signed out, never 401

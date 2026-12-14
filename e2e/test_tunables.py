@@ -25,6 +25,7 @@ from datetime import time
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -494,8 +495,7 @@ def _n_person(c, made, label, plan="free"):
     uid = db.users.find_one({"email": email})["_id"]
     made.append(uid)
     if plan != "free":
-        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = %s, trial_ends_at = NULL WHERE id = %s",
-               plan, datetime.now(UTC) + timedelta(days=30), uid)
+        set_plan_sql(uid, plan, in_days(30))
     token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json().get("access_token")
     rows = db.sql("SELECT id FROM books WHERE person_id = %s", uid)
     return {"id": uid, "email": email, "h": {"Authorization": f"Bearer {token}"}, "book": rows[0]["id"] if rows else None}
@@ -564,10 +564,9 @@ def section_numbers():
             p_b = _n_person(c, made, "prb", "plus")
             for u, days in ((t_a, 4.5), (t_b, 6)):
                 ends = now + timedelta(days=days)
-                db.sql("UPDATE users SET trial_ends_at = %s, subscription_expires_at = %s WHERE id = %s", ends, ends, u["id"])
+                set_plan_sql(u["id"], "plus", ends, trial=True)
             for u, days in ((p_a, 4.5), (p_b, 6)):
-                db.sql("UPDATE users SET trial_ends_at = NULL, subscription_expires_at = %s WHERE id = %s",
-                       now + timedelta(days=days), u["id"])
+                set_plan_sql(u["id"], "plus", now + timedelta(days=days))
 
             async def run():
                 await ss.send_trial_reminders(now)

@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -71,8 +72,7 @@ def _person(c, made, label):
 
 
 def _set_plan(uid, plan, ends=None, trial_ends=None):
-    db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = %s, trial_ends_at = %s WHERE id = %s",
-           plan, ends, trial_ends, uid)
+    set_plan_sql(uid, plan, ends, trial=trial_ends is not None)
 
 
 def _payments(uid):
@@ -401,8 +401,8 @@ def section_estimate():
         db.sql("DELETE FROM payments WHERE source = 'estimated'")
         db.sql("UPDATE plan_settings SET price_monthly_mmk = 15000, price_yearly_mmk = 150000 WHERE plan = 'plus'")
         db.sql("UPDATE plan_settings SET price_monthly_mmk = 40000, price_yearly_mmk = NULL WHERE plan = 'pro'")
-        db.sql("INSERT INTO users (id, name, email, password, subscription_type, subscription_expires_at) "
-               "VALUES (%s, 'est', %s, 'x', 'plus', %s)", live_id, live_email, t_plus + timedelta(days=90))
+        db.sql("INSERT INTO users (id, name, email, password) VALUES (%s, 'est', %s, 'x')", live_id, live_email)
+        set_plan_sql(live_id, "plus", t_plus + timedelta(days=90))
         lines = [
             ("updated_user_subscription", live_id, live_email, "Updated subscription to plus (3 months, 45,000 Ks, list price)", t_plus),
             ("upgrade_request_granted", live_id, live_email, f"plus until {(t_plus + timedelta(days=90)).date().isoformat()}", t_plus + timedelta(seconds=20)),

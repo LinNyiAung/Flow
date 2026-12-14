@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, UTC
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from plan_fixture import set_plan_sql  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
 import httpx  # noqa: E402
@@ -20,9 +21,11 @@ now = datetime.now(UTC)
 def user(premium=False):
     email = f"r4-{uuid.uuid4().hex[:6]}@example.com"
     c.post("/api/auth/register", json={"name": "R4", "email": email, "password": "secret123"})
-    upd = {"is_verified": True} | ({"subscription_type": "plus", "subscription_expires_at": None} if premium else {})
-    db.users.update_one({"email": email}, {"$set": upd})
-    return c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"], db.users.find_one({"email": email})["_id"]
+    db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+    uid = db.users.find_one({"email": email})["_id"]
+    if premium:
+        set_plan_sql(uid, "plus")
+    return c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"], uid
 
 
 async def rollover():

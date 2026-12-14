@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
+from plan_fixture import set_plan_sql
+
 BASE = "http://127.0.0.1:8765"
 MYANMAR = re.compile("[က-႟]")
 BEFORE_REQUESTS = "e1b6d3a8f245"  # the revision the upgrade_requests migration revises
@@ -393,14 +395,12 @@ async def run(t):
         check(ask(pro_h, "pro").status_code == 400, "upgrade_request_refused: a Pro user asking for Pro gets 400")
         check(not rows(pro_uid), "upgrade_request_refused: refused requests added no rows (Pro user)")
         exp_uid, exp_h = register("expired")
-        db.users.update_one({"_id": exp_uid}, {"$set": {"subscription_type": "plus",
-                                                        "subscription_expires_at": datetime.now(UTC) - timedelta(days=1)}})
+        set_plan_sql(exp_uid, "plus", datetime.now(UTC) - timedelta(days=1))
         check(ask(exp_h, "plus").status_code == 200,
               "upgrade_request_refused: an expired Plus counts as Free, so asking for Plus is fine")
         trial_uid, trial_h = register("trial")
         trial_ends = datetime.now(UTC) + timedelta(days=10)
-        db.users.update_one({"_id": trial_uid}, {"$set": {"subscription_type": "plus", "subscription_expires_at": trial_ends,
-                                                         "trial_ends_at": trial_ends, "has_claimed_free_trial": True}})
+        set_plan_sql(trial_uid, "plus", trial_ends, trial=True)
         r = ask(trial_h, "plus", "keep it")
         check(r.status_code == 200 and r.json().get("plan") == "plus",
               "upgrade_request_trial: a user on the Plus trial may ask for Plus (the trial is not 'already on Plus')",
@@ -420,7 +420,7 @@ async def run(t):
               "upgrade_request_trial: users who are not on a trial are not marked")
         check(listed(MOD, plus_uid)["trial_ends_at"] is None and listed(MOD, exp_uid)["trial_ends_at"] is None,
               "upgrade_request_trial: and have trial_ends_at null")
-        db.users.update_one({"_id": exp_uid}, {"$set": {"trial_ends_at": datetime.now(UTC) - timedelta(days=3)}})
+        set_plan_sql(exp_uid, "plus", datetime.now(UTC) - timedelta(days=3), trial=True)
         check(listed(MOD, exp_uid)["trial_ends_at"] is None and listed(MOD, exp_uid)["is_trial"] is False,
               "upgrade_request_trial: a trial that has ended leaves trial_ends_at null (nothing to show)")
         trial_auto = set_plan(trial_uid, "plus", datetime.now(UTC) + timedelta(days=30))
@@ -645,8 +645,7 @@ async def run(t):
             # The stubbed server's hourly expire_paid_plans job (minute 5) downgrades an expired Plus to stored
             # 'free'. This user was set up minutes ago, so a run in between would flip it: set it again right
             # before each read that needs the stored 'plus' (a fresh expiry also loses any job run already reading).
-            db.users.update_one({"_id": exp_uid}, {"$set": {"subscription_type": "plus",
-                                                            "subscription_expires_at": datetime.now(UTC) - timedelta(days=1)}})
+            set_plan_sql(exp_uid, "plus", datetime.now(UTC) - timedelta(days=1))
 
         expired_plus()
         expired = user_row(MOD, exp_uid)
@@ -754,8 +753,7 @@ async def run(t):
         check(not notes(y_uid, "plan_activated"), "plan_activated: a plan that has already ended is not 'now active': nothing sent")
         # a trial user whose plan the admin sets
         tr_uid, _ = register("act-trial")
-        db.users.update_one({"_id": tr_uid}, {"$set": {"subscription_type": "plus", "trial_ends_at": trial_ends,
-                                                       "subscription_expires_at": trial_ends}})
+        set_plan_sql(tr_uid, "plus", trial_ends, trial=True)
         set_plan(tr_uid, "pro", ends)
         check(len(notes(tr_uid, "plan_activated")) == 1, "plan_activated: a trial user whose plan the admin sets is told too")
         # like the trial reminders, the notice goes through create_notification: an explicit preference of "off" is honoured

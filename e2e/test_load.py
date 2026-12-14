@@ -13,6 +13,7 @@ import httpx
 BASE = "http://127.0.0.1:8765"
 HERE = os.path.dirname(os.path.abspath(__file__))
 db = __import__("pgcompat").get_db()
+from plan_fixture import set_plan_sql  # noqa: E402
 c = httpx.Client(base_url=BASE, timeout=300)
 H = lambda t: {"Authorization": f"Bearer {t}"}
 RESULTS = []
@@ -25,9 +26,11 @@ def rec(name, status, detail=""):
 
 email = f"heavy-{uuid.uuid4().hex[:6]}@example.com"
 c.post("/api/auth/register", json={"name": "Heavy", "email": email, "password": "secret123"})
-db.users.update_one({"email": email}, {"$set": {"is_verified": True, "subscription_type": "plus", "subscription_expires_at": None}})
+db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
 tok = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
 uid = db.users.find_one({"email": email})["_id"]
+set_plan_sql(uid, "plus")
+
 
 N = 30000
 now = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)

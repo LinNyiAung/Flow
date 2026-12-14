@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -292,8 +293,7 @@ def section_actions():
         r = c.put(url + "/profile", headers=ah, json={"default_currency": "gbp"})
         check(r.status_code == 422, "actions: an unknown currency is 422", r.status_code)
         # a family the person owns: their member name must follow
-        db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days', "
-               "trial_ends_at = NULL WHERE id = %s", uid)
+        set_plan_sql(uid, "plus", in_days(30))
         r = c.post("/api/family", headers=p["h"], json={"name": "ua family"})
         fid = ((r.json() if r.status_code == 200 else {}).get("family") or {}).get("id")
         check(fid is not None, "actions: the person made a family", f"{r.status_code} {r.text[:200]}")
@@ -657,8 +657,7 @@ def _suspend_in_db(uid, admin_id):
 
 
 def _plus(uid):
-    db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days', "
-           "trial_ends_at = NULL WHERE id = %s", uid)
+    set_plan_sql(uid, "plus", in_days(30))
 
 
 def _notes(uid, ntype):
@@ -718,8 +717,7 @@ def section_effects():
                 "target_date": (today + timedelta(days=7)).isoformat()})
             goal_ids[p["id"]] = r.json().get("id") if r.status_code == 200 else None
             _plus(p["id"])
-            db.sql("UPDATE users SET trial_ends_at = now() + interval '2 days', "
-                   "subscription_expires_at = now() + interval '2 days' WHERE id = %s", p["id"])
+            set_plan_sql(p["id"], "plus", in_days(2), trial=True)
         check(all(goal_ids.values()), "effects: both people made a goal", str(goal_ids))
         _suspend_in_db(sus["id"], admin_id)
 
@@ -855,9 +853,7 @@ def _request(uid, plan, billing=None):
 
 
 def _set_plan(uid, plan, days=None, trial=False):
-    end = f"now() + interval '{days} days'" if days is not None else "NULL"
-    db.sql(f"UPDATE users SET subscription_type = %s, subscription_expires_at = {end}, "
-           f"trial_ends_at = {end if trial else 'NULL'} WHERE id = %s", plan, uid)
+    set_plan_sql(uid, plan, in_days(days) if days is not None else None, trial=trial)
 
 
 def _parse(s):

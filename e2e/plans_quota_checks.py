@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
+from plan_fixture import set_plan_sql
+
 BASE = "http://127.0.0.1:8765"
 MYANMAR = re.compile("[က-႟]")
 STATUS_KEYS = {"plan", "expires_at", "is_trial", "trial_ends_at", "features", "catalog", "prices", "upgrade_contact",
@@ -46,6 +48,10 @@ async def run(t):
         return await users_db.get_user(uid)
 
     def set_plan(uid, plan, expires=None):
+        if expires is not None and expires <= datetime.now(UTC):
+            # The admin API refuses an end that has passed: build "the plan ran out and the job has not run yet" directly.
+            set_plan_sql(uid, plan, expires)
+            return True
         body = {"subscription_type": plan}
         if expires is not None:
             body["subscription_expires_at"] = expires.isoformat()
@@ -365,8 +371,7 @@ async def run(t):
               j.get("upgrade_contact"))
         check("cost" not in r.text.lower(), "plan_status_shape: no cost or cap amount is shown to the user")
         expires = (datetime.now(UTC) + timedelta(days=20)).replace(microsecond=0)
-        set_plan(uid, "pro", expires)
-        db.users.update_one({"_id": uid}, {"$set": {"trial_ends_at": expires}})
+        set_plan_sql(uid, "pro", expires, trial=True)
         j = c.get("/api/plan", headers=h).json()
         check(j.get("plan") == "pro" and j.get("is_trial") is True and j.get("expires_at") == expires.isoformat()
               and j.get("trial_ends_at") == expires.isoformat()

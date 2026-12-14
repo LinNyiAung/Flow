@@ -27,6 +27,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
 
@@ -451,8 +452,7 @@ def _person(c, tag, made, name="Cat", plan=None):
     uid = db.users.find_one({"email": email})["_id"]
     made.append(uid)
     if plan:
-        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = now() + interval '30 days', "
-               "trial_ends_at = NULL WHERE id = %s", plan, uid)
+        set_plan_sql(uid, plan, in_days(30))
     book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
     return {"id": uid, "h": {"Authorization": f"Bearer {token}"}, "book": book}
 

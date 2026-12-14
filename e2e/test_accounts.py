@@ -44,6 +44,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
 
@@ -319,8 +320,7 @@ def _person(c, tag, made, name="Acc"):
     uid = db.users.find_one({"email": email})["_id"]
     made.append(uid)
     # Plus: a family can be created
-    db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days', "
-           "trial_ends_at = NULL WHERE id = %s", uid)
+    set_plan_sql(uid, "plus", in_days(30))
     book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
     return {"id": uid, "h": {"Authorization": f"Bearer {token}"}, "book": book}
 
@@ -670,7 +670,7 @@ def section_correction():
         check(r.status_code == 404 and _code(r) == "account_not_found",
               "correction: someone outside the family gets 404 on the wallet", (r.status_code, r.text[:200]))
         # read-only family: the owner's plan ends
-        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL WHERE id = %s", u["id"])
+        set_plan_sql(u["id"], "free")
         r = c.post(f"/api/accounts/{wallet}/set-balance", headers=member["h"], json={"balance": 100})
         check(r.status_code == 403 and _code(r) == "family_read_only",
               "correction: a read-only family's wallet can't be corrected (403 family_read_only)",

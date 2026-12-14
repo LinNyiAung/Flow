@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
+from plan_fixture import move_plan_end_sql, set_plan_sql
+
 BASE = "http://127.0.0.1:8765"
 MYANMAR = re.compile("[က-႟]")
 STATUS_KEYS = {"subscription_type", "plan", "is_paid", "is_trial", "expires_at", "is_expired"}
@@ -67,6 +69,10 @@ async def run(t):
         return db.users.find_one({"email": email})["_id"], {"Authorization": f"Bearer {token}"}
 
     def set_plan(uid, plan, expires=None):
+        if expires is not None and expires <= datetime.now(UTC):
+            # The admin API refuses an end that has passed: build "the plan ran out and the job has not run yet" directly.
+            set_plan_sql(uid, plan, expires)
+            return True
         body = {"subscription_type": plan}
         if expires is not None:
             body["subscription_expires_at"] = expires.isoformat()
@@ -86,7 +92,7 @@ async def run(t):
         uid, h = register(name, lang)
         r = c.post("/api/auth/claim-free-trial", headers=h)
         ends = datetime.now(UTC) + ends_in
-        db.users.update_one({"_id": uid}, {"$set": {"trial_ends_at": ends, "subscription_expires_at": ends}})
+        move_plan_end_sql(uid, ends)
         return uid, h, r.status_code
 
     def notes(uid, *types):
@@ -182,7 +188,8 @@ async def run(t):
         check(s.get("subscription_type") == "plus" and s.get("plan") == "free" and s.get("is_paid") is False
               and s.get("is_expired") is True and s.get("is_trial") is False,
               "subscription_status_shape: an expired Plus (job not run) is plan free, is_expired true", s)
-        db.users.update_one({"_id": pid}, {"$set": {"trial_ends_at": datetime.now(UTC) + timedelta(days=3)}})
+        # (a trial marker on an expired admin plan cannot be built any more: a trial is its own period. What stays is
+        # the assertion that the expired plan above is not a trial.)
         s = c.get("/api/auth/subscription-status", headers=ph).json()
         check(s.get("is_trial") is False, "subscription_status_shape: a trial marker never makes an expired plan a trial", s)
 

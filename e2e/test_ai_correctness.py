@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -72,8 +73,7 @@ def _person(c, made, label, plan="free"):
     uid = _one("SELECT id FROM users WHERE lower(email) = %s", email).get("id")
     made.append(uid)
     if plan != "free":
-        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = now() + interval '30 days', "
-               "trial_ends_at = NULL WHERE id = %s", plan, uid)
+        set_plan_sql(uid, plan, in_days(30))
     r = c.post("/api/auth/login", json={"email": email, "password": "secret123"})
     return {"id": uid, "email": email, "book": _one("SELECT id FROM books WHERE person_id = %s", uid).get("id"),
             "h": {"Authorization": f"Bearer {r.json().get('access_token')}"}}

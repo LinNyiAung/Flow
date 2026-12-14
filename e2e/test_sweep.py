@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, UTC
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
+from plan_fixture import set_plan_sql  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
 import httpx  # noqa: E402
@@ -75,12 +76,12 @@ def call(method, path, token=None, **kw):
 def make_user(prefix, premium=False):
     email = f"{prefix}-{uuid.uuid4().hex[:6]}@example.com".lower()  # server stores emails lowercased
     c.post("/api/auth/register", json={"name": prefix, "email": email, "password": "secret123"})
-    upd = {"is_verified": True}
+    db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+    uid = db.users.find_one({"email": email})["_id"]
     if premium:
-        upd |= {"subscription_type": "plus", "subscription_expires_at": None}
-    db.users.update_one({"email": email}, {"$set": upd})
+        set_plan_sql(uid, "plus")
     tok = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
-    return tok, db.users.find_one({"email": email})["_id"]
+    return tok, uid
 
 
 A, A_id = make_user("sweepA", premium=True)

@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
+from plan_fixture import mark_trial_claimed_sql, set_plan_sql
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 db = __import__("pgcompat").get_db()
 c = httpx.Client(base_url="http://127.0.0.1:8765", timeout=120)
@@ -37,12 +39,12 @@ tokens = {}
 for key, a in ACCOUNTS.items():
     r = c.post("/api/auth/register", json={"name": a["name"], "email": a["email"], "password": a["password"]})
     assert r.status_code == 200, r.text
-    upd = {"is_verified": True, "language": a["language"]}
-    if a["plan"] != "free":
-        upd |= {"subscription_type": a["plan"], "subscription_expires_at": datetime.now(UTC) + timedelta(days=200), "has_claimed_free_trial": True}
-    db.users.update_one({"email": a["email"]}, {"$set": upd})
+    db.users.update_one({"email": a["email"]}, {"$set": {"is_verified": True, "language": a["language"]}})
     tokens[key] = c.post("/api/auth/login", json={"email": a["email"], "password": a["password"]}).json()["access_token"]
     a["id"] = db.users.find_one({"email": a["email"]})["_id"]
+    if a["plan"] != "free":
+        set_plan_sql(a["id"], a["plan"], datetime.now(UTC) + timedelta(days=200))
+        mark_trial_claimed_sql(a["id"])
 
 now = datetime.now(UTC)
 today = now.replace(hour=0, minute=0, second=0, microsecond=0)

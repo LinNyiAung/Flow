@@ -11,6 +11,7 @@ import httpx
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8765")
 HERE = os.path.dirname(os.path.abspath(__file__))
 db = __import__("pgcompat").get_db()
+from plan_fixture import set_plan_sql  # noqa: E402
 c = httpx.Client(base_url=BASE, timeout=60)
 
 RESULTS = []  # (section, name, status, detail)
@@ -256,16 +257,16 @@ def t_subscription():
     r = c.post("/api/auth/claim-free-trial", headers=H(S["A"]))
     ok("second trial claim rejected", r.status_code == 400, r.status_code)
 
-    db.users.update_one({"_id": S["B_id"]}, {"$set": {"subscription_type": "plus", "subscription_expires_at": None}})
+    set_plan_sql(S["B_id"], "plus")
     r = c.post("/api/auth/claim-free-trial", headers=H(S["B"]))
     after = db.users.find_one({"_id": S["B_id"]})
     bug("lifetime premium user downgraded to 30-day expiry by claiming trial",
         r.status_code == 200 and after.get("subscription_expires_at") is not None, f"{r.status_code} expires={after.get('subscription_expires_at')}")
-    db.users.update_one({"_id": S["B_id"]}, {"$set": {"subscription_type": "free", "subscription_expires_at": None}})
+    set_plan_sql(S["B_id"], "free")
 
     # expired premium is blocked
     tok, uid, _, _ = register_verified("Exp", "expired@example.com", "secret123")
-    db.users.update_one({"_id": uid}, {"$set": {"subscription_type": "plus", "subscription_expires_at": datetime.now(UTC) - timedelta(days=1)}})
+    set_plan_sql(uid, "plus", datetime.now(UTC) - timedelta(days=1))
     r = c.get("/api/insights", headers=H(tok), params={"insight_type": "weekly"})
     ok("expired premium blocked from premium endpoints", r.status_code == 403, r.status_code)
 

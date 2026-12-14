@@ -46,6 +46,19 @@ _FIELD_MAP = {
 }
 
 
+# A person's plan lives in plan_periods: suites write it with plan_fixture, never through these users fields.
+PLAN_FIELDS = ("subscription_type", "subscription_expires_at", "premium_ended_at", "trial_ends_at",
+               "trial_reminder_3d_at", "trial_reminder_last_at", "plan_reminder_3d_for", "plan_reminder_last_for",
+               "has_claimed_free_trial")
+
+
+def _refuse_plan_fields(table: str, fields) -> None:
+    if table == "users":
+        for f in fields:
+            if f in PLAN_FIELDS:
+                raise NotImplementedError(f"users.{f}: write plans with plan_fixture")
+
+
 class Result:
     def __init__(self, matched=0, modified=0, deleted=0, inserted_id=None, inserted_ids=None):
         self.matched_count, self.modified_count, self.deleted_count = matched, modified, deleted
@@ -397,6 +410,7 @@ class PgCollection:
     def insert_one(self, doc):
         if self.name == "budgets":
             return self._insert_budget(doc)
+        _refuse_plan_fields(self.name, doc)
         row = self._to_row(doc)
         with self.conn.cursor() as cur:
             cur.execute(self._insert_sql(row), list(row.values()))
@@ -405,6 +419,8 @@ class PgCollection:
     def insert_many(self, docs, ordered=True):
         if self.name == "budgets":
             return Result(inserted_ids=[self.insert_one(d).inserted_id for d in docs])
+        for d in docs:
+            _refuse_plan_fields(self.name, d)
         memo = {}
         rows = [self._to_row(d, memo) for d in docs]
         by_shape = {}
@@ -418,6 +434,8 @@ class PgCollection:
     def _update(self, flt, update, many: bool) -> Result:
         assignments, params = [], []
         categories = None
+        for op in ("$set", "$unset", "$inc"):
+            _refuse_plan_fields(self.name, update.get(op) or {})
         for field, value in (update.get("$set") or {}).items():
             if self.name == "budgets" and field == "category_budgets":
                 categories = value

@@ -37,6 +37,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -459,8 +460,8 @@ def _person(c, tag, made, name="Rep"):
     """A registered, verified Plus person (a family can be made): {id, h, book}."""
     email = f"rep-{name.lower()}-{tag}@example.com"
     c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
-    db.sql("UPDATE users SET is_verified = true, subscription_type = 'plus', subscription_expires_at = now() + "
-           "interval '30 days', trial_ends_at = NULL WHERE email = %s", email)
+    db.sql("UPDATE users SET is_verified = true WHERE email = %s", email)
+    set_plan_sql(db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"], "plus", in_days(30))
     token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
     uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
     made.append(uid)
@@ -1144,8 +1145,7 @@ def section_routes():
               "clearing the payer", (d1.status_code, d2.status_code, d2.text[:200], mid, g, r.status_code, r.text[:200], rd))
 
         # ---- a read-only family: the setter may stop, not change
-        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL, trial_ends_at = NULL "
-               "WHERE id = %s", owner["id"])
+        set_plan_sql(owner["id"], "free")
         gm = get(RM, mh).json()
         r = patch(RM, {"amount": 13}, mh)
         check(gm.get("can_change") is False and gm.get("can_stop") is True and r.status_code == 403
@@ -1158,8 +1158,7 @@ def section_routes():
         r = stop(RA, mh)
         check(r.status_code == 403 and _code(r) == "not_allowed",
               "routes: read-only family: stopping someone else's repeat is still 403 not_allowed", (r.status_code, r.text[:200]))
-        db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = now() + interval '30 days' "
-               "WHERE id = %s", owner["id"])
+        set_plan_sql(owner["id"], "plus", in_days(30))
 
         # ---- a placeholder tagged only by a repeat can't be deleted
         ph, ph2 = f"rp-{tag}-ph", f"rp-{tag}-ph2"

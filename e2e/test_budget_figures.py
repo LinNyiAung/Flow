@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
 
@@ -64,9 +65,9 @@ def _person(c, made, label, zone=None):
     tag = uuid.uuid4().hex[:8]
     email = f"bf-{label.lower()}-{tag}@example.com"
     c.post("/api/auth/register", json={"name": label, "email": email, "password": "secret123"})
-    db.sql("UPDATE users SET is_verified = true, subscription_type = 'plus', "
-           "subscription_expires_at = now() + interval '30 days', trial_ends_at = NULL WHERE lower(email) = %s", email)
+    db.sql("UPDATE users SET is_verified = true WHERE lower(email) = %s", email)
     uid = db.sql("SELECT id FROM users WHERE lower(email) = %s", email)[0]["id"]
+    set_plan_sql(uid, "plus", in_days(30))
     made.append(uid)
     token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
     if zone:

@@ -27,6 +27,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, move_plan_end_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -360,8 +361,8 @@ def _people(c, tag, made):
         uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
         made.append(uid)
         expires = None if plan == "free" else datetime.now(UTC) + timedelta(days=30)
-        db.sql("UPDATE users SET is_verified = true, subscription_type = %s, subscription_expires_at = %s, "
-               "trial_ends_at = NULL WHERE id = %s", plan, expires, uid)
+        db.sql("UPDATE users SET is_verified = true WHERE id = %s", uid)
+        set_plan_sql(uid, plan, expires)
         token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json().get("access_token")
         book = (db.sql("SELECT id FROM books WHERE person_id = %s", uid) or [{}])[0].get("id")
         return {"id": uid, "email": email, "h": {"Authorization": f"Bearer {token}"}, "book": book}
@@ -730,7 +731,7 @@ def section_history():
 
         # ---- read-only family (Review Focus 4): the owner's plan lapses
         n_before = db.sql("SELECT count(*) AS n FROM goal_entries WHERE goal_id = %s", fg)[0]["n"]
-        db.sql("UPDATE users SET subscription_expires_at = now() - interval '1 day' WHERE id = %s", O["id"])
+        move_plan_end_sql(O["id"], in_days(-1))
         try:
             r = history(MF, fg)
             check(r.status_code == 200 and r.json().get("total") == 3,
@@ -743,7 +744,7 @@ def section_history():
                   "history: read-only: an Add is refused (family_read_only) and writes no entry",
                   f"{r.status_code} {r.text[:200]} {n_before}->{n_after}")
         finally:
-            db.sql("UPDATE users SET subscription_expires_at = now() + interval '30 days' WHERE id = %s", O["id"])
+            move_plan_end_sql(O["id"], in_days(30))
 
         # ---- placeholders: one with a goal entry is kept as former, one with nothing is deleted
         for name in ("Grandma", "Grandpa"):

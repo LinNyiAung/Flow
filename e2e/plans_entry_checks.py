@@ -14,6 +14,8 @@ import uuid
 from datetime import datetime, timedelta, UTC
 
 import httpx
+
+from plan_fixture import set_plan_sql
 from PIL import Image
 
 BASE = "http://127.0.0.1:8765"
@@ -63,6 +65,10 @@ async def run(t):
         return db.users.find_one({"email": email})["_id"], {"Authorization": f"Bearer {token}"}
 
     def set_plan(uid, plan, expires=None):
+        if expires is not None and expires <= datetime.now(UTC):
+            # The admin API refuses an end that has passed: build "the plan ran out and the job has not run yet" directly.
+            set_plan_sql(uid, plan, expires)
+            return True
         body = {"subscription_type": plan}
         if expires is not None:
             body["subscription_expires_at"] = expires.isoformat()

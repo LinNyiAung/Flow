@@ -57,6 +57,7 @@ from zoneinfo import ZoneInfo
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, move_plan_end_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 db._pg.prepare_threshold = None  # the migration changes column types under prepared statements: never prepare
@@ -502,8 +503,7 @@ def _person(c, made, label, plan="free", zone=None):
     row = _one("SELECT id FROM users WHERE lower(email) = %s", email)
     made.append(row.get("id"))
     if plan != "free":
-        db.sql("UPDATE users SET subscription_type = %s, subscription_expires_at = now() + interval '30 days', "
-               "trial_ends_at = NULL WHERE id = %s", plan, row.get("id"))
+        set_plan_sql(row.get("id"), plan, in_days(30))
     r = c.post("/api/auth/login", json={"email": email, "password": "secret123"})
     p = {"id": row.get("id"), "email": email, "h": {"Authorization": f"Bearer {r.json().get('access_token')}"}}
     if zone is not None:
@@ -1343,8 +1343,7 @@ def section_plan_dates():
         # 12:00 UTC is 18:30 in Yangon and 02:00 the next day in Kiritimati (UTC+14).
         utc_day = datetime.now(UTC).date() + timedelta(days=2)
         ends = datetime(utc_day.year, utc_day.month, utc_day.day, 12, 0, tzinfo=UTC)
-        db.sql("UPDATE users SET subscription_expires_at = %s, plan_reminder_3d_for = NULL, "
-               "plan_reminder_last_for = NULL WHERE id = %s", ends, p["id"])
+        move_plan_end_sql(p["id"], ends)  # also clears the reminder stamps
 
         async def remind():
             import subscription_service as ss

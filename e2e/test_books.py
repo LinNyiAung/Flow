@@ -35,6 +35,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import set_plan_sql, in_days  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 def groceries():
@@ -524,8 +525,8 @@ def section_books_in_requests():
         uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
         made.append(uid)
         expires = None if plan == "free" else datetime.now(UTC) + timedelta(days=30)
-        db.sql("UPDATE users SET is_verified = true, subscription_type = %s, subscription_expires_at = %s, "
-               "trial_ends_at = NULL WHERE id = %s", plan, expires, uid)
+        db.sql("UPDATE users SET is_verified = true WHERE id = %s", uid)
+        set_plan_sql(uid, plan, expires)
         token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json().get("access_token")
         return {"id": uid, "email": email, "h": {"Authorization": f"Bearer {token}"}}
 
@@ -673,8 +674,8 @@ def _api_people(c, tag, made):
         uid = db.sql("SELECT id FROM users WHERE email = %s", email)[0]["id"]
         made.append(uid)
         expires = None if plan == "free" else datetime.now(UTC) + timedelta(days=30)
-        db.sql("UPDATE users SET is_verified = true, subscription_type = %s, subscription_expires_at = %s, "
-               "trial_ends_at = NULL WHERE id = %s", plan, expires, uid)
+        db.sql("UPDATE users SET is_verified = true WHERE id = %s", uid)
+        set_plan_sql(uid, plan, expires)
         token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json().get("access_token")
         book = (_books_of(person_id=uid) or [{}])[0].get("id")
         return {"id": uid, "email": email, "h": {"Authorization": f"Bearer {token}"}, "book": book}
@@ -1004,14 +1005,13 @@ def section_jobs():
         check(len(usage) == 1 and usage[0]["user_id"] is None,
               "family AI budgets follow the owner: the AI budget's ai_usage row has book_id = the family book and "
               "user_id NULL", usage)
-        db.sql("UPDATE users SET subscription_type = 'free', subscription_expires_at = NULL WHERE id = %s", P1["id"])
+        set_plan_sql(P1["id"], "free")
         try:
             calls, alloc, _ = rollover("free")
         except Exception as e:  # noqa: BLE001
             calls, alloc = repr(e)[:300], None
         finally:
-            db.sql("UPDATE users SET subscription_type = 'plus', subscription_expires_at = %s WHERE id = %s",
-                   datetime.now(UTC) + timedelta(days=30), P1["id"])
+            set_plan_sql(P1["id"], "plus", in_days(30))
         check(calls == [] and alloc == 40.0,
               "family AI budgets follow the owner: owner on Free: no AI call, the non-AI amounts (40)", (calls, alloc))
 
