@@ -325,7 +325,11 @@ export const unsuspendUser = (token, id) => apiRequest(userPath(id, 'unsuspend')
 /** Resolves to { devices_removed }. */
 export const signOutUser = (token, id) => apiRequest(userPath(id, 'sign-out'), { token, method: 'POST' });
 
-/** body: { name?, default_currency? ('usd'|'mmk'|'thb') }. Resolves to the updated detail. */
+/** The currency list, in position order, switched-off ones included (no sign-in).
+ *  Resolves to { items: [{code, symbol, name, name_my, decimals, position, active}] }. */
+export const getCurrencies = () => apiRequest('/api/currencies', { auth: false });
+
+/** body: { name?, default_currency? (an active currency code from getCurrencies) }. Resolves to the updated detail. */
 export const updateUserProfile = (token, id, body) =>
   apiRequest(userPath(id, 'profile'), { token, method: 'PUT', body });
 

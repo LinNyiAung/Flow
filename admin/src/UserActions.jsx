@@ -1,13 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Ban, CheckCircle, LogOut, Mail, KeyRound, Send, Pencil } from 'lucide-react';
 import {
   suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
-  sendUserResetCode, messageUser, canWrite, isSuperAdmin, ApiError,
+  sendUserResetCode, messageUser, getCurrencies, canWrite, isSuperAdmin, ApiError,
 } from './api';
 import { useConfirm, useNotify } from './ui';
 
 const EMAIL_REMINDER = 'Only do this after checking who you are talking to (recent entries, budget names, their plan).';
-const CURRENCIES = ['usd', 'mmk', 'thb'];
 const MESSAGE_TYPES = [
   { value: 'system_broadcast', label: 'System message' },
   { value: 'admin_announcement', label: 'Announcement' },
@@ -47,10 +46,22 @@ const UserActions = (props) => {
   const [reason, setReason] = useState('');
   const [name, setName] = useState(user.name || '');
   const [currency, setCurrency] = useState(user.default_currency || 'usd');
+  const [currencyList, setCurrencyList] = useState([]);
   const [newEmail, setNewEmail] = useState('');
   const [msgTitle, setMsgTitle] = useState('');
   const [msgBody, setMsgBody] = useState('');
   const [msgType, setMsgType] = useState('system_broadcast');
+
+  useEffect(() => {
+    let alive = true;
+    getCurrencies().then((r) => { if (alive) setCurrencyList(r.items || []); }).catch(() => { /* the picker keeps the current one */ });
+    return () => { alive = false; };
+  }, []);
+
+  // The active currencies; the person's current one stays listed even when it is switched off.
+  const currentCode = user.default_currency || 'usd';
+  const currencyOptions = currencyList.filter((c) => c.active || c.code === currentCode);
+  if (!currencyOptions.some((c) => c.code === currentCode)) currencyOptions.unshift({ code: currentCode, name: '' });
 
   // Asks first, then runs the action (the dialog shows the wait and any error). `c.run` returns the success text;
   // `c.after` clears drafts on success.
@@ -211,7 +222,9 @@ const UserActions = (props) => {
               aria-label="Name" placeholder="Name" className={inputCls} />
             <label className="block text-slate-400 text-xs">Default currency</label>
             <select value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Default currency" className={inputCls}>
-              {CURRENCIES.map((c) => <option key={c} value={c}>{c.toUpperCase()}</option>)}
+              {currencyOptions.map((c) => (
+                <option key={c.code} value={c.code}>{c.name ? `${c.code.toUpperCase()} — ${c.name}` : c.code.toUpperCase()}</option>
+              ))}
             </select>
             {nameInvalid && <div className="text-xs text-amber-400">A name needs at least 2 characters.</div>}
             <button onClick={doProfile} disabled={!profileChanged || nameInvalid} className={neutralBtn}><Pencil size={16} />Save changes</button>

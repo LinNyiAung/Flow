@@ -1,14 +1,17 @@
 // Helpers for the "Numbers & times" tab: turning a setting's value into what a form box holds and back.
-// A "draft" is the raw form state of one setting: a string, or {mmk, usd, thb} strings for amounts.
+// A "draft" is the raw form state of one setting: a string, or { code: string } for amounts (one per listed currency).
+// The currencies of an amounts setting come from the server: s.currencies = [{ code, max }] in list order.
 
-export const CURRENCIES = ['mmk', 'usd', 'thb'];
+export const currenciesOf = (s) => s.currencies || [];
 
 const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export { sameValue };
 
 export const toDraft = (s, value) => {
   if (s.kind === 'day_list') return value.join(', ');
-  if (s.kind === 'amounts') return Object.fromEntries(CURRENCIES.map((c) => [c, String(value[c])]));
+  if (s.kind === 'amounts') {
+    return Object.fromEntries(currenciesOf(s).map(({ code }) => [code, code in value ? String(value[code]) : '']));
+  }
   return String(value);
 };
 
@@ -36,12 +39,16 @@ export const parseDraft = (s, draft) => {
     return n === null ? { error: 'Enter a number' } : { value: n };
   }
   if (s.kind === 'amounts') {
+    // A blank box means "not set": that currency is left out (the server keeps its default for it).
     const out = {};
-    for (const c of CURRENCIES) {
-      const n = toNumber(draft[c]);
-      if (n === null) return { error: `Enter a number for ${c.toUpperCase()}` };
-      out[c] = n;
+    for (const { code } of currenciesOf(s)) {
+      const text = String(draft[code] ?? '').trim();
+      if (!text) continue;
+      const n = toNumber(text);
+      if (n === null) return { error: `Enter a number for ${code.toUpperCase()}` };
+      out[code] = n;
     }
+    if (Object.keys(out).length === 0) return { error: 'Enter an amount for at least one currency' };
     return { value: out };
   }
   return { value: draft }; // time: picked from a list
@@ -52,7 +59,9 @@ const num = (n) => Number(n).toLocaleString('en-US');
 /** A value as readable text. */
 export const formatValue = (s, value) => {
   if (s.kind === 'day_list') return value.join(', ');
-  if (s.kind === 'amounts') return CURRENCIES.map((c) => `${c.toUpperCase()} ${num(value[c])}`).join(' / ');
+  if (s.kind === 'amounts') {
+    return currenciesOf(s).filter(({ code }) => code in value).map(({ code }) => `${code.toUpperCase()} ${num(value[code])}`).join(' / ');
+  }
   if (s.kind === 'days') return `${value} ${value === 1 ? 'day' : 'days'}`;
   return String(value);
 };
@@ -62,7 +71,11 @@ export const allowedText = (s) => {
   if (s.kind === 'days') return `Whole days, ${s.min} to ${s.max}`;
   if (s.kind === 'day_list') return `1 to 4 different whole days, each ${s.min} to ${s.max}`;
   if (s.kind === 'number') return `${s.min} to ${s.max}`;
-  if (s.kind === 'amounts') return `Above 0, at most ${CURRENCIES.map((c) => `${c.toUpperCase()} ${num(s.max[c])}`).join(' / ')}`;
+  if (s.kind === 'amounts') {
+    const capped = currenciesOf(s).filter((c) => c.max != null);
+    if (capped.length === 0) return 'Above 0';
+    return `Above 0, at most ${currenciesOf(s).map((c) => `${c.code.toUpperCase()} ${c.max == null ? 'no cap' : num(c.max)}`).join(' / ')}`;
+  }
   return `${s.min} to ${s.max}, in 15-minute steps`;
 };
 

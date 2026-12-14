@@ -1,6 +1,6 @@
 import { AlertCircle, AlertTriangle, RotateCcw } from 'lucide-react';
 import { field } from './appControlShared';
-import { CURRENCIES, allowedText, formatValue, timeOptions } from './tunablesShared';
+import { currenciesOf, allowedText, formatValue, timeOptions } from './tunablesShared';
 
 /** One setting: label, note, input by kind, default / allowed text, and "Use default". */
 const TunableField = ({ setting: s, draft, onChange, disabled, error, serverNow, changed, canReset, onUseDefault }) => {
@@ -12,10 +12,10 @@ const TunableField = ({ setting: s, draft, onChange, disabled, error, serverNow,
   if (s.kind === 'amounts') {
     input = (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {CURRENCIES.map((c) => (
+        {currenciesOf(s).map(({ code: c }) => (
           <div key={c} className="min-w-0">
             <label htmlFor={`${id}-${c}`} className="block text-[11px] font-semibold text-slate-400 mb-1">{c.toUpperCase()}</label>
-            <input id={`${id}-${c}`} type="number" inputMode="decimal" min={0} step="any" value={draft[c]} disabled={disabled}
+            <input id={`${id}-${c}`} type="number" inputMode="decimal" min={0} step="any" value={draft[c] ?? ''} disabled={disabled}
               aria-invalid={invalid} onChange={(e) => onChange({ ...draft, [c]: e.target.value })} className={cls} />
           </div>
         ))}
@@ -44,7 +44,7 @@ const TunableField = ({ setting: s, draft, onChange, disabled, error, serverNow,
   return (
     <div className="p-4 border-b border-white/5 last:border-b-0">
       <div className="flex items-center gap-2 mb-1 flex-wrap">
-        <label htmlFor={s.kind === 'amounts' ? `${id}-mmk` : id} className="text-sm font-bold text-slate-100">{s.label}</label>
+        <label htmlFor={s.kind === 'amounts' ? `${id}-${currenciesOf(s)[0]?.code}` : id} className="text-sm font-bold text-slate-100">{s.label}</label>
         {changed && <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300">Changed</span>}
       </div>
       {s.note && <div className="text-xs text-slate-400 mb-3">{s.note}</div>}
