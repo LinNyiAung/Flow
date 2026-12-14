@@ -4,7 +4,7 @@ import { getTunables, updateTunables, errorMessage, canWrite, ApiError } from '.
 import { ConfirmDialog } from './ui';
 import { card } from './appControlShared';
 import TunableField from './TunableField';
-import { toDraft, parseDraft, sameValue, formatValue } from './tunablesShared';
+import { toDraft, parseDraft, sameSetting, formatValue } from './tunablesShared';
 
 const GROUP_ORDER = ['Trial and plans', 'Reminders', 'Unusual spending', 'Family', 'Job times'];
 
@@ -51,9 +51,9 @@ const Tunables = ({ token, adminRole }) => {
   const rows = useMemo(() => settings.map((s) => {
     const draft = s.key in drafts ? drafts[s.key] : toDraft(s, s.value);
     const parsed = parseDraft(s, draft);
-    const edited = s.key in drafts && (!!parsed.error || !sameValue(parsed.value, s.value));
+    const edited = s.key in drafts && (!!parsed.error || !sameSetting(s, parsed.value, s.value));
     const current = parsed.error ? s.value : parsed.value;
-    return { s, draft, parsed, edited, changed: !sameValue(current, s.default), current };
+    return { s, draft, parsed, edited, changed: !sameSetting(s, current, s.default), current };
   }), [settings, drafts]);
 
   const edits = rows.filter((r) => r.edited);
@@ -86,6 +86,13 @@ const Tunables = ({ token, adminRole }) => {
       const data = await updateTunables(token, { values, version });
       setSettings(data.settings);
       setVersion(data.version);
+      // The save response can carry only the stored overrides (a blank currency left out); a fresh read returns the
+      // merged values, so a blank box shows the default it fell back to and nothing stays "unsaved".
+      try {
+        const fresh = await getTunables(token);
+        setSettings(fresh.settings);
+        setVersion(fresh.version);
+      } catch { /* the saved response stays; a reload shows the merged values */ }
       setDrafts({});
       setConflict(null);
       setShowServer(false);

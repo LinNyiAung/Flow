@@ -7,6 +7,12 @@ export const currenciesOf = (s) => s.currencies || [];
 const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export { sameValue };
 
+/** Whether two values of setting `s` are the same. Amounts are compared on the listed currencies only. */
+export const sameSetting = (s, a, b) => {
+  if (s.kind !== 'amounts') return sameValue(a, b);
+  return currenciesOf(s).every(({ code }) => a?.[code] === b?.[code]);
+};
+
 export const toDraft = (s, value) => {
   if (s.kind === 'day_list') return value.join(', ');
   if (s.kind === 'amounts') {
