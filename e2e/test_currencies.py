@@ -625,6 +625,26 @@ def section_rules():
                                               "type = 'large_transaction'", a["id"]) == 0,
               "rules: with no xts amount a large xts expense makes no large expense notice", r.status_code)
 
+        # T5-S1: a partial map is in force merged over the default at once (no wait for the 60 s reload)
+        r = put_amounts("large_expense_min", {"mmk": 200000, "usd": 100})
+        got = {s["key"]: s for s in r.json().get("settings", [])}.get("large_expense_min", {}).get("value") \
+            if r.status_code == 200 else None
+        check(got == {"mmk": 200000, "usd": 100, "thb": 2000},
+              "rules: the save answers with the partial amounts map merged over the default", got)
+        db.sql("DELETE FROM notifications WHERE user_id = %s AND type = 'large_transaction'", a["id"])
+        for _ in range(4):  # a little history: the bar is max(3 x the average, the minimum), the new entry counts in the average
+            entry(a["h"], "thb", 10)
+        db.sql("DELETE FROM notifications WHERE user_id = %s AND type = 'large_transaction'", a["id"])
+        r = entry(a["h"], "thb", 20000)
+        deadline, found = time.time() + 15, 0
+        while time.time() < deadline and not found:
+            found = _count("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND type = 'large_transaction'",
+                           a["id"])
+            time.sleep(1)
+        check(r.status_code == 200 and found == 1,
+              "rules: right after that save the thb large-expense check still uses the default 2000", (r.status_code, found))
+        put_amounts("large_expense_min", start_values["large_expense_min"])
+
         # ---- Review Focus 3: a repeat with no account to put its copy on is skipped, the run goes on
         db.sql("UPDATE accounts SET archived_at = now() WHERE book_id = %s AND currency = 'xts'", a["book"])
         db.sql("UPDATE repeats SET last_created_date = %s WHERE id = ANY(%s)", _month_back(today), [rep_x2, rep_mmk])
