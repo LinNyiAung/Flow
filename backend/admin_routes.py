@@ -979,6 +979,42 @@ async def get_user_usage(
     }
 
 
+@router.get("/users/{user_id}/plan-history")
+async def get_user_plan_history(
+    user_id: str = Path(...),
+    current_admin: dict = Depends(require_moderator_or_above)
+):
+    """Every plan period of one person, newest first, with who granted and who ended each (null name and e-mail when
+    that admin has since been deleted)."""
+    user = await users_db.get_user(user_id)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    def iso(value):
+        return value.isoformat() if value else None
+
+    def admin_ref(row, key):
+        admin_id = row[key]
+        if admin_id is None:
+            return None
+        return {"id": admin_id, "name": row[f"{key}_name"], "email": row[f"{key}_email"]}
+
+    return {"items": [{
+        "id": p["id"],
+        "plan": p["plan"],
+        "source": p["source"],
+        "starts_at": iso(p["starts_at"]),
+        "ends_at": iso(p["ends_at"]),
+        "ended_at": iso(p["ended_at"]),
+        "end_reason": p["end_reason"],
+        "current": p["ended_at"] is None,
+        "granted_by": admin_ref(p, "granted_by"),
+        "ended_by": admin_ref(p, "ended_by"),
+        "upgrade_request_id": p["upgrade_request_id"],
+        "payment_id": p["payment_id"],
+    } for p in await periods_db.history(user_id)]}
+
+
 @router.post("/users/{user_id}/reset-usage")
 async def reset_user_usage(
     user_id: str = Path(...),

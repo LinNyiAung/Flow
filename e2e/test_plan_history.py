@@ -22,6 +22,9 @@ Sections:
   reminders -- Task 4: the trial and plan-ending reminders, once per period; a plan change keeping the end date sends no
     second one, a new end date in the window re-arms it (Review Focus 4).
 
+  admin -- Task 6: GET /api/admin/users/{id}/plan-history for each admin role, its refusals, and the list after the admin who
+    granted a period is deleted (Review Focus 5).
+
 Name sections on the command line to run only those (all by default).
 """
 import asyncio
@@ -798,7 +801,82 @@ async def reminders_checks():
         await dispose_engine()
 
 
-SECTIONS = ("migration", "store", "fixture", "writers", "derived", "reminders")
+async def admin_checks():
+    """Section "admin" (Task 6): GET /api/admin/users/{id}/plan-history, and Review Focus 5 through the API."""
+    import stubenv
+    from sql.db import dispose_engine
+    stubenv.patch_loaded_modules()
+    s = Stub("a")
+    extra = t.make_admins(s.db, ("admin", "moderator", "super_admin"))
+    try:
+        a_email = s.made["admin"]  # admin A: the Stub's own
+        b_email, mod_email, sup_email = extra["admin"], extra["moderator"], extra["super_admin"]
+        a_id = s.admin_id
+        b_id = s.db.admins.find_one({"email": b_email})["_id"]
+        B = t.admin_login(s.c, b_email)
+        MOD, SUP = t.admin_login(s.c, mod_email), t.admin_login(s.c, sup_email)
+
+        uid, h = s.register("hist")
+        s.claim(h)
+        E = secs(datetime.now(UTC) + timedelta(days=40))
+        s.put(uid, "plus", E)
+        r = s.c.put(f"/api/admin/users/{uid}/subscription", headers=B, json={"subscription_type": "free"})
+        url = f"/api/admin/users/{uid}/plan-history"
+        check(r.status_code == 200, "admin: set-up: A sets Plus, B sets Free", r.status_code)
+
+        def shape_ok(items):
+            if len(items) != 2:
+                return False
+            new, old = items
+            return (new["current"] is False and new["end_reason"] == "ended_by_admin" and new["plan"] == "plus"
+                    and new["source"] == "admin" and (new["ended_by"] or {}).get("email") == b_email
+                    and (new["granted_by"] or {}).get("email") == a_email
+                    and (new["granted_by"] or {}).get("id") == a_id and (new["ended_by"] or {}).get("id") == b_id
+                    and api_time(new["ends_at"]) == E and api_time(new["ended_at"]) is not None
+                    and new["upgrade_request_id"] is None and "payment_id" in new and "id" in new and "starts_at" in new
+                    and old["source"] == "trial" and old["end_reason"] == "replaced" and old["granted_by"] is None
+                    and old["current"] is False and old["plan"] == "plus")
+
+        for label, hdr in (("a moderator", MOD), ("an admin", B), ("a super admin", SUP)):
+            r = s.c.get(url, headers=hdr)
+            body = r.json() if r.status_code == 200 else {}
+            check(r.status_code == 200 and shape_ok(body.get("items", [])),
+                  f"admin: {label} gets 200 with 2 items, newest first, with the admins' e-mails", (r.status_code, r.text[:600]))
+        check(s.c.get(url).status_code == 401, "admin: no token is 401")
+        r = s.c.get(url, headers=h)
+        check(r.status_code in (401, 403), "admin: a user's app token is 401 or 403", r.status_code)
+        r = s.c.get("/api/admin/users/no-such-user/plan-history", headers=SUP)
+        check(r.status_code == 404 and r.json().get("detail") == "User not found", "admin: an unknown id is 404 'User not found'",
+              (r.status_code, r.text[:100]))
+
+        # an open period shows current true
+        uid2, _ = s.register("open")
+        s.put(uid2, "pro", E)
+        items = s.c.get(f"/api/admin/users/{uid2}/plan-history", headers=MOD).json().get("items", [])
+        check(len(items) == 1 and items[0]["current"] is True and items[0]["end_reason"] is None
+              and items[0]["ended_by"] is None and items[0]["ended_at"] is None,
+              "admin: an open period is current, with no end reason or ender", items)
+        uid3, _ = s.register("none")
+        r = s.c.get(f"/api/admin/users/{uid3}/plan-history", headers=MOD)
+        check(r.status_code == 200 and r.json() == {"items": []}, "admin: a person with no paid plan gets an empty list", r.text[:100])
+
+        # Review Focus 5: delete admin A (the granter) through the super-admin API
+        r = s.c.delete(f"/api/admin/admins/{a_id}", headers=SUP)
+        check(r.status_code == 200, "admin: a super admin deletes admin A", (r.status_code, r.text[:100]))
+        items = s.c.get(url, headers=SUP).json().get("items", [])
+        check(len(items) == 2 and items[0]["granted_by"] == {"id": a_id, "name": None, "email": None}
+              and (items[0]["ended_by"] or {}).get("email") == b_email,
+              "admin: after A is deleted both periods remain and granted_by is {id, name null, email null} (Review Focus 5)",
+              items)
+    finally:
+        try:
+            s.db.admins.delete_many({"email": {"$in": list(extra.values())}})
+        finally:
+            s.clean()
+            await dispose_engine()
+
+
+SECTIONS = ("migration", "store", "fixture", "writers", "derived", "reminders", "admin")
 
 
 async def main(names):
@@ -814,6 +892,8 @@ async def main(names):
         await derived_checks()
     if "reminders" in names:
         await reminders_checks()
+    if "admin" in names:
+        await admin_checks()
 
 
 if __name__ == "__main__":

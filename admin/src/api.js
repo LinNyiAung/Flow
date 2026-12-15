@@ -173,7 +173,8 @@ export const getPlans = (token) => apiRequest('/api/admin/plans', { token });
 export const updatePlans = (token, body) => apiRequest('/api/admin/plans', { token, method: 'PUT', body });
 
 /** { plan, features: {feature: {mode, used, limit, period}}, month_spend_usd, cost_cap_usd, cost_cap_reached } */
-export const getUserUsage = (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}/usage`, { token });
+export const getUserPlanHistory = (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}/plan-history`, { token });
+export const getUserUsage =(token, userId) => apiRequest(`/api/admin/users/${enc(userId)}/usage`, { token });
 
 /** Clears this period's counts and the cost-cap flag for the user (admins only). */
 export const resetUserUsage = (token, userId) =>

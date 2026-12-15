@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import UserActions from './UserActions';
 import {
-  apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserUsage, resetUserUsage, parseAmount, paymentNote,
+  apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserPlanHistory, getUserUsage, resetUserUsage, parseAmount, paymentNote,
 } from './api';
 import { PLANS, planLabel, featureLabel } from './planLabels';
 import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui';
@@ -149,6 +149,79 @@ const UserUsagePanel = ({ token, user, writable }) => {
           onConfirm={doReset}
           onCancel={() => setConfirming(false)}
         />
+      )}
+    </div>
+  );
+};
+
+// ─── Plan history (inside the user window) ────────────────────────────────────
+const START_LABEL = { trial: 'Trial', admin: 'Set by admin', request: 'Upgrade request', migrated: 'Before history' };
+const END_LABEL = { expired: 'Expired', replaced: 'Replaced', ended_by_admin: 'Ended by admin' };
+
+/** "name", else the e-mail, else "a removed admin" (the admin has been deleted). */
+const adminName = (a) => a.name || a.email || 'a removed admin';
+
+const historyLine = (p) => {
+  const from = fmtDay(new Date(p.starts_at));
+  const to = p.ended_at ? fmtDay(new Date(p.ended_at)) : p.ends_at ? fmtDay(new Date(p.ends_at)) : 'lifetime';
+  const start = START_LABEL[p.source] || p.source;
+  const end = p.current ? 'Current' : (END_LABEL[p.end_reason] || p.end_reason);
+  return { dates: `${from} to ${to}`, start, end };
+};
+
+const PlanHistoryPanel = ({ token, user }) => {
+  const [items, setItems] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setItems((await getUserPlanHistory(token, user.id)).items);
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to load plan history'));
+    } finally {
+      setLoading(false);
+    }
+  }, [token, user.id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <div className="mb-8">
+      <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Plan history</h3>
+
+      {loading && !items && <div className="p-6 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-blue-500" /></div>}
+
+      {error && (
+        <div role="alert" className="p-3 bg-red-500/5 border border-red-500/20 rounded-xl text-xs text-red-300 flex items-start gap-2 min-w-0">
+          <AlertCircle size={14} className="flex-shrink-0 mt-px" />
+          <span className="flex-1 min-w-0 break-words">{error}</span>
+          <button onClick={() => { setLoading(true); load(); }} className="font-semibold underline flex-shrink-0">Retry</button>
+        </div>
+      )}
+
+      {items && items.length === 0 && <div className="text-sm text-slate-500">No paid plans yet.</div>}
+
+      {items && items.length > 0 && (
+        <div className="rounded-xl border border-white/5 divide-y divide-white/5">
+          {items.map((p) => {
+            const line = historyLine(p);
+            return (
+              <div key={p.id} className="px-4 py-3 text-[13px] min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="font-semibold text-slate-100">{planLabel(p.plan)}</span>
+                  <span className="text-slate-300">{line.dates}</span>
+                </div>
+                <div className="text-xs text-slate-500 break-words">
+                  {line.start}{p.granted_by ? ` by ${adminName(p.granted_by)}` : ''}
+                  {' · '}
+                  {line.end}{p.ended_by ? ` by ${adminName(p.ended_by)}` : ''}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -330,6 +403,8 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
             </>
           )}
         </div>
+
+        <PlanHistoryPanel key={`history-${user.id}`} token={token} user={user} />
 
         <UserActions key={`actions-${user.id}`} token={token} user={user} adminRole={adminRole} onChanged={onRefresh} />
 
