@@ -141,6 +141,7 @@ def section_migration():
     head = head_revision()
     tag = uuid.uuid4().hex[:8]
     uids = []
+    keyless_before = _keyless_categories()
     with t.connect() as conn:
         check(t.current_revision(conn) == head, "migration: the e2e database starts at head", t.current_revision(conn))
     from alembic.config import Config
@@ -319,6 +320,33 @@ def section_migration():
             check(ok and t.current_revision(conn) == head, "migration: the e2e database is left at head", out)
         for uid in uids:
             db.sql("DELETE FROM users WHERE id = %s", uid)  # cascades to the book, its entries and budgets
+        # the upgrade made hidden categories from the fixtures' unknown and colliding names; left behind they would be
+        # found by later sections (a sub under the wrong main would be category_hidden, not unknown_category)
+        left = _drop_new_keyless_categories(keyless_before)
+        check(not left, "migration: the hidden categories made from the fixtures' names are removed again", left)
+
+
+def _keyless_categories():
+    """(type, main's name or None, name) of every category without a key (hidden ones a migration made from names)."""
+    return {(r["type"], r["parent"], r["name"]) for r in db.sql(
+        "SELECT c.type, p.name AS parent, c.name FROM categories c LEFT JOIN categories p ON p.id = c.parent_id "
+        "WHERE c.key IS NULL")}
+
+
+def _drop_new_keyless_categories(before):
+    """Delete the keyless categories not in `before` (subs, then mains) that nothing points at; return what is left."""
+    for subs in (True, False):
+        for r in db.sql("SELECT c.id, c.type, p.name AS parent, c.name FROM categories c "
+                        "LEFT JOIN categories p ON p.id = c.parent_id "
+                        "WHERE c.key IS NULL AND (c.parent_id IS NOT NULL) = %s", subs):
+            if (r["type"], r["parent"], r["name"]) not in before:
+                db.sql("DELETE FROM categories c WHERE c.id = %s "
+                       "AND NOT EXISTS (SELECT 1 FROM categories k WHERE k.parent_id = c.id) "
+                       "AND NOT EXISTS (SELECT 1 FROM transactions x WHERE x.category_id = c.id) "
+                       "AND NOT EXISTS (SELECT 1 FROM budget_allocations x WHERE x.category_id = c.id) "
+                       "AND NOT EXISTS (SELECT 1 FROM repeats x WHERE x.category_id = c.id) "
+                       "AND NOT EXISTS (SELECT 1 FROM notifications x WHERE x.category_id = c.id)", r["id"])
+    return sorted(_keyless_categories() - before, key=str)
 
 
 # ------------------------------------------------------------------------------------------------------------ seed
@@ -1202,9 +1230,12 @@ def section_readers():
         db.sql("INSERT INTO categories (id, type, parent_id, name, position, hidden) VALUES "
                "(%s, 'outflow', %s, %s, 97, true)", twin, food["id"], old_sub)
         extra_cats.append(twin)
-        _bare_entry(r_user["book"], groc["id"], 10, _day(0))
-        _bare_entry(r_user["book"], groc["id"], 5, _day(0))
-        _bare_entry(r_user["book"], twin, 7, _day(0))
+        # now on the UTC clock: the chatbot check below and the report (a person with no time zone) count days in UTC;
+        # _day(0) is local time, a UTC "tomorrow" in the hours before local midnight reaches UTC (00:00-06:30 Yangon)
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()
+        _bare_entry(r_user["book"], groc["id"], 10, now_utc)
+        _bare_entry(r_user["book"], groc["id"], 5, now_utc)
+        _bare_entry(r_user["book"], twin, 7, now_utc)
         db.sql("UPDATE categories SET name = %s, name_my = %s WHERE id = %s", f"Market {tag}", f"ဈေး {tag}", groc["id"])
         db.sql("UPDATE categories SET name = %s WHERE id = %s", f"Market {tag}", twin)
         renamed.append(groc)
