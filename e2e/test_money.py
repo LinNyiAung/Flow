@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
-from plan_fixture import set_plan_sql  # noqa: E402
+from plan_fixture import plan_fields, set_plan_sql  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -146,7 +146,7 @@ def section_grants():
               "grants: the plan-change log line ends with the amount and 'list price'", str(logs))
 
         # ---- an unchanged re-save records nothing
-        ends = db.sql("SELECT subscription_expires_at AS e FROM users WHERE id = %s", u["id"])[0]["e"]
+        ends = plan_fields(u["id"])["subscription_expires_at"]
         r = _put(c, h, u["id"], "plus", ends)
         check(r.status_code == 200 and len(_payments(u["id"])) == 1 and r.json().get("payment") is None,
               "grants: an unchanged re-save records no new row", f"{r.text[:200]} {len(_payments(u['id']))}")
@@ -204,11 +204,12 @@ def section_grants():
               "grants: a change to Free records nothing even with an amount typed", r.text[:200])
         u = _person(c, made_users, "past")
         r = _put(c, h, u["id"], "plus", now - timedelta(days=1))
-        check(r.status_code == 200 and len(_payments(u["id"])) == 0, "grants: an end date in the past records nothing",
-              r.text[:200])
+        check(r.status_code == 400 and len(_payments(u["id"])) == 0,
+              "grants: an end date in the past is refused (400) and records nothing", f"{r.status_code} {r.text[:200]}")
         r = _put(c, h, u["id"], "plus", now - timedelta(days=2), 9000)
-        check(r.status_code == 200 and len(_payments(u["id"])) == 0,
-              "grants: an end date in the past records nothing even with an amount typed", r.text[:200])
+        check(r.status_code == 400 and len(_payments(u["id"])) == 0,
+              "grants: an end date in the past is refused (400) and records nothing even with an amount typed",
+              f"{r.status_code} {r.text[:200]}")
         u = _person(c, made_users, "noend")
         r = _put(c, h, u["id"], "plus", None)
         check(r.status_code == 200 and len(_payments(u["id"])) == 0,
@@ -224,7 +225,7 @@ def section_grants():
         r = _put(c, h, u["id"], "plus", now + timedelta(days=365 * 150))
         check(r.status_code == 200 and r.json().get("payment") is None and len(_payments(u["id"])) == 0,
               "grants: an end date 150 years out is saved (200), with no payment", f"{r.status_code} {r.text[:200]}")
-        check(db.sql("SELECT subscription_type AS s FROM users WHERE id = %s", u["id"])[0]["s"] == "plus",
+        check(plan_fields(u["id"])["subscription_type"] == "plus",
               "grants: the far-future plan change itself went through")
         big = {"plus": {"monthly": 30_000_000, "yearly": None}}
         q = mp.quote_payment({"subscription_type": "free"}, "plus", now + timedelta(days=120), None, now, big)

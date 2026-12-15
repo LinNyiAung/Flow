@@ -1,13 +1,16 @@
-"""Paid-plan state: one definition of "on a paid plan", the expiry job and the Plus-trial reminders.
+"""Paid-plan state: one definition of "on a paid plan", the expiry job and the plan-ending reminders.
 
-A user is on a paid plan while subscription_type is "plus" or "pro" and subscription_expires_at is unset (lifetime)
-or in the future. Feature access (plans.access.effective_plan, utils.ensure_paid) checks that live;
-expire_paid_plans() additionally downgrades expired users to "free" so the stored data, admin counts and broadcast
-targeting stay truthful.
+A person's plan is a history of plan periods (sql.plan_periods); the open one is their plan now, and user documents
+carry it as subscription_type / subscription_expires_at / trial_ends_at / has_claimed_free_trial (the view
+user_plan_now). A user is on a paid plan while subscription_type is "plus" or "pro" and subscription_expires_at is
+unset (lifetime) or in the future. Feature access (plans.access.effective_plan, utils.ensure_paid) checks that live;
+expire_paid_plans() additionally closes each lapsed period ('expired', at its own end) so the plan shows as "free" in
+the stored data, admin counts and broadcast targeting, and tells the person.
 
-A trial is a Plus plan with users.trial_ends_at set (see plans.access.is_trial). send_trial_reminders() tells trial
-users, each at most once, when the trial is about to end. send_plan_renewal_reminders() does the same for paying users
-whose plan has an end date (once per end date), so they can ask to renew before it ends.
+A trial is a period of source 'trial' (trial_ends_at is its end while it is open; see plans.access.is_trial).
+send_trial_reminders() tells trial users, and send_plan_renewal_reminders() every other plan with an end date, when it
+is about to end, so they can ask to renew. Each reminder is sent at most once per period (stamped on the period); a
+renewal is a new period, so it re-arms them.
 """
 import asyncio
 import logging
@@ -16,9 +19,9 @@ from typing import Optional
 
 import tunables
 from plans import store
-from plans.catalog import PAID_PLANS
 from plans.contact import link_display
 from sql import devices as devices_db
+from sql import plan_periods as periods_db
 from sql import users as users_db
 from firebase_service import send_push
 from notification_service import create_notification, translate
@@ -68,35 +71,22 @@ def _plan_name(plan: str) -> str:
 
 
 async def expire_paid_plans(now: Optional[datetime] = None) -> int:
-    """Downgrade every expired Plus/Pro user to free, notify them and refresh their app.
+    """Close every lapsed Plus/Pro period (the person is on free), notify them and refresh their app.
 
-    Each downgrade is conditional on the user still being on a paid plan with the same expiry
-    date, so an admin extension that lands meanwhile wins and overlapping runs can't
-    notify twice. The expiry date is kept (and copied to premium_ended_at) as history.
-    Returns the number of users downgraded.
+    Each close is conditional on the period still being open with the same end date, so an admin change that lands
+    meanwhile wins and overlapping runs can't notify twice. The period keeps its end date (the derived expiry), and
+    its ended_at is that end. Returns the number of periods closed.
     """
     now = now or datetime.now(UTC)
-    candidates = await users_db.list_fields(
-        ["subscription_type", "subscription_expires_at", "language", "timezone"],
-        users_db.users.c.subscription_type.in_(PAID_PLANS),
-        users_db.users.c.subscription_expires_at.isnot(None),
-    )
+    candidates = await periods_db.due_to_expire(now)
 
     downgraded = 0
     for user in candidates:
-        stored_expiry = user.get("subscription_expires_at")
-        try:
-            expired_at = ensure_utc_datetime(stored_expiry)
-        except (TypeError, ValueError, AttributeError):
-            logger.warning(f"Unparseable subscription_expires_at for user {user['_id']}: {stored_expiry!r}")
-            continue
-        if expired_at is None or expired_at > now:
-            continue
-
-        if not await users_db.downgrade_if_unchanged(user["_id"], stored_expiry, expired_at):
+        expired_at = ensure_utc_datetime(user["ends_at"])
+        if not await periods_db.expire_if_unchanged(user["period_id"], user["ends_at"]):
             continue
         downgraded += 1
-        plan = _plan_name(user["subscription_type"])
+        plan = _plan_name(user["plan"])
         logger.info(f"{plan} plan expired for user {user['_id']} (ended {expired_at.isoformat()}); downgraded to free")
 
         if now - expired_at > NOTIFY_IF_ENDED_WITHIN:
@@ -132,32 +122,25 @@ async def expire_paid_plans(now: Optional[datetime] = None) -> int:
 async def send_trial_reminders(now: Optional[datetime] = None) -> int:
     """Remind trial users that their Plus trial is ending; returns the number of reminders sent.
 
-    Two reminders, each sent at most once per trial and only to users whose trial marker (trial_ends_at) is still
-    in the future and who are still on a paid plan: "ends soon" when the ends-soon setting's days or less are left (3 by
-    default; but more than 1 day),
+    Two reminders, each sent at most once per trial and only while the trial period is open and its end still in the
+    future: "ends soon" when the ends-soon setting's days or less are left (3 by default; but more than 1 day),
     and "last day" when 1 day or less is left. A user first seen inside the last day gets only the last-day one.
-    Plans an admin granted or changed carry no marker, so they are never reminded. Each reminder is claimed in the
-    database before it is sent, so overlapping runs or a re-run cannot send it twice.
+    A plan an admin granted or changed is a period of its own (not a trial), so it gets no trial reminder. Each reminder
+    is claimed on the period before it is sent, so overlapping runs or a re-run cannot send it twice.
     """
     now = now or datetime.now(UTC)
-    candidates = await users_db.list_fields(
-        ["subscription_type", "trial_ends_at", "language", "timezone"],
-        users_db.active_paid(now),
-        users_db.users.c.trial_ends_at.isnot(None),
-        users_db.users.c.trial_ends_at > now,
-        users_db.users.c.trial_ends_at <= now + _ends_soon_window(),
-    )
+    candidates = await periods_db.ending_soon(now, now + _ends_soon_window(), trial=True)
 
     sent = 0
     for user in candidates:
-        ends_at = ensure_utc_datetime(user["trial_ends_at"])
-        kind = "last" if ends_at - now <= TRIAL_REMINDER_LAST else "3d"
-        if not await users_db.claim_trial_reminder(user["_id"], kind, user["trial_ends_at"], now):
+        ends_at = ensure_utc_datetime(user["ends_at"])
+        kind = "last" if ends_at - now <= TRIAL_REMINDER_LAST else "soon"
+        if not await periods_db.claim_reminder(user["period_id"], kind, now):
             continue
         sent += 1
         try:
             lang = user_language(user)
-            plan = _plan_name(user["subscription_type"])
+            plan = _plan_name(user["plan"])
             key = "trial_ends_today" if kind == "last" else "trial_ending_soon"
             await create_notification(
                 user_id=user["_id"],
@@ -178,31 +161,24 @@ async def send_plan_renewal_reminders(now: Optional[datetime] = None) -> int:
 
     Same windows as the trial reminders: "plan_ending_soon" when the ends-soon setting's days or less are left (but more than 1 day), and
     "plan_ends_today" when 1 day or less is left; a user first seen inside the last day gets only the last-day one.
-    Only users on a paid plan with an end date still in the future who are not on a free trial (trial users get the
-    trial reminders instead); lifetime plans (no end date) are never reminded. Each reminder is claimed in the database
-    for that end date before it is sent, so overlapping runs or a re-run cannot send it twice, and an admin extension
-    to a new end date re-arms both.
+    Only open periods with an end date still in the future that are not a free trial (trial users get the trial
+    reminders instead); lifetime plans (no end date) are never reminded. Each reminder is claimed on the period before
+    it is sent, so overlapping runs or a re-run cannot send it twice. An admin extension to a new end date is a new
+    period, which re-arms both; a plan change that keeps the end date keeps the stamps (sql.plan_periods.change_plan).
     """
     now = now or datetime.now(UTC)
-    candidates = await users_db.list_fields(
-        ["subscription_type", "subscription_expires_at", "language", "timezone"],
-        users_db.active_paid(now),
-        users_db.users.c.subscription_expires_at.isnot(None),
-        users_db.users.c.subscription_expires_at > now,
-        users_db.users.c.subscription_expires_at <= now + _ends_soon_window(),
-        users_db.not_on_trial(now),
-    )
+    candidates = await periods_db.ending_soon(now, now + _ends_soon_window(), trial=False)
 
     sent = 0
     for user in candidates:
-        ends_at = ensure_utc_datetime(user["subscription_expires_at"])
-        kind = "last" if ends_at - now <= PLAN_REMINDER_LAST else "3d"
-        if not await users_db.claim_plan_reminder(user["_id"], kind, user["subscription_expires_at"], now):
+        ends_at = ensure_utc_datetime(user["ends_at"])
+        kind = "last" if ends_at - now <= PLAN_REMINDER_LAST else "soon"
+        if not await periods_db.claim_reminder(user["period_id"], kind, now):
             continue
         sent += 1
         try:
             lang = user_language(user)
-            plan = _plan_name(user["subscription_type"])
+            plan = _plan_name(user["plan"])
             key = "plan_ends_today" if kind == "last" else "plan_ending_soon"
             await create_notification(
                 user_id=user["_id"],

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
-from plan_fixture import set_plan_sql
+from plan_fixture import plan_fields, set_plan_sql
 
 BASE = "http://127.0.0.1:8765"
 MYANMAR = re.compile("[က-႟]")
@@ -473,8 +473,7 @@ async def run(t):
               and listed(MOD, life_uid)["is_renewal"] is False and listed(MOD, exp_uid)["is_renewal"] is False,
               "upgrade_request_renewal: real upgrades (Plus asking Pro, Free asking Plus, an expired Plus) are not renewals")
         # the admin saving the same plan and end date again changes nothing: the renewal stays pending, no notice
-        with t.connect() as conn:
-            stored_end = conn.execute("SELECT subscription_expires_at FROM users WHERE id = %s", (rn_uid,)).fetchone()[0]
+        stored_end = plan_fields(rn_uid)["subscription_expires_at"]
         told = len(activated(rn_uid))  # the setup's plan change told them once already
         set_plan(rn_uid, "plus", stored_end)
         check(rows(rn_uid)[0][3] == "pending" and len(activated(rn_uid)) == told,
@@ -615,8 +614,12 @@ async def run(t):
 
         f_uid, f_h = pending_for("auto-past")
         ask(f_h, "plus")
-        set_plan(f_uid, "plus", datetime.now(UTC) - timedelta(days=1))
-        check(rows(f_uid)[0][3] == "pending", "auto_done: a plan that has already ended does not answer a request")
+        r = c.put(f"/api/admin/users/{f_uid}/subscription", headers=AD,
+                  json={"subscription_type": "plus", "subscription_expires_at": (datetime.now(UTC) - timedelta(days=1)).isoformat()})
+        check(r.status_code == 400 and r.json().get("detail") == "The end date must be in the future"
+              and rows(f_uid)[0][3] == "pending",
+              "auto_done: a plan end that has already passed is refused (400) and does not answer a request",
+              f"{r.status_code} {r.text[:150]}")
 
         g_uid, g_h = pending_for("auto-none")
         check(set_plan(g_uid, "plus", datetime.now(UTC) + timedelta(days=5)) and not rows(g_uid),
@@ -686,8 +689,7 @@ async def run(t):
             return u, hh
 
         def plan_of(user_id):
-            with t.connect() as conn:
-                return conn.execute("SELECT subscription_type FROM users WHERE id = %s", (user_id,)).fetchone()[0]
+            return plan_fields(user_id)["subscription_type"]
 
         def put_contact(en, my):
             snap = c.get("/api/admin/plans", headers=AD).json()
@@ -749,8 +751,10 @@ async def run(t):
         set_plan(z_uid, "free")
         check(not notes(z_uid, "plan_activated", "upgrade_request_declined"), "plan_activated: setting Free sends nothing")
         y_uid, _ = register("act-past")
-        set_plan(y_uid, "plus", datetime.now(UTC) - timedelta(days=1))
-        check(not notes(y_uid, "plan_activated"), "plan_activated: a plan that has already ended is not 'now active': nothing sent")
+        r = c.put(f"/api/admin/users/{y_uid}/subscription", headers=AD,
+                  json={"subscription_type": "plus", "subscription_expires_at": (datetime.now(UTC) - timedelta(days=1)).isoformat()})
+        check(r.status_code == 400 and not notes(y_uid, "plan_activated"),
+              "plan_activated: a plan end that has already passed is refused (400): nothing sent", f"{r.status_code} {r.text[:150]}")
         # a trial user whose plan the admin sets
         tr_uid, _ = register("act-trial")
         set_plan_sql(tr_uid, "plus", trial_ends, trial=True)

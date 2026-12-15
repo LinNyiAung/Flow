@@ -52,6 +52,11 @@ PLAN_FIELDS = ("subscription_type", "subscription_expires_at", "premium_ended_at
                "has_claimed_free_trial")
 
 
+# What a users read carries instead: the person's plan now, from the view user_plan_now (as the server's documents do).
+# Filters may use these names too.
+DERIVED_PLAN_FIELDS = ("subscription_type", "subscription_expires_at", "trial_ends_at", "has_claimed_free_trial")
+
+
 def _refuse_plan_fields(table: str, fields) -> None:
     if table == "users":
         for f in fields:
@@ -164,6 +169,27 @@ class PgCollection:
         self.table = T.metadata.tables[name]
         self.cols = {c.name: c for c in self.table.columns}
         self.pk = "user_id" if name == "notification_preferences" else "id"
+        if name == "users":  # the plan fields come from user_plan_now, never from the old users columns
+            self.cols = {k: c for k, c in self.cols.items() if k not in PLAN_FIELDS}
+            self.cols.update({f: T.user_plan_now.c[f] for f in DERIVED_PLAN_FIELDS})
+
+    def _source(self) -> sql.Composable:
+        """What reads select from: the table, or for users the users row (without the old plan columns) joined with the
+        person's plan now, under the name users."""
+        if self.name != "users":
+            return sql.Identifier(self.name)
+        own = [sql.Identifier("u", k) for k in self.cols if k not in DERIVED_PLAN_FIELDS]
+        derived = [sql.Identifier("v", f) for f in DERIVED_PLAN_FIELDS]
+        return sql.SQL("(SELECT {} FROM users u JOIN user_plan_now v ON v.user_id = u.id) AS users").format(
+            sql.SQL(", ").join(own + derived))
+
+    def _targets(self, flt, many: bool) -> Tuple[sql.Composable, List[Any]]:
+        """The WHERE condition (and its parameters) of an UPDATE / DELETE: the rows the filter matches, judged on what
+        reads see."""
+        where, params = self._where(flt)
+        key = sql.SQL("id" if self.name == "users" else "ctid")
+        return (key + sql.SQL(" IN (SELECT ") + key + sql.SQL(" FROM ") + self._source() + sql.SQL(" WHERE ") + where
+                + (sql.SQL("") if many else sql.SQL(" LIMIT 1")) + sql.SQL(")")), params
 
     # ----------------------------------------------------------- translation
     def _book_of(self, value: Any) -> Any:
@@ -338,7 +364,7 @@ class PgCollection:
     # ----------------------------------------------------------- reads
     def find(self, flt=None, projection=None, sort=None, limit=0) -> Cursor:
         where, params = self._where(flt)
-        q = sql.SQL("SELECT * FROM {} WHERE ").format(sql.Identifier(self.name)) + where
+        q = sql.SQL("SELECT * FROM ") + self._source() + sql.SQL(" WHERE ") + where
         with self.conn.cursor(row_factory=dict_row) as cur:
             cur.execute(q, params)
             rows = cur.fetchall()
@@ -354,7 +380,7 @@ class PgCollection:
 
     def count_documents(self, flt=None, limit=0):
         where, params = self._where(flt)
-        q = sql.SQL("SELECT count(*) FROM {} WHERE ").format(sql.Identifier(self.name)) + where
+        q = sql.SQL("SELECT count(*) FROM ") + self._source() + sql.SQL(" WHERE ") + where
         with self.conn.cursor() as cur:
             cur.execute(q, params)
             n = cur.fetchone()[0]
@@ -459,10 +485,9 @@ class PgCollection:
             assignments.append(sql.SQL("updated_at = updated_at"))  # only the allocations (or derived fields) change
         if not assignments:
             raise NotImplementedError(f"pgcompat: update {update}")
-        where, wparams = self._where(flt)
-        target = sql.SQL("SELECT ctid FROM {} WHERE ").format(sql.Identifier(self.name)) + where + (sql.SQL("") if many else sql.SQL(" LIMIT 1"))
+        target, wparams = self._targets(flt, many)
         q = (sql.SQL("UPDATE {} SET ").format(sql.Identifier(self.name)) + sql.SQL(", ").join(assignments)
-             + sql.SQL(" WHERE ctid IN (") + target + sql.SQL(")") + sql.SQL(" RETURNING id" if categories is not None else ""))
+             + sql.SQL(" WHERE ") + target + sql.SQL(" RETURNING id" if categories is not None else ""))
         with self.conn.cursor() as cur:
             cur.execute(q, params + wparams)
             n = cur.rowcount
@@ -479,9 +504,8 @@ class PgCollection:
         return self._update(flt, update, many=True)
 
     def _delete(self, flt, many: bool) -> Result:
-        where, params = self._where(flt)
-        target = sql.SQL("SELECT ctid FROM {} WHERE ").format(sql.Identifier(self.name)) + where + (sql.SQL("") if many else sql.SQL(" LIMIT 1"))
-        q = sql.SQL("DELETE FROM {} WHERE ctid IN (").format(sql.Identifier(self.name)) + target + sql.SQL(")")
+        target, params = self._targets(flt, many)
+        q = sql.SQL("DELETE FROM {} WHERE ").format(sql.Identifier(self.name)) + target
         with self.conn.cursor() as cur:
             cur.execute(q, params)
             return Result(deleted=cur.rowcount)

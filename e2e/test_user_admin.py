@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
-from plan_fixture import set_plan_sql, in_days  # noqa: E402
+from plan_fixture import in_days, plan_fields, set_plan_sql  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -869,7 +869,7 @@ def _row_of(c, h, rid):
 
 
 def _end_of(uid):
-    row = db.sql("SELECT subscription_type, subscription_expires_at FROM users WHERE id = %s", uid)[0]
+    row = plan_fields(uid)
     end = row["subscription_expires_at"]
     return row["subscription_type"], (end.astimezone(UTC) if end else None)
 
@@ -963,7 +963,7 @@ def section_grant():
               "grant: a trial person is counted from now (billing none = 30 days)", str(row))
         c.post(f"/api/admin/upgrade-requests/{rid5}/grant", headers=ah, json={})
         plan, end = _end_of(u["id"])
-        trial = db.sql("SELECT trial_ends_at FROM users WHERE id = %s", u["id"])[0]["trial_ends_at"]
+        trial = plan_fields(u["id"])["trial_ends_at"]
         check(plan == "plus" and abs(end - want) < close and trial is None,
               "grant: the trial ends and the plan runs from now", f"{plan} {end} {trial}")
 

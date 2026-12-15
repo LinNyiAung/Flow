@@ -48,6 +48,7 @@ from plans.access import effective_plan, is_trial, user_language
 from plans.catalog import PAID_PLANS
 from sql import books as books_db
 from sql import devices as devices_db
+from sql import plan_periods as periods_db
 from sql import users as users_db
 from sql.db import transaction
 from families import service as families_service
@@ -193,13 +194,10 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
         "name": user_data.name,
         "email": email,
         "password": hashed_password,
-        "subscription_type": "free",
-        "subscription_expires_at": None,
         "default_currency": "usd",
         "language": "en",
         "created_at": now,
         "is_verified": False,
-        "has_claimed_free_trial": False,
         "verification_token": verification_token,
         "verification_token_expires_at": now + VERIFICATION_TOKEN_TTL,
     }
@@ -641,6 +639,7 @@ async def claim_free_trial(current_user: dict = Depends(get_current_user)):
     Can only be claimed once per account.
     """
     app_control.require_on("free_trial", user_language(current_user))
+    now = datetime.now(UTC)
     # Prevent double-claiming
     if current_user.get("has_claimed_free_trial", False):
         raise HTTPException(
@@ -651,16 +650,16 @@ async def claim_free_trial(current_user: dict = Depends(get_current_user)):
     # Prevent claiming if already on a paid plan (admin-granted, lifetime or still active)
     if current_user.get("subscription_type") in PAID_PLANS:
         existing_expiry = ensure_utc_datetime(current_user.get("subscription_expires_at"))
-        if existing_expiry is None or existing_expiry > datetime.now(UTC):
+        if existing_expiry is None or existing_expiry > now:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="You already have an active paid plan."
             )
 
-    trial_expiry = datetime.now(UTC) + timedelta(days=tunables.get("trial_days"))
+    trial_expiry = now + timedelta(days=tunables.get("trial_days"))
 
-    # Atomic guard against concurrent double-claims
-    if not await users_db.claim_free_trial(current_user["_id"], trial_expiry):
+    # Atomic guard against concurrent double-claims (one trial period per person, ever: a unique index)
+    if not await periods_db.claim_trial(current_user["_id"], now, trial_expiry):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You have already claimed your free trial."

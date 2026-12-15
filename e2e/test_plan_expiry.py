@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, UTC
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402
-from plan_fixture import set_plan_sql, move_plan_end_sql  # noqa: E402
+from plan_fixture import move_plan_end_sql, periods_of, set_plan_sql  # noqa: E402
 
 os.chdir(stubenv.BACKEND)
 import httpx  # noqa: E402
@@ -75,30 +75,38 @@ r = c.get("/api/insights", headers=H(tok_active))
 check(r.status_code != 403, "active Plus user still has access", f"{r.status_code}")
 
 # --- race: an admin extends 'race' before the job's conditional update lands
-real_downgrade = ss.users_db.downgrade_if_unchanged
+real_expire = ss.periods_db.expire_if_unchanged
+race_period = periods_of(race)[0]["id"]
 
 
-async def downgrade_after_admin_extension(user_id, stored_expiry, ended_at):
-    # An admin extends 'race' after the job read it but before its conditional update lands.
-    if user_id == race:
+async def expire_after_admin_extension(period_id, ends_at):
+    # An admin extends 'race' after the job read its period but before the job's conditional close lands.
+    if period_id == race_period:
         move_plan_end_sql(race, now + timedelta(days=30))
-    return await real_downgrade(user_id, stored_expiry, ended_at)
+    return await real_expire(period_id, ends_at)
 
 pushes = []
 ss.send_push = lambda tokens, title, body, data: (pushes.append((tokens, title, data))
                                                   or {"success": len(tokens), "failure": 0, "unregistered": []})
-ss.users_db.downgrade_if_unchanged = downgrade_after_admin_extension
+ss.periods_db.expire_if_unchanged = expire_after_admin_extension
 
 
 async def run_job_twice():
     first = await ss.expire_paid_plans(now)
-    ss.users_db.downgrade_if_unchanged = real_downgrade
+    ss.periods_db.expire_if_unchanged = real_expire
     second = await ss.expire_paid_plans(now)
     return first, second
 
 n, n2 = asyncio.run(run_job_twice())
 
-downgraded_here = db.users.count_documents({"_id": {"$in": ids}, "premium_ended_at": {"$ne": None}})
+
+def closed_expired(uid):
+    """The person's latest period was closed by the expiry: 'expired', at its own end (the old premium_ended_at)."""
+    p = (periods_of(uid) or [{}])[0]
+    return p.get("end_reason") == "expired" and p.get("ended_at") is not None and p.get("ended_at") == p.get("ends_at")
+
+
+downgraded_here = sum(closed_expired(u) for u in ids)
 # n can include expired users left behind by other suites; count only this test's users.
 check(downgraded_here == 3 and n >= 3, f"job downgraded exactly this test's 3 expired users (got {downgraded_here}; job total {n})")
 docs_lapsed = db.users.find_one({"_id": lapsed})
@@ -106,8 +114,8 @@ check(docs_lapsed is not None, "lapsed user exists")
 check(docs_lapsed["subscription_type"] == "free", "user whose plan lapsed 90 days ago is downgraded too")
 docs = {d["_id"]: d for d in db.users.find(scope)}
 check(docs[expired_en]["subscription_type"] == "free" and docs[expired_my]["subscription_type"] == "free", "expired users are now subscription_type=free")
-check(docs[expired_en].get("subscription_expires_at") is not None and docs[expired_en].get("premium_ended_at") is not None,
-      "old expiry kept and premium_ended_at recorded (history)")
+check(docs[expired_en].get("subscription_expires_at") is not None and closed_expired(expired_en),
+      "old expiry kept and the period closed 'expired' at its end (history)")
 check(docs[race]["subscription_type"] == "plus", "admin extension made just before the downgrade wins (race user stays plus)")
 check(docs[active]["subscription_type"] == "plus" and docs[lifetime]["subscription_type"] == "pro" and docs[free]["subscription_type"] == "free",
       "active, lifetime and free users untouched")

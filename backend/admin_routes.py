@@ -59,6 +59,7 @@ from sql import upgrade_requests as upgrade_requests_db
 from sqlalchemy.exc import IntegrityError
 from sql import admins as admins_db
 from sql import devices as devices_db
+from sql import plan_periods as periods_db
 from sql import users as users_db
 from sql import money as money_db
 from sql import broadcasts as broadcasts_db
@@ -792,38 +793,51 @@ async def _suspension_info(user: dict) -> Optional[SuspensionInfo]:
 
 
 async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
-                     amount_received_mmk: Optional[int] = None) -> dict:
+                     amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None) -> dict:
     """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
     the user and refresh their devices, and log it. Shared by the plan editor and the one-click grant of an upgrade
-    request. The result has "fcm_refresh_sent" and "payment" (the inserted row, or None when nothing is recorded)."""
+    request (which passes `upgrade_request_id`: the new plan period links to it). The result has "fcm_refresh_sent" and
+    "payment" (the inserted row, or None when nothing is recorded).
+
+    The plan is a new plan period (sql.plan_periods.change_plan): the current one is closed, a running trial included,
+    so a plan an admin sets is never shown or treated as a trial. Free ignores any end date; Plus or Pro with an end
+    date that is not in the future is refused (400) before anything changes."""
     user_id = user["_id"]
-    # Always store timezone-aware UTC. Any admin change ends the free-trial marker (and with it the trial reminders):
-    # a plan an admin sets is never shown or treated as a trial.
-    expires_at = _to_aware_utc(expires_at)
+    # Always store timezone-aware UTC.
+    expires_at = None if plan == "free" else _to_aware_utc(expires_at)
     now = datetime.now(UTC)
+    if expires_at is not None and expires_at <= now:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The end date must be in the future")
     new_plan = effective_plan({"subscription_type": plan,
                                "subscription_expires_at": expires_at})
     # The plan change and its payment are one unit. The user's row is locked and read again inside it, so two saves at
     # once see each other's result and the time added is counted once.
     payment = None
-    async with transaction():
-        await users_db.lock_user(user_id)
-        before = await users_db.get_user(user_id) or user
-        # A pending upgrade request for this plan (or a lower one) is answered by this change. Judged by the plan the
-        # user really has afterwards, so setting a plan that has already ended does not count. That includes a renewal
-        # request (the plan the user already has): setting that plan with a new end date answers it. Re-saving the plan
-        # and end date the user already had changes nothing for them, so it answers nothing.
-        unchanged = (effective_plan(before) == new_plan and not is_trial(before)
-                     and _to_aware_utc(before.get("subscription_expires_at")) == expires_at)
-        quote = None
-        if not unchanged:
-            quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices())
-        await users_db.set_plan(user_id, plan, expires_at)
-        if quote is not None and quote.records:
-            payment = await money_db.insert_payment({
-                "user_id": user_id, "user_email": before["email"], "plan": plan, "months": quote.months,
-                "amount_mmk": quote.amount_mmk, "source": quote.source, "list_price_mmk": quote.list_price_mmk,
-                "paid_at": now, "admin_id": admin["_id"]})
+    try:
+        async with transaction():
+            await users_db.lock_user(user_id)
+            before = await users_db.get_user(user_id) or user
+            # A pending upgrade request for this plan (or a lower one) is answered by this change. That includes a
+            # renewal request (the plan the user already has): setting that plan with a new end date answers it.
+            # Re-saving the plan and end date the user already had changes nothing for them, so it writes nothing and
+            # answers nothing.
+            unchanged = (effective_plan(before) == new_plan and not is_trial(before)
+                         and _to_aware_utc(before.get("subscription_expires_at")) == expires_at)
+            if not unchanged:
+                quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices())
+                if quote.records:
+                    payment = await money_db.insert_payment({
+                        "user_id": user_id, "user_email": before["email"], "plan": plan, "months": quote.months,
+                        "amount_mmk": quote.amount_mmk, "source": quote.source, "list_price_mmk": quote.list_price_mmk,
+                        "paid_at": now, "admin_id": admin["_id"]})
+                await periods_db.change_plan(
+                    user_id, plan, expires_at, now, admin["_id"], source="request" if upgrade_request_id else "admin",
+                    upgrade_request_id=upgrade_request_id, payment_id=payment["id"] if payment else None)
+    except IntegrityError:
+        # Another writer opened a plan period for this person at the same moment (the one-current-period index); the
+        # whole change, payment included, was rolled back.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This person's plan was changed at the same moment. Reload and try again.")
 
     # One conditional UPDATE (the plan test is in its WHERE), so a request that changed to a higher plan between a
     # read and the write could not be closed by mistake.

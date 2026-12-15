@@ -12,7 +12,7 @@ from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import wall_bound
 from sql.transactions import MOVE_KIND
 from sql.tables import (books as bk, families as f, family_invites as fi, family_members as fm,
-                        categories, transaction_beneficiaries as tb, transactions as t, users)
+                        categories, transaction_beneficiaries as tb, transactions as t, user_plan_now, users)
 
 ADMIN_ROLES = ("owner", "admin")
 
@@ -43,14 +43,15 @@ async def owner_user(family_id: str) -> Optional[Dict[str, Any]]:
     """The active owner's user fields that effective_plan and quota.over_cost_cap read (`_id`, subscription_type,
     subscription_expires_at, usage_reset_at), plus language, default_currency and timezone (whose month the cost cap
     counts); None when the owner's account is gone."""
-    fields = ("subscription_type", "subscription_expires_at", "usage_reset_at", "language", "default_currency",
-              "timezone")
-    row = await fetch_one(select(users.c.id, *(users.c[k] for k in fields))
-                          .select_from(fm.join(users, users.c.id == fm.c.user_id))
+    plan = ("subscription_type", "subscription_expires_at")  # the owner's plan now (user_plan_now)
+    own = ("usage_reset_at", "language", "default_currency", "timezone")
+    row = await fetch_one(select(users.c.id, *(user_plan_now.c[k] for k in plan), *(users.c[k] for k in own))
+                          .select_from(fm.join(users, users.c.id == fm.c.user_id)
+                                       .join(user_plan_now, user_plan_now.c.user_id == users.c.id))
                           .where(fm.c.family_id == family_id, fm.c.role == "owner", fm.c.status == "active"))
     if row is None:
         return None
-    return {"_id": row["id"], **{k: row[k] for k in fields}}
+    return {"_id": row["id"], **{k: row[k] for k in (*plan, *own)}}
 
 
 async def owner_timezone(family_id: str) -> Optional[str]:
@@ -95,9 +96,10 @@ async def list_members(family_id: str) -> List[Dict[str, Any]]:
 async def owner(family_id: str) -> Optional[Dict[str, Any]]:
     """The active owner member joined with the owner's user row (user columns prefixed `user_`; None if the
     account is gone)."""
-    stmt = (select(fm, users.c.subscription_type.label("user_subscription_type"),
-                   users.c.subscription_expires_at.label("user_subscription_expires_at"))
-            .select_from(fm.outerjoin(users, users.c.id == fm.c.user_id))
+    stmt = (select(fm, user_plan_now.c.subscription_type.label("user_subscription_type"),
+                   user_plan_now.c.subscription_expires_at.label("user_subscription_expires_at"))
+            .select_from(fm.outerjoin(users, users.c.id == fm.c.user_id)
+                         .outerjoin(user_plan_now, user_plan_now.c.user_id == users.c.id))
             .where(fm.c.family_id == family_id, fm.c.role == "owner", fm.c.status == "active"))
     return await fetch_one(stmt)
 

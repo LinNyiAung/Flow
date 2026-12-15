@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
-from plan_fixture import move_plan_end_sql, set_plan_sql
+from plan_fixture import move_plan_end_sql, periods_of, plan_fields, set_plan_sql
 
 BASE = "http://127.0.0.1:8765"
 MYANMAR = re.compile("[က-႟]")
@@ -84,8 +84,19 @@ async def run(t):
                "VALUES (%s, %s, %s, now() + interval '30 days')", str(uuid.uuid4()), uid, token)
 
     def row(uid, *columns):
-        with t.connect() as conn:
-            return conn.execute(f"SELECT {', '.join(columns)} FROM users WHERE id = %s", (uid,)).fetchone()
+        """The named fields of the person: the plan fields as the server derives them (plan_fields), the rest from users."""
+        plan = plan_fields(uid) or {}
+        own = [c_ for c_ in columns if c_ not in plan]
+        got = {}
+        if own:
+            with t.connect() as conn:
+                got = dict(zip(own, conn.execute(f"SELECT {', '.join(own)} FROM users WHERE id = %s", (uid,)).fetchone()))
+        return tuple(plan[c_] if c_ in plan else got[c_] for c_ in columns)
+
+    def stamps(uid):
+        """(reminder_soon_at, reminder_last_at) of the person's current period ((None, None) when there is none)."""
+        p = next((x for x in periods_of(uid) if x["ended_at"] is None), {})
+        return p.get("reminder_soon_at"), p.get("reminder_last_at")
 
     def trial_user(name, ends_in, lang="en"):
         """A user on the Plus trial (claimed through the API) whose trial is moved to end `ends_in` from now."""
@@ -247,9 +258,12 @@ async def run(t):
         set_plan(e_live, "pro", now + timedelta(days=5))
         set_plan(e_old, "plus", now - timedelta(days=60))
         n = await ss.expire_paid_plans(now)
-        got = {u: row(u, "subscription_type", "premium_ended_at")[0] for u in (e_plus, e_pro, e_live, e_old)}
-        check(n >= 3 and got == {e_plus: "free", e_pro: "free", e_live: "pro", e_old: "free"},
-              "expiry_job_downgrades_plus_and_pro: expired Plus and Pro go to free, a live Pro stays", (n, got))
+        got = {u: row(u, "subscription_type")[0] for u in (e_plus, e_pro, e_live, e_old)}
+        # (the old premium_ended_at: the closed period's ended_at, its own end, with end_reason 'expired')
+        closed = {u: periods_of(u)[0] for u in (e_plus, e_pro, e_old)}
+        check(n >= 3 and got == {e_plus: "free", e_pro: "free", e_live: "pro", e_old: "free"}
+              and all(p["end_reason"] == "expired" and p["ended_at"] == p["ends_at"] for p in closed.values()),
+              "expiry_job_downgrades_plus_and_pro: expired Plus and Pro go to free, a live Pro stays", (n, got, closed))
         en = notes(e_plus, "subscription_expired")
         my = notes(e_pro, "subscription_expired")
         check(len(en) == 1 and en[0]["title"] == "Your Plus Plan Has Ended" and "Plus plan ended on" in en[0]["message"]
@@ -342,9 +356,9 @@ async def run(t):
               and soon[0]["message"] == f"Your Toe Pwar Plus plan ends on {format_date(aware(ends), 'en', default_zone())}. Renew before "
                                         "then to keep your AI allowances and Plus features.",
               "plan_reminder_3_days: the reminder is in English and names Plus and the end date", soon)
-        check(row(uid, "plan_reminder_3d_for", "plan_reminder_last_for") == (ends, None),
-              "plan_reminder_3_days: plan_reminder_3d_for holds the end date it was sent for",
-              row(uid, "plan_reminder_3d_for", "plan_reminder_last_for"))
+        check(stamps(uid)[0] is not None and stamps(uid)[1] is None,
+              "plan_reminder_3_days: the plan's period records the 'ends soon' reminder (reminder_soon_at), not the last-day one",
+              stamps(uid))
         await ss.send_plan_renewal_reminders()
         await ss.send_plan_renewal_reminders(datetime.now(UTC) + timedelta(hours=2))
         check(len(notes(uid, "plan_ending_soon")) == 1 and not notes(uid, "plan_ends_today"),
@@ -361,7 +375,7 @@ async def run(t):
                                         "Renew now to keep your AI allowances and Pro features.",
               "plan_reminder_last_day: the 'ends today' text names Pro and the end date", last)
         await ss.send_plan_renewal_reminders()
-        check(len(notes(uid, "plan_ends_today")) == 1 and row(uid, "plan_reminder_last_for")[0] == ends,
+        check(len(notes(uid, "plan_ends_today")) == 1 and stamps(uid)[1] is not None,
               "plan_reminder_last_day: a second run sends nothing more")
         # a plan that already got the 3-day reminder gets the last-day one when the day comes, once; Myanmar text
         uid, _, ends = paid_user("pr3then1", "plus", timedelta(days=2, hours=12), "my")
@@ -386,8 +400,7 @@ async def run(t):
         await ss.send_plan_renewal_reminders()
         check(all(not notes(u, *PLAN_TYPES) for u in (p5, plife, pended, ptrial, ptrial_last, pfree)),
               "no_plan_reminder: none for 5 days left, a lifetime plan, a plan that has ended, a trial, or a Free user")
-        check(row(plife, "plan_reminder_3d_for", "plan_reminder_last_for") == (None, None)
-              and row(ptrial, "plan_reminder_3d_for", "plan_reminder_last_for") == (None, None),
+        check(stamps(plife) == (None, None) and stamps(ptrial) == (None, None),
               "no_plan_reminder: nothing is claimed for them either")
         await ss.send_trial_reminders()
         check(len(notes(ptrial, "trial_ending_soon")) == 1 and len(notes(ptrial_last, "trial_ends_today")) == 1,
@@ -404,7 +417,7 @@ async def run(t):
         soon = sorted(notes(uid, "plan_ending_soon"), key=lambda n: n["created_at"])
         stored_end = row(uid, "subscription_expires_at")[0]
         check(len(soon) == 2 and format_date(aware(stored_end), "en", default_zone()) in soon[1]["message"]
-              and row(uid, "plan_reminder_3d_for")[0] == stored_end and stored_end != first_end,
+              and stamps(uid)[0] is not None and stored_end != first_end,
               "plan_reminder_extension: extended to a new end date within 3 days, one new reminder for the new date",
               (len(soon), [n["message"] for n in soon]))
         set_plan(uid, "plus", datetime.now(UTC) + timedelta(days=30))
@@ -571,8 +584,8 @@ async def run(t):
               and not ({"premium_users", "premium_with_push"} & (set(u1) | set(s1) | set(b1))),
               "dashboard_counts_per_plan: free + paid = total, paid = plus + pro, and no premium_* fields remain", sorted(u1))
         with t.connect() as conn:
-            truth = {p: conn.execute("SELECT count(*) FROM users WHERE subscription_type = %s AND (subscription_expires_at IS NULL "
-                                     "OR subscription_expires_at > now())", (p,)).fetchone()[0] for p in ("plus", "pro")}
+            truth = {p: conn.execute("SELECT count(*) FROM user_plan_now WHERE subscription_type = %s AND (subscription_expires_at "
+                                     "IS NULL OR subscription_expires_at > now())", (p,)).fetchone()[0] for p in ("plus", "pro")}
         check(u1["plus_users"] == truth["plus"] and u1["pro_users"] == truth["pro"],
               "dashboard_counts_per_plan: the counts equal the database", (u1["plus_users"], u1["pro_users"], truth))
     finally:

@@ -25,7 +25,7 @@ from datetime import time
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
-from plan_fixture import set_plan_sql, in_days  # noqa: E402
+from plan_fixture import in_days, plan_fields, set_plan_sql  # noqa: E402
 
 db = __import__("pgcompat").get_db()
 failures = 0
@@ -541,7 +541,7 @@ def section_numbers():
         p = _n_person(c, made, "trial")
         before = datetime.now(UTC)
         r = c.post("/api/auth/claim-free-trial", headers=p["h"])
-        row = db.sql("SELECT trial_ends_at FROM users WHERE id = %s", p["id"])[0]["trial_ends_at"]
+        row = plan_fields(p["id"])["trial_ends_at"]
         row = row if row is None or row.tzinfo else row.replace(tzinfo=UTC)
         want = before + timedelta(days=45)
         check(r.status_code == 200 and row is not None and abs(row - want) < timedelta(minutes=5),

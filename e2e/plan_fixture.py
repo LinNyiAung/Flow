@@ -10,7 +10,7 @@ mirroring goes when the columns are dropped.
 """
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -109,6 +109,15 @@ def mark_trial_claimed_sql(user_id: str) -> None:
         _insert_marker(conn, user_id)
         if _old_columns(conn):
             conn.execute("UPDATE users SET has_claimed_free_trial = true WHERE id = %s", (user_id,))
+
+
+def plan_fields(user_id: str) -> Optional[Dict[str, Any]]:
+    """The person's plan as the server derives it (the view user_plan_now): subscription_type, subscription_expires_at,
+    trial_ends_at and has_claimed_free_trial. None when there is no such person."""
+    with psycopg.connect(pgcompat.PG_DSN, autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
+                    "FROM user_plan_now WHERE user_id = %s", (user_id,))
+        return cur.fetchone()
 
 
 def periods_of(user_id: str) -> List[dict]:

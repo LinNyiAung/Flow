@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import upgrade_requests, users
+from sql.tables import upgrade_requests, user_plan_now, users
 
 _ur = upgrade_requests.c
 STATUSES = ("pending", "done", "dismissed")
@@ -45,11 +45,13 @@ async def get(request_id: str) -> Optional[Dict[str, Any]]:
 
 async def list_with_users(status: str, skip: int, limit: int) -> List[Dict[str, Any]]:
     """Requests in `status`, newest first (pending: oldest first, the order to work through them), each with the
-    requesting user's name, email and stored plan fields."""
+    requesting user's name, email and plan fields (from user_plan_now)."""
     order = _ur.created_at.asc() if status == "pending" else func.coalesce(_ur.handled_at, _ur.created_at).desc()
     stmt = (select(upgrade_requests, users.c.name.label("user_name"), users.c.email.label("user_email"),
-                   users.c.subscription_type, users.c.subscription_expires_at, users.c.trial_ends_at)
-            .join(users, users.c.id == _ur.user_id)
+                   user_plan_now.c.subscription_type, user_plan_now.c.subscription_expires_at,
+                   user_plan_now.c.trial_ends_at)
+            .select_from(upgrade_requests.join(users, users.c.id == _ur.user_id)
+                         .join(user_plan_now, user_plan_now.c.user_id == users.c.id))
             .where(_ur.status == status)
             .order_by(order, _ur.id).offset(skip).limit(limit))
     return rows_to_docs(await fetch_all(stmt))

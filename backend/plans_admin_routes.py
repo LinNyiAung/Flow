@@ -333,7 +333,7 @@ async def grant_upgrade_request(request_id: str = Path(...), body: Optional[Gran
         raise _already_handled()
     try:
         applied = await apply_plan(current_admin, user, request["plan"], expires_at,
-                                   body.amount_received_mmk if body else None)
+                                   body.amount_received_mmk if body else None, upgrade_request_id=request_id)
     except Exception:
         # The plan did not change: put the request back so it can be granted again, then report the real error.
         try:

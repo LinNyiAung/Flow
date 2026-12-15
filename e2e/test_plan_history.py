@@ -14,11 +14,22 @@ Sections:
     the trial claim, the expiry race, the job queries, reminder claims and the history with its admin names.
   fixture -- Task 3: e2e/plan_fixture.py (set_plan_sql, move_plan_end_sql, mark_trial_claimed_sql, periods_of) and the
     pgcompat refusal of plan fields in users writes.
+  writers -- Task 4, through the stub: each writer (sign-up, the trial claim, the admin plan editor, the one-click grant,
+    the expiry job) leaves the right periods; two trial taps at once (Review Focus 1); an admin acting on a lapsed plan
+    the job has not closed (Review Focus 3).
+  derived -- Task 4: the plan fields the API shows (/api/auth/me, /api/auth/subscription-status, GET /api/plan and the
+    admin detail agree) in each state: new, trial, paid, lifetime, lapsed before and after the job, ended by an admin.
+  reminders -- Task 4: the trial and plan-ending reminders, once per period; a plan change keeping the end date sends no
+    second one, a new end date in the window re-arms it (Review Focus 4).
+
+Name sections on the command line to run only those (all by default).
 """
 import asyncio
 import os
 import sys
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -427,12 +438,336 @@ def fixture_checks():
             conn.execute("DELETE FROM users WHERE id = ANY(%s)", ([u, f"{u}-x"],))
 
 
-async def main():
-    migration_checks()
-    await store_checks()
-    fixture_checks()
+# ---------------------------------------------------------------- Task 4: the server reads and writes plan periods
+BASE = "http://127.0.0.1:8765"
+FUTURE = "The end date must be in the future"
+
+
+def api_time(value):
+    """A datetime from the API (ISO text; naive means UTC) as an aware datetime; None stays None."""
+    if value is None:
+        return None
+    d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
+def secs(when):
+    """`when` to whole seconds: an end date sent through the API is stored as sent."""
+    return when.replace(microsecond=0)
+
+
+class Stub:
+    """People and one admin on the stub, for the Task 4 sections; clean() removes everything they made."""
+
+    def __init__(self, label):
+        import httpx
+        import pgcompat
+        self.tag = f"{label}-{uuid.uuid4().hex[:5]}"
+        self.c = httpx.Client(base_url=BASE, timeout=60)
+        self.db = pgcompat.get_db()
+        self.made = t.make_admins(self.db, ("admin",))
+        self.AD = t.admin_login(self.c, self.made["admin"])
+        self.admin_id = self.db.admins.find_one({"email": self.made["admin"]})["_id"]
+
+    def register(self, name):
+        email = f"phx-{name}-{self.tag}@example.com"
+        self.c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
+        self.db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+        token = self.c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
+        return self.db.users.find_one({"email": email})["_id"], {"Authorization": f"Bearer {token}"}
+
+    def put(self, uid, plan, ends=None, **more):
+        """The admin plan editor (PUT /api/admin/users/{id}/subscription)."""
+        body = {"subscription_type": plan, **more}
+        if ends is not None:
+            body["subscription_expires_at"] = ends.isoformat()
+        return self.c.put(f"/api/admin/users/{uid}/subscription", headers=self.AD, json=body)
+
+    def claim(self, h):
+        return self.c.post("/api/auth/claim-free-trial", headers=h)
+
+    def notes(self, uid, *types):
+        return list(self.db.notifications.find({"user_id": uid, "type": {"$in": list(types)}}))
+
+    def seen(self, uid, h):
+        """(subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial, effective plan) as the API
+        shows it, and the subscription-status body. ("disagree", ...) when /api/auth/me, subscription-status,
+        GET /api/plan and the admin detail do not tell the same story."""
+        me = self.c.get("/api/auth/me", headers=h).json()
+        st = self.c.get("/api/auth/subscription-status", headers=h).json()
+        pl = self.c.get("/api/plan", headers=h).json()
+        ad = self.c.get(f"/api/admin/users/{uid}", headers=self.AD).json()
+        try:
+            got = (me["subscription_type"], api_time(me["subscription_expires_at"]), api_time(ad["trial_ends_at"]),
+                   me["has_claimed_free_trial"], st["plan"])
+            paid = got[4] != "free"
+            agree = (st["subscription_type"] == ad["subscription_type"] == got[0]
+                     and api_time(st["expires_at"]) == api_time(ad["subscription_expires_at"]) == got[1]
+                     and pl["plan"] == ad["effective_plan"] == got[4]
+                     and api_time(pl["expires_at"]) == (got[1] if paid else None)
+                     and api_time(pl["trial_ends_at"]) == got[2] and pl["is_trial"] == st["is_trial"] == (got[2] is not None))
+        except (KeyError, TypeError, AttributeError):
+            agree = False
+        if not agree:
+            return ("disagree", me, st, {k: pl.get(k) for k in ("plan", "expires_at", "is_trial", "trial_ends_at")}, ad), st
+        return got, st
+
+    def clean(self):
+        try:
+            self.db.sql("DELETE FROM payments WHERE user_email LIKE %s", f"phx-%-{self.tag}@example.com")
+            self.db.users.delete_many({"email": {"$regex": f"^phx-.*-{self.tag}@"}})
+        finally:
+            self.db.admins.delete_many({"email": {"$in": list(self.made.values())}})
+            self.c.close()
+
+
+def head(periods):
+    """The newest period (periods_of order), or {} when there is none."""
+    return periods[0] if periods else {}
+
+
+async def writers_checks():
+    """Section "writers" (Task 4)."""
+    import stubenv
+    import subscription_service as ss
+    import tunables
+    from plan_fixture import move_plan_end_sql, periods_of, plan_fields
+    from sql.db import dispose_engine
+    stubenv.patch_loaded_modules()  # no real push from the in-process job; notices are still stored
+    s = Stub("w")
+    try:
+        await tunables.load()
+        days = tunables.get("trial_days")
+        E = secs(datetime.now(UTC) + timedelta(days=40))
+
+        uid, h = s.register("trial")
+        check(periods_of(uid) == [], "writers: registering adds no period", periods_of(uid))
+        before = datetime.now(UTC)
+        r = s.claim(h)
+        ps = periods_of(uid)
+        p = head(ps)
+        check(r.status_code == 200 and len(ps) == 1 and (p["plan"], p["source"]) == ("plus", "trial")
+              and p["ended_at"] is None and abs(p["starts_at"] - before) < timedelta(seconds=5)
+              and p["ends_at"] == p["starts_at"] + timedelta(days=days),
+              f"writers: claiming the trial adds one open ('plus', 'trial') period, starting now and ending {days} days "
+              "later", (r.status_code, ps))
+
+        r = s.put(uid, "plus", E, amount_received_mmk=5000)
+        ps = periods_of(uid)
+        pay = s.db.sql("SELECT id FROM payments WHERE user_id = %s", uid)
+        trial = next((x for x in ps if x["source"] == "trial"), {})
+        new = head(ps)
+        check(r.status_code == 200 and trial.get("end_reason") == "replaced" and trial.get("ended_by") == s.admin_id,
+              "writers: an admin's Plus closes the running trial 'replaced', ended by that admin", (r.status_code, ps))
+        check(len(ps) == 2 and new.get("ended_at") is None
+              and (new.get("plan"), new.get("source"), new.get("ends_at")) == ("plus", "admin", E)
+              and new.get("granted_by") == s.admin_id and len(pay) == 1 and new.get("payment_id") == pay[0]["id"],
+              "writers: and opens ('plus', 'admin') ending E, granted by the admin, linked to the payment it recorded",
+              (ps, pay))
+        r = s.put(uid, "plus", E)
+        check(r.status_code == 200 and periods_of(uid) == ps,
+              "writers: re-saving the same plan and end date changes no period", (r.status_code, periods_of(uid)))
+        r = s.put(uid, "plus", datetime.now(UTC) - timedelta(minutes=1))
+        check(r.status_code == 400 and r.json().get("detail") == FUTURE and periods_of(uid) == ps,
+              "writers: Plus with an end a minute ago is a 400 'The end date must be in the future', no period added",
+              f"{r.status_code} {r.text[:150]}")
+        r = s.put(uid, "free")
+        ps = periods_of(uid)
+        check(r.status_code == 200 and len(ps) == 2 and head(ps).get("source") == "admin"
+              and head(ps).get("end_reason") == "ended_by_admin" and head(ps).get("ended_by") == s.admin_id,
+              "writers: Free closes the current period 'ended_by_admin', ended by the admin", ps)
+        r = s.put(uid, "free")
+        check(r.status_code == 200 and periods_of(uid) == ps, "writers: Free again changes no period")
+        uid2, _ = s.register("free-end")
+        s.put(uid2, "plus", E)
+        r = s.put(uid2, "free", E)
+        f = plan_fields(uid2) or {}
+        check(r.status_code == 200 and f.get("subscription_type") == "free" and f.get("subscription_expires_at") is None
+              and head(periods_of(uid2)).get("end_reason") == "ended_by_admin",
+              "writers: an end date sent with Free is ignored (derived expiry None)", (r.status_code, f))
+
+        uid3, h3 = s.register("grant")
+        s.c.post("/api/plan/upgrade-request", headers=h3, json={"plan": "pro"})
+        rid = (s.db.sql("SELECT id FROM upgrade_requests WHERE user_id = %s", uid3) or [{}])[0].get("id")
+        r = s.c.post(f"/api/admin/upgrade-requests/{rid}/grant", headers=s.AD, json={})
+        p = head(periods_of(uid3))
+        check(rid and r.status_code == 200 and p.get("ended_at") is None
+              and (p.get("plan"), p.get("source"), p.get("upgrade_request_id"), p.get("granted_by"))
+              == ("pro", "request", rid, s.admin_id),
+              "writers: granting a pending Pro request opens ('pro', 'request') linked to the request",
+              (r.status_code, p))
+
+        uid4, _ = s.register("job")
+        s.put(uid4, "plus", E)
+        lapsed = secs(datetime.now(UTC) - timedelta(hours=1))
+        move_plan_end_sql(uid4, lapsed)
+        await ss.expire_paid_plans()
+        ps = periods_of(uid4)
+        check(len(ps) == 1 and head(ps).get("end_reason") == "expired" and head(ps).get("ended_at") == lapsed
+              and head(ps).get("ended_by") is None and len(s.notes(uid4, "subscription_expired")) == 1,
+              "writers: the expiry job closes a lapsed period 'expired' at its own end and stores one notice", ps)
+        await ss.expire_paid_plans()
+        check(periods_of(uid4) == ps and len(s.notes(uid4, "subscription_expired")) == 1,
+              "writers: a second job run closes nothing and sends no second notice")
+
+        # Review Focus 1: two taps at once
+        uid5, h5 = s.register("taps")
+        gate = threading.Barrier(2)
+
+        def tap(_):
+            import httpx
+            with httpx.Client(base_url=BASE, timeout=60) as cc:
+                gate.wait()
+                return cc.post("/api/auth/claim-free-trial", headers=h5).status_code
+        with ThreadPoolExecutor(2) as pool:
+            codes = sorted(pool.map(tap, range(2)))
+        trials = [x for x in periods_of(uid5) if x["source"] == "trial"]
+        check(codes == [200, 400] and len(trials) == 1,
+              "writers: two trial claims at once give one 200 and one 400, and one trial period (Review Focus 1)",
+              (codes, trials))
+
+        # Review Focus 3: an admin acts on a lapsed plan the job has not closed yet
+        x, _ = s.register("lapsed-change")
+        s.put(x, "plus", E)
+        lapsed = secs(datetime.now(UTC) - timedelta(hours=1))
+        move_plan_end_sql(x, lapsed)
+        r = s.put(x, "pro", E + timedelta(days=5))
+        ps = periods_of(x)
+        old = next((p for p in ps if p["plan"] == "plus"), {})
+        check(r.status_code == 200 and old.get("end_reason") == "expired" and old.get("ended_at") == lapsed
+              and old.get("ended_by") is None and head(ps).get("plan") == "pro" and head(ps).get("ended_at") is None,
+              "writers: an admin change on a lapsed plan closes it 'expired' at its own end, no admin (Review Focus 3)", ps)
+        check(not s.notes(x, "subscription_expired"), "writers: and no 'plan ended' notice is sent")
+        await ss.expire_paid_plans()
+        check(periods_of(x) == ps and not s.notes(x, "subscription_expired"),
+              "writers: a later job run closes nothing and sends nothing for it")
+        y, _ = s.register("lapsed-free")
+        s.put(y, "plus", E)
+        lapsed = secs(datetime.now(UTC) - timedelta(hours=2))
+        move_plan_end_sql(y, lapsed)
+        r = s.put(y, "free")
+        f = plan_fields(y) or {}
+        check(r.status_code == 200 and f.get("subscription_type") == "free" and f.get("subscription_expires_at") == lapsed,
+              "writers: Free on a lapsed plan keeps its old end as the derived expiry (Review Focus 3)", f)
+    finally:
+        s.clean()
+        await dispose_engine()
+
+
+async def derived_checks():
+    """Section "derived" (Task 4): the plan fields as the API shows them, in each state."""
+    import stubenv
+    import subscription_service as ss
+    from plan_fixture import move_plan_end_sql, periods_of
+    from sql.db import dispose_engine
+    stubenv.patch_loaded_modules()
+    s = Stub("d")
+    try:
+        E = secs(datetime.now(UTC) + timedelta(days=40))
+        lapsed = secs(datetime.now(UTC) - timedelta(hours=1))
+
+        def state(label, want, uid, h, **status):
+            got, st = s.seen(uid, h)
+            check(got == want and all(st.get(k) == v for k, v in status.items()),
+                  f"derived: {label} is {want}", (got, {k: st.get(k) for k in status}))
+
+        uid, h = s.register("new")
+        state("a new user", ("free", None, None, False, "free"), uid, h)
+        uid, h = s.register("trial")
+        s.claim(h)
+        T = head(periods_of(uid)).get("ends_at")
+        state("a claimed trial", ("plus", T, T, True, "plus"), uid, h)
+        uid, h = s.register("plus")
+        s.put(uid, "plus", E)
+        state("an admin Plus", ("plus", E, None, False, "plus"), uid, h)
+        uid, h = s.register("life")
+        s.put(uid, "pro")
+        state("a lifetime Pro", ("pro", None, None, False, "pro"), uid, h)
+        uid, h = s.register("lapsed")
+        s.put(uid, "plus", E)
+        move_plan_end_sql(uid, lapsed)
+        state("an admin Plus moved to an hour ago", ("plus", lapsed, None, False, "free"), uid, h, is_expired=True)
+        await ss.expire_paid_plans()
+        state("the same after the job", ("free", lapsed, None, False, "free"), uid, h, is_expired=False)
+        uid, h = s.register("ended")
+        s.put(uid, "plus", E)
+        s.put(uid, "free")
+        state("an admin Plus, then Free", ("free", None, None, False, "free"), uid, h)
+        uid, h = s.register("trial-over")
+        s.claim(h)
+        move_plan_end_sql(uid, lapsed)
+        await ss.expire_paid_plans()
+        state("a trial past its end, after the job", ("free", lapsed, None, True, "free"), uid, h)
+    finally:
+        s.clean()
+        await dispose_engine()
+
+
+async def reminders_checks():
+    """Section "reminders" (Task 4): once per period; Review Focus 4."""
+    import stubenv
+    import subscription_service as ss
+    import tunables
+    from plan_fixture import move_plan_end_sql, periods_of
+    from sql.db import dispose_engine
+    stubenv.patch_loaded_modules()
+    s = Stub("r")
+    try:
+        await tunables.load()
+        uid, h = s.register("trial")
+        s.claim(h)
+        move_plan_end_sql(uid, datetime.now(UTC) + timedelta(days=2, hours=12))
+        await ss.send_trial_reminders()
+        await ss.send_trial_reminders()
+        check(len(s.notes(uid, "trial_ending_soon")) == 1 and head(periods_of(uid)).get("reminder_soon_at") is not None,
+              "reminders: a trial ending in 2.5 days gets one 'ends soon' across two runs, stamped reminder_soon_at",
+              (len(s.notes(uid, "trial_ending_soon")), head(periods_of(uid))))
+
+        uid, _ = s.register("plan")
+        s.put(uid, "plus", datetime.now(UTC) + timedelta(days=2, hours=12))
+        await ss.send_plan_renewal_reminders()
+        await ss.send_plan_renewal_reminders()
+        check(len(s.notes(uid, "plan_ending_soon")) == 1 and head(periods_of(uid)).get("reminder_soon_at") is not None,
+              "reminders: a Plus plan ending in 2.5 days gets one 'plan ends soon', stamped on its period",
+              (len(s.notes(uid, "plan_ending_soon")), head(periods_of(uid))))
+        end = head(periods_of(uid)).get("ends_at")
+        r = s.put(uid, "pro", end)
+        await ss.send_plan_renewal_reminders()
+        check(r.status_code == 200 and end is not None and head(periods_of(uid)).get("plan") == "pro"
+              and len(s.notes(uid, "plan_ending_soon")) == 1,
+              "reminders: Plus -> Pro with the same end date sends no second 'ends soon' (Review Focus 4)",
+              (r.status_code, len(s.notes(uid, "plan_ending_soon"))))
+        r = s.put(uid, "pro", datetime.now(UTC) + timedelta(days=2))
+        await ss.send_plan_renewal_reminders()
+        check(r.status_code == 200 and len(s.notes(uid, "plan_ending_soon")) == 2,
+              "reminders: a new end date still inside the window re-arms it: one more (Review Focus 4)",
+              (r.status_code, len(s.notes(uid, "plan_ending_soon"))))
+    finally:
+        s.clean()
+        await dispose_engine()
+
+
+SECTIONS = ("migration", "store", "fixture", "writers", "derived", "reminders")
+
+
+async def main(names):
+    if "migration" in names:
+        migration_checks()
+    if "store" in names:
+        await store_checks()
+    if "fixture" in names:
+        fixture_checks()
+    if "writers" in names:
+        await writers_checks()
+    if "derived" in names:
+        await derived_checks()
+    if "reminders" in names:
+        await reminders_checks()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    unknown = set(sys.argv[1:]) - set(SECTIONS)
+    if unknown:
+        sys.exit(f"unknown section(s) {sorted(unknown)}; known: {', '.join(SECTIONS)}")
+    asyncio.run(main(sys.argv[1:] or SECTIONS))
     sys.exit(0 if all(t.results) else 1)

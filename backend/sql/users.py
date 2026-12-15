@@ -1,17 +1,26 @@
 """User accounts: lookups, updates and the atomic (conditional) updates the auth flows need."""
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from sqlalchemy import and_, delete, func, insert, or_, select, update
+from sqlalchemy import delete, exists, func, insert, or_, select, update
 from sqlalchemy.sql import ColumnElement
 
 from plans.catalog import PAID_PLANS
 from sql import devices as devices_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import ai_usage, books, chat_sessions, goals, transactions, user_devices, users
+from sql.tables import ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now, users
 
 _COLUMNS = {c.name for c in users.columns}
+
+# A person's plan as every user document carries it: derived from plan_periods by the view user_plan_now (one row per
+# user), never stored on users. Written only through sql.plan_periods.
+PLAN_FIELDS = ("subscription_type", "subscription_expires_at", "trial_ends_at", "has_claimed_free_trial")
+# The users columns a document takes from the users row (any old plan column of the same name is the view's instead).
+_USER_COLUMNS = [c for c in users.c if c.name not in PLAN_FIELDS]
+# users joined with their plan now: select(*_DOC_COLUMNS).select_from(_WITH_PLAN) gives a user document.
+_DOC_COLUMNS = [*_USER_COLUMNS, *(user_plan_now.c[f] for f in PLAN_FIELDS)]
+_WITH_PLAN = users.join(user_plan_now, user_plan_now.c.user_id == users.c.id)
 
 
 def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
@@ -23,28 +32,36 @@ def _values(fields: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ subscription rule
-def _not_expired(now: datetime) -> ColumnElement:
-    return or_(users.c.subscription_expires_at.is_(None), users.c.subscription_expires_at > now)
+def _plan_now(*conditions: Callable[[Any], ColumnElement]) -> ColumnElement:
+    """EXISTS: the user's row of user_plan_now meets every condition (each a function of the view's alias). The alias
+    is the subquery's own and only users is correlated, so a query that already joins the view can use it too."""
+    v = user_plan_now.alias("plan_now")
+    return exists(select(v.c.user_id).where(v.c.user_id == users.c.id, *(cond(v) for cond in conditions))
+                  .correlate(users))
+
+
+def _not_expired(now: datetime) -> Callable[[Any], ColumnElement]:
+    return lambda v: or_(v.c.subscription_expires_at.is_(None), v.c.subscription_expires_at > now)
 
 
 def active_plan(plan: str, now: datetime) -> ColumnElement:
     """On this plan ("plus" or "pro") and not expired (no expiry date = lifetime)."""
-    return and_(users.c.subscription_type == plan, _not_expired(now))
+    return _plan_now(lambda v: v.c.subscription_type == plan, _not_expired(now))
 
 
 def active_paid(now: datetime) -> ColumnElement:
     """On a paid plan (plus or pro) and not expired (no expiry date = lifetime)."""
-    return and_(users.c.subscription_type.in_(PAID_PLANS), _not_expired(now))
+    return _plan_now(lambda v: v.c.subscription_type.in_(PAID_PLANS), _not_expired(now))
 
 
 def effectively_free(now: datetime) -> ColumnElement:
     """Free, or on a paid plan whose expiry has passed."""
-    return or_(users.c.subscription_type.not_in(PAID_PLANS), users.c.subscription_expires_at <= now)
+    return ~active_paid(now)
 
 
 def not_on_trial(now: datetime) -> ColumnElement:
     """No running free trial: the trial marker is unset or in the past (the SQL side of plans.access.is_trial)."""
-    return or_(users.c.trial_ends_at.is_(None), users.c.trial_ends_at <= now)
+    return ~_plan_now(lambda v: v.c.trial_ends_at > now)
 
 
 def not_suspended() -> ColumnElement:
@@ -57,7 +74,8 @@ HAS_DEVICE = devices_db.HAS_DEVICE  # at least one device row (sql.devices)
 
 # ------------------------------------------------------------------ reads
 async def get_user(user_id: str) -> Optional[Dict[str, Any]]:
-    return row_to_doc(await fetch_one(select(users).where(users.c.id == user_id)))
+    """The user's document: the users row plus the plan fields (PLAN_FIELDS) derived from their plan periods."""
+    return row_to_doc(await fetch_one(select(*_DOC_COLUMNS).select_from(_WITH_PLAN).where(users.c.id == user_id)))
 
 
 async def get_user_by_email(email: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -65,7 +83,8 @@ async def get_user_by_email(email: Optional[str]) -> Optional[Dict[str, Any]]:
     normalized = (email or "").strip().lower()
     if not normalized:
         return None
-    return row_to_doc(await fetch_one(select(users).where(func.lower(users.c.email) == normalized)))
+    return row_to_doc(await fetch_one(select(*_DOC_COLUMNS).select_from(_WITH_PLAN)
+                                      .where(func.lower(users.c.email) == normalized)))
 
 
 async def get_user_with_book_by_email(email: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -74,8 +93,8 @@ async def get_user_with_book_by_email(email: Optional[str]) -> Optional[Dict[str
     normalized = (email or "").strip().lower()
     if not normalized:
         return None
-    stmt = (select(users, books.c.id.label("personal_book_id"))
-            .select_from(users.outerjoin(books, books.c.person_id == users.c.id))
+    stmt = (select(*_DOC_COLUMNS, books.c.id.label("personal_book_id"))
+            .select_from(_WITH_PLAN.outerjoin(books, books.c.person_id == users.c.id))
             .where(func.lower(users.c.email) == normalized))
     return row_to_doc(await fetch_one(stmt))
 
@@ -134,8 +153,9 @@ async def admin_list(search: Optional[str], subscription_type: Optional[str], sk
                .where(ai_usage.c.user_id == users.c.id, ai_usage.c.created_at >= month_start)
                .correlate(users).scalar_subquery())
     last_active = func.greatest(tx_last, chat_last)  # GREATEST skips NULLs: NULL only when both are
-    stmt = select(users, tx_count.label("total_transactions"), goal_count.label("total_goals"),
-                  last_active.label("last_active"), devices.label("device_count"), ai_cost.label("ai_cost_month"))
+    stmt = (select(*_DOC_COLUMNS, tx_count.label("total_transactions"), goal_count.label("total_goals"),
+                   last_active.label("last_active"), devices.label("device_count"), ai_cost.label("ai_cost_month"))
+            .select_from(_WITH_PLAN))
     if status:
         stmt = stmt.where(users.c.suspended_at.is_not(None) if status == "suspended" else not_suspended())
     if search and search.strip():
@@ -167,8 +187,12 @@ async def update_user(user_id: str, *conditions: ColumnElement, **fields: Any) -
 
 
 async def update_user_returning(user_id: str, *conditions: ColumnElement, **fields: Any) -> Optional[Dict[str, Any]]:
+    """update_user, returning the updated user's document (the plan fields too, as get_user has them)."""
+    v = user_plan_now.alias("plan_now")
+    plan = [select(v.c[f]).where(v.c.user_id == users.c.id).correlate(users).scalar_subquery().label(f)
+            for f in PLAN_FIELDS]
     stmt = (update(users).where(users.c.id == user_id, *conditions).values(**_values(fields))
-            .returning(*users.c))
+            .returning(*_USER_COLUMNS, *plan))
     return row_to_doc(await write_returning(stmt))
 
 
@@ -253,58 +277,3 @@ async def change_password(user_id: str, password_hash: str, changed_at: datetime
     """Store the new hash and bump password_version (revokes older tokens)."""
     return await update_user_returning(user_id, password=password_hash, password_changed_at=changed_at,
                                        password_version=users.c.password_version + 1)
-
-
-async def claim_free_trial(user_id: str, expires_at: datetime) -> bool:
-    """One-time Plus trial: the plan end and the trial marker (trial_ends_at) are the same instant."""
-    return await update_user(user_id, users.c.has_claimed_free_trial.is_(False),
-                             subscription_type="plus", subscription_expires_at=expires_at,
-                             trial_ends_at=expires_at, has_claimed_free_trial=True) > 0
-
-
-async def set_plan(user_id: str, plan: str, expires_at: Optional[datetime]) -> int:
-    """Admin plan change. Always clears the trial marker (and so any pending trial reminder)."""
-    return await update_user(user_id, subscription_type=plan, subscription_expires_at=expires_at, trial_ends_at=None)
-
-
-# Which column records that a trial reminder went out ("3d": the "ends soon" reminder, sent within the admin-set
-# number of days before the end; "last": within the last day).
-_REMINDER_COLUMNS = {"3d": "trial_reminder_3d_at", "last": "trial_reminder_last_at"}
-
-
-async def claim_trial_reminder(user_id: str, kind: str, trial_ends_at: datetime, now: datetime) -> bool:
-    """Record that the `kind` reminder is being sent; True for exactly one caller.
-
-    Only while the user is still on the same trial (same trial_ends_at, on a paid plan) and the reminder has not
-    been recorded yet, so overlapping runs, a re-run, or an admin plan change in between never send it twice.
-    """
-    column = users.c[_REMINDER_COLUMNS[kind]]
-    return await update_user(user_id, users.c.trial_ends_at == trial_ends_at, users.c.subscription_type.in_(PAID_PLANS),
-                             column.is_(None), **{column.name: now}) > 0
-
-
-# Which column records the plan end date a paid-plan reminder went out for ("3d": the "ends soon" reminder, within the
-# admin-set number of days before the end; "last": within the last day).
-_PLAN_REMINDER_COLUMNS = {"3d": "plan_reminder_3d_for", "last": "plan_reminder_last_for"}
-
-
-async def claim_plan_reminder(user_id: str, kind: str, expires_at: datetime, now: datetime) -> bool:
-    """Record that the `kind` paid-plan reminder is being sent for the plan ending at `expires_at`; True for exactly
-    one caller.
-
-    Only while the user is still on a paid plan ending at exactly `expires_at` (not yet passed), is not on a free trial,
-    and the reminder has not been sent for that end date yet (the column is NULL or holds another date). So overlapping
-    runs or a re-run never send it twice, and an admin extension to a new end date re-arms it.
-    """
-    column = users.c[_PLAN_REMINDER_COLUMNS[kind]]
-    return await update_user(user_id, users.c.subscription_type.in_(PAID_PLANS),
-                             users.c.subscription_expires_at == expires_at, users.c.subscription_expires_at > now,
-                             not_on_trial(now), column.is_distinct_from(expires_at),
-                             **{column.name: expires_at}) > 0
-
-
-async def downgrade_if_unchanged(user_id: str, stored_expiry: datetime, ended_at: datetime) -> bool:
-    """Plus/pro -> free only if the expiry is still the one the job read (an admin extension wins)."""
-    return await update_user(user_id, users.c.subscription_type.in_(PAID_PLANS),
-                             users.c.subscription_expires_at == stored_expiry,
-                             subscription_type="free", premium_ended_at=ended_at) > 0
