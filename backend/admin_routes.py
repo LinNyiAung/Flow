@@ -834,8 +834,9 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
                     user_id, plan, expires_at, now, admin["_id"], source="request" if upgrade_request_id else "admin",
                     upgrade_request_id=upgrade_request_id, payment_id=payment["id"] if payment else None)
     except IntegrityError:
-        # Another writer opened a plan period for this person at the same moment (the one-current-period index); the
-        # whole change, payment included, was rolled back.
+        # The person was deleted while the admin was saving: lock_user found no row, so the payment or plan_periods
+        # insert broke its foreign key to users. (The user row lock rules out two writers opening a period at once.)
+        # The whole change, payment included, was rolled back.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="This person's plan was changed at the same moment. Reload and try again.")
 

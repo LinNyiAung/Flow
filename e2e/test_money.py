@@ -424,10 +424,10 @@ def section_estimate():
                 conn.execute(sa.text(
                     "CREATE TEMP VIEW users AS SELECT u.id, u.email, p.subscription_type, p.subscription_expires_at "
                     "FROM public.users u JOIN public.user_plan_now p ON p.user_id = u.id"))
-                try:
-                    mig._estimate_old_grants(conn)
-                finally:
-                    conn.execute(sa.text("DROP VIEW pg_temp.users"))
+                # No try/finally: if the call raises, engine.begin() rolls back and the temp view goes with it, and a
+                # DROP on the aborted transaction would hide the original error.
+                mig._estimate_old_grants(conn)
+                conn.execute(sa.text("DROP VIEW pg_temp.users"))
         run_estimate()
         rows = db.sql("SELECT * FROM payments WHERE user_email LIKE %s ORDER BY paid_at", tag + "%")
         check(len(rows) == 2, "estimate: the seeded log gives one row per plus/pro line (free and other plans ignored)",

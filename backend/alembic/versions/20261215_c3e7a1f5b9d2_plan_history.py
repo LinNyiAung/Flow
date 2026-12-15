@@ -19,6 +19,8 @@ down_revision: Union[str, None] = 'f9b3d5a7c1e4'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# The lateral subquery below selects * from plan_periods: a later migration that changes plan_periods' columns must
+# drop and re-create this view.
 VIEW = """
 CREATE VIEW user_plan_now AS
 SELECT u.id AS user_id, p.id AS period_id, p.plan, p.source, p.starts_at, p.ends_at, p.ended_at, p.end_reason,
@@ -87,7 +89,7 @@ def upgrade() -> None:
 def _backfill(conn) -> None:
     # 1. A paid plan (plus / pro): one open period. A trial copies the trial reminder stamps; any other plan counts a
     # reminder as sent (stamped now) when it was sent for this very end date.
-    paid = conn.execute(sa.text(f"""
+    paid = conn.execute(sa.text("""
         INSERT INTO plan_periods (id, user_id, plan, source, starts_at, ends_at, reminder_soon_at, reminder_last_at)
         SELECT gen_random_uuid()::text, id, subscription_type,
                CASE WHEN trial_ends_at IS NOT NULL THEN 'trial' ELSE 'migrated' END,

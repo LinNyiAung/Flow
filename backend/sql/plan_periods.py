@@ -73,7 +73,8 @@ async def change_plan(user_id: str, plan: str, ends_at: Optional[datetime], now:
     """An admin sets the plan: closes the current period and, for Plus/Pro, opens the new one (returned); Free returns None.
     A paid plan needs an end date in the future (ValueError otherwise; ends_at None is a lifetime plan). The new period
     keeps the old one's reminder stamps only when that was a replaced, non-trial period with the same end date, so a
-    reminder that went out is not sent twice for the same end."""
+    reminder that went out is not sent twice for the same end. Callers must already hold the user row lock
+    (users_db.lock_user, SELECT ... FOR UPDATE on the users row) inside their transaction."""
     paid = plan != "free"
     if paid and ends_at is not None and ends_at <= now:
         raise ValueError("The end date must be in the future")
