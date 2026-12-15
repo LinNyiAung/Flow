@@ -20,6 +20,7 @@ STATUS_KEYS = {"subscription_type", "plan", "is_paid", "is_trial", "expires_at",
 USAGE_KEYS = {"plan", "features", "month_spend_usd", "cost_cap_usd", "cost_cap_reached"}
 USAGE_FEATURE_KEYS = {"mode", "used", "limit", "period"}
 DETAIL_KEYS = {"code", "feature", "resets_at", "upgrade_available", "message"}
+BEFORE_PLAN_HISTORY = "f9b3d5a7c1e4"  # the revision the plan-history migration (c3e7a1f5b9d2) revises; the nine plan columns exist here
 BEFORE_PLAN_REMINDERS = "d6b2e8f4a1c7"  # the revision the plan renewal reminders migration (a9c4f1e7b352) revises
 AI_COST_DETAIL = "e5b7c3a9d2f6"  # the ai_usage cost detail migration (AI cost fix)
 BEFORE_AI_COST_DETAIL = "a9c4f1e7b352"
@@ -84,14 +85,14 @@ async def run(t):
                "VALUES (%s, %s, %s, now() + interval '30 days')", str(uuid.uuid4()), uid, token)
 
     def row(uid, *columns):
-        """The named fields of the person: the plan fields as the server derives them (plan_fields), the rest from users."""
+        """The named fields of the person: the plan fields as the server derives them (plan_fixture.plan_fields), and
+        usage_reset_at (the one other field the checks read) from users."""
         plan = plan_fields(uid) or {}
-        own = [c_ for c_ in columns if c_ not in plan]
         got = {}
-        if own:
+        if "usage_reset_at" in columns:
             with t.connect() as conn:
-                got = dict(zip(own, conn.execute(f"SELECT {', '.join(own)} FROM users WHERE id = %s", (uid,)).fetchone()))
-        return tuple(plan[c_] if c_ in plan else got[c_] for c_ in columns)
+                got["usage_reset_at"] = conn.execute("SELECT usage_reset_at FROM users WHERE id = %s", (uid,)).fetchone()[0]
+        return tuple(got["usage_reset_at"] if c_ == "usage_reset_at" else plan[c_] for c_ in columns)
 
     def stamps(uid):
         """(reminder_soon_at, reminder_last_at) of the person's current period ((None, None) when there is none)."""
@@ -123,27 +124,37 @@ async def run(t):
         return [x for x in (r.json() if r.status_code == 200 else []) if x["admin_email"] == email]
 
     try:
-        with t.connect() as conn:
-            cols = t.column_names(conn, "users")
-        check({"trial_reminder_3d_at", "trial_reminder_last_at"} <= cols,
-              "trial_reminder_columns: users has trial_reminder_3d_at and trial_reminder_last_at", sorted(cols))
-
-        # ---- plan_reminder_migration (leaves the database at head)
+        # The reminder columns were dropped from users at head (the plan-history migration): these checks run at the
+        # revision before it (BEFORE_PLAN_HISTORY), where they still exist, and leave the database at head.
         plan_cols = {"plan_reminder_3d_for", "plan_reminder_last_for"}
         with t.connect() as conn:
-            types = {r[0]: (r[1], r[2]) for r in conn.execute(
-                "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
-                "WHERE table_name = 'users' AND column_name = ANY(%s)", (sorted(plan_cols),))}
-            check(types == {c_: ("timestamp with time zone", "YES") for c_ in plan_cols},
-                  "plan_reminder_migration: head has the nullable timestamptz columns plan_reminder_3d_for and "
-                  "plan_reminder_last_for", types)
-            ok, out = t.alembic("downgrade", BEFORE_PLAN_REMINDERS)  # also undoes the later revisions (AI cost detail)
-            check(ok and t.current_revision(conn) == BEFORE_PLAN_REMINDERS and not (plan_cols & t.column_names(conn, "users"))
-                  and {"trial_reminder_3d_at", "trial_reminder_last_at"} <= t.column_names(conn, "users"),
-                  "plan_reminder_migration: downgrade -1 drops only the two columns", out)
-            ok, out = t.alembic("upgrade", "head")
-            check(ok and plan_cols <= t.column_names(conn, "users") and t.current_revision(conn) != BEFORE_PLAN_REMINDERS,
-                  "plan_reminder_migration: upgrade head adds them again", out)
+            try:
+                ok, out = t.alembic("downgrade", BEFORE_PLAN_HISTORY)
+                check(ok and t.current_revision(conn) == BEFORE_PLAN_HISTORY,
+                      "trial_reminder_columns: downgrade to the revision before the plan-history migration runs", out)
+                cols = t.column_names(conn, "users")
+                check({"trial_reminder_3d_at", "trial_reminder_last_at"} <= cols,
+                      "trial_reminder_columns: users has trial_reminder_3d_at and trial_reminder_last_at (before the "
+                      "plan-history migration)", sorted(cols))
+
+                # ---- plan_reminder_migration
+                types = {r[0]: (r[1], r[2]) for r in conn.execute(
+                    "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+                    "WHERE table_name = 'users' AND column_name = ANY(%s)", (sorted(plan_cols),))}
+                check(types == {c_: ("timestamp with time zone", "YES") for c_ in plan_cols},
+                      "plan_reminder_migration: the revision before plan-history has the nullable timestamptz columns "
+                      "plan_reminder_3d_for and plan_reminder_last_for", types)
+                ok, out = t.alembic("downgrade", BEFORE_PLAN_REMINDERS)  # also undoes the later revisions (AI cost detail)
+                check(ok and t.current_revision(conn) == BEFORE_PLAN_REMINDERS and not (plan_cols & t.column_names(conn, "users"))
+                      and {"trial_reminder_3d_at", "trial_reminder_last_at"} <= t.column_names(conn, "users"),
+                      "plan_reminder_migration: downgrade -1 drops only the two columns", out)
+                ok, out = t.alembic("upgrade", BEFORE_PLAN_HISTORY)
+                check(ok and plan_cols <= t.column_names(conn, "users") and t.current_revision(conn) != BEFORE_PLAN_REMINDERS,
+                      "plan_reminder_migration: upgrade adds them again", out)
+            finally:
+                ok, out = t.alembic("upgrade", "head")  # whatever happened above, leave the database at head
+                check(ok and not (plan_cols & t.column_names(conn, "users")),
+                      "plan_reminder_migration: head has no plan reminder columns on users (plan_periods holds the stamps)", out)
 
         # ---- ai_usage_cost_detail_migration (e5b7c3a9d2f6): up, down, up (leaves the database at head)
         cost_cols = {"served_model", "cached_input_tokens", "cache_write_tokens", "audio_input_tokens", "audio_seconds",

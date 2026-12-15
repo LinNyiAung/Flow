@@ -59,11 +59,6 @@ def effectively_free(now: datetime) -> ColumnElement:
     return ~active_paid(now)
 
 
-def not_on_trial(now: datetime) -> ColumnElement:
-    """No running free trial: the trial marker is unset or in the past (the SQL side of plans.access.is_trial)."""
-    return ~_plan_now(lambda v: v.c.trial_ends_at > now)
-
-
 def not_suspended() -> ColumnElement:
     """The person's account is not suspended (users.suspended_at is NULL; see account_guard)."""
     return users.c.suspended_at.is_(None)

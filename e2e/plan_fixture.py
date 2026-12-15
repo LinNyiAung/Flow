@@ -2,11 +2,7 @@
 
 A person's plan lives in plan_periods (the view user_plan_now derives it). Suites used to poke the nine plan columns of
 `users`; pgcompat now refuses that, and every fixture calls these helpers instead. Plain psycopg on the same database,
-autocommit, one transaction per call.
-
-While `users.subscription_type` still exists (the server has not been moved off the old columns yet, or has been and the
-columns are not dropped yet) each helper also mirrors the old columns, so the suites pass against either server. The
-mirroring goes when the columns are dropped.
+autocommit, one transaction per call. The old plan columns are gone from `users`: nothing here touches them.
 """
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -24,12 +20,6 @@ MARKER_AT = datetime(2000, 1, 1, tzinfo=UTC)  # a closed marker period: it never
 def in_days(days: float) -> datetime:
     """Now plus `days` (negative: in the past): the plan end of most fixtures."""
     return datetime.now(UTC) + timedelta(days=days)
-
-
-def _old_columns(conn) -> bool:
-    """Do the old plan columns still exist? Asked per call (a migration suite downgrades past their drop and back)."""
-    return conn.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
-                        "AND table_name = 'users' AND column_name = 'subscription_type'").fetchone() is not None
 
 
 def _insert(conn, user_id: str, plan: str, source: str, starts_at, ends_at, ended_at=None, end_reason=None) -> None:
@@ -75,11 +65,6 @@ def set_plan_sql(user_id: str, plan: str, expires_at: Optional[datetime] = None,
                     (str(uuid.uuid4()), user_id, plan, expires_at, expires_at))
             elif expires_at is not None:
                 _insert(conn, user_id, "plus", "admin", expires_at, expires_at, expires_at, "expired")
-        if _old_columns(conn):
-            conn.execute(
-                "UPDATE users SET subscription_type = %s, subscription_expires_at = %s, trial_ends_at = %s, "
-                "has_claimed_free_trial = has_claimed_free_trial OR %s WHERE id = %s",
-                (plan, expires_at, expires_at if trial else None, trial, user_id))
 
 
 def move_plan_end_sql(user_id: str, ends_at: datetime) -> int:
@@ -92,23 +77,13 @@ def move_plan_end_sql(user_id: str, ends_at: datetime) -> int:
             "reminder_soon_at = CASE WHEN source <> 'trial' THEN NULL ELSE reminder_soon_at END, "
             "reminder_last_at = CASE WHEN source <> 'trial' THEN NULL ELSE reminder_last_at END "
             "WHERE user_id = %s AND ended_at IS NULL", (ends_at, ends_at, user_id))
-        n = cur.rowcount
-        if _old_columns(conn):
-            conn.execute(
-                "UPDATE users SET subscription_expires_at = %(e)s, "
-                "plan_reminder_3d_for = CASE WHEN trial_ends_at IS NULL THEN NULL ELSE plan_reminder_3d_for END, "
-                "plan_reminder_last_for = CASE WHEN trial_ends_at IS NULL THEN NULL ELSE plan_reminder_last_for END, "
-                "trial_ends_at = CASE WHEN trial_ends_at IS NOT NULL THEN %(e)s END WHERE id = %(u)s",
-                {"e": ends_at, "u": user_id})
-        return n
+        return cur.rowcount
 
 
 def mark_trial_claimed_sql(user_id: str) -> None:
     """The person has claimed the free trial (it is over): a closed trial marker, unless a trial row exists."""
     with psycopg.connect(pgcompat.PG_DSN, autocommit=True) as conn, conn.transaction():
         _insert_marker(conn, user_id)
-        if _old_columns(conn):
-            conn.execute("UPDATE users SET has_claimed_free_trial = true WHERE id = %s", (user_id,))
 
 
 def plan_fields(user_id: str) -> Optional[Dict[str, Any]]:

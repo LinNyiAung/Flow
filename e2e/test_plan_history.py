@@ -74,8 +74,22 @@ def view_exists(conn):
                              "AND table_name = 'user_plan_now'").fetchone())
 
 
+NINE = ("subscription_type", "subscription_expires_at", "trial_ends_at", "has_claimed_free_trial", "premium_ended_at",
+        "trial_reminder_3d_at", "trial_reminder_last_at", "plan_reminder_3d_for", "plan_reminder_last_for")
+
+
+def old_plan_leftovers(conn):
+    """What of the old plan schema on users is still there: the nine columns, the CHECK and ix_users_premium."""
+    cols = [c for c in t.column_names(conn, "users") if c in NINE]
+    ck = conn.execute("SELECT conname FROM pg_constraint WHERE conname = 'ck_users_subscription_type'").fetchall()
+    ix = conn.execute("SELECT indexname FROM pg_indexes WHERE indexname = 'ix_users_premium'").fetchall()
+    return sorted(cols), ck, ix
+
+
 def migration_checks():
+    import httpx
     run = uuid.uuid4().hex[:6]
+    api_email = f"ph-api-{run}@example.com"  # registered through the API: a person who claimed the trial before the move
     u = {k: f"ph-{k}-{run}" for k in "abcdefghi"}
     ids = list(u.values())
     want = {  # what the view says about each person
@@ -86,7 +100,19 @@ def migration_checks():
     with t.connect() as conn:
         at_head = t.current_revision(conn)
         check(at_head not in (None, BEFORE), "migration: the e2e database starts past the plan-history revision", at_head)
+        left = old_plan_leftovers(conn)
+        check(left == ([], [], []), "migration: at head users has none of the nine plan columns, nor ck_users_subscription_type "
+              "or ix_users_premium", left)
         try:
+            # A person registered through the API (at head), for "migrated people cannot claim a second trial" below.
+            with httpx.Client(base_url=BASE, timeout=60) as api:
+                api.post("/api/auth/register", json={"name": "ph-api", "email": api_email, "password": "secret123"})
+                conn.execute("UPDATE users SET is_verified = true WHERE email = %s", (api_email,))
+                login = api.post("/api/auth/login", json={"email": api_email, "password": "secret123"})
+            api_token = login.json().get("access_token") if login.status_code == 200 else None
+            check(api_token, "migration: a person registered through the API can sign in (set-up)", login.status_code)
+            api_uid = conn.execute("SELECT id FROM users WHERE email = %s", (api_email,)).fetchone()[0]
+
             ok, out = t.alembic("downgrade", BEFORE)
             check(ok and t.current_revision(conn) == BEFORE and "plan_periods" not in t.table_names(conn)
                   and not view_exists(conn), "migration: downgrade to the previous revision drops the table and the view", out)
@@ -102,11 +128,21 @@ def migration_checks():
             seed_user(conn, u["g"], subscription_expires_at=P, trial_ends_at=P, has_claimed_free_trial=True)
             seed_user(conn, u["h"], has_claimed_free_trial=True)
             seed_user(conn, u["i"], subscription_expires_at=P, created_at=NOW)
+            # The API person: plus, lifetime, claimed (the old columns).
+            conn.execute("UPDATE users SET subscription_type = 'plus', subscription_expires_at = NULL, "
+                         "has_claimed_free_trial = true WHERE id = %s", (api_uid,))
 
             ok, out = t.alembic("upgrade", "head")
             check(ok and t.current_revision(conn) == at_head, "migration: upgrade to head runs on the seeded people", out)
             check({"plan_periods"} <= t.table_names(conn) and view_exists(conn),
                   "migration: the table and the view exist at head")
+            left = old_plan_leftovers(conn)
+            check(left == ([], [], []), "migration: after upgrade users has none of the nine plan columns, nor "
+                  "ck_users_subscription_type or ix_users_premium", left)
+            with httpx.Client(base_url=BASE, timeout=60) as api:
+                r = api.post("/api/auth/claim-free-trial", headers={"Authorization": f"Bearer {api_token}"})
+            check(r.status_code == 400 and not [p for p in periods(conn, api_uid) if p["ended_at"] is None and p["source"] == "trial"],
+                  "migration: a migrated person (plus lifetime, claimed) cannot claim a second trial: 400", (r.status_code, r.text[:150]))
             got = derived(conn, ids)
             for k, v in want.items():
                 check(got.get(u[k]) == v, f"backfill: person {k} derives {v}", got.get(u[k]))
@@ -153,6 +189,30 @@ def migration_checks():
             ok, out = t.alembic("downgrade", BEFORE)
             check(ok and "plan_periods" not in t.table_names(conn) and not view_exists(conn),
                   "up_down_up: the second downgrade drops the table and the view", out)
+            # The downgrade rebuilds the nine columns from the periods.
+            cols = ", ".join(NINE)
+            old = {r[0]: dict(zip(NINE, r[1:])) for r in conn.execute(
+                f"SELECT id, {cols} FROM users WHERE id = ANY(%s)", (ids,))}
+            check(not t.accepted(conn, ("UPDATE users SET subscription_type = 'gold' WHERE id = %s", (u["a"],))),
+                  "downgrade: ck_users_subscription_type is back")
+            check(conn.execute("SELECT 1 FROM pg_indexes WHERE indexname = 'ix_users_premium'").fetchone() is not None,
+                  "downgrade: ix_users_premium is back")
+            for k in "bcdefgh":
+                o = old.get(u[k], {})
+                check((o.get("subscription_type"), o.get("subscription_expires_at"), o.get("has_claimed_free_trial"))
+                      == (want[k][0], want[k][1], want[k][3]),
+                      f"downgrade: person {k} gets subscription_type, subscription_expires_at and has_claimed_free_trial "
+                      "back as seeded", o)
+            check(old[u["b"]]["trial_ends_at"] == E and old[u["g"]]["trial_ends_at"] == P,
+                  "downgrade: trial_ends_at is back for b (running trial) and g (expired trial)",
+                  (old[u["b"]]["trial_ends_at"], old[u["g"]]["trial_ends_at"]))
+            check(old[u["f"]]["premium_ended_at"] == P, "downgrade: f's premium_ended_at is the date it lapsed",
+                  old[u["f"]]["premium_ended_at"])
+            check(old[u["b"]]["trial_reminder_3d_at"] == R, "downgrade: b's trial_reminder_3d_at is the stamp it had",
+                  old[u["b"]]["trial_reminder_3d_at"])
+            check(old[u["c"]]["plan_reminder_3d_for"] == E and old[u["c"]]["plan_reminder_last_for"] is None,
+                  "downgrade: c's plan_reminder_3d_for is its end date; plan_reminder_last_for stays empty (it was for "
+                  "another date)", (old[u["c"]]["plan_reminder_3d_for"], old[u["c"]]["plan_reminder_last_for"]))
             ok, out = t.alembic("upgrade", "head")
             got = derived(conn, ids)
             check(ok and all(got.get(u[k]) == want[k] for k in "bcdefghi"),
@@ -176,7 +236,7 @@ def migration_checks():
                   "fk: deleting a person deletes their periods")
         finally:
             ok, out = t.alembic("upgrade", "head")  # whatever happened above, leave the database at head
-            conn.execute("DELETE FROM users WHERE id = ANY(%s)", (ids,))
+            conn.execute("DELETE FROM users WHERE id = ANY(%s) OR email = %s", (ids, api_email))
             check(ok and t.current_revision(conn) == at_head, "migration: the e2e database is left at head", out)
 
 
@@ -373,22 +433,14 @@ def fixture_checks():
 
             pf.set_plan_sql(u, "plus", E)
             check(derived(conn, [u])[u] == ("plus", E, None, False), "fixture: a paid plan with an end", derived(conn, [u]).get(u))
-            old = conn.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
-                               "FROM users WHERE id = %s", (u,)).fetchone()
-            check(old == ("plus", E, None, False), "fixture: the old columns are mirrored", old)
+            check(old_plan_leftovers(conn) == ([], [], []), "fixture: users has no old plan columns to mirror")
 
             pf.set_plan_sql(u, "plus", E, trial=True)
             check(derived(conn, [u])[u] == ("plus", E, E, True), "fixture: a trial", derived(conn, [u]).get(u))
-            old = conn.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
-                               "FROM users WHERE id = %s", (u,)).fetchone()
-            check(old == ("plus", E, E, True), "fixture: a trial mirrors the old columns", old)
 
             pf.set_plan_sql(u, "free")
             check(derived(conn, [u])[u] == ("free", None, None, True),
                   "fixture: free after a trial keeps the claim (closed trial marker)", derived(conn, [u]).get(u))
-            old = conn.execute("SELECT subscription_type, subscription_expires_at, trial_ends_at, has_claimed_free_trial "
-                               "FROM users WHERE id = %s", (u,)).fetchone()
-            check(old == ("free", None, None, True), "fixture: free mirrors the old columns", old)
 
             pf.set_plan_sql(u, "pro", NOW - day)
             got = derived(conn, [u])[u]
@@ -396,9 +448,8 @@ def fixture_checks():
 
             pf.set_plan_sql(u, "plus", E)
             n = pf.move_plan_end_sql(u, NOW - hour)
-            old = conn.execute("SELECT subscription_expires_at FROM users WHERE id = %s", (u,)).fetchone()[0]
-            check(n == 1 and derived(conn, [u])[u][1] == NOW - hour and old == NOW - hour,
-                  "fixture: move_plan_end_sql moves the end in the period and the column", (n, old))
+            check(n == 1 and derived(conn, [u])[u][1] == NOW - hour,
+                  "fixture: move_plan_end_sql moves the end of the current period", (n, derived(conn, [u])[u]))
             check(pf.move_plan_end_sql(f"nobody-{run}", NOW) == 0, "fixture: move_plan_end_sql on nobody updates 0")
 
             pf.set_plan_sql(u, "free", NOW - day)

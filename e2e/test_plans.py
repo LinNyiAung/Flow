@@ -27,6 +27,7 @@ import httpx  # noqa: E402
 import psycopg  # noqa: E402
 
 BEFORE_PLANS = "a3f1c7d92b64"  # the revision this task's migration revises
+BEFORE_PLAN_HISTORY = "f9b3d5a7c1e4"  # the revision the plan-history migration revises: the nine users plan columns exist here
 DSN = os.environ["DATABASE_URL"]
 TABLES = ("plan_limits", "plan_settings", "app_settings", "usage_counters")
 results = []
@@ -74,23 +75,44 @@ def accepted(conn, *statements):
     return True
 
 
-def new_user(uid, sub="free", expires=None):
+def new_user(uid):
+    return ("INSERT INTO users (id, name, email, password) VALUES (%s, 't', %s, 'x')", (uid, f"{uid}@plans.test"))
+
+
+def new_user_old_plan(uid, sub="free", expires=None):
+    """A person in the old shape: the plan on users. Only valid before the plan-history migration (BEFORE_PLAN_HISTORY)."""
     return ("INSERT INTO users (id, name, email, password, subscription_type, subscription_expires_at) "
             "VALUES (%s, 't', %s, 'x', %s, %s)", (uid, f"{uid}@plans.test", sub, expires))
 
 
+def old_plan_column_checks():
+    """The users plan columns and their CHECK, at the revision before plan-history (the nine columns are dropped at head)."""
+    with connect() as conn:
+        try:
+            ok, out = alembic("downgrade", BEFORE_PLAN_HISTORY)
+            check(ok and current_revision(conn) == BEFORE_PLAN_HISTORY,
+                  "schema_has_plan_tables: downgrade to the revision before plan-history runs", out)
+            cols = column_names(conn, "users")
+            check({"trial_ends_at", "usage_reset_at"} <= cols,
+                  "schema_has_plan_tables: users.trial_ends_at and users.usage_reset_at exist (before plan-history)", sorted(cols))
+            for plan, ok in (("free", True), ("plus", True), ("pro", True), ("premium", False), ("gold", False)):
+                check(accepted(conn, new_user_old_plan("pl-chk", plan)) == ok,
+                      f"schema: users.subscription_type {plan!r} {'accepted' if ok else 'rejected'} (before plan-history)")
+            check(accepted(conn, new_user_old_plan("pl-null", "plus", None)),
+                  "schema: a plus user may have no expiry (lifetime) (before plan-history)")
+        finally:
+            ok, out = alembic("upgrade", "head")
+            check(ok, "schema: the database is back at head after the old-column checks", out)
+
+
 def schema_checks():
+    old_plan_column_checks()
     with connect() as conn:
         have = table_names(conn)
         check(set(TABLES) <= have, "schema_has_plan_tables: plan_limits, plan_settings, app_settings, usage_counters exist",
               sorted(set(TABLES) - have))
         cols = column_names(conn, "users")
-        check({"trial_ends_at", "usage_reset_at"} <= cols, "schema_has_plan_tables: users.trial_ends_at and users.usage_reset_at exist",
-              sorted(cols))
-        for plan, ok in (("free", True), ("plus", True), ("pro", True), ("premium", False), ("gold", False)):
-            check(accepted(conn, new_user("pl-chk", plan)) == ok,
-                  f"schema: users.subscription_type {plan!r} {'accepted' if ok else 'rejected'}")
-        check(accepted(conn, new_user("pl-null", "plus", None)), "schema: a plus user may have no expiry (lifetime)")
+        check("usage_reset_at" in cols, "schema_has_plan_tables: users.usage_reset_at exists at head", sorted(cols))
 
         ins = "INSERT INTO plan_limits (plan, feature, mode, quota, period) VALUES (%s, %s, %s, %s, %s)"
         probes = [
@@ -209,8 +231,9 @@ def migration_checks():
                   "downgrade_maps_back: the new tables and users columns are dropped", sorted(set(TABLES) & have))
 
             for uid, sub, exp in (("pl-mig-prem", "premium", expires), ("pl-mig-life", "premium", None), ("pl-mig-free", "free", None)):
-                conn.execute(*new_user(uid, sub, exp))
-            ok, out = alembic("upgrade", "head")
+                conn.execute(*new_user_old_plan(uid, sub, exp))
+            # Up to the revision before plan-history, not head: the checks read the users plan columns, which head drops.
+            ok, out = alembic("upgrade", BEFORE_PLAN_HISTORY)
             check(ok, "premium_migrated_to_plus: upgrade runs on a database holding premium users", out)
             rows = {r[0]: r[1:] for r in conn.execute(
                 "SELECT id, subscription_type, subscription_expires_at, trial_ends_at, usage_reset_at FROM users WHERE id = ANY(%s)", (list(ids),))}
@@ -232,7 +255,8 @@ def migration_checks():
             check(ok and back.get("pl-mig-prem") == ("premium", expires) and back.get("pl-mig-life") == ("premium", None)
                   and back.get("pl-mig-free", (None,))[0] == "free",
                   "downgrade_maps_back: plus and pro come back as premium (expiry kept), free stays free", f"{out} {back}")
-            check(not accepted(conn, new_user("pl-mig-x", "plus")) and accepted(conn, new_user("pl-mig-x", "premium")),
+            check(not accepted(conn, new_user_old_plan("pl-mig-x", "plus"))
+                  and accepted(conn, new_user_old_plan("pl-mig-x", "premium")),
                   "downgrade_maps_back: the old CHECK (free, premium) is back")
             ok, out = alembic("upgrade", "head")
             check(ok and TABLES[0] in table_names(conn), "downgrade_maps_back: upgrade is clean again after a downgrade", out)

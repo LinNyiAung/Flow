@@ -52,18 +52,8 @@ users = Table(
     Column("password", Text, nullable=False),  # bcrypt hash
     Column("password_version", Integer, nullable=False, server_default="0"),
     Column("password_changed_at", TS),
-    Column("subscription_type", Text, nullable=False, server_default="free"),
-    Column("subscription_expires_at", TS),  # NULL = lifetime when on a paid plan (plus / pro)
-    Column("premium_ended_at", TS),
-    Column("trial_ends_at", TS),  # set while the plan is the free-trial grant; NULL otherwise
+    # A person's plan is not stored here: it is plan_periods, read through the view user_plan_now.
     Column("usage_reset_at", TS),  # admin "reset usage": allowances and cost cap count from here
-    Column("trial_reminder_3d_at", TS),  # when the "trial ends soon" reminder went out (each reminder is sent at most once)
-    Column("trial_reminder_last_at", TS),  # when the "last day of the trial" reminder went out
-    # The plan end date (subscription_expires_at) the paid-plan reminders were sent for: once per end date, so an
-    # admin extension to a new end date re-arms them.
-    Column("plan_reminder_3d_for", TS),  # "your plan ends soon"
-    Column("plan_reminder_last_for", TS),  # "your plan ends today"
-    Column("has_claimed_free_trial", Boolean, nullable=False, server_default=text("false")),
     Column("default_currency", Text, ForeignKey("currencies.code"), nullable=False, server_default="usd"),
     Column("language", Text, nullable=False, server_default="en"),
     Column("timezone", Text),  # the person's IANA zone, read from their phone; NULL: the default zone (tz_utils)
@@ -84,13 +74,11 @@ users = Table(
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)
     Column("created_at", TS, nullable=False, server_default=func.now()),
-    CheckConstraint("subscription_type IN ('free','plus','pro')", name="subscription_type"),
     CheckConstraint("language IN ('en','my')", name="language"),
     CheckConstraint("password_version >= 0", name="password_version"),
     CheckConstraint("char_length(suspended_reason) <= 500", name="suspended_reason_len"),
 )
 Index("uq_users_lower_email", func.lower(users.c.email), unique=True)
-Index("ix_users_premium", users.c.subscription_type, users.c.subscription_expires_at)
 Index("ix_users_created_at", users.c.created_at)
 
 # One row per device a person is signed in on (its push token). A token belongs to exactly one account.

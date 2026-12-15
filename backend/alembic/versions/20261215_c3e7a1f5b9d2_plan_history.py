@@ -1,9 +1,9 @@
 """plan_history: a person's plan as a history of periods (docs/superpowers/specs/2026-12-15-plan-history-design.md)
 
 Adds plan_periods (one row per stretch of Plus or Pro a person had), the view user_plan_now (the one definition of a
-person's plan now, derived from the latest period), and backfills the periods from the plan columns on users. The
-columns are kept here; a later step of this revision drops them. Upgrade prints how many periods each rule made.
-Downgrade drops the view and the table.
+person's plan now, derived from the latest period), backfills the periods from the plan columns on users, then drops
+those nine columns (and ix_users_premium, ck_users_subscription_type). Upgrade prints how many periods each rule made.
+Downgrade re-adds the columns, fills them from the view, then drops the view and the table.
 
 Revision ID: c3e7a1f5b9d2
 Revises: f9b3d5a7c1e4
@@ -75,6 +75,13 @@ def upgrade() -> None:
     op.create_index(op.f('ix_plan_periods_payment_id'), 'plan_periods', ['payment_id'])
     op.execute(sa.text(VIEW))
     _backfill(op.get_bind())
+    # The plan is the periods' now: the columns it was kept in (and their guards) go.
+    op.drop_index('ix_users_premium', table_name='users')
+    op.drop_constraint(op.f('ck_users_subscription_type'), 'users', type_='check')
+    for name in ('subscription_type', 'subscription_expires_at', 'premium_ended_at', 'trial_ends_at',
+                 'has_claimed_free_trial', 'trial_reminder_3d_at', 'trial_reminder_last_at', 'plan_reminder_3d_for',
+                 'plan_reminder_last_for'):
+        op.drop_column('users', name)
 
 
 def _backfill(conn) -> None:
@@ -120,5 +127,30 @@ def _backfill(conn) -> None:
 
 
 def downgrade() -> None:
+    # The nine columns come back, filled from the view (a plan period is the truth now). Values the periods cannot give
+    # are left empty: a trial_ends_at for a person who is not on, or did not just finish, a trial; a plan reminder for a
+    # date it was not sent for.
+    for name in ('subscription_expires_at', 'premium_ended_at', 'trial_ends_at', 'trial_reminder_3d_at',
+                 'trial_reminder_last_at', 'plan_reminder_3d_for', 'plan_reminder_last_for'):
+        op.add_column('users', sa.Column(name, sa.DateTime(timezone=True), nullable=True))
+    op.add_column('users', sa.Column('subscription_type', sa.Text(), server_default='free', nullable=False))
+    op.add_column('users', sa.Column('has_claimed_free_trial', sa.Boolean(), server_default=sa.text('false'),
+                                     nullable=False))
+    op.create_check_constraint(op.f('ck_users_subscription_type'), 'users', "subscription_type IN ('free','plus','pro')")
+    op.create_index('ix_users_premium', 'users', ['subscription_type', 'subscription_expires_at'], unique=False)
+    op.execute(sa.text("""
+        UPDATE users u SET
+            subscription_type = p.subscription_type,
+            subscription_expires_at = p.subscription_expires_at,
+            has_claimed_free_trial = p.has_claimed_free_trial,
+            trial_ends_at = CASE WHEN p.source = 'trial' AND p.end_reason IS DISTINCT FROM 'replaced'
+                                      AND p.end_reason IS DISTINCT FROM 'ended_by_admin' THEN p.ends_at END,
+            premium_ended_at = CASE WHEN p.end_reason = 'expired' THEN p.ended_at END,
+            trial_reminder_3d_at = CASE WHEN p.source = 'trial' THEN p.reminder_soon_at END,
+            trial_reminder_last_at = CASE WHEN p.source = 'trial' THEN p.reminder_last_at END,
+            plan_reminder_3d_for = CASE WHEN p.source <> 'trial' AND p.reminder_soon_at IS NOT NULL THEN p.ends_at END,
+            plan_reminder_last_for = CASE WHEN p.source <> 'trial' AND p.reminder_last_at IS NOT NULL THEN p.ends_at END
+        FROM user_plan_now p WHERE p.user_id = u.id
+    """))
     op.execute(sa.text('DROP VIEW user_plan_now'))
     op.drop_table('plan_periods')
