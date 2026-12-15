@@ -417,8 +417,17 @@ def section_estimate():
                    str(uuid.uuid4()), action, uid, email, details, ts)
 
         def run_estimate():
+            # The money migration reads the plan from users.subscription_type / subscription_expires_at, which are gone at
+            # head (the plan-history migration). A temp view named users, ahead of public.users on the search path, gives
+            # it the same two columns from user_plan_now; it is dropped in the same transaction.
             with engine.begin() as conn:
-                mig._estimate_old_grants(conn)
+                conn.execute(sa.text(
+                    "CREATE TEMP VIEW users AS SELECT u.id, u.email, p.subscription_type, p.subscription_expires_at "
+                    "FROM public.users u JOIN public.user_plan_now p ON p.user_id = u.id"))
+                try:
+                    mig._estimate_old_grants(conn)
+                finally:
+                    conn.execute(sa.text("DROP VIEW pg_temp.users"))
         run_estimate()
         rows = db.sql("SELECT * FROM payments WHERE user_email LIKE %s ORDER BY paid_at", tag + "%")
         check(len(rows) == 2, "estimate: the seeded log gives one row per plus/pro line (free and other plans ignored)",
