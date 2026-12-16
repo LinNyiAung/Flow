@@ -9,7 +9,6 @@ from typing import Any, Dict, Optional
 
 from sql import book_deletions as deletions_db
 from sql.db import in_transaction
-from sql.docs import money
 
 ITEM_TYPES = ("entry", "move", "goal", "budget")
 SNAPSHOT_VERSION = 1

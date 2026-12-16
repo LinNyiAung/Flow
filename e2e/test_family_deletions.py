@@ -18,7 +18,10 @@ Sections:
 import os
 import sys
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
+
+import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_plans as t  # noqa: E402  (its alembic / connect helpers; it also runs stubenv)
@@ -166,14 +169,336 @@ def _record_deletion_checks():
         db.sql("DELETE FROM families WHERE id = %s", ids["f"])
 
 
-# The sections below are filled in by later tasks.
+# ---------------------------------------------------------------------------------------------- shared setup
+FAIL_SETUP = [
+    "CREATE TABLE IF NOT EXISTS e2e_fail_deletion (item_id text PRIMARY KEY)",
+    "CREATE OR REPLACE FUNCTION e2e_fail_deletion_fn() RETURNS trigger AS $$ BEGIN "
+    "IF EXISTS (SELECT 1 FROM e2e_fail_deletion WHERE item_id = NEW.item_id) THEN "
+    "RAISE EXCEPTION 'forced book_deletions failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql",
+    "DROP TRIGGER IF EXISTS e2e_fail_deletion_trg ON book_deletions",
+    "CREATE TRIGGER e2e_fail_deletion_trg BEFORE INSERT ON book_deletions FOR EACH ROW EXECUTE FUNCTION e2e_fail_deletion_fn()",
+]
+FAIL_TEARDOWN = [
+    "DROP TRIGGER IF EXISTS e2e_fail_deletion_trg ON book_deletions",
+    "DROP FUNCTION IF EXISTS e2e_fail_deletion_fn()",
+    "DROP TABLE IF EXISTS e2e_fail_deletion",
+]
+
+
+def _setup(c, tag, made):
+    """Mum (owner, Plus), Aunt (admin), Dad (member), Kid (placeholder), Loner (Plus, no family) and Oscar (Plus, owner of
+    a second family): {"mum", "aunt", "dad", "loner", "oscar": user dicts, "mid": {name: member id}, "fbook", "obook"}."""
+    register = tf._registrar(c, tag, made)
+    mum, aunt, dad = register("Mum", "plus"), register("Aunt", "free"), register("Dad", "free")
+    loner, oscar = register("Loner", "plus"), register("Oscar", "plus")
+    c.post("/api/family", headers=mum["h"], json={"name": f"Deletions family {tag}"})
+    c.post("/api/family", headers=oscar["h"], json={"name": f"Oscar family {tag}"})
+    mid = {"mum": (c.get("/api/family", headers=mum["h"]).json().get("me") or {}).get("member_id")}
+    for who in (aunt, dad):
+        c.post("/api/family/invites", headers=mum["h"], json={"email": who["email"]})
+        inv = next(iter(c.get("/api/family/invites/mine", headers=who["h"]).json().get("invites", [])), None)
+        if inv:
+            c.post(f"/api/family/invites/{inv['id']}/accept", headers=who["h"])
+    mid["aunt"] = (c.get("/api/family", headers=aunt["h"]).json().get("me") or {}).get("member_id")
+    mid["dad"] = (c.get("/api/family", headers=dad["h"]).json().get("me") or {}).get("member_id")
+    c.patch(f"/api/family/members/{mid['aunt']}", headers=mum["h"], json={"role": "admin"})
+    view = c.post("/api/family/placeholders", headers=mum["h"], json={"display_name": "Kid"}).json()
+    mid["kid"] = next((m["id"] for m in view.get("members", []) if m["display_name"] == "Kid"), None)
+    fam = db.sql("SELECT family_id FROM family_members WHERE id = %s", mid["mum"])
+    ofam = db.sql("SELECT family_id FROM family_members WHERE user_id = %s", oscar["id"])
+    return {"mum": mum, "aunt": aunt, "dad": dad, "loner": loner, "oscar": oscar, "mid": mid,
+            "fbook": tf._family_book(fam[0]["family_id"]) if fam else None,
+            "obook": tf._family_book(ofam[0]["family_id"]) if ofam else None}
+
+
+def _records(book_id, item_id=None):
+    if item_id is None:
+        return db.sql("SELECT * FROM book_deletions WHERE book_id = %s ORDER BY deleted_at, id", book_id)
+    return db.sql("SELECT * FROM book_deletions WHERE book_id = %s AND item_id = %s ORDER BY deleted_at, id", book_id, item_id)
+
+
+def _all_rows():
+    return db.sql("SELECT count(*) n FROM book_deletions")[0]["n"]
+
+
+def _day():
+    return datetime.now(UTC).replace(microsecond=0, tzinfo=None).isoformat()
+
+
+def _fam(u):
+    return {**u["h"], **tf.FAM}
+
+
+def _account(c, u, name, currency="mmk", opening=0, kind="cash"):
+    r = c.post("/api/accounts", headers=u["h"], json={"name": name, "kind": kind, "currency": currency,
+                                                       "opening_balance": opening})
+    return r.json() if r.status_code == 201 else {}
+
+
+def _wallet(c, u, currency="mmk"):
+    wallets = c.get("/api/accounts", headers=u["h"]).json().get("family_wallet") or []
+    wid = next((w["id"] for w in wallets if w["currency"] == currency), None)  # the list has no names: read it from the table
+    row = db.sql("SELECT name FROM accounts WHERE id = %s", wid) if wid else []
+    return (wid, row[0]["name"]) if row else (None, None)
+
+
+def _entry(c, u, family=True, **kw):
+    body = {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": _day(),
+            "amount": 100, "currency": "mmk"} | kw
+    return c.post("/api/transactions", headers=_fam(u) if family else u["h"], json=body)
+
+
+def _race(*calls):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    gate = threading.Barrier(len(calls))
+
+    def go(call):
+        method, path, headers = call
+        with httpx.Client(base_url=tf.BASE, timeout=60) as cc:
+            gate.wait()
+            return cc.request(method, path, headers=headers)
+    with ThreadPoolExecutor(len(calls)) as ex:
+        return list(ex.map(go, calls))
+
+
 def section_entries():
-    pass
+    import json
+    from datetime import timedelta
+    from plan_fixture import set_plan_sql, in_days
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    failed_setup = False
+    try:
+        s = _setup(c, tag, made)
+        mum, aunt, dad = s["mum"], s["aunt"], s["dad"]
+        mid, fbook = s["mid"], s["fbook"]
+        check(all((fbook, s["obook"], *mid.values())), "entries: setup, Mum's family with Aunt, Dad and Kid", (fbook, mid))
+        if not (fbook and all(mid.values())):
+            return
+        wallet_id, wallet_name = _wallet(c, mum)
+
+        # ---- a plain entry
+        r = _entry(c, dad, amount=25000, description=" Rice ", for_whom=[mid["kid"]])
+        e1 = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200, "entries: Dad adds a family entry for Kid", f"{r.status_code} {r.text[:200]}")
+        wallet_id, wallet_name = _wallet(c, mum)
+        saved = c.get(f"/api/transactions/{e1.get('id')}", headers=_fam(mum)).json()
+        r = c.delete(f"/api/transactions/{e1.get('id')}", headers=_fam(dad))
+        check(r.status_code == 200, "entries: Dad deletes it (200)", f"{r.status_code} {r.text[:200]}")
+        rows = _records(fbook, e1.get("id"))
+        row = rows[0] if rows else {}
+        check(len(rows) == 1, "entries: exactly one record for the deleted entry", len(rows))
+        check(row.get("book_id") == fbook and row.get("item_type") == "entry" and row.get("title") == "Rice"
+              and float(row.get("amount") or 0) == 25000 and row.get("currency") == "mmk"
+              and row.get("deleted_by_member_id") == mid["dad"],
+              "entries: the record holds the book, type, title, amount, currency and who deleted it", row)
+        age = abs((datetime.now(UTC) - row["deleted_at"]).total_seconds()) if row else 999
+        check(age < 10, "entries: deleted_at is now", age)
+        snap = row.get("snapshot") or {}
+        want_item = {k: v for k, v in saved.items() if k != "paid_from_account_id"}
+        check(snap.get("version") == 1, "entries: snapshot version is 1", snap.get("version"))
+        check(snap.get("item") == want_item and "paid_from_account_id" not in (snap.get("item") or {}),
+              "entries: snapshot.item is the entry as listed, without paid_from_account_id", (snap.get("item"), want_item))
+        check(snap.get("for_whom_names") == [{"member_id": mid["kid"], "display_name": "Kid"}],
+              "entries: for_whom_names holds Kid", snap.get("for_whom_names"))
+        check(wallet_name is not None and snap.get("account_name") == wallet_name,
+              "entries: account_name is the family wallet's name", (snap.get("account_name"), wallet_name))
+        check(snap.get("paid_by") is None and snap.get("payment_removed") is False,
+              "entries: a wallet-paid entry has paid_by null and payment_removed false", snap)
+
+        # ---- no description
+        r = _entry(c, dad, amount=700)
+        e2 = r.json() if r.status_code == 200 else {}
+        c.delete(f"/api/transactions/{e2.get('id')}", headers=_fam(dad))
+        rows = _records(fbook, e2.get("id"))
+        check(len(rows) == 1 and rows[0]["title"] == "Groceries",
+              "entries: an entry without a description is titled by its sub_category", rows and rows[0]["title"])
+
+        # ---- the personal book adds nothing
+        before = _all_rows()
+        r = _entry(c, mum, family=False, amount=50, description="mine")
+        pid = r.json().get("id") if r.status_code == 200 else None
+        r1 = c.delete(f"/api/transactions/{pid}", headers=mum["h"])
+        a1, a2 = _account(c, mum, f"Own A {tag}"), _account(c, mum, f"Own B {tag}")
+        r = c.post("/api/moves", headers=mum["h"], json={"from_account_id": a1.get("id"), "to_account_id": a2.get("id"),
+                                                          "amount": 10, "date": _day()})
+        r2 = c.delete(f"/api/moves/{r.json().get('move_id') if r.status_code == 200 else 'x'}", headers=mum["h"])
+        window = {"start_date": (datetime.now(UTC).date() - timedelta(days=1)).isoformat(),
+                  "end_date": (datetime.now(UTC).date() + timedelta(days=1)).isoformat()}
+        g = c.post("/api/goals", headers=mum["h"], json={"name": f"G {tag}", "target_amount": 500, "goal_type": "savings",
+                                                          "currency": "mmk"})
+        r3 = c.delete(f"/api/goals/{g.json().get('id') if g.status_code == 200 else 'x'}", headers=mum["h"])
+        b = c.post("/api/budgets", headers=mum["h"], json={
+            "name": f"B {tag}", "period": "custom", "currency": "mmk", "total_budget": 1000, **window,
+            "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 1000}]})
+        r4 = c.delete(f"/api/budgets/{b.json().get('id') if b.status_code == 200 else 'x'}", headers=mum["h"])
+        check((r1.status_code, r2.status_code, r3.status_code, r4.status_code) == (200, 200, 200, 200),
+              "entries: the personal deletes themselves are 200",
+              (r1.status_code, r2.status_code, r3.status_code, r4.status_code))
+        check(_all_rows() == before, "entries: personal entry, own-accounts move, goal and budget deletes add no record",
+              (before, _all_rows()))
+
+        # ---- paid from a personal account
+        secret = _account(c, dad, f"Secret {tag}", opening=123456.78)
+        r = _entry(c, dad, amount=300, description="Bill 1", account_id=secret.get("id"))
+        b1 = r.json() if r.status_code == 200 else {}
+        check(r.status_code == 200 and b1.get("paid_by_move_id"), "entries: Dad records a bill paid from his own account",
+              f"{r.status_code} {r.text[:200]}")
+        r = _entry(c, dad, amount=300, description="Bill 2", account_id=secret.get("id"))
+        b2 = r.json() if r.status_code == 200 else {}
+        pay1, pay2 = b1.get("paid_by_move_id"), b2.get("paid_by_move_id")
+        r = c.delete(f"/api/transactions/{b1.get('id')}", headers=_fam(dad))
+        rows = _records(fbook, b1.get("id"))
+        snap1 = rows[0]["snapshot"] if rows else {}
+        check(r.status_code == 200 and len(rows) == 1 and snap1.get("paid_by") == {"member_id": mid["dad"]}
+              and snap1.get("payment_removed") is True,
+              "entries: the payer deletes the bill: paid_by is Dad and payment_removed is true", (r.status_code, snap1))
+        check(not db.sql("SELECT 1 FROM money_moves WHERE id = %s", pay1), "entries: the payer's delete removes the payment move")
+        r = c.delete(f"/api/transactions/{b2.get('id')}", headers=_fam(mum))
+        rows = _records(fbook, b2.get("id"))
+        snap2 = rows[0]["snapshot"] if rows else {}
+        check(r.status_code == 200 and len(rows) == 1 and snap2.get("paid_by") == {"member_id": mid["dad"]}
+              and snap2.get("payment_removed") is False,
+              "entries: an admin deletes the bill: paid_by is Dad and payment_removed is false", (r.status_code, snap2))
+        check(bool(db.sql("SELECT 1 FROM money_moves WHERE id = %s", pay2))
+              and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", pay2)) == 2,
+              "entries: the admin's delete leaves the payment move and both legs")
+        for name, sn in (("payer", snap1), ("admin", snap2)):
+            text = json.dumps(sn)
+            check(bool(sn) and secret.get("id") and secret["id"] not in text and f"Secret {tag}" not in text and "123456.78" not in text,
+                  f"entries: the {name}-delete snapshot has no personal account id, name or balance")
+
+        # ---- a failed record rolls the delete back
+        try:
+            for stmt in FAIL_SETUP:
+                db.sql(stmt)
+            r = _entry(c, dad, amount=55, description="Doomed")
+            doomed = r.json().get("id") if r.status_code == 200 else None
+            db.sql("INSERT INTO e2e_fail_deletion (item_id) VALUES (%s)", doomed)
+            r = c.delete(f"/api/transactions/{doomed}", headers=_fam(dad))
+            listed = c.get("/api/transactions", headers=_fam(mum), params={"limit": 200}).json()
+            listed = listed if isinstance(listed, list) else listed.get("transactions", listed.get("items", []))
+            check(r.status_code == 500, "entries: a failing record makes the delete 500", f"{r.status_code} {r.text[:200]}")
+            check(any(x.get("id") == doomed for x in listed) and not _records(fbook, doomed),
+                  "entries: after the failure the entry is still there and there is no record")
+        finally:
+            for stmt in FAIL_TEARDOWN:
+                db.sql(stmt)
+
+        # ---- Review Focus 1: two deletes at once
+        for n in range(3):
+            r = _entry(c, dad, amount=11, description=f"Race {n}")
+            rid = r.json().get("id") if r.status_code == 200 else None
+            got = _race(("DELETE", f"/api/transactions/{rid}", _fam(mum)), ("DELETE", f"/api/transactions/{rid}", _fam(aunt)))
+            codes = sorted(x.status_code for x in got)
+            check(codes[0] == 200 and codes[1] in (404, 500) and len(_records(fbook, rid)) == 1,
+                  f"entries: two deletes at once (run {n + 1}): one 200, the other 404/500, one record",
+                  (codes, len(_records(fbook, rid))))
+
+        # ---- Review Focus 4: no adder, a former member
+        r = _entry(c, mum, amount=21, description="Old entry")
+        old = r.json().get("id") if r.status_code == 200 else None
+        db.sql("UPDATE transactions SET added_by_member_id = NULL WHERE id = %s", old)
+        r = c.delete(f"/api/transactions/{old}", headers=_fam(aunt))
+        rows = _records(fbook, old)
+        check(r.status_code == 200 and len(rows) == 1 and (rows[0]["snapshot"].get("item") or {}).get("added_by") is None
+              and rows[0]["deleted_by_member_id"] == mid["aunt"],
+              "entries: an entry with no adder deleted by Aunt is recorded with added_by null", (r.status_code, rows and rows[0]["snapshot"]))
+
+        # ---- read-only
+        r = _entry(c, dad, amount=31, description="Frozen")
+        frozen = r.json().get("id") if r.status_code == 200 else None
+        set_plan_sql(mum["id"], "free")
+        try:
+            r = c.delete(f"/api/transactions/{frozen}", headers=_fam(dad))
+            check(tf._code(r, 403, "family_read_only") and not _records(fbook, frozen),
+                  "entries: a read-only family's delete is 403 family_read_only and adds no record", f"{r.status_code} {r.text[:200]}")
+        finally:
+            set_plan_sql(mum["id"], "plus", in_days(30))
+
+        # ---- a former member keeps their name
+        r = _entry(c, mum, amount=41, description="For Dad", for_whom=[mid["dad"]])
+        fd = r.json().get("id") if r.status_code == 200 else None
+        r = c.post("/api/family/leave", headers=dad["h"])
+        check(r.status_code == 200, "entries: Dad leaves the family", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/transactions/{fd}", headers=_fam(mum))
+        rows = _records(fbook, fd)
+        check(r.status_code == 200 and len(rows) == 1
+              and rows[0]["snapshot"].get("for_whom_names") == [{"member_id": mid["dad"], "display_name": "Dad"}],
+              "entries: a former member in for_whom keeps their name", (r.status_code, rows and rows[0]["snapshot"].get("for_whom_names")))
+    finally:
+        tf._cleanup_people(made)
 
 
 def section_moves():
-    pass
+    import json
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = _setup(c, tag, made)
+        dad, mum, mid, fbook = s["dad"], s["mum"], s["mid"], s["fbook"]
+        check(bool(fbook and mid.get("dad")), "moves: setup, Mum's family with Dad", (fbook, mid))
+        if not fbook:
+            return
+        mine = _account(c, dad, f"Dad Secret {tag}", opening=50000)
+        wallet = _wallet(c, dad)[0] or "family_wallet"
 
+        def move(direction, amount, headers):
+            src, dst = (mine["id"], wallet) if direction == "in" else (wallet, mine["id"])
+            r = c.post("/api/moves", headers=dad["h"], json={"from_account_id": src, "to_account_id": dst,
+                                                              "amount": amount, "date": _day()})
+            j = r.json() if r.status_code == 200 else {}
+            fam_leg = j.get("in_transaction_id") if direction == "in" else j.get("out_transaction_id")
+            return j.get("move_id"), fam_leg
+
+        for direction, amount, headers, title, d in (
+                ("in", 5000, dad["h"], "Moved to family wallet", "into_family"),
+                ("out", 3000, _fam(dad), "Moved from family wallet", "out_of_family"),
+                ("in", 1500, _fam(dad), "Moved to family wallet", "into_family"),
+                ("out", 800, dad["h"], "Moved from family wallet", "out_of_family")):
+            label = f"{d}, X-Book {'family' if 'X-Book' in headers else 'personal'}"
+            move_id, fam_leg = move(direction, amount, headers)
+            check(bool(move_id), f"moves: Dad makes a move ({label})", move_id)
+            r = c.delete(f"/api/moves/{move_id}", headers=headers)
+            rows = _records(fbook, move_id)
+            row = rows[0] if rows else {}
+            snap = row.get("snapshot") or {}
+            item = snap.get("item") or {}
+            check(r.status_code == 200 and len(rows) == 1, f"moves: the undo is 200 and leaves one record ({label})",
+                  (r.status_code, len(rows)))
+            check(row.get("item_type") == "move" and row.get("title") == title and float(row.get("amount") or 0) == amount
+                  and row.get("currency") == "mmk" and row.get("deleted_by_member_id") == mid["dad"],
+                  f"moves: the record's type, title, amount, currency and deleter ({label})", row)
+            check(snap.get("version") == 1 and item.get("direction") == d and item.get("kind") == "family_wallet"
+                  and item.get("member_id") == mid["dad"] and item.get("member_name") == "Dad"
+                  and item.get("move_id") == move_id and item.get("family_transaction_id") == fam_leg
+                  and item.get("wallet_account_id") == (wallet if wallet != "family_wallet" else item.get("wallet_account_id"))
+                  and item.get("amount") == amount and item.get("currency") == "mmk",
+                  f"moves: the snapshot item names the direction, mover and family leg ({label})", item)
+            text = json.dumps(snap)
+            check(bool(snap) and mine["id"] not in text and f"Dad Secret {tag}" not in text,
+                  f"moves: the snapshot holds no personal account id or name ({label})")
+        check(len(_records(fbook)) == 4, "moves: four undos, four records", len(_records(fbook)))
+
+        # ---- a failed record rolls the undo back
+        try:
+            for stmt in FAIL_SETUP:
+                db.sql(stmt)
+            move_id, _ = move("in", 700, dad["h"])
+            db.sql("INSERT INTO e2e_fail_deletion (item_id) VALUES (%s)", move_id)
+            r = c.delete(f"/api/moves/{move_id}", headers=dad["h"])
+            check(r.status_code == 500, "moves: a failing record makes the undo 500", f"{r.status_code} {r.text[:200]}")
+            check(len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", move_id)) == 2
+                  and bool(db.sql("SELECT 1 FROM money_moves WHERE id = %s", move_id)) and not _records(fbook, move_id),
+                  "moves: after the failure both legs and the move stay and there is no record")
+        finally:
+            for stmt in FAIL_TEARDOWN:
+                db.sql(stmt)
+    finally:
+        tf._cleanup_people(made)
 
 def section_goals_budgets():
     pass
