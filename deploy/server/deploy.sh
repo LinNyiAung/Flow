@@ -24,7 +24,8 @@ commit=$(sudo -u toepwar git -C "$APP" log -1 --format=%h)
 echo "Deploying $(sudo -u toepwar git -C "$APP" log -1 --oneline)"
 # The installed scripts don't update themselves; say so when git has a newer version
 for pair in deploy.sh:/usr/local/sbin/toepwar-deploy ci-entry.sh:/usr/local/sbin/toepwar-ci-entry; do
-  if ! cmp -s "$APP/deploy/server/${pair%%:*}" "${pair#*:}"; then
+  # Read as toepwar: root never follows paths inside the checkout
+  if ! sudo -u toepwar cat "$APP/deploy/server/${pair%%:*}" | cmp -s - "${pair#*:}"; then
     echo "::warning::${pair#*:} differs from deploy/server/${pair%%:*} in git. Reinstall it (docs/auto-deploy.md, Step 3)."
   fi
 done
@@ -48,8 +49,17 @@ systemd-run --quiet --wait --pipe --collect --uid=toepwar --gid=toepwar \
   /opt/toepwar/venv/bin/alembic upgrade head
 systemctl restart toepwar
 
-# 4. Landing page: no build step, copy it as it is (no symlinks, so nothing outside it can be served)
-rsync -a --no-links --delete --exclude README.md "$APP/landing/" /srv/toepwar/landing/
+# 4. Landing page: no build step, copy it as it is. Root doesn't walk the checkout (a symlink there could point
+#    anywhere): git exports the committed files as toepwar into a root-only staging folder, anything that isn't a
+#    plain file or folder is refused, and only then is it copied into place.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+sudo -u toepwar git -C "$APP" archive --format=tar HEAD landing | tar -x -C "$stage" --no-same-owner --no-same-permissions
+if [ -n "$(find "$stage" ! -type f ! -type d -print -quit)" ]; then
+  echo "landing/ contains something other than files and folders; the landing page was not updated." >&2
+  exit 1
+fi
+rsync -a --delete --exclude README.md "$stage/landing/" /srv/toepwar/landing/
 chmod -R a+rX /srv/toepwar/landing
 
 # 5. Wait for the backend to answer
