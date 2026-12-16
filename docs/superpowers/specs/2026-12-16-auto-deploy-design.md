@@ -38,3 +38,12 @@ Every push to `main` should go live without the owner typing the deploy by hand:
 
 ## Left to the builder
 Exact YAML, script wording, error messages, the GitHub action versions.
+
+## Changes after review (2026-12-16)
+A code review and an automatic security check changed these calls:
+- Root never runs code from `/opt/toepwar/app`, because the backend's user can write there. So the deploy steps are no longer run from git. `deploy/server/deploy.sh` holds them all and is installed by hand as `/usr/local/sbin/toepwar-deploy`. `ci-entry.sh` is installed the same way as `/usr/local/sbin/toepwar-ci-entry`, in a folder only root can change; `/opt/toepwar` is the toepwar user's home. A deploy prints a GitHub warning when git has a newer copy of either script.
+- The secrets sit in a GitHub Environment `production` that only `main` may use, and the job only runs on `main`.
+- The builds run first, while there is no key on the machine. Every action is pinned to a commit. The run stops without deploying if `main` has moved past its commit. That way the server and the sites never end up on different versions.
+- The server deploy runs as its own systemd unit, under a lock. A dropped connection can't stop it halfway, and a deploy run by hand can't overlap it.
+- Uploads that contain anything other than files and folders are refused. The landing copy skips symlinks.
+- Restoring a backup drops and recreates the database before restoring. `--clean` can't undo tables that a migration added.

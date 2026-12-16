@@ -328,7 +328,7 @@ From now on:
 - **Backend or landing page change:** push to GitHub `main`, then run `ssh toepwar sudo /opt/toepwar/deploy.sh`.
 - **Web app or admin panel change:** run the upload script from step 8.
 
-**Update 2026-12-16:** deploys are now automatic on every push to `main`, with a database backup first. See `docs/auto-deploy.md`. The deploy script above is superseded: it now lives in git as `deploy/server/deploy.sh` (the starter) and `deploy/server/deploy-steps.sh` (the steps). The manual commands still work.
+**Update 2026-12-16:** deploys are now automatic on every push to `main`, with a database backup first. See `docs/auto-deploy.md`. The deploy script above is superseded: it now lives in git as `deploy/server/deploy.sh`, installed by hand as `/usr/local/sbin/toepwar-deploy` (run it by hand with `ssh toepwar sudo /usr/local/sbin/toepwar-deploy`). `/opt/toepwar/deploy.sh` is retired. The upload script from step 8 still works.
 
 ## Step 7. Switch the code to the new addresses (code change)
 

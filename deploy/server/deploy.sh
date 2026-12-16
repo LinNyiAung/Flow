@@ -1,9 +1,62 @@
 #!/usr/bin/env bash
-# Installed once by hand as /opt/toepwar/deploy.sh (root, mode 700); see docs/auto-deploy.md.
-# It only brings the code up to date; the steps themselves live in git (deploy-steps.sh), so changing
-# them needs no visit to the server.
+# The server deploy. Installed by hand as /usr/local/sbin/toepwar-deploy (root:root, 755); see docs/auto-deploy.md.
+# GitHub runs it through toepwar-ci-entry; by hand: ssh toepwar sudo /usr/local/sbin/toepwar-deploy
+#
+# Root never runs code from /opt/toepwar/app: the backend's user (toepwar) can write there, so this script
+# itself stays root-installed. Git, pip and the migration run as toepwar; root only copies and restarts.
+#
+# Order: code, database backup, dependencies, database update, restart, landing page, health check.
+# Migration before restart, as Render did: new code against an old database fails.
 set -euo pipefail
-cd /opt/toepwar/app
-sudo -u toepwar git fetch --quiet origin main
-sudo -u toepwar git reset --hard --quiet origin/main
-exec bash /opt/toepwar/app/deploy/server/deploy-steps.sh
+
+APP=/opt/toepwar/app
+BACKUPS=/var/backups/toepwar
+KEEP=10
+
+# One deploy at a time, also when someone runs it by hand during a GitHub deploy
+exec 9>/run/toepwar-deploy.lock
+flock -w 600 9 || { echo "Another deploy is still running after 10 minutes; nothing was done." >&2; exit 1; }
+
+# 1. Code
+sudo -u toepwar git -C "$APP" fetch --quiet origin main
+sudo -u toepwar git -C "$APP" reset --hard --quiet origin/main
+commit=$(sudo -u toepwar git -C "$APP" log -1 --format=%h)
+echo "Deploying $(sudo -u toepwar git -C "$APP" log -1 --oneline)"
+# The installed scripts don't update themselves; say so when git has a newer version
+for pair in deploy.sh:/usr/local/sbin/toepwar-deploy ci-entry.sh:/usr/local/sbin/toepwar-ci-entry; do
+  if ! cmp -s "$APP/deploy/server/${pair%%:*}" "${pair#*:}"; then
+    echo "::warning::${pair#*:} differs from deploy/server/${pair%%:*} in git. Reinstall it (docs/auto-deploy.md, Step 3)."
+  fi
+done
+
+# 2. Backup of the live database before anything changes it. If it fails, set -e stops the deploy here and
+#    the running app is left as it was.
+umask 077
+install -d -m 700 -o root -g root "$BACKUPS"
+rm -f "$BACKUPS"/*.part
+backup="$BACKUPS/pre-deploy-$(date -u +%Y%m%d-%H%M%S)-$commit.dump"
+sudo -u postgres pg_dump --format=custom toepwar > "$backup.part"
+mv "$backup.part" "$backup"
+echo "Backup saved: $backup ($(du -h "$backup" | cut -f1))"
+ls -1t "$BACKUPS"/pre-deploy-*.dump | tail -n +$((KEEP + 1)) | xargs -r rm -f --
+umask 022
+
+# 3. Backend: dependencies, then the migration (with exactly the service's settings), then the restart
+sudo -u toepwar /opt/toepwar/venv/bin/pip install --quiet -r "$APP/backend/requirements.txt"
+systemd-run --quiet --wait --pipe --collect --uid=toepwar --gid=toepwar \
+  -p EnvironmentFile=/etc/toepwar/backend.env -p WorkingDirectory="$APP/backend" \
+  /opt/toepwar/venv/bin/alembic upgrade head
+systemctl restart toepwar
+
+# 4. Landing page: no build step, copy it as it is (no symlinks, so nothing outside it can be served)
+rsync -a --no-links --delete --exclude README.md "$APP/landing/" /srv/toepwar/landing/
+chmod -R a+rX /srv/toepwar/landing
+
+# 5. Wait for the backend to answer
+for _ in $(seq 1 30); do
+  curl -fsS http://127.0.0.1:8000/ >/dev/null 2>&1 && { echo "Backend is up."; exit 0; }
+  sleep 2
+done
+echo "Backend did not come up. See: journalctl -u toepwar -n 100" >&2
+echo "The database backup from before this deploy is $backup" >&2
+exit 1
