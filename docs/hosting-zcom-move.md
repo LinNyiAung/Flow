@@ -328,6 +328,8 @@ From now on:
 - **Backend or landing page change:** push to GitHub `main`, then run `ssh toepwar sudo /opt/toepwar/deploy.sh`.
 - **Web app or admin panel change:** run the upload script from step 8.
 
+**Update 2026-12-16:** deploys are now automatic on every push to `main`, with a database backup first. See `docs/auto-deploy.md`. The deploy script above is superseded: it now lives in git as `deploy/server/deploy.sh` (the starter) and `deploy/server/deploy-steps.sh` (the steps). The manual commands still work.
+
 ## Step 7. Switch the code to the new addresses (code change)
 
 I'll do this in one commit, which you then push.
@@ -444,7 +446,7 @@ These are deliberately not part of the move. They must be done before launch.
 1. **Backups.** A nightly `pg_dump`, encrypted (for example with `age`), copied off the server with `rclone` (for example to Google Drive). Keep about 14 days, and **test a restore** on a throwaway database once. A copy that sits only on the VPS doesn't count, because it is lost with the VPS.
 2. **Uptime alert.** Use a free external check (for example UptimeRobot) on `https://api.toepwar.com/` and `https://app.toepwar.com/` that emails you when they're down.
 3. **Log size.** The system log trims itself, but check `journalctl --disk-usage` once; 25 GB of disk is small.
-4. **Optional: automatic site builds again.** Add a GitHub Action that runs the step 8 build and upload on every push to `main`. That needs an SSH key stored as a GitHub secret.
+4. ~~**Optional: automatic site builds again.**~~ Done 2026-12-16: see `docs/auto-deploy.md`.
 
 ## Is C1 enough?
 
