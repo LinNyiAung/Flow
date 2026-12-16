@@ -45,17 +45,29 @@ class BookDeletion {
     this.snapshot = const {},
   });
 
-  factory BookDeletion.fromJson(Map<String, dynamic> json) {
+  /// The record, or null when its id, item_type or deleted_at is missing or invalid.
+  static BookDeletion? tryParse(Map<String, dynamic> json) {
+    final id = json['id'];
+    final itemType = json['item_type'];
+    final deletedAt = parseInstantOrNull(json['deleted_at']);
+    if (id is! String || itemType is! String || deletedAt == null) return null;
+    return BookDeletion._fromJson(json, id, itemType, deletedAt);
+  }
+
+  factory BookDeletion.fromJson(Map<String, dynamic> json) =>
+      tryParse(json) ?? (throw const FormatException('invalid deleted item record'));
+
+  factory BookDeletion._fromJson(Map<String, dynamic> json, String id, String itemType, DateTime deletedAt) {
     final amount = json['amount'];
     final currency = json['currency'];
     final snapshot = json['snapshot'];
     return BookDeletion(
-      id: json['id'] as String,
-      itemType: json['item_type'] as String,
+      id: id,
+      itemType: itemType,
       title: json['title'] is String ? json['title'] as String : '',
       amount: amount is num ? amount.toDouble() : null,
       currency: currency is String ? Currency.fromString(currency) : null,
-      deletedAt: parseInstant(json['deleted_at']),
+      deletedAt: deletedAt,
       deletedBy: FamilyMemberRef.tryParse(json['deleted_by']) ?? const FamilyMemberRef(memberId: '', displayName: ''),
       snapshot: snapshot is Map ? Map<String, dynamic>.from(snapshot) : const {},
     );
@@ -103,13 +115,6 @@ class BookDeletion {
   /// A move: money went into the family wallet (else it came out of it).
   bool get moveIntoFamily => _item?['direction'] == 'into_family';
 
-  /// A move's `member_name` (who made it), or null.
-  String? get moveMemberName {
-    if (itemType != move) return null;
-    final name = _item?['member_name'];
-    return name is String ? name : null;
-  }
-
   /// A move's date, or null.
   DateTime? get moveDate {
     if (itemType != move) return null;
@@ -140,8 +145,12 @@ class BookDeletionPage {
     final items = json['items'];
     final next = json['next_before'];
     return BookDeletionPage(
+      // A record that can't be read is skipped, so one bad row doesn't fail the page.
       items: items is List
-          ? [for (final i in items.whereType<Map>()) BookDeletion.fromJson(Map<String, dynamic>.from(i))]
+          ? [
+              for (final i in items.whereType<Map>())
+                if (BookDeletion.tryParse(Map<String, dynamic>.from(i)) case final record?) record,
+            ]
           : const [],
       nextBefore: next is String ? next : null,
     );

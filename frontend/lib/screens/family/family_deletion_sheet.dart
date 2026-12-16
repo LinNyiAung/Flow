@@ -127,14 +127,12 @@ class FamilyDeletionSheet extends StatelessWidget {
   }
 
   List<Widget> _move(BuildContext context, AppLocalizations l) {
-    final amount = record.amount;
-    final currency = record.currency;
-    final name = record.moveMemberName;
+    // The header already shows the direction and the amount. Only the mover can undo a move, so they are the
+    // footer's deleter: show that resolved name (the snapshot's own may be from before a rename).
+    final family = Provider.of<FamilyProvider?>(context, listen: false);
     final date = record.moveDate;
     return [
-      if (amount != null && currency != null) _Field(l.amountLabel, formatMoney(amount, currency)),
-      _Field(null, record.moveIntoFamily ? l.transferToFamily : l.transferFromFamily),
-      if (name != null) _Field(null, l.addedByName(name)),
+      _Field(null, l.addedByName(memberRefName(l, record.deletedBy, family))),
       if (date != null) _Field(l.dateLabel, AppDates.full(context, date)),
     ];
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -362,6 +363,18 @@ void main() {
       expect(BookDeletionPage.fromJson({'items': [], 'next_before': null}).nextBefore, isNull);
     });
 
+    test('a page skips a record it cannot read and keeps the good one', () {
+      final noId = _entryRecord(id: 'x')..remove('id');
+      final badType = _entryRecord(id: 'y')..['item_type'] = 7;
+      final badDate = _entryRecord(id: 'z')..['deleted_at'] = 'not a date';
+      final noDate = _entryRecord(id: 'w')..remove('deleted_at');
+      final p = BookDeletionPage.fromJson({
+        'items': [noId, badType, badDate, noDate, 'junk', _entryRecord(id: 'good')],
+        'next_before': null,
+      });
+      expect(p.items.map((i) => i.id), ['good']);
+    });
+
     test('the overview reads deletions_recent, 0 when absent', () {
       FamilyOverview o(Map<String, dynamic> extra) => FamilyOverview.fromJson({
             'family': {'id': 'f1', 'name': 'A'},
@@ -493,6 +506,49 @@ void main() {
       expect(loader.calls.length, 2);
     });
 
+    testWidgets('a failed refresh keeps the list and says so; a failed first load still shows the error view',
+        (tester) async {
+      var calls = 0;
+      Future<BookDeletionPage> load({int limit = 30, String? before}) async {
+        calls++;
+        if (calls == 1) return _page(four);
+        throw Exception('boom');
+      }
+
+      await _pump(tester, FamilyDeletionsScreen(loader: load));
+      expect(find.byKey(FamilyDeletionsScreen.rowKey('r1')), findsOneWidget);
+      await tester.fling(find.byType(Scrollable).first, const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.byKey(FamilyDeletionsScreen.rowKey('r1')), findsOneWidget, reason: 'the list stays');
+      expect(find.byKey(FamilyDeletionsScreen.retryKey), findsNothing);
+      expect(find.text(_en.familyDeletedLoadFailed), findsOneWidget, reason: 'the snackbar');
+      expect(find.byType(SnackBar), findsOneWidget);
+    });
+
+    testWidgets('a Show more that comes back after a refresh is dropped (no duplicate rows)', (tester) async {
+      final more = Completer<BookDeletionPage>();
+      var firsts = 0;
+      Future<BookDeletionPage> load({int limit = 30, String? before}) {
+        if (before != null) return more.future;
+        firsts++;
+        return Future.value(_page([_entryRecord(id: 'r1'), _moveRecord(id: 'r2')], next: 'r2'));
+      }
+
+      await _pump(tester, FamilyDeletionsScreen(loader: load));
+      await tester.tap(find.byKey(FamilyDeletionsScreen.loadMoreKey));
+      await tester.pump();
+      await tester.fling(find.byType(Scrollable).first, const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(firsts, 2);
+      more.complete(_page([_goalRecord(id: 'r3')]));
+      await tester.pumpAndSettle();
+      expect(find.byKey(FamilyDeletionsScreen.rowKey('r1')), findsOneWidget);
+      expect(find.byKey(FamilyDeletionsScreen.rowKey('r2')), findsOneWidget);
+      expect(find.byKey(FamilyDeletionsScreen.rowKey('r3')), findsNothing, reason: 'the stale page is ignored');
+      expect(find.byKey(FamilyDeletionsScreen.loadMoreKey), findsOneWidget);
+    });
+
     testWidgets('a former member who deleted is marked former', (tester) async {
       final record = _entryRecord();
       record['deleted_by'] = {'member_id': 'm4', 'display_name': 'Uncle'};
@@ -548,9 +604,18 @@ void main() {
       await _pumpList(tester, _Loader([_page([_moveRecord()])]));
       await _open(tester, 'r2');
       expect(_inSheet(find.text(_en.familyDeletedMove)), findsOneWidget);
-      expect(_inSheet(find.text(_en.transferToFamily)), findsNWidgets(2), reason: 'title and direction');
+      expect(_inSheet(find.text(_en.transferToFamily)), findsOneWidget, reason: 'the title only, once');
       expect(_inSheet(find.text('Added by Dad')), findsOneWidget);
-      expect(_inSheet(find.text(formatMoney(25000, Currency.mmk))), findsNWidgets(2));
+      expect(_inSheet(find.text(formatMoney(25000, Currency.mmk))), findsOneWidget, reason: 'the header only, once');
+    });
+
+    testWidgets('move: "Added by" is the deleter\'s current name, not the one stored with the move', (tester) async {
+      final record = _moveRecord();
+      ((record['snapshot'] as Map)['item'] as Map)['member_name'] = 'Old Dad';
+      await _pumpList(tester, _Loader([_page([record])]));
+      await _open(tester, 'r2');
+      expect(_inSheet(find.text('Added by Dad')), findsOneWidget);
+      expect(_inSheet(find.textContaining('Old Dad')), findsNothing);
     });
 
     testWidgets('an unknown version shows only the header and the footer', (tester) async {

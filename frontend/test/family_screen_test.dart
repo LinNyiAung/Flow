@@ -597,6 +597,7 @@ void main() {
       expect(find.byKey(FamilyScreen.deletedKey), findsOneWidget);
     });
   });
+
   group('invitations', () {
     testWidgets('invite: the email and an optional "This is …" link to a placeholder or former member',
         (tester) async {

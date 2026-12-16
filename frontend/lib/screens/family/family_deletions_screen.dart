@@ -76,6 +76,9 @@ class _FamilyDeletionsScreenState extends State<FamilyDeletionsScreen> {
   bool _loadingMore = false;
   bool _failed = false;
 
+  /// Bumped by every [_first]: a page that comes back after a newer reload started is dropped.
+  int _generation = 0;
+
   FamilyDeletionsLoader get _load => widget.loader ?? ApiService.getFamilyDeletions;
 
   @override
@@ -85,13 +88,15 @@ class _FamilyDeletionsScreenState extends State<FamilyDeletionsScreen> {
   }
 
   Future<void> _first() async {
+    final generation = ++_generation;
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _failed = false;
     });
     try {
       final page = await _load();
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _items
           ..clear()
@@ -100,28 +105,35 @@ class _FamilyDeletionsScreenState extends State<FamilyDeletionsScreen> {
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
+      // A failed refresh keeps the list that is shown; only a failed first load shows the error view.
+      final keep = _items.isNotEmpty;
       setState(() {
-        _failed = true;
+        _failed = !keep;
         _loading = false;
       });
+      if (keep) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(AppLocalizations.of(context).familyDeletedLoadFailed)));
+      }
     }
   }
 
   Future<void> _more() async {
     final before = _nextBefore;
     if (before == null || _loadingMore) return;
+    final generation = _generation;
     setState(() => _loadingMore = true);
     try {
       final page = await _load(before: before);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _items.addAll(page.items);
         _nextBefore = page.nextBefore;
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() => _loadingMore = false);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(AppLocalizations.of(context).familyDeletedLoadFailed)));
