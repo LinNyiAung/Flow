@@ -670,12 +670,207 @@ def section_goals_budgets():
         tf._cleanup_people(made)
 
 
+ITEM_KEYS = {"id", "item_type", "title", "amount", "currency", "deleted_at", "deleted_by", "snapshot"}
+
+
+def _make_records(c, s, who=None):
+    """Five family records made through the routes: Dad's entry, Mum's entry, Dad's move undo, Mum's goal and budget.
+    Returns {"entry_dad", "entry_mum", "move", "goal", "budget"} item ids."""
+    mum, dad = s["mum"], s["dad"]
+    ids = {}
+    ids["entry_dad"] = _entry(c, dad, description="Dad rice", amount=111).json().get("id")
+    c.delete(f"/api/transactions/{ids['entry_dad']}", headers=_fam(dad))
+    ids["entry_mum"] = _entry(c, mum, description="Mum soap", amount=222).json().get("id")
+    c.delete(f"/api/transactions/{ids['entry_mum']}", headers=_fam(mum))
+    mine = _account(c, dad, "Dad purse", opening=50000)
+    wallet = _wallet(c, dad)[0]
+    r = c.post("/api/moves", headers=dad["h"], json={"from_account_id": mine.get("id"), "to_account_id": wallet,
+                                                      "amount": 333, "date": _day()})
+    ids["move"] = r.json().get("move_id") if r.status_code == 200 else None
+    c.delete(f"/api/moves/{ids['move']}", headers=dad["h"])
+    c.post("/api/transactions", headers=_fam(mum), json={"type": "inflow", "main_category": "Employment Income",
+                                                           "sub_category": "Salary", "date": _day(), "amount": 1000000, "currency": "mmk"})
+    ids["goal"] = _goal(c, mum, "Trip", 100000, 4000).get("id")
+    c.delete(f"/api/goals/{ids['goal']}", headers=_fam(mum))
+    ids["budget"] = _budget(c, mum, "Food plan").get("id")
+    c.delete(f"/api/budgets/{ids['budget']}", headers=_fam(mum))
+    return ids
+
+
+def _deletions(c, u, headers=None, **params):
+    return c.get("/api/family/deletions", headers=headers or u["h"], params=params)
+
+
 def section_list():
-    pass
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = _setup(c, tag, made)
+        mum, aunt, dad, loner, oscar = s["mum"], s["aunt"], s["dad"], s["loner"], s["oscar"]
+        mid, fbook, obook = s["mid"], s["fbook"], s["obook"]
+        check(bool(fbook and obook and all(mid.values())), "list: setup, two families", (fbook, obook, mid))
+        if not (fbook and obook):
+            return
+        ids = _make_records(c, s)
+        check(all(ids.values()) and len(_records(fbook)) == 5, "list: five records made through the routes",
+              (ids, len(_records(fbook))))
+        orows = _entry(c, oscar, description="Oscar secret", amount=987654)
+        oid = orows.json().get("id")
+        c.delete(f"/api/transactions/{oid}", headers=_fam(oscar))
+        orec = _records(obook, oid)
+        orec_id = orec[0]["id"] if orec else "none"
+        check(len(orec) == 1, "list: Oscar's family has its own record", len(orec))
+
+        want = [r["id"] for r in sorted(_records(fbook), key=lambda r: (r["deleted_at"], r["id"]), reverse=True)]
+        names = {ids["entry_dad"]: "Dad", ids["entry_mum"]: "Mum", ids["move"]: "Dad", ids["goal"]: "Mum",
+                 ids["budget"]: "Mum"}
+        # ---- who can read
+        for who, label in ((mum, "Mum"), (aunt, "Aunt"), (dad, "Dad")):
+            for tagname, headers in (("family", _fam(who)), ("personal", {**who["h"], "X-Book": "personal"}),
+                                     ("no header", who["h"])):
+                r = _deletions(c, who, headers)
+                j = r.json() if r.status_code == 200 else {}
+                items = j.get("items", [])
+                check(r.status_code == 200 and [i["id"] for i in items] == want and j.get("next_before") is None,
+                      f"list: {label} reads the 5 records newest first (X-Book {tagname})",
+                      f"{r.status_code} {r.text[:200]}")
+        r = _deletions(c, mum)
+        items = r.json().get("items", [])
+        check(all(set(i) == ITEM_KEYS and set(i["deleted_by"]) == {"member_id", "display_name"} for i in items)
+              and len(items) == 5, "list: each item has exactly the documented keys", [sorted(i) for i in items[:1]])
+        by_item = {}
+        for row in _records(fbook):
+            by_item[row["item_id"]] = row["id"]
+        ok = True
+        for item_id, name in names.items():
+            it = next((i for i in items if i["id"] == by_item.get(item_id)), None)
+            ok = ok and bool(it) and it["deleted_by"]["display_name"] == name
+        check(ok, "list: deleted_by.display_name is the deleter's name")
+        goal_it = next((i for i in items if i["id"] == by_item.get(ids["goal"])), {})
+        check(goal_it.get("item_type") == "goal" and goal_it.get("title") == "Trip" and goal_it.get("amount") == 4000.0
+              and goal_it.get("currency") == "mmk" and isinstance(goal_it.get("snapshot"), dict)
+              and goal_it["snapshot"].get("version") == 1 and "T" in str(goal_it.get("deleted_at")),
+              "list: a goal item's type, title, amount, currency, snapshot and ISO date", goal_it.get("title"))
+        r = _deletions(c, loner)
+        check(tf._code(r, 409, "no_family"), "list: Loner gets 409 no_family", f"{r.status_code} {r.text[:200]}")
+        r = _deletions(c, oscar)
+        oj = r.json() if r.status_code == 200 else {}
+        check([i["id"] for i in oj.get("items", [])] == [orec_id], "list: Oscar sees only his family's record",
+              r.text[:200])
+        check(not any(i in r.text for i in list(ids.values()) + want) and "Mum soap" not in r.text,
+              "list: Oscar's answer holds no id or title of Mum's family")
+        r = _deletions(c, mum)
+        check(orec_id not in r.text and oid not in r.text and "Oscar secret" not in r.text,
+              "list: Mum's answer holds nothing of Oscar's family")
+
+        # ---- read-only
+        from plan_fixture import set_plan_sql, in_days
+        try:
+            set_plan_sql(mum["id"], "free")
+            r = _deletions(c, dad)
+            check(r.status_code == 200 and len(r.json().get("items", [])) == 5,
+                  "list: with the owner on Free, Dad still reads the 5 records", f"{r.status_code} {r.text[:200]}")
+        finally:
+            set_plan_sql(mum["id"], "plus", in_days(30))
+
+        # ---- paging
+        r = _deletions(c, mum, limit=2)
+        j = r.json() if r.status_code == 200 else {}
+        got = [i["id"] for i in j.get("items", [])]
+        check(got == want[:2] and j.get("next_before") == want[1], "list: limit=2 gives 2 items and next_before = item 2",
+              (got, j.get("next_before")))
+        r2 = _deletions(c, mum, limit=2, before=j.get("next_before"))
+        j2 = r2.json() if r2.status_code == 200 else {}
+        got2 = [i["id"] for i in j2.get("items", [])]
+        check(got2 == want[2:4] and j2.get("next_before") == want[3], "list: before= gives the next 2", (got2, j2))
+        r3 = _deletions(c, mum, limit=2, before=j2.get("next_before"))
+        j3 = r3.json() if r3.status_code == 200 else {}
+        got3 = [i["id"] for i in j3.get("items", [])]
+        check(got3 == want[4:] and j3.get("next_before") is None, "list: the last page has 1 item and next_before null",
+              (got3, j3.get("next_before")))
+        check(sorted(got + got2 + got3) == sorted(want), "list: the union of the pages is the 5 ids, each once")
+        for bad in (0, 101):
+            r = _deletions(c, mum, limit=bad)
+            check(r.status_code == 422, f"list: limit={bad} is 422", r.status_code)
+        r = _deletions(c, mum, limit=5)
+        check(r.status_code == 200 and r.json().get("next_before") == want[-1],
+              "list: a full page of exactly the remaining items gives next_before = the last id", r.text[:200])
+
+        # ---- paging edges: equal deleted_at
+        db.sql("UPDATE book_deletions SET deleted_at = (SELECT deleted_at FROM book_deletions WHERE id = %s) WHERE id = %s",
+               want[1], want[2])
+        want_t = [r["id"] for r in sorted(_records(fbook), key=lambda r: (r["deleted_at"], r["id"]), reverse=True)]
+        seen, before, pages = [], None, 0
+        while pages < 10:
+            params = {"limit": 1} | ({"before": before} if before else {})
+            j = _deletions(c, mum, **params).json()
+            seen += [i["id"] for i in j.get("items", [])]
+            before = j.get("next_before")
+            pages += 1
+            if not before:
+                break
+        check(seen == want_t and len(set(seen)) == 5,
+              "list: two records with the same deleted_at are neither skipped nor repeated, in (deleted_at, id) order",
+              (seen, want_t))
+        for bad, label in ((orec_id, "another family's record id"), (str(uuid.uuid4()), "an unknown id")):
+            r = _deletions(c, mum, before=bad)
+            check(tf._code(r, 404, "not_found") and "Oscar secret" not in r.text and "987654" not in r.text
+                  and "Mum soap" not in r.text, f"list: before = {label} is 404 not_found and leaks nothing",
+                  f"{r.status_code} {r.text[:200]}")
+
+        # ---- the overview count
+        r = c.get("/api/family", headers=mum["h"])
+        check(r.status_code == 200 and r.json().get("deletions_recent") == 5,
+              "list: GET /api/family deletions_recent equals the record count", r.text[:200])
+        db.sql("UPDATE book_deletions SET deleted_at = now() - interval '31 days' WHERE id = %s", want_t[0])
+        r = c.get("/api/family", headers=dad["h"])
+        check(r.json().get("deletions_recent") == 4, "list: a record older than 30 days is not counted",
+              r.json().get("deletions_recent"))
+        r = c.get("/api/family", headers=loner["h"])
+        check(r.status_code == 200 and r.json() == {"family": None}, "list: Loner's overview is unchanged",
+              r.text[:200])
+    finally:
+        tf._cleanup_people(made)
 
 
 def section_lifecycle():
-    pass
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = _setup(c, tag, made)
+        mum, dad = s["mum"], s["dad"]
+        mid, fbook = s["mid"], s["fbook"]
+        check(bool(fbook and mid.get("dad")), "lifecycle: setup, Mum's family with Dad", (fbook, mid))
+        if not fbook:
+            return
+        eid = _entry(c, dad, description="Dad bread", amount=150).json().get("id")
+        r = c.delete(f"/api/transactions/{eid}", headers=_fam(dad))
+        check(r.status_code == 200 and len(_records(fbook, eid)) == 1, "lifecycle: Dad deletes an entry and it is recorded",
+              r.status_code)
+        r = c.post("/api/family/leave", headers=dad["h"])
+        check(r.status_code == 200, "lifecycle: Dad leaves the family", f"{r.status_code} {r.text[:200]}")
+
+        def names():
+            items = _deletions(c, mum).json().get("items", [])
+            return [(i["title"], i["deleted_by"]["display_name"]) for i in items]
+        check(names() == [("Dad bread", "Dad")], "lifecycle: Mum's list still has the record, by Dad", names())
+        r = _deletions(c, dad)
+        check(tf._code(r, 409, "no_family"), "lifecycle: Dad now gets 409 no_family", f"{r.status_code} {r.text[:200]}")
+        r = c.patch(f"/api/family/members/{mid['dad']}", headers=mum["h"], json={"display_name": "Dad (old)"})
+        check(r.status_code == 200, "lifecycle: Mum renames Dad's former row", f"{r.status_code} {r.text[:200]}")
+        check(names() == [("Dad bread", "Dad (old)")], "lifecycle: the record shows Dad (old)", names())
+        r = c.request("DELETE", "/api/auth/delete-account", headers=dad["h"], json={"password": "secret123"})
+        check(r.status_code == 200, "lifecycle: Dad deletes his account", f"{r.status_code} {r.text[:200]}")
+        check(names() == [("Dad bread", "Dad (old)")], "lifecycle: the record is still listed after Dad's account goes",
+              names())
+        r = c.request("DELETE", "/api/family", headers=mum["h"], json={"confirm_name": f"Deletions family {tag}"})
+        check(r.status_code == 200, "lifecycle: Mum deletes the family", f"{r.status_code} {r.text[:200]}")
+        n = db.sql("SELECT count(*) n FROM book_deletions WHERE book_id = %s", fbook)[0]["n"]
+        check(n == 0, "lifecycle: the family's records go with its book", n)
+    finally:
+        tf._cleanup_people(made)
 
 
 def section_migration():

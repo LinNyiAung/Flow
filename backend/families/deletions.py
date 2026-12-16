@@ -5,6 +5,7 @@ stand or fall together. It imports sql modules only (never families.service or f
 import it.
 """
 import uuid
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 from sql import book_deletions as deletions_db
@@ -33,3 +34,26 @@ async def record_deletion(book_id: str, member_id: str, item_type: str, item_id:
         deletion_id, book_id, member_id, item_type, item_id, title, amount, currency,
         {"version": SNAPSHOT_VERSION, **snapshot})
     return deletion_id
+
+def _item_json(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {"id": row["id"], "item_type": row["item_type"], "title": row["title"], "amount": row["amount"],
+            "currency": row["currency"], "deleted_at": row["deleted_at"].isoformat(),
+            "deleted_by": {"member_id": row["deleted_by_member_id"], "display_name": row["deleted_by_name"]},
+            "snapshot": row["snapshot"]}
+
+
+async def page(book_id: str, limit: int, before: Optional[str]) -> Dict[str, Any]:
+    """One page of the book's records, newest first: {"items", "next_before"}. next_before is the last item's id when the
+    page is full, else None. Raises LookupError when efore is not a record of this book."""
+    cursor = None
+    if before is not None:
+        cursor = await deletions_db.cursor_of(book_id, before)
+        if cursor is None:
+            raise LookupError(before)
+    rows = await deletions_db.list_page(book_id, limit, cursor)
+    items = [_item_json(r) for r in rows]
+    return {"items": items, "next_before": items[-1]["id"] if len(items) == limit else None}
+
+
+async def recent_count(book_id: str, now: datetime) -> int:
+    return await deletions_db.count_since(book_id, now - timedelta(days=RECENT_DAYS))

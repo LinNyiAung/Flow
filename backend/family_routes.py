@@ -7,10 +7,12 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 import app_control
 from families import breakdown as family_breakdown
+from families import deletions
 from families import service
 from families import spending as family_spending
 from families.book import Book, get_book, refuse
 from models import CurrencyCode
+from sql import books as books_db
 from plans.access import user_language
 from plans.contact import normalize_email
 from report_models import ReportPeriod
@@ -156,6 +158,23 @@ async def spending_person(month: str = Query(...), currency: Optional[CurrencyCo
         refuse(person, status.HTTP_404_NOT_FOUND, "not_found")
     return result
 
+
+@router.get("/deletions")
+async def deleted_items(limit: int = Query(deletions.PAGE_SIZE, ge=1, le=100),
+                        before: Optional[str] = Query(None, min_length=1, max_length=64),
+                        book: Book = Depends(get_book)):
+    """What members deleted from the family book, newest first: {"items", "next_before"}; pass the last item's id as
+    efore for the next page. Any active member (read-only families included) reads it; X-Book is optional. 409
+    no_family outside a family, 404 not_found for a efore that isn't a record of this book."""
+    if book.is_family:
+        book_id = book.id
+    else:
+        family = await service.family_of(book.person)
+        book_id = await books_db.family_book_id(family["id"])
+    try:
+        return await deletions.page(book_id, limit, before)
+    except LookupError:
+        refuse(book.person, status.HTTP_404_NOT_FOUND, "not_found")
 
 @router.post("/placeholders")
 async def add_placeholder(body: Placeholder, current_user: dict = Depends(get_current_user)):
