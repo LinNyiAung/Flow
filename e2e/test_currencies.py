@@ -116,8 +116,9 @@ def _migration():
           "migration: the six currency checks are gone")
     fks = {r["conname"] for r in db.sql(
         "SELECT conname FROM pg_constraint WHERE contype = 'f' AND confrelid = 'currencies'::regclass")}
-    want = {f"fk_{tbl}_{col}_currencies" for tbl, col in CHECKED + [("notifications", "currency")]}
-    check(fks == want, "migration: the seven foreign keys to currencies.code", sorted(fks ^ want))
+    # the seven of this revision, plus book_deletions.currency (added later by the family-deletions revision)
+    want = {f"fk_{tbl}_{col}_currencies" for tbl, col in CHECKED + [("notifications", "currency"), ("book_deletions", "currency")]}
+    check(fks == want, "migration: the foreign keys to currencies.code (seven, plus book_deletions)", sorted(fks ^ want))
     uid = f"cur-fk-{uuid.uuid4().hex[:8]}"
     book = str(uuid.uuid4())
     try:
