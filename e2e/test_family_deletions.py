@@ -444,9 +444,13 @@ def section_moves():
         if not fbook:
             return
         mine = _account(c, dad, f"Dad Secret {tag}", opening=50000)
-        wallet = _wallet(c, dad)[0] or "family_wallet"
+        _entry(c, mum, amount=1, description="makes the wallet")  # the family wallet is made by the first entry or move
+        wallet = _wallet(c, dad)[0]
+        check(bool(wallet), "moves: Dad's family wallet is found", wallet)
+        if not wallet:
+            return
 
-        def move(direction, amount, headers):
+        def move(direction, amount):
             src, dst = (mine["id"], wallet) if direction == "in" else (wallet, mine["id"])
             r = c.post("/api/moves", headers=dad["h"], json={"from_account_id": src, "to_account_id": dst,
                                                               "amount": amount, "date": _day()})
@@ -460,7 +464,7 @@ def section_moves():
                 ("in", 1500, _fam(dad), "Moved to family wallet", "into_family"),
                 ("out", 800, dad["h"], "Moved from family wallet", "out_of_family")):
             label = f"{d}, X-Book {'family' if 'X-Book' in headers else 'personal'}"
-            move_id, fam_leg = move(direction, amount, headers)
+            move_id, fam_leg = move(direction, amount)
             check(bool(move_id), f"moves: Dad makes a move ({label})", move_id)
             r = c.delete(f"/api/moves/{move_id}", headers=headers)
             rows = _records(fbook, move_id)
@@ -475,7 +479,7 @@ def section_moves():
             check(snap.get("version") == 1 and item.get("direction") == d and item.get("kind") == "family_wallet"
                   and item.get("member_id") == mid["dad"] and item.get("member_name") == "Dad"
                   and item.get("move_id") == move_id and item.get("family_transaction_id") == fam_leg
-                  and item.get("wallet_account_id") == (wallet if wallet != "family_wallet" else item.get("wallet_account_id"))
+                  and item.get("wallet_account_id") == wallet
                   and item.get("amount") == amount and item.get("currency") == "mmk",
                   f"moves: the snapshot item names the direction, mover and family leg ({label})", item)
             text = json.dumps(snap)
@@ -487,7 +491,7 @@ def section_moves():
         try:
             for stmt in FAIL_SETUP:
                 db.sql(stmt)
-            move_id, _ = move("in", 700, dad["h"])
+            move_id, _ = move("in", 700)
             db.sql("INSERT INTO e2e_fail_deletion (item_id) VALUES (%s)", move_id)
             r = c.delete(f"/api/moves/{move_id}", headers=dad["h"])
             check(r.status_code == 500, "moves: a failing record makes the undo 500", f"{r.status_code} {r.text[:200]}")
@@ -754,11 +758,16 @@ def section_list():
               "list: a goal item's type, title, amount, currency, snapshot and ISO date", goal_it.get("title"))
         r = _deletions(c, loner)
         check(tf._code(r, 409, "no_family"), "list: Loner gets 409 no_family", f"{r.status_code} {r.text[:200]}")
+        r = _deletions(c, loner, _fam(loner))
+        check(tf._code(r, 409, "no_family"), "list: Loner with X-Book family gets 409 no_family too",
+              f"{r.status_code} {r.text[:200]}")
         r = _deletions(c, oscar)
         oj = r.json() if r.status_code == 200 else {}
         check([i["id"] for i in oj.get("items", [])] == [orec_id], "list: Oscar sees only his family's record",
               r.text[:200])
-        check(not any(i in r.text for i in list(ids.values()) + want) and "Mum soap" not in r.text,
+        mum_ids = list(ids.values()) + want
+        check(all(mum_ids), "list: every id to check Oscar's answer against exists", mum_ids)
+        check(not any(i in r.text for i in mum_ids if i) and "Mum soap" not in r.text,
               "list: Oscar's answer holds no id or title of Mum's family")
         r = _deletions(c, mum)
         check(orec_id not in r.text and oid not in r.text and "Oscar secret" not in r.text,
