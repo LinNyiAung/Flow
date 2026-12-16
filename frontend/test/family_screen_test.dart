@@ -19,6 +19,7 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/goal_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/theme_provider.dart';
+import 'package:frontend/screens/family/family_deletions_screen.dart';
 import 'package:frontend/screens/family/family_invitations_screen.dart';
 import 'package:frontend/screens/family/family_invite_screen.dart';
 import 'package:frontend/screens/family/family_member_sheet.dart';
@@ -175,6 +176,7 @@ FamilyOverview _overview({
   bool readOnly = false,
   String name = 'Aung family',
   String? longName,
+  int deletionsRecent = 0,
 }) {
   String n(String short) => longName == null ? short : '$longName $short';
   return FamilyOverview(
@@ -201,6 +203,7 @@ FamilyOverview _overview({
           ],
     maxMembers: 6,
     maxPlaceholders: 20,
+    deletionsRecent: deletionsRecent,
   );
 }
 
@@ -564,6 +567,36 @@ void main() {
     });
   });
 
+  group('deleted items row', () {
+    testWidgets('shows the 30-day count and opens the Deleted items list', (tester) async {
+      _respond = (_) async => _json({'items': [], 'next_before': null});
+      final family = _FakeFamily(overview: _overview(deletionsRecent: 3));
+      await _pump(tester, const FamilyScreen(), family: family);
+      expect(find.text(_en.familyDeletedItems), findsOneWidget);
+      expect(find.text('3 in the last 30 days'), findsOneWidget);
+      await _tapAndSettle(tester, find.byKey(FamilyScreen.deletedKey));
+      expect(find.byType(FamilyDeletionsScreen), findsOneWidget);
+      expect(find.text(_en.familyDeletedNone), findsOneWidget);
+      expect(_requests.single.url.path, '/api/family/deletions');
+    });
+
+    testWidgets('with nothing recent the row has no subtitle', (tester) async {
+      final family = _FakeFamily(overview: _overview());
+      await _pump(tester, const FamilyScreen(), family: family);
+      expect(find.byKey(FamilyScreen.deletedKey), findsOneWidget);
+      expect(find.textContaining('in the last 30 days'), findsNothing);
+    });
+
+    testWidgets('a member and a read-only family see it too', (tester) async {
+      await _pump(tester, const FamilyScreen(),
+          family: _FakeFamily(overview: _overview(role: FamilyMember.roleMember, deletionsRecent: 1)));
+      expect(find.byKey(FamilyScreen.deletedKey), findsOneWidget);
+      expect(find.text('1 in the last 30 days'), findsOneWidget);
+
+      await _pump(tester, const FamilyScreen(), family: _FakeFamily(overview: _overview(readOnly: true)));
+      expect(find.byKey(FamilyScreen.deletedKey), findsOneWidget);
+    });
+  });
   group('invitations', () {
     testWidgets('invite: the email and an optional "This is …" link to a placeholder or former member',
         (tester) async {
