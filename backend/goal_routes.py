@@ -76,6 +76,7 @@ async def _history_entries(book: Book, entries: List[dict]) -> List[GoalEntryRes
         for e in entries
     ]
 
+
 # ==================== FINANCIAL GOALS ====================
 
 @router.post("", response_model=GoalResponse)

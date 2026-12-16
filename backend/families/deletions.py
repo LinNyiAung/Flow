@@ -35,6 +35,7 @@ async def record_deletion(book_id: str, member_id: str, item_type: str, item_id:
         {"version": SNAPSHOT_VERSION, **snapshot})
     return deletion_id
 
+
 def _item_json(row: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": row["id"], "item_type": row["item_type"], "title": row["title"], "amount": row["amount"],
             "currency": row["currency"], "deleted_at": row["deleted_at"].isoformat(),
@@ -44,7 +45,7 @@ def _item_json(row: Dict[str, Any]) -> Dict[str, Any]:
 
 async def page(book_id: str, limit: int, before: Optional[str]) -> Dict[str, Any]:
     """One page of the book's records, newest first: {"items", "next_before"}. next_before is the last item's id when the
-    page is full, else None. Raises LookupError when efore is not a record of this book."""
+    page is full, else None. Raises LookupError when before is not a record of this book."""
     cursor = None
     if before is not None:
         cursor = await deletions_db.cursor_of(book_id, before)

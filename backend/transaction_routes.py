@@ -1062,14 +1062,19 @@ async def delete_transaction(
         # A family delete leaves a record, written in this transaction after the delete (nothing deleted: nothing
         # recorded), so a failing record rolls the delete back.
         fresh = await transactions_db.get_transaction(transaction_id, book.id)
-        snapshot = (await _entry_snapshot(book, fresh, payment_removed=payment is not None)
+        # The payment goes only if the re-read bill is still the one it paid (it may have moved to the wallet while the
+        # delete waited for the lock).
+        payment_removed = bool(payment and fresh and fresh.get("paid_by_move_id") == payment["_id"])
+        snapshot = (await _entry_snapshot(book, fresh, payment_removed=payment_removed)
                     if book.is_family and fresh else None)
         deleted = await transactions_db.delete_transaction(transaction_id, book.id)
-        if payment and deleted:
+        if payment_removed and deleted:
             await family_payments.drop_family_payment(book, payment["_id"])
         if deleted and snapshot is not None:
             await record_deletion(book.id, book.member["id"], "entry", transaction_id,
                                   entry_title(fresh.get("description"), fresh["sub_category"]),
+                                  # A legacy NaN amount is recorded as 0 (as _transaction_response shows it): the
+                                  # amount_finite CHECK would otherwise make that entry undeletable.
                                   fresh["amount"] if is_finite_number(fresh["amount"]) else 0.0, fresh["currency"],
                                   snapshot)
         await books_db.mark_ai_data_stale(book.id)

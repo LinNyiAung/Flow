@@ -164,8 +164,8 @@ async def deleted_items(limit: int = Query(deletions.PAGE_SIZE, ge=1, le=100),
                         before: Optional[str] = Query(None, min_length=1, max_length=64),
                         book: Book = Depends(get_book)):
     """What members deleted from the family book, newest first: {"items", "next_before"}; pass the last item's id as
-    efore for the next page. Any active member (read-only families included) reads it; X-Book is optional. 409
-    no_family outside a family, 404 not_found for a efore that isn't a record of this book."""
+    before for the next page. Any active member (read-only families included) reads it; X-Book is optional. 409
+    no_family outside a family, 404 not_found for a before that isn't a record of this book."""
     if book.is_family:
         book_id = book.id
     else:
@@ -175,6 +175,7 @@ async def deleted_items(limit: int = Query(deletions.PAGE_SIZE, ge=1, le=100),
         return await deletions.page(book_id, limit, before)
     except LookupError:
         refuse(book.person, status.HTTP_404_NOT_FOUND, "not_found")
+
 
 @router.post("/placeholders")
 async def add_placeholder(body: Placeholder, current_user: dict = Depends(get_current_user)):
