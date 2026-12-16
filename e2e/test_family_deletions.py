@@ -254,10 +254,10 @@ def _race(*calls):
     gate = threading.Barrier(len(calls))
 
     def go(call):
-        method, path, headers = call
+        method, path, headers, *body = call  # an optional fourth item is the JSON body
         with httpx.Client(base_url=tf.BASE, timeout=60) as cc:
             gate.wait()
-            return cc.request(method, path, headers=headers)
+            return cc.request(method, path, headers=headers, json=body[0] if body else None)
     with ThreadPoolExecutor(len(calls)) as ex:
         return list(ex.map(go, calls))
 
@@ -500,8 +500,174 @@ def section_moves():
     finally:
         tf._cleanup_people(made)
 
+def _goal(c, u, name, target=500000, initial=0, family=True):
+    r = c.post("/api/goals", headers=_fam(u) if family else u["h"],
+               json={"name": name, "target_amount": target, "goal_type": "savings", "currency": "mmk",
+                     "initial_contribution": initial})
+    return r.json() if r.status_code == 200 else {}
+
+
+def _contribute(c, u, goal_id, amount, family=True):
+    return c.post(f"/api/goals/{goal_id}/contribute", headers=_fam(u) if family else u["h"], json={"amount": amount})
+
+
+def _budget(c, u, name, family=True):
+    r = c.post("/api/budgets", headers=_fam(u) if family else u["h"], json={
+        "name": name, "period": "monthly", "start_date": _day(), "currency": "mmk", "total_budget": 300000,
+        "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 200000}]})
+    return r.json() if r.status_code == 200 else {}
+
+
 def section_goals_budgets():
-    pass
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = _setup(c, tag, made)
+        mum, aunt, dad = s["mum"], s["aunt"], s["dad"]
+        mid, fbook = s["mid"], s["fbook"]
+        check(bool(fbook and all(mid.values())), "goals_budgets: setup, Mum's family with Aunt, Dad and Kid", (fbook, mid))
+        if not fbook:
+            return
+        r = c.post("/api/transactions", headers=_fam(mum), json={
+            "type": "inflow", "main_category": "Employment Income", "sub_category": "Salary", "date": _day(),
+            "amount": 1000000, "currency": "mmk"})
+        check(r.status_code == 200, "goals_budgets: Mum records the family income", f"{r.status_code} {r.text[:200]}")
+
+        # ---- a goal with history
+        g = _goal(c, mum, "Bike", 500000, 10000)
+        gid = g.get("id")
+        check(bool(gid), "goals_budgets: Mum creates the Bike goal", g)
+        r1 = _contribute(c, dad, gid, 2000)
+        r2 = _contribute(c, mum, gid, -1000)
+        check(r1.status_code == 200 and r2.status_code == 200, "goals_budgets: Dad adds 2,000 and Mum withdraws 1,000",
+              (r1.status_code, r2.status_code))
+        saved = c.get(f"/api/goals/{gid}", headers=_fam(mum)).json()
+        hist = c.get(f"/api/goals/{gid}/history", headers=_fam(mum), params={"limit": 50}).json()
+        r = c.delete(f"/api/goals/{gid}", headers=_fam(dad))
+        check(tf._code(r, 403, "not_allowed") and not _records(fbook, gid),
+              "goals_budgets: Dad's goal delete is 403 not_allowed and leaves no record", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/goals/{gid}", headers=_fam(mum))
+        check(r.status_code == 200 and r.json() == {"message": "Goal deleted successfully", "returned_amount": 11000},
+              "goals_budgets: Mum's goal delete answers as before", f"{r.status_code} {r.text[:200]}")
+        rows = _records(fbook, gid)
+        row = rows[0] if rows else {}
+        snap = row.get("snapshot") or {}
+        check(len(rows) == 1 and row.get("item_type") == "goal" and row.get("title") == "Bike"
+              and float(row.get("amount") or 0) == 11000 and row.get("currency") == "mmk"
+              and row.get("deleted_by_member_id") == mid["mum"],
+              "goals_budgets: one goal record with its title, amount 11000, currency and deleter", rows)
+        check(snap.get("version") == 1 and snap.get("item") == saved,
+              "goals_budgets: snapshot.item is the goal as read before the delete", (snap.get("item"), saved))
+        sh = snap.get("history") or {}
+        check(len(hist.get("entries", [])) == 3 and sh.get("entries") == hist.get("entries") and sh.get("total") == 3
+              and all(e.get("added_by") for e in sh.get("entries", [])),
+              "goals_budgets: snapshot.history holds the 3 entries, newest first, each with added_by", sh)
+
+        # ---- Review Focus 3: more history than one page
+        g = _goal(c, mum, "Many", 500000, 0)
+        mid_g = g.get("id")
+        bad = [n for n in range(60) if _contribute(c, mum, mid_g, 1).status_code != 200]
+        check(not bad, "goals_budgets: 60 Adds of 1 all succeed", bad)
+        r = c.delete(f"/api/goals/{mid_g}", headers=_fam(mum))
+        rows = _records(fbook, mid_g)
+        sh = (rows[0]["snapshot"].get("history") or {}) if rows else {}
+        check(r.status_code == 200 and len(rows) == 1 and len(sh.get("entries", [])) == 60 == sh.get("total")
+              and float(rows[0]["amount"]) == 60,
+              "goals_budgets: a goal with 60 entries keeps all 60 in its record, total 60, amount 60",
+              (r.status_code, len(sh.get("entries", [])), sh.get("total")))
+
+        # ---- Review Focus 2: an Add racing the delete
+        for n in range(2):
+            g = _goal(c, mum, f"Race goal {n}", 500000, 5000)
+            rid = g.get("id")
+            got = _race(("DELETE", f"/api/goals/{rid}", _fam(mum)),
+                        ("POST", f"/api/goals/{rid}/contribute", _fam(dad), {"amount": 500}))
+            rows = _records(fbook, rid)
+            snap = rows[0]["snapshot"] if rows else {}
+            total = sum(e["amount"] for e in (snap.get("history") or {}).get("entries", []))
+            cur = (snap.get("item") or {}).get("current_amount")
+            check(got[0].status_code == 200 and len(rows) == 1 and float(rows[0]["amount"]) == cur == total
+                  and (snap.get("history") or {}).get("total") == len((snap.get("history") or {}).get("entries", [])),
+                  f"goals_budgets: Add racing the delete (run {n + 1}): one record, amount == current_amount == history sum",
+                  ([x.status_code for x in got], len(rows), rows and rows[0]["amount"], cur, total))
+
+        # ---- Review Focus 1: two deletes at once
+        for n in range(2):
+            g = _goal(c, mum, f"Twice goal {n}", 1000, 100)
+            rid = g.get("id")
+            got = _race(("DELETE", f"/api/goals/{rid}", _fam(mum)), ("DELETE", f"/api/goals/{rid}", _fam(aunt)))
+            codes = sorted(x.status_code for x in got)
+            check(codes == [200, 404] and len(_records(fbook, rid)) == 1,
+                  f"goals_budgets: two goal deletes at once (run {n + 1}): 200 and 404, one record",
+                  (codes, len(_records(fbook, rid))))
+        for n in range(2):
+            b = _budget(c, mum, f"Twice budget {n}")
+            rid = b.get("id")
+            got = _race(("DELETE", f"/api/budgets/{rid}", _fam(mum)), ("DELETE", f"/api/budgets/{rid}", _fam(aunt)))
+            codes = sorted(x.status_code for x in got)
+            check(codes[0] == 200 and codes[1] in (404, 500) and len(_records(fbook, rid)) == 1,
+                  f"goals_budgets: two budget deletes at once (run {n + 1}): one 200, the other 404/500, one record",
+                  (codes, len(_records(fbook, rid))))
+
+        # ---- a budget
+        b = _budget(c, mum, "Food")
+        bid = b.get("id")
+        check(bool(bid), "goals_budgets: Mum creates the Food budget", b)
+        saved = c.get(f"/api/budgets/{bid}", headers=_fam(mum)).json()
+        r = c.delete(f"/api/budgets/{bid}", headers=_fam(dad))
+        check(r.status_code == 403 and not _records(fbook, bid),
+              "goals_budgets: Dad's budget delete is refused with no record", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/budgets/{bid}", headers=_fam(mum))
+        rows = _records(fbook, bid)
+        row = rows[0] if rows else {}
+        snap = row.get("snapshot") or {}
+        check(r.status_code == 200 and r.json() == {"message": "Budget deleted successfully"},
+              "goals_budgets: Mum's budget delete answers as before", f"{r.status_code} {r.text[:200]}")
+        check(len(rows) == 1 and row.get("item_type") == "budget" and row.get("title") == "Food"
+              and float(row.get("amount") or 0) == 300000 and row.get("currency") == "mmk",
+              "goals_budgets: one budget record with its title, amount 300000 and currency", rows)
+        check(snap.get("version") == 1 and snap.get("item") == saved and len(saved.get("category_budgets", [])) == 1,
+              "goals_budgets: snapshot.item is the budget as read, lines included", (snap.get("item"), saved))
+
+        # ---- a failed record rolls the delete back
+        try:
+            for stmt in FAIL_SETUP:
+                db.sql(stmt)
+            g = _goal(c, mum, "Doomed goal", 1000, 100)
+            gid = g.get("id")
+            b = _budget(c, mum, "Doomed budget")
+            bid = b.get("id")
+            db.sql("INSERT INTO e2e_fail_deletion (item_id) VALUES (%s)", gid)
+            db.sql("INSERT INTO e2e_fail_deletion (item_id) VALUES (%s)", bid)
+            r = c.delete(f"/api/goals/{gid}", headers=_fam(mum))
+            check(r.status_code == 500, "goals_budgets: a failing record makes the goal delete 500", f"{r.status_code} {r.text[:200]}")
+            rg = c.get(f"/api/goals/{gid}", headers=_fam(mum))
+            rh = c.get(f"/api/goals/{gid}/history", headers=_fam(mum))
+            check(rg.status_code == 200 and rh.status_code == 200 and rh.json().get("total") == 1 and not _records(fbook, gid),
+                  "goals_budgets: after the failure the goal and its history are there and there is no record",
+                  (rg.status_code, rh.status_code))
+            r = c.delete(f"/api/budgets/{bid}", headers=_fam(mum))
+            check(r.status_code == 500, "goals_budgets: a failing record makes the budget delete 500", f"{r.status_code} {r.text[:200]}")
+            rb = c.get(f"/api/budgets/{bid}", headers=_fam(mum))
+            check(rb.status_code == 200 and not _records(fbook, bid),
+                  "goals_budgets: after the failure the budget is there and there is no record", rb.status_code)
+        finally:
+            for stmt in FAIL_TEARDOWN:
+                db.sql(stmt)
+
+        # ---- personal books add nothing
+        before = _all_rows()
+        pg = _goal(c, mum, "Mine", 1000, 0, family=False)  # a personal book has no money yet
+        r1 = c.delete(f"/api/goals/{pg.get('id')}", headers=mum["h"])
+        pb = _budget(c, mum, "Mine too", family=False)
+        r2 = c.delete(f"/api/budgets/{pb.get('id')}", headers=mum["h"])
+        check(r1.status_code == 200 and r1.json() == {"message": "Goal deleted successfully", "returned_amount": 0}
+              and r2.status_code == 200 and r2.json() == {"message": "Budget deleted successfully"},
+              "goals_budgets: personal goal and budget deletes answer as before", (r1.status_code, r1.text[:100], r2.status_code))
+        check(_all_rows() == before, "goals_budgets: personal goal and budget deletes add no record", (before, _all_rows()))
+    finally:
+        tf._cleanup_people(made)
 
 
 def section_list():
