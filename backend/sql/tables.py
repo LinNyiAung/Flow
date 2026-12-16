@@ -370,6 +370,26 @@ budget_alerts = Table(
     CheckConstraint("level IN (80,100)", name="level"),
 )
 
+# What a family member deleted from a family book: append-only (no update or delete path); a row goes only with its book.
+# item_id has no FK (the item is gone); snapshot is {"version": 1, "item": {...}, ...} (families.deletions).
+book_deletions = Table(
+    "book_deletions", metadata,
+    Column("id", Text, primary_key=True),
+    _book_fk(index=False),  # the composite index below leads with book_id
+    Column("item_type", Text, nullable=False),
+    Column("item_id", Text, nullable=False),
+    Column("deleted_by_member_id", Text, ForeignKey("family_members.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("deleted_at", TS, nullable=False, server_default=func.now()),
+    Column("title", Text, nullable=False),
+    Column("amount", MONEY),
+    Column("currency", Text, ForeignKey("currencies.code")),
+    Column("snapshot", JSONB, nullable=False),
+    CheckConstraint("item_type IN ('entry','move','goal','budget')", name="item_type"),
+    CheckConstraint("amount IS NULL OR (amount > -1e16 AND amount < 1e16)", name="amount_finite"),
+)
+Index("ix_book_deletions_book_deleted", book_deletions.c.book_id, book_deletions.c.deleted_at.desc(),
+      book_deletions.c.id.desc())
+
 notifications = Table(
     "notifications", metadata,
     Column("id", Text, primary_key=True),
