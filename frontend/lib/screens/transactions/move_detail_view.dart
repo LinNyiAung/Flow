@@ -50,7 +50,10 @@ class _MoveDetailViewState extends State<MoveDetailView> {
       builder: (sheetContext) => FamilyConfirmSheet(
         icon: Icons.undo_rounded,
         title: l.undoTransfer,
-        message: l.undoTransferConfirm,
+        // A family-wallet leg's record lands in the family book, from either book.
+        message: widget.transaction.moveKind == 'family_wallet'
+            ? '${l.undoTransferConfirm} ${l.familyDeletedListedNote}'
+            : l.undoTransferConfirm,
         actionLabel: l.undoTransfer,
         actionKey: MoveDetailView.undoConfirmKey,
         onConfirm: () => Navigator.pop(sheetContext, true),

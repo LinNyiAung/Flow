@@ -4,6 +4,7 @@ import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -550,6 +551,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
   void _showDeleteDialog() {
     final localizations = AppLocalizations.of(context);
     bool isDeleteLoading = false;
+    final familyBook = showsFamilyBook(context, listen: false);
 
     showDialog(
       context: context,
@@ -559,7 +561,17 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           canPop: !isDeleteLoading, // Back can't dismiss it mid-delete
           child: AlertDialog(
           title: Text(localizations.deleteGoal),
-          content: Text(localizations.deleteGoalConfirmation),
+          content: familyBook
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(localizations.deleteGoalConfirmation),
+                    const SizedBox(height: 8),
+                    Text(localizations.familyDeletedListedNote, key: const ValueKey('family-deleted-note')),
+                  ],
+                )
+              : Text(localizations.deleteGoalConfirmation),
           actions: [
             TextButton(
               onPressed: isDeleteLoading ? null : () => Navigator.pop(context),

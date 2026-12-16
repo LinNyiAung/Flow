@@ -1098,6 +1098,29 @@ void main() {
     });
   });
 
+  group('Edit: delete sheet', () {
+    const noteKey = ValueKey('family-deleted-note');
+
+    testWidgets('family book: the sheet says it will be listed under Deleted items', (tester) async {
+      final books = await _books(BookMode.family);
+      await _pump(tester, (_) => EditTransactionScreen(transaction: _entry(addedBy: _byMe)),
+          family: _Family(_overview()), books: books);
+      await _tapAndSettle(tester, _inBar(find.byIcon(Icons.delete_outline_rounded)));
+      expect(find.text(_en.deleteConfirmMessage), findsOneWidget);
+      expect(find.byKey(noteKey), findsOneWidget);
+      expect(find.text(_en.familyDeletedListedNote), findsOneWidget);
+    });
+
+    testWidgets('personal book: no note', (tester) async {
+      await _pump(tester, (_) => EditTransactionScreen(transaction: _entry()),
+          family: _Family(_overview()), books: BookModeProvider());
+      await _tapAndSettle(tester, _inBar(find.byIcon(Icons.delete_outline_rounded)));
+      expect(find.text(_en.deleteConfirmMessage), findsOneWidget);
+      expect(find.byKey(noteKey), findsNothing);
+      expect(find.text(_en.familyDeletedListedNote), findsNothing);
+    });
+  });
+
   group('Edit: For whom', () {
     testWidgets('shows the current tags; unchanged → for_whom is not sent', (tester) async {
       final books = await _books(BookMode.family);
@@ -1170,7 +1193,7 @@ void main() {
           family: _Family(_overview()), books: BookModeProvider(), onResult: (r) => result = r);
 
       await _tapAndSettle(tester, find.byKey(MoveDetailView.undoKey));
-      expect(find.text(_en.undoTransferConfirm), findsOneWidget);
+      expect(find.text('${_en.undoTransferConfirm} ${_en.familyDeletedListedNote}'), findsOneWidget);
       await _tapAndSettle(tester, find.byKey(MoveDetailView.undoConfirmKey));
 
       final delete = _sent('DELETE', '/api/moves/').single;
@@ -1203,6 +1226,31 @@ void main() {
       expect(find.byKey(MoveDetailView.undoKey), findsNothing);
       expect(find.text(_en.moveIsPaymentNote), findsOneWidget);
     });
+
+    for (final (label, kind, mode, shown) in [
+      ('a family leg, family book', 'family_wallet', BookMode.family, true),
+      ('a family leg, personal book', 'family_wallet', BookMode.personal, true),
+      ('an own-accounts leg', 'own_accounts', BookMode.personal, false),
+    ]) {
+      testWidgets('Undo confirmation, $label: Deleted items note ${shown ? 'shown' : 'absent'}', (tester) async {
+        final books = await _books(mode);
+        await _pump(
+            tester,
+            (_) => EditTransactionScreen(
+                transaction: _entry(
+                    type: TransactionType.outflow,
+                    moveId: 'mv1',
+                    moveKind: kind,
+                    addedBy: mode == BookMode.family ? _byMe : null)),
+            family: _Family(_overview()),
+            books: books);
+
+        await _tapAndSettle(tester, find.byKey(MoveDetailView.undoKey));
+        expect(find.byKey(MoveDetailView.undoConfirmKey), findsOneWidget);
+        expect(find.textContaining(_en.undoTransferConfirm), findsOneWidget);
+        expect(find.textContaining(_en.familyDeletedListedNote), shown ? findsOneWidget : findsNothing);
+      });
+    }
 
     test('labels: worked out from the book and the type', () {
       final out = _entry(type: TransactionType.outflow, moveId: 'x');

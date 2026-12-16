@@ -1430,6 +1430,7 @@ class AppLocalizations {
       'familyDeletedGoal': 'Deleted goal',
       'familyDeletedBudget': 'Deleted budget',
       'familyDeletedMove': 'Undone move',
+      'familyDeletedListedNote': 'It will be listed under Deleted items for the family.',
       'transferMoveButton': 'Move money',
       'transferNotIncome': 'Moving money isn\'t income or spending. It only shifts it between accounts.',
       'transferDone': 'Money moved.',
@@ -2810,6 +2811,7 @@ class AppLocalizations {
       'familyDeletedGoal': 'ဖျက်ထားသော ရည်မှန်းချက်', // needs native review
       'familyDeletedBudget': 'ဖျက်ထားသော ဘတ်ဂျက်', // needs native review
       'familyDeletedMove': 'ပြန်ဖျက်ထားသော ငွေရွှေ့မှု', // needs native review
+      'familyDeletedListedNote': 'မိသားစု၏ "ဖျက်ထားသောအရာများ" တွင် ပြပါမယ်။', // needs native review
       'transferMoveButton': 'ငွေရွှေ့မည်',
       'transferNotIncome': 'ငွေရွှေ့ခြင်းသည် ဝင်ငွေ သို့မဟုတ် သုံးငွေ မဟုတ်ပါ။ အကောင့်များအကြား ငွေရွှေ့ရုံသာ ဖြစ်ပါတယ်။',
       'transferDone': 'ငွေ ရွှေ့ပြီးပါပြီ။',
@@ -4361,6 +4363,7 @@ class AppLocalizations {
   String get familyDeletedGoal => translate('familyDeletedGoal');
   String get familyDeletedBudget => translate('familyDeletedBudget');
   String get familyDeletedMove => translate('familyDeletedMove');
+  String get familyDeletedListedNote => translate('familyDeletedListedNote');
   String get transferMoveButton => translate('transferMoveButton');
   String get transferNotIncome => translate('transferNotIncome');
   String get transferDone => translate('transferDone');

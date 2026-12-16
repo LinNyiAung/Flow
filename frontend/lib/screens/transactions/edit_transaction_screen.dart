@@ -1240,6 +1240,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   // Function to show the delete confirmation sheet
   void _showDeleteSheet() {
     final localizations = AppLocalizations.of(context);
+    final familyBook = showsFamilyBook(context, listen: false);
     showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
@@ -1260,6 +1261,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 Text(localizations.deleteTransactionTitle, style: Theme.of(context).textTheme.titleLarge),
                 SizedBox(height: 8),
                 Text(localizations.deleteConfirmMessage, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
+                if (familyBook) ...[
+                  SizedBox(height: 8),
+                  Text(localizations.familyDeletedListedNote,
+                      key: const ValueKey('family-deleted-note'),
+                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
+                ],
                 if (widget.transaction.repeatId != null) ...[
                   SizedBox(height: 8),
                   Text(localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
