@@ -17,6 +17,8 @@ case "$cmd" in
     since=$(date '+%Y-%m-%d %H:%M:%S')
     rc=0
     sudo -n systemd-run --quiet --wait --collect --unit=toepwar-deploy /usr/local/sbin/toepwar-deploy || rc=$?
+    # Let the journal take in the unit's last lines before reading them
+    sudo -n journalctl --sync || true
     sudo -n journalctl --unit=toepwar-deploy --since="$since" --output=cat --no-pager || true
     exit "$rc"
     ;;

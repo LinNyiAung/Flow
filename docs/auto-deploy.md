@@ -35,12 +35,13 @@ Run `ssh toepwar`, then `sudo -i`, then paste:
 ```bash
 cd /opt/toepwar/app
 sudo -u toepwar git fetch --quiet origin main
+sudo -u toepwar git log -1 --oneline origin/main   # must match the newest commit on GitHub's main
 
 # The deploy script and the GitHub key's only command, installed where only root can change them
-sudo -u toepwar git show origin/main:deploy/server/deploy.sh   > /usr/local/sbin/toepwar-deploy
-sudo -u toepwar git show origin/main:deploy/server/ci-entry.sh > /usr/local/sbin/toepwar-ci-entry
-chown root:root /usr/local/sbin/toepwar-deploy /usr/local/sbin/toepwar-ci-entry
-chmod 755 /usr/local/sbin/toepwar-deploy /usr/local/sbin/toepwar-ci-entry
+tmp=$(mktemp)
+sudo -u toepwar git show origin/main:deploy/server/deploy.sh   > "$tmp" && install -o root -g root -m 755 "$tmp" /usr/local/sbin/toepwar-deploy
+sudo -u toepwar git show origin/main:deploy/server/ci-entry.sh > "$tmp" && install -o root -g root -m 755 "$tmp" /usr/local/sbin/toepwar-ci-entry
+rm -f "$tmp"
 
 # The old deploy script sits in a folder the app's user can write to, so retire it
 rm -f /opt/toepwar/deploy.sh
@@ -59,7 +60,18 @@ awk '{print "118.27.149.56", $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub
 
 Nothing is deployed yet, and the app keeps running as it is.
 
-**When git has a newer version of these two scripts**, the deploy log on GitHub shows a yellow warning saying the installed script "differs ... in git". To update them, run the `git fetch`, `git show`, `chown` and `chmod` lines above again.
+**When git has a newer version of these two scripts**, the deploy log on GitHub shows a yellow warning saying the installed script "differs ... in git". Only update them for a change you made yourself in git:
+
+1. Run the `git fetch` and `git log` lines above. Check that the commit matches the newest one on GitHub.
+2. Look at what would change:
+
+   ```bash
+   sudo -u toepwar git show origin/main:deploy/server/deploy.sh | diff /usr/local/sbin/toepwar-deploy -
+   ```
+
+3. Run the `tmp=…`, `git show … install` and `rm` lines above.
+
+If the warning appears without you having changed those files in git, don't reinstall. Something else has changed the server's copy of the code.
 
 ## Step 4. Check the key is locked (on the laptop)
 
@@ -71,9 +83,9 @@ It should answer "Refused: this key can only deploy the server or upload the adm
 
 ## Step 5. Add the settings on GitHub
 
-On GitHub, open the repository and go to **Settings → Environments → New environment**. Name it `production`.
+On GitHub, open the repository and go to **Settings → Environments**. Open `production`. The Step 1 run already created it, with no rules yet. If it isn't there, click **New environment** and name it `production`.
 
-1. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. Then only `main` can use the key.
+1. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. **Don't skip this.** It is what stops any other branch from using the key.
 2. Leave **Required reviewers** off, so deploys don't wait for a click.
 3. Under **Environment secrets**, add two secrets:
 
