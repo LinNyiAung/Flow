@@ -4,42 +4,148 @@ from email.message import EmailMessage
 from html import escape
 from urllib.parse import quote, urlencode
 
+from config import settings
 from notification_service import translate
 
 LANGS = ("en", "my")
 
+# ---- the look: the app's jade theme (frontend/lib/theme/app_theme.dart, landing/styles.css) ----
+# Email-safe markup only: tables, inline styles, PNG images with width/height, a solid-colour button. No flexbox, no
+# CSS gradients, no SVG, no external CSS or fonts, no script. The <style> block only adds niceties (narrow-screen
+# padding, Apple's auto-links); everything still reads right where a client drops it.
+JADE = "#0B6B54"
+SECONDARY_CONTAINER = "#DCEFE8"
+PAGE = "#E7EDEA"
+CARD = "#FFFFFF"
+INK = "#101815"
+INK_MUTED = "#3F4A45"
+HINT = "#8A948E"
+FOOTER_TEXT = "#6B7570"  # the hint colour darkened a step: the footers sit on the page colour and must stay readable
+DIVIDER = "#E1E8E4"
+FONT = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, "
+        "'Noto Sans Myanmar', 'Myanmar Text', Padauk, sans-serif")
+FONT_MY = ("'Noto Sans Myanmar', 'Myanmar Text', Padauk, Pyidaungsu, -apple-system, BlinkMacSystemFont, "
+           "'Segoe UI', Roboto, Arial, sans-serif")
+MONO = "'SF Mono', Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace"
 
-def _card(icon: str, heading: str, intro: str, middle: str, footer: str) -> str:
-    """The shared card layout. Every text is escaped here; `middle` is built by the caller from trusted markup."""
+ICON_FILE = "toepwar-icon.png"
+MAIL_MASCOT_FILE = "ko-toe-pwar-mail-happy.png"
+MASCOT_ALT = "Ko Toe Pwar"
+# The inbox preview line of the verification email (hidden in the body). Not one of the editable texts.
+VERIFY_PREHEADER = "One tap to confirm your email and start using Toe Pwar."
+TAGLINE = "Toe Pwar – Personal Finance AI"
+
+
+def asset_url(name: str) -> str:
+    """Absolute URL of an image in backend/static/email/ (served by the API at /static; main.py mounts it)."""
+    return f"{settings.PUBLIC_BASE_URL}/static/email/{name}"
+
+
+def _font(lang: str) -> str:
+    return FONT_MY if lang == "my" else FONT
+
+
+def _lang_attr(lang: str) -> str:
+    return ' lang="my"' if lang == "my" else ""
+
+
+def _shown_lang(lang: str) -> str:
+    """The language the texts came out in: translate() answers English for a language it does not know."""
+    return lang if lang in LANGS else "en"
+
+
+def _card(content: str, footer: str, *, lang: str = "en", hero: str = "", preheader: str = "") -> str:
+    """The shared email layout: the brand row, a white card (an optional `hero` row on top, then `content`), and
+    `footer` under the card. `content`, `footer` and `hero` are markup built by the callers below, every text in them
+    already escaped; `preheader` is plain text and escaped here."""
+    hidden = ""
+    if preheader:
+        # Shown by the inbox as the preview line, never in the opened email. The padding of zero-width non-joiners
+        # stops the client from pulling the body's first words into the preview after it.
+        hidden = (f'<div style="display:none; font-size:1px; line-height:1px; max-height:0; max-width:0; opacity:0; '
+                  f'overflow:hidden; mso-hide:all; color:{PAGE};">{escape(preheader)}'
+                  + "&#8204;&nbsp;" * 40 + "</div>\n")
+    html_lang = _shown_lang(lang)
     return f"""\
-<html>
-  <body style="font-family: Arial, sans-serif; background: #f4f4f4; padding: 40px 0;">
-    <div style="max-width: 480px; margin: auto; background: #fff;
-                border-radius: 12px; padding: 40px; box-shadow: 0 4px 20px rgba(0,0,0,.08);">
-      <div style="text-align:center; margin-bottom: 32px;">
-        <div style="background: linear-gradient(135deg,#667eea,#764ba2);
-                    width:64px; height:64px; border-radius:16px;
-                    display:inline-flex; align-items:center; justify-content:center;">
-          <span style="font-size:32px;">{icon}</span>
-        </div>
-        {heading}
-        <p style="color:#888; margin:0;">Toe Pwar – Personal Finance AI</p>
-      </div>
-{intro}
-{middle}
+<!DOCTYPE html>
+<html lang="{html_lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Toe Pwar</title>
+<style>
+  body {{ margin:0; padding:0; }}
+  a[x-apple-data-detectors] {{ color:inherit !important; text-decoration:none !important; }}
+  @media (max-width: 520px) {{
+    .tp-outer {{ padding:20px 10px 28px !important; }}
+    .tp-pad {{ padding-left:22px !important; padding-right:22px !important; }}
+  }}
+</style>
+</head>
+<body style="margin:0; padding:0; background-color:{PAGE}; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
+{hidden}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{PAGE}" style="background-color:{PAGE};">
+<tr>
+<td align="center" class="tp-outer" style="padding:32px 16px 40px;">
+<!--[if mso]><table role="presentation" width="560" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:560px;">
+<tr>
+<td align="center" style="padding:0 0 20px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+<tr>
+<td style="padding:0 10px 0 0; vertical-align:middle;"><img src="{escape(asset_url(ICON_FILE), quote=True)}" width="36" height="36" alt="" style="display:block; border:0; outline:none; width:36px; height:36px;"></td>
+<td style="vertical-align:middle; font-family:{FONT}; font-size:20px; font-weight:800; letter-spacing:-0.01em; line-height:1.3; color:{INK};">Toe Pwar</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td bgcolor="{CARD}" style="background-color:{CARD}; border-radius:20px; box-shadow:0 1px 3px rgba(16,24,21,0.08);">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+{hero}<tr>
+<td class="tp-pad"{_lang_attr(lang)} style="padding:32px 36px 36px; font-family:{_font(lang)}; color:{INK_MUTED};">
+{content}
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td align="center" style="padding:24px 16px 0; font-family:{FONT}; color:{FOOTER_TEXT};">
 {footer}
-    </div>
-  </body>
+<p style="margin:16px 0 0; font-size:12px; line-height:1.6; color:{FOOTER_TEXT};">{escape(TAGLINE)}</p>
+</td>
+</tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td>
+</tr>
+</table>
+</body>
 </html>
 """
 
 
-def _heading(text: str) -> str:
-    return f'<h1 style="margin:16px 0 4px; color:#333; font-size:22px;">{escape(text)}</h1>'
+def _mascot_hero(file: str) -> str:
+    """The card's top band in the soft jade container colour, Ko Toe Pwar standing on its lower edge."""
+    return f"""\
+<tr>
+<td align="center" bgcolor="{SECONDARY_CONTAINER}" style="background-color:{SECONDARY_CONTAINER}; border-radius:20px 20px 0 0; padding:28px 24px 0;">
+<img src="{escape(asset_url(file), quote=True)}" width="132" height="160" alt="{escape(MASCOT_ALT, quote=True)}" style="display:block; border:0; outline:none; width:132px; height:160px; margin:0 auto;">
+</td>
+</tr>
+"""
 
 
-def _sub_heading(text: str) -> str:
-    return f'      <h2 style="margin:20px 0 6px; color:#333; font-size:18px;">{escape(text)}</h2>'
+def _heading(text: str, lang: str = "en", tag: str = "h1") -> str:
+    if lang == "my":
+        size, height, spacing = 20, 1.6, "0"
+    else:
+        size, height, spacing = 24, 1.3, "-0.01em"
+    return (f'<{tag}{_lang_attr(lang)} style="margin:0 0 10px; font-family:{_font(lang)}; font-size:{size}px; '
+            f'font-weight:800; line-height:{height}; letter-spacing:{spacing}; color:{INK};">{escape(text)}</{tag}>')
 
 
 def _multiline(text: str) -> str:
@@ -52,12 +158,46 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _intro(text: str) -> str:
-    return f'      <p style="color:#555; font-size:15px;">{_multiline(text)}</p>'
+def _intro(text: str, lang: str = "en") -> str:
+    height = 1.85 if lang == "my" else 1.6
+    return (f'<p{_lang_attr(lang)} style="margin:0; font-family:{_font(lang)}; font-size:16px; line-height:{height}; '
+            f'color:{INK_MUTED};">{_multiline(text)}</p>')
 
 
-def _footer(text: str) -> str:
-    return f'      <p style="color:#aaa; font-size:13px; text-align:center;">{_multiline(text)}</p>'
+def _footer(text: str, lang: str = "en") -> str:
+    height = 1.85 if lang == "my" else 1.6
+    return (f'<p{_lang_attr(lang)} style="margin:0 0 10px; font-family:{_font(lang)}; font-size:13px; '
+            f'line-height:{height}; color:{FOOTER_TEXT};">{_multiline(text)}</p>')
+
+
+def _divider() -> str:
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'<td style="padding:24px 0;"><div style="height:1px; line-height:1px; font-size:1px; '
+            f'background-color:{DIVIDER};">&nbsp;</div></td></tr></table>')
+
+
+def _code_box(code: str) -> str:
+    """A reset code: jade digits on the soft jade container (the extra left padding balances the letter spacing)."""
+    return f"""\
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 4px;">
+<tr>
+<td align="center" bgcolor="{SECONDARY_CONTAINER}" style="background-color:{SECONDARY_CONTAINER}; border-radius:16px; padding:22px 12px 22px 22px;">
+<span style="font-family:{MONO}; font-size:36px; font-weight:700; letter-spacing:10px; line-height:44px; color:{JADE};">{escape(code)}</span>
+</td>
+</tr>
+</table>"""
+
+
+def _button(href_html: str, label: str) -> str:
+    """A bulletproof button: the jade cell is the button where a client ignores the link's padding (Outlook)."""
+    return f"""\
+<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:28px auto 0;">
+<tr>
+<td align="center" bgcolor="{JADE}" style="background-color:{JADE}; border-radius:14px;">
+<a href="{href_html}" target="_blank" style="display:inline-block; padding:15px 30px; border:1px solid {JADE}; border-radius:14px; background-color:{JADE}; font-family:{FONT}; font-size:16px; font-weight:700; line-height:1.5; color:#FFFFFF; text-decoration:none;">{escape(label)}</a>
+</td>
+</tr>
+</table>"""
 
 
 def build_verification_email(receiver_email: str, verification_token: str) -> EmailMessage:
@@ -67,9 +207,8 @@ def build_verification_email(receiver_email: str, verification_token: str) -> Em
     msg['From'] = os.getenv("EMAIL_SENDER")
     msg['To'] = receiver_email
 
-    base_url = os.getenv("PUBLIC_BASE_URL", "https://toepwar-t9vc.onrender.com").rstrip("/")
     query = urlencode({"email": receiver_email, "token": verification_token}, quote_via=quote)
-    link = f"{base_url}/api/auth/verify-email?{query}"
+    link = f"{settings.PUBLIC_BASE_URL}/api/auth/verify-email?{query}"
     link_html = escape(link, quote=True)
     button = " / ".join(translate("email_verify_button", lang) for lang in LANGS)
 
@@ -85,19 +224,17 @@ def build_verification_email(receiver_email: str, verification_token: str) -> Em
         "\n\n".join(footers),
     ]) + "\n")
 
-    middle = f"""\
-      <div style="text-align:center; margin:28px 0;">
-        <a href="{link_html}" style="display:inline-block; background:#667eea; background-image:linear-gradient(135deg,#667eea,#764ba2);
-                  color:#ffffff; text-decoration:none; font-weight:bold; font-size:16px;
-                  padding:14px 28px; border-radius:10px;">{escape(button)}</a>
-      </div>
-      <p style="color:#888; font-size:12px; text-align:center; word-break:break-all;">{link_html}</p>"""
-    body = "\n".join([
-        _sub_heading(headings[0]), _intro(intros[0]),
-        _sub_heading(headings[1]), _intro(intros[1]),
+    content = "\n".join([
+        _heading(headings[0], "en", "h1"), _intro(intros[0], "en"),
+        _divider(),
+        _heading(headings[1], "my", "h2"), _intro(intros[1], "my"),
+        _button(link_html, button),
+        f'<p style="margin:22px 0 0; font-family:{FONT}; font-size:12px; line-height:1.6; color:{HINT}; '
+        f'text-align:center; word-break:break-all;">{link_html}</p>',
     ])
-    msg.add_alternative(_card("✉️", "", body, middle,
-                              "\n".join(_footer(f) for f in footers)), subtype='html')
+    footer = "\n".join(_footer(f, lang) for f, lang in zip(footers, LANGS))
+    msg.add_alternative(_card(content, footer, hero=_mascot_hero(MAIL_MASCOT_FILE), preheader=VERIFY_PREHEADER),
+                        subtype='html')
     return msg
 
 
@@ -114,12 +251,9 @@ def build_reset_email(receiver_email: str, otp: str, lang: str) -> EmailMessage:
 
     msg.set_content(f"{heading}\n\n{intro}\n\n    {otp}\n\n{footer}\n")
 
-    middle = f"""\
-      <div style="background:#f0f0ff; border-radius:12px; padding:24px; text-align:center; margin:24px 0;">
-        <span style="font-size:40px; font-weight:bold; letter-spacing:12px;
-                     color:#667eea; font-family:monospace;">{escape(otp)}</span>
-      </div>"""
-    msg.add_alternative(_card("🔐", _heading(heading), _intro(intro), middle, _footer(footer)), subtype='html')
+    shown = _shown_lang(lang)
+    content = "\n".join([_heading(heading, shown), _intro(intro, shown), _code_box(otp)])
+    msg.add_alternative(_card(content, _footer(footer, shown), lang=shown), subtype='html')
     return msg
 
 
@@ -135,7 +269,9 @@ def build_email_changed_email(old_email: str, lang: str) -> EmailMessage:
     footer = translate("email_changed_footer", lang)
 
     msg.set_content(f"{heading}\n\n{intro}\n\n{footer}\n")
-    msg.add_alternative(_card("✉️", _heading(heading), _intro(intro), "",_footer(footer)), subtype='html')
+    shown = _shown_lang(lang)
+    msg.add_alternative(_card("\n".join([_heading(heading, shown), _intro(intro, shown)]), _footer(footer, shown),
+                              lang=shown), subtype='html')
     return msg
 
 
@@ -203,12 +339,8 @@ def build_admin_reset_email(receiver_email: str, code: str) -> EmailMessage:
 
     msg.set_content(f"{ADMIN_RESET_HEADING}\n\n{ADMIN_RESET_INTRO}\n\n    {code}\n\n{ADMIN_RESET_FOOTER}\n")
 
-    middle = f"""      <div style="background:#f0f0ff; border-radius:12px; padding:24px; text-align:center; margin:24px 0;">
-        <span style="font-size:40px; font-weight:bold; letter-spacing:12px;
-                     color:#667eea; font-family:monospace;">{escape(code)}</span>
-      </div>"""
-    msg.add_alternative(_card("🔐", _heading(ADMIN_RESET_HEADING), _intro(ADMIN_RESET_INTRO), middle,
-                              _footer(ADMIN_RESET_FOOTER)), subtype='html')
+    content = "\n".join([_heading(ADMIN_RESET_HEADING), _intro(ADMIN_RESET_INTRO), _code_box(code)])
+    msg.add_alternative(_card(content, _footer(ADMIN_RESET_FOOTER)), subtype='html')
     return msg
 
 

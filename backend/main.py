@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 from contextlib import aclosing
 from datetime import datetime, timedelta, tzinfo, UTC
 from typing import Awaitable, Callable, List, Optional
@@ -10,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DBAPIError
 from starlette.background import BackgroundTask
 
@@ -131,6 +133,12 @@ app.include_router(user_admin_router)
 app.include_router(category_admin_router)
 app.include_router(money_router)
 app.include_router(broadcast_router)
+
+# The images of the account emails and of the verification page (backend/static/email/). Emails link them as
+# {PUBLIC_BASE_URL}/static/email/<file>; the proxy forwards every path of the API's host here. Outside /api/, so the
+# maintenance gate never blocks them.
+app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")),
+          name="static")
 
 
 @app.on_event("startup")
