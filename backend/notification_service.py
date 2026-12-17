@@ -204,6 +204,13 @@ NOTIFICATION_TRANSLATIONS = {
         "email_changed_heading": "Sign-in email changed",
         "email_changed_intro": "Our support team changed the email you use to sign in to Toe Pwar. If you asked for this, you don't need to do anything. If you didn't, contact us right away.",
         "email_changed_footer": "You're getting this because this address was the sign-in email of a Toe Pwar account.",
+        # The page a browser sees after opening the verification link (verify_page.py). No placeholders.
+        # verify_page_invalid's English default is auth_routes.GENERIC_VERIFY_ERROR word for word (the API's answer).
+        "verify_page_verified_heading": "Your email is verified",
+        "verify_page_already_heading": "This email is already verified",
+        "verify_page_signin": "Go back to the Toe Pwar app and sign in.",
+        "verify_page_invalid": "Invalid or expired verification link. Please request a new one.",
+        "verify_page_resend": "Open the Toe Pwar app and tap \"Resend verification email\" to get a new link.",
     },
     "my": {
         "goal_achieved_title": "ရည်မှန်းချက် အောင်မြင်သွားပါပြီ! 🥳",
@@ -373,6 +380,11 @@ NOTIFICATION_TRANSLATIONS = {
         "email_changed_heading": "အကောင့်ဝင်သည့် အီးမေးလ် ပြောင်းလဲပြီး",
         "email_changed_intro": "တိုးပွား အကူအညီအဖွဲ့က သင် အကောင့်ဝင်ရာတွင် သုံးသော အီးမေးလ်ကို ပြောင်းလဲပေးထားပါသည်။ သင်ကိုယ်တိုင် တောင်းဆိုခဲ့ပါက ဘာမှ လုပ်ရန် မလိုပါ။ မတောင်းဆိုခဲ့ပါက ကျွန်ုပ်တို့ထံ ချက်ချင်း ဆက်သွယ်ပါ။",
         "email_changed_footer": "ဤလိပ်စာသည် တိုးပွား အကောင့်တစ်ခု၏ အကောင့်ဝင်သည့် အီးမေးလ် ဖြစ်ခဲ့သောကြောင့် ဤအီးမေးလ်ကို ရရှိခြင်း ဖြစ်ပါသည်။",
+        "verify_page_verified_heading": "သင့်အီးမေးလ်ကို အတည်ပြုပြီးပါပြီ",  # needs native review
+        "verify_page_already_heading": "ဤအီးမေးလ်ကို အတည်ပြုပြီးသား ဖြစ်ပါတယ်",  # needs native review
+        "verify_page_signin": "တိုးပွား အက်ပ်သို့ ပြန်သွားပြီး အကောင့်ဝင်ပါ။",  # needs native review
+        "verify_page_invalid": "အတည်ပြုလင့်ခ် မမှန်ကန်ပါ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။ လင့်ခ်အသစ် ထပ်မံတောင်းဆိုပါ။",  # needs native review
+        "verify_page_resend": "တိုးပွား အက်ပ်ကို ဖွင့်ပြီး \"အတည်ပြုအီးမေးလ် ပြန်ပို့ရန်\" ကို နှိပ်ကာ လင့်ခ်အသစ် ရယူပါ။",  # needs native review
     }
 }
 

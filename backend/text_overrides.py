@@ -28,7 +28,7 @@ _AREAS = (
     ("Ko Toe Pwar", ("chat_", "insight_", "custom_", "weekly_", "monthly_", "entry_")),
     ("App control", ("app_", "feature_", "maintenance_", "announcement_")),
     ("contact", ("contact_",)),
-    ("emails", ("email_",)),
+    ("emails", ("email_", "verify_page_")),  # verify_page_: the page the verification link opens in a browser
 )
 
 _cache: Dict[Tuple[str, str], dict] = {}
