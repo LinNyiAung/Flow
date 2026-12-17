@@ -23,6 +23,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 
 BACKEND = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend")
 OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl")
@@ -202,12 +203,10 @@ def arm_pause(key: str, skip: int = 0) -> None:
 
 def wait_paused(key: str, timeout: float = 10.0) -> bool:
     """True once a request is held at the pause point for this key (entry, account or repeat id)."""
-    entry_id = key
-    import time
     end = time.time() + timeout
     while time.time() < end:
         data = _read_pause()
-        if data.get("entry_id") == entry_id and data.get("state") == "paused":
+        if data.get("entry_id") == key and data.get("state") == "paused":
             return True
         time.sleep(0.02)
     return False
@@ -829,23 +828,22 @@ def patch_loaded_modules():
 
     # The same hold for the account checks an entry write makes before its lock (create, batch create, edit): the next
     # call of accounts.entries.for_create / for_update that names the armed id (arm_pause(account_id)) holds after its
-    # check passed. The routes call them as entry_accounts.for_create / for_update, so wrapping the module attribute works;
-    # the re-check under the lock comes after the release and does not hold again.
+    # check passed. The routes call them as entry_accounts.for_create / for_update, so wrapping the module attribute works.
+    # A hold is by key and the pause file is shared, so the re-check under the lock can be held too: with
+    # arm_pause(account_id, skip=1) the first call (before the lock) passes and the second (the re-check) holds.
     from accounts import entries as entry_accounts
-
-    _hold_for_account = _hold_for_key
 
     if not getattr(entry_accounts.for_create, "_e2e_pause", False):
         real_for_create, real_for_update = entry_accounts.for_create, entry_accounts.for_update
 
         async def paused_for_create(book, account_id, currency, own_account=False):
             result = await real_for_create(book, account_id, currency, own_account)
-            await _hold_for_account(account_id)
+            await _hold_for_key(account_id)
             return result
 
         async def paused_for_update(book, entry, account_id, currency):
             result = await real_for_update(book, entry, account_id, currency)
-            await _hold_for_account(account_id)
+            await _hold_for_key(account_id)
             return result
 
         paused_for_create._e2e_pause = paused_for_update._e2e_pause = True
@@ -867,6 +865,18 @@ def patch_loaded_modules():
 
         paused_reachable._e2e_pause = True
         account_service._reachable = paused_reachable
+
+    # The ownership check of archive / restore / delete (keyed by the account id): held after it passed, before the lock.
+    if not getattr(account_service._own, "_e2e_pause", False):
+        real_own = account_service._own
+
+        async def paused_own(user, account_id):
+            result = await real_own(user, account_id)
+            await _hold_for_key(account_id)
+            return result
+
+        paused_own._e2e_pause = True
+        account_service._own = paused_own
 
     if not getattr(repeat_service._repeat_account, "_e2e_pause", False):
         real_repeat_account, real_repeat_payer = repeat_service._repeat_account, moves.repeat_payer

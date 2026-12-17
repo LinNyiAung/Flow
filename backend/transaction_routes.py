@@ -958,7 +958,6 @@ async def update_transaction(
     new_type = update_data.get("type", transaction["type"])
     new_main = update_data.get("main_category", transaction["main_category"])
     new_sub = update_data.get("sub_category", transaction["sub_category"])
-    new_amount = update_data.get("amount", transaction["amount"])
     new_currency = update_data.get("currency", transaction.get("currency", "usd"))
     if new_currency != transaction.get("currency", "usd"):
         currency_list.require_active(new_currency, book.person)  # an entry can be moved only to a switched-on currency
@@ -1004,12 +1003,6 @@ async def update_transaction(
 
     # A `recurrence` sent with an edit is ignored: an entry is only an entry, its repeat is changed on its own.
 
-    money_changed = (
-        new_type != transaction["type"]
-        or new_currency != transaction.get("currency", "usd")
-        or _cents_or_zero(new_amount) != _cents_or_zero(transaction.get("amount"))
-    )
-
     async with _money_locks(book, payment or attach):
         # The checks above ran on `transaction`, read before the lock: if the entry's payment link or account changed
         # while this edit waited, nothing is written (the person reloads the entry and tries again).
@@ -1026,15 +1019,22 @@ async def update_transaction(
             update_data["account_id"] = new_account
         else:
             update_data.pop("account_id", None)
-        if money_changed:
+        # What the edit changes is judged against the entry as it is now (another edit may have changed its amount, type or
+        # currency while this one waited), not against the pre-lock read.
+        lock_type = update_data.get("type", fresh["type"])
+        lock_amount = update_data.get("amount", fresh["amount"])
+        lock_currency = update_data.get("currency", fresh.get("currency", "usd"))
+        if (lock_type != fresh["type"]
+                or lock_currency != fresh.get("currency", "usd")
+                or _cents_or_zero(lock_amount) != _cents_or_zero(fresh.get("amount"))):
             await _ensure_goal_allocations_covered(
                 book.id,
-                transaction,
-                {"type": new_type, "amount": new_amount, "currency": new_currency},
+                fresh,
+                {"type": lock_type, "amount": lock_amount, "currency": lock_currency},
             )
         if attach:
             update_data["paid_by_move_id"] = await family_payments.attach_family_payment(
-                book, pay_from, {**transaction, **update_data})
+                book, pay_from, {**fresh, **update_data})
         elif payment and drop:
             await family_payments.drop_family_payment(book, payment["_id"])
         elif payment:

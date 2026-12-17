@@ -170,6 +170,7 @@ async def set_archived(user: dict, account_id: str, archived: bool) -> Dict[str,
         # Under the personal book's money lock, like every writer that puts an entry on an account re-checks it, so a
         # write that checked "not archived" cannot land on an account archived meanwhile.
         async with get_book_money_lock(user["personal_book_id"]):
+            await _own(user, account_id)  # deleted while this waited for the lock: 404, as the first check answers
             await accounts_db.set_archived(account_id, archived)
     except IntegrityError:  # restoring into a name a newer account now has
         refuse(user, 409, "account_name_taken")

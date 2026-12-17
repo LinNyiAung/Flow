@@ -17,7 +17,15 @@ Sections:
   delete_twice -- a second delete of an entry is 404 "Transaction not found", also when the stale goal guard would refuse.
   accounts -- an entry edit / personal create / batch create re-checks its account under the money lock: the account's
     currency changed or the account deleted after the pre-lock check gives the existing 422, nothing is written.
-  set_balance -- set-balance re-reads its account under the lock: currency changed meanwhile (the correction is in the fresh\r\n    currency), account deleted (404 account_not_found).\r\n  repeats -- a repeat's copy needs a usable account in the repeat's currency (D4), checked again under the lock (account\r\n    switched meanwhile); a paid repeat's copy is paid from the wallet alone when the payer's account was archived/switched.\r\n  archive -- archive and restore wait for the personal book's money lock; a create held after its check is refused once\r\n    the account is archived.\r\n  retry_limit -- in-process, a faked payer_move that flips every call: the delete tries 3 times, then 409 entry_changed.
+  set_balance -- set-balance re-reads its account under the lock: currency changed meanwhile (the correction is in the fresh
+    currency), account deleted (404 account_not_found).
+  repeats -- a repeat's copy needs a usable account in the repeat's currency (D4), checked again under the lock (account
+    switched meanwhile); a paid repeat's copy is paid from the wallet alone when the payer's account was archived/switched.
+  archive -- archive and restore wait for the personal book's money lock; a create held after its check is refused once
+    the account is archived; an archive of an account deleted meanwhile is 404 account_not_found.
+  edit_amount -- an edit is judged against the entry as it is under the lock: the goal guard and a family payment made
+    for an attach use the amount another edit left, not the one read before the lock.
+  retry_limit -- in-process, a faked payer_move that flips every call: the delete tries 3 times, then 409 entry_changed.
   stress -- real concurrent requests: delete vs switch and switch vs switch, repeated; nothing is orphaned.
 """
 import os
@@ -612,6 +620,72 @@ def section_archive():
                   f"{e.status_code} {e.text[:200]}")
             check(a is not None and a.status_code == 200, f"archive: {how}: the {how} is 200 after it",
                   a and f"{a.status_code} {a.text[:200]}")
+
+        # ---- an archive / restore held after its ownership check; the account is deleted meanwhile
+        for how in ("archive", "restore"):
+            y = fd._account(c, s["mum"], f"Y3 {how} {tag}")["id"]
+            if how == "restore":
+                c.post(f"/api/accounts/{y}/archive", headers=h)
+            stubenv.arm_pause(y)
+            fut = _paused("POST", f"/api/accounts/{y}/{how}", h)
+            try:
+                check(stubenv.wait_paused(y), f"archive: {how} of a deleted account: held after its ownership check")
+                r = c.delete(f"/api/accounts/{y}", headers=h)
+                check(r.status_code in (200, 204), f"archive: {how} of a deleted account: the delete is {r.status_code}", r.text[:200])
+            finally:
+                stubenv.release_pause()
+            e = fut.result(timeout=60)
+            stubenv.clear_pause()
+            d = e.json().get("detail") if e.status_code == 404 else None
+            check(isinstance(d, dict) and d.get("code") == "account_not_found",
+                  f"archive: {how} of a deleted account: 404 account_not_found, not 500", f"{e.status_code} {e.text[:200]}")
+    finally:
+        stubenv.clear_pause()
+        tf._cleanup_people(made)
+
+
+def section_edit_amount():
+    """Two edits of one entry: the one that waited for the lock judges its change against the entry as the other left it."""
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = fd._setup(c, tag, made)
+        mum, dad, fbook = s["mum"], s["dad"], s["fbook"]
+        check(bool(fbook), "edit_amount: setup, Mum's family with Dad", fbook)
+        if not fbook:
+            return
+
+        # ---- the goal guard: income 500 with 400 in a goal; A raises it to 1500, B (read 500) lowers it to 100
+        r = fd._entry(c, mum, family=False, type="inflow", main_category="Employment Income", sub_category="Salary", amount=500)
+        income = r.json().get("id") if r.status_code == 200 else None
+        check(bool(income), "edit_amount: Mum's income entry of 500", f"{r.status_code} {r.text[:200]}")
+        goal = c.post("/api/goals", headers=mum["h"], json={"name": f"Pot {tag}", "target_amount": 5000, "goal_type": "savings",
+                                                              "initial_contribution": 400, "currency": "mmk"})
+        check(goal.status_code == 200, "edit_amount: 400 is put into a goal", f"{goal.status_code} {goal.text[:200]}")
+        b, a = _pause(c, "edit_amount: goal guard", income, ("PUT", f"/api/transactions/{income}", mum["h"], {"amount": 100}),
+                      ("PUT", f"/api/transactions/{income}", mum["h"], {"amount": 1500}))
+        check(a.status_code == 200, "edit_amount: goal guard: the raise to 1500 is 200", f"{a.status_code} {a.text[:200]}")
+        row = _tx(income)
+        check(b.status_code == 400 and "negative" in str(b.json().get("detail")),
+              "edit_amount: goal guard: the held lowering to 100 is refused 400 (it would leave the goal uncovered)",
+              f"{b.status_code} {b.text[:200]}")
+        check(row and float(row["amount"]) == 1500, "edit_amount: goal guard: the entry stays at 1500", row and row["amount"])
+
+        # ---- a wallet-paid bill switched to Dad's own account (held) while the amount is changed to 999
+        acct = fd._account(c, dad, f"A {tag}")["id"]
+        bill = _bill(c, dad)["id"]
+        b, a = _pause(c, "edit_amount: attach", bill, ("PUT", f"/api/transactions/{bill}", fd._fam(dad), {"account_id": acct}),
+                      ("PUT", f"/api/transactions/{bill}", fd._fam(dad), {"amount": 999}))
+        check(a.status_code == 200, "edit_amount: attach: the amount change is 200", f"{a.status_code} {a.text[:200]}")
+        move = b.json().get("paid_by_move_id") if b.status_code == 200 else None
+        check(b.status_code == 200 and bool(move), "edit_amount: attach: the held switch is 200 with a payment move",
+              f"{b.status_code} {b.text[:200]}")
+        legs = db.sql("SELECT amount FROM transactions WHERE move_id = %s", move) if move else []
+        row = _tx(bill)
+        check(row and float(row["amount"]) == 999 and len(legs) == 2 and all(float(x["amount"]) == 999 for x in legs),
+              "edit_amount: attach: the bill and both legs of its payment are 999",
+              (row and row["amount"], [x["amount"] for x in legs]))
     finally:
         stubenv.clear_pause()
         tf._cleanup_people(made)
@@ -713,6 +787,7 @@ def section_stress():
 SECTIONS = {
     "delete": section_delete,
     "edit": section_edit,
+    "edit_amount": section_edit_amount,
     "delete_twice": section_delete_twice,
     "accounts": section_accounts,
     "set_balance": section_set_balance,

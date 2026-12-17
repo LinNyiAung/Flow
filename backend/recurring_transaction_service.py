@@ -278,6 +278,7 @@ async def _process_repeat(
     for_whom = list(repeat.get("for_whom") or [])
     # Copies go on the repeat's account, unless it has been archived (or deleted) or is in another currency since: then
     # the insert picks the book's default account in the currency (new entries never use an archived account).
+    # (This pick is before the lock and is checked again under it, below; the e2e pause point sits on it.)
     account_id = await _repeat_account(repeat) if dates else None
     # A family bill paid from a member's own account is paid from there only while that member still can
     # (moves.repeat_payer); otherwise from the wallet alone.
