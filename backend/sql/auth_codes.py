@@ -3,17 +3,22 @@
 Only hashes are stored, never a token or code. Using one is a single-use DELETE ... RETURNING plus the account update,
 in one transaction(): a second request with the same secret waits on the row lock, finds nothing, and changes nothing.
 """
+import logging
 from datetime import UTC, datetime
 from typing import Any, Dict, Literal, Optional
 from uuid import uuid4
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import func
 
 from sql.db import execute, fetch_one, transaction, write_returning
 from sql.docs import row_to_doc
+from sql.notifications import FOREIGN_KEY_VIOLATION
 from sql.tables import admins, email_verifications, password_resets, users
+
+logger = logging.getLogger(__name__)
 
 
 async def set_verification(user_id: str, token_hash: str, expires_at: datetime) -> None:
@@ -42,6 +47,7 @@ async def use_verification(user_id: str, token_hash: str, now: datetime) -> bool
         await execute(update(users).where(users.c.id == user_id).values(is_verified=True, verified_at=now))
         return True
 
+
 # ------------------------------------------------------------------ password resets (people and admins)
 Who = Literal["user", "admin"]
 
@@ -57,12 +63,22 @@ async def get_reset(who: Who, owner_id: str) -> Optional[Dict[str, Any]]:
     return await fetch_one(select(password_resets).where(_owner(who) == owner_id))
 
 
+def ignore_vanished_owner(e: IntegrityError, owner_id: str) -> None:
+    """For the request paths that store a code or token for an owner read a moment ago: swallow the error when the
+    owner was deleted meanwhile (foreign key violation: nothing to store, the answer stays as it was), logging only
+    the owner id; re-raise anything else."""
+    if getattr(e.orig, "sqlstate", None) != FOREIGN_KEY_VIOLATION:
+        raise e
+    logger.warning("Reset code or link for %s not stored: the owner no longer exists", owner_id)
+
+
 async def store_code(who: Who, owner_id: str, otp_hash: str, otp_expires_at: datetime,
-                     new_window_at: Optional[datetime]) -> None:
+                     new_window_at: Optional[datetime]) -> bool:
     """Make the owner's reset code (a new one replaces the old). With new_window_at the attempt window starts afresh
     (attempts 0, since new_window_at, no lockout); without it the count, window and lockout stay. Never touches the
-    reset token. Raises IntegrityError when the owner no longer exists (the callers on a request path treat that as
-    "nothing to store")."""
+    reset token. A row whose lockout is still running is left untouched (a lockout that landed after the caller read
+    the row must not be cleared): returns False then, True when a code was written. Raises IntegrityError when the
+    owner no longer exists (the callers on a request path pass it to ignore_vanished_owner)."""
     owner = _owner(who)
     stmt = pg_insert(password_resets).values(
         id=str(uuid4()), **{owner.key: owner_id}, otp_hash=otp_hash, otp_expires_at=otp_expires_at, attempts=0,
@@ -70,7 +86,10 @@ async def store_code(who: Who, owner_id: str, otp_hash: str, otp_expires_at: dat
     set_: Dict[str, Any] = {"otp_hash": stmt.excluded.otp_hash, "otp_expires_at": stmt.excluded.otp_expires_at}
     if new_window_at is not None:
         set_.update(attempts=0, attempts_since=new_window_at, locked_until=None)
-    await execute(stmt.on_conflict_do_update(index_elements=[owner], set_=set_))
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[owner], set_=set_,
+        where=password_resets.c.locked_until.is_(None) | (password_resets.c.locked_until <= func.now()))
+    return await write_returning(stmt.returning(password_resets.c.id)) is not None
 
 
 async def consume_attempt(who: Who, owner_id: str, now: datetime, max_attempts: int) -> Optional[Dict[str, Any]]:

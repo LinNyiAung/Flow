@@ -250,7 +250,12 @@ async def verify_email(email: str, token: str):
     if datetime.now(UTC) > ensure_utc_datetime(row["expires_at"]):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    await auth_codes_db.use_verification(user["_id"], token_hash, datetime.now(UTC))
+    if not await auth_codes_db.use_verification(user["_id"], token_hash, datetime.now(UTC)):
+        # The link was replaced (a resend) or used between the check and the use: nothing was verified by this request.
+        again = await users_db.get_user(user["_id"])
+        if again and again.get("is_verified") is True:
+            return {"message": "Email is already verified. You can log in."}
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
     return {"message": "Email verified successfully! Your account is now active."}
 
@@ -274,8 +279,8 @@ async def resend_verification_email(request: ResendVerificationRequest, backgrou
         try:
             await auth_codes_db.set_verification(
                 user["_id"], _hash_token(verification_token), datetime.now(UTC) + VERIFICATION_TOKEN_TTL)
-        except IntegrityError:
-            pass  # the person was deleted meanwhile: nothing to store; the answer stays the generic one
+        except IntegrityError as e:
+            auth_codes_db.ignore_vanished_owner(e, user["_id"])  # deleted meanwhile: the answer stays the generic one
         background_tasks.add_task(send_verification_email, user["email"], verification_token)
 
     return generic
@@ -377,10 +382,14 @@ async def issue_reset_code(user: dict, background_tasks: BackgroundTasks) -> Res
     window_start = ensure_utc_datetime(row.get("attempts_since")) if row else None
     fresh = locked_until is not None or window_start is None or now - window_start > OTP_LOCKOUT
     try:
-        await auth_codes_db.store_code("user", user["_id"], _hash_otp(user["_id"], otp), now + OTP_TTL,
-                                       now if fresh else None)
-    except IntegrityError:
-        pass  # the person was deleted meanwhile: nothing to store; the e-mail and the answer stay as they were
+        written = await auth_codes_db.store_code("user", user["_id"], _hash_otp(user["_id"], otp), now + OTP_TTL,
+                                                 now if fresh else None)
+    except IntegrityError as e:
+        auth_codes_db.ignore_vanished_owner(e, user["_id"])  # the person was deleted meanwhile: nothing to store;
+        written = True                                       # the e-mail and the answer stay as they were
+    if not written:  # a lockout landed since the read above: it stands, no code, no e-mail
+        row = await auth_codes_db.get_reset("user", user["_id"])
+        return ResetCodeResult(False, "locked", ensure_utc_datetime(row.get("locked_until")) if row else None)
 
     background_tasks.add_task(send_otp_email, user["email"], otp, user_language(user))
     return ResetCodeResult(True, "sent", None)
@@ -420,8 +429,8 @@ async def verify_password_reset_otp(request: VerifyOTPRequest):
 
     try:
         await auth_codes_db.store_reset_token(user["_id"], hashed_reset_token, now + RESET_TOKEN_TTL)
-    except IntegrityError:
-        pass  # the person was deleted meanwhile: nothing to store; the answer stays as it was
+    except IntegrityError as e:
+        auth_codes_db.ignore_vanished_owner(e, user["_id"])  # the person was deleted meanwhile: the answer stays
 
     return {"message": "OTP verified successfully.", "reset_token": reset_token}
 

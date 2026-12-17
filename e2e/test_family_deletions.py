@@ -30,7 +30,6 @@ import test_family as tf  # noqa: E402  (_registrar, _cleanup_people, _code, _ba
 db = tf.db
 failures = 0
 
-REVISION = "d4f8b2a6c9e1"
 BEFORE = "c3e7a1f5b9d2"
 
 

@@ -58,10 +58,14 @@ async def issue_admin_reset_code(admin: dict, background_tasks: BackgroundTasks)
     window_start = ensure_utc_datetime(row.get("attempts_since")) if row else None
     fresh = locked_until is not None or window_start is None or now - window_start > OTP_LOCKOUT
     try:
-        await auth_codes_db.store_code("admin", admin["_id"], _hash_otp(admin["_id"], code), now + OTP_TTL,
-                                       now if fresh else None)
-    except IntegrityError:
-        pass  # the admin was deleted meanwhile: nothing to store; the e-mail and the answer stay as they were
+        written = await auth_codes_db.store_code("admin", admin["_id"], _hash_otp(admin["_id"], code), now + OTP_TTL,
+                                                 now if fresh else None)
+    except IntegrityError as e:
+        auth_codes_db.ignore_vanished_owner(e, admin["_id"])  # the admin was deleted meanwhile: nothing to store;
+        written = True                                        # the e-mail and the answer stay as they were
+    if not written:  # a lockout landed since the read above: it stands, no code, no e-mail
+        row = await auth_codes_db.get_reset("admin", admin["_id"])
+        return ResetCodeResult(False, "locked", ensure_utc_datetime(row.get("locked_until")) if row else None)
 
     background_tasks.add_task(send_admin_reset_email, admin["email"], code)
     return ResetCodeResult(True, "sent", None)
@@ -70,8 +74,8 @@ async def issue_admin_reset_code(admin: dict, background_tasks: BackgroundTasks)
 async def reset_admin_password(email: str, code: str, new_password: str) -> Optional[dict]:
     """Set `new_password` when `code` is the admin's current, unexpired code; returns the updated admin, or None for
     a wrong, expired or locked code (or an unknown address). The caller has already checked the password rules.
-    Every try is counted in one UPDATE and the 5th wrong one locks; the final UPDATE only succeeds while the stored
-    code is still the one that matched, so a correct code works once."""
+    Every try is counted in one UPDATE and the 5th wrong one locks; a correct code then DELETEs the reset row (only
+    while it still holds the code that matched) and sets the password in the same transaction, so it works once."""
     admin = await admins_db.get_admin_by_email(_normalize_email(email))
     if not admin:
         return None

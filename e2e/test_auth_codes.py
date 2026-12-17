@@ -484,8 +484,141 @@ def section_resets():
               "resets: an unverified person's reset verifies them and leaves neither link nor reset row", r.status_code)
 
         _vanished(tag)
+        _hardening(tag, register("H")["id"], _register(c, "hv", tag, made))
     finally:
         tf._cleanup_people(made)
+
+
+def _hardening(tag, uid, unverified):
+    """Review-wave fixes, in-process: only a foreign-key error is swallowed; a lockout that lands after the read is not
+    cleared by a fresh code; a link replaced or used between the check and the use never answers "verified"."""
+    vid, v_email, v_tok = unverified
+
+    async def go():
+        from fastapi import BackgroundTasks, HTTPException
+        from sqlalchemy.exc import IntegrityError
+        import admin_reset
+        import auth_routes
+        from sql import auth_codes as codes
+        from sql import users as users_db
+        out = {}
+        soon = datetime.now(UTC) + timedelta(minutes=5)
+
+        class Plain(Exception):  # no sqlstate, like a unique or check violation
+            pass
+        class Fk(Exception):
+            sqlstate = "23503"
+
+        def swallowed(orig):
+            try:
+                codes.ignore_vanished_owner(IntegrityError("stmt", {}, orig), uid)
+                return "swallowed"
+            except IntegrityError:
+                return "raised"
+            except AttributeError:
+                return "no helper"
+        out["other_error"], out["fk_error"] = swallowed(Plain()), swallowed(Fk())
+
+        # store_code on a locked row: untouched and reported not written; on an expired lock: written
+        db.sql("DELETE FROM password_resets WHERE user_id = %s", uid)
+        out["insert"] = await codes.store_code("user", uid, "h-old", soon, datetime.now(UTC))
+        db.sql("UPDATE password_resets SET attempts = 5, locked_until = now() + interval '20 minutes', otp_hash = NULL, "
+               "otp_expires_at = NULL WHERE user_id = %s", uid)
+        before = _prow(uid)
+        out["fresh_locked"] = await codes.store_code("user", uid, "h-new", soon, datetime.now(UTC))
+        out["plain_locked"] = await codes.store_code("user", uid, "h-new", soon, None)
+        out["locked_row_same"] = _prow(uid) == before
+        db.sql("UPDATE password_resets SET locked_until = now() - interval '1 second' WHERE user_id = %s", uid)
+        out["expired_lock"] = await codes.store_code("user", uid, "h-new", soon, datetime.now(UTC))
+        row = _prow(uid)
+        out["expired_row"] = (row["otp_hash"], row["attempts"], row["locked_until"])
+
+        # the lockout lands after issue_reset_code's read: it reads a row with no lock, the upsert meets the lock
+        real_get = codes.get_reset
+
+        calls = {"n": 0}
+
+        async def stale(who, owner_id):  # the first read (the guard) sees no lock; the re-read is the real row
+            calls["n"] += 1
+            return None if calls["n"] == 1 else await real_get(who, owner_id)
+        db.sql("UPDATE password_resets SET attempts = 5, locked_until = now() + interval '20 minutes', otp_hash = NULL, "
+               "otp_expires_at = NULL WHERE user_id = %s", uid)
+        before = _prow(uid)
+        user = await users_db.get_user(uid)
+        user["email"] = f"ac-h-{tag}@example.com"
+        bt = BackgroundTasks()
+        codes.get_reset = stale
+        try:
+            first = await auth_routes.issue_reset_code(user, bt)
+        finally:
+            codes.get_reset = real_get
+        out["person_race"] = (first.sent, first.reason, first.retry_at is not None, len(bt.tasks), _prow(uid) == before)
+
+        # the same for an admin
+        aid = f"t-{tag}-hadm"
+        db.sql("INSERT INTO admins (id, name, email, password, role) VALUES (%s, 'x', %s, 'x', 'admin')",
+               aid, f"ac-hadm-{tag}@example.com")
+        try:
+            db.sql("INSERT INTO password_resets (id, admin_id, attempts, locked_until) "
+                   "VALUES (%s, %s, 5, now() + interval '20 minutes')", f"t-{tag}-hrow", aid)
+            before = _arow(aid)
+            bt = BackgroundTasks()
+            calls["n"] = 0
+            codes.get_reset = stale
+            try:
+                res = await admin_reset.issue_admin_reset_code({"_id": aid, "email": f"ac-hadm-{tag}@example.com"}, bt)
+            finally:
+                codes.get_reset = real_get
+            out["admin_race"] = (res.sent, res.reason, res.retry_at is not None, len(bt.tasks), _arow(aid) == before)
+        finally:
+            db.sql("DELETE FROM admins WHERE id = %s", aid)
+
+        # verify_email: the link replaced between the check and the use, then verified by someone else
+        real_use = codes.use_verification
+
+        async def replaced(user_id, token_hash, now):
+            await codes.set_verification(user_id, auth_routes._hash_token("replacement"), soon)
+            return await real_use(user_id, token_hash, now)
+        codes.use_verification = replaced
+        try:
+            await auth_routes.verify_email(v_email, v_tok)
+            out["verify_replaced"] = "answered"
+        except HTTPException as e:
+            out["verify_replaced"] = (e.status_code, e.detail)
+        finally:
+            codes.use_verification = real_use
+        out["still_unverified"] = (await users_db.get_user(vid)).get("is_verified") is not True
+
+        await codes.set_verification(vid, auth_routes._hash_token(v_tok), soon)  # put the original link back
+
+        async def used_elsewhere(user_id, token_hash, now):
+            await real_use(user_id, token_hash, now)  # another request uses the same link first and verifies them
+            return await real_use(user_id, token_hash, now)
+        codes.use_verification = used_elsewhere
+        try:
+            out["verify_used"] = await auth_routes.verify_email(v_email, v_tok)
+        except HTTPException as e:
+            out["verify_used"] = (e.status_code, e.detail)
+        finally:
+            codes.use_verification = real_use
+        return out
+    out = tf._backend_async(go)
+    check(out["other_error"] == "raised" and out["fk_error"] == "swallowed",
+          "hardening: only a foreign-key error is swallowed; any other integrity error is raised", out)
+    check(out["insert"] is True and out["fresh_locked"] is False and out["plain_locked"] is False and out["locked_row_same"],
+          "hardening: store_code on a locked row writes nothing and reports False (hash, attempts, lock unchanged)", out)
+    check(out["expired_lock"] is True and out["expired_row"][0] == "h-new" and out["expired_row"][1] == 0
+          and out["expired_row"][2] is None,
+          "hardening: store_code once the lock has ended writes, and a fresh window clears it", out["expired_row"])
+    check(out["person_race"][:3] == (False, "locked", True) and out["person_race"][3] == 0 and out["person_race"][4],
+          "hardening: a lockout landing after the read stands: answered locked, no mail, row unchanged", out["person_race"])
+    check(out["admin_race"][:3] == (False, "locked", True) and out["admin_race"][3] == 0 and out["admin_race"][4],
+          "hardening: the same for an admin's code", out["admin_race"])
+    check(out["verify_replaced"] == (400, GENERIC_VERIFY_ERROR) and out["still_unverified"],
+          "hardening: a link replaced between the check and the use gives the generic 400 and verifies nobody",
+          (out["verify_replaced"], out["still_unverified"]))
+    check(out["verify_used"] == {"message": ALREADY},
+          "hardening: a link used elsewhere between the check and the use answers already verified", out["verify_used"])
 
 
 def _vanished(tag):
@@ -697,6 +830,11 @@ def section_migration():
                   "migration: V1's and V2's old links verify them", (r1.status_code, r1.text[:100], r2.status_code, r2.text[:100]))
             check(r4.status_code == 400 and r4.json().get("detail") == GENERIC_VERIFY_ERROR,
                   "migration: V4's expired link gives 400", f"{r4.status_code} {r4.text[:100]}")
+            vstate = {k: conn.execute("SELECT is_verified FROM users WHERE id = %s", (ids[k],)).fetchone()[0] for k in ("v1", "v2")}
+            vleft = conn.execute("SELECT count(*) FROM email_verifications WHERE user_id = ANY(%s)",
+                                 ([ids["v1"], ids["v2"]],)).fetchone()[0]
+            check(vstate == {"v1": True, "v2": True} and vleft == 0,
+                  "migration: V1 and V2 are now verified and no link row is left for them", (vstate, vleft))
 
             ok, out = t.alembic("downgrade", BEFORE)
             v4 = conn.execute("SELECT verification_token FROM users WHERE id = %s", (ids["v4"],)).fetchone()

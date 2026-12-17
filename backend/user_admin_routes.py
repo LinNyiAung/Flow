@@ -222,7 +222,8 @@ async def change_user_email(body: EmailBody, background_tasks: BackgroundTasks, 
         raise _conflict("email_taken", "Another account uses this email.")
     try:
         # A reset code or token issued before the correction must not finish a reset for the new address
-        # (the lockout time is kept so a lockout still holds). One transaction, so the address and the codes change together.
+        # (the lockout time is kept so a lockout still holds). One transaction, so the address and the codes change
+        # together.
         async with transaction():
             await users_db.update_user(user_id, email=new)
             await auth_codes_db.forget_codes(user_id)
