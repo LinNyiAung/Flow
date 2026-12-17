@@ -375,15 +375,22 @@ async def insert_paid_repeat(child: Dict[str, Any], source: Dict[str, Any], crea
                              for_whom: List[str]) -> bool:
     """Insert the copy `child` of a paid repeat together with its payment from `source`, in one locked block, with ids
     made from the copy's: the move "<child>:move", the legs "<child>:out" and "<child>:in". The copy goes first; when it
-    already existed (an earlier run) no move is made. False in that case."""
+    already existed (an earlier run) no move is made. False in that case.
+    The source account is read again under the locks (repeat_payer read it before them): when it is gone, archived or in
+    another currency by now, the copy is inserted without a payment, as repeat_payer would have decided."""
     move_id = f"{child['_id']}:move"
+    paid = False
     async with get_books_money_locks((child["book_id"], source["book_id"])):
+        fresh = await accounts_db.get_account(source["_id"])
+        paid = fresh is not None and fresh["archived_at"] is None and fresh["currency"] == child["currency"]
         if not await transactions_db.insert_transaction(child):
             return False
-        await _write_payment(created_by, move_id, source, child["account_id"], child,
-                             (f"{child['_id']}:out", f"{child['_id']}:in"))
-        await transactions_db.update_transaction(child["_id"], child["book_id"], {"paid_by_move_id": move_id})
+        if paid:
+            await _write_payment(created_by, move_id, fresh, child["account_id"], child,
+                                 (f"{child['_id']}:out", f"{child['_id']}:in"))
+            await transactions_db.update_transaction(child["_id"], child["book_id"], {"paid_by_move_id": move_id})
         if for_whom:
             await families_db.set_beneficiaries(child["_id"], for_whom)
-    await books_db.mark_ai_data_stale(source["book_id"])
+    if paid:
+        await books_db.mark_ai_data_stale(source["book_id"])
     return True

@@ -1,11 +1,13 @@
-﻿"""Entry races e2e (docs/superpowers/specs/2026-12-17-auth-codes-and-bill-race-design.md, part B). One function per
+"""Entry races e2e (docs/superpowers/specs/2026-12-17-auth-codes-and-bill-race-design.md, part B). One function per
 section, called from main(); name sections on the command line to run only those (all by default).
 
 Print-only suite: every check prints [PASS] or [BUG]; the exit code is non-zero if any check failed.
 
 An entry's payment link (paid_by_move_id) or account can change while a delete or an edit waits for the money lock. The
-checks hold one request at the pause point (stubenv.arm_pause, a wrapper on moves.payer_move, which both routes call after
-reading the entry and before taking the lock), send the competing request, release, and read the held request's answer.
+checks hold one request at a pause point (stubenv.arm_pause: a wrapper on moves.payer_move, which the delete and edit routes
+call after reading the entry and before taking the lock, or one keyed by an account id on the account checks and the
+set-balance read, or by a repeat id on a repeat copy's checks), send the competing request, release, and read the held
+request's answer.
 
 Sections:
   delete -- a delete re-checks the payment under the lock: the payer switched the bill to an own account or to the wallet
@@ -15,12 +17,14 @@ Sections:
   delete_twice -- a second delete of an entry is 404 "Transaction not found", also when the stale goal guard would refuse.
   accounts -- an entry edit / personal create / batch create re-checks its account under the money lock: the account's
     currency changed or the account deleted after the pre-lock check gives the existing 422, nothing is written.
-  retry_limit -- in-process, a faked payer_move that flips every call: the delete tries 3 times, then 409 entry_changed.
+  set_balance -- set-balance re-reads its account under the lock: currency changed meanwhile (the correction is in the fresh\r\n    currency), account deleted (404 account_not_found).\r\n  repeats -- a repeat's copy needs a usable account in the repeat's currency (D4), checked again under the lock (account\r\n    switched meanwhile); a paid repeat's copy is paid from the wallet alone when the payer's account was archived/switched.\r\n  archive -- archive and restore wait for the personal book's money lock; a create held after its check is refused once\r\n    the account is archived.\r\n  retry_limit -- in-process, a faked payer_move that flips every call: the delete tries 3 times, then 409 entry_changed.
   stress -- real concurrent requests: delete vs switch and switch vs switch, repeated; nothing is orphaned.
 """
 import os
 import sys
+import time
 import uuid
+from datetime import datetime, time as day_time, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -372,6 +376,247 @@ def section_accounts():
         tf._cleanup_people(made)
 
 
+def section_set_balance():
+    """Set-balance re-reads its account under the money lock: the account's currency changed meanwhile (the correction is in
+    the account's fresh currency) or the account deleted (404 account_not_found); never a correction in the old currency."""
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = fd._setup(c, tag, made)
+        h = s["mum"]["h"]
+        check(bool(s["fbook"]), "set_balance: setup", s["fbook"])
+        for how in ("currency changed", "deleted"):
+            y = fd._account(c, s["mum"], f"Y {how} {tag}")["id"]
+            stubenv.arm_pause(y)
+            fut = _paused("POST", f"/api/accounts/{y}/set-balance", h, {"balance": 500})
+            try:
+                check(stubenv.wait_paused(y), f"set_balance: Y {how}: the request is held after its account read")
+                r = (c.patch(f"/api/accounts/{y}", headers=h, json={"currency": "usd"}) if how == "currency changed"
+                     else c.delete(f"/api/accounts/{y}", headers=h))
+                check(r.status_code == 200, f"set_balance: Y {how}: the account change is {r.status_code}", r.text[:200])
+            finally:
+                stubenv.release_pause()
+            e = fut.result(timeout=60)
+            stubenv.clear_pause()
+            rows = db.sql("SELECT t.currency, a.currency AS account_currency FROM transactions t JOIN accounts a "
+                          "ON a.id = t.account_id WHERE t.account_id = %s", y)
+            if how == "deleted":
+                d = e.json().get("detail") if e.status_code == 404 else None
+                check(isinstance(d, dict) and d.get("code") == "account_not_found",
+                      "set_balance: Y deleted: the request is 404 account_not_found", f"{e.status_code} {e.text[:200]}")
+                check(db.sql("SELECT 1 FROM accounts WHERE id = %s", y) == [], "set_balance: Y deleted: the account is gone")
+            else:
+                check(e.status_code == 200 and len(rows) == 1 and rows[0]["currency"] == rows[0]["account_currency"] == "usd",
+                      "set_balance: Y currency changed: the correction is in the account's fresh currency (usd)",
+                      (e.status_code, e.text[:200], rows))
+    finally:
+        stubenv.clear_pause()
+        tf._cleanup_people(made)
+
+
+def _hold_jobs(person, book):
+    """Hold the stub's 15-minute local-jobs tick for this person and book on the days around today (as test_repeats), so
+    only this section's own runs make copies."""
+    import local_jobs
+    today = datetime.now().date()
+    for job in local_jobs.LOCAL_JOBS:
+        for offset in (-2, -1, 0, 1, 2):
+            db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, done_at) VALUES (%s, %s, %s, now()) "
+                   "ON CONFLICT DO NOTHING", job.id, person if job.subject == "person" else book,
+                   today + timedelta(days=offset))
+
+
+def _book_today(book_id):
+    async def go():
+        from tz_utils import local_today
+        from user_zones import book_zone
+        return local_today(await book_zone(book_id))
+    return tf._backend_async(go)
+
+
+def _run_job(book_id, day):
+    """The book's repeats run (the recurring_transactions local job) as if the book's today were `day`, in this process."""
+    async def go():
+        import recurring_transaction_service as rts
+        from user_zones import book_zone
+        stubenv.patch_loaded_modules()
+        return await rts.recurring_for_book(book_id, day, await book_zone(book_id))
+    return tf._backend_async(go)
+
+
+def _job_started(book_id, day):
+    """Starts the run on its own thread (so a pause point can hold it); returns its Future."""
+    ex = ThreadPoolExecutor(1)
+    fut = ex.submit(_run_job, book_id, day)
+    ex.shutdown(wait=False)
+    return fut
+
+
+def _new_repeat(c, headers, today, **kw):
+    """A daily repeat started by an entry dated `today`: (the repeat's id, the response)."""
+    body = {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 30,
+            "currency": "mmk", "date": datetime.combine(today, day_time(10, 30)).isoformat(),
+            "recurrence": {"enabled": True, "config": {"frequency": "daily"}}} | kw
+    r = c.post("/api/transactions", headers=headers, json=body)
+    return (r.json().get("id") if r.status_code == 200 else None), r
+
+
+def section_repeats():
+    """A repeat's copies go on its account only while it is usable (exists, not archived, in the repeat's currency), checked
+    again under the book's money lock; a paid repeat's copy re-reads the payer's account under the locks and is paid from
+    the wallet alone when that account is gone, archived or in another currency by then."""
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    cwd = os.getcwd()
+    try:
+        os.chdir(stubenv.BACKEND)
+        s = fd._setup(c, tag, made)
+        mum, fbook = s["mum"], s["fbook"]
+        h = mum["h"]
+        check(bool(fbook), "repeats: setup, Mum's family", fbook)
+        if not fbook:
+            return
+        pbook = db.sql("SELECT id FROM books WHERE person_id = %s", mum["id"])[0]["id"]
+        _hold_jobs(mum["id"], pbook)
+        _hold_jobs(mum["id"], fbook)
+        today, ftoday = _book_today(pbook), _book_today(fbook)
+        tomorrow, ftomorrow = today + timedelta(days=1), ftoday + timedelta(days=1)
+        fd._account(c, mum, f"Other {tag}")  # a second mmk account, so the default account is not Y
+
+        def copy_of(repeat_id, day):
+            rows = db.sql("SELECT * FROM transactions WHERE id = %s", f"{repeat_id}:{day:%Y%m%d}")
+            return rows[0] if rows else None
+
+        # ---- D4 (no race): the repeat's account was switched to another currency after its entries were gone
+        y = fd._account(c, mum, f"Y plain {tag}")["id"]
+        rid, r = _new_repeat(c, h, today, account_id=y)
+        check(bool(rid), "repeats: a repeat started on Y", f"{r.status_code} {r.text[:200]}")
+        c.delete(f"/api/transactions/{rid}", headers=h)
+        r = c.patch(f"/api/accounts/{y}", headers=h, json={"currency": "usd"})
+        check(r.status_code == 200, "repeats: Y (no entries left) is switched to usd", f"{r.status_code} {r.text[:200]}")
+        _run_job(pbook, tomorrow)
+        cp = copy_of(rid, tomorrow)
+        on = db.sql("SELECT currency FROM accounts WHERE id = %s", cp["account_id"]) if cp else []
+        check(bool(cp) and cp["account_id"] != y and on and on[0]["currency"] == "mmk",
+              "repeats: its next copy (mmk) goes on a default mmk account, not on Y (now usd)", cp and cp["account_id"])
+
+        # ---- R5 (race): the copy is held after its account check; Y's currency changes; the copy must not land on Y
+        y = fd._account(c, mum, f"Y race {tag}")["id"]
+        rid, r = _new_repeat(c, h, today, account_id=y)
+        c.delete(f"/api/transactions/{rid}", headers=h)
+        stubenv.arm_pause(rid)
+        fut = _job_started(pbook, tomorrow)
+        try:
+            check(stubenv.wait_paused(rid), "repeats: race: the run is held after its account check")
+            r = c.patch(f"/api/accounts/{y}", headers=h, json={"currency": "usd"})
+            check(r.status_code == 200, f"repeats: race: Y is switched to usd meanwhile ({r.status_code})", r.text[:200])
+        finally:
+            stubenv.release_pause()
+        fut.result(timeout=90)
+        stubenv.clear_pause()
+        cp = copy_of(rid, tomorrow)
+        check(bool(cp) and cp["account_id"] != y,
+              "repeats: race: the copy is made, on a default account and not on Y", cp and cp["account_id"])
+        check(db.sql("SELECT count(*) n FROM transactions WHERE account_id = %s", y)[0]["n"] == 0,
+              "repeats: race: nothing is on Y")
+
+        # ---- R6 (race): a paid repeat's copy; the payer's account is archived / switched after repeat_payer read it
+        for how in ("archived", "currency changed"):
+            y = fd._account(c, mum, f"Y paid {how} {tag}", opening=1000)["id"]
+            rid, r = _new_repeat(c, fd._fam(mum), ftoday, account_id=y)
+            check(bool(rid) and bool(r.json().get("paid_by_move_id")), f"repeats: paid, Y {how}: a bill paid from Y starts a repeat",
+                  f"{r.status_code} {r.text[:200]}")
+            if how == "currency changed":  # Y needs no entries to change currency: delete the first bill (and its payment)
+                d = c.delete(f"/api/transactions/{rid}", headers=fd._fam(mum))
+                check(d.status_code == 200, "repeats: paid, Y currency changed: the first bill is deleted", d.text[:200])
+            stubenv.arm_pause(rid, skip=1)  # the first call with this key is the plain account check; hold repeat_payer
+            fut = _job_started(fbook, ftomorrow)
+            try:
+                check(stubenv.wait_paused(rid), f"repeats: paid, Y {how}: the run is held after repeat_payer read Y")
+                r = (c.post(f"/api/accounts/{y}/archive", headers=h) if how == "archived"
+                     else c.patch(f"/api/accounts/{y}", headers=h, json={"currency": "usd"}))
+                check(r.status_code == 200, f"repeats: paid, Y {how}: the account change is {r.status_code}", r.text[:200])
+            finally:
+                stubenv.release_pause()
+            fut.result(timeout=90)
+            stubenv.clear_pause()
+            cp = copy_of(rid, ftomorrow)
+            legs = db.sql("SELECT count(*) n FROM transactions WHERE move_id = %s", f"{rid}:{ftomorrow:%Y%m%d}:move")[0]["n"]
+            on_y = db.sql("SELECT count(*) n FROM transactions WHERE account_id = %s", y)[0]["n"]
+            expect_on_y = 1 if how == "archived" else 0  # the first bill's out-leg stays on an archived Y
+            check(bool(cp) and cp["paid_by_move_id"] is None and legs == 0,
+                  f"repeats: paid, Y {how}: the copy is made without a payment (wallet only)", cp and cp["paid_by_move_id"])
+            check(on_y == expect_on_y, f"repeats: paid, Y {how}: no new leg on Y", on_y)
+    finally:
+        os.chdir(cwd)
+        stubenv.clear_pause()
+        tf._cleanup_people(made)
+
+
+def section_archive():
+    """Archive and restore take the personal book's money lock: a create held after its account check is refused once the
+    account is archived, and an archive waits for a create that is inside its lock."""
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = fd._setup(c, tag, made)
+        h = s["mum"]["h"]
+        check(bool(s["fbook"]), "archive: setup", s["fbook"])
+
+        def on(account_id):
+            return db.sql("SELECT count(*) n FROM transactions WHERE account_id = %s", account_id)[0]["n"]
+
+        # ---- a create held after its account check; the account is archived; release
+        y = fd._account(c, s["mum"], f"Y1 {tag}")["id"]
+        stubenv.arm_pause(y)
+        fut = _paused("POST", "/api/transactions", h, _day_body(account_id=y))
+        try:
+            check(stubenv.wait_paused(y), "archive: the create is held after its account check")
+            r = c.post(f"/api/accounts/{y}/archive", headers=h)
+            check(r.status_code == 200, f"archive: the archive is {r.status_code}", r.text[:200])
+        finally:
+            stubenv.release_pause()
+        e = fut.result(timeout=60)
+        stubenv.clear_pause()
+        d = e.json().get("detail") if e.status_code == 422 else None
+        check(isinstance(d, dict) and d.get("code") == "account_archived",
+              "archive: the create is refused 422 account_archived", f"{e.status_code} {e.text[:200]}")
+        check(on(y) == 0, "archive: no entry is written on the archived account", on(y))
+
+        # ---- a create held inside its lock (after its re-check): the archive of its account and the restore of another
+        # account wait for it (the restore is checked on an account archived before, the create goes on a usable one)
+        z = fd._account(c, s["mum"], f"Z {tag}")["id"]
+        c.post(f"/api/accounts/{z}/archive", headers=h)
+        for how in ("archive", "restore"):
+            y = fd._account(c, s["mum"], f"Y2 {how} {tag}")["id"]
+            moved = y if how == "archive" else z  # the account the competing request changes
+            stubenv.arm_pause(y, skip=1)
+            fut = _paused("POST", "/api/transactions", h, _day_body(account_id=y))
+            other = None
+            try:
+                check(stubenv.wait_paused(y), f"archive: {how}: the create is held inside its lock")
+                other = _paused("POST", f"/api/accounts/{moved}/{how}", h)
+                time.sleep(1.0)
+                still = db.sql("SELECT archived_at IS NOT NULL AS archived FROM accounts WHERE id = %s", moved)[0]["archived"]
+                check(not other.done() and still == (how == "restore"),
+                      f"archive: {how}: the {how} waits for the create's lock and has not changed the account yet", (other.done(), still))
+            finally:
+                stubenv.release_pause()
+            e = fut.result(timeout=60)
+            a = other.result(timeout=60) if other else None
+            stubenv.clear_pause()
+            check(e.status_code == 200 and on(y) == 1, f"archive: {how}: the create is 200 and written",
+                  f"{e.status_code} {e.text[:200]}")
+            check(a is not None and a.status_code == 200, f"archive: {how}: the {how} is 200 after it",
+                  a and f"{a.status_code} {a.text[:200]}")
+    finally:
+        stubenv.clear_pause()
+        tf._cleanup_people(made)
+
+
 def section_retry_limit():
     c = httpx.Client(base_url=tf.BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
@@ -470,6 +715,9 @@ SECTIONS = {
     "edit": section_edit,
     "delete_twice": section_delete_twice,
     "accounts": section_accounts,
+    "set_balance": section_set_balance,
+    "repeats": section_repeats,
+    "archive": section_archive,
     "retry_limit": section_retry_limit,
     "stress": section_stress,
 }

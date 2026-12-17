@@ -167,7 +167,10 @@ async def reorder(user: dict, ids: List[str]) -> Dict[str, Any]:
 async def set_archived(user: dict, account_id: str, archived: bool) -> Dict[str, Any]:
     await _own(user, account_id)
     try:
-        await accounts_db.set_archived(account_id, archived)
+        # Under the personal book's money lock, like every writer that puts an entry on an account re-checks it, so a
+        # write that checked "not archived" cannot land on an account archived meanwhile.
+        async with get_book_money_lock(user["personal_book_id"]):
+            await accounts_db.set_archived(account_id, archived)
     except IntegrityError:  # restoring into a name a newer account now has
         refuse(user, 409, "account_name_taken")
     await _changed(user["personal_book_id"])
@@ -194,6 +197,10 @@ async def set_balance(user: dict, account_id: str, balance: float,
         require_writable(book)
     entry = None
     async with get_book_money_lock(book.id):
+        # Re-read under the lock: the account's currency may have changed (or the account gone) since the read above.
+        account = await accounts_db.get_account(account_id)
+        if account is None or account["book_id"] != book.id:
+            refuse(user, 404, "account_not_found")
         diff = money(balance) - money(await accounts_db.account_balance(account_id))
         if diff != 0:
             type_ = "inflow" if diff > 0 else "outflow"

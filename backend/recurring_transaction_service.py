@@ -14,7 +14,7 @@ from sql import families as families_db
 from sql import repeats as repeats_db
 from sql import transactions as transactions_db
 from sql import books as books_db
-from sql.db import transaction as db_transaction
+from utils import get_book_money_lock
 from notification_service import create_notification
 from tz_utils import as_calendar_date, as_wall_clock, day_bounds
 
@@ -224,6 +224,18 @@ async def _copy_exists_on_date(repeat: dict, occ_date: datetime) -> bool:
     return await repeats_db.entry_exists_on(repeat["book_id"], repeat["_id"], *day_bounds(day, day))
 
 
+async def _repeat_account(repeat: dict) -> Optional[str]:
+    """The account a copy of the repeat goes on: the repeat's own, while it exists, is not archived and is in the
+    repeat's currency (an account's currency can change once it has no entries); else None, and the insert picks the
+    book's default account in the currency."""
+    if not repeat.get("account_id"):
+        return None
+    account = await accounts_db.get_account(repeat["account_id"])
+    if account is None or account["archived_at"] is not None or account["currency"] != repeat["currency"]:
+        return None
+    return account["_id"]
+
+
 async def _process_repeat(
     repeat: dict,
     now: datetime,
@@ -264,13 +276,9 @@ async def _process_repeat(
     # A family repeat's copies keep who set it up and who it is for (so the adder may change them and the
     # per-person breakdown counts them).
     for_whom = list(repeat.get("for_whom") or [])
-    # Copies go on the repeat's account, unless it has been archived (or deleted) since: then the insert picks the
-    # book's default account in the currency (new entries never use an archived account).
-    account_id = None
-    if dates and repeat.get("account_id"):
-        account = await accounts_db.get_account(repeat["account_id"])
-        if account is not None and account["archived_at"] is None:
-            account_id = account["_id"]
+    # Copies go on the repeat's account, unless it has been archived (or deleted) or is in another currency since: then
+    # the insert picks the book's default account in the currency (new entries never use an archived account).
+    account_id = await _repeat_account(repeat) if dates else None
     # A family bill paid from a member's own account is paid from there only while that member still can
     # (moves.repeat_payer); otherwise from the wallet alone.
     paid_by = await moves.repeat_payer(repeat) if dates else None
@@ -302,7 +310,10 @@ async def _process_repeat(
             if paid_by:
                 inserted = await moves.insert_paid_repeat(copy, *paid_by, for_whom)
             else:
-                async with db_transaction():
+                # Under the book's money lock (the one an account's currency change, delete and archive take), with the
+                # account checked again: it may have changed since the check above.
+                async with get_book_money_lock(repeat["book_id"]):
+                    copy["account_id"] = await _repeat_account(repeat)
                     inserted = await transactions_db.insert_transaction(copy)
                     if inserted and for_whom:
                         await families_db.set_beneficiaries(new_id, for_whom)

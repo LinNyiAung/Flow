@@ -9,13 +9,15 @@ With E2E_FAKE_AI=1 the three AI clients answer with canned replies and can be ma
 set_fake_ai(claude="billing") writes FAKE_CONTROL, which every fake call re-reads (so it also steers a
 separately running server). Without E2E_FAKE_AI every AI call raises AIStubError.
 
-A pause point for races: arm_pause(entry_id) writes PAUSE_CONTROL; patch_loaded_modules() wraps moves.payer_move so that
-the next call for that entry (it runs in the edit and delete routes after their read and before the money lock) writes
+A pause point for races: arm_pause(key) writes PAUSE_CONTROL; patch_loaded_modules() wraps moves.payer_move so that
+the next call for that entry id (it runs in the edit and delete routes after their read and before the money lock) writes
 "paused" and waits until the state changes (release_pause()) or PAUSE_MAX_S passes, then returns the real answer. A test
-starts a request, wait_paused(entry_id), sends the competing request, release_pause(), and reads the first answer.
-clear_pause() removes the file. The same holds exist on accounts.entries.for_create / for_update, keyed by the account id
-they are given (arm_pause(account_id)): the held request has passed its pre-lock account check. Production never imports
-this module, so it has no such hook.
+starts a request, wait_paused(key), sends the competing request, release_pause(), and reads the first answer.
+clear_pause() removes the file. The same holds exist, keyed by an account id (arm_pause(account_id)), on
+accounts.entries.for_create / for_update (the held request has passed its pre-lock account check) and on the set-balance
+route's account read (accounts.service._reachable); and, keyed by a repeat id, on a repeat copy's account check
+(recurring_transaction_service._repeat_account) and moves.repeat_payer. arm_pause(key, skip=1) holds the second matching
+call instead of the first (the re-check under the lock). Production never imports this module, so it has no such hook.
 """
 import asyncio
 import json
@@ -190,13 +192,17 @@ def _read_pause():
         return {}
 
 
-def arm_pause(entry_id: str) -> None:
-    """The next moves.payer_move call for this entry holds until release_pause()."""
-    _write_json_atomic(PAUSE_CONTROL, {"entry_id": entry_id, "state": "armed"})
+def arm_pause(key: str, skip: int = 0) -> None:
+    """The next call at a pause point for this key holds until release_pause(). The key is an entry id (moves.payer_move),
+    an account id (the account checks accounts.entries.for_create / for_update and the set-balance account read
+    accounts.service._reachable) or a repeat id (recurring_transaction_service._repeat_account, moves.repeat_payer).
+    `skip`: let that many matching calls pass first (skip=1 holds the re-check under the lock, not the first check)."""
+    _write_json_atomic(PAUSE_CONTROL, {"entry_id": key, "state": "armed", "skip": skip})
 
 
-def wait_paused(entry_id: str, timeout: float = 10.0) -> bool:
-    """True once a request is held at the pause point for this entry."""
+def wait_paused(key: str, timeout: float = 10.0) -> bool:
+    """True once a request is held at the pause point for this key (entry, account or repeat id)."""
+    entry_id = key
     import time
     end = time.time() + timeout
     while time.time() < end:
@@ -793,6 +799,20 @@ def patch_loaded_modules():
         record("fcm_multicast", n=len(tokens), title=k.get("title", a[1] if len(a) > 1 else None), tokens=tokens)
         return _result(tokens)
 
+    async def _hold_for_key(key):
+        """Holds here when the pause is armed for `key` (after letting `skip` matching calls pass), until it is released."""
+        control = _read_pause()
+        if not key or control.get("state") != "armed" or control.get("entry_id") != key:
+            return
+        if control.get("skip"):
+            _write_json_atomic(PAUSE_CONTROL, {**control, "skip": control["skip"] - 1})
+            return
+        _write_json_atomic(PAUSE_CONTROL, {**control, "state": "paused"})
+        waited = 0.0
+        while _read_pause().get("state") == "paused" and waited < PAUSE_MAX_S:
+            await asyncio.sleep(0.05)
+            waited += 0.05
+
     # The pause point: transaction_routes calls it as moves.payer_move (through its `family_payments` alias of the
     # module), so wrapping the attribute on the module is seen by its lookup at call time.
     import moves
@@ -801,13 +821,7 @@ def patch_loaded_modules():
 
         async def paused_payer_move(book, entry):
             result = await real_payer_move(book, entry)
-            control = _read_pause()
-            if control.get("state") == "armed" and control.get("entry_id") == entry.get("_id"):
-                _write_json_atomic(PAUSE_CONTROL, {**control, "state": "paused"})
-                waited = 0.0
-                while _read_pause().get("state") == "paused" and waited < PAUSE_MAX_S:
-                    await asyncio.sleep(0.05)
-                    waited += 0.05
+            await _hold_for_key(entry.get("_id"))
             return result
 
         paused_payer_move._e2e_pause = True
@@ -819,14 +833,7 @@ def patch_loaded_modules():
     # the re-check under the lock comes after the release and does not hold again.
     from accounts import entries as entry_accounts
 
-    async def _hold_for_account(account_id):
-        control = _read_pause()
-        if account_id and control.get("state") == "armed" and control.get("entry_id") == account_id:
-            _write_json_atomic(PAUSE_CONTROL, {**control, "state": "paused"})
-            waited = 0.0
-            while _read_pause().get("state") == "paused" and waited < PAUSE_MAX_S:
-                await asyncio.sleep(0.05)
-                waited += 0.05
+    _hold_for_account = _hold_for_key
 
     if not getattr(entry_accounts.for_create, "_e2e_pause", False):
         real_for_create, real_for_update = entry_accounts.for_create, entry_accounts.for_update
@@ -843,6 +850,39 @@ def patch_loaded_modules():
 
         paused_for_create._e2e_pause = paused_for_update._e2e_pause = True
         entry_accounts.for_create, entry_accounts.for_update = paused_for_create, paused_for_update
+
+    # More holds, each after the check named: the set-balance route's account read (accounts.service._reachable, keyed by
+    # the account id), a repeat's copy after its account check (recurring_transaction_service._repeat_account, keyed by the
+    # repeat id) and a paid repeat's copy after repeat_payer read the payer's account (keyed by the repeat id).
+    from accounts import service as account_service
+    import recurring_transaction_service as repeat_service
+
+    if not getattr(account_service._reachable, "_e2e_pause", False):
+        real_reachable = account_service._reachable
+
+        async def paused_reachable(user, account_id):
+            result = await real_reachable(user, account_id)
+            await _hold_for_key(account_id)
+            return result
+
+        paused_reachable._e2e_pause = True
+        account_service._reachable = paused_reachable
+
+    if not getattr(repeat_service._repeat_account, "_e2e_pause", False):
+        real_repeat_account, real_repeat_payer = repeat_service._repeat_account, moves.repeat_payer
+
+        async def paused_repeat_account(repeat):
+            result = await real_repeat_account(repeat)
+            await _hold_for_key(repeat.get("_id"))
+            return result
+
+        async def paused_repeat_payer(repeat):
+            result = await real_repeat_payer(repeat)
+            await _hold_for_key(repeat.get("_id"))
+            return result
+
+        paused_repeat_account._e2e_pause = paused_repeat_payer._e2e_pause = True
+        repeat_service._repeat_account, moves.repeat_payer = paused_repeat_account, paused_repeat_payer
 
     for mod in list(sys.modules.values()):
         f = getattr(mod, "__file__", "") or ""
