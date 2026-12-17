@@ -8,9 +8,9 @@ import uuid
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, UTC
-from typing import Literal, Optional
+from typing import Dict, Literal, Optional, Tuple
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status, Depends
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status, Depends
 from fastapi.concurrency import run_in_threadpool
 import currency_list
 from sqlalchemy.exc import IntegrityError
@@ -231,14 +231,24 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
 
 
 @router.get("/verify-email")
-async def verify_email(email: str, token: str, request: Request = None):
+async def verify_email(email: str, token: str, request: Request = None, response: Response = None):
     """Verify user's email address using the token from the e-mail link.
 
-    A browser (Accept: text/html) gets a styled page (verify_page) with the same status code: 200 verified or
-    already verified, 400 for a link that cannot be used. Every other caller, and an in-process call with only
-    (email, token), gets the JSON answer / HTTPException exactly as before."""
+    A browser (verify_page.wants_html) gets a styled page (verify_page) with the same status code: 200 verified or
+    already verified, 400 for a link that cannot be used (also for a blank email or token, and, through
+    verify_email_validation_answer, for a link missing one). Every other caller, and an in-process call with only
+    (email, token), gets the JSON answer / HTTPException exactly as before. Over HTTP both carry Vary: Accept."""
     if not verify_page.wants_html(request):
-        return await _verify_email(email, token)
+        if response is not None:
+            response.headers.update(verify_page.VARY)
+        try:
+            return await _verify_email(email, token)
+        except HTTPException as e:
+            if request is not None:
+                e.headers = {**(e.headers or {}), **verify_page.VARY}
+            raise
+    if not email.strip() or not token.strip():
+        return verify_page.page_response("invalid")
     try:
         result = await _verify_email(email, token)
     except HTTPException as e:
@@ -246,6 +256,17 @@ async def verify_email(email: str, token: str, request: Request = None):
             return verify_page.page_response("invalid")
         raise
     return verify_page.page_response("already" if result["message"] == ALREADY_VERIFIED_MESSAGE else "verified")
+
+
+def verify_email_validation_answer(request: Request) -> Tuple[Optional[Response], Dict[str, str]]:
+    """For main.py's RequestValidationError handler. A request to verify_email that failed validation (its link was
+    cut off: email or token missing) -> (the "invalid" page, {}) for a browser; for any other caller (None, the extra
+    headers for FastAPI's usual 422: Vary: Accept), so its body stays exactly as before. Any other route: (None, {})."""
+    if request.scope.get("endpoint") is not verify_email:
+        return None, {}
+    if verify_page.wants_html(request):
+        return verify_page.page_response("invalid"), {}
+    return None, dict(verify_page.VARY)
 
 
 async def _verify_email(email: str, token: str) -> dict:

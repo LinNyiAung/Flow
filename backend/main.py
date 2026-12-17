@@ -59,7 +59,7 @@ from transaction_routes import router as transaction_router
 from account_routes import router as account_router
 from repeat_routes import router as repeat_router
 from goal_routes import router as goal_router
-from auth_routes import router as auth_router
+from auth_routes import router as auth_router, verify_email_validation_answer
 from budget_routes import router as budget_router
 from custom_insight_routes import router as custom_insight_router
 from report_routes import router as report_router
@@ -134,11 +134,12 @@ app.include_router(category_admin_router)
 app.include_router(money_router)
 app.include_router(broadcast_router)
 
-# The images of the account emails and of the verification page (backend/static/email/). Emails link them as
+# The images of the account emails and of the verification page (backend/static/email/ only). Emails link them as
 # {PUBLIC_BASE_URL}/static/email/<file>; the proxy forwards every path of the API's host here. Outside /api/, so the
 # maintenance gate never blocks them.
-app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")),
-          name="static")
+app.mount("/static/email",
+          StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "email")),
+          name="static-email")
 
 
 @app.on_event("startup")
@@ -278,12 +279,18 @@ async def request_validation_exception_handler(request: Request, exc: RequestVal
     are rendered as the strings "NaN" / "Infinity" / "-Infinity" and any other
     non-serialisable value is stringified.
     """
+    # The verification link opened in a browser but cut off (email or token missing): the "invalid" page, not JSON.
+    # Every other caller of that route gets the usual 422 below, plus Vary: Accept.
+    page, extra_headers = verify_email_validation_answer(request)
+    if page is not None:
+        return page
     errors = exc.errors()
     try:
         detail = json_safe(jsonable_encoder(errors))
     except Exception:
         detail = json_safe(errors)
-    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": detail})
+    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": detail},
+                        headers=extra_headers or None)
 
 
 def _pg_sqlstate(exc: BaseException) -> Optional[str]:

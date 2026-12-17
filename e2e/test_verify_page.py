@@ -8,6 +8,10 @@ Sections:
     token or an unknown address, as text/html with the security headers, the state's mascot, both languages' texts and
     never the address or the token. Without that header (or with Accept: application/json) the JSON answers are
     exactly as before.
+  negotiation -- the Accept header decides by q-value: text/html;q=0, JSON preferred over text/html, and */* alone
+    get the JSON; a real browser header gets the page; every answer (page, JSON 200/400, the 422) carries Vary:
+    Accept. A cut-off link (no token, no email, blank token) in a browser gets the 400 invalid page; an API call
+    without the parameters still gets FastAPI's 422 with the same body.
   static -- GET /static/email/<file>.png answers 200 image/png for every image the emails and the page use; no
     listing, an unknown file is 404.
   emails -- the verification email links the mascot under PUBLIC_BASE_URL, has the jade button and still the exact
@@ -131,6 +135,72 @@ def section_page():
         tf._cleanup_people(made)
 
 
+CHROME = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+
+
+def section_negotiation():
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    url = "/api/auth/verify-email"
+    try:
+        n, n_email, tok = tac._register(c, "vn", tag, made)
+        check(bool(n and tok), "negotiation: N registers and the link is in the outbox", bool(n and tok))
+        if not (n and tok):
+            return
+
+        def is_json(r, code, body):
+            return (r.status_code == code and r.headers.get("content-type", "").startswith("application/json")
+                    and r.json() == body)
+
+        r = c.get(url, params={"email": n_email, "token": tok}, headers={"Accept": "text/html;q=0"})
+        check(is_json(r, 200, {"message": tac.VERIFIED_OK}), "negotiation: Accept text/html;q=0 gets the JSON (and verifies)",
+              (r.status_code, r.headers.get("content-type")))
+        check(r.headers.get("vary") == "Accept", "negotiation: the JSON 200 carries Vary: Accept", r.headers.get("vary"))
+        r = c.get(url, params={"email": n_email, "token": tok}, headers={"Accept": "application/json, text/html;q=0.1"})
+        check(is_json(r, 200, {"message": tac.ALREADY}), "negotiation: JSON preferred over text/html gets the JSON",
+              (r.status_code, r.headers.get("content-type")))
+        r = c.get(url, params={"email": n_email, "token": tok}, headers={"Accept": "*/*"})
+        check(is_json(r, 200, {"message": tac.ALREADY}), "negotiation: Accept */* alone gets the JSON",
+              (r.status_code, r.headers.get("content-type")))
+        r = c.get(url, params={"email": n_email, "token": tok}, headers={"Accept": CHROME})
+        check(r.status_code == 200 and r.headers.get("content-type", "").startswith("text/html")
+              and 'src="/static/email/ko-toe-pwar-wave-happy.png"' in r.text,
+              "negotiation: a real browser Accept header gets the page", (r.status_code, r.headers.get("content-type")))
+        check(r.headers.get("vary") == "Accept", "negotiation: the page carries Vary: Accept", r.headers.get("vary"))
+        r = c.get(url, params={"email": n_email, "token": "wrong-" + tag})
+        check(is_json(r, 400, {"detail": tac.GENERIC_VERIFY_ERROR}) and r.headers.get("vary") == "Accept",
+              "negotiation: the JSON 400 carries Vary: Accept", (r.status_code, r.headers.get("vary")))
+
+        # A cut-off link: a browser gets the 400 invalid page; an API client the same 422 as before.
+        m, m_email, mtok = tac._register(c, "vm", tag, made)
+        for params, what in (({"email": m_email}, "no token"), ({"token": mtok}, "no email"),
+                             ({"email": m_email, "token": ""}, "a blank token")):
+            r = c.get(url, params=params, headers={"Accept": CHROME})
+            check(r.status_code == 400 and r.headers.get("content-type", "").startswith("text/html")
+                  and 'src="/static/email/ko-toe-pwar-oops-sad.png"' in r.text
+                  and all(r.headers.get(h) == v for h, v in SECURITY_HEADERS.items()) and r.headers.get("vary") == "Accept",
+                  f"negotiation: a browser link with {what} gets the 400 invalid page with the headers",
+                  (r.status_code, r.headers.get("content-type")))
+            check(mtok not in r.text and m_email not in r.text, f"negotiation: the {what} page echoes nothing")
+        check(db.sql("SELECT is_verified FROM users WHERE id = %s", m)[0]["is_verified"] is False and tac._row(m) is not None,
+              "negotiation: cut-off links verify nothing, M's link stays")
+        missing = {"type": "missing", "msg": "Field required", "input": None}
+        r = c.get(url, params={"email": m_email})
+        check(r.status_code == 422 and r.json() == {"detail": [{**missing, "loc": ["query", "token"]}]},
+              "negotiation: an API call without token still gets FastAPI's 422, same body", (r.status_code, r.text[:200]))
+        check(r.headers.get("vary") == "Accept", "negotiation: that 422 carries Vary: Accept", r.headers.get("vary"))
+        r = c.get(url)
+        check(r.status_code == 422 and r.json() == {"detail": [{**missing, "loc": ["query", "email"]},
+                                                               {**missing, "loc": ["query", "token"]}]},
+              "negotiation: an API call with neither still gets the same 422", (r.status_code, r.text[:200]))
+        r = c.get(url, params={"email": m_email, "token": mtok})
+        check(r.status_code == 200 and r.json() == {"message": tac.VERIFIED_OK}, "negotiation: M's full link still verifies",
+              r.status_code)
+    finally:
+        tf._cleanup_people(made)
+
+
 def section_static():
     c = httpx.Client(base_url=tf.BASE, timeout=60)
     for name in IMAGES:
@@ -141,6 +211,7 @@ def section_static():
               (r.status_code, r.headers.get("content-type"), len(r.content)))
     check(c.get("/static/email/").status_code == 404, "static: the folder is not listed")
     check(c.get("/static/email/no-such-file.png").status_code == 404, "static: an unknown file is 404")
+    check(c.get("/static/").status_code == 404, "static: only static/email is mounted")
 
 
 def section_emails():
@@ -187,7 +258,7 @@ def section_emails():
     check('<html lang="my">' in built["reset (my)"], "emails: the Myanmar reset email is marked lang=my")
 
 
-SECTIONS = {"page": section_page, "static": section_static, "emails": section_emails}
+SECTIONS = {"page": section_page, "negotiation": section_negotiation, "static": section_static, "emails": section_emails}
 
 
 def main():

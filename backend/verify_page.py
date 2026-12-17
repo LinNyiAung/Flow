@@ -132,10 +132,44 @@ def render(state: str) -> str:
 
 
 def page_response(state: str) -> HTMLResponse:
-    """The page for `state` with its status code (200, or 400 for a link that cannot be used) and the headers above."""
-    return HTMLResponse(render(state), status_code=STATES[state][0], headers=dict(SECURITY_HEADERS))
+    """The page for `state` with its status code (200, or 400 for a link that cannot be used), the headers above and
+    Vary: Accept (the same URL answers JSON to other callers)."""
+    return HTMLResponse(render(state), status_code=STATES[state][0], headers={**SECURITY_HEADERS, **VARY})
+
+
+VARY = {"Vary": "Accept"}
+HTML_TYPES = ("text/html", "application/xhtml+xml")
+
+
+def _accept_qualities(accept: str) -> Dict[str, float]:
+    """{media range: its best q} from an Accept header. A missing q is 1; an unreadable or out-of-range q is 0
+    (not acceptable), so a malformed header never turns into a web page."""
+    best: Dict[str, float] = {}
+    for item in accept.split(","):
+        parts = [p.strip() for p in item.split(";")]
+        media = parts[0].lower()
+        if not media:
+            continue
+        q = 1.0
+        for param in parts[1:]:
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    q = float(value.strip())
+                except ValueError:
+                    q = 0.0
+                if not 0.0 <= q <= 1.0:  # also catches nan
+                    q = 0.0
+        best[media] = max(q, best.get(media, 0.0))
+    return best
 
 
 def wants_html(request) -> bool:
-    """True when the caller asked for a web page (a browser sends Accept: text/html,...); never for a missing request."""
-    return request is not None and "text/html" in request.headers.get("accept", "").lower()
+    """True when the caller asked for a web page: the best q it gives text/html (or application/xhtml+xml) by name is
+    above 0 and above the q of application/json (0 when not named). Wildcards never count, so `*/*` alone (httpx,
+    Dart, curl) stays JSON, while a browser's `text/html,...,*/*;q=0.8` gets the page. False for a missing request."""
+    if request is None:
+        return False
+    q = _accept_qualities(request.headers.get("accept", ""))
+    html_q = max(q.get(t, 0.0) for t in HTML_TYPES)
+    return html_q > 0.0 and html_q > q.get("application/json", 0.0)
