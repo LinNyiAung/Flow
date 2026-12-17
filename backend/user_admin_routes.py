@@ -22,9 +22,11 @@ from admin_utils import log_admin_action, require_admin_or_super, require_super_
 from firebase_service import send_push
 from email_service import send_email_changed_email
 from models import CurrencyCode, NormalizedEmail
+from sql import auth_codes as auth_codes_db
 from sql import devices as devices_db
 from sql import notifications as notifications_db
 from sql import users as users_db
+from sql.db import transaction
 
 logger = logging.getLogger(__name__)
 
@@ -220,11 +222,10 @@ async def change_user_email(body: EmailBody, background_tasks: BackgroundTasks, 
         raise _conflict("email_taken", "Another account uses this email.")
     try:
         # A reset code or token issued before the correction must not finish a reset for the new address
-        # (the lockout time is kept so a lockout still holds).
-        await users_db.update_user(
-            user_id, email=new, password_reset_otp=None, password_reset_otp_expiry=None,
-            password_reset_token=None, password_reset_token_expiry=None,
-            password_reset_attempts=None, password_reset_attempts_since=None)
+        # (the lockout time is kept so a lockout still holds). One transaction, so the address and the codes change together.
+        async with transaction():
+            await users_db.update_user(user_id, email=new)
+            await auth_codes_db.forget_codes(user_id)
     except IntegrityError:
         raise _conflict("email_taken", "Another account uses this email.")
     await users_db.sign_out_everywhere(user_id)

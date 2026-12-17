@@ -1,17 +1,19 @@
-"""The in-flight sign-in secrets: verification links (and, later, reset codes and lockouts).
+"""The in-flight sign-in secrets: verification links, password-reset codes, reset tokens and lockouts (people and admins).
 
 Only hashes are stored, never a token or code. Using one is a single-use DELETE ... RETURNING plus the account update,
 in one transaction(): a second request with the same secret waits on the row lock, finds nothing, and changes nothing.
 """
-from datetime import datetime
-from typing import Any, Dict, Optional
+from datetime import UTC, datetime
+from typing import Any, Dict, Literal, Optional
+from uuid import uuid4
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.sql import func
 
 from sql.db import execute, fetch_one, transaction, write_returning
-from sql.tables import email_verifications, users
+from sql.docs import row_to_doc
+from sql.tables import admins, email_verifications, password_resets, users
 
 
 async def set_verification(user_id: str, token_hash: str, expires_at: datetime) -> None:
@@ -39,3 +41,111 @@ async def use_verification(user_id: str, token_hash: str, now: datetime) -> bool
             return False
         await execute(update(users).where(users.c.id == user_id).values(is_verified=True, verified_at=now))
         return True
+
+# ------------------------------------------------------------------ password resets (people and admins)
+Who = Literal["user", "admin"]
+
+
+def _owner(who: Who):
+    """The column naming whose row it is: password_resets.user_id for a person, .admin_id for an admin."""
+    return password_resets.c.user_id if who == "user" else password_resets.c.admin_id
+
+
+async def get_reset(who: Who, owner_id: str) -> Optional[Dict[str, Any]]:
+    """The owner's password_resets row (otp_hash, otp_expires_at, attempts, attempts_since, locked_until, token_hash,
+    token_expires_at, ...), or None."""
+    return await fetch_one(select(password_resets).where(_owner(who) == owner_id))
+
+
+async def store_code(who: Who, owner_id: str, otp_hash: str, otp_expires_at: datetime,
+                     new_window_at: Optional[datetime]) -> None:
+    """Make the owner's reset code (a new one replaces the old). With new_window_at the attempt window starts afresh
+    (attempts 0, since new_window_at, no lockout); without it the count, window and lockout stay. Never touches the
+    reset token. Raises IntegrityError when the owner no longer exists (the callers on a request path treat that as
+    "nothing to store")."""
+    owner = _owner(who)
+    stmt = pg_insert(password_resets).values(
+        id=str(uuid4()), **{owner.key: owner_id}, otp_hash=otp_hash, otp_expires_at=otp_expires_at, attempts=0,
+        attempts_since=new_window_at)
+    set_: Dict[str, Any] = {"otp_hash": stmt.excluded.otp_hash, "otp_expires_at": stmt.excluded.otp_expires_at}
+    if new_window_at is not None:
+        set_.update(attempts=0, attempts_since=new_window_at, locked_until=None)
+    await execute(stmt.on_conflict_do_update(index_elements=[owner], set_=set_))
+
+
+async def consume_attempt(who: Who, owner_id: str, now: datetime, max_attempts: int) -> Optional[Dict[str, Any]]:
+    """Count one code attempt in a single UPDATE, only while an unexpired code exists, attempts remain and no lockout
+    runs. Returns the updated row, or None when no attempt was allowed."""
+    stmt = (
+        update(password_resets).where(
+            _owner(who) == owner_id,
+            password_resets.c.otp_hash.is_not(None),
+            password_resets.c.otp_expires_at > now,
+            password_resets.c.attempts < max_attempts,
+            (password_resets.c.locked_until.is_(None)) | (password_resets.c.locked_until <= now),
+        )
+        .values(attempts=password_resets.c.attempts + 1)
+        .returning(*password_resets.c)
+    )
+    return await write_returning(stmt)
+
+
+async def lock_resets(who: Who, owner_id: str, until: datetime) -> None:
+    """Start the lockout: no code works until `until`, and the code that was out is gone."""
+    await execute(update(password_resets).where(_owner(who) == owner_id)
+                  .values(locked_until=until, otp_hash=None, otp_expires_at=None))
+
+
+async def store_reset_token(user_id: str, token_hash: str, expires_at: datetime) -> None:
+    """The person's code was right: keep the reset token, drop the code, the attempt count and window, the lockout.
+    Raises IntegrityError when the person no longer exists."""
+    stmt = pg_insert(password_resets).values(
+        id=str(uuid4()), user_id=user_id, token_hash=token_hash, token_expires_at=expires_at, attempts=0)
+    await execute(stmt.on_conflict_do_update(
+        index_elements=[password_resets.c.user_id],
+        set_={"token_hash": stmt.excluded.token_hash, "token_expires_at": stmt.excluded.token_expires_at,
+              "otp_hash": None, "otp_expires_at": None, "attempts": 0, "attempts_since": None,
+              "locked_until": None}))
+
+
+async def set_password_with_token(user_id: str, token_hash: str, password_hash: str, changed_at: datetime) -> bool:
+    """Single use: delete the reset row if it still holds this token, and only then set the password (bumping
+    password_version, which signs every device out). Completing a reset proves the person reads the inbox, so an
+    unverified account is verified too (verified_at is kept when already verified), and its verification link is
+    dropped. True when the password was set."""
+    async with transaction():
+        gone = await write_returning(
+            delete(password_resets)
+            .where(password_resets.c.user_id == user_id, password_resets.c.token_hash == token_hash)
+            .returning(password_resets.c.id))
+        if gone is None:
+            return False
+        await execute(update(users).where(users.c.id == user_id).values(
+            password=password_hash, password_changed_at=changed_at, password_version=users.c.password_version + 1,
+            is_verified=True, verified_at=func.coalesce(users.c.verified_at, changed_at)))
+        await execute(delete(email_verifications).where(email_verifications.c.user_id == user_id))
+        return True
+
+
+async def set_admin_password_with_code(admin_id: str, otp_hash: str, password_hash: str) -> Optional[Dict[str, Any]]:
+    """Single use: delete the admin's reset row if it still holds this code, and only then set the password
+    (bumping password_version). Returns the updated admin, or None. Keep in step with admins.change_password: both
+    set password, password_changed_at and password_version + 1."""
+    async with transaction():
+        gone = await write_returning(
+            delete(password_resets)
+            .where(password_resets.c.admin_id == admin_id, password_resets.c.otp_hash == otp_hash)
+            .returning(password_resets.c.id))
+        if gone is None:
+            return None
+        return row_to_doc(await write_returning(
+            update(admins).where(admins.c.id == admin_id)
+            .values(password=password_hash, password_changed_at=datetime.now(UTC),
+                    password_version=admins.c.password_version + 1)
+            .returning(*admins.c)))
+
+
+async def forget_codes(user_id: str) -> None:
+    """Drop the person's pending code, reset token, attempt count and window; a running lockout stays."""
+    await execute(update(password_resets).where(password_resets.c.user_id == user_id).values(
+        otp_hash=None, otp_expires_at=None, token_hash=None, token_expires_at=None, attempts=0, attempts_since=None))

@@ -61,13 +61,6 @@ users = Table(
     Column("is_verified", Boolean, nullable=False, server_default=text("false")),
     Column("verified_at", TS),
     Column("verified_via", Text),
-    Column("password_reset_otp", Text),  # HMAC of the OTP, never the code itself
-    Column("password_reset_otp_expiry", TS),
-    Column("password_reset_attempts", Integer),
-    Column("password_reset_attempts_since", TS),
-    Column("password_reset_locked_until", TS),
-    Column("password_reset_token", Text),  # sha256 of the reset token
-    Column("password_reset_token_expiry", TS),
     Column("suspended_at", TS),  # set while an admin has the account suspended; NULL otherwise
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)
@@ -736,12 +729,6 @@ admins = Table(
     Column("password_version", Integer, nullable=False, server_default="0"),
     Column("password_changed_at", TS),
     Column("last_login", TS),
-    # Forgotten-password reset, the same shape as the users' (the code is hashed; 5 wrong codes lock for 30 minutes).
-    Column("password_reset_otp", Text),
-    Column("password_reset_otp_expiry", TS),
-    Column("password_reset_attempts", Integer),
-    Column("password_reset_attempts_since", TS),
-    Column("password_reset_locked_until", TS),
     Column("created_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("role IN ('super_admin','admin','moderator')", name="role"),
 )
@@ -755,6 +742,30 @@ email_verifications = Table(
     Column("token_hash", Text, nullable=False),
     Column("expires_at", TS, nullable=False),
     Column("created_at", TS, nullable=False, server_default=func.now()),  # when this link was made
+)
+
+# A password reset in flight, or a lockout still running, for one person OR one admin. The code is an HMAC and the
+# reset token a sha256, never the values themselves. The lockout lives here because it must outlive the code it
+# locked; a row kept only for an ended lockout is harmless (the next request starts a fresh window).
+password_resets = Table(
+    "password_resets", metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE")),
+    Column("admin_id", Text, ForeignKey("admins.id", ondelete="CASCADE")),
+    Column("otp_hash", Text),
+    Column("otp_expires_at", TS),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("attempts_since", TS),
+    Column("locked_until", TS),
+    Column("token_hash", Text),
+    Column("token_expires_at", TS),
+    UniqueConstraint("user_id"),
+    UniqueConstraint("admin_id"),
+    CheckConstraint("(user_id IS NULL) <> (admin_id IS NULL)", name="one_owner"),
+    CheckConstraint("(otp_hash IS NULL) = (otp_expires_at IS NULL)", name="otp_pair"),
+    CheckConstraint("(token_hash IS NULL) = (token_expires_at IS NULL)", name="token_pair"),
+    CheckConstraint("admin_id IS NULL OR token_hash IS NULL", name="admin_no_token"),  # an admin's code sets the password
+    CheckConstraint("attempts >= 0", name="attempts_nonnegative"),
 )
 
 admin_action_logs = Table(
