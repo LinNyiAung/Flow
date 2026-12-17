@@ -126,13 +126,15 @@ def _arow(aid):
 
 
 def _mail_count(email):
-    """How many mails the stub's SMTP outbox holds for `email`."""
+    """How many password-reset-code mails the stub's SMTP outbox holds for `email`. Only those: the welcome mail of a
+    just-registered person can land late (a cold stub), and counting it made a new code look arrived before it was."""
     path = os.path.join(tapi.HERE, "outbox.jsonl")
     n = 0
     if os.path.exists(path):
         for line in open(path, encoding="utf-8"):
             rec = json.loads(line)
-            if rec.get("kind") == "smtp" and f"To: {email} " in " ".join(rec.get("args", [])):
+            text = " ".join(rec.get("args", []))
+            if rec.get("kind") == "smtp" and f"To: {email} " in text and "Password Reset Code" in text:
                 n += 1
     return n
 
