@@ -30,7 +30,6 @@ import test_family as tf  # noqa: E402  (_registrar, _cleanup_people, _code, _ba
 db = tf.db
 failures = 0
 
-REVISION = "d4f8b2a6c9e1"
 BEFORE = "c3e7a1f5b9d2"
 
 
@@ -885,7 +884,8 @@ def section_lifecycle():
 def section_migration():
     with t.connect() as conn:
         at_head = t.current_revision(conn)
-        check(at_head == REVISION, "migration: the e2e database is at the book_deletions revision", at_head)
+        check(at_head not in (None, BEFORE), "migration: the e2e database is at or past the book_deletions revision",
+              at_head)
         try:
             ok, out = t.alembic("downgrade", BEFORE)
             check(ok and t.current_revision(conn) == BEFORE and "book_deletions" not in t.table_names(conn),

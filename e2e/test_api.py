@@ -58,10 +58,6 @@ def iso(d):
     return d.isoformat().replace("+00:00", "Z")
 
 
-def verify_field(u):
-    return next((k for k in u if "verif" in k and "token" in k), None)
-
-
 def latest_otp(email):
     """Read the most recent OTP mailed to `email` from the stubbed SMTP outbox."""
     import re as _re
@@ -79,11 +75,25 @@ def latest_otp(email):
     return code
 
 
+def current_verify_token(email):
+    """The token of the person's current verification link: the outbox's latest mail whose sha256 is the stored hash
+    (the mail is sent after the response, and an earlier account with this address may have left an older mail)."""
+    import hashlib
+    stored = (db.sql("SELECT token_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)",
+                     email) or [{}])[0].get("token_hash")
+    tok = None
+    for _ in range(40):
+        tok = latest_verify_token(email)
+        if tok and hashlib.sha256(tok.encode()).hexdigest() == stored:
+            return tok
+        time.sleep(0.25)
+    return tok
+
+
 def register_verified(name, email, pw):
     r = c.post("/api/auth/register", json={"name": name, "email": email, "password": pw})
     assert r.status_code == 200, r.text
-    u = db.users.find_one({"email": email})
-    r2 = c.get("/api/auth/verify-email", params={"email": email, "token": u[verify_field(u)]})
+    r2 = c.get("/api/auth/verify-email", params={"email": email, "token": current_verify_token(email)})
     r3 = c.post("/api/auth/login", json={"email": email, "password": pw})
     assert r3.status_code == 200, r3.text
     return r3.json()["access_token"], r3.json()["user"]["id"], r.json()["access_token"], r2
@@ -125,10 +135,9 @@ def t_auth():
         time.sleep(0.1)
     ok("verification email produced (stubbed SMTP)", "verify-email" in out, "no smtp record")
 
-    u = db.users.find_one({"email": email})
     r = c.get("/api/auth/verify-email", params={"email": email, "token": "wrong"})
     ok("verify with wrong token rejected", r.status_code >= 400, r.status_code)
-    r = c.get("/api/auth/verify-email", params={"email": email, "token": u[verify_field(u)]})
+    r = c.get("/api/auth/verify-email", params={"email": email, "token": latest_verify_token(email)})
     ok("verify-email", r.status_code == 200, r.text[:200])
 
     plus = "bob+flow@example.com"

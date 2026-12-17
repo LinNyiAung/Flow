@@ -129,6 +129,12 @@ def _row(aid):
     return db.sql("SELECT * FROM admins WHERE id = %s", aid)[0]
 
 
+def _reset_row(aid):
+    """The admin's password_resets row (otp_hash, otp_expires_at, attempts, attempts_since, locked_until, ...), or {}."""
+    rows = db.sql("SELECT * FROM password_resets WHERE admin_id = %s", aid)
+    return rows[0] if rows else {}
+
+
 def _logs(action, admin_email):
     return db.sql("SELECT admin_email, details FROM admin_action_logs WHERE action = %s AND lower(admin_email) = %s",
                   action, admin_email.lower())
@@ -176,10 +182,10 @@ def section_reset():
               "reset: the mail has the fixed heading and intro", body[:200])
         code = _admin_code(email)
         check(code is not None and re.fullmatch(r"\d{6}", code) is not None, "reset: the mailed code is 6 digits")
-        row = _row(aid)
-        check(row["password_reset_otp"] and code not in row["password_reset_otp"]
-              and row["password_reset_otp_expiry"] is not None
-              and 540 <= (row["password_reset_otp_expiry"] - datetime.now(UTC)).total_seconds() <= 601,
+        row = _reset_row(aid)
+        check(row.get("otp_hash") and code not in row["otp_hash"]
+              and row["otp_expires_at"] is not None
+              and 540 <= (row["otp_expires_at"] - datetime.now(UTC)).total_seconds() <= 601,
               "reset: the code is stored hashed and expires in 10 minutes")
 
         ghost = f"{PREFIX}ghost-{uuid.uuid4().hex[:8]}@example.com"
@@ -208,10 +214,7 @@ def section_reset():
               "reset: the old password no longer works")
         logs = _logs("admin_password_reset", email)
         check(len(logs) == 1 and logs[0]["details"] == "via emailed code", "reset: logged once as admin_password_reset", str(logs))
-        row = _row(aid)
-        check(all(row[k] is None for k in ("password_reset_otp", "password_reset_otp_expiry", "password_reset_attempts",
-                                           "password_reset_attempts_since", "password_reset_locked_until")),
-              "reset: the reset fields are null afterwards", str({k: v for k, v in row.items() if k.startswith("password_reset")}))
+        check(_reset_row(aid) == {}, "reset: the admin has no password_resets row afterwards")
         r = _reset(c, email, code, "another123")
         check(r.status_code == 400 and r.json() == {"detail": BAD_CODE}, "reset: the same code does not work twice",
               f"{r.status_code} {r.text[:200]}")
@@ -227,7 +230,7 @@ def section_reset():
         r = _reset(c, email_w, code_w)
         check(r.status_code == 400 and r.json() == {"detail": BAD_CODE}, "reset: after 5 wrong codes the right one is 400 too",
               f"{r.status_code} {r.text[:200]}")
-        until = _row(aid_w)["password_reset_locked_until"]
+        until = _reset_row(aid_w).get("locked_until")
         ahead = (until - datetime.now(UTC)).total_seconds() if until else None
         check(ahead is not None and 29 * 60 <= ahead <= 30 * 60 + 5, "reset: the lock runs about 30 minutes ahead", str(ahead))
         check(c.post("/api/admin/login", json={"email": email_w, "password": ADMIN_PW}).status_code == 200,
@@ -235,7 +238,7 @@ def section_reset():
 
         # ---- an old code
         aid_x, email_x, code_x = _requested_admin(c, made_admins)
-        db.sql("UPDATE admins SET password_reset_otp_expiry = now() - interval '1 minute' WHERE id = %s", aid_x)
+        db.sql("UPDATE password_resets SET otp_expires_at = now() - interval '1 minute' WHERE admin_id = %s", aid_x)
         r = _reset(c, email_x, code_x)
         check(r.status_code == 400 and r.json() == {"detail": BAD_CODE}, "reset: a code past its 10 minutes is 400",
               f"{r.status_code} {r.text[:200]}")
@@ -248,8 +251,8 @@ def section_reset():
         r = _reset(c, email_p, code_p, "newpass123", confirm="newpass124")
         check(r.status_code == 400 and r.json() == {"detail": "New passwords do not match"},
               "reset: mismatched passwords are 400 with the admin message", f"{r.status_code} {r.text[:200]}")
-        row = _row(aid_p)
-        check(row["password_reset_otp"] is not None and not row["password_reset_attempts"],
+        row = _reset_row(aid_p)
+        check(row.get("otp_hash") is not None and not row["attempts"],
               "reset: the password checks left the code and its attempt count alone")
         r = _reset(c, email_p, code_p)
         check(r.status_code == 200, "reset: the same code then works with good passwords", f"{r.status_code} {r.text[:200]}")
@@ -262,19 +265,21 @@ def section_reset():
         r = _request(c, shared)
         _wait_mails(shared, 1, SUBJECT)
         code_s = _admin_code(shared)
-        admin_before = {k: v for k, v in _row(aid_s).items() if k.startswith("password_reset")}
+        admin_before = _reset_row(aid_s)
         r = c.post("/api/auth/forgot-password/request-otp", json={"email": shared})
         time.sleep(1.5)
-        admin_after = {k: v for k, v in _row(aid_s).items() if k.startswith("password_reset")}
-        urow = db.sql("SELECT password, password_reset_otp FROM users WHERE id = %s", person["id"])[0]
-        check(r.status_code == 200 and urow["password_reset_otp"] is not None,
+        admin_after = _reset_row(aid_s)
+        urow = db.sql("SELECT u.password, r.otp_hash FROM users u LEFT JOIN password_resets r ON r.user_id = u.id "
+                      "WHERE u.id = %s", person["id"])[0]
+        check(r.status_code == 200 and urow["otp_hash"] is not None,
               "reset: the person's own request sets the person's code", f"{r.status_code}")
-        check(admin_before == admin_after and admin_after["password_reset_otp"] is not None,
+        check(admin_before == admin_after and admin_after.get("otp_hash") is not None,
               "reset: the person's request leaves the admin's reset fields unchanged")
         r = _reset(c, shared, code_s, "sharedpass1")
         check(r.status_code == 200, "reset: the admin's code resets the admin", f"{r.status_code} {r.text[:200]}")
-        urow2 = db.sql("SELECT password, password_reset_otp, password_version FROM users WHERE id = %s", person["id"])[0]
-        check(urow2["password"] == urow["password"] and urow2["password_reset_otp"] == urow["password_reset_otp"],
+        urow2 = db.sql("SELECT u.password, r.otp_hash, u.password_version FROM users u "
+                       "LEFT JOIN password_resets r ON r.user_id = u.id WHERE u.id = %s", person["id"])[0]
+        check(urow2["password"] == urow["password"] and urow2["otp_hash"] == urow["otp_hash"],
               "reset: the admin's reset leaves the person's password and code unchanged")
         check(c.post("/api/auth/login", json={"email": shared, "password": PW}).status_code == 200,
               "reset: the person still signs in with the old password")
@@ -364,7 +369,8 @@ def section_reset():
         check(out["hourly"][:2] == (False, "hourly_limit") and wait is not None and 590 <= wait <= 601,
               "reset: in-process, five sends within the hour give hourly_limit with its retry time", str(out["hourly"]))
         until = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=20)
-        db.sql("UPDATE admins SET password_reset_locked_until = %s WHERE id = %s", until, aid_i)
+        db.sql("INSERT INTO password_resets (id, admin_id, locked_until) VALUES (gen_random_uuid()::text, %s, %s) "
+               "ON CONFLICT (admin_id) DO UPDATE SET locked_until = EXCLUDED.locked_until", aid_i, until)
 
         async def locked():
             from fastapi import BackgroundTasks

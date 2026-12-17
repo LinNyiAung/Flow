@@ -8,6 +8,12 @@ Import this BEFORE any backend module. It:
 With E2E_FAKE_AI=1 the three AI clients answer with canned replies and can be made to fail on demand:
 set_fake_ai(claude="billing") writes FAKE_CONTROL, which every fake call re-reads (so it also steers a
 separately running server). Without E2E_FAKE_AI every AI call raises AIStubError.
+
+A pause point for races: arm_pause(entry_id) writes PAUSE_CONTROL; patch_loaded_modules() wraps moves.payer_move so that
+the next call for that entry (it runs in the edit and delete routes after their read and before the money lock) writes
+"paused" and waits until the state changes (release_pause()) or PAUSE_MAX_S passes, then returns the real answer. A test
+starts a request, wait_paused(entry_id), sends the competing request, release_pause(), and reads the first answer.
+clear_pause() removes the file. Production never imports this module, so it has no such hook.
 """
 import asyncio
 import json
@@ -146,6 +152,71 @@ def _write_control(data):
     for attempt in range(20):  # atomic replace; on Windows a concurrent reader can briefly lock the target
         try:
             os.replace(tmp, FAKE_CONTROL)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            __import__("time").sleep(0.01)
+
+
+def _write_json_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    for attempt in range(20):  # atomic replace; on Windows a concurrent reader can briefly lock the target
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            __import__("time").sleep(0.01)
+
+
+# ---- pause point (races): {"entry_id": str, "state": "armed" | "paused" | "released"} ----
+PAUSE_CONTROL = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".data", "pause.json")
+PAUSE_MAX_S = 15.0  # a held request lets go by itself after this long, so a broken test cannot hang the stub
+
+
+def _read_pause():
+    try:
+        with open(PAUSE_CONTROL, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def arm_pause(entry_id: str) -> None:
+    """The next moves.payer_move call for this entry holds until release_pause()."""
+    _write_json_atomic(PAUSE_CONTROL, {"entry_id": entry_id, "state": "armed"})
+
+
+def wait_paused(entry_id: str, timeout: float = 10.0) -> bool:
+    """True once a request is held at the pause point for this entry."""
+    import time
+    end = time.time() + timeout
+    while time.time() < end:
+        data = _read_pause()
+        if data.get("entry_id") == entry_id and data.get("state") == "paused":
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def release_pause() -> None:
+    data = _read_pause()
+    if data:
+        _write_json_atomic(PAUSE_CONTROL, {**data, "state": "released"})
+
+
+def clear_pause() -> None:
+    for attempt in range(20):
+        try:
+            os.remove(PAUSE_CONTROL)
+            return
+        except FileNotFoundError:
             return
         except PermissionError:
             if attempt == 19:
@@ -719,6 +790,26 @@ def patch_loaded_modules():
         tokens = list(k.get("fcm_tokens", a[0] if a else []) or [])
         record("fcm_multicast", n=len(tokens), title=k.get("title", a[1] if len(a) > 1 else None), tokens=tokens)
         return _result(tokens)
+
+    # The pause point: transaction_routes calls it as moves.payer_move (through its `family_payments` alias of the
+    # module), so wrapping the attribute on the module is seen by its lookup at call time.
+    import moves
+    if not getattr(moves.payer_move, "_e2e_pause", False):
+        real_payer_move = moves.payer_move
+
+        async def paused_payer_move(book, entry):
+            result = await real_payer_move(book, entry)
+            control = _read_pause()
+            if control.get("state") == "armed" and control.get("entry_id") == entry.get("_id"):
+                _write_json_atomic(PAUSE_CONTROL, {**control, "state": "paused"})
+                waited = 0.0
+                while _read_pause().get("state") == "paused" and waited < PAUSE_MAX_S:
+                    await asyncio.sleep(0.05)
+                    waited += 0.05
+            return result
+
+        paused_payer_move._e2e_pause = True
+        moves.payer_move = paused_payer_move
 
     for mod in list(sys.modules.values()):
         f = getattr(mod, "__file__", "") or ""

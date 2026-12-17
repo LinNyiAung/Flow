@@ -217,37 +217,6 @@ async def delete_user(user_id: str) -> int:
     return await execute(delete(users).where(users.c.id == user_id))
 
 
-# ------------------------------------------------------------------ atomic flows
-async def mark_verified(user_id: str, token: str, now: datetime) -> bool:
-    """Verify only if the stored token is still the one that was checked."""
-    return await update_user(user_id, users.c.verification_token == token, is_verified=True, verified_at=now,
-                             verification_token=None, verification_token_expires_at=None) > 0
-
-
-async def consume_reset_attempt(user_id: str, now: datetime, max_attempts: int) -> Optional[Dict[str, Any]]:
-    """Count one OTP attempt, only while an unexpired OTP exists, attempts remain and the
-    account isn't locked. Returns the updated user, or None if no attempt was allowed."""
-    return await update_user_returning(
-        user_id,
-        users.c.password_reset_otp.isnot(None),
-        users.c.password_reset_otp_expiry > now,
-        or_(users.c.password_reset_attempts.is_(None), users.c.password_reset_attempts < max_attempts),
-        or_(users.c.password_reset_locked_until.is_(None), users.c.password_reset_locked_until <= now),
-        password_reset_attempts=func.coalesce(users.c.password_reset_attempts, 0) + 1,
-    )
-
-
-async def reset_password_with_token(user_id: str, token_hash: str, password_hash: str, changed_at: datetime) -> bool:
-    """Single use: succeeds only if the reset token is still the validated one. Completing a reset proves the person
-    reads the e-mail's inbox, so an unverified account is verified too (verified_at is kept when already verified)."""
-    return await update_user(user_id, users.c.password_reset_token == token_hash,
-                             password=password_hash, password_changed_at=changed_at,
-                             password_version=users.c.password_version + 1,
-                             is_verified=True,
-                             verified_at=func.coalesce(users.c.verified_at, changed_at),
-                             password_reset_token=None, password_reset_token_expiry=None) > 0
-
-
 async def suspend(user_id: str, reason: str, admin_id: str, now: datetime) -> bool:
     """Suspend the account (one conditional UPDATE); False when it is already suspended or does not exist."""
     return await update_user(user_id, users.c.suspended_at.is_(None), suspended_at=now,

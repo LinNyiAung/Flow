@@ -189,8 +189,8 @@ def section_guard():
         time.sleep(1)  # the mails are sent in a background task
         check(_mails_to(p["email"]) == before, "guard: no mail is sent to a suspended person",
               f"{before} -> {_mails_to(p['email'])}")
-        otp_row = db.sql("SELECT password_reset_otp, verification_token FROM users WHERE id = %s", p["id"])[0]
-        check(otp_row["password_reset_otp"] is None, "guard: no reset code was stored for a suspended person")
+        otp_rows = db.sql("SELECT otp_hash FROM password_resets WHERE user_id = %s AND otp_hash IS NOT NULL", p["id"])
+        check(not otp_rows, "guard: no password_resets row with an otp_hash for the suspended person")
         db.sql("UPDATE users SET is_verified = true WHERE id = %s", p["id"])
 
         async def lift():
@@ -497,14 +497,16 @@ def section_recovery():
 
         # locked
         until = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=20)
-        db.sql("UPDATE users SET password_reset_locked_until = %s WHERE id = %s", until, uid)
+        db.sql("INSERT INTO password_resets (id, user_id, locked_until) VALUES (gen_random_uuid()::text, %s, %s) "
+               "ON CONFLICT (user_id) DO UPDATE SET locked_until = EXCLUDED.locked_until", uid, until)
         r = c.post(url + "/reset-code", headers=ah)
         d = _detail(r) or {}
         got = datetime.fromisoformat(d["retry_at"]) if d.get("retry_at") else None
         check(r.status_code == 409 and d.get("reason") == "locked" and got is not None
               and abs((got - until).total_seconds()) < 1,
               "recovery: a locked account is 409 locked with the lock time", f"{r.status_code} {r.text[:300]}")
-        db.sql("UPDATE users SET password_reset_locked_until = NULL WHERE id = %s", uid)
+        db.sql("INSERT INTO password_resets (id, user_id, locked_until) VALUES (gen_random_uuid()::text, %s, NULL) "
+               "ON CONFLICT (user_id) DO UPDATE SET locked_until = NULL", uid)
 
         # suspended: nothing sent, retry_at null
         s_user = _person(c, made_users, "recsusp")

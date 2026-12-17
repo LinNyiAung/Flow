@@ -85,9 +85,12 @@ Map<String, dynamic> _txJson({
     };
 
 /// Answers the requests the add / edit screens and the move detail make;
-/// [undo] answers `DELETE /api/moves/*`.
+/// [undo] answers `DELETE /api/moves/*`, [put] and [del] answer `PUT` and
+/// `DELETE /api/transactions/*`.
 Future<http.Response> Function(http.Request) _server({
   http.Response Function()? undo,
+  http.Response Function()? put,
+  http.Response Function()? del,
 }) {
   return (request) async {
     final path = request.url.path;
@@ -98,7 +101,11 @@ Future<http.Response> Function(http.Request) _server({
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       return _json(_txJson(forWhom: List<String>.from(body['for_whom'] as List? ?? const [])));
     }
+    if (path.startsWith('/api/transactions/') && request.method == 'DELETE' && del != null) {
+      return del();
+    }
     if (path.startsWith('/api/transactions/') && request.method == 'PUT') {
+      if (put != null) return put();
       return _json(_txJson(id: path.split('/').last));
     }
     if (path.startsWith('/api/categories/')) {
@@ -1148,6 +1155,50 @@ void main() {
       await tester.tap(_inBar(find.text(_en.save)));
       await tester.pumpAndSettle();
       expect(_bodyOf(_sent('PUT', '/api/transactions/').single)['for_whom'], ['m3', 'p1']);
+    });
+  });
+
+  group('an entry changed meanwhile', () {
+    Future<void> openEdit(WidgetTester tester, void Function(Object?) onResult) async {
+      await _pump(tester, (_) => EditTransactionScreen(transaction: _entry(addedBy: _byMe)),
+          family: _Family(_overview()), books: BookModeProvider(), onResult: onResult);
+    }
+
+    testWidgets('Save: the message shows, the screen closes with changedResult', (tester) async {
+      _respond = _server(put: () => _refusal(409, 'entry_changed'));
+      Object? result = 'open';
+      await openEdit(tester, (r) => result = r);
+
+      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.pumpAndSettle();
+      expect(find.text('server says entry_changed'), findsOneWidget);
+      expect(result, EditTransactionScreen.changedResult);
+      expect(find.byType(EditTransactionScreen), findsNothing);
+    });
+
+    testWidgets('Delete: the message shows, the sheet and screen close with changedResult', (tester) async {
+      _respond = _server(del: () => _refusal(409, 'entry_changed'));
+      Object? result = 'open';
+      await openEdit(tester, (r) => result = r);
+
+      await _tapAndSettle(tester, _inBar(find.byIcon(Icons.delete_outline_rounded)));
+      await _tapAndSettle(tester, find.widgetWithText(FilledButton, _en.delete));
+      expect(find.text('server says entry_changed'), findsOneWidget);
+      expect(find.text(_en.deleteConfirmMessage), findsNothing);
+      expect(find.byType(EditTransactionScreen), findsNothing);
+      expect(result, EditTransactionScreen.changedResult);
+    });
+
+    testWidgets('any other refusal: the message, and the screen stays open', (tester) async {
+      _respond = _server(put: () => _refusal(403, 'not_allowed'));
+      Object? result = 'open';
+      await openEdit(tester, (r) => result = r);
+
+      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.pumpAndSettle();
+      expect(find.text('server says not_allowed'), findsWidgets);
+      expect(result, 'open');
+      expect(_inBar(find.text(_en.save)), findsOneWidget);
     });
   });
 

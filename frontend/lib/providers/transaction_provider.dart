@@ -27,6 +27,7 @@ class TransactionProvider with ChangeNotifier {
   // background fetches (e.g. Home's refresh), so a form screen reads this one
   // to report why *its* save failed.
   String? _writeError;
+  String? _writeErrorCode;
 
   List<Transaction> get transactions => _transactions;
   List<Transaction> get weekOutflows => _weekOutflows;
@@ -34,6 +35,10 @@ class TransactionProvider with ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get error => _error;
   String? get writeError => _writeError;
+
+  /// The server's `detail.code` of the last failed update/delete (e.g.
+  /// `entry_changed`), or null. Decide from this, never from [writeError].
+  String? get writeErrorCode => _writeErrorCode;
 
   /// Clears all per-user state (called on logout / user switch).
   void reset() {
@@ -44,6 +49,7 @@ class TransactionProvider with ChangeNotifier {
     _isLoading = false;
     _error = null;
     _writeError = null;
+    _writeErrorCode = null;
     notifyListeners();
   }
 
@@ -61,8 +67,9 @@ class TransactionProvider with ChangeNotifier {
 
   // Error state for create/update/delete: sets both the shared [error] (kept
   // for existing listeners) and [writeError].
-  void _setWriteError(String? error) {
+  void _setWriteError(String? error, {String? code}) {
     _writeError = error;
+    _writeErrorCode = error == null ? null : code;
     _setError(error);
   }
 
@@ -178,7 +185,7 @@ Future<bool> updateTransaction({
     _setLoading(false);
     return true;
   } catch (e) {
-    _setWriteError(e.toString().replaceAll('Exception: ', ''));
+    _setWriteError(e.toString().replaceAll('Exception: ', ''), code: e is ApiException ? e.code : null);
     _setLoading(false);
     return false;
   }
@@ -200,7 +207,7 @@ Future<bool> updateTransaction({
       _setLoading(false);
       return true;
     } catch (e) {
-      _setWriteError(e.toString().replaceAll('Exception: ', ''));
+      _setWriteError(e.toString().replaceAll('Exception: ', ''), code: e is ApiException ? e.code : null);
       _setLoading(false);
       return false;
     }

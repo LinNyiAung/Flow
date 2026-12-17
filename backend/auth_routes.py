@@ -46,6 +46,7 @@ import app_control
 import tunables
 from plans.access import effective_plan, is_trial, user_language
 from plans.catalog import PAID_PLANS
+from sql import auth_codes as auth_codes_db
 from sql import books as books_db
 from sql import devices as devices_db
 from sql import plan_periods as periods_db
@@ -162,6 +163,11 @@ def _hash_otp(user_id: str, otp: str) -> str:
     return hmac.new(key, f"{user_id}:{otp}".encode(), hashlib.sha256).hexdigest()
 
 
+def _hash_token(token: str) -> str:
+    """sha256 (lowercase hex) of a link or reset token: what the database keeps instead of the token."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def _safe_equals(a: Optional[str], b: Optional[str]) -> bool:
     if not a or not b:
         return False
@@ -198,14 +204,13 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
         "language": "en",
         "created_at": now,
         "is_verified": False,
-        "verification_token": verification_token,
-        "verification_token_expires_at": now + VERIFICATION_TOKEN_TTL,
     }
 
     try:
-        async with transaction():  # the person and their personal book, or neither
+        async with transaction():  # the person, their personal book and their link, or none
             await users_db.insert_user(new_user)
             await books_db.create_personal_book(user_id)
+            await auth_codes_db.set_verification(user_id, _hash_token(verification_token), now + VERIFICATION_TOKEN_TTL)
     except IntegrityError:
         # Lost a race with a concurrent registration of the same address (unique
         # case-insensitive index email_unique_ci).
@@ -233,16 +238,24 @@ async def verify_email(email: str, token: str):
     if user.get("is_verified") is True:
         return {"message": "Email is already verified. You can log in."}
 
-    stored_token = user.get("verification_token")
-    if not _safe_equals(stored_token, token):
+    token_hash = _hash_token(token)
+    row = await auth_codes_db.get_verification(user["_id"])
+    if row is None or not _safe_equals(row["token_hash"], token_hash):
+        # The same link clicked twice at once: the other request may have verified the person since the first read.
+        again = await users_db.get_user(user["_id"])
+        if again and again.get("is_verified") is True:
+            return {"message": "Email is already verified. You can log in."}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    # Legacy tokens issued before expiry tracking have no expiry and remain valid.
-    expires_at = ensure_utc_datetime(user.get("verification_token_expires_at"))
-    if expires_at is not None and datetime.now(UTC) > expires_at:
+    if datetime.now(UTC) > ensure_utc_datetime(row["expires_at"]):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    await users_db.mark_verified(user["_id"], stored_token, datetime.now(UTC))
+    if not await auth_codes_db.use_verification(user["_id"], token_hash, datetime.now(UTC)):
+        # The link was replaced (a resend) or used between the check and the use: nothing was verified by this request.
+        again = await users_db.get_user(user["_id"])
+        if again and again.get("is_verified") is True:
+            return {"message": "Email is already verified. You can log in."}
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
     return {"message": "Email verified successfully! Your account is now active."}
 
@@ -263,11 +276,11 @@ async def resend_verification_email(request: ResendVerificationRequest, backgrou
     user = await find_user_by_email(email)
     if user and user.get("is_verified") is not True and not account_guard.is_suspended(user):
         verification_token = secrets.token_urlsafe(32)
-        await users_db.update_user(
-            user["_id"],
-            verification_token=verification_token,
-            verification_token_expires_at=datetime.now(UTC) + VERIFICATION_TOKEN_TTL,
-        )
+        try:
+            await auth_codes_db.set_verification(
+                user["_id"], _hash_token(verification_token), datetime.now(UTC) + VERIFICATION_TOKEN_TTL)
+        except IntegrityError as e:
+            auth_codes_db.ignore_vanished_owner(e, user["_id"])  # deleted meanwhile: the answer stays the generic one
         background_tasks.add_task(send_verification_email, user["email"], verification_token)
 
     return generic
@@ -352,7 +365,8 @@ async def issue_reset_code(user: dict, background_tasks: BackgroundTasks) -> Res
         return ResetCodeResult(False, "suspended", None)  # a suspended person gets no code
 
     now = datetime.now(UTC)
-    locked_until = ensure_utc_datetime(user.get("password_reset_locked_until"))
+    row = await auth_codes_db.get_reset("user", user["_id"])
+    locked_until = ensure_utc_datetime(row.get("locked_until")) if row else None
     if locked_until is not None and locked_until > now:
         return ResetCodeResult(False, "locked", locked_until)
 
@@ -363,19 +377,19 @@ async def issue_reset_code(user: dict, background_tasks: BackgroundTasks) -> Res
         return ResetCodeResult(False, reason, now + timedelta(seconds=wait))
 
     otp = str(secrets.randbelow(900000) + 100000)
-    set_fields = {
-        "password_reset_otp": _hash_otp(user["_id"], otp),
-        "password_reset_otp_expiry": now + OTP_TTL,
-    }
 
     # Start a fresh attempt window only if the previous one has elapsed (or a lock expired)
-    window_start = ensure_utc_datetime(user.get("password_reset_attempts_since"))
-    if locked_until is not None or window_start is None or now - window_start > OTP_LOCKOUT:
-        set_fields["password_reset_attempts"] = 0
-        set_fields["password_reset_attempts_since"] = now
-        set_fields["password_reset_locked_until"] = None
-
-    await users_db.update_user(user["_id"], **set_fields)
+    window_start = ensure_utc_datetime(row.get("attempts_since")) if row else None
+    fresh = locked_until is not None or window_start is None or now - window_start > OTP_LOCKOUT
+    try:
+        written = await auth_codes_db.store_code("user", user["_id"], _hash_otp(user["_id"], otp), now + OTP_TTL,
+                                                 now if fresh else None)
+    except IntegrityError as e:
+        auth_codes_db.ignore_vanished_owner(e, user["_id"])  # the person was deleted meanwhile: nothing to store;
+        written = True                                       # the e-mail and the answer stay as they were
+    if not written:  # a lockout landed since the read above: it stands, no code, no e-mail
+        row = await auth_codes_db.get_reset("user", user["_id"])
+        return ResetCodeResult(False, "locked", ensure_utc_datetime(row.get("locked_until")) if row else None)
 
     background_tasks.add_task(send_otp_email, user["email"], otp, user_language(user))
     return ResetCodeResult(True, "sent", None)
@@ -398,36 +412,25 @@ async def verify_password_reset_otp(request: VerifyOTPRequest):
 
     # Atomically consume one attempt, only if an unexpired OTP exists, the attempt
     # budget isn't exhausted and the account isn't locked.
-    updated = await users_db.consume_reset_attempt(user["_id"], now, OTP_MAX_ATTEMPTS)
+    updated = await auth_codes_db.consume_attempt("user", user["_id"], now, OTP_MAX_ATTEMPTS)
 
     if not updated:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_OTP_ERROR)
 
     submitted = (request.otp or "").strip()
-    if not _safe_equals(updated.get("password_reset_otp"), _hash_otp(updated["_id"], submitted)):
-        if updated.get("password_reset_attempts", 0) >= OTP_MAX_ATTEMPTS:
-            await users_db.update_user(
-                updated["_id"],
-                password_reset_locked_until=now + OTP_LOCKOUT,
-                password_reset_otp=None,
-                password_reset_otp_expiry=None,
-            )
+    if not _safe_equals(updated["otp_hash"], _hash_otp(user["_id"], submitted)):
+        if updated["attempts"] >= OTP_MAX_ATTEMPTS:
+            await auth_codes_db.lock_resets("user", user["_id"], now + OTP_LOCKOUT)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_OTP_ERROR)
 
     # OTP is valid – issue a single-use reset token (10-min window)
     reset_token = secrets.token_urlsafe(32)
-    hashed_reset_token = hashlib.sha256(reset_token.encode()).hexdigest()
+    hashed_reset_token = _hash_token(reset_token)
 
-    await users_db.update_user(
-        updated["_id"],
-        password_reset_token=hashed_reset_token,  # Store hashed version
-        password_reset_token_expiry=now + RESET_TOKEN_TTL,
-        password_reset_otp=None,
-        password_reset_otp_expiry=None,
-        password_reset_attempts=None,
-        password_reset_attempts_since=None,
-        password_reset_locked_until=None,
-    )
+    try:
+        await auth_codes_db.store_reset_token(user["_id"], hashed_reset_token, now + RESET_TOKEN_TTL)
+    except IntegrityError as e:
+        auth_codes_db.ignore_vanished_owner(e, user["_id"])  # the person was deleted meanwhile: the answer stays
 
     return {"message": "OTP verified successfully.", "reset_token": reset_token}
 
@@ -440,13 +443,14 @@ async def reset_password(request: ResetPasswordRequest):
     if not user:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_RESET_ERROR)
 
-    stored_token_hash = user.get("password_reset_token")
-    token_expiry = ensure_utc_datetime(user.get("password_reset_token_expiry"))
+    row = await auth_codes_db.get_reset("user", user["_id"])
+    stored_token_hash = row.get("token_hash") if row else None
+    token_expiry = ensure_utc_datetime(row.get("token_expires_at")) if row else None
 
     if not stored_token_hash or not token_expiry or datetime.now(UTC) > token_expiry:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_RESET_ERROR)
 
-    incoming_token_hash = hashlib.sha256(request.reset_token.encode()).hexdigest()
+    incoming_token_hash = _hash_token(request.reset_token)
     if not _safe_equals(stored_token_hash, incoming_token_hash):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_RESET_ERROR)
 
@@ -465,7 +469,8 @@ async def reset_password(request: ResetPasswordRequest):
     hashed_pw = await run_in_threadpool(get_password_hash, request.new_password)
 
     # Only consume the token if it is still the one we validated (single use)
-    if not await users_db.reset_password_with_token(user["_id"], stored_token_hash, hashed_pw, password_changed_now()):
+    if not await auth_codes_db.set_password_with_token(
+            user["_id"], stored_token_hash, hashed_pw, password_changed_now()):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_RESET_ERROR)
 
     # Every device is signed out by the reset (its tokens are revoked), so none of them should be pushed to or reminded.

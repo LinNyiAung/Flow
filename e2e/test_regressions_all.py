@@ -84,14 +84,13 @@ rec("parallel registrations create exactly one account", "PASS" if db.users.coun
 # 4. resend right after register
 e2 = f"resend-{uuid.uuid4().hex[:6]}@example.com"
 c.post("/api/auth/register", json={"name": "R", "email": e2, "password": "secret123"})
-u = db.users.find_one({"email": e2})
-vkey = next(k for k in u if "verif" in k and "token" in k and "expires" not in k)
-before = u.get(vkey)
+_VERIFY_HASH = "SELECT token_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)"
+before = (db.sql(_VERIFY_HASH, e2) or [{}])[0].get("token_hash")
 c.post("/api/auth/resend-verification", json={"email": e2})
-after = db.users.find_one({"email": e2}).get(vkey)
+after = (db.sql(_VERIFY_HASH, e2) or [{}])[0].get("token_hash")
 bug("first resend right after register sends nothing", before == after, "")
 c.post("/api/auth/resend-verification", json={"email": e2})
-after2 = db.users.find_one({"email": e2}).get(vkey)
+after2 = (db.sql(_VERIFY_HASH, e2) or [{}])[0].get("token_hash")
 rec("second resend within a minute is rate-limited", "PASS" if after2 == after else "INFO", "")
 
 # 5. budget 'now active' notification after the list view flipped status
