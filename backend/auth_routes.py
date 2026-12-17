@@ -46,6 +46,7 @@ import app_control
 import tunables
 from plans.access import effective_plan, is_trial, user_language
 from plans.catalog import PAID_PLANS
+from sql import auth_codes as auth_codes_db
 from sql import books as books_db
 from sql import devices as devices_db
 from sql import plan_periods as periods_db
@@ -162,6 +163,11 @@ def _hash_otp(user_id: str, otp: str) -> str:
     return hmac.new(key, f"{user_id}:{otp}".encode(), hashlib.sha256).hexdigest()
 
 
+def _hash_token(token: str) -> str:
+    """sha256 (lowercase hex) of a link or reset token: what the database keeps instead of the token."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def _safe_equals(a: Optional[str], b: Optional[str]) -> bool:
     if not a or not b:
         return False
@@ -198,14 +204,13 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
         "language": "en",
         "created_at": now,
         "is_verified": False,
-        "verification_token": verification_token,
-        "verification_token_expires_at": now + VERIFICATION_TOKEN_TTL,
     }
 
     try:
-        async with transaction():  # the person and their personal book, or neither
+        async with transaction():  # the person, their personal book and their link, or none
             await users_db.insert_user(new_user)
             await books_db.create_personal_book(user_id)
+            await auth_codes_db.set_verification(user_id, _hash_token(verification_token), now + VERIFICATION_TOKEN_TTL)
     except IntegrityError:
         # Lost a race with a concurrent registration of the same address (unique
         # case-insensitive index email_unique_ci).
@@ -233,16 +238,19 @@ async def verify_email(email: str, token: str):
     if user.get("is_verified") is True:
         return {"message": "Email is already verified. You can log in."}
 
-    stored_token = user.get("verification_token")
-    if not _safe_equals(stored_token, token):
+    token_hash = _hash_token(token)
+    row = await auth_codes_db.get_verification(user["_id"])
+    if row is None or not _safe_equals(row["token_hash"], token_hash):
+        # The same link clicked twice at once: the other request may have verified the person since the first read.
+        again = await users_db.get_user(user["_id"])
+        if again and again.get("is_verified") is True:
+            return {"message": "Email is already verified. You can log in."}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    # Legacy tokens issued before expiry tracking have no expiry and remain valid.
-    expires_at = ensure_utc_datetime(user.get("verification_token_expires_at"))
-    if expires_at is not None and datetime.now(UTC) > expires_at:
+    if datetime.now(UTC) > ensure_utc_datetime(row["expires_at"]):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    await users_db.mark_verified(user["_id"], stored_token, datetime.now(UTC))
+    await auth_codes_db.use_verification(user["_id"], token_hash, datetime.now(UTC))
 
     return {"message": "Email verified successfully! Your account is now active."}
 
@@ -263,11 +271,8 @@ async def resend_verification_email(request: ResendVerificationRequest, backgrou
     user = await find_user_by_email(email)
     if user and user.get("is_verified") is not True and not account_guard.is_suspended(user):
         verification_token = secrets.token_urlsafe(32)
-        await users_db.update_user(
-            user["_id"],
-            verification_token=verification_token,
-            verification_token_expires_at=datetime.now(UTC) + VERIFICATION_TOKEN_TTL,
-        )
+        await auth_codes_db.set_verification(
+            user["_id"], _hash_token(verification_token), datetime.now(UTC) + VERIFICATION_TOKEN_TTL)
         background_tasks.add_task(send_verification_email, user["email"], verification_token)
 
     return generic
@@ -416,7 +421,7 @@ async def verify_password_reset_otp(request: VerifyOTPRequest):
 
     # OTP is valid – issue a single-use reset token (10-min window)
     reset_token = secrets.token_urlsafe(32)
-    hashed_reset_token = hashlib.sha256(reset_token.encode()).hexdigest()
+    hashed_reset_token = _hash_token(reset_token)
 
     await users_db.update_user(
         updated["_id"],
@@ -446,7 +451,7 @@ async def reset_password(request: ResetPasswordRequest):
     if not stored_token_hash or not token_expiry or datetime.now(UTC) > token_expiry:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_RESET_ERROR)
 
-    incoming_token_hash = hashlib.sha256(request.reset_token.encode()).hexdigest()
+    incoming_token_hash = _hash_token(request.reset_token)
     if not _safe_equals(stored_token_hash, incoming_token_hash):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_RESET_ERROR)
 

@@ -51,11 +51,10 @@ rec("6 simultaneous registrations for one email", "BUG" if 500 in codes else "PA
 # 3. Resend verification right after register
 email2 = f"resend-{uuid.uuid4().hex[:6]}@example.com"
 c.post("/api/auth/register", json={"name": "R", "email": email2, "password": "secret123"})
-u = db.users.find_one({"email": email2})
-vkey = next(k for k in u if "verif" in k and "token" in k and "expires" not in k)
-before = u.get(vkey)
+_VERIFY_HASH = "SELECT token_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)"
+before = (db.sql(_VERIFY_HASH, email2) or [{}])[0].get("token_hash")
 r = c.post("/api/auth/resend-verification", json={"email": email2})
-after = db.users.find_one({"email": email2}).get(vkey)
+after = (db.sql(_VERIFY_HASH, email2) or [{}])[0].get("token_hash")
 assert before, "no verification token stored"
 rec("resend within 60s of register says sent but sends nothing", "BUG" if r.status_code == 200 and before == after else "PASS",
     f"{r.status_code} {r.json().get('message', '')[:90]!r}; token changed={before != after}")

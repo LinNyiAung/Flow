@@ -218,12 +218,6 @@ async def delete_user(user_id: str) -> int:
 
 
 # ------------------------------------------------------------------ atomic flows
-async def mark_verified(user_id: str, token: str, now: datetime) -> bool:
-    """Verify only if the stored token is still the one that was checked."""
-    return await update_user(user_id, users.c.verification_token == token, is_verified=True, verified_at=now,
-                             verification_token=None, verification_token_expires_at=None) > 0
-
-
 async def consume_reset_attempt(user_id: str, now: datetime, max_attempts: int) -> Optional[Dict[str, Any]]:
     """Count one OTP attempt, only while an unexpired OTP exists, attempts remain and the
     account isn't locked. Returns the updated user, or None if no attempt was allowed."""

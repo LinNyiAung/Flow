@@ -189,7 +189,7 @@ def section_guard():
         time.sleep(1)  # the mails are sent in a background task
         check(_mails_to(p["email"]) == before, "guard: no mail is sent to a suspended person",
               f"{before} -> {_mails_to(p['email'])}")
-        otp_row = db.sql("SELECT password_reset_otp, verification_token FROM users WHERE id = %s", p["id"])[0]
+        otp_row = db.sql("SELECT password_reset_otp FROM users WHERE id = %s", p["id"])[0]
         check(otp_row["password_reset_otp"] is None, "guard: no reset code was stored for a suspended person")
         db.sql("UPDATE users SET is_verified = true WHERE id = %s", p["id"])
 

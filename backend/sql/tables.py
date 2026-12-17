@@ -61,8 +61,6 @@ users = Table(
     Column("is_verified", Boolean, nullable=False, server_default=text("false")),
     Column("verified_at", TS),
     Column("verified_via", Text),
-    Column("verification_token", Text),
-    Column("verification_token_expires_at", TS),
     Column("password_reset_otp", Text),  # HMAC of the OTP, never the code itself
     Column("password_reset_otp_expiry", TS),
     Column("password_reset_attempts", Integer),
@@ -748,6 +746,16 @@ admins = Table(
     CheckConstraint("role IN ('super_admin','admin','moderator')", name="role"),
 )
 Index("uq_admins_lower_email", func.lower(admins.c.email), unique=True)
+
+# A verification link out (sign-up or "resend"): the sha256 of the token the e-mail carries, never the token itself.
+# Deleted when the link is used; working state, not a log.
+email_verifications = Table(
+    "email_verifications", metadata,
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("token_hash", Text, nullable=False),
+    Column("expires_at", TS, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),  # when this link was made
+)
 
 admin_action_logs = Table(
     "admin_action_logs", metadata,
