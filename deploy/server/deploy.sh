@@ -44,7 +44,7 @@ umask 022
 
 # 3. Backend: dependencies, then the migration (with exactly the service's settings), then the restart
 sudo -u toepwar /opt/toepwar/venv/bin/pip install --quiet -r "$APP/backend/requirements.txt"
-systemd-run --quiet --wait --pipe --collect --uid=toepwar --gid=toepwar \
+systemd-run --quiet --wait --pipe --collect --unit=toepwar-migrate --uid=toepwar --gid=toepwar \
   -p EnvironmentFile=/etc/toepwar/backend.env -p WorkingDirectory="$APP/backend" \
   /opt/toepwar/venv/bin/alembic upgrade head
 systemctl restart toepwar
