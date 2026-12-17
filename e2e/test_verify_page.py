@@ -138,6 +138,11 @@ def section_page():
 CHROME = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
 
 
+def varies_on_accept(r):
+    """Vary names Accept (the app's CORS layer may add Origin to the same header)."""
+    return "accept" in [v.strip().lower() for v in r.headers.get("vary", "").split(",")]
+
+
 def section_negotiation():
     c = httpx.Client(base_url=tf.BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
@@ -156,7 +161,7 @@ def section_negotiation():
         r = c.get(url, params={"email": n_email, "token": tok}, headers={"Accept": "text/html;q=0"})
         check(is_json(r, 200, {"message": tac.VERIFIED_OK}), "negotiation: Accept text/html;q=0 gets the JSON (and verifies)",
               (r.status_code, r.headers.get("content-type")))
-        check(r.headers.get("vary") == "Accept", "negotiation: the JSON 200 carries Vary: Accept", r.headers.get("vary"))
+        check(varies_on_accept(r), "negotiation: the JSON 200 carries Vary: Accept", r.headers.get("vary"))
         r = c.get(url, params={"email": n_email, "token": tok}, headers={"Accept": "application/json, text/html;q=0.1"})
         check(is_json(r, 200, {"message": tac.ALREADY}), "negotiation: JSON preferred over text/html gets the JSON",
               (r.status_code, r.headers.get("content-type")))
@@ -167,9 +172,10 @@ def section_negotiation():
         check(r.status_code == 200 and r.headers.get("content-type", "").startswith("text/html")
               and 'src="/static/email/ko-toe-pwar-wave-happy.png"' in r.text,
               "negotiation: a real browser Accept header gets the page", (r.status_code, r.headers.get("content-type")))
-        check(r.headers.get("vary") == "Accept", "negotiation: the page carries Vary: Accept", r.headers.get("vary"))
-        r = c.get(url, params={"email": n_email, "token": "wrong-" + tag})
-        check(is_json(r, 400, {"detail": tac.GENERIC_VERIFY_ERROR}) and r.headers.get("vary") == "Accept",
+        check(varies_on_accept(r), "negotiation: the page carries Vary: Accept", r.headers.get("vary"))
+        # N is verified by now (a verified person gets "already verified" whatever the token), so use an unknown email.
+        r = c.get(url, params={"email": f"nobody-{tag}@example.com", "token": "wrong-" + tag})
+        check(is_json(r, 400, {"detail": tac.GENERIC_VERIFY_ERROR}) and varies_on_accept(r),
               "negotiation: the JSON 400 carries Vary: Accept", (r.status_code, r.headers.get("vary")))
 
         # A cut-off link: a browser gets the 400 invalid page; an API client the same 422 as before.
@@ -179,7 +185,7 @@ def section_negotiation():
             r = c.get(url, params=params, headers={"Accept": CHROME})
             check(r.status_code == 400 and r.headers.get("content-type", "").startswith("text/html")
                   and 'src="/static/email/ko-toe-pwar-oops-sad.png"' in r.text
-                  and all(r.headers.get(h) == v for h, v in SECURITY_HEADERS.items()) and r.headers.get("vary") == "Accept",
+                  and all(r.headers.get(h) == v for h, v in SECURITY_HEADERS.items()) and varies_on_accept(r),
                   f"negotiation: a browser link with {what} gets the 400 invalid page with the headers",
                   (r.status_code, r.headers.get("content-type")))
             check(mtok not in r.text and m_email not in r.text, f"negotiation: the {what} page echoes nothing")
@@ -190,7 +196,7 @@ def section_negotiation():
         r = c.get(url, params={"email": m_email})
         check(missing(r) == [("missing", ["query", "token"])],
               "negotiation: an API call without token still gets FastAPI's 422, same body", (r.status_code, r.text[:200]))
-        check(r.headers.get("vary") == "Accept", "negotiation: that 422 carries Vary: Accept", r.headers.get("vary"))
+        check(varies_on_accept(r), "negotiation: that 422 carries Vary: Accept", r.headers.get("vary"))
         r = c.get(url)
         check(missing(r) == [("missing", ["query", "email"]), ("missing", ["query", "token"])],
               "negotiation: an API call with neither still gets the same 422", (r.status_code, r.text[:200]))
