@@ -19,7 +19,10 @@ case "$cmd" in
     sudo -n systemd-run --quiet --wait --collect --unit=toepwar-deploy /usr/local/sbin/toepwar-deploy || rc=$?
     # Let the journal take in the unit's last lines before reading them
     sudo -n journalctl --sync || true
-    sudo -n journalctl --unit=toepwar-deploy --since="$since" --output=cat --no-pager || true
+    # The database update runs in a unit of its own (systemd-run in deploy.sh), so its lines aren't filed under
+    # toepwar-deploy.service; they do carry the toepwar-deploy tag. Show lines matching either.
+    sudo -n journalctl _SYSTEMD_UNIT=toepwar-deploy.service + SYSLOG_IDENTIFIER=toepwar-deploy \
+      --since="$since" --output=cat --no-pager || true
     exit "$rc"
     ;;
   "upload admin" | "upload web")
