@@ -185,14 +185,14 @@ def section_negotiation():
             check(mtok not in r.text and m_email not in r.text, f"negotiation: the {what} page echoes nothing")
         check(db.sql("SELECT is_verified FROM users WHERE id = %s", m)[0]["is_verified"] is False and tac._row(m) is not None,
               "negotiation: cut-off links verify nothing, M's link stays")
-        missing = {"type": "missing", "msg": "Field required", "input": None}
+        def missing(r):  # FastAPI's own 422, untouched: status, error type and field (its wording may change)
+            return [(e.get("type"), e.get("loc")) for e in r.json().get("detail", [])] if r.status_code == 422 else None
         r = c.get(url, params={"email": m_email})
-        check(r.status_code == 422 and r.json() == {"detail": [{**missing, "loc": ["query", "token"]}]},
+        check(missing(r) == [("missing", ["query", "token"])],
               "negotiation: an API call without token still gets FastAPI's 422, same body", (r.status_code, r.text[:200]))
         check(r.headers.get("vary") == "Accept", "negotiation: that 422 carries Vary: Accept", r.headers.get("vary"))
         r = c.get(url)
-        check(r.status_code == 422 and r.json() == {"detail": [{**missing, "loc": ["query", "email"]},
-                                                               {**missing, "loc": ["query", "token"]}]},
+        check(missing(r) == [("missing", ["query", "email"]), ("missing", ["query", "token"])],
               "negotiation: an API call with neither still gets the same 422", (r.status_code, r.text[:200]))
         r = c.get(url, params={"email": m_email, "token": mtok})
         check(r.status_code == 200 and r.json() == {"message": tac.VERIFIED_OK}, "negotiation: M's full link still verifies",
