@@ -694,6 +694,9 @@ def _not_a_move_leg(book: Book, transaction: dict, code: str = "move_not_editabl
         refuse(book.person, 409, code)
 
 
+_ENTRY_LOCK_TRIES = 3  # how often a delete starts over when the bill's payment needs a lock it did not take
+
+
 def _money_locks(book: Book, payment: Optional[dict]):
     """The money lock(s) for changing an entry: its book's, and for a bill its caller paid from their own account also
     their personal book's (the payment's out-leg is there), all in one transaction."""
@@ -1004,6 +1007,14 @@ async def update_transaction(
     )
 
     async with _money_locks(book, payment or attach):
+        # The checks above ran on `transaction`, read before the lock: if the entry's payment link or account changed
+        # while this edit waited, nothing is written (the person reloads the entry and tries again).
+        fresh = await transactions_db.get_transaction(transaction_id, book.id)
+        if fresh is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+        if (fresh.get("paid_by_move_id") != transaction.get("paid_by_move_id")
+                or fresh.get("account_id") != transaction.get("account_id")):
+            refuse(book.person, 409, "entry_changed")
         if money_changed:
             await _ensure_goal_allocations_covered(
                 book.id,
@@ -1053,31 +1064,41 @@ async def delete_transaction(
         )
     _not_a_move_leg(book, transaction, "use_move_undo")
     require_change_entry(book, transaction)
-    payment = await family_payments.payer_move(book, transaction)  # a bill the caller paid: its payment goes with it
+    # A bill the caller paid: its payment goes with it. The payment is worked out again under the lock, from the entry as
+    # re-read there (the payer may have switched the bill meanwhile). When it now needs the personal book's lock, which
+    # this try does not hold, nothing is written, every lock is let go and the next try starts with the right ones.
+    entry = transaction
+    for _ in range(_ENTRY_LOCK_TRIES):
+        payment = await family_payments.payer_move(book, entry)
+        async with _money_locks(book, payment):
+            fresh = await transactions_db.get_transaction(transaction_id, book.id)
+            paying = await family_payments.payer_move(book, fresh) if fresh else None
+            if paying and not payment:
+                entry = fresh
+                continue
 
-    async with _money_locks(book, payment):
-        # Deleting an inflow must not leave money "allocated to goals" that no longer exists.
-        await _ensure_goal_allocations_covered(book.id, transaction, None)
+            # Deleting an inflow must not leave money "allocated to goals" that no longer exists.
+            await _ensure_goal_allocations_covered(book.id, fresh or transaction, None)
 
-        # A family delete leaves a record, written in this transaction after the delete (nothing deleted: nothing
-        # recorded), so a failing record rolls the delete back.
-        fresh = await transactions_db.get_transaction(transaction_id, book.id)
-        # The payment goes only if the re-read bill is still the one it paid (it may have moved to the wallet while the
-        # delete waited for the lock).
-        payment_removed = bool(payment and fresh and fresh.get("paid_by_move_id") == payment["_id"])
-        snapshot = (await _entry_snapshot(book, fresh, payment_removed=payment_removed)
-                    if book.is_family and fresh else None)
-        deleted = await transactions_db.delete_transaction(transaction_id, book.id)
-        if payment_removed and deleted:
-            await family_payments.drop_family_payment(book, payment["_id"])
-        if deleted and snapshot is not None:
-            await record_deletion(book.id, book.member["id"], "entry", transaction_id,
-                                  entry_title(fresh.get("description"), fresh["sub_category"]),
-                                  # A legacy NaN amount is recorded as 0 (as _transaction_response shows it): the
-                                  # amount_finite CHECK would otherwise make that entry undeletable.
-                                  fresh["amount"] if is_finite_number(fresh["amount"]) else 0.0, fresh["currency"],
-                                  snapshot)
-        await books_db.mark_ai_data_stale(book.id)
+            # A family delete leaves a record, written in this transaction after the delete (nothing deleted: nothing
+            # recorded), so a failing record rolls the delete back.
+            payment_removed = paying is not None
+            snapshot = (await _entry_snapshot(book, fresh, payment_removed=payment_removed)
+                        if book.is_family and fresh else None)
+            deleted = await transactions_db.delete_transaction(transaction_id, book.id)
+            if paying and deleted:
+                await family_payments.drop_family_payment(book, paying["_id"])
+            if deleted and snapshot is not None:
+                await record_deletion(book.id, book.member["id"], "entry", transaction_id,
+                                      entry_title(fresh.get("description"), fresh["sub_category"]),
+                                      # A legacy NaN amount is recorded as 0 (as _transaction_response shows it): the
+                                      # amount_finite CHECK would otherwise make that entry undeletable.
+                                      fresh["amount"] if is_finite_number(fresh["amount"]) else 0.0, fresh["currency"],
+                                      snapshot)
+            await books_db.mark_ai_data_stale(book.id)
+        break
+    else:
+        refuse(book.person, 409, "entry_changed")
 
     if deleted == 0:
         raise HTTPException(
@@ -1085,7 +1106,7 @@ async def delete_transaction(
             detail="Failed to delete transaction"
         )
 
-    background_tasks.add_task(budget_alerts.check_book, book.id, transaction.get("currency", "usd"))
+    background_tasks.add_task(budget_alerts.check_book, book.id, (fresh or transaction).get("currency", "usd"))
 
     return {"message": "Transaction deleted successfully"}
 

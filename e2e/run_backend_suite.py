@@ -17,21 +17,23 @@ PY = sys.executable
 SUITES = ["test_api", "test_jobs", "test_jobs2", "test_regressions_all", "test_regressions2", "test_regressions3",
           "test_round3", "test_backend_r4", "test_round5", "test_sweep", "test_load", "test_burst_pooled", "test_plan_expiry", "test_money_lock", "test_app_download", "test_ai_providers", "test_books", "test_family",
           "test_plans", "test_goals_summary", "test_budget_categories", "test_devices", "test_goal_history",
-          "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_money", "test_broadcasts", "test_ko_toe_pwar", "test_category_editor", "test_category_ids", "test_accounts", "test_budget_figures", "test_repeats", "test_currencies", "test_plan_history", "test_family_deletions"]
+          "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_money", "test_broadcasts", "test_ko_toe_pwar", "test_category_editor", "test_category_ids", "test_accounts", "test_budget_figures", "test_repeats", "test_currencies", "test_plan_history", "test_family_deletions", "test_entry_races"]
 
 # A run killed mid-check can leave the fake-AI failure control behind (stubenv.FAKE_CONTROL); the stubbed
 # server re-reads it on every fake call, so clear it before any suite starts.
 FAKE_CONTROL = os.path.join(HERE, ".data", "fake_ai.json")
-for _attempt in range(20):  # on Windows a reader (the stubbed server) can briefly lock the file
-    try:
-        os.remove(FAKE_CONTROL)
-        break
-    except FileNotFoundError:
-        break
-    except PermissionError:
-        if _attempt == 19:
-            raise
-        time.sleep(0.05)
+PAUSE_CONTROL = os.path.join(HERE, ".data", "pause.json")  # likewise the race pause point (stubenv.PAUSE_CONTROL)
+for _control in (FAKE_CONTROL, PAUSE_CONTROL):
+    for _attempt in range(20):  # on Windows a reader (the stubbed server) can briefly lock the file
+        try:
+            os.remove(_control)
+            break
+        except FileNotFoundError:
+            break
+        except PermissionError:
+            if _attempt == 19:
+                raise
+            time.sleep(0.05)
 
 res_path = os.path.join(HERE, "api_results.json")
 if os.path.exists(res_path):
@@ -71,7 +73,7 @@ for (suite, st), n in sorted(printed.items()):
     print(f"  {suite:24} {st:5} {n}")
 # Suites that only print; the others also record every check in api_results.json,
 # so counting their printed lines too would double-count.
-PRINT_ONLY = {"test_jobs2", "test_regressions2", "test_regressions3", "test_backend_r4", "test_round5", "test_plan_expiry", "test_money_lock", "test_app_download", "test_ai_providers", "test_books", "test_family", "test_plans", "test_goals_summary", "test_budget_categories", "test_devices", "test_goal_history", "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_broadcasts", "test_ko_toe_pwar", "test_category_editor", "test_category_ids", "test_accounts", "test_budget_figures", "test_repeats"}
+PRINT_ONLY = {"test_jobs2", "test_regressions2", "test_regressions3", "test_backend_r4", "test_round5", "test_plan_expiry", "test_money_lock", "test_app_download", "test_ai_providers", "test_books", "test_family", "test_plans", "test_goals_summary", "test_budget_categories", "test_devices", "test_goal_history", "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_broadcasts", "test_ko_toe_pwar", "test_category_editor", "test_category_ids", "test_accounts", "test_budget_figures", "test_repeats", "test_entry_races"}
 total = Counter(r[2] for r in rows)
 for (suite, st), n in printed.items():
     if suite in PRINT_ONLY:
