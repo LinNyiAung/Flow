@@ -1,4 +1,4 @@
-"""Entry races e2e (docs/superpowers/specs/2026-12-17-auth-codes-and-bill-race-design.md, part B). One function per
+﻿"""Entry races e2e (docs/superpowers/specs/2026-12-17-auth-codes-and-bill-race-design.md, part B). One function per
 section, called from main(); name sections on the command line to run only those (all by default).
 
 Print-only suite: every check prints [PASS] or [BUG]; the exit code is non-zero if any check failed.
@@ -12,6 +12,9 @@ Sections:
     meanwhile (the payment goes, or not, as the entry is then), and an admin's delete never takes a payment (Review Focus 1).
   edit -- an edit whose entry changed its payment link or account meanwhile is 409 entry_changed and writes nothing (EN and
     MY message; edit vs edit; currency; the personal book); a plain edit is 200.
+  delete_twice -- a second delete of an entry is 404 "Transaction not found", also when the stale goal guard would refuse.
+  accounts -- an entry edit / personal create / batch create re-checks its account under the money lock: the account's
+    currency changed or the account deleted after the pre-lock check gives the existing 422, nothing is written.
   retry_limit -- in-process, a faked payer_move that flips every call: the delete tries 3 times, then 409 entry_changed.
   stress -- real concurrent requests: delete vs switch and switch vs switch, repeated; nothing is orphaned.
 """
@@ -242,6 +245,133 @@ def section_edit():
         tf._cleanup_people(made)
 
 
+def _day_body(**kw):
+    return {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": fd._day(),
+            "amount": 100, "currency": "mmk"} | kw
+
+
+def section_delete_twice():
+    """A second delete of an entry answers 404 "Transaction not found" (never 500 or 400)."""
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = fd._setup(c, tag, made)
+        mum, dad, fbook = s["mum"], s["dad"], s["fbook"]
+        check(bool(fbook), "delete_twice: setup, Mum's family with Dad", fbook)
+        if not fbook:
+            return
+
+        def gone(r):
+            return r.status_code == 404 and r.json().get("detail") == "Transaction not found"
+
+        # ---- a family bill: the first delete is held after its first read; the second one runs; the first then finds it gone
+        bill = _bill(c, dad)["id"]
+        d1, d2 = _pause(c, "delete_twice: bill", bill, ("DELETE", f"/api/transactions/{bill}", fd._fam(dad)),
+                        ("DELETE", f"/api/transactions/{bill}", fd._fam(dad)))
+        check(d2.status_code == 200, "delete_twice: bill: the delete that ran first is 200", f"{d2.status_code} {d2.text[:200]}")
+        check(gone(d1), "delete_twice: bill: the delete that found it gone is 404 Transaction not found",
+              f"{d1.status_code} {d1.text[:200]}")
+        check(len(fd._records(fbook, bill)) == 1, "delete_twice: bill: exactly one deletion record", len(fd._records(fbook, bill)))
+
+        # ---- the entry is gone before the request reads it
+        r = c.delete(f"/api/transactions/{bill}", headers=fd._fam(dad))
+        check(gone(r), "delete_twice: bill: a later delete is 404 Transaction not found", f"{r.status_code} {r.text[:200]}")
+
+        # ---- an income entry whose amount money is allocated to goals around: the stale goal guard used to answer 400
+        first = fd._entry(c, mum, family=False, type="inflow", main_category="Employment Income", sub_category="Salary", amount=1000)
+        second = fd._entry(c, mum, family=False, type="inflow", main_category="Employment Income", sub_category="Salary", amount=500)
+        check(first.status_code == 200 and second.status_code == 200, "delete_twice: Mum's two income entries",
+              f"{first.status_code} {first.text[:200]} {second.status_code} {second.text[:200]}")
+        goal = c.post("/api/goals", headers=mum["h"], json={"name": f"Pot {tag}", "target_amount": 5000, "goal_type": "savings",
+                                                              "initial_contribution": 500, "currency": "mmk"})
+        check(goal.status_code == 200, "delete_twice: income: 500 is put into a goal", f"{goal.status_code} {goal.text[:200]}")
+        income = first.json().get("id")
+        d1, d2 = _pause(c, "delete_twice: income", income, ("DELETE", f"/api/transactions/{income}", mum["h"]),
+                        ("DELETE", f"/api/transactions/{income}", mum["h"]))
+        check(d2.status_code == 200, "delete_twice: income: the delete that ran first is 200", f"{d2.status_code} {d2.text[:200]}")
+        check(gone(d1), "delete_twice: income: the delete that found it gone is 404, not 400 or 500",
+              f"{d1.status_code} {d1.text[:200]}")
+    finally:
+        stubenv.clear_pause()
+        tf._cleanup_people(made)
+
+
+def section_accounts():
+    """An entry written onto an account re-checks that account under the book's money lock (edit, create, batch create): the
+    account's currency changed or the account deleted after the pre-lock check gives the existing refusal, nothing written."""
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        s = fd._setup(c, tag, made)
+        mum = s["mum"]
+        check(bool(s["fbook"]), "accounts: setup", s["fbook"])
+        h = mum["h"]
+        x = fd._account(c, mum, f"X {tag}")["id"]
+
+        def refused(r, code):
+            d = r.json().get("detail") if r.status_code == 422 else None
+            return isinstance(d, dict) and d.get("code") == code
+
+        def on(account_id):
+            return db.sql("SELECT count(*) n FROM transactions WHERE account_id = %s", account_id)[0]["n"]
+
+        for how, change, code in (("currency changed", lambda y: c.patch(f"/api/accounts/{y}", headers=h, json={"currency": "usd"}),
+                                   "account_currency_mismatch"),
+                                  ("deleted", lambda y: c.delete(f"/api/accounts/{y}", headers=h), "account_invalid")):
+            # ---- R1: an edit that moves an entry to account Y
+            y = fd._account(c, mum, f"Y1 {how} {tag}")["id"]
+            pid = fd._entry(c, mum, family=False, amount=50, account_id=x).json().get("id")
+            stubenv.arm_pause(y)
+            fut = _paused("PUT", f"/api/transactions/{pid}", h, {"account_id": y})
+            try:
+                check(stubenv.wait_paused(y), f"accounts: edit, Y {how}: the edit is held after its account check")
+                r = change(y)
+                check(r.status_code in (200, 204), f"accounts: edit, Y {how}: the account change is {r.status_code}", r.text[:200])
+            finally:
+                stubenv.release_pause()
+            e = fut.result(timeout=60)
+            stubenv.clear_pause()
+            row = _tx(pid)
+            check(refused(e, code), f"accounts: edit, Y {how}: the edit is refused 422 {code}", f"{e.status_code} {e.text[:200]}")
+            check(bool(row) and row["account_id"] == x and on(y) == 0,
+                  f"accounts: edit, Y {how}: the entry stays on X and Y has none", row and (row["account_id"], on(y)))
+
+            # ---- R2: a personal create on account Y
+            y = fd._account(c, mum, f"Y2 {how} {tag}")["id"]
+            stubenv.arm_pause(y)
+            fut = _paused("POST", "/api/transactions", h, _day_body(account_id=y))
+            try:
+                check(stubenv.wait_paused(y), f"accounts: create, Y {how}: the create is held after its account check")
+                r = change(y)
+                check(r.status_code in (200, 204), f"accounts: create, Y {how}: the account change is {r.status_code}", r.text[:200])
+            finally:
+                stubenv.release_pause()
+            e = fut.result(timeout=60)
+            stubenv.clear_pause()
+            check(refused(e, code), f"accounts: create, Y {how}: the create is refused 422 {code}", f"{e.status_code} {e.text[:200]}")
+            check(on(y) == 0, f"accounts: create, Y {how}: no entry is written on Y", on(y))
+
+            # ---- R3: a batch create on account Y
+            y = fd._account(c, mum, f"Y3 {how} {tag}")["id"]
+            stubenv.arm_pause(y)
+            fut = _paused("POST", "/api/transactions/batch-create", h, {"transactions": [_day_body(account_id=y)]})
+            try:
+                check(stubenv.wait_paused(y), f"accounts: batch, Y {how}: the batch is held after its account check")
+                r = change(y)
+                check(r.status_code in (200, 204), f"accounts: batch, Y {how}: the account change is {r.status_code}", r.text[:200])
+            finally:
+                stubenv.release_pause()
+            e = fut.result(timeout=60)
+            stubenv.clear_pause()
+            check(refused(e, code), f"accounts: batch, Y {how}: the batch is refused 422 {code}", f"{e.status_code} {e.text[:200]}")
+            check(on(y) == 0, f"accounts: batch, Y {how}: nothing is written on Y", on(y))
+    finally:
+        stubenv.clear_pause()
+        tf._cleanup_people(made)
+
+
 def section_retry_limit():
     c = httpx.Client(base_url=tf.BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
@@ -338,6 +468,8 @@ def section_stress():
 SECTIONS = {
     "delete": section_delete,
     "edit": section_edit,
+    "delete_twice": section_delete_twice,
+    "accounts": section_accounts,
     "retry_limit": section_retry_limit,
     "stress": section_stress,
 }

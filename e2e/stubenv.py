@@ -13,7 +13,9 @@ A pause point for races: arm_pause(entry_id) writes PAUSE_CONTROL; patch_loaded_
 the next call for that entry (it runs in the edit and delete routes after their read and before the money lock) writes
 "paused" and waits until the state changes (release_pause()) or PAUSE_MAX_S passes, then returns the real answer. A test
 starts a request, wait_paused(entry_id), sends the competing request, release_pause(), and reads the first answer.
-clear_pause() removes the file. Production never imports this module, so it has no such hook.
+clear_pause() removes the file. The same holds exist on accounts.entries.for_create / for_update, keyed by the account id
+they are given (arm_pause(account_id)): the held request has passed its pre-lock account check. Production never imports
+this module, so it has no such hook.
 """
 import asyncio
 import json
@@ -810,6 +812,37 @@ def patch_loaded_modules():
 
         paused_payer_move._e2e_pause = True
         moves.payer_move = paused_payer_move
+
+    # The same hold for the account checks an entry write makes before its lock (create, batch create, edit): the next
+    # call of accounts.entries.for_create / for_update that names the armed id (arm_pause(account_id)) holds after its
+    # check passed. The routes call them as entry_accounts.for_create / for_update, so wrapping the module attribute works;
+    # the re-check under the lock comes after the release and does not hold again.
+    from accounts import entries as entry_accounts
+
+    async def _hold_for_account(account_id):
+        control = _read_pause()
+        if account_id and control.get("state") == "armed" and control.get("entry_id") == account_id:
+            _write_json_atomic(PAUSE_CONTROL, {**control, "state": "paused"})
+            waited = 0.0
+            while _read_pause().get("state") == "paused" and waited < PAUSE_MAX_S:
+                await asyncio.sleep(0.05)
+                waited += 0.05
+
+    if not getattr(entry_accounts.for_create, "_e2e_pause", False):
+        real_for_create, real_for_update = entry_accounts.for_create, entry_accounts.for_update
+
+        async def paused_for_create(book, account_id, currency, own_account=False):
+            result = await real_for_create(book, account_id, currency, own_account)
+            await _hold_for_account(account_id)
+            return result
+
+        async def paused_for_update(book, entry, account_id, currency):
+            result = await real_for_update(book, entry, account_id, currency)
+            await _hold_for_account(account_id)
+            return result
+
+        paused_for_create._e2e_pause = paused_for_update._e2e_pause = True
+        entry_accounts.for_create, entry_accounts.for_update = paused_for_create, paused_for_update
 
     for mod in list(sys.modules.values()):
         f = getattr(mod, "__file__", "") or ""

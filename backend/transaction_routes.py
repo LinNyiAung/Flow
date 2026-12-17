@@ -801,7 +801,11 @@ async def create_transaction(
     if paying:
         await family_payments.create_family_payment(book, account_id, new_transaction, for_whom, repeat)
     else:
-        async with db_transaction():
+        # Under the book's money lock (the one an account's currency change, delete and archive take): the account is
+        # checked again here, so it cannot change between the check and the insert.
+        async with get_book_money_lock(book.id):
+            new_transaction["account_id"] = await entry_accounts.for_create(
+                book, transaction_data.account_id, transaction_data.currency, own_account=True)
             await _insert_repeat_for(new_transaction, repeat)
             await transactions_db.insert_transaction(new_transaction)
             if not book.is_family:
@@ -1015,6 +1019,13 @@ async def update_transaction(
         if (fresh.get("paid_by_move_id") != transaction.get("paid_by_move_id")
                 or fresh.get("account_id") != transaction.get("account_id")):
             refuse(book.person, 409, "entry_changed")
+        # The account the edit moves the entry to was checked before the lock: check it again here, where an account's
+        # currency change, delete and archive (which take this lock) cannot run, and answer as that check does.
+        new_account = await entry_accounts.for_update(book, fresh, named, new_currency)
+        if new_account:
+            update_data["account_id"] = new_account
+        else:
+            update_data.pop("account_id", None)
         if money_changed:
             await _ensure_goal_allocations_covered(
                 book.id,
@@ -1072,23 +1083,26 @@ async def delete_transaction(
         payment = await family_payments.payer_move(book, entry)
         async with _money_locks(book, payment):
             fresh = await transactions_db.get_transaction(transaction_id, book.id)
-            paying = await family_payments.payer_move(book, fresh) if fresh else None
+            if fresh is None:  # deleted meanwhile (a second tap, another device): nothing to do
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+            paying = await family_payments.payer_move(book, fresh)
             if paying and not payment:
                 entry = fresh
                 continue
 
             # Deleting an inflow must not leave money "allocated to goals" that no longer exists.
-            await _ensure_goal_allocations_covered(book.id, fresh or transaction, None)
+            await _ensure_goal_allocations_covered(book.id, fresh, None)
 
             # A family delete leaves a record, written in this transaction after the delete (nothing deleted: nothing
             # recorded), so a failing record rolls the delete back.
             payment_removed = paying is not None
-            snapshot = (await _entry_snapshot(book, fresh, payment_removed=payment_removed)
-                        if book.is_family and fresh else None)
+            snapshot = await _entry_snapshot(book, fresh, payment_removed=payment_removed) if book.is_family else None
             deleted = await transactions_db.delete_transaction(transaction_id, book.id)
-            if paying and deleted:
+            if deleted == 0:  # under the lock `fresh` exists, so this is not expected: answer like a missing entry
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+            if paying:
                 await family_payments.drop_family_payment(book, paying["_id"])
-            if deleted and snapshot is not None:
+            if snapshot is not None:
                 await record_deletion(book.id, book.member["id"], "entry", transaction_id,
                                       entry_title(fresh.get("description"), fresh["sub_category"]),
                                       # A legacy NaN amount is recorded as 0 (as _transaction_response shows it): the
@@ -1100,13 +1114,7 @@ async def delete_transaction(
     else:
         refuse(book.person, 409, "entry_changed")
 
-    if deleted == 0:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete transaction"
-        )
-
-    background_tasks.add_task(budget_alerts.check_book, book.id, (fresh or transaction).get("currency", "usd"))
+    background_tasks.add_task(budget_alerts.check_book, book.id, fresh.get("currency", "usd"))
 
     return {"message": "Transaction deleted successfully"}
 
@@ -1400,6 +1408,9 @@ async def batch_create_transactions(
     if new_transactions or batch.moves:
         async with get_book_money_lock(book.id):
             if new_transactions:
+                # Each account is checked again under the lock (the checks above ran before it).
+                for doc, item in zip(new_transactions, transactions_data):
+                    doc["account_id"] = await entry_accounts.for_create(book, item.account_id, item.currency)
                 for doc, repeat in repeats:  # each repeat before the entry that links to it
                     await _insert_repeat_for(doc, repeat)
                 await transactions_db.insert_many(new_transactions)
