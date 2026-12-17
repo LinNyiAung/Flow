@@ -8,6 +8,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/app_config.dart';
 import 'package:frontend/models/app_version.dart';
+import 'package:frontend/models/book_deletion.dart';
 import 'package:frontend/models/budget.dart';
 import 'package:frontend/models/chat.dart';
 import 'package:frontend/models/custom_insight.dart';
@@ -2920,6 +2921,20 @@ class ApiService {
       return FamilyPersonSpending.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     }
     throw apiError(response, 'Failed to get the family spending');
+  }
+
+  /// `GET /api/family/deletions`: what was deleted from the family book,
+  /// newest first. [before] is the previous page's `nextBefore`.
+  static Future<BookDeletionPage> getFamilyDeletions({int limit = 30, String? before}) async {
+    final uri = _familyUri('/deletions').replace(queryParameters: {
+      'limit': '$limit',
+      if (before != null) 'before': before,
+    });
+    final response = await _client.get(uri, headers: await _getHeaders());
+    if (response.statusCode == 200) {
+      return BookDeletionPage.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    }
+    throw apiError(response, 'Failed to get the deleted items');
   }
 
   // ==================== MOVES ====================

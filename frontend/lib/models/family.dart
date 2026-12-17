@@ -209,6 +209,9 @@ class FamilyOverview {
   final int? maxMembers;
   final int? maxPlaceholders;
 
+  /// How many items were deleted from the family book in the last 30 days.
+  final int deletionsRecent;
+
   const FamilyOverview({
     this.family,
     this.myMemberId,
@@ -217,6 +220,7 @@ class FamilyOverview {
     this.invites = const [],
     this.maxMembers,
     this.maxPlaceholders,
+    this.deletionsRecent = 0,
   });
 
   static const FamilyOverview none = FamilyOverview();
@@ -237,6 +241,7 @@ class FamilyOverview {
       invites: list(json['invites'], FamilyInvite.fromJson),
       maxMembers: limits is Map ? asInt(limits['max_members']) : null,
       maxPlaceholders: limits is Map ? asInt(limits['max_placeholders']) : null,
+      deletionsRecent: asInt(json['deletions_recent']) ?? 0,
     );
   }
 }

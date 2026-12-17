@@ -35,6 +35,7 @@ from sqlalchemy.exc import IntegrityError
 import notification_service
 import tunables
 from notification_service import translate
+from families import deletions
 from plans import store
 from plans.access import effective_plan, user_language
 from plans.catalog import PAID_PLANS
@@ -192,6 +193,7 @@ async def overview(user: Mapping[str, Any]) -> Dict[str, Any]:
         "members": [_member_json(m, me) for m in members],
         "invites": [_invite_json(i) for i in invites],
         "limits": {"max_members": max_members, "max_placeholders": max_placeholders},
+        "deletions_recent": await deletions.recent_count(await books_db.family_book_id(family["id"]), now),
     }
 
 

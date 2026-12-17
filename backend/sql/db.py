@@ -110,6 +110,11 @@ async def write_returning(stmt, conn: Optional[AsyncConnection] = None) -> Optio
         return _as_dict(row) if row is not None else None
 
 
+def in_transaction() -> bool:
+    """True when the current task is inside a transaction() block."""
+    return _current.get() is not None
+
+
 @asynccontextmanager
 async def transaction() -> AsyncIterator[AsyncConnection]:
     """All-or-nothing unit of work: commits on success, rolls back on any exception.

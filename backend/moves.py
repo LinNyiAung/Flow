@@ -38,6 +38,7 @@ from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
 from category_defaults import OWN_MOVE_KEYS, TRANSFER_KEYS
 from families.book import Book, get_book, refuse, require_writable
+from families.deletions import record_deletion
 from sql import accounts as accounts_db
 from sql import books as books_db
 from sql import families as families_db
@@ -194,6 +195,19 @@ async def create_move(person: dict, from_id: str, to_id: str, amount: float, dat
     return _result(own, out_leg, in_leg)
 
 
+def _move_snapshot(book: Book, move_id: str, family_leg: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """(title, snapshot) of the record an undone family-wallet move leaves in the family's deleted items. Only the
+    family's side: the mover and the wallet's leg, never the personal account."""
+    into = family_leg["type"] == "inflow"
+    when = family_leg["date"]
+    item = {"move_id": move_id, "kind": "family_wallet", "amount": family_leg["amount"],
+            "currency": family_leg["currency"], "date": when.isoformat() if hasattr(when, "isoformat") else when,
+            "description": family_leg.get("description"), "direction": "into_family" if into else "out_of_family",
+            "member_id": book.member["id"], "member_name": book.member["display_name"],
+            "family_transaction_id": family_leg["_id"], "wallet_account_id": family_leg["account_id"]}
+    return ("Moved to family wallet" if into else "Moved from family wallet"), {"item": item}
+
+
 async def undo_move(person: dict, move_id: str) -> Dict[str, str]:
     """Remove a move and both its legs, in one database transaction under the money locks of the books involved.
 
@@ -226,6 +240,11 @@ async def undo_move(person: dict, move_id: str) -> Dict[str, str]:
         if len(legs) < 2:
             refuse(person, 409, "move_gone")
         await transactions_db.delete_move(move_id)  # the move row; its legs go with it
+        if move["kind"] == "family_wallet":  # the family's record of it, in the same transaction
+            leg = next(x for x in legs if x["book_id"] == book.id)
+            title, snapshot = _move_snapshot(book, move_id, leg)
+            await record_deletion(book.id, book.member["id"], "move", move_id, title, leg["amount"], leg["currency"],
+                                  snapshot)
 
     for book_id in {x["book_id"] for x in legs}:
         await books_db.mark_ai_data_stale(book_id)

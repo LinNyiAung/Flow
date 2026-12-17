@@ -35,6 +35,12 @@ async def list_entries(goal_id: str, limit: int, offset: int) -> List[Dict[str, 
     return rows_to_docs(rows)
 
 
+async def all_entries(goal_id: str) -> List[Dict[str, Any]]:
+    """Every entry of the goal, in the order list_entries pages them (no limit)."""
+    rows = await fetch_all(select(e).where(e.c.goal_id == goal_id).order_by(e.c.created_at.desc(), e.c.id.desc()))
+    return rows_to_docs(rows)
+
+
 async def count_entries(goal_id: str) -> int:
     return await fetch_value(select(func.count()).select_from(e).where(e.c.goal_id == goal_id))
 

@@ -79,6 +79,7 @@ class FamilyProvider with ChangeNotifier {
 
   int? get maxMembers => _overview.maxMembers;
   int? get maxPlaceholders => _overview.maxPlaceholders;
+  int get deletionsRecent => _overview.deletionsRecent;
 
   /// Clears all per-user state (logout / another account).
   void reset() {
@@ -160,6 +161,7 @@ class FamilyProvider with ChangeNotifier {
         ],
         maxMembers: _overview.maxMembers,
         maxPlaceholders: _overview.maxPlaceholders,
+        deletionsRecent: _overview.deletionsRecent,
       );
       _appliedSeq++;
       notifyListeners();

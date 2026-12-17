@@ -8,7 +8,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 import logging
 
 # Added BackgroundTasks to imports
@@ -20,6 +20,7 @@ from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
 from ai_providers.types import Completion, Prompt
 from utils import get_current_user, get_book_balance, get_book_money_lock, get_books_money_locks
+from families.deletions import entry_title, record_deletion
 from families.book import Book, book_currency, clean_for_whom, get_book, refuse, require_change_entry, require_writable
 import app_control
 from plans import quota, voice_token
@@ -616,6 +617,23 @@ async def _entry_people(book: Book, docs: List[dict]) -> EntryPeople:
             {bills[move_id]: account_id for move_id, account_id in paid_from.items()})
 
 
+async def _entry_snapshot(book: Book, entry: dict, *, payment_removed: bool) -> Dict[str, Any]:
+    """The snapshot recorded when a family entry is deleted (families.deletions): the entry as listed, without the
+    payer's own account (paid_from_account_id), who it was for by name (a former member keeps theirs), the name of the
+    wallet it is on, who paid a bill from their own account (the recorder; never their account) and whether that
+    payment went with the bill. Nothing of a member's personal accounts."""
+    people = await _entry_people(book, [entry])
+    names, for_whom, _ = people
+    item = _transaction_response(entry, people).model_dump(mode="json", exclude={"paid_from_account_id"})
+    account = await accounts_db.get_account(entry["account_id"]) if entry.get("account_id") else None
+    return {"item": item,
+            "for_whom_names": [{"member_id": m, "display_name": names[m]} for m in for_whom.get(entry["_id"], [])
+                               if m in names],
+            "account_name": account["name"] if account and account["kind"] == "family_wallet" else None,
+            "paid_by": {"member_id": entry["added_by_member_id"]} if entry.get("paid_by_move_id") else None,
+            "payment_removed": payment_removed}
+
+
 async def _respond(book: Book, t: dict) -> TransactionResponse:
     return _transaction_response(t, await _entry_people(book, [t]))
 
@@ -1041,9 +1059,24 @@ async def delete_transaction(
         # Deleting an inflow must not leave money "allocated to goals" that no longer exists.
         await _ensure_goal_allocations_covered(book.id, transaction, None)
 
+        # A family delete leaves a record, written in this transaction after the delete (nothing deleted: nothing
+        # recorded), so a failing record rolls the delete back.
+        fresh = await transactions_db.get_transaction(transaction_id, book.id)
+        # The payment goes only if the re-read bill is still the one it paid (it may have moved to the wallet while the
+        # delete waited for the lock).
+        payment_removed = bool(payment and fresh and fresh.get("paid_by_move_id") == payment["_id"])
+        snapshot = (await _entry_snapshot(book, fresh, payment_removed=payment_removed)
+                    if book.is_family and fresh else None)
         deleted = await transactions_db.delete_transaction(transaction_id, book.id)
-        if payment and deleted:
+        if payment_removed and deleted:
             await family_payments.drop_family_payment(book, payment["_id"])
+        if deleted and snapshot is not None:
+            await record_deletion(book.id, book.member["id"], "entry", transaction_id,
+                                  entry_title(fresh.get("description"), fresh["sub_category"]),
+                                  # A legacy NaN amount is recorded as 0 (as _transaction_response shows it): the
+                                  # amount_finite CHECK would otherwise make that entry undeletable.
+                                  fresh["amount"] if is_finite_number(fresh["amount"]) else 0.0, fresh["currency"],
+                                  snapshot)
         await books_db.mark_ai_data_stale(book.id)
 
     if deleted == 0:

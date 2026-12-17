@@ -12,6 +12,7 @@ from models import CurrencyCode
 import currency_list
 from finite_utils import finite_or
 from families.book import Book, book_currency, get_book, require_admin, require_writable
+from families.deletions import record_deletion
 import app_control
 import budget_alerts
 from plans import quota
@@ -34,6 +35,7 @@ from plans.access import user_language
 
 
 from sql import budgets as budgets_db
+from sql.db import transaction as db_transaction
 from sql import books as books_db
 from user_zones import book_zone
 
@@ -494,24 +496,31 @@ async def delete_budget(
     require_writable(book)
     require_admin(book)
     try:
-        budget = await budgets_db.get_budget(budget_id, book.id)
+        # One transaction: the delete and the family's record of it stand or fall together.
+        async with db_transaction():
+            budget = await budgets_db.get_budget(budget_id, book.id)
 
-        if not budget:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Budget not found"
-            )
+            if not budget:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Budget not found"
+                )
+            snapshot = {"item": _budget_response(budget).model_dump(mode="json")} if book.is_family else None
 
-        # Deleting an auto-created child also clears its parent's rolled_over_to (foreign key
-        # ON DELETE SET NULL), which re-opens the parent for the nightly rollover job.
-        if await budgets_db.delete_budget(budget_id, book.id) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to delete budget"
-            )
+            # Deleting an auto-created child also clears its parent's rolled_over_to (foreign key
+            # ON DELETE SET NULL), which re-opens the parent for the nightly rollover job.
+            if await budgets_db.delete_budget(budget_id, book.id) == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to delete budget"
+                )
 
-        # Mark AI data as stale
-        await books_db.mark_ai_data_stale(book.id)
+            if snapshot is not None:
+                await record_deletion(book.id, book.member["id"], "budget", budget_id, budget["name"],
+                                      budget["total_budget"], budget["currency"], snapshot)
+
+            # Mark AI data as stale
+            await books_db.mark_ai_data_stale(book.id)
 
         return {"message": "Budget deleted successfully"}
 

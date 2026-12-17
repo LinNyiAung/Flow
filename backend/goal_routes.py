@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, status, Depends, Path, Query
 import currency_list
 from models import AddedBy, CurrencyCode
 from families.book import Book, get_book, require_admin, require_writable
+from families.deletions import record_deletion
 from utils import get_book_balance, get_book_money_lock
 from goal_models import CurrencySummary, GoalContribution, GoalCreate, GoalEntryResponse, GoalHistoryResponse, GoalResponse, GoalStatus, GoalType, GoalUpdate, GoalsSummary, MultiCurrencyGoalsSummary
 
@@ -38,6 +39,43 @@ def _money(value: Decimal) -> float:
 def _entry_member(book: Book) -> Optional[str]:
     """Who a goal entry records: the acting member in a family book, nobody in a personal book."""
     return book.member["id"] if book.is_family else None
+
+
+def _goal_response(g: dict) -> GoalResponse:
+    """The API shape of a goal read from the database (one builder for every goal route)."""
+    return GoalResponse(
+        id=g["_id"],
+        book_id=g["book_id"],
+        name=g["name"],
+        target_amount=g["target_amount"],
+        current_amount=g["current_amount"],
+        target_date=g.get("target_date"),
+        goal_type=GoalType(g["goal_type"]),
+        status=GoalStatus(g["status"]),
+        progress_percentage=(g["current_amount"] / g["target_amount"] * 100) if g["target_amount"] > 0 else 0,
+        currency=g.get("currency", "usd"),
+        created_at=g["created_at"],
+        updated_at=g.get("updated_at", g["created_at"]),
+        achieved_at=g.get("achieved_at")
+    )
+
+
+async def _history_entries(book: Book, entries: List[dict]) -> List[GoalEntryResponse]:
+    """Goal entries as the API shows them: in a family book each names the member who moved the money."""
+    # Former members keep their names, so every member row counts; an id with no row names nobody.
+    names = {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])} if book.is_family else {}
+    return [
+        GoalEntryResponse(
+            id=e["_id"],
+            kind=e["kind"],
+            amount=e["amount"],
+            created_at=e["created_at"],
+            added_by=AddedBy(member_id=e["added_by_member_id"], display_name=names[e["added_by_member_id"]])
+            if e["added_by_member_id"] in names else None,
+        )
+        for e in entries
+    ]
+
 
 # ==================== FINANCIAL GOALS ====================
 
@@ -135,24 +173,7 @@ async def get_goals(
         currency=currency,
     )
 
-    return [
-        GoalResponse(
-            id=g["_id"],
-            book_id=g["book_id"],
-            name=g["name"],
-            target_amount=g["target_amount"],
-            current_amount=g["current_amount"],
-            target_date=g.get("target_date"),
-            goal_type=GoalType(g["goal_type"]),
-            status=GoalStatus(g["status"]),
-            progress_percentage=(g["current_amount"] / g["target_amount"] * 100) if g["target_amount"] > 0 else 0,
-            currency=g.get("currency", "usd"),
-            created_at=g["created_at"],
-            updated_at=g.get("updated_at", g["created_at"]),
-            achieved_at=g.get("achieved_at")
-        )
-        for g in goals
-    ]
+    return [_goal_response(g) for g in goals]
 
 
 @router.get("/summary", response_model=GoalsSummary)
@@ -197,21 +218,7 @@ async def get_goal(
             detail="Goal not found"
         )
 
-    return GoalResponse(
-        id=goal["_id"],
-        book_id=goal["book_id"],
-        name=goal["name"],
-        target_amount=goal["target_amount"],
-        current_amount=goal["current_amount"],
-        target_date=goal.get("target_date"),
-        goal_type=GoalType(goal["goal_type"]),
-        status=GoalStatus(goal["status"]),
-        progress_percentage=(goal["current_amount"] / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0,
-        currency=goal.get("currency", "usd"),
-        created_at=goal["created_at"],
-        updated_at=goal.get("updated_at", goal["created_at"]),
-        achieved_at=goal.get("achieved_at")
-    )
+    return _goal_response(goal)
 
 
 @router.get("/{goal_id}/history", response_model=GoalHistoryResponse)
@@ -227,23 +234,7 @@ async def get_goal_history(
 
     entries = await goal_entries_db.list_entries(goal_id, limit, offset)
     total = await goal_entries_db.count_entries(goal_id)
-    # Former members keep their names, so every member row counts; an id with no row names nobody.
-    names = {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])} if book.is_family else {}
-
-    return GoalHistoryResponse(
-        entries=[
-            GoalEntryResponse(
-                id=e["_id"],
-                kind=e["kind"],
-                amount=e["amount"],
-                created_at=e["created_at"],
-                added_by=AddedBy(member_id=e["added_by_member_id"], display_name=names[e["added_by_member_id"]])
-                if e["added_by_member_id"] in names else None,
-            )
-            for e in entries
-        ],
-        total=total,
-    )
+    return GoalHistoryResponse(entries=await _history_entries(book, entries), total=total)
 
 
 @router.put("/{goal_id}", response_model=GoalResponse)
@@ -288,21 +279,7 @@ async def update_goal(
 
     await books_db.mark_ai_data_stale(book.id)
 
-    return GoalResponse(
-        id=updated_goal["_id"],
-        book_id=updated_goal["book_id"],
-        name=updated_goal["name"],
-        target_amount=updated_goal["target_amount"],
-        current_amount=updated_goal["current_amount"],
-        target_date=updated_goal.get("target_date"),
-        goal_type=GoalType(updated_goal["goal_type"]),
-        status=GoalStatus(updated_goal["status"]),
-        progress_percentage=(updated_goal["current_amount"] / updated_goal["target_amount"] * 100) if updated_goal["target_amount"] > 0 else 0,
-        currency=updated_goal.get("currency", "usd"),
-        created_at=updated_goal["created_at"],
-        updated_at=updated_goal["updated_at"],
-        achieved_at=updated_goal.get("achieved_at")
-    )
+    return _goal_response(updated_goal)
 
 
 @router.post("/{goal_id}/contribute", response_model=GoalResponse)
@@ -412,21 +389,8 @@ async def contribute_to_goal(
 
     updated_goal = await goals_db.get_goal(goal_id, book.id)
 
-    return GoalResponse(
-        id=updated_goal["_id"],
-        book_id=updated_goal["book_id"],
-        name=updated_goal["name"],
-        target_amount=updated_goal["target_amount"],
-        current_amount=updated_goal["current_amount"],
-        target_date=updated_goal.get("target_date"),
-        goal_type=GoalType(updated_goal["goal_type"]),
-        status=GoalStatus(updated_goal["status"]),
-        progress_percentage=(updated_goal["current_amount"] / updated_goal["target_amount"] * 100) if updated_goal["target_amount"] > 0 else 0,
-        currency=updated_goal.get("currency", "usd"),
-        created_at=updated_goal["created_at"],
-        updated_at=updated_goal["updated_at"],
-        achieved_at=updated_goal.get("achieved_at")
-    )
+    return _goal_response(updated_goal)
+
 
 @router.delete("/{goal_id}")
 async def delete_goal(
@@ -436,23 +400,37 @@ async def delete_goal(
     """Delete a goal and return its amount to balance"""
     require_writable(book)
     require_admin(book)
-    goal = await goals_db.get_goal(goal_id, book.id)
+    # Under the book's money lock (one transaction), like Add/Withdraw: the goal, its history and the family's record
+    # of the delete are read, removed and written in one go, so a record's amount always matches its history.
+    async with get_book_money_lock(book.id):
+        goal = await goals_db.get_goal(goal_id, book.id)
 
-    if not goal:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Goal not found"
-        )
+        if not goal:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Goal not found"
+            )
 
-    returned_amount = goal["current_amount"]
+        returned_amount = goal["current_amount"]
+        snapshot = None
+        if book.is_family:
+            every = await goal_entries_db.all_entries(goal_id)
+            snapshot = {
+                "item": _goal_response(goal).model_dump(mode="json"),
+                "history": GoalHistoryResponse(entries=await _history_entries(book, every), total=len(every)).model_dump(mode="json"),
+            }
 
-    if await goals_db.delete_goal(goal_id, book.id) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete goal"
-        )
+        if await goals_db.delete_goal(goal_id, book.id) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to delete goal"
+            )
 
-    await books_db.mark_ai_data_stale(book.id)
+        if snapshot is not None:
+            await record_deletion(book.id, book.member["id"], "goal", goal_id, goal["name"], goal["current_amount"],
+                                  goal["currency"], snapshot)
+
+        await books_db.mark_ai_data_stale(book.id)
 
     return {
         "message": "Goal deleted successfully",

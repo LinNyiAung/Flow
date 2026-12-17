@@ -5,6 +5,7 @@ import 'package:frontend/screens/budgets/edit_budget_screen.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/category_icons.dart';
+import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/progress_meter.dart';
@@ -95,6 +96,19 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
                     height: 1.5,
                   ),
                 ),
+                if (showsFamilyBook(context, listen: false)) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    localizations.familyDeletedListedNote,
+                    key: const ValueKey('family-deleted-note'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurfaceVariant,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,

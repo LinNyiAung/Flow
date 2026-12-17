@@ -6,6 +6,7 @@ import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/screens/family/family_deletions_screen.dart';
 import 'package:frontend/screens/family/family_invitations_screen.dart';
 import 'package:frontend/screens/family/family_invite_screen.dart';
 import 'package:frontend/screens/family/family_member_sheet.dart';
@@ -53,6 +54,7 @@ class FamilyScreen extends StatefulWidget {
   static const Key deleteFieldKey = ValueKey('family-delete-field');
   static const Key deleteConfirmKey = ValueKey('family-delete-confirm');
   static const Key formerKey = ValueKey('family-former');
+  static const Key deletedKey = ValueKey('family-deleted');
 
   static Key memberKey(String id) => ValueKey('family-member-$id');
   static Key cancelInviteKey(String id) => ValueKey('family-cancel-invite-$id');
@@ -72,7 +74,8 @@ class _FamilyScreenState extends State<FamilyScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final family = Provider.of<FamilyProvider>(context, listen: false);
-      if (!family.loaded && !family.isLoading) unawaited(family.refresh());
+      // Every open: the Deleted items count changes with deletes made elsewhere.
+      if (!family.isLoading) unawaited(family.refresh());
       unawaited(family.loadMyInvites());
     });
   }
@@ -401,6 +404,20 @@ class _FamilyScreenState extends State<FamilyScreen> {
             ),
           ),
         ],
+
+        // Every member reads what was deleted, the read-only family included.
+        const SizedBox(height: 24),
+        Card(
+          child: AppListRow(
+            key: FamilyScreen.deletedKey,
+            icon: Icons.delete_sweep_rounded,
+            title: l.familyDeletedItems,
+            subtitle: family.deletionsRecent > 0 ? l.familyDeletedRecent(family.deletionsRecent) : null,
+            trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (_) => const FamilyDeletionsScreen())),
+          ),
+        ),
 
         const SizedBox(height: 24),
         FamilySectionHeader(l.familyActionsSection),

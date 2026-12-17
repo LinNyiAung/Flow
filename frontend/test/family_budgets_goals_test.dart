@@ -419,6 +419,33 @@ void main() {
     });
   });
 
+  group('Delete confirmations: where the record goes', () {
+    const noteKey = ValueKey('family-deleted-note');
+
+    for (final (label, mode, shown) in [
+      ('family admin', BookMode.family, true),
+      ('personal', BookMode.personal, false),
+    ]) {
+      testWidgets('$label: the goal dialog ${shown ? 'shows' : 'omits'} the note', (tester) async {
+        await _pumpAs(tester, GoalDetailScreen(goal: _goal()), mode: mode, role: FamilyMember.roleAdmin);
+        await tester.tap(_delete);
+        await tester.pumpAndSettle();
+        expect(find.text(_en.deleteGoalConfirmation), findsOneWidget);
+        expect(find.byKey(noteKey), shown ? findsOneWidget : findsNothing);
+        expect(find.text(_en.familyDeletedListedNote), shown ? findsOneWidget : findsNothing);
+      });
+
+      testWidgets('$label: the budget sheet ${shown ? 'shows' : 'omits'} the note', (tester) async {
+        await _pumpAs(tester, BudgetDetailScreen(budget: _budget()), mode: mode, role: FamilyMember.roleAdmin);
+        await tester.tap(_delete);
+        await tester.pumpAndSettle();
+        expect(find.text(_en.deleteBudgetAlert), findsOneWidget);
+        expect(find.byKey(noteKey), shown ? findsOneWidget : findsNothing);
+        expect(find.text(_en.familyDeletedListedNote), shown ? findsOneWidget : findsNothing);
+      });
+    }
+  });
+
   group('Goal detail', () {
     final overdue = DateTime(2020, 1, 1);
 
