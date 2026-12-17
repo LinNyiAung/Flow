@@ -39,6 +39,11 @@ extension FirstWhereOrNullExtension<E> on Iterable<E> {
 }
 
 class EditTransactionScreen extends StatefulWidget {
+  /// The result when the server refused a save or delete with `entry_changed`
+  /// (the entry was changed meanwhile): the screen closes and its caller
+  /// reloads the list.
+  static const String changedResult = 'entry_changed';
+
   final Transaction transaction; // The transaction to be edited
 
   /// The other entries on the list it was opened from: a move's other leg is
@@ -1225,6 +1230,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     if (success) {
       accounts?.load();
       Navigator.pop(context, true);
+    } else if (transactionProvider.writeErrorCode == EditTransactionScreen.changedResult) {
+      // Changed meanwhile: say so, then close; the caller reloads the list.
+      _showError(transactionProvider.writeError ?? localizations.genericErrorOccurred);
+      Navigator.pop(context, EditTransactionScreen.changedResult);
     } else {
       setState(() {
         _isSaving = false;
@@ -1286,6 +1295,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                             // 'deleted' so the caller refreshes its list.
                             if (sheetContext.mounted) Navigator.pop(sheetContext);
                             if (deleted && mounted) Navigator.pop(this.context, 'deleted');
+                            if (!deleted && mounted && _changedMeanwhile) {
+                              _showError(_saveError ?? localizations.genericErrorOccurred);
+                              Navigator.pop(this.context, EditTransactionScreen.changedResult);
+                            }
                           },
                     child: _isDeleting
                         ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -1307,6 +1320,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
+  // Set when a failed delete was refused with `entry_changed`.
+  bool _changedMeanwhile = false;
+
   // Function to handle the actual deletion of the transaction
   Future<bool> _deleteTransaction() async {
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
@@ -1326,6 +1342,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       }
       return true;
     } else {
+      _changedMeanwhile = transactionProvider.writeErrorCode == EditTransactionScreen.changedResult;
       if (mounted) {
         setState(() {
           _isDeleting = false;

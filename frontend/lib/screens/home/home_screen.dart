@@ -1844,6 +1844,9 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     } else if (result == MoveDetailView.undoneResult) {
       _refreshData();
       _showSuccessSnackBar(localizations.transferUndone);
+    } else if (result == EditTransactionScreen.changedResult) {
+      // Changed meanwhile: the screen already showed why. Just reload.
+      _refreshData();
     }
   }
 }

@@ -880,7 +880,8 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       ),
     );
 
-    if (result == true || result == 'deleted' || result == MoveDetailView.undoneResult) {
+    if (result == true || result == 'deleted' || result == MoveDetailView.undoneResult ||
+        result == EditTransactionScreen.changedResult) {
       _refreshData();
     }
   }
