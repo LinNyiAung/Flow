@@ -1,12 +1,16 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, AlertCircle, Save, CheckCircle } from 'lucide-react';
+import { RefreshCw, AlertCircle, CheckCircle } from 'lucide-react';
 import { getTunables, updateTunables, errorMessage, canWrite, ApiError } from './api';
 import { ConfirmDialog } from './ui';
-import { Button, Card, ErrorState, IconButton, PageHeader, Skeleton } from './kit';
+import { Button, Card, ErrorState, PageHeader, Skeleton, UnsavedBar } from './kit';
 import TunableField from './TunableField';
 import { toDraft, parseDraft, sameSetting, formatValue } from './tunablesShared';
 
 const GROUP_ORDER = ['Trial and plans', 'Reminders', 'Unusual spending', 'Family', 'Job times'];
+const GROUP_NOTES = {
+  'Unusual spending': 'What counts as a large expense or an unusual week. Amounts are minimums in each currency.',
+  'Job times': 'In each person\'s own time. A change applies today if that time hasn\'t passed yet; nothing runs twice in a day.',
+};
 
 const detailOf = (err) => (err instanceof ApiError && err.detail && typeof err.detail === 'object' && !Array.isArray(err.detail)
   ? err.detail : null);
@@ -142,16 +146,53 @@ const Tunables = ({ token, adminRole }) => {
     );
   }
 
+  const changedCount = rows.filter((r) => r.changed).length;
+
+  const discard = () => {
+    setDrafts({});
+    setServerErrors({});
+    setSaveError(null);
+    setShowServer(false);
+  };
+
   return (
     <div className="animate-slideIn flex flex-col gap-6">
       <PageHeader
         group="App"
         title="Numbers &amp; times"
-        description={`Trial length, reminder days, unusual-spending bars and job times${writable ? '' : ' (read-only)'}. Changes apply within a minute.`}
-        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reloadAll} className={loading ? '[&>svg]:animate-spin' : ''} />}
+        description={`The ${settings.length || ''} numbers the app runs on: trial length, reminder days, unusual-spending rules, invite length and job times. Each one is checked against its allowed range before it saves.`}
       />
 
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p className="m-0 text-[13px] font-semibold text-body min-w-0">
+          {changedCount === 0 ? 'Nothing changed from the default' : `${changedCount} changed from the default`}
+          <span className="font-medium text-muted"> · Changes apply within a minute.</span>
+        </p>
+        <span className="flex-1" />
+        {saved && edits.length === 0 && (
+          <span className="text-sm text-jade font-semibold flex items-center gap-1.5"><CheckCircle size={15} aria-hidden="true" /> Saved</span>
+        )}
+        <Button size="sm" icon={RefreshCw} onClick={reloadAll} className={loading ? '[&>svg]:animate-spin' : ''}>Reload</Button>
+      </div>
+
       {loadError && <ErrorState title={loadError} onRetry={reloadAll} />}
+
+      {writable && edits.length > 0 && (
+        <UnsavedBar
+          summary={`${edits.length} unsaved ${edits.length === 1 ? 'change' : 'changes'}`}
+          onDiscard={discard}
+          onSave={() => setConfirming(true)}
+          saveLabel="Save"
+          busy={busy}
+          disabled={hasLocalError}
+        />
+      )}
+
+      {saveError && (
+        <div role="alert" className="text-sm text-red flex items-center gap-1.5 min-w-0">
+          <AlertCircle size={15} aria-hidden="true" className="flex-shrink-0" /> <span className="break-words">{saveError}</span>
+        </div>
+      )}
 
       {conflict && (
         <div role="alert" className="px-4 py-3.5 bg-gold-container text-gold rounded-[14px] flex flex-col md:flex-row items-start md:items-center gap-3">
@@ -170,10 +211,10 @@ const Tunables = ({ token, adminRole }) => {
         </div>
       )}
       {groups.map((g) => (
-        <Card key={g.name} title={g.name} padded={false}>
+        <Card key={g.name} title={g.name} subtitle={GROUP_NOTES[g.name]} padded={false}>
           <div>
             {g.items.map((r) => (
-              <TunableField key={r.s.key} setting={r.s} draft={r.draft} disabled={!writable || busy}
+              <TunableField key={r.s.key} setting={r.s} draft={r.draft} disabled={!writable || busy} readOnly={!writable}
                 onChange={(v) => setDraft(r.s.key, v)}
                 error={(r.s.key in drafts && r.parsed.error) || serverErrors[r.s.key] || null}
                 serverNow={showServer && r.edited ? formatValue(r.s, r.s.value) : null}
@@ -183,24 +224,6 @@ const Tunables = ({ token, adminRole }) => {
           </div>
         </Card>
       ))}
-
-      {writable && settings.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" icon={Save} busy={busy} onClick={() => setConfirming(true)}
-            disabled={edits.length === 0 || hasLocalError}>
-            Save
-          </Button>
-          {edits.length > 0 && !busy && <span className="text-sm text-muted">{edits.length} unsaved {edits.length === 1 ? 'change' : 'changes'}</span>}
-          {saved && edits.length === 0 && (
-            <span className="text-sm text-jade font-semibold flex items-center gap-1.5"><CheckCircle size={15} aria-hidden="true" /> Saved</span>
-          )}
-          {saveError && (
-            <span role="alert" className="text-sm text-red flex items-center gap-1.5 min-w-0">
-              <AlertCircle size={15} aria-hidden="true" className="flex-shrink-0" /> <span className="break-words">{saveError}</span>
-            </span>
-          )}
-        </div>
-      )}
 
       {confirming && (
         <ConfirmDialog
