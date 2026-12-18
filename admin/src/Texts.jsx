@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, AlertCircle, Search } from 'lucide-react';
+import { RefreshCw, Search } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite } from './api';
-import { card, field } from './appControlShared';
+import { Button, Card, ErrorState, IconButton, PageHeader, Skeleton, inputClass } from './kit';
 import TextRow from './TextRow';
 
 const matches = (item, q) => {
@@ -80,68 +80,53 @@ const Texts = ({ token, adminRole }) => {
   const changedCount = useMemo(() => texts.filter(isChanged).length, [texts]);
 
   if (loading && texts.length === 0) {
-    return <div className="flex items-center justify-center p-20"><RefreshCw size={32} className="animate-spin text-blue-500" /></div>;
+    return (
+      <div aria-busy="true" aria-label="Loading texts" className="flex flex-col gap-4">
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
   }
 
   return (
-    <div className="animate-slideIn">
-      <div className="mb-8 mt-2 md:mt-0 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">
-            Texts
-          </h1>
-          <p className="text-slate-400 font-medium text-sm md:text-base">
-            Edit the words the app and its emails show{writable ? '' : ' (read-only)'}. Keep every {'{placeholder}'} exactly as listed.
-          </p>
-        </div>
-        <button onClick={reloadAll} title="Reload" aria-label="Reload"
-          className="p-3 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 hover:bg-slate-500/30 flex-shrink-0">
-          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-        </button>
-      </div>
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="App"
+        title="Texts"
+        description={<>Edit the words the app and its emails show{writable ? '' : ' (read-only)'}. Keep every {'{placeholder}'} exactly as listed.</>}
+        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reloadAll} className={loading ? '[&>svg]:animate-spin' : ''} />}
+      />
 
-      {loadError && (
-        <div className="p-6 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row items-start md:items-center gap-4 mb-6">
-          <AlertCircle size={22} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300">{loadError}</div>
-          <button onClick={reloadAll} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 flex items-center gap-2">
-            <RefreshCw size={14} /> Retry
-          </button>
-        </div>
-      )}
+      {loadError && <ErrorState title={loadError} onRetry={reloadAll} />}
 
-      <div className="flex flex-col md:flex-row md:items-center gap-3 mb-6">
+      <div className="flex flex-col md:flex-row md:items-center gap-3">
         <div className="relative flex-1 min-w-0">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search size={16} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
           <input type="search" aria-label="Search texts" placeholder="Search by key or text, in either language"
-            value={query} onChange={(e) => setQuery(e.target.value)} className={`${field} pl-9`} />
+            value={query} onChange={(e) => setQuery(e.target.value)} className={`${inputClass} !rounded-full pl-10`} />
         </div>
-        <button type="button" aria-pressed={onlyChanged} onClick={() => setOnlyChanged((v) => !v)}
-          className={`px-4 py-2.5 rounded-xl text-sm font-semibold border flex-shrink-0 ${onlyChanged
-            ? 'bg-blue-500/20 border-blue-500/40 text-blue-200'
-            : 'bg-slate-500/20 border-slate-500/30 text-slate-300 hover:bg-slate-500/30'}`}>
+        <Button variant={onlyChanged ? 'primary' : 'secondary'} aria-pressed={onlyChanged}
+          onClick={() => setOnlyChanged((v) => !v)} className="flex-shrink-0">
           Changed ({changedCount})
-        </button>
+        </Button>
       </div>
 
       {areas.length === 0 && !loadError && (
-        <div className="text-sm text-slate-400 p-6 text-center">
+        <div className="text-sm text-muted p-6 text-center">
           {onlyChanged && !q ? 'No texts have been changed yet.' : 'No texts match.'}
         </div>
       )}
 
       {areas.map((area) => (
-        <div key={area.name} className="mb-8">
-          <h2 className="text-base font-bold text-slate-200 mb-3">
-            {area.name} <span className="text-slate-500 font-semibold">({area.items.length})</span>
-          </h2>
-          <div className={`${card} overflow-hidden`}>
+        <Card key={area.name} padded={false}
+          title={<>{area.name} <span className="text-muted font-semibold">({area.items.length})</span></>}>
+          <div>
             {area.items.map((item) => (
               <TextRow key={item.key} item={item} writable={writable}
                 token={token} onChanged={onChanged} onReload={reloadOne} />
             ))}
           </div>
-        </div>
+        </Card>
       ))}
     </div>
   );
