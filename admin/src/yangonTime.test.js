@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { greetingFor, yangonHour, fmtYangonDay, fmtDay, fmtRelativeDay, fmtTime, fmtWhen, fmtAgo, dayHeading, dayKey, fmtClockSeconds, fmtLongDay, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
+import { greetingFor, yangonHour, fmtYangonDay, fmtDay, fmtDayMonth, fmtRelativeDay, fmtTime, fmtWhen, fmtAgo, dayHeading, dayKey, fmtClockSeconds, fmtLongDay, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
 
 // Yangon is UTC+6:30, so Yangon midnight on 19 Dec 2026 is 2026-12-18T17:30:00Z.
 const NOW = new Date('2026-12-19T05:00:00Z');   // 19 Dec 2026, 11:30 AM in Yangon
@@ -163,5 +163,13 @@ describe('Yangon schedule text', () => {
   });
   it('always writes Sep, never Sept', () => {
     expect(fmtYangonWeekdayDay('2026-09-10T05:00:00Z')).toBe('Thu 10 Sep');
+  });
+});
+
+describe('fmtDayMonth', () => {
+  it('writes day and short month without a year, in Yangon time', () => {
+    expect(fmtDayMonth('2026-12-17T18:00:00Z')).toBe('18 Dec');   // already the 18th in Yangon
+    expect(fmtDayMonth('2026-09-05T00:00:00Z')).toBe('5 Sep');
+    expect(fmtDayMonth(null)).toBe('—');
   });
 });

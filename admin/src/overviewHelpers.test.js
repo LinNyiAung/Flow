@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   activeSubLine, axisLabels, beforeLastN, chartAriaLabel, chartSubtitle, chartWindow, fmtIsoDay, fmtPct,
-  joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts, costPerUserLine, yangonMonthStartIso,
+  joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts, costPerUserLine, aiCostNote, yangonMonthStartIso,
 } from './overviewHelpers';
 
 const series = (counts) => counts.map((count, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, count }));
@@ -152,5 +152,20 @@ describe('axis and aria text', () => {
     expect(chartAriaLabel('Sign-ups per day', series([4, 17, 14]))).toBe('Sign-ups per day for the last 3 days, between 4 and 17 a day, 14 today.');
     expect(chartAriaLabel('Sign-ups per day', series([0, 0]))).toBe('Sign-ups per day for the last 2 days, 0 a day, 0 today.');
     expect(chartAriaLabel('Sign-ups per day', [])).toBe('Sign-ups per day: no data.');
+  });
+});
+
+describe('aiCostNote', () => {
+  const NOW = new Date('2026-12-20T12:00:00Z');
+  it('says where the month starts, then the cost per active user', () => {
+    expect(aiCostNote(186.4, 4210, NOW)).toBe('Since 1 Dec, Yangon time · About $0.044 per active user');
+  });
+  it('keeps the start of the month when there is no per-user figure', () => {
+    expect(aiCostNote(186.4, 0, NOW)).toBe('Since 1 Dec, Yangon time');
+    expect(aiCostNote(undefined, 10, NOW)).toBe('Since 1 Dec, Yangon time');
+  });
+  it('follows the Yangon month, not the UTC month', () => {
+    // 31 Dec 18:00 UTC is already 1 Jan 00:30 in Yangon.
+    expect(aiCostNote(1, 10, new Date('2026-12-31T18:00:00Z'))).toMatch(/^Since 1 Jan, Yangon time/);
   });
 });

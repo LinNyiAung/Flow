@@ -233,7 +233,7 @@ const FeedbackManagement = ({ token, adminRole, onChanged }) => {
         group="People"
         title="Feedback"
         description={'What people send from the app\u2019s Help screen. Read the newest first, then mark each one reviewed or resolved.'}
-        actions={<ReloadButton onClick={refresh} loading={loading || statsBusy} />}
+        actions={<ReloadButton onClick={() => { refresh(); if (onChanged) onChanged(); }} loading={loading || statsBusy} />}
       />
 
       {loadError && !loading && (

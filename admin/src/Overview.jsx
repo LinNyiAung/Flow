@@ -4,7 +4,7 @@ import { ArrowUpCircle, ChevronRight } from 'lucide-react';
 import Trends from './Trends';
 import { Card, PageHeader, ReloadButton, Segmented, Skeleton } from './kit';
 import {
-  activeSubLine, costPerUserLine, fmtPct, joinedSubLine, paidSubLine, planMix, yangonMonthStartIso,
+  activeSubLine, aiCostNote, fmtPct, joinedSubLine, paidSubLine, planMix, yangonMonthStartIso,
 } from './overviewHelpers';
 import { fmtCount, fmtUsd } from './numbers';
 import { fmtYangonDay, greetingFor, yangonHour } from './yangonTime';
@@ -146,7 +146,7 @@ export default function Overview({ token, stats, systemStats, loading, adminName
         />
         <Kpi label="Paid users" value={fmtCount(stats.paid_users)} note={paidSubLine(stats.plus_users, stats.pro_users)} />
         {aiCost != null && (
-          <Kpi label="AI cost this month" value={fmtUsd(aiCost)} note={costPerUserLine(aiCost, stats.active_users_last_7_days)} />
+          <Kpi label="AI cost this month" value={fmtUsd(aiCost)} note={aiCostNote(aiCost, stats.active_users_last_7_days)} />
         )}
       </div>
 

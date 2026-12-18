@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Info, X } from 'lucide-react';
 import { errorMessage, fmtKs, getPaymentPreview, parseAmount } from './api';
 import { Button } from './kit/Button';
-import { inputClass, labelClass } from './kit/fieldStyles';
+import { TextField } from './kit/TextField';
 
 const NOTICE_SECONDS = 5;   // success and info notices fade after this; errors stay until closed
 const MAX_NOTICES = 4;      // the oldest goes first
@@ -265,11 +265,9 @@ export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onC
   const hintId = `${id}-hint`;
   return (
     <div className="flex flex-col gap-1.5">
-      <label className={labelClass} htmlFor={id}>Amount received (Ks)</label>
-      <input id={id} type="text" inputMode="numeric" autoComplete="off" placeholder="Optional" value={value} disabled={disabled}
+      <TextField id={id} label="Amount received" suffix="Ks" inputMode="numeric" autoComplete="off" placeholder="Optional" value={value} disabled={disabled}
         onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)}
-        aria-invalid={problem ? 'true' : undefined} aria-describedby={hint ? hintId : undefined}
-        className={inputClass} />
+        aria-invalid={problem ? 'true' : undefined} aria-describedby={hint ? hintId : undefined} />
       {hint && <div id={hintId} role={problem ? 'alert' : undefined} className={`text-xs break-words ${tone}`}>{hint}</div>}
     </div>
   );

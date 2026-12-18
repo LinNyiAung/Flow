@@ -3,7 +3,7 @@ import { Send, Info } from 'lucide-react';
 import { apiRequest, errorMessage, scheduleBroadcast } from './api';
 import { useConfirm, useNotify } from './ui';
 import { localInputToIso } from './appControlShared';
-import { Button, Card, ErrorState, PageHeader, SelectField, Segmented, TextArea, TextField, cx, labelClass } from './kit';
+import { Button, Card, ErrorState, PageHeader, ReloadButton, SelectField, Segmented, TextArea, TextField, cx, labelClass } from './kit';
 import { fmtTime, fmtYangonDay, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
 import { fmtCount } from './numbers';
 import { BROADCAST_TARGETS, BROADCAST_TYPES } from './broadcastShared';
@@ -217,7 +217,10 @@ const Broadcast = ({ token, writable }) => {
       <PageHeader
         group="Messaging"
         title="Broadcast"
-        description="Send a push notification to everyone or to one plan, now or at a set time."
+        description={writable
+          ? 'Send a push notification to everyone or to one plan, now or at a set time.'
+          : 'Who a broadcast can reach, and the notifications sent or scheduled.'}
+        actions={<ReloadButton onClick={reload} loading={loading} />}
       />
 
       {statsState.error && !loading && (

@@ -71,3 +71,13 @@ describe('matchPages', () => {
     expect(ids(matchPages('u', pages))).toEqual(['users', 'upgrade-requests', 'ai-usage']);
   });
 });
+
+describe('matchPages alias', () => {
+  const withAlias = [{ id: 'users', label: 'Users' }, { id: 'settings', label: 'Settings', alias: 'Your account' }];
+  it('finds a page by its alias as well as its label', () => {
+    expect(matchPages('acc', withAlias).map((p) => p.id)).toEqual(['settings']);
+    expect(matchPages('your acc', withAlias).map((p) => p.id)).toEqual(['settings']);
+    expect(matchPages('sett', withAlias).map((p) => p.id)).toEqual(['settings']);
+    expect(matchPages('use', withAlias).map((p) => p.id)).toEqual(['users']);
+  });
+});

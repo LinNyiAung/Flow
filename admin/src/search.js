@@ -24,7 +24,7 @@ export const matchPages = (query, pages) => {
   const typed = words(query);
   if (typed.length === 0) return pages;
   return pages.filter((page) => {
-    const label = words(page.label);
+    const label = words(`${page.label} ${page.alias ?? ''}`);
     return typed.every((t) => label.some((w) => w.startsWith(t)));
   });
 };

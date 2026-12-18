@@ -51,6 +51,14 @@ export const fmtDay = (value) => {
   return `${p.day} ${MONTHS[p.month - 1]} ${p.year}`;
 };
 
+/** "16 Dec" (never with a year; "—" when there is no date). */
+export const fmtDayMonth = (value) => {
+  const d = toDate(value);
+  if (!d) return NO_DATE;
+  const p = yangonParts(d);
+  return `${p.day} ${MONTHS[p.month - 1]}`;
+};
+
 /** "Today", "Yesterday", "16 Dec" (this year) or "16 Dec 2025" (another year). `now` is for tests. */
 export const fmtRelativeDay = (value, now = new Date()) => {
   const d = toDate(value);

@@ -1,5 +1,6 @@
 // Small pure helpers for the Overview page: plan mix, the KPI sub-lines and the sign-ups chart's numbers.
 import { fmtCount } from './numbers';
+import { fmtDayMonth } from './yangonTime';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -47,6 +48,14 @@ export const costPerUserLine = (costUsd, activeUsers) => {
   const text = per > 0 && per < 0.001 ? per.toFixed(4) : per.toFixed(3);
   return `About $${text} per active user`;
 };
+
+/**
+ * The note under "AI cost this month": where the month starts on the Yangon clock, then the cost per active user when
+ * there is one ("Since 1 Dec, Yangon time · About $0.044 per active user"). The Users list counts the UTC month, so the
+ * two can differ by a few hours at the month's edges.
+ */
+export const aiCostNote = (costUsd, activeUsers, now = new Date()) =>
+  [`Since ${fmtDayMonth(yangonMonthStartIso(now))}, Yangon time`, costPerUserLine(costUsd, activeUsers)].filter(Boolean).join(' · ');
 
 /** The start of the current month on the Yangon clock (UTC+6:30, no daylight saving) as an ISO time. */
 export const yangonMonthStartIso = (now = new Date()) => {

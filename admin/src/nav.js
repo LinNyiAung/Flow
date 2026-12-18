@@ -46,8 +46,8 @@ export const NAV_GROUPS = [
   },
 ];
 
-// Settings sits in the sidebar footer, with the theme switch and Sign out.
-export const NAV_FOOTER = [{ id: 'settings', label: 'Settings', icon: Settings }];
+// Settings sits in the sidebar footer, with the theme switch and Sign out. Its page is titled "Your account", so search finds it by that too.
+export const NAV_FOOTER = [{ id: 'settings', label: 'Settings', alias: 'Your account', icon: Settings }];
 
 /** What the sidebar's user block says under the name: "Super admin", "Admin" or "Moderator · view only". */
 export const roleText = (role) => {

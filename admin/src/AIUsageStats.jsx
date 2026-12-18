@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
-import { RefreshCw, Eye, ChevronDown, ChevronUp } from 'lucide-react';
+import { X, Eye, ChevronDown, ChevronUp } from 'lucide-react';
 import { aiUsageDetailPath, aiUsageRowKey, apiRequest, errorMessage, parseLocalDate, toLocalDateInput } from './api';
 import { useNotify } from './ui';
 import {
-  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, SelectField, Skeleton,
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, ReloadButton, SelectField, Skeleton,
   Spinner, StatCard, TextField, cx,
 } from './kit';
 import { fmtWhen } from './yangonTime';
@@ -181,7 +181,8 @@ const UsageTable = ({ rows, nameHeader, label, providers, onOpen, onOpenUser }) 
   </DataTable>
 );
 
-const AIUsageStats = ({ token, onOpenUser }) => {
+/** refreshSignal: the dashboard's refresh counter. The page reloads whenever it changes (a person deleted from their page drops out of the list). */
+const AIUsageStats = ({ token, onOpenUser, refreshSignal = 0 }) => {
   const [sortBy, setSortBy] = useState('total_cost');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -203,7 +204,7 @@ const AIUsageStats = ({ token, onOpenUser }) => {
     families: true,
   });
 
-  const queryKey = `${sortBy}|${startDate}|${endDate}|${refreshKey}`;
+  const queryKey = `${sortBy}|${startDate}|${endDate}|${refreshKey}|${refreshSignal}`;
   const loading = result.key !== queryKey;
 
   useEffect(() => {
@@ -337,7 +338,7 @@ const AIUsageStats = ({ token, onOpenUser }) => {
         group="AI"
         title="AI usage & costs"
         description="What the AI features cost, which ones people use, and who uses them most. The dates follow this computer's time zone."
-        actions={loading ? <Spinner size={20} className="text-jade" /> : null}
+        actions={<ReloadButton onClick={refresh} loading={loading} />}
       />
       <p className="m-0 -mt-4 text-[13px] text-muted">
         Costs are estimates from token counts and list prices (checked Nov 7, 2026); compare with your provider invoices.
@@ -366,7 +367,7 @@ const AIUsageStats = ({ token, onOpenUser }) => {
           <Button variant="primary" onClick={refresh}>
             Apply
           </Button>
-          <IconButton label="Clear dates and reload" icon={RefreshCw} onClick={resetFilters} />
+          <IconButton label="Clear dates" icon={X} onClick={resetFilters} />
         </div>
       </Card>
 

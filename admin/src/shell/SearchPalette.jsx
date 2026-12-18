@@ -133,7 +133,7 @@ const PaletteBody = ({ token, pages, onClose, onOpenPage, onOpenUser }) => {
       );
     }
     const p = entry.page;
-    return <Row key={entry.key} {...common} icon={p.icon} title={p.label} subtitle={p.group || undefined} />;
+    return <Row key={entry.key} {...common} icon={p.icon} title={p.label} subtitle={p.group || p.alias || undefined} />;
   };
 
   return (

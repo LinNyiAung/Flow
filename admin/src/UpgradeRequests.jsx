@@ -399,7 +399,9 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
       <PageHeader
         group="People"
         title="Upgrade requests"
-        description="People asking for Plus or Pro from the app. Grant the plan in one step, or change it on their page and the request closes by itself."
+        description={writable
+          ? 'People asking for Plus or Pro from the app. Grant the plan in one step, or change it on their page and the request closes by itself.'
+          : 'People asking for Plus or Pro from the app.'}
         actions={<ReloadButton onClick={reloadFromHeader} loading={loading} />}
       />
 
