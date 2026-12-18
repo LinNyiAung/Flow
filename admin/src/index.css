@@ -2,21 +2,112 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Colour tokens as "r g b". Light values: docs/admin-redesign/HANDOFF.md and the X.dc.html files.
+   Dark values: the matching DarkX.dc.html files. */
+:root {
+  --page: 246 250 248;            /* #F6FAF8 */
+  --card: 255 255 255;            /* #FFFFFF */
+  --ink: 16 24 21;                /* #101815 */
+  --body: 63 74 69;               /* #3F4A45 */
+  --muted: 90 101 95;             /* #5A655F */
+  --outline: 198 208 203;         /* #C6D0CB */
+  --line: 225 232 228;            /* #E1E8E4 */
+  --line-soft: 238 242 240;       /* #EEF2F0 */
+  --hover: 249 251 250;           /* #F9FBFA */
+  --track: 230 235 232;           /* #E6EBE8 */
+  --jade: 11 107 84;              /* #0B6B54 */
+  --jade-container: 220 239 232;  /* #DCEFE8 */
+  --jade-deep: 5 38 30;           /* #05261E */
+  --jade-fill: 11 107 84;         /* #0B6B54  primary button background */
+  --on-jade: 255 255 255;         /* #FFFFFF  text on the primary button */
+  --gold: 110 84 17;              /* #6E5411 */
+  --gold-container: 251 243 222;  /* #FBF3DE */
+  --blue: 47 75 124;              /* #2F4B7C */
+  --blue-container: 232 238 249;  /* #E8EEF9 */
+  --red: 179 38 30;               /* #B3261E */
+  --red-container: 251 227 224;   /* #FBE3E0 */
+  --red-deep: 92 23 18;           /* #5C1712  text on an error banner */
+  --red-fill: 179 38 30;          /* #B3261E  danger button background */
+  --red-line: 232 180 175;        /* #E8B4AF  danger outline border */
+  --toast: 31 42 37;              /* #1F2A25  toasts are dark in both modes */
+  --on-toast: 237 243 240;        /* #EDF3F0 */
+  --chart-1: 11 122 92;           /* #0B7A5C */
+  --chart-2: 183 121 26;          /* #B7791A */
+  --chart-3: 61 111 180;          /* #3D6FB4 */
+}
+
+[data-theme="dark"] {
+  --page: 15 20 18;               /* #0F1412 */
+  --card: 23 30 27;               /* #171E1B */
+  --ink: 228 234 230;             /* #E4EAE6 */
+  --body: 183 193 187;            /* #B7C1BB */
+  --muted: 169 180 174;           /* #A9B4AE */
+  --outline: 59 69 63;            /* #3B453F */
+  --line: 42 52 48;               /* #2A3430 */
+  --line-soft: 34 43 39;          /* #222B27 */
+  --hover: 28 36 33;              /* #1C2421 */
+  --track: 42 59 52;              /* #2A3B34 */
+  --jade: 127 217 190;            /* #7FD9BE */
+  --jade-container: 0 81 63;      /* #00513F */
+  --jade-deep: 198 247 230;       /* #C6F7E6 */
+  --jade-fill: 10 122 94;         /* #0A7A5E */
+  --on-jade: 255 255 255;         /* #FFFFFF */
+  --gold: 246 222 156;            /* #F6DE9C */
+  --gold-container: 56 50 26;     /* #38321A */
+  --blue: 168 196 240;            /* #A8C4F0 */
+  --blue-container: 28 39 64;     /* #1C2740 */
+  --red: 242 184 181;             /* #F2B8B5 */
+  --red-container: 78 21 18;      /* #4E1512 */
+  --red-deep: 242 184 181;        /* #F2B8B5 */
+  --red-fill: 179 38 30;          /* #B3261E */
+  --red-line: 107 42 37;          /* #6B2A25 */
+  --toast: 31 42 37;              /* #1F2A25 */
+  --on-toast: 237 243 240;        /* #EDF3F0 */
+  --chart-1: 79 183 154;          /* #4FB79A */
+  --chart-2: 242 182 90;          /* #F2B65A */
+  --chart-3: 138 180 240;         /* #8AB4F0 */
+}
+
+/* The kit's DataTable: the design's ".t" table. */
+@layer components {
+  .data-table {
+    @apply w-full text-sm;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .data-table th {
+    @apply px-4 py-2.5 text-xs font-bold text-muted bg-page border-b border-line whitespace-nowrap text-left;
+  }
+  .data-table td {
+    @apply px-4 py-3 border-b border-line-soft text-body align-middle tabular-nums;
+  }
+  .data-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .data-table tbody tr:hover td {
+    @apply bg-hover;
+  }
+}
+
 @layer base {
   /* Custom Scrollbar */
   ::-webkit-scrollbar {
     @apply w-2.5 h-2.5;
   }
-  
+
   ::-webkit-scrollbar-track {
-    @apply bg-slate-900/50;
+    @apply bg-transparent;
   }
-  
+
   ::-webkit-scrollbar-thumb {
-    @apply bg-slate-500/50 rounded-full hover:bg-slate-500/70;
+    @apply bg-outline rounded-full hover:bg-muted/60;
   }
 
   body {
-    @apply antialiased overflow-x-hidden;
+    @apply antialiased overflow-x-hidden bg-page text-ink font-sans;
+  }
+
+  input, select, textarea, button {
+    font-family: inherit;
   }
 }

@@ -1,0 +1,86 @@
+import { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { cx } from './cx';
+import { IconButton } from './IconButton';
+
+const SIZE = {
+  sm: 'max-w-[440px]',
+  md: 'max-w-[560px]',
+  lg: 'max-w-[720px]',
+};
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A pop-up in a portal. Escape (and the X, and a click on the dark backdrop) calls `onClose`. Focus moves into it
+ * when it opens, Tab stays inside it, and focus goes back to where it was when it closes. `footer` is the row of
+ * buttons under the content; `size` is 'sm' | 'md' | 'lg'.
+ */
+export const Modal = ({ title, onClose, footer, size = 'md', children }) => {
+  const panelRef = useRef(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    const panel = panelRef.current;
+    // An autoFocus field inside has already taken focus; otherwise the panel itself gets it.
+    if (panel && !panel.contains(document.activeElement)) panel.focus();
+    return () => {
+      if (previous && typeof previous.focus === 'function' && document.contains(previous)) previous.focus();
+    };
+  }, []);
+
+  // On the panel (not the document) so a confirm box opened from inside, which lives elsewhere, keeps its own keys.
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = Array.from(panelRef.current.querySelectorAll(FOCUSABLE));
+    if (items.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[rgba(16,24,21,0.45)] animate-fadeIn"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className={cx(
+          'w-full box-border bg-card text-ink border border-line rounded-[20px] flex flex-col gap-[18px] p-6',
+          'max-h-[calc(100dvh-2rem)] shadow-[0_24px_60px_rgba(16,24,21,0.25)] focus:outline-none',
+          SIZE[size] || SIZE.md,
+        )}
+      >
+        <div className="flex items-start justify-between gap-3 flex-shrink-0">
+          <h2 id={titleId} className="m-0 min-w-0 text-[17px] font-extrabold break-words">{title}</h2>
+          <IconButton label="Close" icon={X} size="sm" onClick={onClose} />
+        </div>
+        <div className="min-h-0 overflow-y-auto flex flex-col gap-4 text-sm text-body leading-relaxed">{children}</div>
+        {footer && <div className="flex flex-wrap items-center justify-end gap-2 flex-shrink-0">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+};
