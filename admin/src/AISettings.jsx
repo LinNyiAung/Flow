@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  RefreshCw, AlertCircle, CheckCircle, AlertTriangle, ArrowUp, ArrowDown, Plus, X, Play, Save, RotateCcw,
+  AlertCircle, CheckCircle, AlertTriangle, ArrowUp, ArrowDown, ArrowRight, Plus, X, Play, Pencil, Eye, Save, RotateCcw,
 } from 'lucide-react';
 import {
   errorMessage, formatErrorDetail, canWrite, ApiError,
   getAISettings, updateAISetting, resetAISetting, getAIStatus, testAIProvider,
 } from './api';
-import { Badge, Button, Card, ErrorState, IconButton, PageHeader, SelectField, Skeleton, TextField, cx } from './kit';
+import { Badge, Button, Card, DataTable, ErrorState, IconButton, Modal, PageHeader, ReloadButton, SelectField, Skeleton, TextField, cx } from './kit';
+import { fmtAgo, fmtTime, fmtWhen } from './yangonTime';
+import { mainCount, mainCountText, failingBanners, effectiveChain } from './aiProvidersShared';
 
 const STATUS_REFRESH_MS = 30000;
 const OTHER = '__other__';
@@ -17,8 +19,6 @@ const SOURCE_TONES = { panel: 'blue', server: 'gold', default: 'grey' };
 
 const providerLabel = (p) => PROVIDER_LABELS[p] ?? String(p);
 const targetText = (t) => `${providerLabel(t.provider)} ${t.model}`;
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const fmtDateTime = (iso) => new Date(iso).toLocaleString();
 
 // ─── Draft helpers ────────────────────────────────────────────────────────────
 const toDraftTarget = (t, knownModels) => ({
@@ -73,90 +73,86 @@ const errorLines = (err) => {
   return [errorMessage(err, 'Request failed')];
 };
 
-// ─── Status cards ─────────────────────────────────────────────────────────────
-const StateChip = ({ p }) => {
-  switch (p.state) {
-    case 'working':
-      return <Badge tone="jade">working</Badge>;
-    case 'failing':
-      return <Badge tone="red">failing</Badge>;
-    case 'cooling':
-      return <Badge tone="gold">cooling{p.cooling_until ? ` until ${fmtTime(p.cooling_until)}` : ''}</Badge>;
-    default:
-      return <Badge tone="grey">unused</Badge>;
-  }
-};
+// ─── Provider status table ────────────────────────────────────────────────────
+const STATE_DOT = { working: 'bg-jade', failing: 'bg-red', cooling: 'bg-gold' };
 
-const StatusCard = ({ provider, status, writable, testing, testResult, onTest }) => {
-  const label = providerLabel(provider.id);
-  const configured = provider.configured;
+const StateCell = ({ p }) => {
+  if (!p) return <span className="text-muted">No status yet</span>;
+  const word = p.state === 'working' ? 'Working'
+    : p.state === 'failing' ? 'Failing'
+      : p.state === 'cooling' ? `Cooling${p.cooling_until ? ` until ${fmtTime(p.cooling_until)}` : ''}`
+        : 'Unused';
   return (
-    <Card title={label} actions={<Badge tone={configured ? 'jade' : 'red'}>{configured ? 'Configured' : 'Not configured'}</Badge>}>
-      {status ? (
-        <div className="flex flex-col gap-3 text-sm">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted">State</span>
-            <StateChip p={status} />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted">Last success</span>
-            <span className="text-body text-right">{status.last_success_at ? fmtDateTime(status.last_success_at) : 'never'}</span>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted">Backup answers (24 h)</span>
-            <span className="text-ink font-bold tabular-nums">{status.backup_answers_24h ?? 0}</span>
-          </div>
-          {status.cooling_models?.length > 0 && (
-            <div>
-              <div className="text-muted mb-1">Cooling models</div>
-              <ul className="list-none m-0 p-0 flex flex-col gap-1">
-                {status.cooling_models.map((m) => (
-                  <li key={m.model} className="text-xs text-gold bg-gold-container rounded-lg px-2.5 py-1.5 break-all">
-                    {m.model} until {fmtTime(m.until)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {status.last_error && (
-            <div>
-              <div className="text-muted mb-1">
-                Last error{status.last_error_at ? <span> · {fmtDateTime(status.last_error_at)}</span> : null}
-              </div>
-              <div className="text-xs text-red-deep bg-red-container rounded-lg px-2.5 py-2 break-words">{status.last_error}</div>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="text-sm text-muted">No status yet</div>
-      )}
-
-      {writable && (
-        <div className="pt-4 border-t border-line-soft flex flex-col gap-2">
-          <Button
-            icon={testing ? undefined : Play}
-            busy={testing}
-            onClick={() => onTest(provider.id)}
-            disabled={!configured}
-            title={configured ? undefined : 'No API key configured on the server'}
-            className="w-full"
-          >
-            Test
-          </Button>
-          <p className="m-0 text-xs text-muted">sends one tiny request (costs a fraction of a cent)</p>
-          {testResult && (
-            <div className={cx('text-[13px] rounded-lg px-2.5 py-2 break-words',
-              testResult.ok ? 'text-jade bg-jade-container' : 'text-red-deep bg-red-container')}>
-              {testResult.ok ? 'Test succeeded.' : `Test failed: ${testResult.error}`}
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
+    <span className={cx('inline-flex items-center gap-1.5 font-semibold', p.state === 'failing' ? 'text-red' : 'text-ink')}>
+      <span aria-hidden="true" className={cx('w-2 h-2 rounded-full flex-shrink-0', STATE_DOT[p.state] || 'bg-muted')} />
+      {word}
+    </span>
   );
 };
 
-// ─── Feature rows ─────────────────────────────────────────────────────────────
+const ProviderRows = ({ provider, status, mains, writable, testing, testResult, onTest }) => {
+  const configured = provider.configured;
+  const colSpan = writable ? 6 : 5;
+  return (
+    <>
+      <tr>
+        <td>
+          <div className="flex flex-col gap-0.5">
+            <span className="flex flex-wrap items-center gap-2 font-bold text-ink">
+              {providerLabel(provider.id)}
+              <Badge tone={configured ? 'jade' : 'red'}>{configured ? 'Configured' : 'Not configured'}</Badge>
+            </span>
+            <span className="text-xs text-muted">{mainCountText(mains)}</span>
+          </div>
+        </td>
+        <td><StateCell p={status} /></td>
+        <td>
+          {status?.last_success_at ? (
+            <div className="flex flex-col leading-tight">
+              <span>{fmtAgo(status.last_success_at)}</span>
+              <span className="text-[11px] text-muted">{fmtWhen(status.last_success_at)}</span>
+            </div>
+          ) : 'Never'}
+        </td>
+        <td>{status ? (status.backup_answers_24h ?? 0) : '—'}</td>
+        <td>
+          {status?.cooling_models?.length > 0 ? (
+            <ul className="list-none m-0 p-0 flex flex-col gap-1">
+              {status.cooling_models.map((m) => (
+                <li key={m.model} className="text-xs text-gold break-all">{m.model} until {fmtTime(m.until)}</li>
+              ))}
+            </ul>
+          ) : 'None'}
+        </td>
+        {writable && (
+          <td>
+            <div className="flex flex-col items-end gap-1">
+              <Button size="sm" icon={testing ? undefined : Play} busy={testing} onClick={() => onTest(provider.id)}
+                disabled={!configured} title={configured ? undefined : 'No API key configured on the server'}>
+                Test
+              </Button>
+              {testResult && (
+                <span className={cx('text-xs text-right break-words max-w-[220px]', testResult.ok ? 'text-jade' : 'text-red-deep')}>
+                  {testResult.ok ? 'Test succeeded.' : `Test failed: ${testResult.error}`}
+                </span>
+              )}
+            </div>
+          </td>
+        )}
+      </tr>
+      {status?.last_error && (
+        <tr>
+          <td colSpan={colSpan} className="!py-2 bg-red-container text-red-deep text-xs">
+            <span className="font-bold">Last error{status.last_error_at ? ` · ${fmtWhen(status.last_error_at)}` : ''}: </span>
+            <span className="break-words">{status.last_error}</span>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+};
+
+// ─── Feature editing ──────────────────────────────────────────────────────────
 // `knownModels` is the feature's own list ({provider: [models]}), so each picker offers only models that feature can use.
 const TargetEditor = ({ target, onChange, allowed, knownModels, configured, label }) => {
   const models = knownModels[target.provider] ?? [];
@@ -206,7 +202,12 @@ const TargetEditor = ({ target, onChange, allowed, knownModels, configured, labe
 
 const SectionLabel = ({ children }) => <div className="text-xs font-extrabold text-muted uppercase tracking-[0.04em] mb-2">{children}</div>;
 
-const FeatureCard = ({ row, providers, knownModels, writable, busy, message, onSave, onReset }) => {
+/**
+ * The editor of one feature in a pop-up. Its draft lives here, so closing the pop-up is the only thing that drops
+ * it; a moderator gets the same fields, read-only. The pop-up ignores Escape and the backdrop, so a stray key or
+ * click never loses typing (Close does).
+ */
+const FeatureEditor = ({ row, providers, knownModels, writable, busy, message, onSave, onReset, onClose }) => {
   const [draft, setDraft] = useState(() => toDraft(row, knownModels));
   const allowed = row.allowed;
   const configured = Object.fromEntries(providers.map((p) => [p.id, p.configured]));
@@ -271,20 +272,40 @@ const FeatureCard = ({ row, providers, knownModels, writable, busy, message, onS
     { id: 'custom', label: 'Custom' },
   ];
 
-  return (
-    <Card
-      title={(
+  const footer = (
+    <>
+      <Button variant="ghost" onClick={onClose}>Close</Button>
+      {writable && (
         <>
-          {row.label}
-          <span className="block text-xs font-medium text-muted break-all">{row.key}</span>
+          <Button
+            icon={RotateCcw}
+            onClick={() => onReset(row.key)}
+            disabled={busy || row.panel == null}
+            title={row.panel == null ? 'No admin-panel setting to remove' : undefined}
+          >
+            Use server setting
+          </Button>
+          <Button
+            variant="primary"
+            icon={Save}
+            busy={busy}
+            onClick={() => onSave(row.key, toBody(draft))}
+            disabled={!canSave}
+          >
+            Save
+          </Button>
         </>
       )}
-      actions={(
-        <span title="Where the setting in force comes from">
-          <Badge tone={SOURCE_TONES[sourceKey]}>{SOURCE_LABELS[sourceKey]}</Badge>
-        </span>
-      )}
-    >
+    </>
+  );
+
+  return (
+    <Modal title={writable ? `Edit ${row.label}` : row.label} onClose={onClose} footer={footer} size="md" closeOnBackdrop={false}>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span title="Where the setting in force comes from"><Badge tone={SOURCE_TONES[sourceKey]}>{SOURCE_LABELS[sourceKey]}</Badge></span>
+        <span className="break-all">{row.key}</span>
+      </div>
+
       <fieldset disabled={fieldsetDisabled} className="min-w-0 flex flex-col gap-4 border-0 p-0 m-0">
         <div>
           <SectionLabel>Main</SectionLabel>
@@ -355,28 +376,6 @@ const FeatureCard = ({ row, providers, knownModels, writable, busy, message, onS
         </p>
       )}
 
-      {writable && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="primary"
-            icon={Save}
-            busy={busy}
-            onClick={() => onSave(row.key, toBody(draft))}
-            disabled={!canSave}
-          >
-            Save
-          </Button>
-          <Button
-            icon={RotateCcw}
-            onClick={() => onReset(row.key)}
-            disabled={busy || row.panel == null}
-            title={row.panel == null ? 'No admin-panel setting to remove' : undefined}
-          >
-            Use server setting
-          </Button>
-        </div>
-      )}
-
       {message?.errors?.length > 0 && (
         <div role="alert" className="p-3 bg-red-container text-red-deep rounded-xl text-[13px] flex flex-col gap-1">
           {message.errors.map((e, i) => (
@@ -402,7 +401,57 @@ const FeatureCard = ({ row, providers, knownModels, writable, busy, message, onS
           ))}
         </div>
       )}
-    </Card>
+    </Modal>
+  );
+};
+
+// ─── Features table ───────────────────────────────────────────────────────────
+const ChainStep = ({ target, step }) => (
+  <span className="inline-flex flex-col leading-tight">
+    <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+      {step != null && (
+        <span className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full bg-line-soft text-[11px] font-bold text-body">{step}</span>
+      )}
+      {providerLabel(target.provider)}
+    </span>
+    <span className="text-[11px] text-muted break-all">{target.model}</span>
+  </span>
+);
+
+const FeatureRow = ({ row, mainFailing, writable, onOpen }) => {
+  const eff = row.effective;
+  const sourceKey = SOURCE_LABELS[eff.source] ? eff.source : 'default';
+  const { backups, isDefault } = effectiveChain(row);
+  return (
+    <tr>
+      <td>
+        <div className="flex flex-col gap-0.5">
+          <span className="font-bold text-ink">{row.label}</span>
+          <span className="text-[11px] font-medium text-muted break-all">{row.key}</span>
+          {mainFailing && <span className="text-xs font-semibold text-red">Main is failing</span>}
+        </div>
+      </td>
+      <td>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <ChainStep target={eff.main} />
+          {backups.length === 0 ? (
+            <span className="text-xs text-muted">No backups</span>
+          ) : backups.map((b, i) => (
+            <span key={`${b.provider}:${b.model}`} className="inline-flex items-center gap-2">
+              <ArrowRight size={14} aria-hidden="true" className="text-muted flex-shrink-0" />
+              <ChainStep target={b} step={i + 1} />
+            </span>
+          ))}
+          {isDefault && backups.length > 0 && <span className="text-xs text-muted">(default backups)</span>}
+        </div>
+      </td>
+      <td><Badge tone={SOURCE_TONES[sourceKey]}>{SOURCE_LABELS[sourceKey]}</Badge></td>
+      <td>
+        <Button size="sm" icon={writable ? Pencil : Eye} onClick={() => onOpen(row.key)}>
+          {writable ? 'Edit' : 'View'}<span className="sr-only"> {row.label}</span>
+        </Button>
+      </td>
+    </tr>
   );
 };
 
@@ -418,6 +467,7 @@ const AISettings = ({ token, adminRole }) => {
   const [messages, setMessages] = useState({});     // feature key -> { errors, warnings, notice }
   const [testing, setTesting] = useState(null);     // provider id
   const [testResults, setTestResults] = useState({});
+  const [editingKey, setEditingKey] = useState(null);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -503,6 +553,11 @@ const AISettings = ({ token, adminRole }) => {
     }
   };
 
+  const openEditor = (key) => {
+    setMessage(key, null);
+    setEditingKey(key);
+  };
+
   if (loading && !config) {
     return (
       <div aria-busy="true" aria-label="Loading AI providers" className="flex flex-col gap-4">
@@ -513,6 +568,9 @@ const AISettings = ({ token, adminRole }) => {
   }
 
   const statusById = Object.fromEntries((status?.providers ?? []).map((p) => [p.id, p]));
+  const features = config?.features ?? [];
+  const banners = config ? failingBanners(config.providers, statusById, features, providerLabel) : [];
+  const editingRow = editingKey ? features.find((f) => f.key === editingKey) : null;
 
   return (
     <div className="animate-slideIn flex flex-col gap-6">
@@ -520,57 +578,91 @@ const AISettings = ({ token, adminRole }) => {
         group="AI"
         title="AI providers"
         description={writable
-          ? 'Choose the provider and model for each AI feature, and watch how the providers are doing'
-          : 'Which provider and model each AI feature uses, and how the providers are doing (read-only)'}
-        actions={<IconButton label="Reload" icon={RefreshCw} onClick={loadAll} className={loading ? '[&>svg]:animate-spin' : ''} />}
+          ? 'See which AI services are healthy, and choose which one answers each feature.'
+          : 'See which AI services are healthy, and which one answers each feature.'}
       />
 
       {loadError && <ErrorState title={loadError} onRetry={loadAll} />}
 
       {config && (
         <>
-          <div className="flex flex-col gap-3">
-            <h2 className="m-0 text-lg font-extrabold text-ink">Provider status</h2>
-            {statusError && <div className="text-[13px] text-gold">{statusError}. Showing the last known status.</div>}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {config.providers.map((p) => (
-                <StatusCard
-                  key={p.id}
-                  provider={p}
-                  status={statusById[p.id]}
-                  writable={writable}
-                  testing={testing === p.id}
-                  testResult={testResults[p.id]}
-                  onTest={handleTest}
-                />
+          <Card
+            padded={false}
+            title="Provider status"
+            subtitle={`Refreshed every 30 seconds while this page is open, from real requests.${writable ? ' Test sends one tiny request, which costs a fraction of a cent.' : ''}`}
+            actions={<ReloadButton onClick={loadAll} loading={loading} />}
+          >
+            <div className="flex flex-col gap-3">
+              {statusError && <div className="px-5 text-[13px] text-gold">{statusError}. Showing the last known status.</div>}
+              {banners.map((b) => (
+                <div key={b.id} role="status" className="mx-5 flex items-start gap-2.5 px-4 py-3 rounded-[14px] bg-red-container text-red-deep text-sm leading-normal">
+                  <AlertTriangle size={18} aria-hidden="true" className="flex-shrink-0 mt-0.5 text-red" />
+                  <div className="min-w-0 break-words"><b>{b.name} is failing.</b> {b.text}</div>
+                </div>
               ))}
+              <div className="border-t border-line">
+                <DataTable minWidth={760} aria-label="Provider status">
+                  <thead>
+                    <tr>
+                      <th scope="col">Provider</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Last success</th>
+                      <th scope="col">Backup answers (24 h)</th>
+                      <th scope="col">Cooling models</th>
+                      {writable && <th scope="col" className="text-right">Test</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {config.providers.map((p) => (
+                      <ProviderRows key={p.id} provider={p} status={statusById[p.id]} mains={mainCount(features, p.id)}
+                        writable={writable} testing={testing === p.id} testResult={testResults[p.id]} onTest={handleTest} />
+                    ))}
+                  </tbody>
+                </DataTable>
+              </div>
             </div>
-          </div>
+          </Card>
 
-          <div className="flex flex-col gap-3">
-            <div>
-              <h2 className="m-0 mb-1 text-lg font-extrabold text-ink">Features</h2>
-              <p className="m-0 text-sm text-muted">
-                If the main provider fails, the backups are tried in order. A provider with no API key on the server is skipped.
-              </p>
+          <Card
+            padded={false}
+            title="Features"
+            subtitle="Which provider answers each feature, and who steps in when it fails. Backups are tried in order; a provider with no API key on the server is skipped."
+          >
+            <div className="border-t border-line">
+              <DataTable minWidth={680} aria-label="Features">
+                <thead>
+                  <tr>
+                    <th scope="col">Feature</th>
+                    <th scope="col">Main, then backups</th>
+                    <th scope="col">Setting</th>
+                    <th scope="col"><span className="sr-only">{writable ? 'Edit' : 'View'}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {features.map((row) => (
+                    <FeatureRow key={row.key} row={row} writable={writable} onOpen={openEditor}
+                      mainFailing={statusById[row.effective.main.provider]?.state === 'failing'} />
+                  ))}
+                </tbody>
+              </DataTable>
             </div>
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-              {config.features.map((row) => (
-                <FeatureCard
-                  // Start from the new values whenever the server's row changes (after a save or reset).
-                  key={`${row.key}|${JSON.stringify(row.effective)}`}
-                  row={row}
-                  providers={config.providers}
-                  knownModels={row.known_models ?? {}}
-                  writable={writable}
-                  busy={busyFeature === row.key}
-                  message={messages[row.key]}
-                  onSave={handleSave}
-                  onReset={handleReset}
-                />
-              ))}
-            </div>
-          </div>
+          </Card>
+
+          {editingRow && (
+            <FeatureEditor
+              // Start from the new values whenever the server's row changes (after a save or reset).
+              key={`${editingRow.key}|${JSON.stringify(editingRow.effective)}`}
+              row={editingRow}
+              providers={config.providers}
+              knownModels={editingRow.known_models ?? {}}
+              writable={writable}
+              busy={busyFeature === editingRow.key}
+              message={messages[editingRow.key]}
+              onSave={handleSave}
+              onReset={handleReset}
+              onClose={() => setEditingKey(null)}
+            />
+          )}
         </>
       )}
     </div>
