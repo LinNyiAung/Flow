@@ -257,7 +257,7 @@ const PlanHistory = ({ token, user }) => {
  * The Dashboard owns the person (`user`) and the list; this reports back through `onClose` (back to the list),
  * `onListChanged` (reload the list), `onRefresh` (re-read this person; rejects on failure) and `onDeleted`.
  */
-const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh, onDeleted }) => {
+const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onListChanged, onRefresh, onDeleted }) => {
   const writable = canWrite(adminRole);
   const isSuper = isSuperAdmin(adminRole);
   const askConfirm = useConfirm();
@@ -374,7 +374,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] font-semibold text-muted min-w-0">
           <button type="button" onClick={onClose}
             className="bg-transparent border-0 p-0 font-semibold text-jade cursor-pointer hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade rounded">
-            Users
+            {backLabel}
           </button>
           <ChevronRight size={14} aria-hidden="true" className="flex-shrink-0" />
           <span className="text-ink truncate" aria-current="page">{user.name || user.email}</span>

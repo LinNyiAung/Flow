@@ -279,7 +279,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   }, []);
 
   // A person opens as a page in the Users tab, wherever the click came from (the list, Ctrl K, an upgrade request).
-  const showUser = (user) => { setSelectedUser(user); setActiveTab('users'); setMenuOpen(false); };
+  // `from` is the tab the person was opened from; it stays the active tab (so the sidebar keeps showing it), the
+  // breadcrumb names it, and closing the person returns to it as it was.
+  const showUser = (user, from = 'users') => { setSelectedUser(user); setActiveTab(from); setMenuOpen(false); };
 
   // The list row has no detail fields (devices, budgets...): show it at once, then fill in the detail.
   const openUser = async (user) => {
@@ -301,7 +303,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
   // Open a user's detail panel from elsewhere (the upgrade requests list) by id.
   const openUserById = async (userId) => {
-    try { showUser(await api.getUser(token, userId)); }
+    try { showUser(await api.getUser(token, userId), 'upgrade-requests'); }
     catch (error) { notify('error', errorMessage(error, 'Failed to load the user')); }
   };
 
@@ -363,8 +365,18 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {activeTab === 'numbers' && <Tunables token={token} adminRole={admin.role} />}
 
         {/* Upgrade Requests Tab */}
+        {/* It stays mounted (hidden) while a person opened from it is shown, so its filter and loaded rows are kept. */}
         {activeTab === 'upgrade-requests' && (
-          <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onChanged={() => setBadgeKey((k) => k + 1)} refreshSignal={refreshKey} />
+          <div className={selectedUser ? 'hidden' : undefined}>
+            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onChanged={() => setBadgeKey((k) => k + 1)} refreshSignal={refreshKey} />
+          </div>
+        )}
+        {activeTab === 'upgrade-requests' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role} backLabel="Upgrade requests"
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
 
         {/* Feedback Tab */}

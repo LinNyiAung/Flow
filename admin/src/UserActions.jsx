@@ -239,7 +239,7 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
 
       {active === 'delete' && (
         <ActionModal title={`Delete ${firstName}?`} confirmLabel="Delete account" tone="danger" icon={Trash2}
-          canConfirm={typedEmail.trim().toLowerCase() === String(user.email).toLowerCase()} onConfirm={doDelete} onClose={close}>
+          errorText="Failed to delete user" canConfirm={typedEmail.trim().toLowerCase() === String(user.email).toLowerCase()} onConfirm={doDelete} onClose={close}>
           <p className="m-0 break-words">Delete {who}? Their books, entries and chats are deleted. This can&apos;t be undone.</p>
           <TextField label="Type their email to confirm" value={typedEmail} onChange={(e) => setTypedEmail(e.target.value)}
             autoFocus autoComplete="off" hint={user.email} />

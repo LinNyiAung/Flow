@@ -4,7 +4,7 @@ import { Button, Modal } from './kit';
 
 // A pop-up with a form in it. `onConfirm` runs the action; when it throws, the message shows in the pop-up and
 // what was typed stays, so the admin can fix it or try again. On success the owner closes the pop-up.
-export default function ActionModal({ title, confirmLabel, tone = 'primary', icon, canConfirm = true, onConfirm, onClose, children }) {
+export default function ActionModal({ title, confirmLabel, tone = 'primary', icon, canConfirm = true, errorText = 'Something went wrong', onConfirm, onClose, children }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -14,7 +14,7 @@ export default function ActionModal({ title, confirmLabel, tone = 'primary', ico
     try {
       await onConfirm();
     } catch (err) {
-      setError(errorMessage(err, 'Something went wrong'));
+      setError(errorMessage(err, errorText));
       setBusy(false);
     }
   };
