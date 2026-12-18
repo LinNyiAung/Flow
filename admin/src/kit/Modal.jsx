@@ -15,9 +15,10 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 /**
  * A pop-up in a portal. Escape (and the X, and a click on the dark backdrop) calls `onClose`. Focus moves into it
  * when it opens, Tab stays inside it, and focus goes back to where it was when it closes. `footer` is the row of
- * buttons under the content; `size` is 'sm' | 'md' | 'lg'.
+ * buttons under the content; `size` is 'sm' | 'md' | 'lg'. Pass
+ * `closeOnBackdrop={false}` for a form pop-up so a stray click outside doesn't lose what was typed.
  */
-export const Modal = ({ title, onClose, footer, size = 'md', children }) => {
+export const Modal = ({ title, onClose, footer, size = 'md', closeOnBackdrop = true, children }) => {
   const panelRef = useRef(null);
   const titleId = useId();
 
@@ -31,8 +32,10 @@ export const Modal = ({ title, onClose, footer, size = 'md', children }) => {
     };
   }, []);
 
-  // On the panel (not the document) so a confirm box opened from inside, which lives elsewhere, keeps its own keys.
+  // React keydown events bubble through portals, so a ConfirmDialog rendered as a child of this Modal would reach
+  // this handler. Ignore keys from anywhere outside this panel's own DOM so the confirm box keeps its keys.
   const onKeyDown = (e) => {
+    if (!panelRef.current || !panelRef.current.contains(e.target)) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       onClose();
@@ -58,7 +61,7 @@ export const Modal = ({ title, onClose, footer, size = 'md', children }) => {
   return createPortal(
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[rgba(16,24,21,0.45)] animate-fadeIn"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onMouseDown={(e) => { if (closeOnBackdrop && e.target === e.currentTarget) onClose(); }}
     >
       <div
         ref={panelRef}
