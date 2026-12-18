@@ -52,7 +52,7 @@ const ProfileSettings = ({ token, admin, onUpdateAdmin, onTokenRotated, onLogout
 
   return (
     <div className="animate-slideIn flex flex-col gap-6 max-w-4xl">
-      <PageHeader title="Admin Settings" description="Manage your profile and security settings" />
+      <PageHeader title="Settings" description="Manage your profile and security settings" />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 items-start">
         <Card title="Profile Details">
           <form onSubmit={handleProfileUpdate} className="flex flex-col gap-4">

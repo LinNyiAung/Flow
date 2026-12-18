@@ -27,6 +27,8 @@ export const PhoneTopBar = ({ title, onOpenMenu, onOpenSearch }) => (
   </header>
 );
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 const MenuDrawer = ({ onClose, onNavigate, onSignOut, ...panel }) => {
   const drawerRef = useRef(null);
   const closeRef = useRef(onClose);
@@ -36,7 +38,28 @@ const MenuDrawer = ({ onClose, onNavigate, onSignOut, ...panel }) => {
   useEffect(() => {
     const before = document.activeElement;
     drawerRef.current?.querySelector('button[aria-label="Close menu"]')?.focus();
-    const onKey = (e) => { if (e.key === 'Escape') closeRef.current(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { closeRef.current(); return; }
+      if (e.key !== 'Tab') return;
+      // Keep Tab inside the menu while it is open.
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+      const items = Array.from(drawer.querySelectorAll(FOCUSABLE));
+      if (items.length === 0) { e.preventDefault(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!drawer.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);

@@ -79,7 +79,7 @@ const AdminLogs = ({ token }) => {
     <div className="animate-slideIn flex flex-col gap-6">
       <PageHeader
         group="Owner"
-        title="Activity Logs"
+        title="Activity log"
         description="Audit trail of all admin actions, newest first. Times are in your local time."
       />
 

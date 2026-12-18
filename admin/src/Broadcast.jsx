@@ -182,7 +182,7 @@ const Broadcast = ({ token, writable }) => {
     <div className="animate-slideIn flex flex-col gap-6 max-w-[1240px]">
       <PageHeader
         group="Messaging"
-        title="Broadcast Notifications"
+        title="Broadcast"
         description="Send notifications to all users or specific groups"
       />
 

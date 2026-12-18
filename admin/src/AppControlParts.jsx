@@ -33,6 +33,6 @@ export const Toggle = ({ checked, onChange, label, disabled }) => (
     onClick={() => onChange(!checked)}
     className={`relative w-11 h-6 rounded-full flex-shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade disabled:opacity-60 disabled:cursor-not-allowed ${checked ? 'bg-gold' : 'bg-outline'}`}
   >
-    <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${checked ? 'translate-x-5' : ''}`} />
+    <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-on-jade shadow-sm transition-transform ${checked ? 'translate-x-5' : ''}`} />
   </button>
 );

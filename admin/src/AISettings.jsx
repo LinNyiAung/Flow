@@ -518,7 +518,7 @@ const AISettings = ({ token, adminRole }) => {
     <div className="animate-slideIn flex flex-col gap-6">
       <PageHeader
         group="AI"
-        title="AI Providers"
+        title="AI providers"
         description={writable
           ? 'Choose the provider and model for each AI feature, and watch how the providers are doing'
           : 'Which provider and model each AI feature uses, and how the providers are doing (read-only)'}

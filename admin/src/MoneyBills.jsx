@@ -175,10 +175,10 @@ function BillRow({ b, token, thisMonth, onDone }) {
               </>
             )}
           >
-            <form id={`bill-${b.id}-change`} onSubmit={change} noValidate className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <form id={`bill-${b.id}-change`} onSubmit={change} noValidate className="grid grid-cols-1 gap-3">
               <PriceFields idPrefix={`bill-${b.id}`} amount={f.amount} currency={f.currency} every={f.every} touched={touched}
                 onChange={(patch) => setF({ ...f, ...patch })} />
-              <p className="sm:col-span-3 m-0 text-[13px] text-muted">From this month; earlier months keep the old price.</p>
+              <p className="m-0 text-[13px] text-muted">From this month; earlier months keep the old price.</p>
             </form>
           </Modal>
         )}

@@ -63,15 +63,17 @@ const Avatar = ({ name, large }) => (
 
 // The clickable title row of a section that opens and closes.
 const SectionToggle = ({ title, expanded, onToggle }) => (
-  <button
-    type="button"
-    onClick={onToggle}
-    aria-expanded={expanded}
-    className="w-full flex items-center justify-between gap-3 px-5 py-4 bg-card text-ink border border-line rounded-2xl hover:bg-hover text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade"
-  >
-    <h2 className="m-0 text-[15px] font-extrabold break-words min-w-0">{title}</h2>
-    {expanded ? <ChevronUp size={18} aria-hidden="true" className="flex-shrink-0 text-muted" /> : <ChevronDown size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />}
-  </button>
+  <h2 className="m-0">
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      className="w-full flex items-center justify-between gap-3 px-5 py-4 bg-card text-ink border border-line rounded-2xl hover:bg-hover text-left text-[15px] font-extrabold focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade"
+    >
+      <span className="break-words min-w-0">{title}</span>
+      {expanded ? <ChevronUp size={18} aria-hidden="true" className="flex-shrink-0 text-muted" /> : <ChevronDown size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />}
+    </button>
+  </h2>
 );
 
 const FeatureStatsSection = ({ title, data, expanded, onToggle }) => {
@@ -279,7 +281,7 @@ const AIUsageStats = ({ token }) => {
     <div className="animate-slideIn flex flex-col gap-6">
       <PageHeader
         group="AI"
-        title="AI Usage & Token Costs"
+        title="AI usage & costs"
         description="Monitor AI API usage and costs across all features"
         actions={loading ? <Spinner size={20} className="text-jade" /> : null}
       />

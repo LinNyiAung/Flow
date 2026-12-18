@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
 import AIUsageStats from './AIUsageStats';
 import AISettings from './AISettings';
@@ -149,6 +149,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [statusDraft, setStatusDraft] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
   const [selectedUser, setSelectedUser] = useState(null);
+  const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
   const [menuOpen, setMenuOpen] = useState(false);       // the phone menu
   const [searchOpen, setSearchOpen] = useState(false);    // Ctrl K search
   const notify = useNotify();
@@ -209,6 +210,14 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
   const reload = () => setRefreshKey((k) => k + 1);
 
+  // When the open person closes, the list is back on screen: restore where it was scrolled to.
+  useLayoutEffect(() => {
+    if (!selectedUser && scrollBack.current !== null) {
+      window.scrollTo(0, scrollBack.current);
+      scrollBack.current = null;
+    }
+  }, [selectedUser]);
+
   // Pending upgrade requests (sidebar badge): the system stat is the count. Re-read when changing tab and after
   // anything that reloads the data (a plan change answers a request by itself). A failure keeps the last count on purpose: the badge is only a hint, so it never raises an error.
   useEffect(() => {
@@ -224,6 +233,13 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const handleSearch = () => {
     setUserFilters({ search: searchQuery.trim(), subscription_type: subscriptionFilter, sort: sortDraft, status: statusDraft });
     reload(); // also re-fetch when the filters didn't change
+  };
+
+  // A plan pill applies at once: the same request as pressing Search with that plan chosen.
+  const handlePlanFilter = (plan) => {
+    setSubscriptionFilter(plan);
+    setUserFilters({ search: searchQuery.trim(), subscription_type: plan, sort: sortDraft, status: statusDraft });
+    reload();
   };
 
   const handleResetUsers = () => {
@@ -262,7 +278,15 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   };
 
   // Choosing a page from the menu leaves any open person (a person is a page inside the Users tab).
-  const handleNavClick = (tabId) => { setActiveTab(tabId); setSelectedUser(null); setMenuOpen(false); };
+  const handleNavClick = (tabId) => {
+    if (tabId !== activeTab) {
+      scrollBack.current = null; // a different page starts at the top
+      window.scrollTo(0, 0);
+    }
+    setActiveTab(tabId);
+    setSelectedUser(null);
+    setMenuOpen(false);
+  };
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
@@ -271,6 +295,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
         e.preventDefault();
+        // Not while a pop-up or confirm box is open (the search itself is the one dialog that may be).
+        const blocked = document.querySelector('[aria-modal="true"]:not([aria-label="Search"])');
+        if (blocked) return;
         setSearchOpen((open) => !open);
       }
     };
@@ -281,7 +308,15 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   // A person opens as a page in the Users tab, wherever the click came from (the list, Ctrl K, an upgrade request).
   // `from` is the tab the person was opened from; it stays the active tab (so the sidebar keeps showing it), the
   // breadcrumb names it, and closing the person returns to it as it was.
-  const showUser = (user, from = 'users') => { setSelectedUser(user); setActiveTab(from); setMenuOpen(false); };
+  // The page scrolls the whole window: remember where the list was, show the person from the top, and put the list
+  // back where it was when the person closes.
+  const showUser = (user, from = 'users') => {
+    if (scrollBack.current === null) scrollBack.current = window.scrollY;
+    window.scrollTo(0, 0);
+    setSelectedUser(user);
+    setActiveTab(from);
+    setMenuOpen(false);
+  };
 
   // The list row has no detail fields (devices, budgets...): show it at once, then fill in the detail.
   const openUser = async (user) => {
@@ -333,7 +368,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
       {/* Main Content */}
       <div className="md:ml-[248px] min-w-0 px-4 py-4 md:px-10 md:py-8">
         <div className="max-w-[1240px]">
-        <ErrorBoundary resetKey={activeTab} onGoHome={() => handleNavClick('overview')}>
+        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}`} onGoHome={() => handleNavClick('overview')}>
 
         {tabError && !selectedUser && (
           <div className="mb-6"><ErrorState title={tabError} onRetry={reload} /></div>
@@ -395,7 +430,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             writable={writable} loading={usersLoading} tabError={tabError}
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers}
             searchQuery={searchQuery} onSearchQuery={setSearchQuery}
-            subscriptionFilter={subscriptionFilter} onSubscriptionFilter={setSubscriptionFilter}
+            subscriptionFilter={subscriptionFilter} onSubscriptionFilter={handlePlanFilter}
             sortDraft={sortDraft} onSortDraft={setSortDraft} statusDraft={statusDraft} onStatusDraft={setStatusDraft}
             onSearch={handleSearch} onReset={handleResetUsers} onOpenUser={openUser} />
         )}

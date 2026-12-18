@@ -184,7 +184,7 @@ const Admins = ({ token, currentAdmin }) => {
       <div className="animate-slideIn flex flex-col gap-6">
         <PageHeader
           group="Owner"
-          title="Admin Management"
+          title="Admins"
           description="Manage administrator accounts and permissions"
           actions={<Button variant="primary" icon={Shield} onClick={openCreate}>Create New Admin</Button>}
         />

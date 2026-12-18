@@ -13,7 +13,8 @@ const SIZE = {
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * A pop-up in a portal. Escape (and the X, and a click on the dark backdrop) calls `onClose`. Focus moves into it
+ * A pop-up in a portal. Escape (and the X, and a click on the dark backdrop) calls `onClose`; with
+ * `closeOnBackdrop={false}` neither the backdrop nor Escape closes it. Focus moves into it
  * when it opens, Tab stays inside it, and focus goes back to where it was when it closes. `footer` is the row of
  * buttons under the content; `size` is 'sm' | 'md' | 'lg'. Pass
  * `closeOnBackdrop={false}` for a form pop-up so a stray click outside doesn't lose what was typed.
@@ -37,6 +38,8 @@ export const Modal = ({ title, onClose, footer, size = 'md', closeOnBackdrop = t
   const onKeyDown = (e) => {
     if (!panelRef.current || !panelRef.current.contains(e.target)) return;
     if (e.key === 'Escape') {
+      // A pop-up that ignores the backdrop protects typed input, so Escape leaves it open too (X and Cancel close it).
+      if (!closeOnBackdrop) return;
       e.stopPropagation();
       onClose();
       return;
