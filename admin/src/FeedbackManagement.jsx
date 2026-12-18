@@ -1,12 +1,107 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  MessageSquare, Star, Trash2, Search, Bug, Lightbulb, ThumbsUp, RefreshCw, AlertCircle
+  MessageSquare, Star, Trash2, Bug, Lightbulb, ThumbsUp, RefreshCw, ChevronDown,
 } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite, isSuperAdmin } from './api';
 import { useConfirm, useNotify } from './ui';
+import {
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Skeleton, StatCard, cx, selectClass,
+} from './kit';
 
 const PAGE_SIZE = 25;
 const STATS_ERROR = "Couldn't load the totals.";
+
+const CATEGORY_OPTIONS = [
+  { value: '', label: 'All' },
+  { value: 'bug', label: 'Bugs' },
+  { value: 'feature_request', label: 'Feature requests' },
+  { value: 'usability', label: 'Usability' },
+  { value: 'general', label: 'General' },
+];
+
+const STATUS_TONE = { resolved: 'jade', reviewed: 'blue' }; // anything else (pending) is gold
+const STATUS_PILL = {
+  resolved: 'bg-jade-container text-jade',
+  reviewed: 'bg-blue-container text-blue',
+  pending: 'bg-gold-container text-gold',
+};
+
+const categoryLabel = (category) => String(category ?? '').replace(/_/g, ' ');
+
+function Stars({ rating }) {
+  if (!rating) return <span className="text-sm text-muted">No rating</span>;
+  return (
+    <span role="img" aria-label={`${rating} of 5 stars`} className="inline-flex gap-0.5">
+      {[...Array(5)].map((_, i) => (
+        <Star key={i} size={14} aria-hidden="true" className={i < rating ? 'fill-gold text-gold' : 'text-outline'} />
+      ))}
+    </span>
+  );
+}
+
+function CategoryIcon({ category }) {
+  switch (category) {
+    case 'bug': return <Bug size={16} aria-hidden="true" className="text-red flex-shrink-0" />;
+    case 'feature_request': return <Lightbulb size={16} aria-hidden="true" className="text-gold flex-shrink-0" />;
+    case 'usability': return <ThumbsUp size={16} aria-hidden="true" className="text-blue flex-shrink-0" />;
+    default: return <MessageSquare size={16} aria-hidden="true" className="text-muted flex-shrink-0" />;
+  }
+}
+
+// The status of one message: a changeable pill for admins, a plain badge for moderators.
+function StatusControl({ item, writable, onChange }) {
+  if (!writable) {
+    return <Badge tone={STATUS_TONE[item.status] ?? 'gold'} className="capitalize">{item.status}</Badge>;
+  }
+  return (
+    <span className="relative inline-block">
+      <select
+        value={item.status}
+        onChange={(e) => onChange(item.id, e.target.value)}
+        aria-label={`Status of the feedback from ${item.user_name || item.user_email || 'Unknown'}`}
+        className={cx(
+          'appearance-none h-[26px] pl-3 pr-7 rounded-full border-0 text-xs font-bold cursor-pointer',
+          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade',
+          STATUS_PILL[item.status] ?? STATUS_PILL.pending,
+        )}
+      >
+        <option value="pending">Pending</option>
+        <option value="reviewed">Reviewed</option>
+        <option value="resolved">Resolved</option>
+      </select>
+      <ChevronDown size={13} aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+    </span>
+  );
+}
+
+function DeleteButton({ item, onDelete }) {
+  return (
+    <IconButton
+      label="Delete Feedback"
+      icon={Trash2}
+      size="sm"
+      onClick={() => onDelete(item)}
+      className="!text-red"
+    />
+  );
+}
+
+function FeedbackSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading feedback" className="flex flex-col">
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 px-4 py-3.5 border-b border-line-soft last:border-b-0">
+          <div className="flex flex-col gap-1.5 w-2/5 md:w-1/5">
+            <Skeleton className="h-3 w-3/4" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+          <Skeleton className="h-3 flex-1" />
+          <Skeleton className="h-[22px] w-16 hidden md:block" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const FeedbackManagement = ({ token, adminRole }) => {
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -121,225 +216,140 @@ const FeedbackManagement = ({ token, adminRole }) => {
     notify('success', 'Feedback deleted.');
   };
 
-  // Helper to render stars
-  const renderStars = (rating) => {
-    if (!rating) return <span className="text-slate-500 text-sm">No rating</span>;
-    return (
-      <div className="flex gap-0.5">
-        {[...Array(5)].map((_, i) => (
-          <Star
-            key={i}
-            size={14}
-            className={i < rating ? "fill-yellow-400 text-yellow-400" : "text-slate-600"}
-          />
-        ))}
-      </div>
-    );
-  };
-
-  // Helper for category icons
-  const getCategoryIcon = (category) => {
-    switch(category) {
-      case 'bug': return <Bug size={16} className="text-red-400" />;
-      case 'feature_request': return <Lightbulb size={16} className="text-yellow-400" />;
-      case 'usability': return <ThumbsUp size={16} className="text-blue-400" />;
-      default: return <MessageSquare size={16} className="text-slate-400" />;
-    }
-  };
-
-  // Helper for status colors
-  const getStatusColor = (status) => {
-    switch(status) {
-      case 'resolved': return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-      case 'reviewed': return 'bg-blue-500/10 text-blue-400 border-blue-500/20';
-      default: return 'bg-amber-500/10 text-amber-400 border-amber-500/20';
-    }
-  };
-
   const feedbacks = statusFilter ? list.items.filter((f) => f.status === statusFilter) : list.items;
   const s = stats.data;
   const statValue = (v) => (s ? (Number(v) || 0).toLocaleString() : '—');
   const avgRating = s && typeof s.average_rating === 'number' ? s.average_rating.toFixed(1) : '—';
+  const dateOf = (item) => (item.created_at ? new Date(item.created_at).toLocaleDateString() : '');
 
   return (
-    <div className="space-y-6">
-      {/* Header & Filters */}
-      <div className="bg-slate-800 p-6 rounded-xl border border-slate-700 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2">
-            <MessageSquare className="text-blue-400" />
-            User Feedback
-          </h2>
-          <p className="text-slate-400 text-sm mt-1">
-            Manage bug reports and feature requests{!writable && ' (read-only)'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-3">
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-slate-300 text-sm rounded-lg p-2.5 focus:ring-blue-500 focus:border-blue-500"
-          >
-            <option value="">All Categories</option>
-            <option value="bug">Bugs</option>
-            <option value="feature_request">Feature Requests</option>
-            <option value="usability">Usability</option>
-            <option value="general">General</option>
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-slate-300 text-sm rounded-lg p-2.5 focus:ring-blue-500 focus:border-blue-500"
-          >
-            <option value="">All Statuses</option>
-            <option value="pending">Pending</option>
-            <option value="reviewed">Reviewed</option>
-            <option value="resolved">Resolved</option>
-          </select>
-
-          <button
-            onClick={refresh}
-            title="Reload"
-            className="p-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            <Search size={18} />
-          </button>
-        </div>
+    <div className="flex flex-col gap-6">
+      <div className="hidden md:block">
+        <PageHeader
+          group="People"
+          title="Feedback"
+          description={`Manage bug reports and feature requests${writable ? '' : ' (read-only)'}`}
+        />
       </div>
 
-      {/* Stats Cards (all feedback) */}
+      {/* Totals over all feedback */}
       {stats.error ? (
-        <div role="alert" className="p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
-          <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300">{stats.error}</div>
-          <button onClick={reloadStats} disabled={statsBusy} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto disabled:opacity-60">
-            <RefreshCw size={14} className={statsBusy ? 'animate-spin' : ''} /> Retry
-          </button>
-        </div>
+        <ErrorState title={stats.error} text={statsBusy ? 'Trying again…' : undefined} onRetry={reloadStats} />
       ) : (
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
-          <div className="text-slate-400 text-sm mb-1">Total Feedback</div>
-          <div className="text-2xl font-bold text-white">{statValue(s?.total)}</div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard label="Total feedback" value={statValue(s?.total)} />
+          <StatCard label="Pending review" value={statValue(s?.pending)} />
+          <StatCard label="Resolved" value={statValue(s?.resolved)} />
+          <StatCard
+            label="Average rating"
+            value={(
+              <span className="inline-flex items-center gap-2">
+                {avgRating}
+                <Star size={22} aria-hidden="true" className="fill-gold text-gold" />
+              </span>
+            )}
+          />
         </div>
-        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
-          <div className="text-slate-400 text-sm mb-1">Pending Review</div>
-          <div className="text-2xl font-bold text-amber-400">{statValue(s?.pending)}</div>
-        </div>
-        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
-          <div className="text-slate-400 text-sm mb-1">Resolved</div>
-          <div className="text-2xl font-bold text-emerald-400">{statValue(s?.resolved)}</div>
-        </div>
-        <div className="bg-slate-800 p-4 rounded-xl border border-slate-700">
-          <div className="text-slate-400 text-sm mb-1">Avg Rating</div>
-          <div className="text-2xl font-bold text-yellow-400 flex items-center gap-2">
-            {avgRating}
-            <Star size={20} className="fill-yellow-400" />
-          </div>
-        </div>
-      </div>
       )}
 
-      {/* Feedback List */}
-      <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
+      <Card padded={false}>
+        <div className="p-4 flex flex-wrap items-center gap-2.5 border-b border-line">
+          <Segmented label="Category" options={CATEGORY_OPTIONS} value={categoryFilter} onChange={setCategoryFilter} />
+          <div className="relative flex-1 basis-[150px] min-w-0 md:flex-none md:w-[190px]">
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status filter" className={cx(selectClass, 'cursor-pointer')}>
+              <option value="">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="reviewed">Reviewed</option>
+              <option value="resolved">Resolved</option>
+            </select>
+            <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+          </div>
+          <IconButton label="Reload" icon={RefreshCw} onClick={refresh} className={loading ? '[&>svg]:animate-spin' : ''} />
+        </div>
+
         {loading ? (
-          <div className="p-12 text-center text-slate-400">Loading feedback...</div>
+          <FeedbackSkeleton />
         ) : list.error ? (
-          <div role="alert" className="m-4 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
-            <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
-            <div className="flex-1 text-sm text-red-300">{list.error}</div>
-            <button onClick={refresh} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
-              <RefreshCw size={14} /> Retry
-            </button>
+          <div className="p-4 flex flex-col gap-3">
+            <ErrorState title={list.error} onRetry={refresh} />
+            <EmptyState icon={MessageSquare} title="No feedback to show" text="Try again with Retry above." />
           </div>
         ) : feedbacks.length === 0 && !list.hasMore ? (
-          <div className="p-12 text-center text-slate-400">No feedback found</div>
+          <div className="p-4">
+            <EmptyState icon={MessageSquare} title="No feedback found" />
+          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead className="bg-slate-900/50 text-slate-400 text-xs uppercase">
-                <tr>
-                  <th className="p-4">Date / User</th>
-                  <th className="p-4">Type</th>
-                  <th className="p-4">Message</th>
-                  <th className="p-4">Rating</th>
-                  <th className="p-4">Status</th>
-                  {canDelete && <th className="p-4 text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-700">
-                {feedbacks.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-700/30 transition-colors">
-                    <td className="p-4">
-                      <div className="text-sm font-medium text-white">{item.user_name || 'Unknown'}</div>
-                      <div className="text-xs text-slate-500">{item.user_email}</div>
-                      <div className="text-xs text-slate-500 mt-1">
-                        {item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center gap-2 text-sm text-slate-300 capitalize">
-                        {getCategoryIcon(item.category)}
-                        {String(item.category ?? '').replace(/_/g, ' ')}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="text-sm text-slate-300 max-w-md">
-                        {item.message}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      {renderStars(item.rating)}
-                    </td>
-                    <td className="p-4">
-                      {writable ? (
-                        <select
-                          value={item.status}
-                          onChange={(e) => updateStatus(item.id, e.target.value)}
-                          className={`text-xs font-medium px-2.5 py-1 rounded-full border appearance-none cursor-pointer ${getStatusColor(item.status)}`}
-                        >
-                          <option value="pending">Pending</option>
-                          <option value="reviewed">Reviewed</option>
-                          <option value="resolved">Resolved</option>
-                        </select>
-                      ) : (
-                        <span className={`text-xs font-medium px-2.5 py-1 rounded-full border capitalize ${getStatusColor(item.status)}`}>
-                          {item.status}
-                        </span>
-                      )}
-                    </td>
-                    {canDelete && (
-                      <td className="p-4 text-right">
-                        <button
-                          onClick={() => deleteFeedback(item)}
-                          className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors"
-                          title="Delete Feedback"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </td>
-                    )}
+          <>
+            {/* Wide screens: the table. */}
+            <div className="hidden md:block">
+              <DataTable minWidth={900} aria-label="Feedback">
+                <thead>
+                  <tr>
+                    <th scope="col">Date / User</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Message</th>
+                    <th scope="col">Rating</th>
+                    <th scope="col">Status</th>
+                    {canDelete && <th scope="col" className="!text-right">Actions</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {feedbacks.map((item) => (
+                    <tr key={item.id} className="align-top">
+                      <td>
+                        <div className="font-bold text-ink break-words">{item.user_name || 'Unknown'}</div>
+                        <div className="text-xs text-muted break-all">{item.user_email}</div>
+                        <div className="text-xs text-muted mt-1">{dateOf(item)}</div>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-2 capitalize whitespace-nowrap">
+                          <CategoryIcon category={item.category} />
+                          {categoryLabel(item.category)}
+                        </div>
+                      </td>
+                      <td><div className="max-w-md whitespace-pre-wrap break-words">{item.message}</div></td>
+                      <td><Stars rating={item.rating} /></td>
+                      <td><StatusControl item={item} writable={writable} onChange={updateStatus} /></td>
+                      {canDelete && <td className="text-right"><DeleteButton item={item} onDelete={deleteFeedback} /></td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </DataTable>
+            </div>
+
+            {/* Phones: one card per message (PhoneFeedback). */}
+            <ul className="md:hidden list-none m-0 p-3 flex flex-col gap-2.5">
+              {feedbacks.map((item) => (
+                <li key={item.id} className="flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line min-w-0">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <div className="font-bold text-ink break-words">{item.user_name || 'Unknown'}</div>
+                      <div className="text-xs text-muted break-all">{item.user_email}</div>
+                      <div className="text-xs text-muted mt-0.5">{dateOf(item)}</div>
+                    </div>
+                    {canDelete && <DeleteButton item={item} onDelete={deleteFeedback} />}
+                  </div>
+                  <div className="flex items-center gap-2 text-[13px] text-body capitalize">
+                    <CategoryIcon category={item.category} />
+                    {categoryLabel(item.category)}
+                  </div>
+                  <div className="text-sm text-body leading-normal whitespace-pre-wrap break-words">{item.message}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Stars rating={item.rating} />
+                    <StatusControl item={item} writable={writable} onChange={updateStatus} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+
             {list.hasMore && (
-              <div className="p-4 border-t border-slate-700 flex justify-center">
-                <button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                  className="px-5 py-2.5 bg-slate-700/60 border border-slate-600 rounded-lg text-slate-300 text-sm font-semibold hover:bg-slate-700 transition-colors flex items-center gap-2 disabled:opacity-50"
-                >
-                  {loadingMore && <RefreshCw size={14} className="animate-spin" />}
-                  Load more
-                </button>
+              <div className="p-3.5 border-t border-line flex justify-center">
+                <Button size="sm" busy={loadingMore} onClick={loadMore}>Load more</Button>
               </div>
             )}
-          </div>
+          </>
         )}
-      </div>
+      </Card>
     </div>
   );
 };
