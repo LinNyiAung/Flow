@@ -4,7 +4,7 @@ import { apiRequest, errorMessage } from './api';
 import { ConfirmDialog } from './ui';
 import { Badge, Button, Card, ErrorState, IconButton, Modal, Segmented, cx, labelClass, inputClass, textAreaClass } from './kit';
 import { PLANS, planLabel } from './planLabels';
-import { statusOf, announcementMeta } from './announcementsShared';
+import { statusOf, announcementMeta, announcementCounts, announcementWhen } from './announcementsShared';
 import {
   isoToLocalInput, localInputToIso, errorLines,
 } from './appControlShared';
@@ -64,7 +64,7 @@ const Row = ({ a, status, writable, onEdit, onDelete }) => {
         {writable && (
           <>
             <Button variant="ghost" size="sm" icon={Edit2} onClick={() => onEdit(a)} aria-label="Edit announcement">Edit</Button>
-            <IconButton size="sm" icon={Trash2} label="Delete announcement" onClick={() => onDelete(a)} />
+            <IconButton size="sm" icon={Trash2} label="Delete announcement" onClick={() => onDelete(a)} className="!text-red" />
           </>
         )}
       </div>
@@ -141,6 +141,25 @@ const Announcements = ({ token, writable }) => {
     && form.textEn.length <= MAX_TEXT && form.textMy.length <= MAX_TEXT;
 
   const lbl = cx(labelClass, 'block mb-1.5');
+
+  if (!writable) {
+    const open = (items ?? []).filter((a) => statusOf(a, now) !== 'ended');
+    return (
+      <Card title="Announcements" subtitle={items ? announcementCounts(items, now) : undefined}>
+        {loadError && <ErrorState title="Couldn't load this" text={loadError} onRetry={load} />}
+        {open.length > 0 && (
+          <ul className="list-none m-0 p-0 -mt-2.5">
+            {open.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 border-b border-line-soft last:border-b-0 text-sm">
+                <span className="min-w-0 break-words text-ink font-semibold">{a.text_en}</span>
+                <span className="text-body">{announcementWhen(a, statusOf(a, now), now)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

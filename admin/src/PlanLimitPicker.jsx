@@ -42,20 +42,38 @@ export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = []
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.mode]);
 
+  // Once the panel has its place (it is drawn invisible first, to be measured), move focus into it.
+  const placed = pos !== null;
   useEffect(() => {
-    const onScroll = () => place();
+    if (placed) panelRef.current?.querySelector('[aria-checked="true"]')?.focus();
+  }, [placed]);
+
+  // Tab and Shift+Tab stay inside the panel while it is open.
+  const trapTab = (e) => {
+    if (e.key !== 'Tab') return;
+    const items = [...panelRef.current.querySelectorAll('button:not([disabled]), input')];
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+
+  useEffect(() => {
+    const onResize = () => place();
+    // A scroll anywhere else closes it (a scroll inside the panel does not), so it never floats over the wrong cell.
+    const onScroll = (e) => { if (!panelRef.current?.contains(e.target)) onCancel(); };
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } };
     const onDown = (e) => {
       if (panelRef.current?.contains(e.target) || anchorRef.current?.contains(e.target)) return;
       onCancel();
     };
-    window.addEventListener('resize', onScroll);
+    window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onDown);
-    panelRef.current?.querySelector('[aria-checked="true"]')?.focus();
     return () => {
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onDown);
@@ -71,8 +89,12 @@ export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = []
       ref={panelRef}
       role="dialog"
       aria-labelledby={titleId}
-      style={pos ? { top: pos.top, left: pos.left, width: pos.width } : { top: 0, left: 0, width: WIDTH, visibility: 'hidden' }}
-      className="fixed z-[70] flex flex-col gap-1.5 p-2 rounded-2xl bg-card text-ink border border-line shadow-[0_12px_32px_rgba(16,24,21,0.18)] box-border"
+      onKeyDown={trapTab}
+      style={pos ? { top: pos.top, left: pos.left, width: pos.width } : { top: 0, left: 0, width: WIDTH }}
+      className={cx(
+        'fixed z-[70] flex flex-col gap-1.5 p-2 rounded-2xl bg-card text-ink border border-line shadow-card box-border',
+        !pos && 'opacity-0 pointer-events-none',
+      )}
     >
       <div id={titleId} className="px-2 pt-1 text-xs font-bold text-muted">{title}</div>
       <div role="radiogroup" aria-label={title} className="flex flex-col gap-0.5">

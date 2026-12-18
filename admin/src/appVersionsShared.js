@@ -14,6 +14,7 @@ export const compareVersions = (a, b) => {
 /** The highest of some version strings (undefined for none). */
 const highest = (list) => [...list].sort(compareVersions).pop();
 
+// Note: the page loads the newest 50 versions at first, and the platform cards and counts use what is loaded.
 /**
  * What the app does for one platform: it looks at the active versions for that platform and for "All platforms".
  * `latest` is the highest of them, `mustUpdateBelow` the highest minimum among them (undefined when none).

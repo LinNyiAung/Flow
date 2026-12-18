@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import {
-  Smartphone, Plus, Edit2, Download, AlertTriangle, Trash2, AlertCircle,
+  Smartphone, Plus, Edit2, Download, AlertTriangle, Trash2, AlertCircle, ExternalLink, Info,
 } from 'lucide-react';
 import {
   getAppVersions, createAppVersion, updateAppVersion, deleteAppVersion,
@@ -38,12 +38,29 @@ function UpdateChip({ v, writable, onToggle }) {
       type="button"
       onClick={() => onToggle(v)}
       title={`${title}. Press to change.`}
+      aria-label={`Update for v${v.version} on ${platformLabel(v.platform)}: ${v.is_force_update ? 'Forced' : 'Optional'}. Press to change`}
       className="bg-transparent border-0 p-0 text-[inherit] font-[inherit] cursor-pointer rounded-lg hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
     >
       {word}
     </button>
   ) : (
     <span title={title}>{word}</span>
+  );
+}
+
+// A small round link to the version's download page (shown to moderators too).
+function DownloadIcon({ v }) {
+  return (
+    <a
+      href={v.download_url}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`Open download link for v${v.version}`}
+      title={v.download_url}
+      className="inline-flex items-center justify-center flex-shrink-0 w-7 h-7 rounded-full border border-outline bg-card text-jade hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+    >
+      <ExternalLink size={13} aria-hidden="true" />
+    </a>
   );
 }
 
@@ -278,7 +295,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
       title: `Delete v${v.version} for ${platformName(v.platform)}?`,
       message: v.is_active
         ? 'It is on, so deleting it stops the app from offering or enforcing it. This cannot be undone.'
-        : 'It is already off, so nobody is asked to update because of it. Deleting only removes it from this list.',
+        : 'It is already off, so nobody is asked to update because of it. Deleting removes it from this list for good. This cannot be undone.',
       confirmLabel: 'Delete version',
       tone: 'danger',
       errorText: 'Failed to delete version',
@@ -322,7 +339,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
         <PlatformCard name="iOS" summary={platformSummary(all, 'ios')} />
         <Card className="md:col-span-2 !p-3.5">
           <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl bg-blue-container text-blue text-[13px] font-medium leading-normal">
-            <AlertTriangle size={17} aria-hidden="true" className="flex-shrink-0 mt-0.5" />
+            <Info size={17} aria-hidden="true" className="flex-shrink-0 mt-0.5" />
             <div className="min-w-0">
               On start, the app checks the active versions for its platform and for All platforms. A person must update if any active
               version newer than theirs is marked <b>Forced</b>, or if theirs is below the minimum.
@@ -382,12 +399,20 @@ const AppVersionManagement = ({ token, adminRole }) => {
                 <tbody>
                   {versions.map((v) => (
                     <tr key={v.id}>
-                      <td><span className="font-extrabold text-ink">v{v.version}</span></td>
+                      <td>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="font-extrabold text-ink">v{v.version}</span>
+                          {v.download_url && <DownloadIcon v={v} />}
+                        </span>
+                      </td>
                       <td>{platformLabel(v.platform)}</td>
                       <td>{v.min_supported_version || '\u2014'}</td>
                       <td><UpdateChip v={v} writable={writable} onToggle={handleToggleForce} /></td>
                       <td><StatusCell v={v} writable={writable} onToggle={handleToggleActive} /></td>
-                      <td className="whitespace-nowrap">{releasedText(v.created_at)}</td>
+                      <td>
+                        <div className="whitespace-nowrap">{releasedText(v.created_at)}</div>
+                        {v.created_by_email && <div className="text-xs text-muted mt-0.5 break-all">{v.created_by_email}</div>}
+                      </td>
                       <td>
                         {v.release_notes
                           ? <span className="text-ink block max-w-[260px] truncate" title={v.release_notes}>{v.release_notes}</span>
@@ -406,6 +431,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                 <li key={v.id} className="flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-base font-extrabold text-ink">v{v.version}</span>
+                    {v.download_url && <DownloadIcon v={v} />}
                     <span className="text-[13px] text-body">{platformLabel(v.platform)}</span>
                     <span className="ml-auto"><StatusCell v={v} writable={writable} onToggle={handleToggleActive} /></span>
                   </div>
@@ -413,7 +439,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-body">
                     <UpdateChip v={v} writable={writable} onToggle={handleToggleForce} />
                     <span>Min supported {v.min_supported_version || '\u2014'}</span>
-                    <span>{releasedText(v.created_at)}</span>
+                    <span>{releasedText(v.created_at)}{v.created_by_email ? ` \u00b7 ${v.created_by_email}` : ''}</span>
                   </div>
                   {writable && <div className="flex justify-end border-t border-line-soft pt-2">{rowActions(v)}</div>}
                 </li>

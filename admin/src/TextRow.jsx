@@ -26,7 +26,7 @@ const isConflict = (err) => err instanceof ApiError && err.status === 409;
  * Reset reach it through `registry`: it lists itself there with `save` / `reset` and tells the page when it holds an
  * unsaved edit.
  */
-const LangEditor = ({ textKey, area, lang, label, def, override, writable, token, registry, onChanged, onReload }) => {
+const LangEditor = ({ textKey, area, lang, label, def, override, writable, locked, token, registry, onChanged, onReload }) => {
   const current = override ? override.text : def;
   const [value, setValue] = useState(current);
   const [base, setBase] = useState(current); // what the box held when it was last in step with the server
@@ -46,7 +46,12 @@ const LangEditor = ({ textKey, area, lang, label, def, override, writable, token
   const path = `/api/admin/texts/${encodeURIComponent(textKey)}/${lang}`;
   const id = editorId(textKey, lang);
 
+  // Resolves true when the text is saved, false when it could not be (the reason shows under the box).
   const save = async () => {
+    if (tooLong) {
+      setError({ message: `Too long: at most ${MAX_TEXT} characters (now ${value.length}).`, conflict: false });
+      return false;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -57,8 +62,10 @@ const LangEditor = ({ textKey, area, lang, label, def, override, writable, token
       setValue(res ? res.text : def);
       setReloaded(false);
       onChanged(lang, res);
+      return true;
     } catch (err) {
       setError({ message: detailMessage(err), conflict: isConflict(err) });
+      return false;
     } finally {
       setBusy(false);
     }
@@ -81,13 +88,13 @@ const LangEditor = ({ textKey, area, lang, label, def, override, writable, token
 
   // The latest save / reset, for the page's "Save N changes" and the row's Reset.
   useEffect(() => {
-    registry.savers.set(id, { area, save, reset, dirty: dirty && !tooLong, hasOverride: !!override });
+    registry.savers.set(id, { area, save, reset, dirty, hasOverride: !!override });
   });
   useEffect(() => () => { registry.savers.delete(id); }, [registry, id]);
   useEffect(() => {
-    registry.onDirty(id, area, dirty && !tooLong);
+    registry.onDirty(id, area, dirty);
     return () => registry.onDirty(id, area, false);
-  }, [registry, id, area, dirty, tooLong]);
+  }, [registry, id, area, dirty]);
 
   // Refetch after a conflict. The draft stays; the server's current text is shown beside it so the redo is deliberate.
   const reloadText = async () => {
@@ -105,7 +112,7 @@ const LangEditor = ({ textKey, area, lang, label, def, override, writable, token
   return (
     <div className="min-w-0 flex flex-col gap-1.5">
       <label htmlFor={id} className="text-xs font-bold text-body">{label}</label>
-      <textarea id={id} lang={lang} rows={2} value={value} readOnly={!writable || busy}
+      <textarea id={id} lang={lang} rows={2} value={value} readOnly={!writable || busy || locked}
         aria-invalid={tooLong ? 'true' : undefined}
         onChange={(e) => setValue(e.target.value)} className={`${textAreaClass} !min-h-[64px]`} />
       {value.length >= MAX_TEXT - 100 && <Counter value={value} max={MAX_TEXT} />}
@@ -148,7 +155,7 @@ const LangEditor = ({ textKey, area, lang, label, def, override, writable, token
   );
 };
 
-const TextRow = ({ item, writable, token, registry, onChanged, onReload }) => {
+const TextRow = ({ item, writable, locked, hidden, token, registry, onChanged, onReload }) => {
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
   const editedLangs = LANGS.filter((l) => item.override?.[l.id]).map((l) => l.id);
@@ -166,7 +173,7 @@ const TextRow = ({ item, writable, token, registry, onChanged, onReload }) => {
   };
 
   return (
-    <div className="py-4 border-b border-line-soft last:border-b-0 flex flex-col gap-2.5">
+    <div className={`py-4 border-b border-line-soft last:border-b-0 flex flex-col gap-2.5${hidden ? ' hidden' : ''}`}>
       <div className="flex flex-wrap items-center gap-2 min-w-0">
         <code className="inline-block max-w-full font-mono text-xs text-body bg-page border border-line-soft px-1.5 py-0.5 rounded-md break-all">{item.key}</code>
         {changed && <Badge tone="gold">Changed</Badge>}
@@ -188,7 +195,7 @@ const TextRow = ({ item, writable, token, registry, onChanged, onReload }) => {
         {LANGS.map((l) => (
           <LangEditor key={l.id} textKey={item.key} area={item.area} lang={l.id} label={l.label}
             def={item.default[l.id] ?? ''} override={item.override?.[l.id] ?? null}
-            writable={writable} token={token} registry={registry}
+            writable={writable} locked={locked} token={token} registry={registry}
             onChanged={(lang, ov) => onChanged(item.key, lang, ov)}
             onReload={() => onReload()} />
         ))}

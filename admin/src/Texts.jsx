@@ -17,6 +17,7 @@ const Texts = ({ token, adminRole }) => {
   const [picked, setPicked] = useState(null);       // the area on show (when no search is active)
   const [dirty, setDirty] = useState({});           // editor id -> area, for every edit not yet saved
   const [savingArea, setSavingArea] = useState(null);
+  const [areaResult, setAreaResult] = useState(null); // { area, saved, failed } after the last area save
 
   // The language editors list themselves here (see TextRow). `savers` holds their latest save/reset; `onDirty`
   // keeps the per-area count of unsaved edits.
@@ -72,13 +73,21 @@ const Texts = ({ token, adminRole }) => {
 
   // One "Save N changes" per area: each edited box is saved on its own, one after the other (each keeps its own
   // version check, so a conflict shows on that box and the others still save).
+  // The area's boxes are read-only while it saves, so nothing typed meanwhile can be overwritten. When it is done a
+  // line says how many saved, and focus moves to the first box that failed.
   const saveArea = async (areaName) => {
     setSavingArea(areaName);
-    const todo = [...registry.savers.values()].filter((e) => e.area === areaName && e.dirty);
-    for (const entry of todo) {
-      await entry.save();
+    setAreaResult(null);
+    const todo = [...registry.savers.entries()].filter(([, e]) => e.area === areaName && e.dirty);
+    let saved = 0;
+    let firstFailed = null;
+    for (const [id, entry] of todo) {
+      if (await entry.save()) saved += 1;
+      else if (!firstFailed) firstFailed = id;
     }
     setSavingArea(null);
+    setAreaResult({ area: areaName, saved, failed: todo.length - saved });
+    if (firstFailed) setTimeout(() => document.getElementById(firstFailed)?.focus(), 0);
   };
 
   const q = query.trim().toLowerCase();
@@ -88,8 +97,11 @@ const Texts = ({ token, adminRole }) => {
   );
   const areas = useMemo(() => groupByArea(visible), [visible]);
   const changedCount = useMemo(() => texts.filter(isChanged).length, [texts]);
-  // With a search the matches from every area show together; otherwise one area at a time. The other areas stay
-  // mounted (hidden), so an edit that is not saved yet is kept when the person looks at another area.
+  // With a search the matches from every area show together; otherwise one area at a time. Every row stays mounted
+  // (the ones that are not shown are hidden), so an edit that is not saved yet is kept when the person searches,
+  // filters or looks at another area.
+  const allAreas = useMemo(() => groupByArea(texts), [texts]);
+  const visibleKeys = useMemo(() => new Set(visible.map((t) => t.key)), [visible]);
   const current = q ? null : pickArea(areas, picked)?.name;
   const dirtyIn = (name) => Object.values(dirty).filter((a) => a === name).length;
 
@@ -166,23 +178,34 @@ const Texts = ({ token, adminRole }) => {
             </div>
           )}
 
-          {areas.map((area) => {
+          {allAreas.map((area) => {
             const n = dirtyIn(area.name);
+            const shownItems = area.items.filter((t) => visibleKeys.has(t.key));
+            const on = shownItems.length > 0 && (q || area.name === current);
+            const result = areaResult?.area === area.name ? areaResult : null;
             return (
               <Card
                 key={area.name}
-                className={q || area.name === current ? undefined : 'hidden'}
+                className={on ? undefined : 'hidden'}
                 title={area.name}
-                subtitle={areaSubtitle(area.items)}
+                subtitle={areaSubtitle(shownItems)}
                 actions={writable && (
-                  <Button variant="primary" size="sm" disabled={n === 0} busy={savingArea === area.name} onClick={() => saveArea(area.name)}>
-                    {saveLabel(n)}
-                  </Button>
+                  <>
+                    {result && (
+                      <span role="status" className={cx('text-[13px] font-semibold', result.failed ? 'text-red' : 'text-jade')}>
+                        {result.failed ? `Saved ${result.saved}, ${result.failed} couldn't be saved` : `Saved ${result.saved}`}
+                      </span>
+                    )}
+                    <Button variant="primary" size="sm" disabled={n === 0} busy={savingArea === area.name} onClick={() => saveArea(area.name)}>
+                      {saveLabel(n)}
+                    </Button>
+                  </>
                 )}
               >
                 <div className="-mt-1.5">
                   {area.items.map((item) => (
                     <TextRow key={item.key} item={item} writable={writable} token={token}
+                      locked={savingArea === area.name} hidden={!visibleKeys.has(item.key)}
                       registry={registry} onChanged={onChanged} onReload={reloadOne} />
                   ))}
                 </div>

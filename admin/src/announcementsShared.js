@@ -15,6 +15,22 @@ export const plansText = (plans) => {
   return list.length ? list.map(planLabel).join(', ') : 'No plans';
 };
 
+/** "1 live, 1 scheduled" (ended ones are left out); "None live or scheduled" when there are none. */
+export const announcementCounts = (items, now = new Date()) => {
+  const n = (s) => items.filter((a) => statusOf(a, now) === s).length;
+  const parts = [];
+  if (n('live')) parts.push(`${n('live')} live`);
+  if (n('scheduled')) parts.push(`${n('scheduled')} scheduled`);
+  return parts.length ? parts.join(', ') : 'None live or scheduled';
+};
+
+/** The short state line of the read-only list: "Live until 17 Apr", "Live", "From 21 Dec, 1:30 AM". */
+export const announcementWhen = (a, status, now = new Date()) => {
+  if (status === 'scheduled') return `From ${fmtWhen(a.starts_at, now)}`;
+  if (status === 'ended') return `Ended ${fmtRelativeDay(a.ends_at, now)}`;
+  return a.ends_at ? `Live until ${fmtRelativeDay(a.ends_at, now)}` : 'Live';
+};
+
 const STYLE_WORD = { info: 'Info', warning: 'Warning' };
 
 /**

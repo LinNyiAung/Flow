@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { AlertTriangle, Check, Plus, ShieldAlert } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite } from './api';
 import { ConfirmDialog } from './ui';
-import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Skeleton, TextField, UnsavedBar, cx, inputClass, labelClass, hintClass, textAreaClass } from './kit';
+import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Skeleton, TextArea, TextField, UnsavedBar, cx, inputClass, labelClass, hintClass, textAreaClass } from './kit';
 import Announcements from './Announcements';
 import {
   MAX_MESSAGE, isoToLocalInput, localInputToIso, errorLines,
@@ -76,9 +76,9 @@ const SwitchRow = ({ name, id, help, value, changed, onChange }) => {
         <div className="flex flex-col gap-2.5 p-3 mt-2.5 rounded-xl bg-page border border-line-soft">
           <span className="text-xs font-bold text-body">What people see while it&rsquo;s paused (optional)</span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <TextField id={`switch-${id}-en`} aria-label={`${name}: English message`} lang="en" value={value.en}
+            <TextArea id={`switch-${id}-en`} aria-label={`${name}: English message`} lang="en" rows={2} value={value.en}
               placeholder={standard} error={tooLong(value.en)} onChange={(e) => onChange({ ...value, en: e.target.value })} />
-            <TextField id={`switch-${id}-my`} aria-label={`${name}: Myanmar message`} lang="my" value={value.my}
+            <TextArea id={`switch-${id}-my`} aria-label={`${name}: Myanmar message`} lang="my" rows={2} value={value.my}
               placeholder="Myanmar text" error={tooLong(value.my)} onChange={(e) => onChange({ ...value, my: e.target.value })} />
           </div>
         </div>
@@ -247,11 +247,44 @@ const AppControl = ({ token, adminRole }) => {
         <ErrorState title="Couldn't load this" text={loadError} onRetry={reload} />
       )}
 
-      {draft && (
+      {draft && !writable && (
         <>
-          {writable && dirty && (
+          <Card>
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span aria-hidden="true" className={cx('w-10 h-10 rounded-xl flex-shrink-0 inline-flex items-center justify-center', maintenanceOn ? 'bg-gold-container text-gold' : 'bg-jade-container text-jade')}>
+                {maintenanceOn ? <ShieldAlert size={20} /> : <Check size={20} />}
+              </span>
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <h2 className="m-0 text-base font-bold text-ink">{maintenanceOn ? 'Maintenance mode is on' : 'Maintenance mode is off'}</h2>
+                <p className="m-0 text-[13px] font-medium text-muted">{maintenanceOn ? 'Everyone except the testers is told the app is under maintenance.' : 'Everyone can use the app.'}</p>
+              </div>
+            </div>
+          </Card>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            {GROUPS.map((group) => (
+              <Card key={group.title} title={group.title} className="!gap-3">
+                <ul className="list-none m-0 p-0 -mt-2.5">
+                  {group.keys.filter((k) => draft.switches[k]).map((k) => (
+                    <li key={k} className="flex items-center justify-between gap-3 py-3 border-b border-line-soft last:border-b-0 text-sm">
+                      <span className="font-bold text-ink">{nameOf(k)}</span>
+                      <span className="font-semibold text-body">{switchOn(draft.switches[k].paused) ? 'On' : 'Off'}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            ))}
+          </div>
+          <Announcements token={token} writable={false} />
+        </>
+      )}
+
+      {draft && writable && (
+        <>
+          {dirty && (
             <UnsavedBar summary={changesSummary(changes)} onDiscard={discard} onSave={handleSave} busy={busy} disabled={problems.length > 0} />
           )}
+          <ErrorBox lines={message?.errors} />
+          <NoticeBox text={message?.notice} />
           {writable && problems.length > 0 && (
             <div className="px-4 py-3 bg-gold-container text-gold rounded-xl text-[13px] font-medium space-y-1">
               {problems.map((p, i) => (
@@ -280,12 +313,12 @@ const AppControl = ({ token, adminRole }) => {
                 <Toggle checked={maintenanceOn} label="Maintenance mode" onChange={(on) => setMaintenance({ on })} />
               </div>
               <details className="border-t border-line-soft pt-3.5">
-                <summary className="cursor-pointer text-[13px] font-bold text-jade">Message and testers for next time</summary>
+                <summary className="cursor-pointer text-[13px] font-bold text-jade">{maintenanceOn ? 'Message and testers' : 'Message and testers for next time'}</summary>
                 <div className="flex flex-col gap-3.5 pt-3.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <TextField id="maintenance-en" label="English message (optional)" lang="en" value={draft.maintenance.en}
+                    <TextArea id="maintenance-en" label="English message (optional)" lang="en" rows={2} value={draft.maintenance.en}
                       placeholder={STANDARD_MAINTENANCE} error={tooLong(draft.maintenance.en)} onChange={(e) => setMaintenance({ en: e.target.value })} />
-                    <TextField id="maintenance-my" label="Myanmar message (optional)" lang="my" value={draft.maintenance.my}
+                    <TextArea id="maintenance-my" label="Myanmar message (optional)" lang="my" rows={2} value={draft.maintenance.my}
                       error={tooLong(draft.maintenance.my)} onChange={(e) => setMaintenance({ my: e.target.value })} />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -339,9 +372,6 @@ const AppControl = ({ token, adminRole }) => {
             </Card>
           </fieldset>
 
-          <ErrorBox lines={message?.errors} />
-          <NoticeBox text={message?.notice} />
-
           <Announcements token={token} writable={writable} />
         </>
       )}
@@ -359,7 +389,7 @@ const AppControl = ({ token, adminRole }) => {
                 <>
                   <p>Everyone except the testers will see the maintenance message and be locked out of the app. {testerText}</p>
                   <p><span className="font-bold text-ink">People will see: </span>{draft.maintenance.en.trim() || STANDARD_MAINTENANCE}</p>
-                  {backBy && <p>Back by {backBy}</p>}
+                  {backBy && <p>Back by {backBy} (Yangon time)</p>}
                 </>
               )}
               {turningSignupsOff && <p>New people will not be able to sign up until you turn sign-ups back on. People who already have an account are not affected.</p>}
