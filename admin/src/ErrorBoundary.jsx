@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from './kit';
+import { isChunkLoadError } from './chunkError';
 
 /**
  * Catches render errors in a section of the panel so a single bad response
@@ -33,6 +34,24 @@ export default class ErrorBoundary extends Component {
     const { error } = this.state;
     if (!error) return this.props.children;
     const { onGoHome } = this.props;
+    if (isChunkLoadError(error)) {
+      return (
+        <div className="flex items-center justify-center py-16 md:py-20">
+          <section className="bg-card border border-line rounded-2xl shadow-card p-5 md:p-7 min-w-0 max-w-full box-border animate-slideIn">
+            <div className="flex flex-col items-center gap-3.5 px-3 py-6 text-center max-w-[440px] mx-auto">
+              <span className="w-14 h-14 rounded-2xl bg-jade-container text-jade inline-flex items-center justify-center">
+                <RefreshCw size={26} aria-hidden="true" />
+              </span>
+              <h1 className="m-0 text-xl font-extrabold text-ink">The panel was updated</h1>
+              <p className="m-0 text-sm text-muted leading-relaxed">
+                A newer version is available, so this page could not load. Reload to get it. Anything you had not saved on other pages is lost.
+              </p>
+              <Button variant="primary" icon={RefreshCw} onClick={() => window.location.reload()}>Reload page</Button>
+            </div>
+          </section>
+        </div>
+      );
+    }
     // The stack when the browser gives one (it starts with the message), else the message alone.
     const details = error?.stack || error?.message || 'Unexpected error';
     return (

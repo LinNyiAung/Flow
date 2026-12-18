@@ -211,8 +211,7 @@ const Announcements = ({ token, writable }) => {
         <Modal
           title={form.id ? 'Edit announcement' : 'New announcement'}
           size="lg"
-          closeOnBackdrop={false}
-          onClose={busy ? () => {} : () => setForm(null)}
+          onClose={busy ? () => {} : requestClose}
           footer={(
             <>
               <Button onClick={requestClose} disabled={busy}>Cancel</Button>
