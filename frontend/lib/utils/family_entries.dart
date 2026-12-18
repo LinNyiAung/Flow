@@ -21,14 +21,22 @@ String moveLabel(AppLocalizations l, Transaction t, {required bool familyBook}) 
 }
 
 /// Whether the signed-in person may change (edit or delete) [t]: always in a
-/// personal book; in the family book an admin, or whoever added it. An entry
-/// with no recorded adder (from before) is for admins only, as the server says.
+/// personal book; in the family book whoever added it. An admin may too, but
+/// only when the adder is no longer an active account member of the family
+/// (former, a placeholder, unknown, or no recorded adder), exactly as the
+/// server says. Tests status and kind, never role.
 bool canChangeEntry(Transaction t, {required bool familyBook, FamilyProvider? family}) {
   if (!familyBook) return true;
   if (family == null) return false;
-  if (family.isAdmin) return true;
+  final adderId = t.addedBy?.memberId;
   final me = family.me?.id;
-  return me != null && t.addedBy?.memberId == me;
+  if (me != null && adderId == me) return true;
+  if (!family.isAdmin) return false;
+  if (adderId == null) return true;
+  for (final m in family.members) {
+    if (m.id == adderId) return m.isFormer || !m.isAccount;
+  }
+  return true;
 }
 
 /// Whether the signed-in person made move leg [t] (only they can undo it): a

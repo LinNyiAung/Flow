@@ -1416,7 +1416,7 @@ class AppLocalizations {
       'noFamilySpending': 'No family spending in this period.',
       'addedByName': 'Added by {name}',
       'familyFormerName': '{name} (former)',
-      'entryNotYoursReason': 'Only the person who added this entry, or an admin, can change it.',
+      'entryNotYoursReason': 'Only the person who added this entry can change it.',
       'transferTitle': 'Move money',
       'transferToFamily': 'Moved to family wallet',
       'transferFromFamily': 'Taken from family wallet',
@@ -2797,7 +2797,8 @@ class AppLocalizations {
       'noFamilySpending': 'ဒီကာလမှာ မိသားစုအသုံးစရိတ် မရှိသေးပါ။',
       'addedByName': '{name} ထည့်ခဲ့သည်',
       'familyFormerName': '{name} (ယခင်အဖွဲ့ဝင်)',
-      'entryNotYoursReason': 'ဒီစာရင်းကို ထည့်ခဲ့သူ သို့မဟုတ် စီမံသူသာ ပြင်နိုင်ပါတယ်။',
+      // needs native review
+      'entryNotYoursReason': 'ဒီစာရင်းကို ထည့်ခဲ့သူသာ ပြင်နိုင်ပါတယ်။',
       'transferTitle': 'ငွေရွှေ့ခြင်း',
       'transferToFamily': 'မိသားစုပိုက်ဆံအိတ်သို့ ရွှေ့ထားသည်',
       'transferFromFamily': 'မိသားစုပိုက်ဆံအိတ်မှ ယူထားသည်',

@@ -199,6 +199,7 @@ Transaction _entry({
 const _byMe = FamilyMemberRef(memberId: 'm1', displayName: 'Dad');
 const _byMum = FamilyMemberRef(memberId: 'm2', displayName: 'Mum');
 const _byUncle = FamilyMemberRef(memberId: 'f1', displayName: 'Uncle');
+const _byStranger = FamilyMemberRef(memberId: 'zz', displayName: 'Stranger');
 
 late ThemeData _light;
 late ThemeData _dark;
@@ -1063,7 +1064,11 @@ void main() {
     for (final (label, role, addedBy, allowed) in [
       ('a member, someone else\'s entry', FamilyMember.roleMember, _byMum, false),
       ('a member, their own entry', FamilyMember.roleMember, _byMe, true),
-      ('an admin, someone else\'s entry', FamilyMember.roleAdmin, _byMum, true),
+      ('an admin, an active member\'s entry', FamilyMember.roleAdmin, _byMum, false),
+      ('the owner, an active member\'s entry', FamilyMember.roleOwner, _byMum, false),
+      ('an admin, a former member\'s entry', FamilyMember.roleAdmin, _byUncle, true),
+      ('a member, a former member\'s entry', FamilyMember.roleMember, _byUncle, false),
+      ('an admin, an adder who is not in the family', FamilyMember.roleAdmin, _byStranger, true),
       ('a member, an entry with no adder', FamilyMember.roleMember, null, false),
       ('the owner, an entry with no adder', FamilyMember.roleOwner, null, true),
     ]) {
@@ -1075,7 +1080,10 @@ void main() {
         expect(_saveButton(tester).onPressed != null, allowed);
         expect(_deleteButton(tester).onPressed != null, allowed);
         expect(find.text(_en.entryNotYoursReason), allowed ? findsNothing : findsOneWidget);
-        if (addedBy != null) expect(find.text(_en.addedByName(addedBy.displayName)), findsOneWidget);
+        if (addedBy != null) {
+          final name = addedBy == _byUncle ? _en.familyFormerName(addedBy.displayName) : addedBy.displayName;
+          expect(find.text(_en.addedByName(name)), findsOneWidget);
+        }
       });
     }
 
