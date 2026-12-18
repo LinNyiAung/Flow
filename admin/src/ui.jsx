@@ -10,7 +10,7 @@ const MAX_NOTICES = 4;      // the oldest goes first
 
 // ─── Confirm dialog (in-page, replaces the browser's confirm box) ────────────────────────
 // Always rendered in a portal: the modals around it are animated, which would otherwise anchor it to them.
-export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone = 'danger', busy = false, onConfirm, onCancel }) => {
+export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'danger', busy = false, onConfirm, onCancel }) => {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && !busy) onCancel();
@@ -43,7 +43,7 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2 flex-shrink-0">
-          <Button onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button onClick={onCancel} disabled={busy}>{cancelLabel}</Button>
           <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} busy={busy} autoFocus>
             {confirmLabel}
           </Button>
@@ -171,6 +171,7 @@ export const ConfirmProvider = ({ children }) => {
           title={dialog.options.title}
           message={dialog.options.message}
           confirmLabel={dialog.options.confirmLabel}
+          cancelLabel={dialog.options.cancelLabel}
           tone={dialog.options.tone}
           busy={dialog.busy}
           onConfirm={onConfirm}
