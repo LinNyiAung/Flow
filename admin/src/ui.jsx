@@ -22,7 +22,9 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', cancel
   // Whatever had focus when the box opened gets it back when the box closes (read at first render, before autoFocus moves it).
   const [opener] = useState(() => document.activeElement);
   useEffect(() => () => {
-    if (opener && opener !== document.body && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+    // A click on a pop-up's dark backdrop leaves focus on the page body: then focus goes to the pop-up behind instead.
+    const back = opener && opener !== document.body && opener.isConnected ? opener : [...document.querySelectorAll('[role="dialog"]')].pop();
+    if (back && typeof back.focus === 'function') back.focus();
   }, [opener]);
 
   // Tab stays on the box's own buttons.
