@@ -1,5 +1,7 @@
 # Entry fixes: second delete answers 404, account checks under the money lock
 
+> Amended 2026-12-18: D5's open product question is answered in docs/superpowers/specs/2026-12-18-family-entry-rights-design.md.
+
 Owner's request (2026-12-17): "fix those small issues" — (1) a second delete of an entry answers 500 instead of 404;
 (2) check whether other writers of an entry's payment link / account can race with delete/edit, and fix what is real.
 The investigation below (read-only, at 1b0ad07) found the payment link safe, and 7 races around the *account* an entry

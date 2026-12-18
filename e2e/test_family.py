@@ -1235,7 +1235,10 @@ def section_entries_breakdown():
         r = c.put(f"/api/transactions/{e4.get('id')}", headers=H(D, True), json={"description": "mine"})
         check(r.status_code == 200, "entries: Dad editing his own entry is 200", f"{r.status_code} {r.text[:200]}")
         r = c.put(f"/api/transactions/{e4.get('id')}", headers=H(M, True), json={"description": "checked by Mum"})
-        check(r.status_code == 200, "entries: an admin (Mum) editing Dad's entry is 200", f"{r.status_code} {r.text[:200]}")
+        check(_code(r, 403, "not_allowed"), "entries: an admin (Mum) editing the entry of Dad, an active member, is 403 not_allowed",
+              f"{r.status_code} {r.text[:200]}")
+        row = (db.sql("SELECT description FROM transactions WHERE id = %s", e4.get("id")) or [{}])[0]
+        check(row.get("description") == "mine", "entries: Dad's entry is unchanged by Mum", row)
         r = tx(D, amount=1, date=at(today))
         r = c.delete(f"/api/transactions/{r.json().get('id')}", headers=H(D, True))
         check(r.status_code == 200, "entries: Dad deleting his own entry is 200", f"{r.status_code} {r.text[:200]}")
@@ -1330,6 +1333,8 @@ def section_entries_breakdown():
         r = c.get(f"/api/transactions/{e4.get('id')}", headers=H(M, True))
         check(r.status_code == 200 and r.json().get("added_by") == {"member_id": d_mid, "display_name": "Dad"},
               "entries: a former member still shows as the one who added the entry", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/transactions/{e4.get('id')}", headers=H(M, True), json={"description": "kept by Mum"})
+        check(r.status_code == 200, "entries: once Dad has left, Mum (admin) may edit his entry", f"{r.status_code} {r.text[:200]}")
         # R20: an edit may keep the entry's own former tags (history isn't rewritten), but can't add another former.
         r = c.put(f"/api/transactions/{e3.get('id')}", headers=H(M, True), json={"for_whom": [d_mid, koko]})
         check(r.status_code == 200 and sorted(r.json().get("for_whom") or []) == sorted([d_mid, koko])
@@ -3405,12 +3410,130 @@ def section_family_currency():
         _cleanup_people(made)
 
 
+def section_entry_rights():
+    """Family entry rights (docs/superpowers/specs/2026-12-18-family-entry-rights-design.md): only the member who added an
+    entry changes or deletes it; the owner and admins only once the adder is no longer an active account member."""
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    register = _registrar(c, tag, made)
+    today = datetime.now(UTC).date()
+
+    def H(u):
+        return {**u["h"], **FAM}
+
+    def tx(u, **kw):
+        body = {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
+                "date": datetime(today.year, today.month, today.day, 12, tzinfo=UTC).isoformat(), "amount": 10,
+                "currency": "usd", "description": "rights"} | kw
+        r = c.post("/api/transactions", headers=H(u), json=body)
+        return r.json().get("id") if r.status_code == 200 else None
+
+    def desc(tid):
+        rows = db.sql("SELECT description FROM transactions WHERE id = %s", tid)
+        return rows[0]["description"] if rows else None
+
+    def edit(u, tid, text):
+        return c.put(f"/api/transactions/{tid}", headers=H(u), json={"description": text})
+
+    def delete(u, tid):
+        return c.delete(f"/api/transactions/{tid}", headers=H(u))
+
+    def join(owner, person):
+        c.post("/api/family/invites", headers=owner["h"], json={"email": person["email"]})
+        inv = next(iter(c.get("/api/family/invites/mine", headers=person["h"]).json().get("invites", [])), None)
+        r = c.post(f"/api/family/invites/{inv['id']}/accept", headers=person["h"]) if inv else None
+        return (c.get("/api/family", headers=person["h"]).json().get("me") or {}).get("member_id"), r
+
+    try:
+        M = register("Mum", "plus")
+        D = register("Dad", "free")
+        E = register("Eve", "free")
+        F = register("Fay", "free")
+        r = c.post("/api/family", headers=M["h"], json={"name": f"Rights family {tag}"})
+        d_mid, _ = join(M, D)
+        e_mid, _ = join(M, E)
+        f_mid, _ = join(M, F)
+        for mid in (d_mid, f_mid):
+            c.patch(f"/api/family/members/{mid}", headers=M["h"], json={"role": "admin"})
+        check(all((r.status_code == 200, d_mid, e_mid, f_mid)), "entry rights: Mum's family with admins Dad and Fay and member Eve",
+              (r.status_code, d_mid, e_mid, f_mid))
+
+        # ---- an admin and the owner against an active member ----
+        ee1, ee2, ee3 = tx(E, description="eve 1"), tx(E, description="eve 2"), tx(E, description="eve 3")
+        check(all((ee1, ee2, ee3)), "entry rights: Eve adds three entries", (ee1, ee2, ee3))
+        for who, label in ((D, "an admin (Dad)"), (M, "the owner (Mum)")):
+            r = edit(who, ee1, "changed")
+            check(_code(r, 403, "not_allowed"), f"entry rights: {label} editing an active member's entry is 403 not_allowed",
+                  f"{r.status_code} {r.text[:200]}")
+            r = delete(who, ee1)
+            check(_code(r, 403, "not_allowed"), f"entry rights: {label} deleting an active member's entry is 403 not_allowed",
+                  f"{r.status_code} {r.text[:200]}")
+        check(desc(ee1) == "eve 1", "entry rights: the entry is unchanged and still there", desc(ee1))
+        r = edit(E, ee1, "eve 1 fixed")
+        check(r.status_code == 200, "entry rights: the member who added it may edit it", f"{r.status_code} {r.text[:200]}")
+
+        # ---- admin against admin ----
+        dd1, dd2 = tx(D, description="dad 1"), tx(D, description="dad 2")
+        for who, label in ((F, "an admin (Fay)"), (M, "the owner (Mum)")):
+            r = edit(who, dd1, "changed")
+            check(_code(r, 403, "not_allowed"), f"entry rights: {label} editing an active admin's entry is 403 not_allowed",
+                  f"{r.status_code} {r.text[:200]}")
+        r = delete(F, dd1)
+        check(_code(r, 403, "not_allowed"), "entry rights: an admin deleting another active admin's entry is 403 not_allowed",
+              f"{r.status_code} {r.text[:200]}")
+        r = edit(D, dd1, "dad 1 fixed")
+        check(r.status_code == 200, "entry rights: an admin may edit their own entry", f"{r.status_code} {r.text[:200]}")
+
+        # ---- the adder leaves: admins may change and delete the entry ----
+        r = c.post("/api/family/leave", headers=E["h"])
+        check(r.status_code == 200, "entry rights: Eve leaves", f"{r.status_code} {r.text[:200]}")
+        r = edit(D, ee1, "by admin")
+        check(r.status_code == 200 and desc(ee1) == "by admin", "entry rights: after Eve left, an admin may edit her entry",
+              f"{r.status_code} {r.text[:200]}")
+        r = delete(F, ee2)
+        check(r.status_code == 200 and desc(ee2) is None, "entry rights: after Eve left, an admin may delete her entry",
+              f"{r.status_code} {r.text[:200]}")
+
+        # ---- she is invited back: same member id, her rights return and the admins' go ----
+        mid_again, r = join(M, E)
+        check(r is not None and r.status_code == 200 and mid_again == e_mid,
+              "entry rights: Eve accepts a new invite and is the same member again", (mid_again, e_mid, r and r.status_code))
+        r = edit(D, ee3, "changed")
+        check(_code(r, 403, "not_allowed"), "entry rights: with Eve back, an admin can't edit her entry again",
+              f"{r.status_code} {r.text[:200]}")
+        r = edit(E, ee3, "eve 3 fixed")
+        check(r.status_code == 200, "entry rights: with Eve back, she may edit her own entry", f"{r.status_code} {r.text[:200]}")
+
+        # ---- an admin who left: the role stays on the row, the entries open to the current admins ----
+        r = c.post("/api/family/leave", headers=D["h"])
+        row = (db.sql("SELECT role, status FROM family_members WHERE id = %s", d_mid) or [{}])[0]
+        check(r.status_code == 200 and row.get("status") == "former" and row.get("role") == "admin",
+              "entry rights: Dad (an admin) leaves and his row keeps the role admin", (r.status_code, row))
+        r = edit(F, dd1, "by Fay")
+        check(r.status_code == 200 and desc(dd1) == "by Fay", "entry rights: after an admin left, another admin may edit his entry",
+              f"{r.status_code} {r.text[:200]}")
+        r = delete(M, dd2)
+        check(r.status_code == 200 and desc(dd2) is None, "entry rights: after an admin left, the owner may delete his entry",
+              f"{r.status_code} {r.text[:200]}")
+        legacy = tx(F, description="no adder")
+        db.sql("UPDATE transactions SET added_by_member_id = NULL WHERE id = %s", legacy)
+        r = edit(M, legacy, "by owner")
+        check(r.status_code == 200, "entry rights: an entry with no adder may be changed by the owner", f"{r.status_code} {r.text[:200]}")
+        r = edit(E, legacy, "by member")
+        check(_code(r, 403, "not_allowed"), "entry rights: an entry with no adder is closed to a plain member",
+              f"{r.status_code} {r.text[:200]}")
+    finally:
+        _cleanup_people(made)
+
+
 SECTIONS = {
     "schema": section_schema,
     "book_users": section_book_users,
     "family_rules": section_family_rules,
     "book_scope": section_book_scope,
     "entries_breakdown": section_entries_breakdown,
+    "entry_rights": section_entry_rights,
     "breakdown_rounding": section_breakdown_rounding,
     "spending": section_spending,
     "recurring_children": section_recurring_children,

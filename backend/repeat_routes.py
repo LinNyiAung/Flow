@@ -7,7 +7,7 @@ member's own account (moves.repeat_payer), that member; a stopped repeat can't b
 `can_change_entry` only (the repair rule: it works in a read-only family too). Refusals are HTTPException(status, {"code", "message"}) with the message
 repeat_<code>_msg in the caller's language."""
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 
@@ -66,23 +66,27 @@ async def _is_payer_blocked(book: Book, repeat: Dict[str, Any]) -> bool:
     return paid is not None and paid[1] != book.person["_id"]
 
 
-def _can_change(book: Book, repeat: Dict[str, Any], payer_blocked: bool) -> bool:
-    return (not book.read_only and can_change_entry(book, repeat) and not payer_blocked
+def _can_change(book: Book, repeat: Dict[str, Any], payer_blocked: bool, active_ids: Set[str]) -> bool:
+    return (not book.read_only and can_change_entry(book, repeat, active_ids) and not payer_blocked
             and repeat["status"] != "stopped")
 
 
-def _can_stop(book: Book, repeat: Dict[str, Any]) -> bool:
-    return can_change_entry(book, repeat) and repeat["status"] == "active"
+def _can_stop(book: Book, repeat: Dict[str, Any], active_ids: Set[str]) -> bool:
+    return can_change_entry(book, repeat, active_ids) and repeat["status"] == "active"
 
 
-async def _names(book: Book) -> Dict[str, str]:
-    """member id -> display name of the family (former members keep their names); empty for a personal book."""
+async def _people(book: Book) -> Tuple[Dict[str, str], Set[str]]:
+    """(member id -> display name of the family, ids of its active account members), from one query: former members
+    keep their names; both are empty for a personal book."""
     if not book.is_family:
-        return {}
-    return {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])}
+        return {}, set()
+    members = await families_db.list_members(book.family["id"])
+    return ({m["id"]: m["display_name"] for m in members},
+            {m["id"] for m in members if m["status"] == "active" and m["kind"] == "account" and m["user_id"]})
 
 
-async def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -> RepeatResponse:
+async def _response(book: Book, repeat: Dict[str, Any], people: Tuple[Dict[str, str], Set[str]]) -> RepeatResponse:
+    names, active_ids = people
     added = repeat.get("added_by_member_id")
     payer_blocked = await _is_payer_blocked(book, repeat)
     return RepeatResponse(
@@ -95,7 +99,7 @@ async def _response(book: Book, repeat: Dict[str, Any], names: Dict[str, str]) -
         paid_from_account_id=repeat.get("pay_from_account_id") if repeat.get("payer_user_id") == book.person["_id"] else None,
         schedule=RecurrenceConfig(**repeat["config"]), starts_at=repeat["starts_at"], status=repeat["status"],
         stopped_on=repeat.get("stopped_on"), next_date=_next_date(repeat),
-        can_change=_can_change(book, repeat, payer_blocked), can_stop=_can_stop(book, repeat))
+        can_change=_can_change(book, repeat, payer_blocked, active_ids), can_stop=_can_stop(book, repeat, active_ids))
 
 
 async def _get(book: Book, repeat_id: str) -> Dict[str, Any]:
@@ -109,8 +113,8 @@ async def _get(book: Book, repeat_id: str) -> Dict[str, Any]:
 async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
     """The book's repeats: the active ones by next copy (earliest first), then the stopped and ended ones by the day they
     stopped (latest first; those with no date last)."""
-    names = await _names(book)
-    items = [await _response(book, doc, names) for doc in await repeats_db.list_repeats(book.id)]
+    people = await _people(book)
+    items = [await _response(book, doc, people) for doc in await repeats_db.list_repeats(book.id)]
     active = sorted((i for i in items if i.status == "active"), key=lambda i: (i.next_date is None, i.next_date or 0, i.id))
     done = [i for i in items if i.status != "active"]
     done.sort(key=lambda i: i.id)
@@ -120,7 +124,7 @@ async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
 
 @router.get("/{repeat_id}", response_model=RepeatResponse)
 async def get_repeat(repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> RepeatResponse:
-    return await _response(book, await _get(book, repeat_id), await _names(book))
+    return await _response(book, await _get(book, repeat_id), await _people(book))
 
 
 async def _account_fields(book: Book, repeat: Dict[str, Any], account_id: Optional[str], currency: str) -> Dict[str, Any]:
@@ -158,7 +162,7 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
     becomes active again."""
     require_writable(book)
     repeat = await _get(book, repeat_id)
-    require_change_entry(book, repeat)
+    await require_change_entry(book, repeat)
     if await _is_payer_blocked(book, repeat):
         _refuse(book.person, 403, "payer_only")
     if repeat["status"] == "stopped":
@@ -204,14 +208,14 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
                 fields["stopped_on"] = config.end_date  # still ended: on its (new) end date
 
     if not fields:
-        return await _response(book, stored, await _names(book))
+        return await _response(book, stored, await _people(book))
     if stale_payer:
         fields.setdefault("payer_user_id", None)
         fields.setdefault("pay_from_account_id", None)
     updated = await repeats_db.update_repeat(repeat_id, book.id, fields)
     if updated is None:
         _refuse(book.person, 404, "not_found")
-    return await _response(book, updated, await _names(book))
+    return await _response(book, updated, await _people(book))
 
 
 @router.post("/{repeat_id}/stop", response_model=RepeatResponse)
@@ -219,9 +223,9 @@ async def stop_repeat_route(repeat_id: str = RepeatId, book: Book = Depends(get_
     """Stop an active repeat: it makes no more copies. Allowed even in a read-only family, to whoever may change the
     repeat's entries (a member only the repeats they set up). The person told is the one who set it up."""
     repeat = await _get(book, repeat_id)
-    require_change_entry(book, repeat)
+    await require_change_entry(book, repeat)
     if repeat["status"] != "active":
         _refuse(book.person, 409, "stopped")
     if not await stop_repeat(repeat, local_today(await book_zone(book.id))):
         _refuse(book.person, 409, "stopped")  # stopped by someone else a moment ago
-    return await _response(book, await _get(book, repeat_id), await _names(book))
+    return await _response(book, await _get(book, repeat_id), await _people(book))

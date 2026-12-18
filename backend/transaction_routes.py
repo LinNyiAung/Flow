@@ -937,7 +937,7 @@ async def update_transaction(
     if not transaction:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
     _not_a_move_leg(book, transaction)
-    require_change_entry(book, transaction)
+    await require_change_entry(book, transaction)
     # None: unchanged. The entry's current tags may stay, former members included (R20).
     current_tags: List[str] = []
     if transaction_data.for_whom is not None and book.is_family:
@@ -1074,7 +1074,7 @@ async def delete_transaction(
             detail="Transaction not found"
         )
     _not_a_move_leg(book, transaction, "use_move_undo")
-    require_change_entry(book, transaction)
+    await require_change_entry(book, transaction)
     # A bill the caller paid: its payment goes with it. The payment is worked out again under the lock, from the entry as
     # re-read there (the payer may have switched the bill meanwhile). When it now needs the personal book's lock, which
     # this try does not hold, nothing is written, every lock is let go and the next try starts with the right ones.

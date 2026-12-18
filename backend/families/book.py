@@ -16,7 +16,7 @@ Refusals are HTTPException(status, {"code", "message"}) with the message in the 
 family_<code>_msg keys of notification_service.NOTIFICATION_TRANSLATIONS), as in families.service.
 """
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional
+from typing import Any, Collection, Dict, Iterable, List, Literal, Mapping, Optional, Set
 
 from fastapi import Depends, Header, HTTPException
 
@@ -98,18 +98,31 @@ def require_admin(book: Book) -> None:
         _fail(book.person, 403, "not_allowed")
 
 
-def can_change_entry(book: Book, entry: Mapping[str, Any]) -> bool:
-    """Whether the caller may edit or delete `entry` in this book: always in a personal book; in a family book, the
-    owner and admins may change any entry, a member only the entries they added."""
+async def active_account_ids(book: Book) -> Set[str]:
+    """Ids of this family's active account members (one query); empty for a personal book. The test is the member's
+    status and kind, never the role: a member who left keeps their role."""
+    if not book.is_family:
+        return set()
+    return {m["id"] for m in await fdb.list_members(book.family["id"])
+            if m["status"] == "active" and m["kind"] == "account" and m["user_id"]}
+
+
+def can_change_entry(book: Book, entry: Mapping[str, Any], active_ids: Collection[str]) -> bool:
+    """Whether the caller may edit, delete or stop `entry` (or a repeat) in this book: always in a personal book; in a
+    family book, the member who added it, or the owner and admins when the adder is not an active account member
+    (`active_ids`: left, removed, deleted account, no recorded adder or an unknown id)."""
     if not book.is_family:
         return True
     member: Dict[str, Any] = book.member or {}
-    return member.get("role") in fdb.ADMIN_ROLES or entry.get("added_by_member_id") == member.get("id")
+    added = entry.get("added_by_member_id")
+    if added is not None and added == member.get("id"):
+        return True
+    return member.get("role") in fdb.ADMIN_ROLES and (added is None or added not in active_ids)
 
 
-def require_change_entry(book: Book, entry: Mapping[str, Any]) -> None:
-    """403 not_allowed unless can_change_entry (an entry with no recorded adder: admins only)."""
-    if not can_change_entry(book, entry):
+async def require_change_entry(book: Book, entry: Mapping[str, Any]) -> None:
+    """403 not_allowed unless can_change_entry."""
+    if book.is_family and not can_change_entry(book, entry, await active_account_ids(book)):
         _fail(book.person, 403, "not_allowed")
 
 

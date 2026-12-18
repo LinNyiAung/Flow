@@ -1,5 +1,7 @@
 # Repeats: repeating payments get their own home (design)
 
+> Amended 2026-12-18: repeats follow the entry rule: only the member who set one up changes or stops it; the owner and admins only once that member is no longer an active account member (`payer_only` stays as a defensive check); see docs/superpowers/specs/2026-12-18-family-entry-rights-design.md.
+
 Schema review item 2. Owner chose option 2 (data move plus a Repeats list) on 2026-12-13.
 
 ## Why

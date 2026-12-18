@@ -1,5 +1,7 @@
 # Family book deletions — design
 
+> Amended 2026-12-18: an admin deletes another member's paid bill only once that member has left (payment stays, `payment_removed` false); see docs/superpowers/specs/2026-12-18-family-entry-rights-design.md.
+
 Date: 2026-12-15. Built after plan history, on top of the `plan-history` branch (both add a migration; stacking them
 keeps one migration chain). Schema-review item: "no deletion history in family books".
 

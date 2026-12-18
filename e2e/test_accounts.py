@@ -1542,31 +1542,44 @@ def section_family_payment():
         wallet0 = _wallet_bal(c, owner, wallet)
         e2 = _fpost(fh, c, kbz["id"], amount=200).json()
         legs2 = _legs_of(e2["paid_by_move_id"])
-        r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"amount": 500})
-        check(r.status_code == 200 and r.json()["paid_from_account_id"] is None
-              and all(x["amount"] == 200 for x in _legs_of(e2["paid_by_move_id"]).values())
-              and _bal(c, payer, kbz["id"]) == 9800 and _wallet_bal(c, owner, wallet) == wallet0 - 300,
-              "family_payment: an admin's amount edit leaves the legs: KBZPay unchanged, the wallet shifts by the "
-              "difference", (r.status_code, r.text[:200], _wallet_bal(c, owner, wallet)))
-        for label, account in (("a personal account", kbz["id"]), ("their own account", ocash["id"])):
-            r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"account_id": account})
-            check(r.status_code == 403 and _code(r) == "not_allowed",
-                  f"family_payment: an admin sending {label} is 403 not_allowed", (r.status_code, r.text[:200]))
-        r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"account_id": wallet, "amount": 250})
-        check(r.status_code == 200 and _on(e2["id"]) == wallet and db.sql(
-            "SELECT 1 FROM money_moves WHERE id = %s", e2["paid_by_move_id"]),
-              "family_payment: an admin sending the wallet is fine and keeps the move", (r.status_code, r.text[:200]))
+        # Family entry rights: while the payer (who added the bill) is an active member, nobody else changes it.
+        for label, body in (("an amount edit", {"amount": 500}),
+                            ("sending a personal account", {"account_id": kbz["id"]}),
+                            ("sending their own account", {"account_id": ocash["id"]}),
+                            ("sending the wallet", {"account_id": wallet, "amount": 250})):
+            r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json=body)
+            check(r.status_code == 403 and _code(r) == "not_allowed"
+                  and db.sql("SELECT amount FROM transactions WHERE id = %s", e2["id"])[0]["amount"] == 200
+                  and all(x["amount"] == 200 for x in _legs_of(e2["paid_by_move_id"]).values())
+                  and _bal(c, payer, kbz["id"]) == 9800 and _wallet_bal(c, owner, wallet) == wallet0,
+                  f"family_payment: an admin's {label} on a bill an active member paid is 403 not_allowed and "
+                  "changes nothing", (r.status_code, r.text[:200], _wallet_bal(c, owner, wallet)))
         r = c.delete(f"/api/moves/{e2['paid_by_move_id']}", headers=payer["h"])
         check(r.status_code == 409 and _code(r) == "move_is_payment"
               and len(_legs_of(e2["paid_by_move_id"])) == 2 and _bal(c, payer, kbz["id"]) == 9800,
               "family_payment: DELETE /api/moves of a payment is 409 move_is_payment and changes nothing",
               (r.status_code, r.text[:200]))
         r = c.delete(f"/api/transactions/{e2['id']}", headers=oh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and db.sql("SELECT 1 FROM transactions WHERE id = %s", e2["id"])
+              and len(_legs_of(e2["paid_by_move_id"])) == 2 and _bal(c, payer, kbz["id"]) == 9800
+              and db.sql("SELECT 1 FROM money_moves WHERE id = %s", e2["paid_by_move_id"]),
+              "family_payment: an admin deleting a bill an active member paid is 403 not_allowed: bill, move and KBZPay stay",
+              (r.status_code, r.text[:200]))
+        # Once the payer has left, admins may change it (design D4): the former member's payment stays as history.
+        db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
+        r = c.put(f"/api/transactions/{e2['id']}", headers=oh, json={"amount": 500})
+        check(r.status_code == 200 and r.json()["paid_from_account_id"] is None
+              and all(x["amount"] == 200 for x in _legs_of(e2["paid_by_move_id"]).values())
+              and _bal(c, payer, kbz["id"]) == 9800 and _wallet_bal(c, owner, wallet) == wallet0 - 300,
+              "family_payment: after the payer left, an admin's amount edit leaves the legs: KBZPay unchanged, the "
+              "wallet shifts by the difference", (r.status_code, r.text[:200], _wallet_bal(c, owner, wallet)))
+        r = c.delete(f"/api/transactions/{e2['id']}", headers=oh)
         check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE id = %s", e2["id"])
               and len(_legs_of(e2["paid_by_move_id"])) == 2 and _bal(c, payer, kbz["id"]) == 9800
               and db.sql("SELECT 1 FROM money_moves WHERE id = %s", e2["paid_by_move_id"]),
-              "family_payment: an admin deleting the bill removes only the entry: the move and KBZPay stay",
-              (r.status_code, r.text[:200]))
+              "family_payment: after the payer left, an admin deleting the bill removes only the entry: the move and "
+              "KBZPay stay", (r.status_code, r.text[:200]))
+        db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", pm)
         e3 = _fpost(fh, c, kbz["id"], amount=120).json()
         r = c.delete(f"/api/transactions/{e3['id']}", headers=fh)
         check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE id = %s", e3["id"])
@@ -1611,8 +1624,9 @@ def section_family_payment():
         pc = _fpost(fh, c, kbz["id"], amount=40, date=started, recurrence=rec).json()
         pd = _fpost(fh, c, kbz["id"], amount=5, date=started, recurrence=rec).json()
         r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"amount": 60})
-        check(r.status_code == 200, "family_payment: an admin may change the amount of a paid repeating bill's entry",
-              (r.status_code, r.text[:200]))
+        check(r.status_code == 403 and _code(r) == "not_allowed",
+              "family_payment: an admin changing the amount of an active member's paid repeating bill's entry is 403 "
+              "not_allowed", (r.status_code, r.text[:200]))
         r = c.put(f"/api/transactions/{pd['id']}", headers=fh, json={"amount": 7})
         check(r.status_code == 200 and all(x["amount"] == 7 for x in _legs_of(pd["paid_by_move_id"]).values()),
               "family_payment: the payer changes the amount of their repeating bill's entry, the legs follow",
@@ -1626,7 +1640,7 @@ def section_family_payment():
               and _legs_of(f"{kc[0]['id']}:move")["outflow"]["amount"] == 40
               and _legs_of(f"{kd[0]['id']}:move")["outflow"]["amount"] == 5
               and _bal(c, payer, kbz["id"]) == kbz_s - 40 * len(kc) - 5 * len(kd),
-              "family_payment: after an admin or the payer changed the first entry's amount, the copies are still "
+              "family_payment: after the payer changed the first entry's amount (and an admin was refused), the copies are still "
               "paid from KBZPay at the repeat's amount (40 and 5)", (kc, kd, _bal(c, payer, kbz["id"]), kbz_s))
         r = c.put(f"/api/transactions/{pc['id']}", headers=oh, json={"type": "inflow", "category_id": _cat(SALARY)["id"]})
         check(r.status_code == 403 and _code(r) == "not_allowed"

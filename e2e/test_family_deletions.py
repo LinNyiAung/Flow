@@ -355,19 +355,19 @@ def section_entries():
               and snap1.get("payment_removed") is True,
               "entries: the payer deletes the bill: paid_by is Dad and payment_removed is true", (r.status_code, snap1))
         check(not db.sql("SELECT 1 FROM money_moves WHERE id = %s", pay1), "entries: the payer's delete removes the payment move")
-        r = c.delete(f"/api/transactions/{b2.get('id')}", headers=_fam(mum))
-        rows = _records(fbook, b2.get("id"))
-        snap2 = rows[0]["snapshot"] if rows else {}
-        check(r.status_code == 200 and len(rows) == 1 and snap2.get("paid_by") == {"member_id": mid["dad"]}
-              and snap2.get("payment_removed") is False,
-              "entries: an admin deletes the bill: paid_by is Dad and payment_removed is false", (r.status_code, snap2))
-        check(bool(db.sql("SELECT 1 FROM money_moves WHERE id = %s", pay2))
+        # Family entry rights: an admin can't delete a bill an active member paid, so there is nothing to leave behind.
+        for who, label in ((mum, "the owner"), (aunt, "an admin")):
+            r = c.delete(f"/api/transactions/{b2.get('id')}", headers=_fam(who))
+            check(tf._code(r, 403, "not_allowed") and not _records(fbook, b2.get("id")),
+                  f"entries: {label} deleting the bill an active member paid is 403 not_allowed and records nothing",
+                  f"{r.status_code} {r.text[:200]}")
+        check(bool(db.sql("SELECT 1 FROM transactions WHERE id = %s", b2.get("id")))
+              and bool(db.sql("SELECT 1 FROM money_moves WHERE id = %s", pay2))
               and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", pay2)) == 2,
-              "entries: the admin's delete leaves the payment move and both legs")
-        for name, sn in (("payer", snap1), ("admin", snap2)):
-            text = json.dumps(sn)
-            check(bool(sn) and secret.get("id") and secret["id"] not in text and f"Secret {tag}" not in text and "123456.78" not in text,
-                  f"entries: the {name}-delete snapshot has no personal account id, name or balance")
+              "entries: the refused delete leaves the bill, the payment move and both legs")
+        text = json.dumps(snap1)
+        check(bool(snap1) and secret.get("id") and secret["id"] not in text and f"Secret {tag}" not in text and "123456.78" not in text,
+              "entries: the payer-delete snapshot has no personal account id, name or balance")
 
         # ---- a failed record rolls the delete back
         try:
@@ -386,11 +386,11 @@ def section_entries():
             for stmt in FAIL_TEARDOWN:
                 db.sql(stmt)
 
-        # ---- Review Focus 1: two deletes at once
+        # ---- Review Focus 1: two deletes at once (by the one who added it: nobody else may delete an active member's entry)
         for n in range(3):
             r = _entry(c, dad, amount=11, description=f"Race {n}")
             rid = r.json().get("id") if r.status_code == 200 else None
-            got = _race(("DELETE", f"/api/transactions/{rid}", _fam(mum)), ("DELETE", f"/api/transactions/{rid}", _fam(aunt)))
+            got = _race(("DELETE", f"/api/transactions/{rid}", _fam(dad)), ("DELETE", f"/api/transactions/{rid}", _fam(dad)))
             codes = sorted(x.status_code for x in got)
             check(codes[0] == 200 and codes[1] in (404, 500) and len(_records(fbook, rid)) == 1,
                   f"entries: two deletes at once (run {n + 1}): one 200, the other 404/500, one record",
@@ -420,8 +420,24 @@ def section_entries():
         # ---- a former member keeps their name
         r = _entry(c, mum, amount=41, description="For Dad", for_whom=[mid["dad"]])
         fd = r.json().get("id") if r.status_code == 200 else None
+        r = _entry(c, dad, amount=301, description="Bill 3", account_id=secret.get("id"))
+        b3 = r.json() if r.status_code == 200 else {}
+        pay3 = b3.get("paid_by_move_id")
         r = c.post("/api/family/leave", headers=dad["h"])
         check(r.status_code == 200, "entries: Dad leaves the family", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/transactions/{b3.get('id')}", headers=_fam(aunt))
+        rows = _records(fbook, b3.get("id"))
+        snap3 = rows[0]["snapshot"] if rows else {}
+        check(bool(pay3) and r.status_code == 200 and len(rows) == 1 and snap3.get("paid_by") == {"member_id": mid["dad"]}
+              and snap3.get("payment_removed") is False,
+              "entries: an admin deletes the bill Dad paid after he left: 200, paid_by is Dad, payment_removed is false",
+              (r.status_code, snap3))
+        check(bool(db.sql("SELECT 1 FROM money_moves WHERE id = %s", pay3))
+              and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", pay3)) == 2,
+              "entries: the former payer's payment move and both legs stay")
+        text = json.dumps(snap3)
+        check(bool(snap3) and secret.get("id") and secret["id"] not in text and f"Secret {tag}" not in text and "123456.78" not in text,
+              "entries: the admin-delete snapshot has no personal account id, name or balance")
         r = c.delete(f"/api/transactions/{fd}", headers=_fam(mum))
         rows = _records(fbook, fd)
         check(r.status_code == 200 and len(rows) == 1

@@ -1,5 +1,7 @@
 # Family book: design
 
+> Amended 2026-12-18: an admin or the owner changes another member's entries only when that member is no longer an active account member; see docs/superpowers/specs/2026-12-18-family-entry-rights-design.md.
+
 ## Intent
 Toe Pwar is a personal money app. Households, mostly parents, also want to keep the **family's** money together: one shared book of household income and spending, its own budgets and savings goals, and at the end of the month an answer to two questions: "how much did we spend?" and "who did we spend it on?" (Mum, Dad, Ma Ma, Grandma, the whole family).
 
@@ -38,7 +40,7 @@ Some of the people the money is for, like young children or grandparents, don't 
   - **Admins:** promoted by the owner. They can:
     - invite and remove members, and add, rename or remove placeholders;
     - create and change family budgets and goals (admins only);
-    - edit or delete **anyone's** family entries.
+    - edit or delete family entries, but only those whose adder is no longer an active account member (see the amendment).
   - **Members:** all other account members. They can:
     - add family entries;
     - move money between their wallet and the family wallet;

@@ -1031,13 +1031,26 @@ def section_routes():
               and _code(r2) == "not_allowed" and row(RA)["amount"] == Decimal(11) and row(RA)["status"] == "active",
               "routes: that member's PATCH and stop are 403 not_allowed", (r1.status_code, r2.status_code))
         go = get(RM, oh).json()
-        check(go.get("can_change") is True and go.get("can_stop") is True and gm.get("can_change") is True
+        check(go.get("can_change") is False and go.get("can_stop") is False and gm.get("can_change") is True
               and gm.get("can_stop") is True and gm.get("added_by", {}).get("member_id") == mm,
-              "routes: the admin opening the member's repeat, and the member opening their own: both true", (go, gm))
+              "routes: the owner opening an active member's repeat: can_change and can_stop false; the member opening "
+              "their own: both true", (go, gm))
+        listed = {i["id"]: i for i in c.get("/api/repeats", headers=oh).json().get("items", [])}
+        check(listed.get(RM, {}).get("can_change") is False and listed.get(RM, {}).get("can_stop") is False
+              and listed.get(RA, {}).get("can_change") is True and listed.get(RA, {}).get("can_stop") is True,
+              "routes: the owner's repeat list: the active member's repeat is locked, their own is open",
+              {k: (v.get("can_change"), v.get("can_stop")) for k, v in listed.items()})
         r = patch(RM, {"for_whom": [om, mm]}, oh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RM)["amount"] == Decimal(12),
+              "routes: the owner changing an active member's repeat is 403 not_allowed", (r.status_code, r.text[:200]))
+        r = stop(RM, oh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RM)["status"] == "active",
+              "routes: the owner stopping an active member's repeat is 403 not_allowed and it stays active",
+              (r.status_code, r.text[:200]))
+        r = patch(RM, {"for_whom": [om, mm]}, mh)
         check(r.status_code == 200 and sorted(r.json()["for_whom"]) == sorted([om, mm]),
-              "routes: an admin changes who a member's repeat is for", (r.status_code, r.text[:200]))
-        check(patch(RM, {"for_whom": ["stranger"]}, oh).status_code == 400, "routes: for_whom must be family members")
+              "routes: the member changes who their own repeat is for", (r.status_code, r.text[:200]))
+        check(patch(RM, {"for_whom": ["stranger"]}, mh).status_code == 400, "routes: for_whom must be family members")
         run(_job(fbook, ftomorrow))
         tags = db.sql("SELECT member_id FROM transaction_beneficiaries WHERE transaction_id = %s",
                       f"{RM}:{ftomorrow:%Y%m%d}")
@@ -1082,11 +1095,11 @@ def section_routes():
               (cp, legs))
         r = patch(RP, {"amount": 5}, oh)
         ge = get(RP, oh).json()
-        check(r.status_code == 403 and _code(r) == "payer_only" and _msg(r) and row(RP)["amount"] == Decimal(20)
-              and ge.get("can_change") is False and ge.get("can_stop") is True and ge.get("paid_from_account_id") is None
+        check(r.status_code == 403 and _code(r) == "not_allowed" and _msg(r) and row(RP)["amount"] == Decimal(20)
+              and ge.get("can_change") is False and ge.get("can_stop") is False and ge.get("paid_from_account_id") is None
               and get(RP, mh).json().get("paid_from_account_id") == kbz,
-              "routes: an admin's PATCH of a paid repeat is 403 payer_only; their can_change is false, can_stop true",
-              (r.status_code, r.text[:200], ge))
+              "routes: an admin's PATCH of a member's paid repeat is 403 not_allowed (the rights check runs before "
+              "payer_only); their can_change and can_stop are false", (r.status_code, r.text[:200], ge))
         c.post(f"/api/accounts/{kbz}/archive", headers=member["h"])
         d2 = ftomorrow + timedelta(days=1)
         run(_job(fbook, d2))
@@ -1094,8 +1107,11 @@ def section_routes():
         check(bool(cp2) and cp2["paid_by_move_id"] is None and cp2["amount"] == Decimal(20),
               "routes: with KBZPay archived the next copy is wallet-only", cp2)
         r = stop(RP, oh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RP)["status"] == "active",
+              "routes: the admin may not stop an active member's paid repeat (403 not_allowed)", (r.status_code, r.text[:200]))
+        r = stop(RP, mh)
         check(r.status_code == 200 and r.json()["status"] == "stopped",
-              "routes: the admin may stop a paid repeat (200)", (r.status_code, r.text[:200]))
+              "routes: the member who set the paid repeat up may stop it (200)", (r.status_code, r.text[:200]))
         told = db.sql("SELECT user_id FROM notifications WHERE type = 'recurring_transaction_disabled' AND repeat_id = %s", RP)
         check([t_["user_id"] for t_ in told] == [member["id"]],
               "routes: the stop notice goes to the member who set the repeat up, not to the admin who stopped it", told)
@@ -1117,32 +1133,44 @@ def section_routes():
               "routes: setup, two paid repeats (the leaver's and the member's)", (row(RL), row(RD)))
         # (c) regression guard: while the payer is a member and the account is there, an admin is still locked out
         r, g = patch(RD, {"amount": 9}, oh), get(RD, oh).json()
-        check(r.status_code == 403 and _code(r) == "payer_only" and g.get("can_change") is False
+        check(r.status_code == 403 and _code(r) == "not_allowed" and g.get("can_change") is False
               and row(RD)["amount"] == Decimal(7) and row(RD)["payer_user_id"] == member["id"],
-              "routes: while the payer is still a member with the account, an admin's PATCH is 403 payer_only",
+              "routes: while the payer is still a member with the account, an admin's PATCH is 403 not_allowed",
               (r.status_code, r.text[:200], g))
         # (a) the payer leaves the family: copies come from the wallet, so the owner and admins may change it
         lr = c.post("/api/family/leave", headers=leaver["h"])
         g = get(RL, oh).json()
         r = patch(RL, {"amount": 9}, oh)
         rl = row(RL)
-        check(lr.status_code == 200 and g.get("can_change") is True and r.status_code == 200
+        check(lr.status_code == 200 and g.get("can_change") is True and g.get("can_stop") is True and r.status_code == 200
               and r.json().get("can_change") is True and rl["amount"] == Decimal(9)
               and rl["payer_user_id"] is None and rl["pay_from_account_id"] is None,
-              "routes: once the payer has left, an admin's GET has can_change true and PATCH is 200, clearing the "
-              "payer and the pay-from account", (lr.status_code, g, r.status_code, r.text[:200], rl))
+              "routes: once the payer has left, an admin's GET has can_change and can_stop true and PATCH is 200, "
+              "clearing the payer and the pay-from account", (lr.status_code, g, r.status_code, r.text[:200], rl))
+        listed = {i["id"]: i for i in c.get("/api/repeats", headers=oh).json().get("items", [])}
+        check(listed.get(RL, {}).get("can_change") is True and listed.get(RL, {}).get("can_stop") is True
+              and listed.get(RD, {}).get("can_change") is False and listed.get(RD, {}).get("can_stop") is False,
+              "routes: the repeat list opens the left member's repeat to the owner and keeps the active member's locked",
+              {k: (v.get("can_change"), v.get("can_stop")) for k, v in listed.items()})
+        r = stop(RL, oh)
+        check(r.status_code == 200 and r.json()["status"] == "stopped",
+              "routes: once the setter has left, the owner may stop the repeat (200)", (r.status_code, r.text[:200]))
         # (b) the pay-from account is deleted (its first entry and payment go first, so it has no entries)
         d1 = c.delete(f"/api/transactions/{RD}", headers=mh)
         d2 = c.delete(f"/api/accounts/{kbz2}", headers=member["h"])
         mid = row(RD)
         g = get(RD, oh).json()
         r = patch(RD, {"amount": 9}, oh)
-        rd = row(RD)
         check(d1.status_code == 200 and d2.status_code == 200 and mid["pay_from_account_id"] is None
-              and mid["payer_user_id"] == member["id"] and g.get("can_change") is True and r.status_code == 200
-              and rd["amount"] == Decimal(9) and rd["payer_user_id"] is None and rd["pay_from_account_id"] is None,
-              "routes: once the pay-from account is deleted, an admin's GET has can_change true and PATCH is 200, "
-              "clearing the payer", (d1.status_code, d2.status_code, d2.text[:200], mid, g, r.status_code, r.text[:200], rd))
+              and mid["payer_user_id"] == member["id"] and g.get("can_change") is False
+              and r.status_code == 403 and _code(r) == "not_allowed" and row(RD)["amount"] == Decimal(7),
+              "routes: once the pay-from account is deleted the setter is still an active member: an admin's GET has "
+              "can_change false and PATCH is 403 not_allowed", (d1.status_code, d2.status_code, d2.text[:200], mid, g,
+                                                                r.status_code, r.text[:200]))
+        r = patch(RD, {"amount": 9}, mh)
+        rd = row(RD)
+        check(r.status_code == 200 and rd["amount"] == Decimal(9) and rd["pay_from_account_id"] is None,
+              "routes: ... and the member who set it up may change it (200)", (r.status_code, r.text[:200], rd))
 
         # ---- a read-only family: the setter may stop, not change
         set_plan_sql(owner["id"], "free")

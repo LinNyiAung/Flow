@@ -1,5 +1,7 @@
 # Accounts with balances — design
 
+> Amended 2026-12-18: admins no longer change a bill an active member paid (only the payer, or an admin once the payer has left); see docs/superpowers/specs/2026-12-18-family-entry-rights-design.md.
+
 Date: 2026-12-11. Status: draft for the owner's approval.
 
 ## Why

@@ -11,7 +11,7 @@ request's answer.
 
 Sections:
   delete -- a delete re-checks the payment under the lock: the payer switched the bill to an own account or to the wallet
-    meanwhile (the payment goes, or not, as the entry is then), and an admin's delete never takes a payment (Review Focus 1).
+    meanwhile (the payment goes, or not, as the entry is then), and an admin can't delete an active member's bill at all (family entry rights).
   edit -- an edit whose entry changed its payment link or account meanwhile is 409 entry_changed and writes nothing (EN and
     MY message; edit vs edit; currency; the personal book); a plain edit is 200.
   delete_twice -- a second delete of an entry is 404 "Transaction not found", also when the stale goal guard would refuse.
@@ -153,19 +153,12 @@ def section_delete():
         check(snap.get("payment_removed") is False and snap.get("paid_by") is None,
               "delete: switched to the wallet: the record says payment_removed false and no payer", snap)
 
-        # ---- Review Focus 1: an admin's delete while the payer switches to their own account
+        # ---- family entry rights: an admin can no longer race the payer, the delete of an active member's bill is refused
         bill = _bill(c, dad)["id"]
-        d, p = _pause(c, "delete: admin", bill, ("DELETE", f"/api/transactions/{bill}", fd._fam(mum)),
-                      ("PUT", f"/api/transactions/{bill}", fd._fam(dad), {"account_id": a}))
-        move = p.json().get("paid_by_move_id") if p.status_code == 200 else None
-        check(p.status_code == 200 and bool(move), "delete: admin: Dad's switch is 200 with a payment move",
-              f"{p.status_code} {p.text[:200]}")
-        check(d.status_code == 200, "delete: admin: Mum's delete answers 200 (no retry, no 409)", f"{d.status_code} {d.text[:200]}")
-        check(_tx(bill) is None and bool(db.sql("SELECT 1 FROM money_moves WHERE id = %s", move)) and _legs(move) == 2,
-              "delete: admin: the bill is gone and the payment move stays with both legs", _legs(move) if move else None)
-        snap = _snap(fbook, bill)
-        check(snap.get("payment_removed") is False and snap.get("paid_by") == {"member_id": mid["dad"]},
-              "delete: admin: the record says payment_removed false and paid_by Dad", snap)
+        d = c.delete(f"/api/transactions/{bill}", headers=fd._fam(mum))
+        check(tf._code(d, 403, "not_allowed") and _tx(bill) is not None and not _snap(fbook, bill),
+              "delete: admin: Mum's delete of an active member's bill is 403 not_allowed, the bill stays and nothing is recorded",
+              f"{d.status_code} {d.text[:200]}")
     finally:
         stubenv.clear_pause()
         tf._cleanup_people(made)
