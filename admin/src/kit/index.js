@@ -15,6 +15,7 @@ export { SelectField } from './SelectField';
 export { Skeleton } from './Skeleton';
 export { Spinner } from './Spinner';
 export { StatCard } from './StatCard';
+export { Switch } from './Switch';
 export { TextArea } from './TextArea';
 export { TextField } from './TextField';
 export { UnsavedBar } from './UnsavedBar';

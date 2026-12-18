@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Plus, Edit2, Trash2, Save } from 'lucide-react';
 import { apiRequest, errorMessage } from './api';
 import { ConfirmDialog } from './ui';
+import { useDiscardClose } from './useDiscardClose';
 import { Badge, Button, Card, ErrorState, IconButton, Modal, Segmented, cx, labelClass, inputClass, textAreaClass } from './kit';
 import { PLANS, planLabel } from './planLabels';
 import { statusOf, announcementMeta, announcementCounts, announcementWhen } from './announcementsShared';
@@ -83,6 +84,9 @@ const Announcements = ({ token, writable }) => {
   const [message, setMessage] = useState(null);    // { errors, notice } for the page
   const [formErrors, setFormErrors] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [baseline, setBaseline] = useState('');     // the form as it was when it opened, to tell whether anything was typed
+  const openForm = (next) => { setForm(next); setBaseline(JSON.stringify(next)); setFormErrors(null); setMessage(null); };
+  const requestClose = useDiscardClose(!!form && JSON.stringify(form) !== baseline, () => setForm(null), 'You have typed an announcement that is not saved yet.');
 
   const load = useCallback(async () => {
     try {
@@ -180,7 +184,7 @@ const Announcements = ({ token, writable }) => {
         title="Announcements"
         subtitle="A banner at the top of the app's home screen."
         actions={writable && !form && (
-          <Button variant="primary" size="sm" icon={Plus} onClick={() => { setForm(emptyForm()); setFormErrors(null); setMessage(null); }}>
+          <Button variant="primary" size="sm" icon={Plus} onClick={() => openForm(emptyForm())}>
             New announcement
           </Button>
         )}
@@ -194,7 +198,7 @@ const Announcements = ({ token, writable }) => {
         {items && items.length > 0 && (
           <div className="-mt-2.5">
             {ORDER.flatMap((status) => items.filter((a) => statusOf(a, now) === status).map((a) => (
-              <Row key={a.id} a={a} status={status} writable={writable} onEdit={(x) => { setForm(toForm(x)); setFormErrors(null); setMessage(null); }} onDelete={setDeleting} />
+              <Row key={a.id} a={a} status={status} writable={writable} onEdit={(x) => openForm(toForm(x))} onDelete={setDeleting} />
             )))}
           </div>
         )}
@@ -211,7 +215,7 @@ const Announcements = ({ token, writable }) => {
           onClose={busy ? () => {} : () => setForm(null)}
           footer={(
             <>
-              <Button onClick={() => setForm(null)} disabled={busy}>Cancel</Button>
+              <Button onClick={requestClose} disabled={busy}>Cancel</Button>
               <Button variant="primary" icon={Save} onClick={submit} busy={busy} disabled={!formValid}>
                 {form.id ? 'Save announcement' : 'Create announcement'}
               </Button>

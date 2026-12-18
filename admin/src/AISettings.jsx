@@ -7,7 +7,7 @@ import {
   getAISettings, updateAISetting, resetAISetting, getAIStatus, testAIProvider,
 } from './api';
 import { Badge, Button, Card, DataTable, ErrorState, IconButton, Modal, PageHeader, ReloadButton, SelectField, Skeleton, TextField, cx } from './kit';
-import { useConfirm } from './ui';
+import { useDiscardClose } from './useDiscardClose';
 import { fmtAgo, fmtTime, fmtWhen } from './yangonTime';
 import { mainCount, mainCountText, failingBanners, effectiveChain } from './aiProvidersShared';
 
@@ -275,18 +275,7 @@ const FeatureEditor = ({ row, providers, knownModels, writable, busy, message, o
 
   // A writer with an edited chain is asked before Close, X, Escape or a backdrop click throws it away.
   const dirty = writable && JSON.stringify(toBody(draft)) !== JSON.stringify(toBody(toDraft(row, knownModels)));
-  const askConfirm = useConfirm();
-  const requestClose = async () => {
-    if (!dirty) { onClose(); return; }
-    const ok = await askConfirm({
-      title: 'Discard your changes?',
-      message: `You have unsaved changes to ${row.label}.`,
-      confirmLabel: 'Discard',
-      cancelLabel: 'Keep editing',
-      tone: 'danger',
-    });
-    if (ok) onClose();
-  };
+  const requestClose = useDiscardClose(dirty, onClose, `You have unsaved changes to ${row.label}.`);
 
   const footer = (
     <>

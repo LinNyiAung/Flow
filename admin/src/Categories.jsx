@@ -7,8 +7,7 @@ import {
   errorMessage, canWrite, getCategories, addCategory, updateCategory, reorderCategories,
 } from './api';
 import { useConfirm, useNotify } from './ui';
-import { Badge, Button, Card, ErrorState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, TextField, cx, inputClass } from './kit';
-import { Toggle } from './AppControlParts';
+import { Badge, Button, Card, ErrorState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, Switch, TextField, cx, inputClass } from './kit';
 import { draftChanged, filterMains, iconChoices, subCountLabel } from './categoriesShared';
 
 const ICON_COMPONENT = {
@@ -151,7 +150,7 @@ const EditPanel = ({ mode, cat, parent, typeLabel, busy, canUp, canDown, onDirty
             <p className="m-0 text-[13px] leading-normal text-muted">This category can&apos;t be hidden.</p>
           ) : (
             <div className="flex items-center gap-3 min-w-0">
-              <Toggle checked={!cat.hidden} onChange={onToggleHidden} label="Shown in the app" disabled={busy} />
+              <Switch checked={!cat.hidden} onChange={onToggleHidden} label="Shown in the app" disabled={busy} />
               <div className="flex flex-col min-w-0">
                 <span className="text-sm font-bold text-ink">Shown in the app</span>
                 <span className="text-[13px] leading-normal text-muted">Hidden ones stay on old entries. Changing this asks first and applies at once.</span>
@@ -185,16 +184,20 @@ const Categories = ({ token, adminRole }) => {
   const [query, setQuery] = useState('');
   const [sel, setSel] = useState(null);   // { mode: 'edit', id } | { mode: 'add', parentId: id | null } | null
   const [busy, setBusy] = useState(false);
+  const [loadingList, setLoadingList] = useState(false);   // a (re)load is in flight: the header's Reload spins
   const dirtyRef = useRef(false);
   const panelRef = useRef(null);
   const setDirty = useCallback((v) => { dirtyRef.current = v; }, []);
 
   const load = useCallback(async () => {
+    setLoadingList(true);
     try {
       setLists(await getCategories(token));
       setLoadError(null);
     } catch (err) {
       setLoadError(errorMessage(err, 'Failed to load categories'));
+    } finally {
+      setLoadingList(false);
     }
   }, [token]);
 
@@ -336,7 +339,7 @@ const Categories = ({ token, adminRole }) => {
         group="App"
         title="Categories"
         description={`The spending and income categories people pick from.${writable ? ' Use the arrows to reorder;' : ''} A hidden category stays on entries that already use it.`}
-        actions={<ReloadButton onClick={load} />}
+        actions={<ReloadButton onClick={load} loading={loadingList} />}
       />
 
       {loadError && <ErrorState title={loadError} onRetry={load} />}

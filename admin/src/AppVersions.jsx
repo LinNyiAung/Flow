@@ -7,10 +7,10 @@ import {
   errorMessage, canWrite, isSuperAdmin,
 } from './api';
 import { useConfirm, useNotify } from './ui';
+import { useDiscardClose } from './useDiscardClose';
 import {
-  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, ReloadButton, Segmented, SelectField, Skeleton, TextArea, TextField,
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, ReloadButton, Segmented, SelectField, Skeleton, Switch, TextArea, TextField,
 } from './kit';
-import { Toggle } from './AppControlParts';
 import {
   platformSummary, filterByPlatform, platformLabel, releasedText, versionCounts,
 } from './appVersionsShared';
@@ -70,7 +70,7 @@ function StatusCell({ v, writable, onToggle }) {
   return (
     <div className="flex items-center gap-2 min-w-0">
       {writable
-        ? <Toggle checked={v.is_active} label={`v${v.version} active`} onChange={() => onToggle(v)} />
+        ? <Switch checked={v.is_active} label={`v${v.version} active`} onChange={() => onToggle(v)} />
         : <Badge tone={v.is_active ? 'jade' : 'grey'}>{v.is_active ? 'On' : 'Off'}</Badge>}
       <span className="text-[13px] text-body">{label}</span>
     </div>
@@ -113,6 +113,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
   const [saving, setSaving] = useState(false);
   const askConfirm = useConfirm();
   const notify = useNotify();
+  const requestClose = useDiscardClose(touched, () => setShowForm(false), 'You have typed a version that is not saved yet.');
 
   const writable = canWrite(adminRole);
   // The list is always loaded whole; the All / Android / iOS control filters it here, so the two platform cards
@@ -460,11 +461,10 @@ const AppVersionManagement = ({ token, adminRole }) => {
         <Modal
           title={editingVersion ? `Edit v${editingVersion.version}` : 'Publish new version'}
           size="md"
-          closeOnBackdrop={false}
-          onClose={() => setShowForm(false)}
+          onClose={requestClose}
           footer={(
             <>
-              <Button onClick={() => setShowForm(false)}>Cancel</Button>
+              <Button onClick={requestClose}>Cancel</Button>
               <Button
                 variant="primary"
                 icon={Download}

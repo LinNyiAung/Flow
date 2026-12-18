@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { AlertTriangle, Check, Plus, ShieldAlert } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite } from './api';
 import { ConfirmDialog } from './ui';
-import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Skeleton, TextArea, TextField, UnsavedBar, cx, inputClass, labelClass, hintClass, textAreaClass } from './kit';
+import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Skeleton, Switch, TextArea, TextField, UnsavedBar, cx, inputClass, labelClass, hintClass, textAreaClass } from './kit';
 import Announcements from './Announcements';
 import {
   MAX_MESSAGE, isoToLocalInput, localInputToIso, errorLines,
@@ -12,7 +12,7 @@ import {
 } from './appControlSwitches';
 import { emailInitials } from './people';
 import { fmtWhen } from './yangonTime';
-import { ErrorBox, NoticeBox, Toggle } from './AppControlParts';
+import { ErrorBox, NoticeBox } from './AppControlParts';
 
 const MAX_TESTERS = 50;
 const STANDARD_MAINTENANCE = 'Toe Pwar is under maintenance. Please try again soon.';
@@ -81,7 +81,7 @@ const SwitchRow = ({ name, id, help, value, changed, onChange }) => {
           </span>
           {help && <span className="text-[13px] leading-[1.4] text-muted">{help}</span>}
         </div>
-        <Toggle checked={switchOn(value.paused)} label={name} onChange={(on) => onChange({ ...value, paused: pausedFromSwitch(on) })} />
+        <Switch checked={switchOn(value.paused)} label={name} onChange={(on) => onChange({ ...value, paused: pausedFromSwitch(on) })} />
       </div>
       {value.paused ? (
         <div className="flex flex-col gap-2.5 p-3 mt-2.5 rounded-xl bg-page border border-line-soft">
@@ -346,7 +346,7 @@ const AppControl = ({ token, adminRole }) => {
                       : 'Everyone can use the app. Turn it on to show a message and keep people out while you work.'}
                   </p>
                 </div>
-                <Toggle checked={maintenanceOn} label="Maintenance mode" onChange={(on) => setMaintenance({ on })} />
+                <Switch checked={maintenanceOn} label="Maintenance mode" onChange={(on) => setMaintenance({ on })} />
               </div>
               <details className="border-t border-line-soft pt-3.5">
                 <summary className="cursor-pointer text-[13px] font-bold text-jade">{maintenanceOn ? 'Message and testers' : 'Message and testers for next time'}</summary>
