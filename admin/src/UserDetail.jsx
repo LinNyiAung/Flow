@@ -515,7 +515,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                       )}
                       <Button variant="primary" onClick={applyPlan} busy={saving} disabled={!applyEnd || !!amount.problem}>
                         {preset
-                          ? `Give ${planLabel(planPick)} for ${preset.label}`
+                          ? (presetEnd?.onTop ? `Extend ${planLabel(planPick)} by ${preset.label}` : `Give ${planLabel(planPick)} for ${preset.label}`)
                           : (sameAsCurrent ? 'Update expiry date' : `Upgrade to ${planLabel(planPick)}`)}
                       </Button>
                     </div>

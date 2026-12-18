@@ -13,8 +13,6 @@ const PLAN_OPTIONS = [
   { value: 'plus', label: 'Plus' },
   { value: 'pro', label: 'Pro' },
 ];
-// On a phone the chips are one line: the plans, then Suspended in place of the Status select.
-const PHONE_OPTIONS = [...PLAN_OPTIONS, { value: 'suspended', label: 'Suspended' }];
 
 const initials = (name) => {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -78,8 +76,11 @@ export default function UsersList({
   total, filtered, onReload, onClearFilters, onOpenUser,
 }) {
   const count = usersCountLine({ shown: users.length, total, filtered, sort });
-  const phoneValue = status === 'suspended' ? 'suspended' : plan;
-  const pickPhone = (value) => onFilters(value === 'suspended' ? { subscription_type: '', status: 'suspended' } : { subscription_type: value, status: '' });
+  // The chips are plan only: "All plans" never reads as on while a status filter is (then no chip is on).
+  const chipValue = plan === '' && status !== '' ? null : plan;
+  const suspendedOn = status === 'suspended';
+  // Only the first load shows the grey rows; a reload keeps the rows on screen (dimmed) so the page keeps its height.
+  const firstLoad = loading && users.length === 0;
   const costHeading = aiCostHeading();
 
   return (
@@ -109,13 +110,27 @@ export default function UsersList({
               />
             </div>
             <Segmented label="Plan" options={PLAN_OPTIONS} value={plan} onChange={(v) => onFilters({ subscription_type: v })} className="hidden md:inline-flex" />
-            <Segmented label="Plan or suspended" options={PHONE_OPTIONS} value={phoneValue} onChange={pickPhone} className="md:hidden w-full" />
-            <FilterSelect label="Status" value={status} onChange={(e) => onFilters({ status: e.target.value })} className="hidden md:block md:w-[170px]">
+            {/* Phones: the design's chip row (plans, then a Suspended toggle). Status and Sort sit under it. */}
+            <div className="md:hidden w-full flex items-center gap-2 overflow-x-auto">
+              <Segmented label="Plan" options={PLAN_OPTIONS} value={chipValue} onChange={(v) => onFilters({ subscription_type: v })} />
+              <button
+                type="button"
+                aria-pressed={suspendedOn}
+                onClick={() => onFilters({ status: suspendedOn ? '' : 'suspended' })}
+                className={cx(
+                  'h-8 px-3.5 rounded-lg text-[13px] font-bold whitespace-nowrap cursor-pointer border transition-colors flex-shrink-0', linkFocus,
+                  suspendedOn ? 'bg-red-container text-red border-red-line' : 'bg-transparent text-muted border-outline',
+                )}
+              >
+                Suspended
+              </button>
+            </div>
+            <FilterSelect label="Status" value={status} onChange={(e) => onFilters({ status: e.target.value })} className="flex-1 basis-[140px] md:flex-none md:w-[170px]">
               <option value="">All accounts</option>
               <option value="active">Not suspended</option>
               <option value="suspended">Suspended</option>
             </FilterSelect>
-            <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="hidden md:block md:w-[190px]">
+            <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="flex-1 basis-[140px] md:flex-none md:w-[190px]">
               <option value="newest">Newest joined</option>
               <option value="oldest">Oldest joined</option>
               <option value="last_active">Last active</option>
@@ -146,7 +161,7 @@ export default function UsersList({
           )}
         </div>
 
-        {loading ? (
+        {firstLoad ? (
           <UsersSkeleton />
         ) : users.length === 0 ? (
           !tabError && (
@@ -155,7 +170,7 @@ export default function UsersList({
             </div>
           )
         ) : (
-          <>
+          <div aria-busy={loading ? 'true' : undefined} className={cx('transition-opacity', loading && 'opacity-60')}>
             {/* Wide screens: the table. */}
             <div className="hidden md:block">
               <DataTable minWidth={1060} aria-label="Users">
@@ -251,7 +266,7 @@ export default function UsersList({
                 <Button size="sm" busy={loadingMore} onClick={onLoadMore}>Load {fmtCount(pageSize)} more</Button>
               </div>
             )}
-          </>
+          </div>
         )}
       </Card>
     </div>
