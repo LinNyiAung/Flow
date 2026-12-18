@@ -8,8 +8,9 @@ import {
   MAX_MESSAGE, isoToLocalInput, localInputToIso, errorLines,
 } from './appControlShared';
 import {
-  switchOn, pausedFromSwitch, SWITCH_HELP, describeChanges, changesSummary, testerInitials,
+  switchOn, pausedFromSwitch, SWITCH_HELP, describeChanges, changesSummary,
 } from './appControlSwitches';
+import { emailInitials } from './people';
 import { fmtWhen } from './yangonTime';
 import { ErrorBox, NoticeBox, Toggle } from './AppControlParts';
 
@@ -123,7 +124,7 @@ const ReadLine = ({ label, value, lang }) => (value ? (
 
 const TesterChip =({ email }) => (
   <span className="inline-flex items-center gap-1.5 h-[30px] pl-2.5 pr-2.5 rounded-full bg-page border border-line text-[13px] font-semibold text-ink max-w-full">
-    <span aria-hidden="true" className="flex-shrink-0 w-5 h-5 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">{testerInitials(email)}</span>
+    <span aria-hidden="true" className="flex-shrink-0 w-5 h-5 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">{emailInitials(email)}</span>
     <span className="min-w-0 truncate">{email}</span>
   </span>
 );

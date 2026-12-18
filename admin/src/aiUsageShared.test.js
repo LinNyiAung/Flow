@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capEndAtToday, compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
+import { capEndAtToday, compactNumber, costPerDayNote, daysInRange, exactCostNote, perDayNote, splitUsageRows } from './aiUsageShared';
 
 describe('daysInRange', () => {
   it('counts both end days', () => {
@@ -47,13 +47,14 @@ describe('compactNumber', () => {
   });
 });
 
-describe('fmtMoney', () => {
-  it('uses two decimals from $1 up and four below', () => {
-    expect(fmtMoney(186.4)).toBe('$186.40');
-    expect(fmtMoney(1234.5)).toBe('$1,234.50');
-    expect(fmtMoney(0.0042)).toBe('$0.0042');
-    expect(fmtMoney(0)).toBe('$0.0000');
-    expect(fmtMoney(undefined)).toBe('$0.0000');
+describe('exactCostNote', () => {
+  it('shows the exact cost only when the shown figure hides digits', () => {
+    expect(exactCostNote(0.4321)).toBe('$0.4321 exactly');
+    expect(exactCostNote(186.4)).toBeNull();   // two decimals show it all
+    expect(exactCostNote(0.0042)).toBeNull();   // already shown with four decimals
+    expect(exactCostNote(0.5)).toBeNull();
+expect(exactCostNote(1234.5678)).toBe('$1,234.5678 exactly');
+    expect(exactCostNote(0)).toBeNull();
   });
 });
 

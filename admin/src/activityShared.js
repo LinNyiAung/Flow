@@ -1,5 +1,5 @@
-// Pure helpers for the Activity log: action names, the day groups and the avatar letter.
-import { fmtRelativeDay } from './yangonTime';
+// Pure helpers for the Activity log: action names and the day groups.
+import { dayHeading, dayKey } from './yangonTime';
 
 // What the log calls each action the server writes. Anything not listed falls back to its code in plain words.
 const ACTION_NAMES = {
@@ -72,50 +72,6 @@ const RED_ACTIONS = new Set([
 
 /** The pill colour (a Badge tone) for an action code. */
 export const actionTone = (code) => (RED_ACTIONS.has(code) ? 'red' : 'jade');
-
-/** The letter in an admin's avatar: the first letter of their email, upper case ("?" for nothing). */
-export const adminInitial = (email) => {
-  const first = Array.from(String(email || '').trim())[0];
-  return first ? first.toUpperCase() : '?';
-};
-
-const ZONE = 'Asia/Yangon';
-const parts = (d, options) => Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, ...options }).formatToParts(d).map((p) => [p.type, p.value]));
-
-const toDate = (value) => {
-  if (value === null || value === undefined || value === '') return null;
-  const d = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d;
-};
-
-/** The Yangon calendar day as "2026-12-18" ('' for no date). */
-export const dayKey = (value) => {
-  const d = toDate(value);
-  if (!d) return '';
-  const p = parts(d, { year: 'numeric', month: '2-digit', day: '2-digit' });
-  return `${p.year}-${p.month}-${p.day}`;
-};
-
-/** "Today, 18 December", "Yesterday, 17 December", "Friday, 12 December", "Friday, 12 December 2025" (Yangon time). */
-export const dayHeading = (value, now = new Date()) => {
-  const d = toDate(value);
-  if (!d) return 'No date';
-  const p = parts(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const dayMonth = `${p.day} ${p.month}`;
-  const rel = fmtRelativeDay(d, now);
-  if (rel === 'Today' || rel === 'Yesterday') return `${rel}, ${dayMonth}`;
-  const sameYear = p.year === parts(now, { year: 'numeric' }).year;
-  return `${p.weekday}, ${dayMonth}${sameYear ? '' : ` ${p.year}`}`;
-};
-
-/** "11:42:05 AM" in Yangon time ('' for no date): the exact time, for a tooltip. */
-export const fmtClockSeconds = (value) => {
-  const d = toDate(value);
-  if (!d) return '';
-  const p = parts(d, { hour: 'numeric', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-  const h = Number(p.hour) % 24;
-  return `${h % 12 || 12}:${p.minute}:${p.second} ${h < 12 ? 'AM' : 'PM'}`;
-};
 
 /** Rows (newest first) in runs of the same Yangon day: [{ key, heading, rows }]. Order is kept. */
 export const groupByDay = (rows, now = new Date()) => {

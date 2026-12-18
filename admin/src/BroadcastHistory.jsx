@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from 'react';
 import { Clock } from 'lucide-react';
 import { getBroadcasts, cancelBroadcast, ApiError, errorMessage } from './api';
 import { useConfirm, useNotify } from './ui';
-import { fmtWhen } from './yangonTime';
-import { targetLabel, typeLabel, fmtNum, fmtYangonSchedule } from './broadcastShared';
+import { fmtWhen, fmtYangonSchedule } from './yangonTime';
+import { fmtCount } from './numbers';
+import { targetLabel, typeLabel } from './broadcastShared';
 import { Badge, Button, Card, DataTable, ErrorState, Skeleton } from './kit';
 
 const PAGE = 50;
@@ -43,7 +44,7 @@ function HistoryDetails({ row }) {
       <p className="m-0 text-body whitespace-pre-line break-words">{row.message}</p>
       {row.status === 'sent' && (
         <div className="text-xs text-body">
-          {fmtNum(row.total_users)} people &middot; {fmtNum(row.notifications_sent)} in-app &middot; {fmtNum(row.fcm_sent)} pushes &middot; {fmtNum(row.fcm_failed)} failed
+          {fmtCount(row.total_users)} people &middot; {fmtCount(row.notifications_sent)} in-app &middot; {fmtCount(row.fcm_sent)} pushes &middot; {fmtCount(row.fcm_failed)} failed
         </div>
       )}
       {(row.status === 'failed' || row.status === 'missed') && row.error && (
@@ -57,7 +58,7 @@ function HistoryDetails({ row }) {
 }
 
 const whenOf = (row) => (row.status === 'sent' ? row.sent_at : row.send_at || row.created_at);
-const toOf = (row) => (row.status === 'sent' ? `${targetLabel(row.target)} \u00B7 ${fmtNum(row.total_users)}` : targetLabel(row.target));
+const toOf = (row) => (row.status === 'sent' ? `${targetLabel(row.target)} \u00B7 ${fmtCount(row.total_users)}` : targetLabel(row.target));
 
 /** The title as a button: it opens and closes the row's details. Every status except Sent also shows its badge. */
 function TitleToggle({ row, open, onToggle }) {
@@ -200,7 +201,7 @@ export default function BroadcastHistory({ token, writable, refreshKey, onChange
         </Card>
       )}
       {loaded && !error && (
-        <Card title="History" subtitle={total > 0 ? `${fmtNum(total)} ${total === 1 ? 'broadcast' : 'broadcasts'}` : undefined}>
+        <Card title="History" subtitle={total > 0 ? `${fmtCount(total)} ${total === 1 ? 'broadcast' : 'broadcasts'}` : undefined}>
           {items.length === 0 && <p className="m-0 text-sm text-muted">No broadcasts yet.</p>}
           {items.length > 0 && (
             <>

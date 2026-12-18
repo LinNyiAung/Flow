@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { getTrends, errorMessage } from './api';
 import { Card, ErrorState, Segmented, Skeleton } from './kit';
-import { axisLabels, chartAriaLabel, chartSubtitle, chartWindow, fmtCount, fmtIsoDay, niceMax } from './overviewHelpers';
+import { axisLabels, chartAriaLabel, chartSubtitle, chartWindow, fmtIsoDay, niceMax } from './overviewHelpers';
+import { fmtCount } from './numbers';
 
 const SERIES = {
   signups: { title: 'Sign-ups per day', noun: (n) => (n === 1 ? 'sign-up' : 'sign-ups'), totalText: 'in total' },

@@ -3,7 +3,8 @@ import { Pencil, Plus, Square, Trash2 } from 'lucide-react';
 import { getBills, addBill, changeBillPrice, stopBill, removeBill, fmtKs } from './api';
 import { useConfirm, useNotify } from './ui';
 import { useDiscardClose } from './useDiscardClose';
-import { currentMonth, fmtUsd, monthText, moneyError } from './moneyFormat';
+import { currentMonth, monthText, moneyError } from './moneyFormat';
+import { fmtUsd } from './numbers';
 import { MonthSelect, LoadError, Spinner } from './MoneyParts';
 import { ActionMenu, Badge, Button, Card, DataTable, EmptyState, Modal, SelectField, TextField, cx } from './kit';
 

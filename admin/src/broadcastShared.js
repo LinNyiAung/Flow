@@ -1,5 +1,3 @@
-import { fmtTime } from './yangonTime';
-
 // Each audience: its count key, the key counting those with a push-capable device, and how it reads in a sentence.
 // `who` completes "Schedule this for ...?".
 export const BROADCAST_TARGETS = [
@@ -15,25 +13,5 @@ export const BROADCAST_TYPES = [
   { value: 'admin_announcement', label: 'Announcement' },
 ];
 
-export const fmtNum = (v) => (Number(v) || 0).toLocaleString();
-
 export const targetLabel = (value) => BROADCAST_TARGETS.find((t) => t.value === value)?.label ?? value;
 export const typeLabel = (value) => BROADCAST_TYPES.find((t) => t.value === value)?.label ?? value;
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const dayParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Yangon', weekday: 'short', day: 'numeric', month: 'numeric' });
-
-/** "Fri 18 Dec" on the Yangon calendar ('' when the value is missing or invalid). */
-export const fmtYangonWeekdayDay = (value) => {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  const p = Object.fromEntries(dayParts.formatToParts(d).map((x) => [x.type, x.value]));
-  return `${p.weekday} ${p.day} ${MONTHS[Number(p.month) - 1]}`;
-};
-
-/** "Fri 18 Dec, 6:00 PM" on the Yangon clock ('' when the value is missing or invalid). */
-export const fmtYangonSchedule = (value) => {
-  const day = fmtYangonWeekdayDay(value);
-  return day ? `${day}, ${fmtTime(value)}` : '';
-};

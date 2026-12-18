@@ -1,7 +1,8 @@
 import { ChevronDown, ChevronRight, Search, Users } from 'lucide-react';
 import { planLabel, PLAN_TONE } from './planLabels';
-import { fmtCount, fmtUsd } from './overviewHelpers';
+import { fmtCount, fmtUsd } from './numbers';
 import { fmtDay, fmtRelativeDay } from './yangonTime';
+import { personInitials } from './people';
 import { activeText, aiCostHeading, planEndedNote, plural, usersCountLine } from './usersHelpers';
 import {
   Badge, Button, Card, DataTable, EmptyState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, cx, inputClass, selectClass,
@@ -14,19 +15,13 @@ const PLAN_OPTIONS = [
   { value: 'pro', label: 'Pro' },
 ];
 
-const initials = (name) => {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
-};
-
 // The plan the user has now: an expired Plus reads Free (the stored plan is only rewritten by the hourly expiry job).
 const currentPlan = (user) => user.effective_plan ?? user.subscription_type ?? 'free';
 
-function Avatar({ name }) {
+function Avatar({ name, email }) {
   return (
     <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">
-      {initials(name)}
+      {personInitials(name, email)}
     </span>
   );
 }
@@ -192,7 +187,7 @@ export default function UsersList({
                       <tr key={user.id}>
                         <td>
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <Avatar name={user.name} />
+                            <Avatar name={user.name} email={user.email} />
                             <div className="flex flex-col gap-px min-w-0">
                               <span className="font-bold text-ink flex items-center gap-1.5 min-w-0">
                                 <button type="button" onClick={() => onOpenUser(user)} className={cx('bg-transparent border-0 p-0 font-bold text-ink text-left cursor-pointer truncate max-w-[220px] hover:underline rounded', linkFocus)}>
@@ -242,7 +237,7 @@ export default function UsersList({
                       className="w-full flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line text-left cursor-pointer min-w-0 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Avatar name={user.name} />
+                        <Avatar name={user.name} email={user.email} />
                         <span className="flex flex-col gap-px min-w-0 flex-1">
                           <span className="font-bold text-ink truncate">{user.name}</span>
                           <span className="text-xs text-muted truncate">{user.email}</span>

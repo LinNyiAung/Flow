@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { Activity, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { getAdminLogs, getAdminLogFilters, errorMessage } from './api';
-import { fmtTime } from './yangonTime';
-import { actionName, actionTone, adminInitial, fmtClockSeconds, groupByDay } from './activityShared';
+import { fmtClockSeconds, fmtTime } from './yangonTime';
+import { actionName, actionTone, groupByDay } from './activityShared';
+import { emailInitials } from './people';
 import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, SelectField, Skeleton, cx, inputClass } from './kit';
 
 const PAGE_SIZE = 50;
@@ -144,7 +145,7 @@ const AdminLogs = ({ token }) => {
                     <li key={log.id} className="grid grid-cols-[32px_minmax(0,1fr)] sm:grid-cols-[76px_32px_minmax(0,1fr)] gap-x-3 py-3.5 border-b border-line-soft last:border-b-0 items-start">
                       <span title={fmtClockSeconds(log.timestamp)} className="hidden sm:block pt-1.5 text-[13px] font-semibold text-muted tabular-nums">{fmtTime(log.timestamp)}</span>
                       <span aria-hidden="true" className="w-8 h-8 rounded-full bg-line-soft text-body inline-flex items-center justify-center text-[11px] font-extrabold">
-                        {adminInitial(log.admin_email)}
+                        {emailInitials(log.admin_email)}
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

@@ -1,4 +1,5 @@
 // Pure helpers for the AI usage & costs page.
+import { fmtUsd, fmtUsdExact } from './numbers';
 
 /** How many calendar days a 'YYYY-MM-DD' to 'YYYY-MM-DD' range covers (both ends included); null when it is open-ended or invalid. */
 export const daysInRange = (start, end) => {
@@ -35,17 +36,16 @@ export const compactNumber = (value) => {
   return String(Math.round(n));
 };
 
-/** "$186.40" from a dollar amount; under $1 it keeps four decimals so small costs stay readable ("$0.0042"). */
-export const fmtMoney = (value) => {
+/** "$0.4321 exactly" when the cost shown with fmtUsd ($0.43) hides digits; null when it already shows them all. */
+export const exactCostNote = (value) => {
   const n = Number(value);
-  const v = Number.isFinite(n) ? n : 0;
-  return v >= 1 || v <= -1
-    ? `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : `$${v.toFixed(4)}`;
+  if (!Number.isFinite(n)) return null;
+  const shown = Number(fmtUsd(n).replace(/[$,]/g, ''));
+  return Math.abs(n - shown) < 0.00005 ? null : `${fmtUsdExact(n)} exactly`;
 };
 
 /** "About $10.36 a day" for a total over `days` days; null when the days are not known. */
-export const costPerDayNote = (total, days) => (days ? `About ${fmtMoney(Number(total || 0) / days)} a day` : null);
+export const costPerDayNote = (total, days) => (days ? `About ${fmtUsd(Number(total || 0) / days)} a day` : null);
 
 /** "5,356 a day on average" for a count over `days` days; null when the days are not known. */
 export const perDayNote = (total, days) => (days ? `${Math.round(Number(total || 0) / days).toLocaleString('en-US')} a day on average` : null);

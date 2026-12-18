@@ -4,8 +4,9 @@ import { apiRequest, errorMessage, changeAdminRole, sendAdminResetCode, ApiError
 import { useConfirm, useNotify } from './ui';
 import { fmtDay, fmtWhen } from './yangonTime';
 import {
-  ROLE_LABELS, ROLE_RANK, ROLE_TONE, adminCountText, createFormProblem, initials, roleLabel,
+  ROLE_LABELS, ROLE_RANK, ROLE_TONE, adminCountText, createFormProblem, roleLabel,
 } from './adminsShared';
+import { personInitials } from './people';
 import {
   Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, PageHeader, ReloadButton, SelectField, Skeleton, TextField, cx, errorClass, selectClass,
 } from './kit';
@@ -25,10 +26,10 @@ const RESET_REASONS = {
 
 const lastSignIn = (iso) => (iso ? fmtWhen(iso) : 'Never');
 
-function Avatar({ name }) {
+function Avatar({ name, email }) {
   return (
     <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">
-      {initials(name)}
+      {personInitials(name, email)}
     </span>
   );
 }
@@ -37,7 +38,7 @@ function Avatar({ name }) {
 function AdminCell({ adm, own }) {
   return (
     <div className="flex items-center gap-2.5 min-w-0">
-      <Avatar name={adm.name} />
+      <Avatar name={adm.name} email={adm.email} />
       <div className="flex flex-col gap-px min-w-0">
         <span className="font-bold text-ink flex flex-wrap items-center gap-1.5 min-w-0 break-words">
           {adm.name}

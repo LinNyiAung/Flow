@@ -1,6 +1,6 @@
 // Small pure helpers for the Users list and the person's page: count line, plan-ended note, plurals, long dates.
-import { fmtCount } from './overviewHelpers';
-import { fmtDay, fmtRelativeDay } from './yangonTime';
+import { fmtCount } from './numbers';
+import { fmtDay, fmtLongDay, fmtRelativeDay } from './yangonTime';
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -58,16 +58,6 @@ export const aiCostHeading = (now = new Date()) => `AI cost (${MONTHS_LONG[now.g
 /** The current UTC month in full ("December") and the first day of the next one ("1 January"). */
 export const utcMonthName = (now = new Date()) => MONTHS_LONG[now.getUTCMonth()];
 export const nextMonthFirst = (now = new Date()) => `1 ${MONTHS_LONG[(now.getUTCMonth() + 1) % 12]}`;
-
-const longDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Yangon', day: 'numeric', month: 'long', year: 'numeric' });
-/** "3 March 2027" in Yangon time; "—" when there is no date. */
-export const fmtLongDay = (value) => {
-  if (value === null || value === undefined || value === '') return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
-  const p = Object.fromEntries(longDay.formatToParts(d).map((x) => [x.type, x.value]));
-  return `${p.day} ${p.month} ${p.year}`;
-};
 
 /** Whole days from `now` to `iso`, rounded up, never below 0. */
 export const daysLeft = (iso, now = new Date()) => Math.max(0, Math.ceil((new Date(iso).getTime() - now.getTime()) / DAY_MS));

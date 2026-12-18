@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   plural, usersCountLine, planEndedNote, activeText, aiCostHeading, utcMonthName, nextMonthFirst,
-  fmtLongDay, daysLeft, planSubtitle, joinedParts, periodLength, languageName, currencyLabel,
+  daysLeft, planSubtitle, joinedParts, periodLength, languageName, currencyLabel,
 } from './usersHelpers';
 
 const label = (p) => ({ free: 'Free', plus: 'Plus', pro: 'Pro' }[p] ?? p);
@@ -71,11 +71,6 @@ describe('months', () => {
 });
 
 describe('long dates and plan subtitle', () => {
-  it('writes the month in full, in Yangon time', () => {
-    expect(fmtLongDay('2027-03-03T10:00:00Z')).toBe('3 March 2027');
-    expect(fmtLongDay('2026-12-31T18:00:00Z')).toBe('1 January 2027'); // past midnight in Yangon
-    expect(fmtLongDay(null)).toBe('—');
-  });
   it('counts days left, never below zero', () => {
     expect(daysLeft('2026-12-29T06:00:00Z', NOW)).toBe(10);
     expect(daysLeft('2026-12-01T06:00:00Z', NOW)).toBe(0);

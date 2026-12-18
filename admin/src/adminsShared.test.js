@@ -1,18 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { adminCountText, createFormDirty, createFormProblem, initials, roleLabel } from './adminsShared';
-
-describe('initials', () => {
-  it('takes the first letters of the first two words', () => {
-    expect(initials('Lin Nyi Aung')).toBe('LN');
-    expect(initials('su myat')).toBe('SM');
-    expect(initials('  Htet  ')).toBe('H');
-  });
-  it('copes with nothing', () => {
-    expect(initials('')).toBe('?');
-    expect(initials(null)).toBe('?');
-    expect(initials(undefined)).toBe('?');
-  });
-});
+import { adminCountText, createFormProblem, roleLabel } from './adminsShared';
 
 describe('adminCountText', () => {
   it('counts people', () => {
@@ -32,13 +19,6 @@ describe('createFormProblem', () => {
     expect(createFormProblem({ ...ok, password: '' })).toBe('Please fill in all fields');
   });
   it('wants 8 characters', () => expect(createFormProblem({ ...ok, password: '1234567' })).toBe('Password must be at least 8 characters'));
-});
-
-describe('createFormDirty', () => {
-  it('is true once something is typed', () => {
-    expect(createFormDirty({ name: '', email: '', password: '', role: 'moderator' })).toBe(false);
-    expect(createFormDirty({ name: 'x', email: '', password: '', role: 'admin' })).toBe(true);
-  });
 });
 
 describe('roleLabel', () => {

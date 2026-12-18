@@ -8,6 +8,7 @@ import {
   Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, StatCard, cx, labelClass, selectClass,
 } from './kit';
 import { fmtWhen } from './yangonTime';
+import { fmtCount } from './numbers';
 import { categoryLabel, fmtAverage } from './feedbackShared';
 
 const PAGE_SIZE = 25;
@@ -222,7 +223,7 @@ const FeedbackManagement = ({ token, adminRole, onChanged }) => {
   const feedbacks = statusFilter ? list.items.filter((f) => f.status === statusFilter) : list.items;
   const s = stats.error ? null : stats.data;
   const notLoaded = !!stats.error;   // the design keeps the cards and shows a dash with "Not loaded"
-  const statValue = (v) => (s ? (Number(v) || 0).toLocaleString() : '\u2013');
+  const statValue = (v) => (s ? fmtCount(v) : '\u2013');
   const loadError = list.error || stats.error;
   const rounded = s && typeof s.average_rating === 'number' ? Math.round(s.average_rating) : 0;
 

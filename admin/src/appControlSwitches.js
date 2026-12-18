@@ -49,12 +49,3 @@ export const describeChanges = (savedDraft, draft, nameOf) => {
 export const changesSummary = (changes) => (
   changes.length === 0 ? '' : `${changes.length} unsaved ${changes.length === 1 ? 'change' : 'changes'}: ${changes.join(', ')}`
 );
-
-/** Two letters for a tester chip, from the start of the email ("lin.nyi@x.com" -> "LN"). */
-export const testerInitials = (email) => {
-  const parts = String(email ?? '').split('@')[0].split(/[^a-zA-Z0-9]+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  const first = parts[0][0];
-  const second = parts.length > 1 ? parts[1][0] : (parts[0][1] ?? '');
-  return `${first}${second}`.toUpperCase();
-};

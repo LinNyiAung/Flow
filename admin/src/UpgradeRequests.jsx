@@ -10,6 +10,7 @@ import {
   Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, Segmented, Skeleton, TextField, cx,
 } from './kit';
 import { fmtAgo, fmtDay } from './yangonTime';
+import { personInitials } from './people';
 import { GRANT_CHIPS, addMonths, fmtInputDay, grantBase, quotedNote } from './upgradeShared';
 
 const PAGE_SIZE = 50;
@@ -21,12 +22,6 @@ const viberLink = (number) => `viber://chat?number=${encodeURIComponent(number)}
 
 // The price the user picked in the app; nothing when the plan had no price.
 const BILLING_LABELS = { month: 'Monthly', year: 'Yearly' };
-
-const initials = (name) => {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
-};
 
 const PlanBadge = ({ plan }) => <Badge tone={PLAN_TONE[plan] ?? 'blue'}>{planLabel(plan)}</Badge>;
 
@@ -66,7 +61,7 @@ function RequestCard({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="flex items-center gap-2.5 flex-1 basis-[240px] min-w-0">
           <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">
-            {initials(item.name || item.email)}
+            {personInitials(item.name, item.email)}
           </span>
           <div className="flex flex-col gap-px min-w-0">
             <span className="font-bold text-ink flex flex-wrap items-center gap-x-1.5 min-w-0">

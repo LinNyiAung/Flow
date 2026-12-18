@@ -5,10 +5,6 @@ import { ApiError, errorMessage } from './api';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const ZONE = 'Asia/Yangon';
 
-/** "$1,234.50" */
-export const fmtUsd = (n) =>
-  `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
 /** "2026-11" -> "Nov 2026" */
 export const monthText = (ym) => {
   const [y, m] = String(ym).split('-').map(Number);
@@ -35,13 +31,6 @@ export const monthOptions = (back = 24, forward = 1) => {
   const list = [];
   for (let n = forward; n >= -back; n -= 1) list.push(shiftMonth(now, n));
   return list;
-};
-
-/** An ISO date-time as "1 Nov 2026", in Asia/Yangon. */
-export const dayText = (iso) => {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, day: 'numeric', month: 'short', year: 'numeric' }).format(d);
 };
 
 /** The person column: the stored email; "(deleted account)" after it when the account is gone. */

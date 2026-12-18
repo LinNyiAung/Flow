@@ -1,11 +1,9 @@
 // Small pure helpers for the Overview page: plan mix, the KPI sub-lines and the sign-ups chart's numbers.
+import { fmtCount } from './numbers';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-
-/** 1234 -> "1,234". Anything that is not a number counts as 0. */
-export const fmtCount = (v) => num(v).toLocaleString('en-US');
 
 /** A share as text: "91%", "6.8%", "0%". Ten or more is a whole number, under ten keeps one decimal (".0" dropped). */
 export const fmtPct = (p) => {
@@ -38,13 +36,6 @@ export const activeSubLine = (active7, totalUsers, activeToday) => {
   const total = num(totalUsers);
   if (total <= 0) return today;
   return `${fmtPct((num(active7) / total) * 100)} of all users · ${today}`;
-};
-
-/** Dollars as text: "$186.40"; a tiny non-zero amount keeps four decimals so it never shows as "$0.00". */
-export const fmtUsd = (v) => {
-  const n = num(v);
-  const digits = n > 0 && n < 0.01 ? 4 : 2;
-  return `$${n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 };
 
 /** "About $0.044 per active user"; null (leave it out) when the cost is missing or nobody was active. */

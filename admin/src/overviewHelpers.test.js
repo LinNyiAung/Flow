@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  activeSubLine, axisLabels, beforeLastN, chartAriaLabel, chartSubtitle, chartWindow, fmtCount, fmtIsoDay, fmtPct,
-  joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts, costPerUserLine, fmtUsd, yangonMonthStartIso,
+  activeSubLine, axisLabels, beforeLastN, chartAriaLabel, chartSubtitle, chartWindow, fmtIsoDay, fmtPct,
+  joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts, costPerUserLine, yangonMonthStartIso,
 } from './overviewHelpers';
 
 const series = (counts) => counts.map((count, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, count }));
@@ -30,17 +30,12 @@ describe('planMix', () => {
   });
 });
 
-describe('fmtPct and fmtCount', () => {
+describe('fmtPct', () => {
   it('rounds to a whole number from 10 up and keeps one decimal below', () => {
     expect(fmtPct(34.4)).toBe('34%');
     expect(fmtPct(9.96)).toBe('10%');
     expect(fmtPct(2)).toBe('2%');
     expect(fmtPct(0.04)).toBe('0%');
-  });
-  it('counts with thousands separators and never prints NaN', () => {
-    expect(fmtCount(12480)).toBe('12,480');
-    expect(fmtCount(undefined)).toBe('0');
-    expect(fmtCount('abc')).toBe('0');
   });
 });
 
@@ -67,12 +62,6 @@ describe('AI cost helpers', () => {
     expect(costPerUserLine(undefined, 10)).toBeNull();
     expect(costPerUserLine(null, 10)).toBeNull();
     expect(costPerUserLine('abc', 10)).toBeNull();
-  });
-  it('formats dollars', () => {
-    expect(fmtUsd(186.4)).toBe('$186.40');
-    expect(fmtUsd(1234.5)).toBe('$1,234.50');
-    expect(fmtUsd(0)).toBe('$0.00');
-    expect(fmtUsd(0.0042)).toBe('$0.0042');
   });
   it('finds the start of the month in Yangon time', () => {
     // 20 Dec 2026 noon UTC -> month starts 1 Dec 00:00 Yangon = 30 Nov 17:30 UTC

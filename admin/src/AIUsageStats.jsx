@@ -7,13 +7,9 @@ import {
   Spinner, StatCard, TextField, cx,
 } from './kit';
 import { fmtWhen } from './yangonTime';
-import { capEndAtToday, compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
-
-// Safe number helpers so a missing field can't crash rendering.
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
-const fmtInt = (v) => num(v).toLocaleString();
-const fmtCost = (v, digits = 4) => `$${num(v).toFixed(digits)}`;
-const initial = (s) => (typeof s === 'string' && s.length ? s.charAt(0).toUpperCase() : '?');
+import { initials } from './people';
+import { fmtCount, fmtUsd, fmtUsdExact } from './numbers';
+import { capEndAtToday, compactNumber, costPerDayNote, daysInRange, exactCostNote, perDayNote, splitUsageRows } from './aiUsageShared';
 
 // Providers in a stable order: the three known ones first, then any other, alphabetically.
 const KNOWN_PROVIDERS = ['openai', 'gemini', 'claude'];
@@ -59,7 +55,7 @@ const Avatar = ({ name, large }) => (
       large ? 'w-12 h-12 text-lg' : 'w-8 h-8 text-[11px]',
     )}
   >
-    {initial(name)}
+    {initials(name)}
   </span>
 );
 
@@ -86,19 +82,19 @@ const FeatureStatsSection = ({ title, subtitle, data, expanded, onToggle }) => {
                 <div className="flex flex-col gap-2.5">
                   <div className="flex justify-between gap-2">
                     <span className="text-xs text-muted">Requests</span>
-                    <span className="text-sm font-bold text-ink tabular-nums">{fmtInt(d.requests)}</span>
+                    <span className="text-sm font-bold text-ink tabular-nums">{fmtCount(d.requests)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-xs text-muted">Tokens</span>
-                    <span className="text-sm font-bold text-ink tabular-nums">{fmtInt(d.tokens)}</span>
+                    <span className="text-sm font-bold text-ink tabular-nums">{fmtCount(d.tokens)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-xs text-muted">Cost</span>
-                    <span className="text-sm font-bold text-jade tabular-nums">{fmtCost(d.cost)}</span>
+                    <span className="text-sm font-bold text-jade tabular-nums">{fmtUsdExact(d.cost)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-xs text-muted">Users</span>
-                    <span className="text-sm font-bold text-ink tabular-nums">{fmtInt(d.unique_users)}</span>
+                    <span className="text-sm font-bold text-ink tabular-nums">{fmtCount(d.unique_users)}</span>
                   </div>
                 </div>
               </div>
@@ -106,10 +102,10 @@ const FeatureStatsSection = ({ title, subtitle, data, expanded, onToggle }) => {
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4 bg-jade-container rounded-xl">
             {[
-              { label: 'Total Requests', value: fmtInt(total.requests) },
-              { label: 'Total Tokens', value: fmtInt(total.tokens) },
-              { label: 'Total Cost', value: fmtCost(total.cost) },
-              { label: 'Total Users', value: fmtInt(total.unique_users) },
+              { label: 'Total Requests', value: fmtCount(total.requests) },
+              { label: 'Total Tokens', value: fmtCount(total.tokens) },
+              { label: 'Total Cost', value: fmtUsdExact(total.cost) },
+              { label: 'Total Users', value: fmtCount(total.unique_users) },
             ].map((s) => (
               <div key={s.label} className="min-w-0">
                 <div className="text-xs font-semibold text-jade mb-1">{s.label}</div>
@@ -154,21 +150,21 @@ const UsageTable = ({ rows, nameHeader, label, providers, onOpen, onOpenUser }) 
               </div>
             </div>
           </td>
-          <td>{fmtInt(user.total_requests)}</td>
+          <td>{fmtCount(user.total_requests)}</td>
           <td>
-            <div className="text-sm text-body">{fmtInt(user.total_input_tokens)}</div>
-            <div className="text-xs text-muted">{fmtInt(user.total_output_tokens)}</div>
+            <div className="text-sm text-body">{fmtCount(user.total_input_tokens)}</div>
+            <div className="text-xs text-muted">{fmtCount(user.total_output_tokens)}</div>
           </td>
           <td>
-            <div className="text-sm font-bold text-jade">{fmtCost(user.total_cost_usd)}</div>
+            <div className="text-sm font-bold text-jade">{fmtUsdExact(user.total_cost_usd)}</div>
           </td>
           {providers.map((p) => (
-            <td key={p} className={cx('font-semibold', providerText(p))}>{fmtCost(costMap(user.cost_by_provider)[p])}</td>
+            <td key={p} className={cx('font-semibold', providerText(p))}>{fmtUsdExact(costMap(user.cost_by_provider)[p])}</td>
           ))}
-          <td>{fmtInt(user.chat_requests_count)}</td>
+          <td>{fmtCount(user.chat_requests_count)}</td>
           <td>
-            <div className="text-sm text-body">{fmtInt(user.weekly_insights_count)}W</div>
-            <div className="text-xs text-muted">{fmtInt(user.monthly_insights_count)}M</div>
+            <div className="text-sm text-body">{fmtCount(user.weekly_insights_count)}W</div>
+            <div className="text-xs text-muted">{fmtCount(user.monthly_insights_count)}M</div>
           </td>
           <td className="text-center">
             {aiUsageDetailPath(user) ? (
@@ -382,10 +378,10 @@ const AIUsageStats = ({ token, onOpenUser }) => {
           {stats && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <StatCard label="Cost" value={fmtMoney(stats.total_cost_usd)} note={[costPerDayNote(stats.total_cost_usd, days), `${fmtCost(stats.total_cost_usd)} exactly`].filter(Boolean).join(' · ')} />
-                <StatCard label="Requests" value={fmtInt(stats.total_requests)} note={perDayNote(stats.total_requests, days)} />
-                <StatCard label="Tokens" value={compactNumber(stats.total_tokens)} note={`${fmtInt(stats.total_tokens)} in total`} />
-                <StatCard label="People using AI" value={fmtInt(stats.total_users)} />
+                <StatCard label="Cost" value={fmtUsd(stats.total_cost_usd)} note={[costPerDayNote(stats.total_cost_usd, days), exactCostNote(stats.total_cost_usd)].filter(Boolean).join(' · ')} />
+                <StatCard label="Requests" value={fmtCount(stats.total_requests)} note={perDayNote(stats.total_requests, days)} />
+                <StatCard label="Tokens" value={compactNumber(stats.total_tokens)} note={`${fmtCount(stats.total_tokens)} in total`} />
+                <StatCard label="People using AI" value={fmtCount(stats.total_users)} />
               </div>
 
               <Card
@@ -397,10 +393,10 @@ const AIUsageStats = ({ token, onOpenUser }) => {
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
                       ...orderedProviders(stats.cost_by_provider).map((p) => ({
-                        label: `${providerLabel(p)} cost`, value: fmtCost(costMap(stats.cost_by_provider)[p]),
+                        label: `${providerLabel(p)} cost`, value: fmtUsdExact(costMap(stats.cost_by_provider)[p]),
                       })),
-                      { label: 'Weekly insights', value: fmtInt(stats.weekly_insights_requests) },
-                      { label: 'Chat requests', value: fmtInt(stats.chat_requests) },
+                      { label: 'Weekly insights', value: fmtCount(stats.weekly_insights_requests) },
+                      { label: 'Chat requests', value: fmtCount(stats.chat_requests) },
                     ].map((stat) => (
                       <StatCard key={stat.label} label={stat.label} value={stat.value} className="!shadow-none !bg-page" />
                     ))}
@@ -494,10 +490,10 @@ const AIUsageStats = ({ token, onOpenUser }) => {
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: 'Total Requests', value: fmtInt(selectedUser.total_requests) },
-              { label: 'Total Tokens', value: fmtInt(selectedUser.total_tokens) },
-              { label: 'Total Cost', value: fmtCost(selectedUser.total_cost_usd) },
-              { label: 'Chat Requests', value: fmtInt(selectedUser.chat_requests_count) }
+              { label: 'Total Requests', value: fmtCount(selectedUser.total_requests) },
+              { label: 'Total Tokens', value: fmtCount(selectedUser.total_tokens) },
+              { label: 'Total Cost', value: fmtUsdExact(selectedUser.total_cost_usd) },
+              { label: 'Chat Requests', value: fmtCount(selectedUser.chat_requests_count) }
             ].map((stat) => (
               <div key={stat.label} className="p-3 bg-page border border-line-soft rounded-xl min-w-0">
                 <div className="text-xs text-muted mb-1">{stat.label}</div>
@@ -560,19 +556,19 @@ const AIUsageStats = ({ token, onOpenUser }) => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <div className="text-xs text-muted">Input Tokens</div>
-                    <div className="text-sm font-bold text-ink tabular-nums">{fmtInt(record.input_tokens)}</div>
+                    <div className="text-sm font-bold text-ink tabular-nums">{fmtCount(record.input_tokens)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-muted">Output Tokens</div>
-                    <div className="text-sm font-bold text-ink tabular-nums">{fmtInt(record.output_tokens)}</div>
+                    <div className="text-sm font-bold text-ink tabular-nums">{fmtCount(record.output_tokens)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-muted">Total Tokens</div>
-                    <div className="text-sm font-bold text-body tabular-nums">{fmtInt(record.total_tokens)}</div>
+                    <div className="text-sm font-bold text-body tabular-nums">{fmtCount(record.total_tokens)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-muted">Cost</div>
-                    <div className="text-sm font-bold text-jade tabular-nums">{fmtCost(record.estimated_cost_usd, 6)}</div>
+                    <div className="text-sm font-bold text-jade tabular-nums">{fmtUsdExact(record.estimated_cost_usd, 6)}</div>
                   </div>
                 </div>
               </div>

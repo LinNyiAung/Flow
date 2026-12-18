@@ -4,8 +4,9 @@ import { ArrowUpCircle, ChevronRight } from 'lucide-react';
 import Trends from './Trends';
 import { Card, PageHeader, ReloadButton, Segmented, Skeleton } from './kit';
 import {
-  activeSubLine, costPerUserLine, fmtCount, fmtPct, fmtUsd, joinedSubLine, paidSubLine, planMix, yangonMonthStartIso,
+  activeSubLine, costPerUserLine, fmtPct, joinedSubLine, paidSubLine, planMix, yangonMonthStartIso,
 } from './overviewHelpers';
+import { fmtCount, fmtUsd } from './numbers';
 import { fmtYangonDay, greetingFor, yangonHour } from './yangonTime';
 
 const KPI_GRID = 'grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-4';

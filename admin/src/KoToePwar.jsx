@@ -3,6 +3,7 @@ import { AlertCircle, AlertTriangle, RotateCcw } from 'lucide-react';
 import { getPersona, savePersona, resetPersona, tryPersona, errorMessage, canWrite, ApiError } from './api';
 import { useConfirm, useNotify } from './ui';
 import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Segmented, Skeleton, TextArea, TextField, cx } from './kit';
+import { fmtCount } from './numbers';
 import mascotUrl from './assets/ko-toe-pwar.svg';
 
 const FALLBACK_MAX = 1500;
@@ -127,7 +128,7 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
         <TextArea id={id} aria-label={spec.title} rows={10} value={value} readOnly={!writable || busy}
           onChange={(e) => onValue(spec.which, e.target.value)} />
         <div className={cx('text-xs', tooLong ? 'text-red font-semibold' : 'text-muted')}>
-          {value.length.toLocaleString()} of {max.toLocaleString()} characters
+          {fmtCount(value.length)} of {fmtCount(max)} characters
         </div>
       </div>
 

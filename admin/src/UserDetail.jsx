@@ -9,10 +9,11 @@ import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui'
 import {
   Badge, Button, Card, DataTable, ErrorState, SelectField, Segmented, Skeleton, TextField, cx,
 } from './kit';
-import { fmtCount, fmtUsd } from './overviewHelpers';
-import { fmtDay, fmtRelativeDay, fmtTime, fmtWhen } from './yangonTime';
+import { fmtCount, fmtUsd } from './numbers';
+import { personInitials } from './people';
+import { fmtDay, fmtLongDay, fmtRelativeDay, fmtTime, fmtWhen } from './yangonTime';
 import {
-  activeText, currencyLabel, fmtLongDay, joinedParts, languageName, nextMonthFirst, periodLength, planSubtitle, utcMonthName,
+  activeText, currencyLabel, joinedParts, languageName, nextMonthFirst, periodLength, planSubtitle, utcMonthName,
 } from './usersHelpers';
 
 const enc = encodeURIComponent;
@@ -21,12 +22,6 @@ const PICKABLE_PLANS = ['plus', 'pro'];   // the "Give a plan" picker; moving so
 const PLAN_DURATIONS = [{ label: '1 month', days: 30 }, { label: '3 months', days: 90 }, { label: '6 months', days: 180 }, { label: '1 year', days: 365 }];
 
 const fmtNum = fmtCount;
-
-const initials = (name) => {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
-};
 
 const updateUserSubscription = (token, userId, data) =>
   apiRequest(`/api/admin/users/${enc(userId)}/subscription`, { token, method: 'PUT', body: data });
@@ -395,7 +390,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <span aria-hidden="true" className="flex-shrink-0 w-16 h-16 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[21px] font-extrabold">
-              {initials(user.name)}
+              {personInitials(user.name, user.email)}
             </span>
             <div className="flex flex-col gap-1.5 min-w-0">
               <h1 className="m-0 text-[22px] md:text-[28px] leading-tight font-extrabold tracking-[-0.4px] text-ink break-words">{user.name}</h1>

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { getMoneyPayments, editPaymentAmount, removePayment, repriceEstimates, parseAmount, fmtKs } from './api';
 import { useConfirm, useNotify } from './ui';
-import { dayText, personText, sourceBadge, moneyError } from './moneyFormat';
+import { personText, sourceBadge, moneyError } from './moneyFormat';
 import { fmtDay, fmtRelativeDay } from './yangonTime';
 import { LoadError, Spinner } from './MoneyParts';
 import { Badge, Button, Card, DataTable, EmptyState, IconButton, errorClass, inputClass } from './kit';
@@ -71,8 +71,8 @@ function PaymentRow({ p, onEdit, onRemove }) {
       <td>
         {!editing && (
           <span className="flex justify-end gap-1.5">
-            <IconButton size="sm" icon={Pencil} label={`Edit amount of ${dayText(p.paid_at)} payment`} onClick={start} />
-            <IconButton size="sm" icon={Trash2} label={`Remove ${dayText(p.paid_at)} payment`} onClick={() => onRemove(p)} />
+            <IconButton size="sm" icon={Pencil} label={`Edit amount of ${fmtDay(p.paid_at)} payment`} onClick={start} />
+            <IconButton size="sm" icon={Trash2} label={`Remove ${fmtDay(p.paid_at)} payment`} onClick={() => onRemove(p)} />
           </span>
         )}
       </td>

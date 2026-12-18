@@ -4,8 +4,9 @@ import { apiRequest, errorMessage, scheduleBroadcast } from './api';
 import { useConfirm, useNotify } from './ui';
 import { localInputToIso } from './appControlShared';
 import { Button, Card, ErrorState, PageHeader, SelectField, Segmented, TextArea, TextField, cx, labelClass } from './kit';
-import { fmtTime, fmtYangonDay } from './yangonTime';
-import { BROADCAST_TARGETS, BROADCAST_TYPES, fmtNum, fmtYangonSchedule, fmtYangonWeekdayDay } from './broadcastShared';
+import { fmtTime, fmtYangonDay, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
+import { fmtCount } from './numbers';
+import { BROADCAST_TARGETS, BROADCAST_TYPES } from './broadcastShared';
 import BroadcastHistory from './BroadcastHistory';
 
 const getBroadcastStats = (token) => apiRequest('/api/admin/broadcast-stats', { token });
@@ -133,7 +134,7 @@ const Broadcast = ({ token, writable }) => {
     setPreparing(true);
     try { fresh = await getBroadcastStats(token); } catch { fresh = null; } finally { setPreparing(false); }
 
-    const people = fresh ? <b>{fmtNum(fresh[target.statKey])} people</b> : <b>{target.sentence}</b>;
+    const people = fresh ? <b>{fmtCount(fresh[target.statKey])} people</b> : <b>{target.sentence}</b>;
     const quoted = <b>{'\u201C'}{title}{'\u201D'}</b>;
     const body = later ? (
       <p className="m-0">
@@ -143,7 +144,7 @@ const Broadcast = ({ token, writable }) => {
     ) : (
       <p className="m-0">
         {quoted} goes to about {people} right now
-        {fresh ? ` (${fmtNum(fresh[target.pushKey])} have a device for a push; everyone sees it in the app)` : ''}.
+        {fresh ? ` (${fmtCount(fresh[target.pushKey])} have a device for a push; everyone sees it in the app)` : ''}.
         People who turned this notification type off will not receive it. It can&apos;t be taken back once it is sent.
       </p>
     );
@@ -175,7 +176,7 @@ const Broadcast = ({ token, writable }) => {
     if (done && result) {
       notify('success', later
         ? `Scheduled for ${whenText} (Yangon).`
-        : `Sent to ${fmtNum(result.total_users)} people: ${fmtNum(result.notifications_sent)} in-app notices, ${fmtNum(result.fcm_sent)} pushes (${fmtNum(result.fcm_failed)} failed).`);
+        : `Sent to ${fmtCount(result.total_users)} people: ${fmtCount(result.notifications_sent)} in-app notices, ${fmtCount(result.fcm_sent)} pushes (${fmtCount(result.fcm_failed)} failed).`);
       setForm(EMPTY_BROADCAST_FORM);
       setWhen('now');
       setSendAt('');
@@ -205,7 +206,7 @@ const Broadcast = ({ token, writable }) => {
   const reach = (
     <>
       {stats && target ? (
-        <>Reaches about <b>{fmtNum(stats[target.statKey])} people</b> ({fmtNum(stats[target.pushKey])} with a device for a push). </>
+        <>Reaches about <b>{fmtCount(stats[target.statKey])} people</b> ({fmtCount(stats[target.pushKey])} with a device for a push). </>
       ) : null}
       Users who have disabled this notification type will not receive it.
     </>
@@ -230,7 +231,7 @@ const Broadcast = ({ token, writable }) => {
               <li key={option.value} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2 first:pt-0 last:pb-0">
                 <span className="text-sm font-bold text-ink break-words">{option.label}</span>
                 <span className="text-[13px] font-semibold text-body tabular-nums">
-                  {stats ? `${fmtNum(stats[option.statKey])} people \u00B7 ${fmtNum(stats[option.pushKey])} with push` : '\u2013'}
+                  {stats ? `${fmtCount(stats[option.statKey])} people \u00B7 ${fmtCount(stats[option.pushKey])} with push` : '\u2013'}
                 </span>
               </li>
             ))}
@@ -250,7 +251,7 @@ const Broadcast = ({ token, writable }) => {
                       onClick={() => setForm({ ...form, target_users: option.value })}
                       className={choice(form.target_users === option.value)}>
                       <span className={cx('text-sm font-bold break-words', form.target_users === option.value ? 'text-jade' : 'text-ink')}>{option.label}</span>
-                      <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtNum(stats[option.statKey])} people` : '\u2013'}</span>
+                      <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtCount(stats[option.statKey])} people` : '\u2013'}</span>
                     </button>
                   ))}
                 </div>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  switchOn, pausedFromSwitch, describeChanges, changesSummary, testerInitials, SWITCH_HELP,
+  switchOn, pausedFromSwitch, describeChanges, changesSummary, SWITCH_HELP,
 } from './appControlSwitches';
 
 const draft = (over = {}) => ({
@@ -53,18 +53,6 @@ describe('changesSummary', () => {
   it('counts singular and plural', () => {
     expect(changesSummary(['Chat off'])).toBe('1 unsaved change: Chat off');
     expect(changesSummary(['Chat off', 'Testers'])).toBe('2 unsaved changes: Chat off, Testers');
-  });
-});
-
-describe('testerInitials', () => {
-  it('uses the first two words of the name part', () => {
-    expect(testerInitials('lin.nyi@x.com')).toBe('LN');
-    expect(testerInitials('su_myat@x.com')).toBe('SM');
-  });
-  it('uses two letters of a single word', () => expect(testerInitials('lin@x.com')).toBe('LI'));
-  it('falls back for junk', () => {
-    expect(testerInitials('')).toBe('?');
-    expect(testerInitials(null)).toBe('?');
   });
 });
 

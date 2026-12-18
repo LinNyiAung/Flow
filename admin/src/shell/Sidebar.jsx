@@ -1,14 +1,9 @@
 import { LogOut, Search, X } from 'lucide-react';
 import { roleText } from '../nav';
+import { personInitials } from '../people';
 import { cx } from '../kit';
 import { BrandMark } from './BrandMark';
 import { ThemeSwitch } from './ThemeSwitch';
-
-const initialsOf = (name) => {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return parts.slice(0, 2).map((p) => Array.from(p)[0]).join('').toUpperCase();
-};
 
 const NavRow = ({ item, active, badge, phone, onNavigate }) => {
   const Icon = item.icon;
@@ -122,7 +117,7 @@ export const NavPanel = ({
               aria-hidden="true"
               className="flex-shrink-0 w-[34px] h-[34px] rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold"
             >
-              {initialsOf(adminName)}
+              {personInitials(admin?.name, admin?.email)}
             </span>
             <span className="flex-1 min-w-0 flex flex-col">
               <span className="text-[13px] font-bold text-ink truncate">{adminName}</span>

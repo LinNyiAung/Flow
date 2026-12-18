@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { apiRequest, errorMessage } from './api';
 import { useNotify } from './ui';
-import { initials, roleLabel } from './adminsShared';
+import { roleLabel } from './adminsShared';
+import { personInitials } from './people';
 import { Button, Card, PageHeader, TextField } from './kit';
 
 const updateProfile = (token, data) => apiRequest('/api/admin/me', { token, method: 'PUT', body: data });
@@ -58,7 +59,7 @@ const ProfileSettings = ({ token, admin, onUpdateAdmin, onTokenRotated, onLogout
         <Card title="Profile" subtitle="Your name and the email you sign in with">
           <div className="flex items-center gap-3 min-w-0">
             <span aria-hidden="true" className="flex-shrink-0 w-12 h-12 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-base font-extrabold">
-              {initials(admin.name)}
+              {personInitials(admin.name, admin.email)}
             </span>
             <div className="flex flex-col min-w-0">
               <span className="font-bold text-ink break-words">{admin.name}</span>
