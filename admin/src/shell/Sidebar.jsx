@@ -1,6 +1,5 @@
 import { LogOut, Search, X } from 'lucide-react';
-import { NAV_FOOTER } from '../nav';
-import { canWrite } from '../api';
+import { roleText } from '../nav';
 import { cx } from '../kit';
 import { BrandMark } from './BrandMark';
 import { ThemeSwitch } from './ThemeSwitch';
@@ -49,8 +48,7 @@ export const NavPanel = ({
   admin, themeChoice, onThemeChange, onSignOut, phone = false, onClose,
 }) => {
   const adminName = admin?.name || admin?.email || 'Admin';
-  const roleLabel = String(admin?.role || '').replace('_', ' ');
-  const readOnly = !canWrite(admin?.role);
+  const settingsActive = activeId === 'settings';
 
   return (
     <nav
@@ -58,11 +56,18 @@ export const NavPanel = ({
       className={cx('h-full box-border bg-card flex flex-col', phone ? 'gap-3.5 px-3 py-4' : 'gap-[18px] pt-5 pb-4 px-3.5')}
     >
       <div className="flex items-center gap-2.5 px-1.5">
-        <BrandMark size={36} />
-        <span className="flex-1 flex flex-col leading-tight">
-          <span className="text-base font-extrabold text-ink tracking-tight">Toe Pwar</span>
-          <span className="text-xs font-semibold text-muted">Admin</span>
-        </span>
+        <button
+          type="button"
+          onClick={() => onNavigate('overview')}
+          aria-label="Toe Pwar Admin, go to Overview"
+          className="flex-1 min-w-0 flex items-center gap-2.5 p-0 bg-transparent border-0 text-left cursor-pointer rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+        >
+          <BrandMark size={36} />
+          <span className="flex-1 flex flex-col leading-tight">
+            <span className="text-base font-extrabold text-ink tracking-tight">Toe Pwar</span>
+            <span className="text-xs font-semibold text-muted">Admin</span>
+          </span>
+        </button>
         {phone && (
           <button
             type="button"
@@ -103,24 +108,27 @@ export const NavPanel = ({
       </div>
 
       <div className="flex flex-col gap-2">
-        {NAV_FOOTER.map((item) => (
-          <NavRow key={item.id} item={item} active={item.id === activeId} phone={phone} onNavigate={onNavigate} />
-        ))}
         <ThemeSwitch choice={themeChoice} onChange={onThemeChange} compact={!phone} />
-        <div className="flex items-center gap-2.5 p-2.5 rounded-[14px] bg-page border border-line">
-          <span
-            aria-hidden="true"
-            className="flex-shrink-0 w-[34px] h-[34px] rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold"
+        <div className={cx('flex items-center gap-1 p-2.5 rounded-[14px] bg-page border', settingsActive ? 'border-jade' : 'border-line')}>
+          {/* The name block is the way into Settings (the design has no separate Settings row). */}
+          <button
+            type="button"
+            onClick={() => onNavigate('settings')}
+            aria-label={`Settings, signed in as ${adminName}`}
+            aria-current={settingsActive ? 'page' : undefined}
+            className="flex-1 min-w-0 flex items-center gap-2.5 p-0 bg-transparent border-0 text-left cursor-pointer rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
           >
-            {initialsOf(adminName)}
-          </span>
-          <span className="flex-1 min-w-0 flex flex-col">
-            <span className="text-[13px] font-bold text-ink truncate">{adminName}</span>
-            <span className="text-xs font-semibold text-muted capitalize truncate">
-              {roleLabel}
-              {readOnly && <span className="normal-case"> · read-only</span>}
+            <span
+              aria-hidden="true"
+              className="flex-shrink-0 w-[34px] h-[34px] rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold"
+            >
+              {initialsOf(adminName)}
             </span>
-          </span>
+            <span className="flex-1 min-w-0 flex flex-col">
+              <span className="text-[13px] font-bold text-ink truncate">{adminName}</span>
+              <span className="text-xs font-semibold text-muted truncate">{roleText(admin?.role)}</span>
+            </span>
+          </button>
           <button
             type="button"
             onClick={onSignOut}

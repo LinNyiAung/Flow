@@ -49,6 +49,14 @@ export const NAV_GROUPS = [
 // Settings sits in the sidebar footer, with the theme switch and Sign out.
 export const NAV_FOOTER = [{ id: 'settings', label: 'Settings', icon: Settings }];
 
+/** What the sidebar's user block says under the name: "Super admin", "Admin" or "Moderator · view only". */
+export const roleText = (role) => {
+  if (role === 'super_admin') return 'Super admin';
+  if (role === 'admin') return 'Admin';
+  if (role === 'moderator') return 'Moderator · view only';
+  return String(role || '').replace(/_/g, ' ');
+};
+
 const OWNER_TITLE = 'Owner';
 
 /** The groups a role may see: the Owner group only for a super admin, and no group left empty. */

@@ -26,7 +26,7 @@ import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
   canWrite, isSuperAdmin,
 } from './api';
-import { Button, ErrorState, TextField } from './kit';
+import { Button, ErrorState, NoteBar, TextField } from './kit';
 import { navFor, allPages } from './nav';
 import { shortcutLabel } from './search';
 import { useTheme } from './theme';
@@ -49,6 +49,7 @@ const api = {
   getUser: (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token }),
   getUserStats: (token) => apiRequest('/api/admin/stats/users', { token }),
   getSystemStats: (token) => apiRequest('/api/admin/stats/system', { token }),
+  getFeedbackStats: (token) => apiRequest('/api/admin/feedback/stats', { token }),
 };
 
 
@@ -154,6 +155,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [searchOpen, setSearchOpen] = useState(false);    // Ctrl K search
   const notify = useNotify();
   const [pendingRequests, setPendingRequests] = useState(0);  // count shown on the Upgrade Requests sidebar item
+  const [pendingFeedback, setPendingFeedback] = useState(0);  // feedback waiting for review (Feedback sidebar item)
 
   const isSuper = isSuperAdmin(admin.role);
   const writable = canWrite(admin.role);
@@ -251,6 +253,12 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     api.getSystemStats(token)
       .then((data) => {
         if (!cancelled && Number.isFinite(data?.pending_upgrade_requests)) setPendingRequests(data.pending_upgrade_requests);
+      })
+      .catch(() => {});
+    // Feedback waiting for review (the Feedback sidebar badge); same rule: a failure keeps the last count.
+    api.getFeedbackStats(token)
+      .then((data) => {
+        if (!cancelled && Number.isFinite(data?.pending)) setPendingFeedback(data.pending);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -373,7 +381,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const groups = useMemo(() => navFor(admin.role), [admin.role]);
   const pages = useMemo(() => allPages(admin.role), [admin.role]);
   const pageTitle = pages.find((p) => p.id === activeTab)?.label ?? '';
-  const badges = { 'upgrade-requests': pendingRequests };
+  const badges = { 'upgrade-requests': pendingRequests, feedback: pendingFeedback };
 
   const users = usersState.items;
   const usersLoading = activeTab === 'users' && loading;
@@ -396,6 +404,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
       {/* Main Content */}
       <div className="md:ml-[248px] min-w-0 px-4 py-4 md:px-10 md:py-8">
         <div className="max-w-[1240px]">
+        {/* Moderators: one blue note above every page (Settings is theirs to change, so it has none). */}
+        {!writable && activeTab !== 'settings' && <NoteBar className="mb-6" />}
         <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}`} onGoHome={() => handleNavClick('overview')}>
 
         {tabError && !selectedUser && (
@@ -502,7 +512,7 @@ export default function AdminApp() {
   useEffect(() => onUnauthorized(() => {
     setSession({ token: null, admin: null });
     setVerifiedToken(null);
-    setNotice('Your session has expired. Please sign in again.');
+    setNotice('Your session has ended. Please sign in again.');
   }), []);
 
   // Validate a stored token on load and refresh the cached admin profile/role.
