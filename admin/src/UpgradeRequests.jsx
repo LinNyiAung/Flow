@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ArrowUpCircle, Check, ChevronRight, CheckCircle, ExternalLink, Mail } from 'lucide-react';
 import {
   getUpgradeRequests, markUpgradeRequestDone, dismissUpgradeRequest, grantUpgradeRequest,
@@ -59,7 +59,7 @@ function RequestCard({
 }) {
   const pendingItem = writable && item.status === 'pending';
   return (
-    <article className={cx(
+    <article data-request-id={item.id} className={cx(
       'bg-card rounded-2xl shadow-card p-4 md:px-5 md:py-[18px] flex flex-col gap-3.5 min-w-0',
       first && status === 'pending' ? 'border-[1.5px] border-jade' : 'border border-line',
     )}>
@@ -137,7 +137,7 @@ function RequestCard({
             <>
               <Button size="sm" onClick={() => onHandle(item, 'dismiss')} disabled={busy || !!grant}>Dismiss</Button>
               <Button size="sm" icon={Check} onClick={() => onHandle(item, 'done')} disabled={busy || !!grant}>Mark done</Button>
-              <Button variant="primary" size="sm" onClick={() => onGrant(item)} disabled={busy || !!grant}>
+              <Button variant="primary" size="sm" data-grant-button onClick={() => onGrant(item)} disabled={busy || !!grant}>
                 Grant {planLabel(item.requested_plan)}
               </Button>
             </>
@@ -154,6 +154,8 @@ function GrantPanel({ item, grant, busy, token, onChange, onCancel, onConfirm })
   const plan = planLabel(item.requested_plan);
   const who = item.name || item.email;
   const [opened] = useState(() => Date.now());   // when the form opened: a date counts as future against this
+  const firstField = useRef(null);
+  useEffect(() => { firstField.current?.focus(); }, []);   // the Grant button that opened the form is disabled, so focus moves here
   const base = grantBase(item, new Date(opened));
   const endDate = parseLocalDate(grant.date, true);
   const endIso = endDate && endDate.getTime() > opened ? endDate.toISOString() : null;   // the amount hint asks about this date
@@ -164,7 +166,7 @@ function GrantPanel({ item, grant, busy, token, onChange, onCancel, onConfirm })
       <div className="flex flex-wrap items-start gap-4 min-w-0">
         <div className="w-full sm:w-[200px] min-w-0">
           <TextField
-            id={`grant-until-${item.id}`} label="Plan ends on" type="date" value={grant.date} min={toLocalDateInput(new Date())}
+            ref={firstField} id={`grant-until-${item.id}`} label="Plan ends on" type="date" value={grant.date} min={toLocalDateInput(new Date())}
             hint="The end of that day, your time" disabled={busy}
             onChange={(e) => onChange({ ...grant, date: e.target.value })}
           />
@@ -250,6 +252,30 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
   }, [token, status, queryKey]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
+  const reloadFromHeader = () => {
+    refresh();
+    if (onChanged) onChanged();   // the menu's count follows the list
+  };
+
+  // Where keyboard focus goes once the Grant form has closed: back to that card's Grant button, or after a grant to the
+  // next card's first action (the page title when no card is left). Set by the closing handlers, used after the render.
+  const rootRef = useRef(null);
+  const focusAfter = useRef(null);   // { grantFor: id } | { nextTo: id }
+  useEffect(() => {
+    const target = focusAfter.current;
+    if (!target || grant || !rootRef.current) return;
+    focusAfter.current = null;
+    const root = rootRef.current;
+    const cards = [...root.querySelectorAll('[data-request-id]')];
+    if (target.grantFor !== undefined) {
+      const card = cards.find((c) => c.dataset.requestId === String(target.grantFor));
+      card?.querySelector('[data-grant-button]')?.focus();
+    } else {
+      const next = cards.find((c) => c.dataset.requestId === String(target.nextTo));
+      const action = next?.querySelector('button:not([disabled]), a[href]');
+      (action || root.querySelector('h1'))?.focus();
+    }
+  });
 
   const loadMore = async () => {
     const keyAtStart = queryKey;
@@ -349,6 +375,8 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
     setGrant((g) => (g ? { ...g, error: null, busy: true } : g));
     try {
       const response = await grantUpgradeRequest(token, item.id, end.toISOString(), received.value);
+      const at = list.items.findIndex((r) => r.id === item.id);
+      focusAfter.current = { nextTo: at >= 0 ? list.items[at + 1]?.id : undefined };
       applyHandled(item.id, response);
       notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtInputDay(date)}${paymentNote(response?.payment, received.value !== null)}.`);
       setGrant(null);
@@ -372,12 +400,12 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
   const changeStatus = (next) => { setGrant(null); setStatus(next); };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div ref={rootRef} className="flex flex-col gap-6">
       <PageHeader
         group="People"
         title="Upgrade requests"
         description="People asking for Plus or Pro from the app. Grant the plan in one step, or change it on their page and the request closes by itself."
-        actions={<ReloadButton onClick={refresh} loading={loading} />}
+        actions={<ReloadButton onClick={reloadFromHeader} loading={loading} />}
       />
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
@@ -428,7 +456,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
                 onOpenUser={onOpenUser}
                 onGrant={openGrant}
                 onGrantChange={setGrant}
-                onGrantCancel={() => setGrant(null)}
+                onGrantCancel={() => { focusAfter.current = { grantFor: item.id }; setGrant(null); }}
                 onGrantConfirm={confirmGrant}
                 onHandle={handle}
               />
