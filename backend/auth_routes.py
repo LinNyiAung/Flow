@@ -8,14 +8,15 @@ import uuid
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, UTC
-from typing import Literal, Optional
+from typing import Dict, Literal, Optional, Tuple
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, status, Depends
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status, Depends
 from fastapi.concurrency import run_in_threadpool
 import currency_list
 from sqlalchemy.exc import IntegrityError
 
 from email_service import send_otp_email, send_verification_email
+import verify_page
 from utils import (
     create_access_token,
     ensure_utc_datetime,
@@ -68,6 +69,8 @@ RESET_TOKEN_TTL = timedelta(minutes=10)
 GENERIC_OTP_ERROR = "Invalid or expired OTP. Please request a new one."
 GENERIC_RESET_ERROR = "Invalid or expired reset session. Please start over."
 GENERIC_VERIFY_ERROR = "Invalid or expired verification link. Please request a new one."
+VERIFIED_MESSAGE = "Email verified successfully! Your account is now active."
+ALREADY_VERIFIED_MESSAGE = "Email is already verified. You can log in."
 
 
 # ==================== HELPERS ====================
@@ -228,15 +231,53 @@ async def register(user_data: UserCreate, background_tasks: BackgroundTasks):
 
 
 @router.get("/verify-email")
-async def verify_email(email: str, token: str):
-    """Verify user's email address using the token from the e-mail link"""
+async def verify_email(email: str, token: str, request: Request = None, response: Response = None):
+    """Verify user's email address using the token from the e-mail link.
+
+    A browser (verify_page.wants_html) gets a styled page (verify_page) with the same status code: 200 verified or
+    already verified, 400 for a link that cannot be used (also for a blank email or token, and, through
+    verify_email_validation_answer, for a link missing one). Every other caller, and an in-process call with only
+    (email, token), gets the JSON answer / HTTPException exactly as before. Over HTTP both carry Vary: Accept."""
+    if not verify_page.wants_html(request):
+        if response is not None:
+            response.headers.update(verify_page.VARY)
+        try:
+            return await _verify_email(email, token)
+        except HTTPException as e:
+            if request is not None:
+                e.headers = {**(e.headers or {}), **verify_page.VARY}
+            raise
+    if not email.strip() or not token.strip():
+        return verify_page.page_response("invalid")
+    try:
+        result = await _verify_email(email, token)
+    except HTTPException as e:
+        if e.status_code == status.HTTP_400_BAD_REQUEST:
+            return verify_page.page_response("invalid")
+        raise
+    return verify_page.page_response("already" if result["message"] == ALREADY_VERIFIED_MESSAGE else "verified")
+
+
+def verify_email_validation_answer(request: Request) -> Tuple[Optional[Response], Dict[str, str]]:
+    """For main.py's RequestValidationError handler. A request to verify_email that failed validation (its link was
+    cut off: email or token missing) -> (the "invalid" page, {}) for a browser; for any other caller (None, the extra
+    headers for FastAPI's usual 422: Vary: Accept), so its body stays exactly as before. Any other route: (None, {})."""
+    if request.scope.get("endpoint") is not verify_email:
+        return None, {}
+    if verify_page.wants_html(request):
+        return verify_page.page_response("invalid"), {}
+    return None, dict(verify_page.VARY)
+
+
+async def _verify_email(email: str, token: str) -> dict:
+    """The verification itself: {"message": ...} on success, HTTPException 400 GENERIC_VERIFY_ERROR otherwise."""
     user = await find_user_by_email(email)
 
     if not user:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
     if user.get("is_verified") is True:
-        return {"message": "Email is already verified. You can log in."}
+        return {"message": ALREADY_VERIFIED_MESSAGE}
 
     token_hash = _hash_token(token)
     row = await auth_codes_db.get_verification(user["_id"])
@@ -244,7 +285,7 @@ async def verify_email(email: str, token: str):
         # The same link clicked twice at once: the other request may have verified the person since the first read.
         again = await users_db.get_user(user["_id"])
         if again and again.get("is_verified") is True:
-            return {"message": "Email is already verified. You can log in."}
+            return {"message": ALREADY_VERIFIED_MESSAGE}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
     if datetime.now(UTC) > ensure_utc_datetime(row["expires_at"]):
@@ -254,10 +295,10 @@ async def verify_email(email: str, token: str):
         # The link was replaced (a resend) or used between the check and the use: nothing was verified by this request.
         again = await users_db.get_user(user["_id"])
         if again and again.get("is_verified") is True:
-            return {"message": "Email is already verified. You can log in."}
+            return {"message": ALREADY_VERIFIED_MESSAGE}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=GENERIC_VERIFY_ERROR)
 
-    return {"message": "Email verified successfully! Your account is now active."}
+    return {"message": VERIFIED_MESSAGE}
 
 
 @router.post("/resend-verification")
