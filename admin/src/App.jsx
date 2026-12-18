@@ -447,7 +447,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* It stays mounted (hidden) while a person opened from it is shown, so its filter and loaded rows are kept. */}
         {activeTab === 'upgrade-requests' && (
           <div className={selectedUser ? 'hidden' : undefined}>
-            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} refreshSignal={refreshKey} />
+            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} pendingCount={pendingRequests} refreshSignal={refreshKey} />
           </div>
         )}
         {activeTab === 'upgrade-requests' && selectedUser && (
@@ -459,7 +459,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Feedback Tab */}
-        {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} />}
+        {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} onChanged={() => setBadgeKey((k) => k + 1)} />}
 
         {/* Users Tab */}
         {activeTab === 'users' && selectedUser && (
