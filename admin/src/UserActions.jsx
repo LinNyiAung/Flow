@@ -6,6 +6,7 @@ import {
 } from './api';
 import { useConfirm, useNotify } from './ui';
 import ActionModal from './ActionModal';
+import { fmtWhen } from './yangonTime';
 import { Segmented, TextArea, TextField } from './kit';
 
 const EMAIL_REMINDER = 'Only do this after checking who you are talking to (recent entries, budget names, their plan).';
@@ -20,7 +21,6 @@ const RESET_REASONS = {
   suspended: 'the account is suspended',
 };
 
-const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
 const deleteUser = (token, userId) => apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, { token, method: 'DELETE' });
 

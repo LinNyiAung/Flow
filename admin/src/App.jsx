@@ -143,11 +143,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [systemStats, setSystemStats] = useState(null);
   const [usersState, setUsersState] = useState({ key: null, items: [], hasMore: false });
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
-  // Draft inputs vs. filters actually applied to the users query.
+  // The search box text (a draft: it reaches the query after a short pause) vs. the filters actually applied.
   const [searchQuery, setSearchQuery] = useState('');
-  const [subscriptionFilter, setSubscriptionFilter] = useState('');
-  const [sortDraft, setSortDraft] = useState('newest');
-  const [statusDraft, setStatusDraft] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
   const [selectedUser, setSelectedUser] = useState(null);
   const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
@@ -179,16 +176,24 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
           return () => { setStats(userStats); setSystemStats(sysStats); };
         }
         case 'users': {
-          const data = await api.getUsers(token, {
-            search: userFilters.search,
-            subscription_type: userFilters.subscription_type,
-            sort: userFilters.sort,
-            status: userFilters.status,
-            skip: 0,
-            limit: USERS_PAGE_SIZE,
-          });
+          // With no filter on, the count line says "of N people": keep N fresh. A failure leaves the last N (or none).
+          const unfiltered = !userFilters.search && !userFilters.subscription_type && !userFilters.status;
+          const [data, freshStats] = await Promise.all([
+            api.getUsers(token, {
+              search: userFilters.search,
+              subscription_type: userFilters.subscription_type,
+              sort: userFilters.sort,
+              status: userFilters.status,
+              skip: 0,
+              limit: USERS_PAGE_SIZE,
+            }),
+            unfiltered ? api.getUserStats(token).catch(() => null) : null,
+          ]);
           const items = Array.isArray(data) ? data : [];
-          return () => setUsersState({ key, items, hasMore: items.length === USERS_PAGE_SIZE });
+          return () => {
+            if (freshStats) setStats(freshStats);
+            setUsersState({ key, items, hasMore: items.length === USERS_PAGE_SIZE });
+          };
         }
         default:
           return null;
@@ -264,26 +269,27 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     return () => { cancelled = true; };
   }, [token, activeTab, refreshKey, badgeKey]);
 
-  const handleSearch = () => {
-    setUserFilters({ search: searchQuery.trim(), subscription_type: subscriptionFilter, sort: sortDraft, status: statusDraft });
-    reload(); // also re-fetch when the filters didn't change
+  // Search as you type: the text reaches the query 300 ms after the last key, so a request never goes out on every key.
+  // Clearing the box is a change like any other (the list reloads without the search).
+  useEffect(() => {
+    const typed = searchQuery.trim();
+    if (typed === userFilters.search) return undefined;
+    const timer = setTimeout(() => setUserFilters((f) => (f.search === typed ? f : { ...f, search: typed })), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, userFilters.search]);
+
+  // Enter does not wait for the pause.
+  const handleSearchNow = () => {
+    const typed = searchQuery.trim();
+    setUserFilters((f) => (f.search === typed ? f : { ...f, search: typed }));
   };
 
-  // A plan pill applies at once: the same request as pressing Search with that plan chosen.
-  const handlePlanFilter = (plan) => {
-    setSubscriptionFilter(plan);
-    setUserFilters({ search: searchQuery.trim(), subscription_type: plan, sort: sortDraft, status: statusDraft });
-    reload();
-  };
+  // Plan, status and sort apply at once. `patch` holds only what changed.
+  const handleFilters = (patch) => setUserFilters((f) => ({ ...f, ...patch }));
 
-  const handleResetUsers = () => {
-    // All updates batch into one render → exactly one fetch with cleared filters.
+  const handleClearFilters = () => {
     setSearchQuery('');
-    setSubscriptionFilter('');
-    setSortDraft('newest');
-    setStatusDraft('');
-    setUserFilters({ search: '', subscription_type: '', sort: 'newest', status: '' });
-    reload();
+    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '' }));
   };
 
   const loadMoreUsers = async () => {
@@ -465,12 +471,13 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
         {activeTab === 'users' && !selectedUser && (
           <UsersList
-            writable={writable} loading={usersLoading} tabError={tabError}
-            users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers}
-            searchQuery={searchQuery} onSearchQuery={setSearchQuery}
-            subscriptionFilter={subscriptionFilter} onSubscriptionFilter={handlePlanFilter}
-            sortDraft={sortDraft} onSortDraft={setSortDraft} statusDraft={statusDraft} onStatusDraft={setStatusDraft}
-            onSearch={handleSearch} onReset={handleResetUsers} onOpenUser={openUser} />
+            loading={usersLoading} tabError={tabError}
+            users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
+            searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}
+            plan={userFilters.subscription_type} status={userFilters.status} sort={userFilters.sort} onFilters={handleFilters}
+            total={stats?.total_users ?? null}
+            filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status)}
+            onReload={reload} onClearFilters={handleClearFilters} onOpenUser={openUser} />
         )}
 
         {/* Money Tab */}

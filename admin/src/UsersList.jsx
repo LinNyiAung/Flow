@@ -1,12 +1,11 @@
-import { ChevronDown, ChevronRight, Eye, RefreshCw, Search, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search, Users } from 'lucide-react';
 import { planLabel, PLAN_TONE } from './planLabels';
+import { fmtCount, fmtUsd } from './overviewHelpers';
+import { fmtDay, fmtRelativeDay } from './yangonTime';
+import { activeText, aiCostHeading, planEndedNote, plural, usersCountLine } from './usersHelpers';
 import {
-  Badge, Button, Card, DataTable, EmptyState, IconButton, PageHeader, Segmented, Skeleton, cx, inputClass, selectClass,
+  Badge, Button, Card, DataTable, EmptyState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, cx, inputClass, selectClass,
 } from './kit';
-
-const fmtNum = (v) => (Number(v) || 0).toLocaleString();
-const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
-const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
 const PLAN_OPTIONS = [
   { value: '', label: 'All plans' },
@@ -14,6 +13,8 @@ const PLAN_OPTIONS = [
   { value: 'plus', label: 'Plus' },
   { value: 'pro', label: 'Pro' },
 ];
+// On a phone the chips are one line: the plans, then Suspended in place of the Status select.
+const PHONE_OPTIONS = [...PLAN_OPTIONS, { value: 'suspended', label: 'Suspended' }];
 
 const initials = (name) => {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -23,7 +24,6 @@ const initials = (name) => {
 
 // The plan the user has now: an expired Plus reads Free (the stored plan is only rewritten by the hourly expiry job).
 const currentPlan = (user) => user.effective_plan ?? user.subscription_type ?? 'free';
-const expiredNote = (user) => (user.effective_plan === 'free' && user.subscription_type !== 'free' ? `${planLabel(user.subscription_type)} expired` : '');
 
 function Avatar({ name }) {
   return (
@@ -67,58 +67,82 @@ function UsersSkeleton() {
   );
 }
 
-// The Users tab. The Dashboard owns the data, the draft inputs and the applied filters (its loader keys on them);
-// this component only draws them and reports changes.
+const linkFocus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade';
+
+// The Users tab. The Dashboard owns the data and the filters (its loader keys on them); this component only draws
+// them and reports changes. Filters apply at once; the search box is applied by the Dashboard after a short pause.
 export default function UsersList({
-  writable, loading, tabError, users, hasMore, loadingMore, onLoadMore,
-  searchQuery, onSearchQuery, subscriptionFilter, onSubscriptionFilter,
-  sortDraft, onSortDraft, statusDraft, onStatusDraft,
-  onSearch, onReset, onOpenUser,
+  loading, tabError, users, hasMore, loadingMore, onLoadMore, pageSize,
+  searchQuery, onSearchQuery, onSearchNow,
+  plan, status, sort, onFilters,
+  total, filtered, onReload, onClearFilters, onOpenUser,
 }) {
+  const count = usersCountLine({ shown: users.length, total, filtered, sort });
+  const phoneValue = status === 'suspended' ? 'suspended' : plan;
+  const pickPhone = (value) => onFilters(value === 'suspended' ? { subscription_type: '', status: 'suspended' } : { subscription_type: value, status: '' });
+  const costHeading = aiCostHeading();
+
   return (
     <div className="flex flex-col gap-6">
       <div className="hidden md:block">
         <PageHeader
           group="People"
           title="Users"
-          description={writable ? 'Manage user accounts and subscriptions' : 'View user accounts and subscriptions (read-only)'}
+          description="Find a person to see their plan, usage and devices, or to change their plan, suspend them or send them a message."
+          actions={<ReloadButton onClick={onReload} loading={loading} />}
         />
       </div>
 
       <Card padded={false}>
         <div className="p-4 flex flex-col gap-3 border-b border-line">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative flex-1 basis-[240px] min-w-0">
+            <div className="relative flex-1 basis-[240px] md:basis-[300px] min-w-0 md:min-w-[200px]">
               <Search size={17} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
               <input
-                type="text"
+                type="search"
                 aria-label="Search by name or email"
                 placeholder="Search by name or email"
                 value={searchQuery}
                 onChange={(e) => onSearchQuery(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') onSearch(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') onSearchNow(); }}
                 className={cx(inputClass, '!rounded-full !pl-[38px]')}
               />
             </div>
-            <Segmented label="Subscription" options={PLAN_OPTIONS} value={subscriptionFilter} onChange={onSubscriptionFilter} />
-            <FilterSelect label="Suspended filter" value={statusDraft} onChange={(e) => onStatusDraft(e.target.value)} className="flex-1 basis-[150px] md:flex-none md:w-[170px]">
+            <Segmented label="Plan" options={PLAN_OPTIONS} value={plan} onChange={(v) => onFilters({ subscription_type: v })} className="hidden md:inline-flex" />
+            <Segmented label="Plan or suspended" options={PHONE_OPTIONS} value={phoneValue} onChange={pickPhone} className="md:hidden w-full" />
+            <FilterSelect label="Status" value={status} onChange={(e) => onFilters({ status: e.target.value })} className="hidden md:block md:w-[170px]">
               <option value="">All accounts</option>
               <option value="active">Not suspended</option>
               <option value="suspended">Suspended</option>
             </FilterSelect>
-            <FilterSelect label="Sort" value={sortDraft} onChange={(e) => onSortDraft(e.target.value)} className="flex-1 basis-[150px] md:flex-none md:w-[190px]">
+            <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="hidden md:block md:w-[190px]">
               <option value="newest">Newest joined</option>
               <option value="oldest">Oldest joined</option>
               <option value="last_active">Last active</option>
               <option value="ai_cost">AI cost this month</option>
             </FilterSelect>
-            <Button variant="primary" icon={Search} onClick={onSearch}>Search</Button>
-            <IconButton label="Clear filters and reload" icon={RefreshCw} onClick={onReset} className={loading ? '[&>svg]:animate-spin' : ''} />
           </div>
           {!loading && (
-            <div className="text-[13px] text-muted">
-              Showing <b className="text-ink">{fmtNum(users.length)}</b> {users.length === 1 ? 'person' : 'people'}
-            </div>
+            <>
+              <div className="hidden md:flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+                <span>Showing <b className="text-ink">{count.shown}</b>{count.rest}</span>
+                <span aria-hidden="true">·</span>
+                <span>{count.sorted}</span>
+                {filtered && (
+                  <button type="button" onClick={onClearFilters} className={cx('ml-1 bg-transparent border-0 p-0 text-[13px] font-bold text-jade cursor-pointer hover:underline rounded', linkFocus)}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+              <div className="md:hidden flex items-center gap-2 text-[13px] text-muted">
+                <span>{count.short}</span>
+                {filtered && (
+                  <button type="button" onClick={onClearFilters} className={cx('bg-transparent border-0 p-0 text-[13px] font-bold text-jade cursor-pointer rounded', linkFocus)}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </>
           )}
         </div>
 
@@ -137,90 +161,94 @@ export default function UsersList({
               <DataTable minWidth={1060} aria-label="Users">
                 <thead>
                   <tr>
-                    {['User', 'Subscription', 'Activity', 'Last active', 'Language', 'AI cost (this month, UTC)'].map((h) => (
-                      <th key={h} scope="col" className={h.startsWith('AI cost') ? '!text-right' : undefined}>{h}</th>
+                    {['Person', 'Plan', 'Activity', 'Last active', 'Language'].map((h) => (
+                      <th key={h} scope="col">{h}</th>
                     ))}
+                    <th scope="col" className="!text-right">{costHeading}</th>
                     <th scope="col">Joined</th>
-                    <th scope="col" className="!text-center">Actions</th>
+                    <th scope="col" className="!text-center"><span className="sr-only">Open</span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {users.map((user) => (
-                    <tr key={user.id}>
-                      <td>
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar name={user.name} />
-                          <div className="flex flex-col gap-px min-w-0">
-                            <span className="font-bold text-ink flex items-center gap-1.5 min-w-0">
-                              <span className="truncate max-w-[220px]">{user.name}</span>
-                              {user.suspended && <Badge tone="red">Suspended</Badge>}
-                            </span>
-                            <span className="text-xs text-muted truncate max-w-[260px]">{user.email}</span>
+                  {users.map((user) => {
+                    const ended = planEndedNote(user, planLabel);
+                    const label = user.name || user.email || 'user';
+                    return (
+                      <tr key={user.id}>
+                        <td>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar name={user.name} />
+                            <div className="flex flex-col gap-px min-w-0">
+                              <span className="font-bold text-ink flex items-center gap-1.5 min-w-0">
+                                <button type="button" onClick={() => onOpenUser(user)} className={cx('bg-transparent border-0 p-0 font-bold text-ink text-left cursor-pointer truncate max-w-[220px] hover:underline rounded', linkFocus)}>
+                                  {user.name}
+                                </button>
+                                {user.suspended && <Badge tone="red">Suspended</Badge>}
+                              </span>
+                              <span className="text-xs text-muted truncate max-w-[260px]">{user.email}</span>
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td>
-                        <PlanBadge user={user} />
-                        {expiredNote(user) && <div className="text-xs text-muted mt-1">{expiredNote(user)}</div>}
-                      </td>
-                      <td>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-semibold text-ink">{fmtNum(user.total_transactions)} transactions</span>
-                          <span className="text-xs text-muted">{fmtNum(user.total_goals)} goals · {fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}</span>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap">{user.last_active ? fmtDate(user.last_active) : 'Never'}</td>
-                      <td>{user.language ? String(user.language).toUpperCase() : ''}</td>
-                      <td className="text-right">{fmtUsd(user.ai_cost_month)}</td>
-                      <td className="whitespace-nowrap">{fmtDate(user.created_at)}</td>
-                      <td className="text-center">
-                        <Button size="sm" icon={Eye} onClick={() => onOpenUser(user)} aria-label={`View ${user.name || user.email || 'user'}`}>View</Button>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td>
+                          <PlanBadge user={user} />
+                          {ended && <div className="text-xs text-muted mt-1">{ended}</div>}
+                        </td>
+                        <td>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-semibold text-ink">{plural(user.total_transactions, 'transaction')}</span>
+                            <span className="text-xs text-muted">{plural(user.total_goals, 'goal')} · {plural(user.device_count, 'device')}</span>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap">{fmtRelativeDay(user.last_active)}</td>
+                        <td>{user.language ? String(user.language).toUpperCase() : ''}</td>
+                        <td className="text-right">{fmtUsd(user.ai_cost_month)}</td>
+                        <td className="whitespace-nowrap">{fmtDay(user.created_at)}</td>
+                        <td className="text-center">
+                          <IconButton size="sm" icon={ChevronRight} label={`Open ${label}`} onClick={() => onOpenUser(user)} className="!border-transparent !bg-transparent text-muted" />
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </DataTable>
             </div>
 
             {/* Phones: one card per person (PhoneUsers). */}
             <ul className="md:hidden list-none m-0 p-3 flex flex-col gap-2.5">
-              {users.map((user) => (
-                <li key={user.id}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenUser(user)}
-                    aria-label={`View ${user.name || user.email || 'user'}`}
-                    className="w-full flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line text-left cursor-pointer min-w-0 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Avatar name={user.name} />
-                      <span className="flex flex-col gap-px min-w-0 flex-1">
-                        <span className="font-bold text-ink truncate">{user.name}</span>
-                        <span className="text-xs text-muted truncate">{user.email}</span>
+              {users.map((user) => {
+                const ended = planEndedNote(user, planLabel);
+                const active = activeText(user.last_active) || 'Never active';
+                return (
+                  <li key={user.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenUser(user)}
+                      aria-label={`Open ${user.name || user.email || 'user'}`}
+                      className="w-full flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line text-left cursor-pointer min-w-0 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Avatar name={user.name} />
+                        <span className="flex flex-col gap-px min-w-0 flex-1">
+                          <span className="font-bold text-ink truncate">{user.name}</span>
+                          <span className="text-xs text-muted truncate">{user.email}</span>
+                        </span>
+                        <ChevronRight size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />
                       </span>
-                      <ChevronRight size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />
-                    </span>
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-                      <PlanBadge user={user} />
-                      {user.suspended && <Badge tone="red">Suspended</Badge>}
-                      {expiredNote(user) && <span className="text-xs">{expiredNote(user)}</span>}
-                      <span className="ml-auto text-right">
-                        {user.last_active ? `Active ${fmtDate(user.last_active)}` : 'Never active'} · AI {fmtUsd(user.ai_cost_month)}
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+                        <PlanBadge user={user} />
+                        {user.suspended && <Badge tone="red">Suspended</Badge>}
+                        {ended && <span className="text-xs">{ended}</span>}
+                        <span className="ml-auto text-right">{active} · AI {fmtUsd(user.ai_cost_month)}</span>
                       </span>
-                    </span>
-                    <span className="text-xs text-muted">
-                      {fmtNum(user.total_transactions)} transactions · {fmtNum(user.total_goals)} goals · {fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}
-                      {user.language ? ` · ${String(user.language).toUpperCase()}` : ''}
-                      {user.created_at ? ` · Joined ${fmtDate(user.created_at)}` : ''}
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
 
             {hasMore && (
               <div className="p-3.5 border-t border-line flex justify-center">
-                <Button size="sm" busy={loadingMore} onClick={onLoadMore}>Load more ({users.length} shown)</Button>
+                <Button size="sm" busy={loadingMore} onClick={onLoadMore}>Load {fmtCount(pageSize)} more</Button>
               </div>
             )}
           </>
