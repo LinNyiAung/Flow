@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
+import { capEndAtToday, compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
 
 describe('daysInRange', () => {
   it('counts both end days', () => {
@@ -12,6 +12,17 @@ describe('daysInRange', () => {
     expect(daysInRange('2026-12-01', '')).toBe(null);
     expect(daysInRange('x', 'y')).toBe(null);
     expect(daysInRange('2026-12-18', '2026-12-01')).toBe(null);
+  });
+});
+
+describe('capEndAtToday', () => {
+  it('holds a future end date back to today', () => {
+    expect(capEndAtToday('2026-12-31', '2026-12-19')).toBe('2026-12-19');
+    expect(capEndAtToday('2026-12-10', '2026-12-19')).toBe('2026-12-10');
+    expect(capEndAtToday('', '2026-12-19')).toBe('');
+  });
+  it('lets a range that starts in the future count no days', () => {
+    expect(daysInRange('2026-12-25', capEndAtToday('2026-12-31', '2026-12-19'))).toBe(null);
   });
 });
 

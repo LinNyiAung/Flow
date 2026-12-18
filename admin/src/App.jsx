@@ -378,9 +378,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     setUsersState((prev) => ({ ...prev, items: prev.items.map((u) => (u.id === userId ? { ...u, ...merged } : u)) }));
   };
 
-  // Open a user's detail panel from elsewhere (the upgrade requests list) by id.
-  const openUserById = async (userId) => {
-    try { showUser(await api.getUser(token, userId), 'upgrade-requests'); }
+  // Open a user's detail panel from elsewhere (the upgrade requests list, AI usage) by id; `from` is the page to return to.
+  const openUserById = async (userId, from = 'upgrade-requests') => {
+    try { showUser(await api.getUser(token, userId), from); }
     catch (error) { notify('error', errorMessage(error, 'Failed to load the user')); }
   };
 
@@ -430,7 +430,19 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* AI Usage Tab */}
-        {activeTab === 'ai-usage' && <AIUsageStats token={token} />}
+        {/* It stays mounted (hidden) while a person opened from it is shown, so its dates, sort and loaded rows are kept. */}
+        {activeTab === 'ai-usage' && (
+          <div className={selectedUser ? 'hidden' : undefined}>
+            <AIUsageStats token={token} onOpenUser={(id) => openUserById(id, 'ai-usage')} />
+          </div>
+        )}
+        {activeTab === 'ai-usage' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role} backLabel="AI usage & costs"
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
+        )}
 
         {/* AI Providers Tab */}
         {activeTab === 'ai' && <AISettings token={token} adminRole={admin.role} />}

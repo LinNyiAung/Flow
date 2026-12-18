@@ -7,6 +7,7 @@ import {
   getAISettings, updateAISetting, resetAISetting, getAIStatus, testAIProvider,
 } from './api';
 import { Badge, Button, Card, DataTable, ErrorState, IconButton, Modal, PageHeader, ReloadButton, SelectField, Skeleton, TextField, cx } from './kit';
+import { useConfirm } from './ui';
 import { fmtAgo, fmtTime, fmtWhen } from './yangonTime';
 import { mainCount, mainCountText, failingBanners, effectiveChain } from './aiProvidersShared';
 
@@ -204,8 +205,8 @@ const SectionLabel = ({ children }) => <div className="text-xs font-extrabold te
 
 /**
  * The editor of one feature in a pop-up. Its draft lives here, so closing the pop-up is the only thing that drops
- * it; a moderator gets the same fields, read-only. The pop-up ignores Escape and the backdrop, so a stray key or
- * click never loses typing (Close does).
+ * it; a moderator gets the same fields, read-only. Closing it by any route (Close, X, Escape, backdrop) asks first
+ * when the writer has an unsaved change.
  */
 const FeatureEditor = ({ row, providers, knownModels, writable, busy, message, onSave, onReset, onClose }) => {
   const [draft, setDraft] = useState(() => toDraft(row, knownModels));
@@ -272,9 +273,23 @@ const FeatureEditor = ({ row, providers, knownModels, writable, busy, message, o
     { id: 'custom', label: 'Custom' },
   ];
 
+  // A writer with an edited chain is asked before Close, X, Escape or a backdrop click throws it away.
+  const dirty = writable && JSON.stringify(toBody(draft)) !== JSON.stringify(toBody(toDraft(row, knownModels)));
+  const askConfirm = useConfirm();
+  const requestClose = async () => {
+    if (!dirty) { onClose(); return; }
+    const ok = await askConfirm({
+      title: 'Discard your changes?',
+      message: `You have unsaved changes to ${row.label}.`,
+      confirmLabel: 'Discard',
+      tone: 'danger',
+    });
+    if (ok) onClose();
+  };
+
   const footer = (
     <>
-      <Button variant="ghost" onClick={onClose}>Close</Button>
+      <Button variant="ghost" onClick={requestClose}>Close</Button>
       {writable && (
         <>
           <Button
@@ -300,7 +315,7 @@ const FeatureEditor = ({ row, providers, knownModels, writable, busy, message, o
   );
 
   return (
-    <Modal title={writable ? `Edit ${row.label}` : row.label} onClose={onClose} footer={footer} size="md" closeOnBackdrop={false}>
+    <Modal title={writable ? `Edit ${row.label}` : row.label} onClose={requestClose} footer={footer} size="md">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <span title="Where the setting in force comes from"><Badge tone={SOURCE_TONES[sourceKey]}>{SOURCE_LABELS[sourceKey]}</Badge></span>
         <span className="break-all">{row.key}</span>

@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import { RefreshCw, Eye, ChevronDown, ChevronUp } from 'lucide-react';
-import { aiUsageDetailPath, aiUsageRowKey, apiRequest, errorMessage, parseLocalDate } from './api';
+import { aiUsageDetailPath, aiUsageRowKey, apiRequest, errorMessage, parseLocalDate, toLocalDateInput } from './api';
 import { useNotify } from './ui';
 import {
   Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, SelectField, Skeleton,
   Spinner, StatCard, TextField, cx,
 } from './kit';
 import { fmtWhen } from './yangonTime';
-import { compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
+import { capEndAtToday, compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
 
 // Safe number helpers so a missing field can't crash rendering.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
@@ -124,7 +124,7 @@ const FeatureStatsSection = ({ title, subtitle, data, expanded, onToggle }) => {
 };
 
 // People and family books share one table shape: who, then the figures, then the Detail button.
-const UsageTable = ({ rows, nameHeader, label, providers, onOpen }) => (
+const UsageTable = ({ rows, nameHeader, label, providers, onOpen, onOpenUser }) => (
   // min-width grows with the provider columns; the wrapper scrolls sideways instead of the page
   <DataTable minWidth={820 + providers.length * 100} aria-label={label}>
     <thead>
@@ -142,7 +142,14 @@ const UsageTable = ({ rows, nameHeader, label, providers, onOpen }) => (
             <div className="flex items-center gap-3">
               <Avatar name={user.user_name} />
               <div className="min-w-0">
-                <div className="text-sm font-bold text-ink">{user.user_name}</div>
+                {user.user_id && onOpenUser ? (
+                  <button type="button" onClick={() => onOpenUser(user.user_id)}
+                    className="p-0 border-0 bg-transparent text-left text-sm font-bold text-jade cursor-pointer hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade">
+                    {user.user_name}<span className="sr-only"> (open this person)</span>
+                  </button>
+                ) : (
+                  <div className="text-sm font-bold text-ink">{user.user_name}</div>
+                )}
                 <div className="text-xs text-muted break-all">{user.user_email}</div>
               </div>
             </div>
@@ -178,7 +185,7 @@ const UsageTable = ({ rows, nameHeader, label, providers, onOpen }) => (
   </DataTable>
 );
 
-const AIUsageStats = ({ token }) => {
+const AIUsageStats = ({ token, onOpenUser }) => {
   const [sortBy, setSortBy] = useState('total_cost');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -315,7 +322,7 @@ const AIUsageStats = ({ token }) => {
   const userUsage = data?.userUsage ?? [];
   const userProviders = orderedProviders(stats?.cost_by_provider, ...userUsage.map((u) => u.cost_by_provider));
   const { people, families } = splitUsageRows(userUsage);
-  const days = daysInRange(data?.range?.start, data?.range?.end);   // for the "a day" notes; null for an open range
+  const days = daysInRange(data?.range?.start, capEndAtToday(data?.range?.end, toLocalDateInput(new Date())));   // for the "a day" notes; null for an open range
   const records = detail.key === detailKey ? detail.records : [];
   const detailError = detail.key === detailKey ? detail.error : null;
 
@@ -375,7 +382,7 @@ const AIUsageStats = ({ token }) => {
           {stats && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <StatCard label="Cost" value={fmtMoney(stats.total_cost_usd)} note={costPerDayNote(stats.total_cost_usd, days)} />
+                <StatCard label="Cost" value={fmtMoney(stats.total_cost_usd)} note={[costPerDayNote(stats.total_cost_usd, days), `${fmtCost(stats.total_cost_usd)} exactly`].filter(Boolean).join(' · ')} />
                 <StatCard label="Requests" value={fmtInt(stats.total_requests)} note={perDayNote(stats.total_requests, days)} />
                 <StatCard label="Tokens" value={compactNumber(stats.total_tokens)} note={`${fmtInt(stats.total_tokens)} in total`} />
                 <StatCard label="People using AI" value={fmtInt(stats.total_users)} />
@@ -395,7 +402,7 @@ const AIUsageStats = ({ token }) => {
                       { label: 'Weekly insights', value: fmtInt(stats.weekly_insights_requests) },
                       { label: 'Chat requests', value: fmtInt(stats.chat_requests) },
                     ].map((stat) => (
-                      <StatCard key={stat.label} label={stat.label} value={stat.value} className="!shadow-none bg-page" />
+                      <StatCard key={stat.label} label={stat.label} value={stat.value} className="!shadow-none !bg-page" />
                     ))}
                   </div>
                 )}
@@ -423,7 +430,7 @@ const AIUsageStats = ({ token }) => {
           <Card
             padded={false}
             title="People by AI cost"
-            subtitle="Who uses AI the most in this period, in the order chosen on the right."
+            subtitle="Who uses AI the most in this period, in the order chosen with Sort."
             actions={(
               <>
                 <SelectField aria-label="Sort people by" value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="w-[190px]">
@@ -438,7 +445,7 @@ const AIUsageStats = ({ token }) => {
             {expandedSections.users && (
               <div className="border-t border-line">
                 {people.length > 0 && (
-                  <UsageTable rows={people} nameHeader="Person" label="People by AI cost" providers={userProviders} onOpen={openUser} />
+                  <UsageTable rows={people} nameHeader="Person" label="People by AI cost" providers={userProviders} onOpen={openUser} onOpenUser={onOpenUser} />
                 )}
                 {people.length === 0 && (
                   <div className="p-12 text-center text-muted">
@@ -453,7 +460,7 @@ const AIUsageStats = ({ token }) => {
             <Card
               padded={false}
               title="Family books by AI cost"
-              subtitle="AI used inside shared family books, counted once per book."
+              subtitle="AI used inside shared family books, counted once per book, plus spend with no owner."
               actions={<Fold title="family books" expanded={expandedSections.families} onToggle={() => toggleSection('families')} />}
             >
               {expandedSections.families && (

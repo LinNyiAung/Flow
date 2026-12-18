@@ -146,9 +146,13 @@ const Tunables = ({ token, adminRole }) => {
     );
   }
 
-  const changedCount = rows.filter((r) => r.changed).length;
+  // What the server holds that differs from the default (typed-but-unsaved edits are not counted).
+  const changedCount = settings.filter((s) => !sameSetting(s, s.value, s.default)).length;
 
-  const discard = () => {
+  const discard = async () => {
+    // After a conflict the version is stale: refetch it before the edits go, so the next save is not refused again.
+    if (conflict && !conflict.reloaded) await reload();
+    setConflict(null);
     setDrafts({});
     setServerErrors({});
     setSaveError(null);
@@ -160,7 +164,7 @@ const Tunables = ({ token, adminRole }) => {
       <PageHeader
         group="App"
         title="Numbers &amp; times"
-        description={`The ${settings.length || ''} numbers the app runs on: trial length, reminder days, unusual-spending rules, invite length and job times. Each one is checked against its allowed range before it saves.`}
+        description={`${settings.length ? `The ${settings.length} numbers` : 'The numbers'} the app runs on: trial length, reminder days, unusual-spending rules, invite length and job times. Each one is checked against its allowed range before it saves.`}
       />
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

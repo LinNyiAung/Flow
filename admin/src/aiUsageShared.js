@@ -12,6 +12,9 @@ export const daysInRange = (start, end) => {
   return Math.round((b - a) / 86400000) + 1;
 };
 
+/** The end date of a range, held back to `today` (YYYY-MM-DD) so days that have not happened yet are not counted. */
+export const capEndAtToday = (end, today) => (end && today && end > today ? today : end);
+
 const UNITS = [{ size: 1e9, tag: 'B' }, { size: 1e6, tag: 'M' }, { size: 1e3, tag: 'K' }];
 
 /** 812 -> "812", 812345 -> "812K", 41203118 -> "41.2M" (one decimal under 100, none above, no trailing .0). */

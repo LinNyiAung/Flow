@@ -8,6 +8,7 @@ import {
 } from './api';
 import { useConfirm, useNotify } from './ui';
 import { Badge, Button, Card, ErrorState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, TextField, cx, inputClass } from './kit';
+import { Toggle } from './AppControlParts';
 import { draftChanged, filterMains, iconChoices, subCountLabel } from './categoriesShared';
 
 const ICON_COMPONENT = {
@@ -35,8 +36,8 @@ const SubChip = ({ sub, selected, writable, onPick }) => {
     </>
   );
   const look = cx(
-    'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[13px] font-semibold text-ink border',
-    sub.hidden ? 'border-dashed border-outline bg-transparent text-muted' : 'border-line bg-page',
+    'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[13px] font-semibold border',
+    sub.hidden ? 'border-dashed border-outline bg-transparent text-muted' : 'border-line bg-page text-ink',
     selected && '!border-jade ring-1 ring-jade',
   );
   if (!writable) return <span className={look}>{body}</span>;
@@ -53,8 +54,8 @@ const MainCard = ({ main, writable, busy, first, last, selectedId, onPick, onAdd
   const selected = selectedId === main.id;
   return (
     <div className={cx(
-      'flex gap-3 p-3.5 rounded-[14px] border box-border',
-      selected ? 'bg-jade-container border-[1.5px] border-jade' : 'bg-card border-line',
+      'flex gap-3 p-3.5 rounded-[14px] box-border',
+      selected ? 'bg-jade-container border-[1.5px] border-jade' : 'bg-card border border-line',
       main.hidden && !selected && 'opacity-70',
     )}>
       {writable && (
@@ -150,14 +151,7 @@ const EditPanel = ({ mode, cat, parent, typeLabel, busy, canUp, canDown, onDirty
             <p className="m-0 text-[13px] leading-normal text-muted">This category can&apos;t be hidden.</p>
           ) : (
             <div className="flex items-center gap-3 min-w-0">
-              <button type="button" role="switch" aria-checked={!cat.hidden} aria-label="Shown in the app"
-                onClick={onToggleHidden} disabled={busy}
-                className={cx(
-                  'flex-shrink-0 w-10 h-6 p-0 border-0 rounded-xl flex items-center cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade',
-                  cat.hidden ? 'bg-outline' : 'bg-jade-fill',
-                )}>
-                <span className={cx('w-5 h-5 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.25)] transition-[margin]', cat.hidden ? 'ml-0.5' : 'ml-[18px]')} />
-              </button>
+              <Toggle checked={!cat.hidden} onChange={onToggleHidden} label="Shown in the app" disabled={busy} />
               <div className="flex flex-col min-w-0">
                 <span className="text-sm font-bold text-ink">Shown in the app</span>
                 <span className="text-[13px] leading-normal text-muted">Hidden ones stay on old entries. Changing this asks first and applies at once.</span>
@@ -330,7 +324,7 @@ const Categories = ({ token, adminRole }) => {
       );
     } else {
       panel = (
-        <Card title="Edit category" subtitle="Pick a category on the left to edit it, or add a new one." />
+        <Card title="Edit category" subtitle="Pick a category to edit it, or add a new one." />
       );
     }
   }
@@ -340,7 +334,7 @@ const Categories = ({ token, adminRole }) => {
       <PageHeader
         group="App"
         title="Categories"
-        description="The spending and income categories people pick from. Use the arrows to reorder; a hidden category stays on entries that already use it."
+        description={`The spending and income categories people pick from.${writable ? ' Use the arrows to reorder;' : ''} A hidden category stays on entries that already use it.`}
         actions={<ReloadButton onClick={load} />}
       />
 
