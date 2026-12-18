@@ -34,9 +34,11 @@
   --chart-1: 11 122 92;           /* #0B7A5C */
   --chart-2: 183 121 26;          /* #B7791A */
   --chart-3: 61 111 180;          /* #3D6FB4 */
+  --shadow: 16 24 21;             /* card shadow colour */
 }
 
 [data-theme="dark"] {
+  --shadow: 0 0 0;
   --page: 15 20 18;               /* #0F1412 */
   --card: 23 30 27;               /* #171E1B */
   --ink: 228 234 230;             /* #E4EAE6 */

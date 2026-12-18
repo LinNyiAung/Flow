@@ -45,6 +45,10 @@ export default {
         'chart-2': token('chart-2'),
         'chart-3': token('chart-3'),
       },
+      boxShadow: {
+        // The soft shadow under cards; --shadow is a dark grey in light mode and black in dark mode (index.css).
+        card: '0 1px 2px rgb(var(--shadow) / 0.05)',
+      },
       fontFamily: {
         sans: ['Manrope', '"Noto Sans Myanmar"', 'system-ui', 'sans-serif'],
       },

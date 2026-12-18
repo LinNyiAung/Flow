@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { RefreshCw } from 'lucide-react';
 import Bars from './Bars';
 import MoneyBills from './MoneyBills';
 import MoneyPayments from './MoneyPayments';
 import { getMoneySummary, setRate, fmtKs } from './api';
 import { useNotify } from './ui';
 import { currentMonth, fmtUsd, monthText, moneyError } from './moneyFormat';
-import { cardCls, fieldCls, btnPlain, btnPrimary, Field, MonthSelect, LoadError, Spinner } from './MoneyParts';
+import { MonthSelect, LoadError } from './MoneyParts';
+import { Button, Card, PageHeader, Skeleton, Spinner, TextField, cx } from './kit';
 
 const num = (v) => Number(v) || 0;
 
@@ -20,9 +20,9 @@ const billsText = (p) => {
 
 function Row({ label, children }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 text-sm">
-      <dt className="text-slate-400">{label}</dt>
-      <dd className="text-slate-100 font-semibold text-right">{children}</dd>
+    <div className="flex items-baseline justify-between gap-3 py-[7px] border-b border-line-soft last:border-b-0 text-sm">
+      <dt className="text-muted">{label}</dt>
+      <dd className="m-0 font-bold text-ink text-right tabular-nums break-words min-w-0">{children}</dd>
     </div>
   );
 }
@@ -30,24 +30,23 @@ function Row({ label, children }) {
 function PeriodCard({ title, period, hasRate }) {
   const profit = period.profit_mmk;
   return (
-    <div className={cardCls}>
-      <h3 className="text-sm font-semibold text-slate-400 mb-3">{title}</h3>
-      <dl className="space-y-2">
+    <Card title={title} className="!gap-3">
+      <div className="flex flex-col gap-0.5 min-w-0">
+        <span className="text-xs font-bold text-muted">Profit</span>
+        {profit === null || profit === undefined
+          ? <span className="text-sm text-muted">Set a rate to see profit</span>
+          : <span className={cx('text-[28px] leading-tight font-extrabold tracking-[-0.5px] tabular-nums break-words', profit >= 0 ? 'text-jade' : 'text-red')}>{fmtKs(num(profit))}</span>}
+      </div>
+      <dl className="m-0">
         <Row label="Money in">{fmtKs(num(period.money_in_mmk))}</Row>
         {num(period.estimated_mmk) !== 0 && (
-          <Row label="of which estimated"><span className="font-normal text-amber-300">{fmtKs(num(period.estimated_mmk))}</span></Row>
+          <Row label="of which estimated"><span className="text-gold">{fmtKs(num(period.estimated_mmk))}</span></Row>
         )}
         <Row label="AI cost">{fmtUsd(period.ai_cost_usd)}</Row>
         <Row label="Bills">{billsText(period)}</Row>
         {hasRate && period.costs_mmk !== null && <Row label="Costs in Ks">{fmtKs(num(period.costs_mmk))}</Row>}
       </dl>
-      <div className="mt-3 pt-3 border-t border-white/5 flex items-baseline justify-between gap-3">
-        <span className="text-sm text-slate-400">Profit</span>
-        {profit === null || profit === undefined
-          ? <span className="text-sm text-slate-400">Set a rate to see profit</span>
-          : <span className={`text-xl font-bold ${profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{fmtKs(num(profit))}</span>}
-      </div>
-    </div>
+    </Card>
   );
 }
 
@@ -63,24 +62,23 @@ function Chart({ months, hasRate }) {
   const last = months.length ? monthText(months[months.length - 1].month) : '';
 
   return (
-    <div className={cardCls}>
-      <h3 className="text-base md:text-lg font-bold text-slate-100 mb-1">Last 12 months</h3>
-      <p className="text-xs text-slate-500 mb-3">{first} to {last}, in kyat</p>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400 mb-2">
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" aria-hidden="true" />Money in</span>
-        {hasRate && <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-amber-500" aria-hidden="true" />Costs (AI and bills)</span>}
+    <Card title="Last 12 months">
+      <p className="m-0 -mt-3 text-[13px] text-muted">{first} to {last}, in kyat</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-semibold text-body">
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-chart-1" aria-hidden="true" />Money in</span>
+        {hasRate && <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-chart-2" aria-hidden="true" />Costs (AI and bills)</span>}
       </div>
       <Bars items={items} format={fmtKs} ariaLabel="Money in and costs per month" />
       {hasRate ? (
         <>
-          <h4 className="text-sm font-semibold text-slate-300 mt-5 mb-2">Profit per month</h4>
+          <h3 className="m-0 mt-1 text-sm font-bold text-ink">Profit per month</h3>
           <Bars items={profit} format={fmtKs} ariaLabel="Profit per month" />
-          <p className="mt-1 text-xs text-slate-500">Green is a profit, red is a loss.</p>
+          <p className="m-0 text-xs text-muted">Green is a profit, red is a loss.</p>
         </>
       ) : (
-        <p className="mt-3 text-xs text-slate-400">Set a rate to see costs and profit.</p>
+        <p className="m-0 text-xs text-muted">Set a rate to see costs and profit.</p>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -115,29 +113,36 @@ function RateCard({ token, rate, onDone }) {
   };
 
   return (
-    <section className={cardCls} aria-label="Dollar rate">
-      <h3 className="text-base md:text-lg font-bold text-slate-100 mb-2">Dollar rate</h3>
-      <p className="text-sm text-slate-300 mb-3">
+    <Card title="Dollar rate" aria-label="Dollar rate">
+      <p className="m-0 text-sm text-body">
         {rate ? `${Number(rate.mmk_per_usd).toLocaleString('en-US')} Ks per $1, from ${monthText(rate.from_month)}.` : 'No rate set yet.'}
       </p>
       {!open ? (
-        <button type="button" onClick={() => setOpen(true)} className={btnPrimary}>Set new rate</button>
+        <div><Button variant="primary" onClick={() => setOpen(true)}>Set new rate</Button></div>
       ) : (
         <form onSubmit={submit} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label="Kyat per $1" htmlFor="rate-value" problem={touched ? problem : null}>
-            <input id="rate-value" type="text" inputMode="decimal" maxLength={11} value={text}
-              onChange={(e) => setText(e.target.value.replace(/[^\d.]/g, ''))} className={fieldCls} />
-          </Field>
-          <Field label="From month" htmlFor="rate-from">
-            <MonthSelect id="rate-from" value={from} onChange={setFrom} />
-          </Field>
-          <div className="sm:col-span-2 flex gap-2">
-            <button type="submit" disabled={busy} className={btnPrimary}>Save rate</button>
-            <button type="button" onClick={() => setOpen(false)} className={btnPlain}>Cancel</button>
+          <TextField label="Kyat per $1" id="rate-value" type="text" inputMode="decimal" maxLength={11} value={text}
+            error={touched ? problem : null}
+            onChange={(e) => setText(e.target.value.replace(/[^\d.]/g, ''))} />
+          <MonthSelect label="From month" id="rate-from" value={from} onChange={setFrom} />
+          <div className="sm:col-span-2 flex flex-wrap gap-2">
+            <Button type="submit" variant="primary" busy={busy}>Save rate</Button>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
           </div>
         </form>
       )}
-    </section>
+    </Card>
+  );
+}
+
+function MoneySkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading" className="flex flex-col gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {[0, 1, 2].map((i) => <Skeleton key={i} className="h-56 w-full" />)}
+      </div>
+      <Skeleton className="h-64 w-full" />
+    </div>
   );
 }
 
@@ -165,16 +170,18 @@ export default function Money({ token }) {
   const superOnly = error === 'Only super admins can see money.';
 
   return (
-    <section className="space-y-4 md:space-y-6" aria-label="Money">
-      <h2 className="text-xl md:text-2xl font-bold text-slate-100 flex items-center gap-3">
-        Money
-        {busy && summary && <RefreshCw size={16} className="animate-spin text-slate-400" aria-label="Loading" />}
-      </h2>
+    <section className="animate-slideIn flex flex-col gap-6" aria-label="Money">
+      <PageHeader
+        group="Owner"
+        title="Money"
+        description="What came in, what the app costs to run, and the profit, in kyat. Only super admins see this page."
+        actions={busy && summary ? <Spinner size={20} className="text-jade" /> : null}
+      />
       {error && <LoadError message={error} onRetry={superOnly ? null : retry} />}
-      {!summary && busy && <Spinner />}
+      {!summary && busy && <MoneySkeleton />}
       {summary && (
         <>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <PeriodCard title="This month (so far)" period={summary.this_month} hasRate={hasRate} />
             <PeriodCard title="Last month" period={summary.last_month} hasRate={hasRate} />
             <PeriodCard title="All time" period={summary.all_time} hasRate={hasRate} />

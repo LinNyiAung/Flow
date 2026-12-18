@@ -4,13 +4,14 @@ import { cx } from './cx';
  * A white card: 16 px radius, 1 px border. `title` (and `actions` beside it) make a header. With `padded={false}` the
  * body has no padding, for a table that runs edge to edge (the header keeps its own).
  */
-export const Card = ({ title, actions, padded = true, className, children }) => (
+export const Card = ({ title, actions, padded = true, className, children, ...sectionProps }) => (
   <section
     className={cx(
-      'bg-card border border-line rounded-2xl shadow-[0_1px_2px_rgba(16,24,21,0.05)] flex flex-col min-w-0 box-border',
+      'bg-card border border-line rounded-2xl shadow-card flex flex-col min-w-0 box-border',
       padded ? 'p-5 gap-4' : 'overflow-hidden',
       className,
     )}
+    {...sectionProps}
   >
     {(title || actions) && (
       <div className={cx('flex flex-wrap items-center justify-between gap-3', !padded && 'px-5 pt-5 pb-4')}>

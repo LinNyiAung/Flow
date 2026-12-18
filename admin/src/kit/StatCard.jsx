@@ -4,7 +4,7 @@ import { cx } from './cx';
 export const StatCard = ({ label, value, note, className }) => (
   <section
     className={cx(
-      'bg-card border border-line rounded-2xl shadow-[0_1px_2px_rgba(16,24,21,0.05)] px-[18px] py-4 flex flex-col gap-1 min-w-0 box-border',
+      'bg-card border border-line rounded-2xl shadow-card px-[18px] py-4 flex flex-col gap-1 min-w-0 box-border',
       className,
     )}
   >
