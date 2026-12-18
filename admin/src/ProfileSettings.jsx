@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { apiRequest, errorMessage } from './api';
 import { useNotify } from './ui';
+import { initials, roleLabel } from './adminsShared';
 import { Button, Card, PageHeader, TextField } from './kit';
 
 const updateProfile = (token, data) => apiRequest('/api/admin/me', { token, method: 'PUT', body: data });
 const changePassword = (token, data) => apiRequest('/api/admin/change-password', { token, method: 'PUT', body: data });
 
 const EMPTY_PASSWORD_FORM = { current_password: '', new_password: '', confirm_password: '' };
-const PASSWORD_LABELS = { current_password: 'Current Password', new_password: 'New Password', confirm_password: 'Confirm Password' };
+const PASSWORD_LABELS = { current_password: 'Current password', new_password: 'New password', confirm_password: 'Repeat new password' };
 
 const ProfileSettings = ({ token, admin, onUpdateAdmin, onTokenRotated, onLogout }) => {
   const [profileForm, setProfileForm] = useState({ name: admin.name, email: admin.email });
@@ -51,29 +52,42 @@ const ProfileSettings = ({ token, admin, onUpdateAdmin, onTokenRotated, onLogout
   };
 
   return (
-    <div className="animate-slideIn flex flex-col gap-6 max-w-4xl">
-      <PageHeader title="Settings" description="Manage your profile and security settings" />
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 items-start">
-        <Card title="Profile Details">
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader title="Your account" description="Your name, email and password for this panel." />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-4 items-start">
+        <Card title="Profile" subtitle="Your name and the email you sign in with">
+          <div className="flex items-center gap-3 min-w-0">
+            <span aria-hidden="true" className="flex-shrink-0 w-12 h-12 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-base font-extrabold">
+              {initials(admin.name)}
+            </span>
+            <div className="flex flex-col min-w-0">
+              <span className="font-bold text-ink break-words">{admin.name}</span>
+              <span className="text-[13px] text-muted">{roleLabel(admin.role)}</span>
+            </div>
+          </div>
           <form onSubmit={handleProfileUpdate} className="flex flex-col gap-4">
-            <TextField label="Full Name" type="text" value={profileForm.name} onChange={(e) => setProfileForm({...profileForm, name: e.target.value})} />
-            <TextField label="Email Address" type="email" value={profileForm.email} onChange={(e) => setProfileForm({...profileForm, email: e.target.value})}
-              hint="Note: Changing your email will require you to log in again." />
+            <TextField label="Full name" type="text" value={profileForm.name} disabled={loading.profile}
+              onChange={(e) => setProfileForm({...profileForm, name: e.target.value})} />
+            <TextField label="Email" type="email" value={profileForm.email} disabled={loading.profile}
+              onChange={(e) => setProfileForm({...profileForm, email: e.target.value})}
+              hint="Changing your email signs you out. Sign in again with the new one." />
             <div>
-              <Button type="submit" variant="primary" busy={loading.profile}>Update Profile</Button>
+              <Button type="submit" variant="primary" busy={loading.profile}>Save profile</Button>
             </div>
           </form>
         </Card>
 
-        <Card title="Security">
+        <Card title="Password" subtitle="Changing it signs you out on other browsers.">
           <form onSubmit={handlePasswordChange} className="flex flex-col gap-4">
             {['current_password', 'new_password', 'confirm_password'].map((field) => (
-              <TextField key={field} label={PASSWORD_LABELS[field]} type="password" value={passwordForm[field]}
+              <TextField key={field} label={PASSWORD_LABELS[field]} type="password" value={passwordForm[field]} disabled={loading.password}
+                autoComplete={field === 'current_password' ? 'current-password' : 'new-password'}
+                placeholder={field === 'new_password' ? 'At least 8 characters' : undefined}
                 error={field === 'confirm_password' && passwordMismatch ? "New passwords don't match" : null}
                 onChange={(e) => setPasswordForm({...passwordForm, [field]: e.target.value})} />
             ))}
             <div>
-              <Button type="submit" variant="primary" busy={loading.password} disabled={passwordInvalid}>Change Password</Button>
+              <Button type="submit" variant="primary" busy={loading.password} disabled={passwordInvalid}>Change password</Button>
             </div>
           </form>
         </Card>
