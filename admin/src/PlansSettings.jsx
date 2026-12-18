@@ -1,25 +1,23 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, AlertCircle, AlertTriangle, Save } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { AlertCircle, AlertTriangle, Check, ChevronDown, Lock } from 'lucide-react';
 import {
   errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans,
 } from './api';
 import {
-  PLANS, MODES, PERIODS, FEATURES, planLabel, featureLabel, FAMILY_MEMBERS_LABEL, FAMILY_PLACEHOLDERS_LABEL,
+  PLANS, FEATURES, PLAN_TONE, planLabel, featureLabel, FAMILY_MEMBERS_LABEL, FAMILY_PLACEHOLDERS_LABEL,
 } from './planLabels';
 import { useConfirm, useNotify } from './ui';
-import { Button, Card, ErrorState, IconButton, PageHeader, Skeleton, inputClass } from './kit';
-import { planChanges, MODE_LABELS, PERIOD_LABELS, OWNER_KEYS } from './plansDiff';
+import {
+  Badge, Card, DataTable, ErrorState, PageHeader, ReloadButton, Skeleton, TextArea, TextField, UnsavedBar,
+} from './kit';
+import { planChanges, changesSummary, planPriceLine, MODE_LABELS, OWNER_KEYS } from './plansDiff';
+import { PlanLimitPicker } from './PlanLimitPicker';
 
 const MAX_CONTACT_LENGTH = 500;
 const MAX_PRICE_MMK = 1000000000;
 const MAX_FAMILY_LIMIT = 50;
 // Free has no price; only the paid plans get price fields.
 const PAID_PLANS = PLANS.filter((p) => p !== 'free');
-
-const card = 'bg-card border border-line rounded-2xl';
-const field = inputClass;
-// Below xl each feature is a block with the three plans under it; from xl up it is one table row.
-const rowGrid = 'grid-cols-1 lg:grid-cols-3 xl:grid-cols-[minmax(0,200px)_repeat(3,minmax(0,1fr))] gap-3 xl:gap-4';
 
 // ─── Draft helpers ────────────────────────────────────────────────────────────
 // Quota, cost cap and prices are kept as text while typing and checked/converted when saving. An empty price is "not set".
@@ -124,7 +122,7 @@ const savePercent = (monthly, yearly) => {
 // A whole number from 0 to 50 (the family limits; empty is not allowed).
 const validFamilyLimit = (text) => /^\d+$/.test(text) && Number(text) <= MAX_FAMILY_LIMIT;
 
-const formatMmk = (n) => `${Number(n).toLocaleString('en-US')} MMK`;
+const formatKs = (n) => `${Number(n).toLocaleString('en-US')} Ks`;
 
 /** Problems the form can see before asking the server (the server's 422 stays the source of truth). */
 const findProblems = (draft, features) => {
@@ -182,158 +180,97 @@ const errorLines = (err) => {
 };
 
 // ─── Cells ────────────────────────────────────────────────────────────────────
-const LimitCell = ({ plan, feature, lim, chatLocked, onChange }) => {
+const MODE_ICON = { locked: Lock, included: Check };
+
+/** One limit as a compact button ("30 a month", "Locked", "Included"); pressing it opens the picker. */
+const LimitCell = ({ plan, feature, lim, chatLocked, canEdit, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef(null);
   const label = `${planLabel(plan)} ${featureLabel(feature)}`;
-  const advancedBlocked = feature === 'chat_advanced' && chatLocked && lim.mode !== 'locked';
   // The server never translates insights for Free, so this cell is always Locked.
   const alwaysLocked = plan === 'free' && feature === 'insight_translation';
-  return (
-    <div className="min-w-0">
-      <div className="xl:hidden text-xs font-bold text-muted uppercase mb-1.5">{planLabel(plan)}</div>
-      <div className="grid grid-cols-1 gap-2 min-w-0">
-        <select
-          aria-label={`${label} mode`}
-          value={alwaysLocked ? 'locked' : lim.mode}
-          disabled={alwaysLocked}
-          onChange={(e) => onChange({ ...lim, mode: e.target.value })}
-          className={field}
-        >
-          {MODES.map((m) => (
-            <option key={m} value={m} disabled={feature === 'chat_advanced' && chatLocked && m !== 'locked'}>{MODE_LABELS[m]}</option>
-          ))}
-        </select>
-        {lim.mode === 'counted' && (
-          <div className="grid grid-cols-[minmax(0,5rem)_minmax(0,1fr)] gap-2 min-w-0">
-            <input
-              type="text"
-              inputMode="numeric"
-              aria-label={`${label} quota`}
-              value={lim.quota}
-              maxLength={10}
-              placeholder="0"
-              onChange={(e) => onChange({ ...lim, quota: e.target.value.replace(/\D/g, '') })}
-              className={field}
-            />
-            <select
-              aria-label={`${label} period`}
-              value={lim.period}
-              onChange={(e) => onChange({ ...lim, period: e.target.value })}
-              className={field}
-            >
-              {PERIODS.map((p) => <option key={p} value={p}>{PERIOD_LABELS[p]}</option>)}
-            </select>
-          </div>
+  const advancedBlocked = feature === 'chat_advanced' && chatLocked;
+  const mode = alwaysLocked ? 'locked' : lim.mode;
+  const Icon = MODE_ICON[mode];
+  const text = mode === 'counted' ? `${lim.quota === '' ? '\u2014' : lim.quota} ${lim.period === 'week' ? 'a week' : 'a month'}` : MODE_LABELS[mode];
+  const face = (
+    <>
+      {mode === 'counted'
+        ? <span><b className="text-ink">{lim.quota === '' ? '\u2014' : lim.quota}</b> {lim.period === 'week' ? 'a week' : 'a month'}</span>
+        : (
+          <>
+            <Icon size={14} aria-hidden="true" className="flex-shrink-0" />
+            <span>{MODE_LABELS[mode]}</span>
+          </>
         )}
-      </div>
-      {alwaysLocked && <p className="mt-1.5 text-xs text-muted">Always locked: Free never gets translated insights.</p>}
-      {advancedBlocked && (
-        <p className="mt-1.5 text-xs text-gold flex items-start gap-1.5">
-          <AlertTriangle size={13} className="flex-shrink-0 mt-px" />
-          <span>Needs Chat to be available.</span>
-        </p>
+      {advancedBlocked && lim.mode !== 'locked' && <AlertTriangle size={13} aria-hidden="true" className="flex-shrink-0 text-gold" />}
+    </>
+  );
+  if (!canEdit || alwaysLocked) {
+    return (
+      <span
+        title={alwaysLocked ? 'Always locked: Free never gets translated insights.' : undefined}
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-body"
+      >
+        {face}
+      </span>
+    );
+  }
+  return (
+    <>
+      <button
+        ref={anchorRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${label} limit: ${text}. Change it`}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center gap-1.5 h-9 pl-3 pr-2 rounded-xl border border-outline bg-card text-sm font-semibold text-body cursor-pointer hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+      >
+        {face}
+        <ChevronDown size={14} aria-hidden="true" className="flex-shrink-0 text-muted" />
+      </button>
+      {open && (
+        <PlanLimitPicker
+          anchorRef={anchorRef}
+          title={`${planLabel(plan)} \u00b7 ${featureLabel(feature)}`}
+          plan={plan}
+          lim={lim}
+          blockedModes={advancedBlocked ? ['included', 'counted'] : []}
+          note={advancedBlocked ? 'Needs Chat to be available.' : undefined}
+          onCancel={() => { setOpen(false); anchorRef.current?.focus(); }}
+          onDone={(next) => { setOpen(false); onChange(next); anchorRef.current?.focus(); }}
+        />
       )}
-    </div>
+    </>
   );
 };
 
-const ContactField = ({ id, label, value, disabled, lang, onChange }) => (
-  <div className="min-w-0">
-    <label htmlFor={id} className="block text-xs font-bold text-body mb-1.5">{label}</label>
-    <textarea
-      id={id}
-      lang={lang}
-      rows={4}
-      value={value}
-      maxLength={MAX_CONTACT_LENGTH}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-      className={`${field} resize-y`}
-    />
-    <div className="text-xs text-muted mt-1.5">{value.length}/{MAX_CONTACT_LENGTH} characters</div>
-  </div>
-);
-
-const OwnerField = ({ id, label, type, placeholder, hint, maxLength, value, disabled, onChange }) => (
-  <div className="min-w-0">
-    <label htmlFor={id} className="block text-xs font-bold text-body mb-1.5">{label}</label>
-    <input
-      id={id}
-      type={type}
-      value={value}
-      placeholder={placeholder}
-      maxLength={maxLength}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-      className={field}
-    />
-    {hint && <div className="text-xs text-muted mt-1.5">{hint}</div>}
-  </div>
-);
-
-const PriceField = ({ id, label, value, disabled, onChange, children, maxLength = 10, placeholder = 'Not set' }) => (
-  <div className="min-w-0">
-    <label htmlFor={id} className="block text-xs font-bold text-body mb-1.5">{label}</label>
-    <input
-      id={id}
-      type="text"
-      inputMode="numeric"
-      value={value}
-      maxLength={maxLength}
-      placeholder={placeholder}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value.replace(/\D/g, ''))}
-      className={field}
-    />
-    {children}
-  </div>
-);
-
-const PlanPrices = ({ plan, monthly, yearly, disabled, onChange }) => {
+const PriceCard = ({ plan, monthly, yearly, disabled, onChange }) => {
   const save = savePercent(monthly, yearly);
   return (
-    <div className="min-w-0">
-      <div className="text-sm font-extrabold text-ink mb-3">{planLabel(plan)}</div>
+    <Card title={`${planLabel(plan)} prices`} actions={<Badge tone={PLAN_TONE[plan]}>{planLabel(plan)}</Badge>}>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <PriceField id={`price-${plan}-monthly`} label="Monthly price (MMK)" value={monthly} disabled={disabled}
-          onChange={(t) => onChange('monthly', t)}>
-          {validPrice(monthly) && monthly !== '' && <div className="text-xs text-muted mt-1.5">{formatMmk(monthly)} a month</div>}
-        </PriceField>
-        <PriceField id={`price-${plan}-yearly`} label="Yearly price (MMK, optional)" value={yearly} disabled={disabled}
-          onChange={(t) => onChange('yearly', t)}>
-          {save !== null && save > 0 && (
-            <div className="text-xs text-jade mt-1.5">{formatMmk(yearly)} a year · save {save}%</div>
-          )}
-          {save !== null && save <= 0 && (
-            <div className="text-xs text-gold mt-1.5 flex items-start gap-1.5">
-              <AlertTriangle size={13} className="flex-shrink-0 mt-px" />
-              <span>No saving: 12 months at the monthly price cost {formatMmk(Number(monthly) * 12)}.</span>
-            </div>
-          )}
-        </PriceField>
+        <TextField id={`price-${plan}-monthly`} label="Monthly" aria-label={`${planLabel(plan)} monthly price in kyat`} suffix="Ks"
+          inputMode="numeric" maxLength={10} placeholder="Not set" disabled={disabled} value={monthly}
+          onChange={(e) => onChange('monthly', e.target.value.replace(/\D/g, ''))} />
+        <TextField id={`price-${plan}-yearly`} label="Yearly (optional)" aria-label={`${planLabel(plan)} yearly price in kyat`} suffix="Ks"
+          inputMode="numeric" maxLength={10} placeholder="Not set" disabled={disabled} value={yearly}
+          onChange={(e) => onChange('yearly', e.target.value.replace(/\D/g, ''))} />
       </div>
-    </div>
+      {save !== null && save > 0 && (
+        <p className="m-0 text-xs text-jade">{formatKs(yearly)} a year · save {save}%</p>
+      )}
+      {save !== null && save <= 0 && (
+        <p className="m-0 text-xs text-gold flex items-start gap-1.5">
+          <AlertTriangle size={13} aria-hidden="true" className="flex-shrink-0 mt-px" />
+          <span>No saving: 12 months at the monthly price cost {formatKs(Number(monthly) * 12)}.</span>
+        </p>
+      )}
+      <p className="m-0 text-xs text-muted">The app shows a price only once it is set. With a yearly price, it shows how much that saves.</p>
+    </Card>
   );
 };
-
-const FamilyLimits = ({ plan, members, placeholders, disabled, onChange }) => (
-  <div className="min-w-0">
-    <div className="text-sm font-extrabold text-ink mb-3">{planLabel(plan)}</div>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <PriceField id={`family-${plan}-members`} label={FAMILY_MEMBERS_LABEL} value={members} disabled={disabled}
-        maxLength={2} placeholder="0" onChange={(t) => onChange('famMembers', t)}>
-        {members !== '' && !validFamilyLimit(members) && (
-          <div className="text-xs text-gold mt-1.5">From 0 to {MAX_FAMILY_LIMIT}</div>
-        )}
-      </PriceField>
-      <PriceField id={`family-${plan}-placeholders`} label={FAMILY_PLACEHOLDERS_LABEL} value={placeholders} disabled={disabled}
-        maxLength={2} placeholder="0" onChange={(t) => onChange('famPlaceholders', t)}>
-        {placeholders !== '' && !validFamilyLimit(placeholders) && (
-          <div className="text-xs text-gold mt-1.5">From 0 to {MAX_FAMILY_LIMIT}</div>
-        )}
-      </PriceField>
-    </div>
-  </div>
-);
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 const PlansSettings = ({ token, adminRole }) => {
@@ -378,11 +315,7 @@ const PlansSettings = ({ token, adminRole }) => {
   }, [saved]);
 
   const problems = useMemo(() => (draft ? findProblems(draft, features) : []), [draft, features]);
-  const dirty = useMemo(
-    () => !!(saved && draft) && JSON.stringify(draft) !== JSON.stringify(toDraft(saved)),
-    [saved, draft],
-  );
-  // What the confirm lists; Save needs at least one visible change (a stale quota under Locked/Included is not one).
+  // What the bar and the confirm list; Save needs at least one visible change (a stale quota under Locked/Included is not one).
   const changes = useMemo(
     () => (saved && draft ? planChanges(toDraft(saved), draft, features) : []),
     [saved, draft, features],
@@ -397,24 +330,29 @@ const PlansSettings = ({ token, adminRole }) => {
   const setContact = (lang, text) => setDraft((d) => ({ ...d, contact: { ...d.contact, [lang]: text } }));
   const setOwner = (key, text) => setDraft((d) => ({ ...d, owner: { ...d.owner, [key]: text } }));
 
+  const discard = () => {
+    setDraft(toDraft(saved));
+    setMessage(null);
+  };
+
   const handleSave = async () => {
-    const groups = [...new Set(changes.map((c) => c.group))];
+    const count = `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
     const done = await askConfirm({
-      title: 'Save these changes?',
+      title: `Save ${count} to Plans?`,
       message: (
         <>
-          {groups.map((group) => (
-            <div key={group} className="mb-2">
-              <strong className="text-ink">{group}</strong>
-              {changes.filter((c) => c.group === group).map((c) => (
-                <div key={c.label} className="break-words">{c.label}: {c.from} → {c.to}</div>
-              ))}
-            </div>
-          ))}
-          <div className="mt-3">The app picks up the change within about a minute.</div>
+          <div>The app picks up the change within about a minute.</div>
+          <ul className="list-none m-0 mt-3 p-0 flex flex-col gap-1.5">
+            {changes.map((c) => (
+              <li key={`${c.group}|${c.label}`} className="break-words text-[13px]">
+                <span className="text-muted">{c.group} · {c.label}: </span>{c.from} → <b className="text-ink">{c.to}</b>
+              </li>
+            ))}
+          </ul>
         </>
       ),
-      confirmLabel: 'Save',
+      confirmLabel: `Save ${count}`,
+      cancelLabel: 'Back to editing',
       tone: 'warning',
       errorText: 'Failed to save plans',
       run: async () => {
@@ -445,87 +383,123 @@ const PlansSettings = ({ token, adminRole }) => {
     );
   }
 
-  return (
-    <div className="animate-slideIn flex flex-col gap-2">
-      <div className="mb-4">
-        <PageHeader
-          group="App"
-          title="Plans"
-          description={writable
-            ? 'What each plan includes, how often each AI feature can be used, the monthly AI cost cap and the prices'
-            : 'What each plan includes, how often each AI feature can be used, the monthly AI cost cap and the prices (read-only)'}
-          actions={<IconButton label="Reload" icon={RefreshCw} onClick={reload} className={loading ? '[&>svg]:animate-spin' : ''} />}
-        />
-      </div>
+  const canEdit = writable && !busy;
 
-      {loadError && (
-        <div className="mb-4"><ErrorState title={loadError} onRetry={reload} /></div>
-      )}
+  return (
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="App"
+        title="Plans"
+        description="Limits, prices and family sizes for Free, Plus and Pro. The app picks up a change within about a minute."
+        actions={<ReloadButton onClick={reload} loading={loading} />}
+      />
+
+      {loadError && <ErrorState title={loadError} onRetry={reload} />}
+
       {draft && (
         <>
-          <h2 className="text-[17px] font-extrabold text-ink mb-1">Limits</h2>
-          <p className="text-muted text-sm mb-4">
-            <strong className="text-ink">Locked</strong>: not available.{' '}
-            <strong className="text-ink">Included</strong>: available with no count.{' '}
-            <strong className="text-ink">Counted</strong>: a number of uses per week or month.
-          </p>
+          {writable && changes.length > 0 && (
+            <UnsavedBar
+              summary={changesSummary(changes)}
+              onDiscard={discard}
+              onSave={handleSave}
+              busy={busy}
+              disabled={problems.length > 0}
+            />
+          )}
 
-          <fieldset disabled={!writable || busy} className="border-0 p-0 m-0 min-w-0">
-            <div className={`${card} overflow-hidden mb-8`}>
-              <div className={`hidden xl:grid ${rowGrid} px-5 py-3 bg-page border-b border-line text-xs font-bold text-muted uppercase tracking-wider`}>
-                <div>Feature</div>
-                {PLANS.map((p) => <div key={p}>{planLabel(p)}</div>)}
-              </div>
-              {features.map((feature) => (
-                <div key={feature} className={`grid ${rowGrid} p-4 xl:px-5 border-b border-line-soft`}>
-                  <div className="min-w-0 lg:col-span-3 xl:col-span-1 xl:self-center">
-                    <div className="text-sm font-extrabold text-ink">{featureLabel(feature)}</div>
-                    <div className="text-xs text-muted break-all">{feature}</div>
-                  </div>
-                  {PLANS.map((plan) => (
-                    <LimitCell
-                      key={plan}
-                      plan={plan}
-                      feature={feature}
-                      lim={draft.plans[plan].limits[feature]}
-                      chatLocked={draft.plans[plan].limits.chat?.mode === 'locked'}
-                      onChange={(lim) => setLimit(plan, feature, lim)}
-                    />
-                  ))}
+          {writable && problems.length > 0 && (
+            <div className="p-3 bg-gold-container text-gold rounded-xl text-xs font-medium space-y-1">
+              {problems.map((p, i) => (
+                <div key={i} className="flex items-start gap-1.5 min-w-0">
+                  <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
+                  <span className="min-w-0 break-words">{p}</span>
                 </div>
               ))}
-              <div className={`grid ${rowGrid} p-4 xl:px-5 bg-hover border-t border-line`}>
-                <div className="min-w-0 lg:col-span-3 xl:col-span-1">
-                  <div className="text-sm font-extrabold text-ink">Monthly cost cap</div>
-                  <div className="text-xs text-muted">AI spend per user (USD). Users never see it.</div>
-                </div>
-                {PLANS.map((plan) => (
-                  <div key={plan} className="min-w-0">
-                    <div className="xl:hidden text-xs font-bold text-muted uppercase mb-1.5">{planLabel(plan)}</div>
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-muted text-sm">$</span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        aria-label={`${planLabel(plan)} monthly cost cap in USD`}
-                        value={draft.plans[plan].cost}
-                        onChange={(e) => setCost(plan, e.target.value.replace(/[^\d.]/g, ''))}
-                        className={field}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
+          )}
 
-            <h2 className="text-[17px] font-extrabold text-ink mb-1">Prices</h2>
-            <p className="text-muted text-sm mb-4">
-              What Plus and Pro cost, in kyat. The app shows a price only once it is set; leave it empty to show none.
-              A yearly price is optional: the app shows how much it saves compared with paying monthly. Free has no price.
-            </p>
-            <div className={`${card} p-5 mb-8 grid grid-cols-1 lg:grid-cols-2 gap-6`}>
+          {message?.errors?.length > 0 && (
+            <div role="alert" className="p-3 bg-red-container text-red-deep rounded-xl text-xs font-medium space-y-1">
+              {message.errors.map((e, i) => (
+                <div key={i} className="flex items-start gap-1.5 min-w-0">
+                  <AlertCircle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
+                  <span className="min-w-0 break-words">{e}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <fieldset disabled={!writable || busy} className="border-0 p-0 m-0 min-w-0 flex flex-col gap-6">
+            <Card
+              padded={false}
+              title="Limits"
+              subtitle={writable
+                ? 'What each plan can use. Pick a cell to lock it, include it, or count it per week or month.'
+                : 'What each plan can use: locked, included, or counted per week or month.'}
+              actions={<Badge tone="blue">Free never gets translated insights</Badge>}
+            >
+              <div className="border-t border-line">
+                <DataTable minWidth={640} aria-label="Plan limits">
+                  <thead>
+                    <tr>
+                      <th scope="col">Feature</th>
+                      {PLANS.map((plan) => (
+                        <th key={plan} scope="col">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-sm font-bold text-ink">{planLabel(plan)}</span>
+                            <span className="text-xs font-semibold text-muted">{planPriceLine(plan, draft.plans[plan].monthly)}</span>
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {features.map((feature) => (
+                      <tr key={feature}>
+                        <td><span className="font-bold text-ink">{featureLabel(feature)}</span></td>
+                        {PLANS.map((plan) => (
+                          <td key={plan}>
+                            <LimitCell
+                              plan={plan}
+                              feature={feature}
+                              lim={draft.plans[plan].limits[feature]}
+                              chatLocked={draft.plans[plan].limits.chat?.mode === 'locked'}
+                              canEdit={canEdit}
+                              onChange={(lim) => setLimit(plan, feature, lim)}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    <tr>
+                      <td>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-bold text-ink">Monthly AI cost cap</span>
+                          <span className="text-xs text-muted">Per person, in USD. People never see it.</span>
+                        </div>
+                      </td>
+                      {PLANS.map((plan) => (
+                        <td key={plan}>
+                          <TextField
+                            aria-label={`${planLabel(plan)} monthly cost cap in USD`}
+                            suffix="USD"
+                            inputMode="decimal"
+                            value={draft.plans[plan].cost}
+                            onChange={(e) => setCost(plan, e.target.value.replace(/[^\d.]/g, ''))}
+                            className="min-w-[120px]"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </DataTable>
+              </div>
+            </Card>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
               {PAID_PLANS.map((plan) => (
-                <PlanPrices
+                <PriceCard
                   key={plan}
                   plan={plan}
                   monthly={draft.plans[plan].monthly}
@@ -534,100 +508,82 @@ const PlansSettings = ({ token, adminRole }) => {
                   onChange={(key, text) => setPrice(plan, key, text)}
                 />
               ))}
+              <Card padded={false} title="Family limits" subtitle="Most people per family book">
+                <div className="border-t border-line">
+                  <DataTable minWidth={300} aria-label="Family limits">
+                    <thead>
+                      <tr>
+                        <th scope="col">Plan</th>
+                        <th scope="col">Members</th>
+                        <th scope="col">Placeholders</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {PLANS.map((plan) => {
+                        const p = draft.plans[plan];
+                        return (
+                          <tr key={plan}>
+                            <td><span className="font-bold text-ink">{planLabel(plan)}</span></td>
+                            <td>
+                              <TextField
+                                id={`family-${plan}-members`}
+                                aria-label={`${planLabel(plan)} ${FAMILY_MEMBERS_LABEL}`}
+                                inputMode="numeric" maxLength={2} placeholder="0" className="!w-20"
+                                error={p.famMembers !== '' && !validFamilyLimit(p.famMembers) ? `0 to ${MAX_FAMILY_LIMIT}` : undefined}
+                                value={p.famMembers}
+                                onChange={(e) => setPrice(plan, 'famMembers', e.target.value.replace(/\D/g, ''))}
+                              />
+                            </td>
+                            <td>
+                              <TextField
+                                id={`family-${plan}-placeholders`}
+                                aria-label={`${planLabel(plan)} ${FAMILY_PLACEHOLDERS_LABEL}`}
+                                inputMode="numeric" maxLength={2} placeholder="0" className="!w-20"
+                                error={p.famPlaceholders !== '' && !validFamilyLimit(p.famPlaceholders) ? `0 to ${MAX_FAMILY_LIMIT}` : undefined}
+                                value={p.famPlaceholders}
+                                onChange={(e) => setPrice(plan, 'famPlaceholders', e.target.value.replace(/\D/g, ''))}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </DataTable>
+                </div>
+                <p className="m-0 px-5 pb-5 pt-1 text-xs leading-normal text-muted">
+                  Members counts the owner. Each limit is from 0 to {MAX_FAMILY_LIMIT}. Lowering a limit never removes anyone; it only
+                  stops new invites and placeholders. Only Plus and Pro owners can create a family, whatever Free is set to.
+                </p>
+              </Card>
             </div>
 
-            <h2 className="text-[17px] font-extrabold text-ink mb-1">Family limits</h2>
-            <p className="text-muted text-sm mb-4">
-              How many people a family owned by someone on the plan may have: account members (the owner counts) and
-              placeholders, each from 0 to {MAX_FAMILY_LIMIT}. Lowering a limit never removes anyone; it only stops new
-              invites and placeholders. Only Plus and Pro owners can create a family, whatever Free is set to.
-            </p>
-            <div className={`${card} p-5 mb-8 grid grid-cols-1 lg:grid-cols-3 gap-6`}>
-              {PLANS.map((plan) => (
-                <FamilyLimits
-                  key={plan}
-                  plan={plan}
-                  members={draft.plans[plan].famMembers}
-                  placeholders={draft.plans[plan].famPlaceholders}
-                  disabled={!writable || busy}
-                  onChange={(key, text) => setPrice(plan, key, text)}
-                />
-              ))}
-            </div>
-
-            <h2 className="text-[17px] font-extrabold text-ink mb-1">Upgrade contact</h2>
-            <p className="text-muted text-sm mb-4">
-              Shown in the app when a user hits a limit and an upgrade would help: how to reach you to upgrade.
-            </p>
-            <div className={`${card} p-5 mb-6 grid grid-cols-1 lg:grid-cols-2 gap-4`}>
-              <ContactField id="contact-en" label="English" lang="en" value={draft.contact.en} disabled={!writable || busy} onChange={(t) => setContact('en', t)} />
-              <ContactField id="contact-my" label="Myanmar" lang="my" value={draft.contact.my} disabled={!writable || busy} onChange={(t) => setContact('my', t)} />
-            </div>
-
-            <h2 className="text-[17px] font-extrabold text-ink mb-1">Your contact details</h2>
-            <p className="text-muted text-sm mb-4">
-              Your own email, Viber number, Telegram, Facebook page and Messenger link. The app shows them next to the
-              message above so users can reach you directly, and adds them to the notice a user gets when you close their
-              upgrade request. Leave one empty to hide it.
-            </p>
-            <div className={`${card} p-5 mb-6 grid grid-cols-1 lg:grid-cols-2 gap-4`}>
-              <OwnerField id="owner-email" label="Email" type="email" placeholder="you@example.com" maxLength={254}
-                value={draft.owner.email} disabled={!writable || busy} onChange={(t) => setOwner('email', t)} />
-              <OwnerField id="owner-viber" label="Viber number" type="tel" placeholder="09 123 456 789" maxLength={30}
-                hint="With the country code, like +959123456789. A Myanmar number starting with 09 is converted to +959…"
-                value={draft.owner.viber} disabled={!writable || busy} onChange={(t) => setOwner('viber', t)} />
-              <OwnerField id="owner-telegram" label="Telegram number or username" type="text"
-                placeholder="09 123 456 789 or @yourname" maxLength={64}
-                hint="A number with the country code (09… becomes +959…, t.me/+959… works too), or a username like @yourname or t.me/yourname"
-                value={draft.owner.telegram} disabled={!writable || busy} onChange={(t) => setOwner('telegram', t)} />
-              <OwnerField id="owner-facebook" label="Facebook page link" type="url"
-                placeholder="facebook.com/yourpage" maxLength={MAX_LINK_LENGTH}
-                hint="A facebook.com, fb.com or fb.me link to your page. It is saved as an https:// link."
-                value={draft.owner.facebook} disabled={!writable || busy} onChange={(t) => setOwner('facebook', t)} />
-              <OwnerField id="owner-messenger" label="Messenger link" type="url"
-                placeholder="m.me/yourpage" maxLength={MAX_LINK_LENGTH}
-                hint="An m.me or messenger.com link to your page. It is saved as an https:// link."
-                value={draft.owner.messenger} disabled={!writable || busy} onChange={(t) => setOwner('messenger', t)} />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+              <Card title="Upgrade contact" subtitle="Shown in the app when someone hits a limit and an upgrade would help.">
+                <TextArea id="contact-en" label="English" lang="en" rows={3} maxLength={MAX_CONTACT_LENGTH}
+                  value={draft.contact.en} onChange={(e) => setContact('en', e.target.value)}
+                  hint={`${draft.contact.en.length}/${MAX_CONTACT_LENGTH} characters`} />
+                <TextArea id="contact-my" label="Myanmar" lang="my" rows={3} maxLength={MAX_CONTACT_LENGTH}
+                  value={draft.contact.my} onChange={(e) => setContact('my', e.target.value)}
+                  hint={`${draft.contact.my.length}/${MAX_CONTACT_LENGTH} characters`} />
+              </Card>
+              <Card title="Your contact details" subtitle="Shown next to the upgrade message, and in the notice a person gets when you close their upgrade request. Leave one empty to hide it.">
+                <TextField id="owner-email" label="Email" type="email" placeholder="you@example.com" maxLength={254}
+                  value={draft.owner.email} onChange={(e) => setOwner('email', e.target.value)} />
+                <TextField id="owner-viber" label="Viber" type="tel" placeholder="09 123 456 789" maxLength={30}
+                  hint="With the country code, like +959123456789. A Myanmar number starting with 09 is converted to +959…"
+                  value={draft.owner.viber} onChange={(e) => setOwner('viber', e.target.value)} />
+                <TextField id="owner-telegram" label="Telegram" placeholder="09 123 456 789 or @yourname" maxLength={64}
+                  hint="A number with the country code (09… becomes +959…, t.me/+959… works too), or a username like @yourname or t.me/yourname"
+                  value={draft.owner.telegram} onChange={(e) => setOwner('telegram', e.target.value)} />
+                <TextField id="owner-facebook" label="Facebook page link" type="url" placeholder="facebook.com/yourpage" maxLength={MAX_LINK_LENGTH}
+                  hint="A facebook.com, fb.com or fb.me link to your page. It is saved as an https:// link."
+                  value={draft.owner.facebook} onChange={(e) => setOwner('facebook', e.target.value)} />
+                <TextField id="owner-messenger" label="Messenger link" type="url" placeholder="m.me/yourpage" maxLength={MAX_LINK_LENGTH}
+                  hint="An m.me or messenger.com link to your page. It is saved as an https:// link."
+                  value={draft.owner.messenger} onChange={(e) => setOwner('messenger', e.target.value)} />
+              </Card>
             </div>
           </fieldset>
-
-          {writable && (
-            <div className="space-y-3 mb-6">
-              {problems.length > 0 && (
-                <div className="p-3 bg-gold-container text-gold rounded-xl text-xs font-medium space-y-1">
-                  {problems.map((p, i) => (
-                    <div key={i} className="flex items-start gap-1.5 min-w-0">
-                      <AlertTriangle size={14} className="flex-shrink-0 mt-px" />
-                      <span className="min-w-0 break-words">{p}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  variant="primary"
-                  icon={Save}
-                  busy={busy}
-                  onClick={handleSave}
-                  disabled={busy || changes.length === 0 || problems.length > 0}
-                >
-                  Save
-                </Button>
-                {dirty && !busy && <span className="text-xs text-muted">Unsaved changes</span>}
-              </div>
-            </div>
-          )}
-
-          {message?.errors?.length > 0 && (
-            <div role="alert" className="mb-6 p-3 bg-red-container text-red-deep rounded-xl text-xs font-medium space-y-1">
-              {message.errors.map((e, i) => (
-                <div key={i} className="flex items-start gap-1.5 min-w-0">
-                  <AlertCircle size={14} className="flex-shrink-0 mt-px" />
-                  <span className="min-w-0 break-words">{e}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </>
       )}
     </div>

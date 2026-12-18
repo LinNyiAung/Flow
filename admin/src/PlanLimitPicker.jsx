@@ -1,0 +1,140 @@
+import { useState, useRef, useEffect, useLayoutEffect, useId } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, Hash, Lock } from 'lucide-react';
+import { Button, Segmented, TextField, cx } from './kit';
+import { planLabel } from './planLabels';
+
+const OPTIONS = [
+  { mode: 'locked', icon: Lock, title: 'Locked', hint: (plan) => `${planLabel(plan)} people can\u2019t use it` },
+  { mode: 'included', icon: Check, title: 'Included', hint: () => 'No limit, still counts toward the cost cap' },
+  { mode: 'counted', icon: Hash, title: 'Counted', hint: () => 'A set number each week or month' },
+];
+const WIDTH = 320;
+const GAP = 6;
+
+/**
+ * The small panel that opens under a limit cell (the design's PickerPlanLimit): pick Locked / Included / Counted,
+ * and for Counted how many and per week or month. Nothing changes until Done; Cancel, Escape and a press outside
+ * leave the limit as it was. `blockedModes` are the modes that cannot be chosen (Advanced chat while Chat is locked).
+ * It is placed with fixed positioning from the button's box, so a table that scrolls sideways cannot clip it.
+ */
+export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = [], note, onDone, onCancel }) => {
+  const [draft, setDraft] = useState(lim);
+  const [pos, setPos] = useState(null);
+  const panelRef = useRef(null);
+  const titleId = useId();
+
+  const place = () => {
+    const anchor = anchorRef.current;
+    const panel = panelRef.current;
+    if (!anchor || !panel) return;
+    const r = anchor.getBoundingClientRect();
+    const width = Math.min(WIDTH, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+    const below = r.bottom + GAP;
+    const tall = panel.offsetHeight;
+    const top = below + tall > window.innerHeight - 8 && r.top - GAP - tall > 8 ? r.top - GAP - tall : below;
+    setPos({ top, left, width });
+  };
+
+  useLayoutEffect(() => {
+    place();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.mode]);
+
+  useEffect(() => {
+    const onScroll = () => place();
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } };
+    const onDown = (e) => {
+      if (panelRef.current?.contains(e.target) || anchorRef.current?.contains(e.target)) return;
+      onCancel();
+    };
+    window.addEventListener('resize', onScroll);
+    window.addEventListener('scroll', onScroll, true);
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    panelRef.current?.querySelector('[aria-checked="true"]')?.focus();
+    return () => {
+      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const counted = draft.mode === 'counted';
+  const canDone = !counted || draft.quota !== '';
+
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-labelledby={titleId}
+      style={pos ? { top: pos.top, left: pos.left, width: pos.width } : { top: 0, left: 0, width: WIDTH, visibility: 'hidden' }}
+      className="fixed z-[70] flex flex-col gap-1.5 p-2 rounded-2xl bg-card text-ink border border-line shadow-[0_12px_32px_rgba(16,24,21,0.18)] box-border"
+    >
+      <div id={titleId} className="px-2 pt-1 text-xs font-bold text-muted">{title}</div>
+      <div role="radiogroup" aria-label={title} className="flex flex-col gap-0.5">
+        {OPTIONS.map((opt) => {
+          const { mode, title: name, hint } = opt;
+          const Icon = opt.icon;
+          const on = draft.mode === mode;
+          const blocked = blockedModes.includes(mode);
+          return (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={blocked}
+              onClick={() => setDraft((d) => ({ ...d, mode }))}
+              className={cx(
+                'flex items-center gap-3 px-2.5 py-2 rounded-xl border-0 text-left cursor-pointer transition-colors',
+                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade disabled:opacity-50 disabled:cursor-not-allowed',
+                on ? 'bg-jade-container' : 'bg-transparent hover:bg-hover',
+              )}
+            >
+              <span aria-hidden="true" className={cx('w-8 h-8 rounded-lg inline-flex items-center justify-center flex-shrink-0', on ? 'bg-card text-jade' : 'bg-page text-body')}>
+                <Icon size={16} />
+              </span>
+              <span className="flex flex-col min-w-0">
+                <b className={cx('text-sm', on ? 'text-jade' : 'text-ink')}>{name}</b>
+                <span className="text-xs text-muted">{hint(plan)}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {note && <p className="m-0 px-2.5 text-xs text-gold">{note}</p>}
+      {counted && (
+        <div className="flex flex-wrap items-end gap-3 px-2.5 py-1">
+          <TextField
+            id={`${titleId}-quota`}
+            label="How many"
+            inputMode="numeric"
+            maxLength={10}
+            placeholder="0"
+            value={draft.quota}
+            className="!w-24"
+            onChange={(e) => setDraft((d) => ({ ...d, quota: e.target.value.replace(/\D/g, '') }))}
+          />
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-bold text-body">Per</span>
+            <Segmented
+              label="Per"
+              value={draft.period}
+              onChange={(period) => setDraft((d) => ({ ...d, period }))}
+              options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]}
+            />
+          </div>
+        </div>
+      )}
+      <div className="flex justify-end gap-2 px-1 pb-1 pt-1">
+        <Button size="sm" onClick={onCancel}>Cancel</Button>
+        <Button size="sm" variant="primary" disabled={!canDone} onClick={() => onDone(draft)}>Done</Button>
+      </div>
+    </div>,
+    document.body,
+  );
+};
