@@ -1,8 +1,71 @@
-import { Search, Crown, Eye, RefreshCw } from 'lucide-react';
-import { PLAN_BADGE, planLabel } from './planLabels';
+import { ChevronDown, ChevronRight, Eye, RefreshCw, Search, Users } from 'lucide-react';
+import { planLabel, PLAN_TONE } from './planLabels';
+import {
+  Badge, Button, Card, DataTable, EmptyState, IconButton, PageHeader, Segmented, Skeleton, cx, inputClass, selectClass,
+} from './kit';
 
 const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+
+const PLAN_OPTIONS = [
+  { value: '', label: 'All plans' },
+  { value: 'free', label: 'Free' },
+  { value: 'plus', label: 'Plus' },
+  { value: 'pro', label: 'Pro' },
+];
+
+const initials = (name) => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
+};
+
+// The plan the user has now: an expired Plus reads Free (the stored plan is only rewritten by the hourly expiry job).
+const currentPlan = (user) => user.effective_plan ?? user.subscription_type ?? 'free';
+const expiredNote = (user) => (user.effective_plan === 'free' && user.subscription_type !== 'free' ? `${planLabel(user.subscription_type)} expired` : '');
+
+function Avatar({ name }) {
+  return (
+    <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">
+      {initials(name)}
+    </span>
+  );
+}
+
+function PlanBadge({ user }) {
+  const plan = currentPlan(user);
+  return <Badge tone={PLAN_TONE[plan] ?? 'blue'}>{planLabel(plan)}</Badge>;
+}
+
+function FilterSelect({ label, value, onChange, className, children }) {
+  return (
+    <div className={cx('relative min-w-0', className)}>
+      <select value={value} onChange={onChange} aria-label={label} className={cx(selectClass, 'cursor-pointer')}>{children}</select>
+      <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+    </div>
+  );
+}
+
+// The loading look (UsersLoading): the table's rows as grey shapes, cards on a phone.
+function UsersSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading people" className="flex flex-col">
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 px-4 py-3 border-b border-line-soft last:border-b-0">
+          <Skeleton className="w-8 h-8 !rounded-full flex-shrink-0" />
+          <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+            <Skeleton className="h-3 w-2/5 max-w-[180px]" />
+            <Skeleton className="h-3 w-3/5 max-w-[240px]" />
+          </div>
+          <Skeleton className="h-[22px] w-12 hidden md:block" />
+          <Skeleton className="h-3 w-24 hidden md:block" />
+          <Skeleton className="h-3 w-16 hidden md:block" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 // The Users tab. The Dashboard owns the data, the draft inputs and the applied filters (its loader keys on them);
 // this component only draws them and reports changes.
@@ -13,124 +76,156 @@ export default function UsersList({
   onSearch, onReset, onOpenUser,
 }) {
   return (
-    <div className="animate-slideIn">
-      <div className="mb-6 md:mb-8 mt-2 md:mt-0">
-        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">User Management</h1>
-        <p className="text-slate-400 font-medium text-sm md:text-base">
-          {writable ? 'Manage user accounts and subscriptions' : 'View user accounts and subscriptions (read-only)'}
-        </p>
+    <div className="flex flex-col gap-6">
+      <div className="hidden md:block">
+        <PageHeader
+          group="People"
+          title="Users"
+          description={writable ? 'Manage user accounts and subscriptions' : 'View user accounts and subscriptions (read-only)'}
+        />
       </div>
-      <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-4 md:p-6 rounded-2xl border border-white/5 mb-6 flex flex-col md:flex-row gap-4">
-        <div className="flex-1">
-          <input type="text" placeholder="Search by name or email..." value={searchQuery}
-            onChange={(e) => onSearchQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onSearch(); }}
-            className="w-full px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500/50" />
+
+      <Card padded={false}>
+        <div className="p-4 flex flex-col gap-3 border-b border-line">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 basis-[240px] min-w-0">
+              <Search size={17} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+              <input
+                type="text"
+                aria-label="Search by name or email"
+                placeholder="Search by name or email"
+                value={searchQuery}
+                onChange={(e) => onSearchQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') onSearch(); }}
+                className={cx(inputClass, '!rounded-full !pl-[38px]')}
+              />
+            </div>
+            <Segmented label="Subscription" options={PLAN_OPTIONS} value={subscriptionFilter} onChange={onSubscriptionFilter} />
+            <FilterSelect label="Suspended filter" value={statusDraft} onChange={(e) => onStatusDraft(e.target.value)} className="flex-1 basis-[150px] md:flex-none md:w-[170px]">
+              <option value="">All accounts</option>
+              <option value="active">Not suspended</option>
+              <option value="suspended">Suspended</option>
+            </FilterSelect>
+            <FilterSelect label="Sort" value={sortDraft} onChange={(e) => onSortDraft(e.target.value)} className="flex-1 basis-[150px] md:flex-none md:w-[190px]">
+              <option value="newest">Newest joined</option>
+              <option value="oldest">Oldest joined</option>
+              <option value="last_active">Last active</option>
+              <option value="ai_cost">AI cost this month</option>
+            </FilterSelect>
+            <Button variant="primary" icon={Search} onClick={onSearch}>Search</Button>
+            <IconButton label="Clear filters and reload" icon={RefreshCw} onClick={onReset} className={loading ? '[&>svg]:animate-spin' : ''} />
+          </div>
+          {!loading && (
+            <div className="text-[13px] text-muted">
+              Showing <b className="text-ink">{fmtNum(users.length)}</b> {users.length === 1 ? 'person' : 'people'}
+            </div>
+          )}
         </div>
-        <div className="flex gap-4">
-          <select value={subscriptionFilter} onChange={(e) => onSubscriptionFilter(e.target.value)}
-            className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
-            <option value="">All Subscriptions</option>
-            <option value="free">Free</option>
-            <option value="plus">Plus</option>
-            <option value="pro">Pro</option>
-          </select>
-          <select value={sortDraft} onChange={(e) => onSortDraft(e.target.value)} aria-label="Sort"
-            className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
-            <option value="newest">Newest joined</option>
-            <option value="oldest">Oldest joined</option>
-            <option value="last_active">Last active</option>
-            <option value="ai_cost">AI cost this month</option>
-          </select>
-          <select value={statusDraft} onChange={(e) => onStatusDraft(e.target.value)} aria-label="Suspended filter"
-            className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
-            <option value="">All accounts</option>
-            <option value="active">Not suspended</option>
-            <option value="suspended">Suspended</option>
-          </select>
-          <button onClick={onSearch} className="px-6 py-3.5 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl text-white text-[15px] font-semibold flex items-center gap-2 hover:-translate-y-0.5 transition-transform">
-            <Search size={18} /><span className="hidden md:inline">Search</span>
-          </button>
-          <button onClick={onReset} title="Clear filters and reload"
-            className="px-4 py-3.5 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 text-[15px] font-semibold flex items-center gap-2 hover:bg-slate-500/30 transition-colors">
-            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-          </button>
-        </div>
-      </div>
-      <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 overflow-hidden">
+
         {loading ? (
-          <div className="p-16 flex items-center justify-center"><RefreshCw size={28} className="animate-spin text-blue-500" /></div>
+          <UsersSkeleton />
+        ) : users.length === 0 ? (
+          !tabError && (
+            <div className="p-4">
+              <EmptyState icon={Users} title="No users found" text="Try a different search or clear the filters." />
+            </div>
+          )
         ) : (
           <>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse min-w-[1100px]">
+            {/* Wide screens: the table. */}
+            <div className="hidden md:block">
+              <DataTable minWidth={1060} aria-label="Users">
                 <thead>
-                  <tr className="bg-slate-900/50 border-b border-white/5">
-                    {['User', 'Subscription', 'Activity', 'Last active', 'Language', 'AI cost (this month, UTC)', 'Joined', 'Actions'].map((header, i) => (
-                      <th key={header} className={`px-6 py-4 text-left text-slate-400 text-xs font-semibold tracking-wider uppercase ${i === 7 ? 'text-center' : ''}`}>{header}</th>
+                  <tr>
+                    {['User', 'Subscription', 'Activity', 'Last active', 'Language', 'AI cost (this month, UTC)'].map((h) => (
+                      <th key={h} scope="col" className={h.startsWith('AI cost') ? '!text-right' : undefined}>{h}</th>
                     ))}
+                    <th scope="col">Joined</th>
+                    <th scope="col" className="!text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {users.map((user, index) => (
-                    <tr key={user.id} className="border-b border-white/5 hover:bg-slate-800/50 transition-all duration-200 animate-slideIn" style={{ animationDelay: `${Math.min(index, 20) * 50}ms` }}>
-                      <td className="px-6 py-5">
-                        <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md">{(user.name || '?').charAt(0).toUpperCase()}</div>
-                          <div>
-                            <div className="text-[15px] font-semibold text-slate-100 mb-1">
-                              {user.name}
-                              {user.suspended && <span className="ml-2 px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-red-500/15 border-red-500/30 text-red-300">Suspended</span>}
-                            </div>
-                            <div className="text-xs text-slate-400">{user.email}</div>
+                  {users.map((user) => (
+                    <tr key={user.id}>
+                      <td>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar name={user.name} />
+                          <div className="flex flex-col gap-px min-w-0">
+                            <span className="font-bold text-ink flex items-center gap-1.5 min-w-0">
+                              <span className="truncate max-w-[220px]">{user.name}</span>
+                              {user.suspended && <Badge tone="red">Suspended</Badge>}
+                            </span>
+                            <span className="text-xs text-muted truncate max-w-[260px]">{user.email}</span>
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-5">
-                        {/* The plan the user has now: an expired Plus reads Free (the stored plan is only rewritten by the hourly expiry job). */}
-                        <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border ${PLAN_BADGE[user.effective_plan ?? user.subscription_type] ?? PLAN_BADGE.free}`}>
-                          {(user.effective_plan ?? user.subscription_type) !== 'free' && <Crown size={14} />}
-                          {String(user.effective_plan ?? user.subscription_type ?? 'free').toUpperCase()}
+                      <td>
+                        <PlanBadge user={user} />
+                        {expiredNote(user) && <div className="text-xs text-muted mt-1">{expiredNote(user)}</div>}
+                      </td>
+                      <td>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-semibold text-ink">{fmtNum(user.total_transactions)} transactions</span>
+                          <span className="text-xs text-muted">{fmtNum(user.total_goals)} goals · {fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}</span>
                         </div>
-                        {user.effective_plan === 'free' && user.subscription_type !== 'free' && (
-                          <div className="text-[11px] text-slate-500 mt-1">{planLabel(user.subscription_type)} expired</div>
-                        )}
                       </td>
-                      <td className="px-6 py-5">
-                        <div className="text-sm text-slate-300 mb-1">{fmtNum(user.total_transactions)} transactions</div>
-                        <div className="text-xs text-slate-500">{fmtNum(user.total_goals)} goals</div>
-                        <div className="text-xs text-slate-500">{fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}</div>
-                      </td>
-                      <td className="px-6 py-5 text-sm text-slate-400">
-                        {user.last_active ? new Date(user.last_active).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Never'}
-                      </td>
-                      <td className="px-6 py-5 text-sm text-slate-400">{user.language ? String(user.language).toUpperCase() : ''}</td>
-                      <td className="px-6 py-5 text-sm text-slate-300">{fmtUsd(user.ai_cost_month)}</td>
-                      <td className="px-6 py-5 text-sm text-slate-400">
-                        {user.created_at ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                      </td>
-                      <td className="px-6 py-5 text-center">
-                        <button onClick={() => onOpenUser(user)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-500/15 border border-blue-500/30 rounded-lg text-blue-400 text-[13px] font-semibold hover:bg-blue-500/25 transition-colors">
-                          <Eye size={14} /> View
-                        </button>
+                      <td className="whitespace-nowrap">{user.last_active ? fmtDate(user.last_active) : 'Never'}</td>
+                      <td>{user.language ? String(user.language).toUpperCase() : ''}</td>
+                      <td className="text-right">{fmtUsd(user.ai_cost_month)}</td>
+                      <td className="whitespace-nowrap">{fmtDate(user.created_at)}</td>
+                      <td className="text-center">
+                        <Button size="sm" icon={Eye} onClick={() => onOpenUser(user)} aria-label={`View ${user.name || user.email || 'user'}`}>View</Button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </DataTable>
             </div>
-            {users.length === 0 && !tabError && <div className="p-16 text-center text-slate-400">No users found</div>}
+
+            {/* Phones: one card per person (PhoneUsers). */}
+            <ul className="md:hidden list-none m-0 p-3 flex flex-col gap-2.5">
+              {users.map((user) => (
+                <li key={user.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenUser(user)}
+                    aria-label={`View ${user.name || user.email || 'user'}`}
+                    className="w-full flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line text-left cursor-pointer min-w-0 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Avatar name={user.name} />
+                      <span className="flex flex-col gap-px min-w-0 flex-1">
+                        <span className="font-bold text-ink truncate">{user.name}</span>
+                        <span className="text-xs text-muted truncate">{user.email}</span>
+                      </span>
+                      <ChevronRight size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />
+                    </span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+                      <PlanBadge user={user} />
+                      {user.suspended && <Badge tone="red">Suspended</Badge>}
+                      {expiredNote(user) && <span className="text-xs">{expiredNote(user)}</span>}
+                      <span className="ml-auto text-right">
+                        {user.last_active ? `Active ${fmtDate(user.last_active)}` : 'Never active'} · AI {fmtUsd(user.ai_cost_month)}
+                      </span>
+                    </span>
+                    <span className="text-xs text-muted">
+                      {fmtNum(user.total_transactions)} transactions · {fmtNum(user.total_goals)} goals · {fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}
+                      {user.language ? ` · ${String(user.language).toUpperCase()}` : ''}
+                      {user.created_at ? ` · Joined ${fmtDate(user.created_at)}` : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
             {hasMore && (
-              <div className="p-4 border-t border-white/5 flex justify-center">
-                <button onClick={onLoadMore} disabled={loadingMore}
-                  className="px-5 py-2.5 bg-slate-700/50 border border-white/10 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-700 transition-colors flex items-center gap-2 disabled:opacity-50">
-                  {loadingMore && <RefreshCw size={14} className="animate-spin" />}
-                  Load more ({users.length} shown)
-                </button>
+              <div className="p-3.5 border-t border-line flex justify-center">
+                <Button size="sm" busy={loadingMore} onClick={onLoadMore}>Load more ({users.length} shown)</Button>
               </div>
             )}
           </>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

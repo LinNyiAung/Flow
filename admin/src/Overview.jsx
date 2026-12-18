@@ -1,63 +1,108 @@
-import {
-  Users, Activity, TrendingUp, Crown, Zap, RefreshCw, DollarSign, Target, ArrowUpCircle,
-} from 'lucide-react';
+import { ArrowUpCircle, ChevronRight, RefreshCw } from 'lucide-react';
 import Trends from './Trends';
+import { Card, IconButton, PageHeader, Skeleton, StatCard } from './kit';
+import { fmtYangonDay, greetingFor, yangonHour } from './yangonTime';
 
 const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 
-// The Overview tab: today's numbers and the trend charts. The Dashboard loads `stats` and `systemStats`.
-export default function Overview({ token, stats, systemStats, loading, adminName }) {
-  if (loading && !(stats && systemStats)) {
-    return <div className="p-20 flex items-center justify-center"><RefreshCw size={32} className="animate-spin text-blue-500" /></div>;
-  }
-  if (!(stats && systemStats)) return null;
+const GRID = 'grid grid-cols-2 gap-2.5 md:gap-4 md:grid-cols-[repeat(auto-fit,minmax(210px,1fr))]';
+
+function OverviewSkeleton() {
   return (
-    <div className="animate-slideIn">
-      <div className="mb-8 mt-2 md:mt-0">
-        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Dashboard Overview</h1>
-        <p className="text-slate-400 font-medium text-sm md:text-base">Welcome back, {adminName}. Here's what's happening today.</p>
+    <div className={GRID} aria-busy="true" aria-label="Loading the overview">
+      {Array.from({ length: 8 }, (_, i) => (
+        <StatCard key={i} label={<Skeleton className="h-3 w-1/2" />} value={<Skeleton className="h-7 w-2/5" />} />
+      ))}
+    </div>
+  );
+}
+
+// The Overview tab: what needs an answer, today's numbers and the trend charts.
+// The Dashboard loads `stats` and `systemStats` and passes them in.
+export default function Overview({ token, stats, systemStats, loading, adminName, onReload, onOpenRequests }) {
+  const hasData = Boolean(stats && systemStats);
+  const header = (
+    <PageHeader
+      title={hasData ? `${greetingFor(yangonHour())}, ${String(adminName).split(' ')[0]}` : 'Overview'}
+      description={hasData ? `${fmtYangonDay()} · Yangon time. Here is what needs you first, then how the app is doing.` : undefined}
+      actions={<IconButton label="Reload" icon={RefreshCw} onClick={onReload} />}
+    />
+  );
+
+  if (!hasData) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        {loading && <OverviewSkeleton />}
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8 md:mb-10">
-        {[
-          { label: 'Total Users', value: stats.total_users, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-          { label: 'Free Users', value: stats.free_users, icon: Users, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-          { label: 'Plus Users', value: stats.plus_users, icon: Crown, color: 'text-amber-500', bg: 'bg-amber-500/10' },
-          { label: 'Pro Users', value: stats.pro_users, icon: Crown, color: 'text-violet-400', bg: 'bg-violet-500/10' },
-          { label: 'Paid Users (Plus + Pro)', value: stats.paid_users, icon: Crown, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-          { label: 'Active (7 days)', value: stats.active_users_last_7_days, icon: Activity, color: 'text-violet-500', bg: 'bg-violet-500/10' },
-          { label: 'New Users (30d)', value: stats.new_users_last_30_days, icon: TrendingUp, color: 'text-pink-500', bg: 'bg-pink-500/10' },
-          { label: 'Total Transactions', value: stats.total_transactions, icon: DollarSign, color: 'text-cyan-500', bg: 'bg-cyan-500/10' },
-          { label: 'Total Goals', value: stats.total_goals, icon: Target, color: 'text-orange-500', bg: 'bg-orange-500/10' },
-          { label: 'Active Today', value: systemStats.active_users_today, icon: Zap, color: 'text-yellow-500', bg: 'bg-yellow-500/10' },
-          { label: 'Pending Upgrade Requests', value: systemStats.pending_upgrade_requests, icon: ArrowUpCircle, color: 'text-amber-400', bg: 'bg-amber-500/10' },
-        ].map((stat, index) => (
-          <div key={stat.label} className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-5 md:p-7 rounded-2xl border border-white/5 shadow-xl hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 animate-slideIn" style={{ animationDelay: `${index * 100}ms` }}>
-            <div className="flex justify-between items-start mb-4 md:mb-5">
-              <div className={`w-12 h-12 md:w-14 md:h-14 ${stat.bg} rounded-2xl flex items-center justify-center`}>
-                <stat.icon size={24} className={`md:w-7 md:h-7 ${stat.color}`} strokeWidth={2} />
-              </div>
-            </div>
-            <div className="text-3xl md:text-4xl font-bold text-slate-100 mb-2">{fmtNum(stat.value)}</div>
-            <div className="text-sm text-slate-400 font-medium">{stat.label}</div>
-          </div>
-        ))}
+    );
+  }
+
+  const pending = Number(systemStats.pending_upgrade_requests) || 0;
+  const cards = [
+    { label: 'Total Users', value: stats.total_users },
+    { label: 'Active Today', value: systemStats.active_users_today },
+    { label: 'Active (7 days)', value: stats.active_users_last_7_days },
+    { label: 'New Users (30d)', value: stats.new_users_last_30_days },
+    { label: 'Free Users', value: stats.free_users },
+    { label: 'Plus Users', value: stats.plus_users },
+    { label: 'Pro Users', value: stats.pro_users },
+    { label: 'Paid Users (Plus + Pro)', value: stats.paid_users },
+    { label: 'Total Transactions', value: stats.total_transactions },
+    { label: 'Total Goals', value: stats.total_goals },
+  ];
+  const recent = [
+    { label: 'New Today', value: systemStats.new_users_today },
+    { label: 'New This Week', value: systemStats.new_users_this_week },
+    { label: 'New This Month', value: systemStats.new_users_this_month },
+    { label: 'Active This Week', value: systemStats.active_users_this_week },
+  ];
+
+  return (
+    <div className="flex flex-col gap-6">
+      {header}
+
+      <div className="flex flex-col gap-2.5">
+        <h2 className="m-0 text-sm font-extrabold text-ink">Needs attention</h2>
+        <div className="grid grid-cols-1 md:grid-cols-[repeat(auto-fit,minmax(210px,1fr))] md:gap-4">
+          <button
+            type="button"
+            onClick={onOpenRequests}
+            className="flex items-center gap-3 md:flex-col md:items-stretch md:gap-2.5 p-3.5 md:p-4 rounded-[14px] md:rounded-2xl bg-card border border-line text-left cursor-pointer min-w-0 shadow-[0_1px_2px_rgba(16,24,21,0.05)] hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+          >
+            <span className="flex items-center justify-between md:w-full flex-shrink-0">
+              <span className="w-9 h-9 md:w-[34px] md:h-[34px] rounded-[10px] bg-gold-container text-gold inline-flex items-center justify-center">
+                <ArrowUpCircle size={18} aria-hidden="true" />
+              </span>
+              <ChevronRight size={18} aria-hidden="true" className="hidden md:block text-muted" />
+            </span>
+            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+              <span className="flex items-baseline gap-2">
+                <span className="text-[26px] leading-tight font-extrabold text-ink tabular-nums">{fmtNum(pending)}</span>
+                <span className="text-[15px] md:text-sm font-bold text-ink">{pending === 1 ? 'upgrade request' : 'upgrade requests'}</span>
+              </span>
+              <span className="text-[13px] text-muted">{pending > 0 ? 'Waiting for an answer' : 'Nothing is waiting'}</span>
+            </span>
+            <ChevronRight size={18} aria-hidden="true" className="md:hidden flex-shrink-0 text-muted" />
+          </button>
+        </div>
       </div>
-      <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-6 md:p-8 rounded-2xl border border-white/5">
-        <h2 className="text-xl md:text-2xl font-bold mb-6 text-slate-100">Recent Activity</h2>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-          {[
-            { label: 'New Today', value: systemStats.new_users_today, color: 'text-blue-500' },
-            { label: 'New This Week', value: systemStats.new_users_this_week, color: 'text-violet-500' },
-            { label: 'New This Month', value: systemStats.new_users_this_month, color: 'text-pink-500' },
-            { label: 'Active This Week', value: systemStats.active_users_this_week, color: 'text-emerald-500' },
-          ].map((item) => (
-            <div key={item.label}>
-              <div className="text-xs md:text-sm text-slate-400 mb-2">{item.label}</div>
-              <div className={`text-2xl md:text-3xl font-bold ${item.color}`}>{fmtNum(item.value)}</div>
+
+      <div className={GRID}>
+        {cards.map((c) => <StatCard key={c.label} label={c.label} value={fmtNum(c.value)} />)}
+      </div>
+
+      <Card title="Recent Activity">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-5">
+          {recent.map((r) => (
+            <div key={r.label} className="flex flex-col gap-1 min-w-0">
+              <div className="text-[13px] font-semibold text-body">{r.label}</div>
+              <div className="text-[28px] leading-tight font-extrabold tracking-[-0.5px] text-ink tabular-nums">{fmtNum(r.value)}</div>
             </div>
           ))}
         </div>
-      </div>
+      </Card>
+
       <Trends token={token} />
     </div>
   );

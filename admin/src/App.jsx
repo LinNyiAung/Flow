@@ -337,7 +337,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
         {/* Overview Tab */}
         {activeTab === 'overview' && (
-          <Overview token={token} stats={stats} systemStats={systemStats} loading={loading} adminName={adminName} />
+          <Overview token={token} stats={stats} systemStats={systemStats} loading={loading} adminName={adminName}
+            onReload={reload} onOpenRequests={() => handleNavClick('upgrade-requests')} />
         )}
 
         {/* App Versions Tab */}
