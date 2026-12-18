@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, AlertCircle, AlertTriangle, Save, RotateCcw, Play } from 'lucide-react';
+import { AlertCircle, AlertTriangle, RotateCcw } from 'lucide-react';
 import { getPersona, savePersona, resetPersona, tryPersona, errorMessage, canWrite, ApiError } from './api';
 import { useConfirm, useNotify } from './ui';
-import { Badge, Button, Card, ErrorState, IconButton, PageHeader, Skeleton, TextArea, TextField, cx } from './kit';
+import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Segmented, Skeleton, TextArea, TextField, cx } from './kit';
+import mascotUrl from './assets/ko-toe-pwar.svg';
 
 const FALLBACK_MAX = 1500;
 
@@ -10,6 +11,7 @@ const CARDS = [
   {
     which: 'personality',
     title: 'Personality',
+    blurb: 'Who he is and how he talks to people.',
     usedIn: 'Chat and every report',
     saveTitle: "Save Ko Toe Pwar's personality?",
     resetTitle: "Reset Ko Toe Pwar's personality?",
@@ -17,6 +19,7 @@ const CARDS = [
   {
     which: 'myanmar',
     title: 'How he speaks Myanmar',
+    blurb: 'Rules for Myanmar replies.',
     usedIn: 'Chat and the Myanmar version of every report',
     saveTitle: 'Save how he speaks Myanmar?',
     resetTitle: 'Reset how he speaks Myanmar?',
@@ -112,15 +115,19 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
   return (
     <Card
       title={spec.title}
-      actions={override && <Badge tone="gold">Changed from the original</Badge>}
+      subtitle={`${spec.blurb} Used in: ${spec.usedIn}.`}
+      actions={(override || (writable && dirty && !busy)) && (
+        <>
+          {override && <Badge tone="gold">Changed from the original</Badge>}
+          {writable && dirty && !busy && <Badge tone="blue">Unsaved</Badge>}
+        </>
+      )}
     >
-      <p className="m-0 -mt-2 text-[13px] text-muted">Used in: {spec.usedIn}</p>
-
       <div className="flex flex-col gap-1.5 min-w-0">
         <TextArea id={id} aria-label={spec.title} rows={10} value={value} readOnly={!writable || busy}
           onChange={(e) => onValue(spec.which, e.target.value)} />
         <div className={cx('text-xs', tooLong ? 'text-red font-semibold' : 'text-muted')}>
-          {value.length.toLocaleString()} / {max.toLocaleString()}
+          {value.length.toLocaleString()} of {max.toLocaleString()} characters
         </div>
       </div>
 
@@ -158,15 +165,15 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
 
       {writable && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" size="sm" icon={Save} busy={busy} onClick={save} disabled={!dirty || empty || tooLong}>
-            Save
-          </Button>
           {override && (
             <Button size="sm" icon={RotateCcw} onClick={reset} disabled={busy}>
               Reset to original
             </Button>
           )}
-          {dirty && !busy && <Badge tone="blue">Unsaved</Badge>}
+          <span className="flex-1" />
+          <Button variant="primary" busy={busy} onClick={save} disabled={!dirty || empty || tooLong}>
+            Save
+          </Button>
         </div>
       )}
     </Card>
@@ -210,49 +217,37 @@ const TryIt = ({ token, personality, myanmar }) => {
   };
 
   return (
-    <Card title="Try it">
-      <div role="group" aria-label="What to try" className="flex flex-wrap gap-1.5">
-        {[{ id: 'chat', label: 'Chat' }, { id: 'report', label: 'Weekly report' }].map((o) => (
-          <button key={o.id} type="button" aria-pressed={kind === o.id} onClick={() => setKind(o.id)} disabled={running}
-            className={cx(
-              'h-8 px-3 rounded-lg border text-[13px] font-semibold whitespace-nowrap disabled:opacity-60',
-              'focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade',
-              kind === o.id
-                ? 'bg-jade-fill border-jade-fill text-on-jade'
-                : 'bg-card border-outline text-ink hover:bg-hover',
-            )}>
-            {o.label}
-          </button>
-        ))}
-      </div>
+    <Card title="Try it" subtitle="Uses the texts in the two boxes, saved or not. Each try costs a fraction of a cent.">
+      <Segmented label="What to try" value={kind} className="self-start"
+        options={[{ value: 'chat', label: 'Chat' }, { value: 'report', label: 'Weekly report' }]}
+        onChange={(v) => { if (!running) setKind(v); }} />
 
-      {kind === 'chat' && (
-        <TextField type="text" aria-label="Question" placeholder="How am I doing this month?" value={question}
-          onChange={(e) => setQuestion(e.target.value)} disabled={running}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !running) run(); }} />
-      )}
-
-      <div className="flex flex-col items-start gap-2">
-        <Button variant="primary" icon={running ? undefined : Play} busy={running} onClick={run}>
-          {running ? 'Trying...' : 'Try it'}
+      <div className="flex flex-wrap items-end gap-2">
+        {kind === 'chat' && (
+          <TextField type="text" label="Question" placeholder="How am I doing this month?" value={question}
+            onChange={(e) => setQuestion(e.target.value)} disabled={running} className="flex-[1_1_200px]"
+            onKeyDown={(e) => { if (e.key === 'Enter' && !running) run(); }} />
+        )}
+        <Button variant="primary" busy={running} onClick={run}>
+          {running ? 'Trying...' : kind === 'chat' ? 'Ask' : 'Try it'}
         </Button>
-        <p className="m-0 text-xs text-muted">
-          Uses the texts in the boxes above, saved or not. Each try costs a fraction of a cent.
-        </p>
       </div>
 
       {error && <ErrorLine message={error} />}
 
       {result && !error && (
-        <div>
-          {result.kind === 'chat' ? (
-            <Answer label="Answer" lang={undefined} text={result.answer} />
-          ) : (
-            <div className="grid grid-cols-1 min-[700px]:grid-cols-2 gap-4">
-              <Answer label="English" lang="en" text={result.english} />
-              <Answer label="Myanmar" lang="my" text={result.myanmar} />
-            </div>
-          )}
+        <div className="flex items-start gap-3">
+          <img src={mascotUrl} alt="" width={36} height={36} className="flex-shrink-0 rounded-full mt-1" />
+          <div className="flex-1 min-w-0">
+            {result.kind === 'chat' ? (
+              <Answer label="Answer" lang={undefined} text={result.answer} />
+            ) : (
+              <div className="grid grid-cols-1 gap-4">
+                <Answer label="English" lang="en" text={result.english} />
+                <Answer label="Myanmar" lang="my" text={result.myanmar} />
+              </div>
+            )}
+          </div>
         </div>
       )}
     </Card>
@@ -336,20 +331,38 @@ const KoToePwar = ({ token, adminRole }) => {
       <PageHeader
         group="AI"
         title="Ko Toe Pwar"
-        description={`Edit his personality and how he speaks Myanmar${writable ? '' : ' (read-only)'}. The rules about money and figures stay fixed.`}
-        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reloadAll} className={loading ? '[&>svg]:animate-spin' : ''} />}
+        description={`His personality and how he speaks.${writable ? ' Try a question before you save.' : ''}`}
+        actions={<ReloadButton onClick={reloadAll} loading={loading} />}
       />
 
       {loadError && <ErrorState title={loadError} onRetry={reloadAll} />}
 
       {data && (
-        <div className="flex flex-col gap-6">
-          {CARDS.map((spec) => (
-            <PersonaCard key={spec.which} spec={spec} entry={data.texts[spec.which]} max={data.max || FALLBACK_MAX}
-              value={edit[spec.which].draft} onValue={onValue} writable={writable} token={token}
-              onSaved={onSaved} onReload={reloadOne} />
-          ))}
-          {writable && <TryIt token={token} personality={edit.personality.draft} myanmar={edit.myanmar.draft} />}
+        <div className="flex flex-wrap gap-4 items-start">
+          <div className="flex-[2_1_520px] min-w-0 flex flex-col gap-4">
+            <Card>
+              <div className="flex items-center gap-4">
+                <img src={mascotUrl} alt="Ko Toe Pwar" width={56} height={56} className="flex-shrink-0 rounded-full" />
+                <div className="min-w-0 flex flex-col gap-0.5">
+                  <h2 className="m-0 text-base font-bold text-ink">Ko Toe Pwar</h2>
+                  <p className="m-0 text-[13px] leading-normal text-muted">
+                    The money helper inside the app. These words shape how he answers chat questions and writes every report.
+                    The rules about money and figures stay fixed.
+                  </p>
+                </div>
+              </div>
+            </Card>
+            {CARDS.map((spec) => (
+              <PersonaCard key={spec.which} spec={spec} entry={data.texts[spec.which]} max={data.max || FALLBACK_MAX}
+                value={edit[spec.which].draft} onValue={onValue} writable={writable} token={token}
+                onSaved={onSaved} onReload={reloadOne} />
+            ))}
+          </div>
+          {writable && (
+            <div className="flex-[1_1_320px] min-w-0 flex flex-col gap-4">
+              <TryIt token={token} personality={edit.personality.draft} myanmar={edit.myanmar.draft} />
+            </div>
+          )}
         </div>
       )}
     </div>
