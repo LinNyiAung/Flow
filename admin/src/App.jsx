@@ -1,8 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  Users, Activity, Search, TrendingUp, AlertCircle, Crown, Zap, Eye, RefreshCw,
-  DollarSign, Target, CheckCircle, Clock, ArrowUpCircle,
-} from 'lucide-react';
+import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
 import AIUsageStats from './AIUsageStats';
 import AISettings from './AISettings';
 import PlansSettings from './PlansSettings';
@@ -11,7 +8,8 @@ import Texts from './Texts';
 import Categories from './Categories';
 import KoToePwar from './KoToePwar';
 import Tunables from './Tunables';
-import Trends from './Trends';
+import Overview from './Overview';
+import UsersList from './UsersList';
 import Money from './Money';
 import UpgradeRequests from './UpgradeRequests';
 import AdminLogs from './AdminLogs';
@@ -28,7 +26,6 @@ import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
   canWrite, isSuperAdmin,
 } from './api';
-import { PLAN_BADGE, planLabel } from './planLabels';
 import { Button, ErrorState, TextField } from './kit';
 import { navFor, allPages } from './nav';
 import { shortcutLabel } from './search';
@@ -41,7 +38,6 @@ import { SearchPalette } from './shell/SearchPalette';
 
 const enc = encodeURIComponent;
 const USERS_PAGE_SIZE = 50;
-const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 const SHORTCUT = shortcutLabel(typeof navigator === 'undefined' ? '' : navigator.platform);
 
 // ─── API Service ──────────────────────────────────────────────────────────────
@@ -55,8 +51,6 @@ const api = {
   getSystemStats: (token) => apiRequest('/api/admin/stats/system', { token }),
 };
 
-
-const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
 
 // ─── Login Page ───────────────────────────────────────────────────────────────
 const LoginPage = ({ onLogin, notice }) => {
@@ -342,58 +336,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Overview Tab */}
-        {activeTab === 'overview' && loading && !(stats && systemStats) && (
-          <div className="p-20 flex items-center justify-center"><RefreshCw size={32} className="animate-spin text-blue-500" /></div>
-        )}
-        {activeTab === 'overview' && stats && systemStats && (
-          <div className="animate-slideIn">
-            <div className="mb-8 mt-2 md:mt-0">
-              <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Dashboard Overview</h1>
-              <p className="text-slate-400 font-medium text-sm md:text-base">Welcome back, {adminName}. Here's what's happening today.</p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8 md:mb-10">
-              {[
-                { label: 'Total Users', value: stats.total_users, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-                { label: 'Free Users', value: stats.free_users, icon: Users, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-                { label: 'Plus Users', value: stats.plus_users, icon: Crown, color: 'text-amber-500', bg: 'bg-amber-500/10' },
-                { label: 'Pro Users', value: stats.pro_users, icon: Crown, color: 'text-violet-400', bg: 'bg-violet-500/10' },
-                { label: 'Paid Users (Plus + Pro)', value: stats.paid_users, icon: Crown, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-                { label: 'Active (7 days)', value: stats.active_users_last_7_days, icon: Activity, color: 'text-violet-500', bg: 'bg-violet-500/10' },
-                { label: 'New Users (30d)', value: stats.new_users_last_30_days, icon: TrendingUp, color: 'text-pink-500', bg: 'bg-pink-500/10' },
-                { label: 'Total Transactions', value: stats.total_transactions, icon: DollarSign, color: 'text-cyan-500', bg: 'bg-cyan-500/10' },
-                { label: 'Total Goals', value: stats.total_goals, icon: Target, color: 'text-orange-500', bg: 'bg-orange-500/10' },
-                { label: 'Active Today', value: systemStats.active_users_today, icon: Zap, color: 'text-yellow-500', bg: 'bg-yellow-500/10' },
-                { label: 'Pending Upgrade Requests', value: systemStats.pending_upgrade_requests, icon: ArrowUpCircle, color: 'text-amber-400', bg: 'bg-amber-500/10' },
-              ].map((stat, index) => (
-                <div key={stat.label} className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-5 md:p-7 rounded-2xl border border-white/5 shadow-xl hover:-translate-y-1 hover:shadow-2xl transition-all duration-300 animate-slideIn" style={{ animationDelay: `${index * 100}ms` }}>
-                  <div className="flex justify-between items-start mb-4 md:mb-5">
-                    <div className={`w-12 h-12 md:w-14 md:h-14 ${stat.bg} rounded-2xl flex items-center justify-center`}>
-                      <stat.icon size={24} className={`md:w-7 md:h-7 ${stat.color}`} strokeWidth={2} />
-                    </div>
-                  </div>
-                  <div className="text-3xl md:text-4xl font-bold text-slate-100 mb-2">{fmtNum(stat.value)}</div>
-                  <div className="text-sm text-slate-400 font-medium">{stat.label}</div>
-                </div>
-              ))}
-            </div>
-            <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-6 md:p-8 rounded-2xl border border-white/5">
-              <h2 className="text-xl md:text-2xl font-bold mb-6 text-slate-100">Recent Activity</h2>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-                {[
-                  { label: 'New Today', value: systemStats.new_users_today, color: 'text-blue-500' },
-                  { label: 'New This Week', value: systemStats.new_users_this_week, color: 'text-violet-500' },
-                  { label: 'New This Month', value: systemStats.new_users_this_month, color: 'text-pink-500' },
-                  { label: 'Active This Week', value: systemStats.active_users_this_week, color: 'text-emerald-500' },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <div className="text-xs md:text-sm text-slate-400 mb-2">{item.label}</div>
-                    <div className={`text-2xl md:text-3xl font-bold ${item.color}`}>{fmtNum(item.value)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <Trends token={token} />
-          </div>
+        {activeTab === 'overview' && (
+          <Overview token={token} stats={stats} systemStats={systemStats} loading={loading} adminName={adminName} />
         )}
 
         {/* App Versions Tab */}
@@ -425,125 +369,13 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
         {/* Users Tab */}
         {activeTab === 'users' && (
-          <div className="animate-slideIn">
-            <div className="mb-6 md:mb-8 mt-2 md:mt-0">
-              <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">User Management</h1>
-              <p className="text-slate-400 font-medium text-sm md:text-base">
-                {writable ? 'Manage user accounts and subscriptions' : 'View user accounts and subscriptions (read-only)'}
-              </p>
-            </div>
-            <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-4 md:p-6 rounded-2xl border border-white/5 mb-6 flex flex-col md:flex-row gap-4">
-              <div className="flex-1">
-                <input type="text" placeholder="Search by name or email..." value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleSearch(); }}
-                  className="w-full px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500/50" />
-              </div>
-              <div className="flex gap-4">
-                <select value={subscriptionFilter} onChange={(e) => setSubscriptionFilter(e.target.value)}
-                  className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
-                  <option value="">All Subscriptions</option>
-                  <option value="free">Free</option>
-                  <option value="plus">Plus</option>
-                  <option value="pro">Pro</option>
-                </select>
-                <select value={sortDraft} onChange={(e) => setSortDraft(e.target.value)} aria-label="Sort"
-                  className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
-                  <option value="newest">Newest joined</option>
-                  <option value="oldest">Oldest joined</option>
-                  <option value="last_active">Last active</option>
-                  <option value="ai_cost">AI cost this month</option>
-                </select>
-                <select value={statusDraft} onChange={(e) => setStatusDraft(e.target.value)} aria-label="Suspended filter"
-                  className="flex-1 md:flex-none px-4 py-3.5 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50">
-                  <option value="">All accounts</option>
-                  <option value="active">Not suspended</option>
-                  <option value="suspended">Suspended</option>
-                </select>
-                <button onClick={handleSearch} className="px-6 py-3.5 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl text-white text-[15px] font-semibold flex items-center gap-2 hover:-translate-y-0.5 transition-transform">
-                  <Search size={18} /><span className="hidden md:inline">Search</span>
-                </button>
-                <button onClick={handleResetUsers} title="Clear filters and reload"
-                  className="px-4 py-3.5 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 text-[15px] font-semibold flex items-center gap-2 hover:bg-slate-500/30 transition-colors">
-                  <RefreshCw size={18} className={usersLoading ? 'animate-spin' : ''} />
-                </button>
-              </div>
-            </div>
-            <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 overflow-hidden">
-              {usersLoading ? (
-                <div className="p-16 flex items-center justify-center"><RefreshCw size={28} className="animate-spin text-blue-500" /></div>
-              ) : (
-                <>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse min-w-[1100px]">
-                      <thead>
-                        <tr className="bg-slate-900/50 border-b border-white/5">
-                          {['User', 'Subscription', 'Activity', 'Last active', 'Language', 'AI cost (this month, UTC)', 'Joined', 'Actions'].map((header, i) => (
-                            <th key={header} className={`px-6 py-4 text-left text-slate-400 text-xs font-semibold tracking-wider uppercase ${i === 7 ? 'text-center' : ''}`}>{header}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {users.map((user, index) => (
-                          <tr key={user.id} className="border-b border-white/5 hover:bg-slate-800/50 transition-all duration-200 animate-slideIn" style={{ animationDelay: `${Math.min(index, 20) * 50}ms` }}>
-                            <td className="px-6 py-5">
-                              <div className="flex items-center gap-3">
-                                <div className="w-11 h-11 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md">{(user.name || '?').charAt(0).toUpperCase()}</div>
-                                <div>
-                                  <div className="text-[15px] font-semibold text-slate-100 mb-1">
-                                    {user.name}
-                                    {user.suspended && <span className="ml-2 px-2 py-0.5 rounded-full border text-[11px] font-semibold bg-red-500/15 border-red-500/30 text-red-300">Suspended</span>}
-                                  </div>
-                                  <div className="text-xs text-slate-400">{user.email}</div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-6 py-5">
-                              {/* The plan the user has now: an expired Plus reads Free (the stored plan is only rewritten by the hourly expiry job). */}
-                              <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border ${PLAN_BADGE[user.effective_plan ?? user.subscription_type] ?? PLAN_BADGE.free}`}>
-                                {(user.effective_plan ?? user.subscription_type) !== 'free' && <Crown size={14} />}
-                                {String(user.effective_plan ?? user.subscription_type ?? 'free').toUpperCase()}
-                              </div>
-                              {user.effective_plan === 'free' && user.subscription_type !== 'free' && (
-                                <div className="text-[11px] text-slate-500 mt-1">{planLabel(user.subscription_type)} expired</div>
-                              )}
-                            </td>
-                            <td className="px-6 py-5">
-                              <div className="text-sm text-slate-300 mb-1">{fmtNum(user.total_transactions)} transactions</div>
-                              <div className="text-xs text-slate-500">{fmtNum(user.total_goals)} goals</div>
-                              <div className="text-xs text-slate-500">{fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}</div>
-                            </td>
-                            <td className="px-6 py-5 text-sm text-slate-400">
-                              {user.last_active ? new Date(user.last_active).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Never'}
-                            </td>
-                            <td className="px-6 py-5 text-sm text-slate-400">{user.language ? String(user.language).toUpperCase() : ''}</td>
-                            <td className="px-6 py-5 text-sm text-slate-300">{fmtUsd(user.ai_cost_month)}</td>
-                            <td className="px-6 py-5 text-sm text-slate-400">
-                              {user.created_at ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                            </td>
-                            <td className="px-6 py-5 text-center">
-                              <button onClick={() => openUser(user)} className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-500/15 border border-blue-500/30 rounded-lg text-blue-400 text-[13px] font-semibold hover:bg-blue-500/25 transition-colors">
-                                <Eye size={14} /> View
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {users.length === 0 && !tabError && <div className="p-16 text-center text-slate-400">No users found</div>}
-                  {usersState.hasMore && (
-                    <div className="p-4 border-t border-white/5 flex justify-center">
-                      <button onClick={loadMoreUsers} disabled={loadingMoreUsers}
-                        className="px-5 py-2.5 bg-slate-700/50 border border-white/10 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-700 transition-colors flex items-center gap-2 disabled:opacity-50">
-                        {loadingMoreUsers && <RefreshCw size={14} className="animate-spin" />}
-                        Load more ({users.length} shown)
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+          <UsersList
+            writable={writable} loading={usersLoading} tabError={tabError}
+            users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers}
+            searchQuery={searchQuery} onSearchQuery={setSearchQuery}
+            subscriptionFilter={subscriptionFilter} onSubscriptionFilter={setSubscriptionFilter}
+            sortDraft={sortDraft} onSortDraft={setSortDraft} statusDraft={statusDraft} onStatusDraft={setStatusDraft}
+            onSearch={handleSearch} onReset={handleResetUsers} onOpenUser={openUser} />
         )}
 
         {/* Money Tab */}
