@@ -99,6 +99,7 @@ export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = []
     <div
       ref={panelRef}
       role="dialog"
+      data-popover=""
       aria-labelledby={titleId}
       onKeyDown={trapTab}
       style={pos ? { top: pos.top, left: pos.left, width: pos.width } : { top: 0, left: 0, width: WIDTH }}

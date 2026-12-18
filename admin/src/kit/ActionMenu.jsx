@@ -50,7 +50,9 @@ export const ActionMenu = ({ label, items, size = 'sm', className }) => {
     if (!open) return undefined;
     const onScroll = (e) => { if (!menuRef.current?.contains(e.target)) close(false); };
     const onResize = () => close(false);
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(true); } };
+    // Escape inside the menu is handled by the menu's own onKeyDown (so it never reaches a pop-up around the button);
+    // this catches Escape pressed while focus is elsewhere.
+    const onKey = (e) => { if (e.key === 'Escape' && !menuRef.current?.contains(e.target)) close(true); };
     const onDown = (e) => {
       if (menuRef.current?.contains(e.target) || buttonRef.current?.contains(e.target)) return;
       close(false);
@@ -68,6 +70,7 @@ export const ActionMenu = ({ label, items, size = 'sm', className }) => {
   }, [open, close]);
 
   const onMenuKey = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(true); return; }
     const nodes = [...menuRef.current.querySelectorAll('[role="menuitem"]')];
     const at = nodes.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); nodes[(at + 1) % nodes.length]?.focus(); }

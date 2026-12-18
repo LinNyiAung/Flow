@@ -335,8 +335,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
         e.preventDefault();
-        // Not while a pop-up or confirm box is open (the search itself is the one dialog that may be).
-        const blocked = document.querySelector('[aria-modal="true"]:not([aria-label="Search"])');
+        // Not while a pop-up, confirm box, action menu or limit picker is open (the search itself is the one dialog that may be).
+        const blocked = document.querySelector('[aria-modal="true"]:not([aria-label="Search"]), [role="menu"], [data-popover]');
         if (blocked) return;
         setSearchOpen((open) => !open);
       }
@@ -345,15 +345,16 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // A person opens as a page in the Users tab, wherever the click came from (the list, Ctrl K, an upgrade request).
-  // `from` is the tab the person was opened from; it stays the active tab (so the sidebar keeps showing it), the
+  // A person opens as a page over the tab they were opened from (the Users list, Upgrade requests, AI usage, or Ctrl K,
+  // which opens it over the Users list). `from` stays the active tab (so the sidebar keeps showing it), the
   // breadcrumb names it, and closing the person returns to it as it was.
   // The page scrolls the whole window: remember where the list was, show the person from the top, and put the list
   // back where it was when the person closes.
   const showUser = (user, from = 'users') => {
     // Remember the place only when the person opens over that same list (not from Ctrl K on another page, whose
     // scroll would mean nothing on the list).
-    if (scrollBack.current === null && activeTab === from) scrollBack.current = window.scrollY;
+    if (activeTab !== from) scrollBack.current = null;   // a place saved on another tab means nothing on this one
+    else if (scrollBack.current === null) scrollBack.current = window.scrollY;
     window.scrollTo(0, 0);
     setSelectedUser(user);
     setActiveTab(from);
