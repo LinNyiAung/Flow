@@ -135,8 +135,8 @@ function RequestCard({
           <Button variant="ghost" size="sm" onClick={() => onOpenUser && onOpenUser(item.user_id)}>Open user</Button>
           {pendingItem && (
             <>
-              <Button size="sm" onClick={() => onHandle(item, 'dismiss')} disabled={busy}>Dismiss</Button>
-              <Button size="sm" icon={Check} onClick={() => onHandle(item, 'done')} disabled={busy}>Mark done</Button>
+              <Button size="sm" onClick={() => onHandle(item, 'dismiss')} disabled={busy || !!grant}>Dismiss</Button>
+              <Button size="sm" icon={Check} onClick={() => onHandle(item, 'done')} disabled={busy || !!grant}>Mark done</Button>
               <Button variant="primary" size="sm" onClick={() => onGrant(item)} disabled={busy || !!grant}>
                 Grant {planLabel(item.requested_plan)}
               </Button>
@@ -276,6 +276,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
 
   // A handled request leaves the Pending list; in the other lists it is updated in place from the response.
   const applyHandled = (id, response) => {
+    setGrant((g) => (g && g.item.id === id ? null : g));
     setList((prev) => {
       if (status === 'pending' || !response || typeof response !== 'object') {
         return { ...prev, items: prev.items.filter((r) => r.id !== id) };
@@ -366,6 +367,8 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
   };
 
   const items = list.items;
+  // A form only shows for a request still in the list: after a reload without it, no button stays disabled.
+  const openGrantState = grant && items.some((r) => r.id === grant.item.id) ? grant : null;
   const changeStatus = (next) => { setGrant(null); setStatus(next); };
 
   return (
@@ -420,8 +423,8 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
                 first={index === 0}
                 busy={busyId === item.id}
                 token={token}
-                grant={grant && grant.item.id === item.id ? grant : null}
-                grantBusy={!!grant?.busy}
+                grant={openGrantState && openGrantState.item.id === item.id ? openGrantState : null}
+                grantBusy={!!openGrantState?.busy}
                 onOpenUser={onOpenUser}
                 onGrant={openGrant}
                 onGrantChange={setGrant}

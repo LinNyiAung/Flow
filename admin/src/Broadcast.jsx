@@ -41,26 +41,28 @@ const whenProblem = (text) => {
 const clockText = (value) => fmtTime(value).replace(/ ?[AP]M$/, '');
 
 /** How the notification shows on a phone (Preview card). Title and message are plain text, never HTML. */
-function PreviewCard({ title, message, sendAtIso, reach }) {
+function PreviewCard({ title, message, later, sendAtIso, reach }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
   }, []);
-  const shown = sendAtIso ? new Date(sendAtIso) : now;
+  const shown = later ? (sendAtIso ? new Date(sendAtIso) : null) : now;   // scheduled: its time, or none until one is picked
   return (
     <Card title="Preview" subtitle="How it shows on a phone">
       <div className="flex flex-col gap-4 rounded-[20px] bg-track p-4 min-w-0">
-        <div className="text-center">
-          <div className="text-[44px] leading-none font-extrabold tracking-[-1px] text-ink tabular-nums">{clockText(shown)}</div>
-          <div className="mt-1.5 text-[13px] font-semibold text-body">{fmtYangonDay(shown)}</div>
-        </div>
+        {shown && (
+          <div className="text-center">
+            <div className="text-[44px] leading-none font-extrabold tracking-[-1px] text-ink tabular-nums">{clockText(shown)}</div>
+            <div className="mt-1.5 text-[13px] font-semibold text-body">{fmtYangonDay(shown)}</div>
+          </div>
+        )}
         <div className="flex items-start gap-2.5 rounded-2xl bg-card border border-line p-3 min-w-0">
           <span aria-hidden="true" className="mt-0.5 w-7 h-7 rounded-lg bg-jade-fill flex-shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs">
               <span className="font-bold text-body">Toe Pwar</span>
-              <span className="text-muted">now</span>
+              {!later && <span className="text-muted">now</span>}
             </div>
             <div className={cx('text-sm font-bold break-words', title ? 'text-ink' : 'text-muted')}>{title || 'Your title'}</div>
             <div className={cx('text-sm whitespace-pre-line break-words line-clamp-4', message ? 'text-body' : 'text-muted')}>{message || 'Your message'}</div>
@@ -137,13 +139,13 @@ const Broadcast = ({ token, writable }) => {
     const body = later ? (
       <p className="m-0">
         {quoted} goes to about {people} on <b>{fmtYangonWeekdayDay(sendAtIso)} at {fmtTime(sendAtIso)}, Yangon time</b>.
-        You can cancel it until then. Who is in the group is worked out when it goes out.
+        You can cancel it until then. Who is in the group is worked out when it goes out. People who turned this notification type off will not receive it.
       </p>
     ) : (
       <p className="m-0">
         {quoted} goes to about {people} right now
         {fresh ? ` (${fmtNum(fresh[target.pushKey])} have a device for a push; everyone sees it in the app)` : ''}.
-        It can&apos;t be taken back once it is sent.
+        People who turned this notification type off will not receive it. It can&apos;t be taken back once it is sent.
       </p>
     );
 
@@ -224,7 +226,7 @@ const Broadcast = ({ token, writable }) => {
 
       {writable && (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
-          <Card title="New notification" subtitle="Goes to the phones of everyone in the group you pick.">
+          <Card title="New notification" subtitle="Goes to the people in the group you pick who have notifications on.">
             <div className="flex flex-col gap-5">
               <fieldset className="border-0 m-0 p-0 min-w-0 flex flex-col gap-2">
                 <legend className={cx(labelClass, 'mb-2 p-0')}>Send to</legend>
@@ -279,7 +281,7 @@ const Broadcast = ({ token, writable }) => {
             </div>
           </Card>
 
-          <PreviewCard title={form.title.trim()} message={form.message.trim()} sendAtIso={sendAtValid ? sendAtIso : null} reach={reach} />
+          <PreviewCard title={form.title.trim()} message={form.message.trim()} later={later} sendAtIso={sendAtValid ? sendAtIso : null} reach={reach} />
         </div>
       )}
 
