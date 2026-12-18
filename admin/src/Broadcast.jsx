@@ -94,7 +94,6 @@ const Broadcast = ({ token, writable }) => {
   const stats = statsState.data;
 
   useEffect(() => {
-    if (!writable) return undefined;   // the counts only serve the form, which moderators do not get
     let cancelled = false;
     getBroadcastStats(token)
       .then((data) => {
@@ -107,7 +106,7 @@ const Broadcast = ({ token, writable }) => {
         setStatsState((prev) => ({ key: refreshKey, data: prev.data, error: errorMessage(err, 'Failed to load data') }));
       });
     return () => { cancelled = true; };
-  }, [token, refreshKey, writable]);
+  }, [token, refreshKey]);
 
   const reload = () => setRefreshKey((k) => k + 1);
 
@@ -220,8 +219,23 @@ const Broadcast = ({ token, writable }) => {
         description="Send a push notification to everyone or to one plan, now or at a set time."
       />
 
-      {writable && statsState.error && !loading && (
+      {statsState.error && !loading && (
         <ErrorState title={'Couldn\u2019t load this'} text={statsState.error} onRetry={reload} />
+      )}
+
+      {!writable && (
+        <Card title="Audiences" subtitle="Who a broadcast can reach today.">
+          <ul className="m-0 p-0 list-none flex flex-col divide-y divide-line">
+            {BROADCAST_TARGETS.map((option) => (
+              <li key={option.value} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2 first:pt-0 last:pb-0">
+                <span className="text-sm font-bold text-ink break-words">{option.label}</span>
+                <span className="text-[13px] font-semibold text-body tabular-nums">
+                  {stats ? `${fmtNum(stats[option.statKey])} people \u00B7 ${fmtNum(stats[option.pushKey])} with push` : '\u2013'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
 
       {writable && (
