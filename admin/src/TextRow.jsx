@@ -88,13 +88,13 @@ const LangEditor = ({ textKey, area, lang, label, def, override, writable, locke
 
   // The latest save / reset, for the page's "Save N changes" and the row's Reset.
   useEffect(() => {
-    registry.savers.set(id, { area, save, reset, dirty, hasOverride: !!override });
+    registry.savers.set(id, { area, key: textKey, save, reset, dirty, hasOverride: !!override });
   });
   useEffect(() => () => { registry.savers.delete(id); }, [registry, id]);
   useEffect(() => {
-    registry.onDirty(id, area, dirty);
-    return () => registry.onDirty(id, area, false);
-  }, [registry, id, area, dirty]);
+    registry.onDirty(id, area, dirty, textKey);
+    return () => registry.onDirty(id, area, false, textKey);
+  }, [registry, id, area, dirty, textKey]);
 
   // Refetch after a conflict. The draft stays; the server's current text is shown beside it so the redo is deliberate.
   const reloadText = async () => {

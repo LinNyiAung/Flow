@@ -60,6 +60,16 @@ const tooLong = (text) => (text.length > MAX_MESSAGE ? `At most ${MAX_MESSAGE} c
 
 const SwitchRow = ({ name, id, help, value, changed, onChange }) => {
   const standard = `Paused for now: ${name}. Please try again later.`;
+  // A running feature keeps its pause message in a collapsed section (open when one is already stored).
+  const [open, setOpen] = useState(!!(value.en || value.my));
+  const fields = (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <TextArea id={`switch-${id}-en`} aria-label={`${name}: English message`} lang="en" rows={2} value={value.en}
+        placeholder={standard} error={tooLong(value.en)} onChange={(e) => onChange({ ...value, en: e.target.value })} />
+      <TextArea id={`switch-${id}-my`} aria-label={`${name}: Myanmar message`} lang="my" rows={2} value={value.my}
+        placeholder="Myanmar text" error={tooLong(value.my)} onChange={(e) => onChange({ ...value, my: e.target.value })} />
+    </div>
+  );
   return (
     <div className="py-3 border-b border-line-soft last:border-b-0">
       <div className="flex items-center gap-3.5">
@@ -72,16 +82,16 @@ const SwitchRow = ({ name, id, help, value, changed, onChange }) => {
         </div>
         <Toggle checked={switchOn(value.paused)} label={name} onChange={(on) => onChange({ ...value, paused: pausedFromSwitch(on) })} />
       </div>
-      {value.paused && (
+      {value.paused ? (
         <div className="flex flex-col gap-2.5 p-3 mt-2.5 rounded-xl bg-page border border-line-soft">
           <span className="text-xs font-bold text-body">What people see while it&rsquo;s paused (optional)</span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <TextArea id={`switch-${id}-en`} aria-label={`${name}: English message`} lang="en" rows={2} value={value.en}
-              placeholder={standard} error={tooLong(value.en)} onChange={(e) => onChange({ ...value, en: e.target.value })} />
-            <TextArea id={`switch-${id}-my`} aria-label={`${name}: Myanmar message`} lang="my" rows={2} value={value.my}
-              placeholder="Myanmar text" error={tooLong(value.my)} onChange={(e) => onChange({ ...value, my: e.target.value })} />
-          </div>
+          {fields}
         </div>
+      ) : (
+        <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="mt-2">
+          <summary className="cursor-pointer text-xs font-bold text-jade">Message while paused (optional)</summary>
+          <div className="pt-2">{fields}</div>
+        </details>
       )}
     </div>
   );
@@ -103,7 +113,15 @@ const findProblems = (draft, nameOf) => {
   return out;
 };
 
-const TesterChip = ({ email }) => (
+/** A read-only label and value (moderators); nothing is drawn for an empty value. */
+const ReadLine = ({ label, value, lang }) => (value ? (
+  <div className="min-w-0">
+    <dt className="text-xs font-bold text-muted">{label}</dt>
+    <dd lang={lang} className="m-0 text-body break-words whitespace-pre-wrap">{value}</dd>
+  </div>
+) : null);
+
+const TesterChip =({ email }) => (
   <span className="inline-flex items-center gap-1.5 h-[30px] pl-2.5 pr-2.5 rounded-full bg-page border border-line text-[13px] font-semibold text-ink max-w-full">
     <span aria-hidden="true" className="flex-shrink-0 w-5 h-5 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">{testerInitials(email)}</span>
     <span className="min-w-0 truncate">{email}</span>
@@ -259,15 +277,32 @@ const AppControl = ({ token, adminRole }) => {
                 <p className="m-0 text-[13px] font-medium text-muted">{maintenanceOn ? 'Everyone except the testers is told the app is under maintenance.' : 'Everyone can use the app.'}</p>
               </div>
             </div>
+            <details className="border-t border-line-soft pt-3.5">
+              <summary className="cursor-pointer text-[13px] font-bold text-jade">Message and testers</summary>
+              <dl className="m-0 pt-3 flex flex-col gap-2.5 text-sm">
+                <ReadLine label="English message" value={draft.maintenance.en} lang="en" />
+                <ReadLine label="Myanmar message" value={draft.maintenance.my} lang="my" />
+                <ReadLine label="Back by" value={draft.maintenance.backBy ? `${fmtWhen(localInputToIso(draft.maintenance.backBy))} (Yangon time)` : ''} />
+                <ReadLine label="Testers who can still get in" value={testers.join(', ')} />
+              </dl>
+            </details>
           </Card>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             {GROUPS.map((group) => (
               <Card key={group.title} title={group.title} className="!gap-3">
                 <ul className="list-none m-0 p-0 -mt-2.5">
                   {group.keys.filter((k) => draft.switches[k]).map((k) => (
-                    <li key={k} className="flex items-center justify-between gap-3 py-3 border-b border-line-soft last:border-b-0 text-sm">
-                      <span className="font-bold text-ink">{nameOf(k)}</span>
-                      <span className="font-semibold text-body">{switchOn(draft.switches[k].paused) ? 'On' : 'Off'}</span>
+                    <li key={k} className="py-3 border-b border-line-soft last:border-b-0 text-sm">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-bold text-ink">{nameOf(k)}</span>
+                        <span className="font-semibold text-body">{switchOn(draft.switches[k].paused) ? 'On' : 'Off'}</span>
+                      </div>
+                      {(draft.switches[k].en || draft.switches[k].my) && (
+                        <dl className="m-0 mt-2 flex flex-col gap-1 text-[13px]">
+                          <ReadLine label="Message while paused, English" value={draft.switches[k].en} lang="en" />
+                          <ReadLine label="Message while paused, Myanmar" value={draft.switches[k].my} lang="my" />
+                        </dl>
+                      )}
                     </li>
                   ))}
                 </ul>

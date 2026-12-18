@@ -21,11 +21,11 @@ const Texts = ({ token, adminRole }) => {
 
   // The language editors list themselves here (see TextRow). `savers` holds their latest save/reset; `onDirty`
   // keeps the per-area count of unsaved edits.
-  const onDirty = useCallback((id, area, flag) => {
+  const onDirty = useCallback((id, area, flag, key) => {
     setDirty((prev) => {
       if ((id in prev) === flag) return prev;
       const next = { ...prev };
-      if (flag) next[id] = area; else delete next[id];
+      if (flag) next[id] = { area, key }; else delete next[id];
       return next;
     });
   }, []);
@@ -78,7 +78,8 @@ const Texts = ({ token, adminRole }) => {
   const saveArea = async (areaName) => {
     setSavingArea(areaName);
     setAreaResult(null);
-    const todo = [...registry.savers.entries()].filter(([, e]) => e.area === areaName && e.dirty);
+    // Only the rows that are shown: a row hidden by the search or the Changed filter is never saved behind the scenes.
+    const todo = [...registry.savers.entries()].filter(([, e]) => e.area === areaName && e.dirty && visibleKeys.has(e.key));
     let saved = 0;
     let firstFailed = null;
     for (const [id, entry] of todo) {
@@ -103,7 +104,21 @@ const Texts = ({ token, adminRole }) => {
   const allAreas = useMemo(() => groupByArea(texts), [texts]);
   const visibleKeys = useMemo(() => new Set(visible.map((t) => t.key)), [visible]);
   const current = q ? null : pickArea(areas, picked)?.name;
-  const dirtyIn = (name) => Object.values(dirty).filter((a) => a === name).length;
+  const dirtyIn = (name) => Object.values(dirty).filter((d) => d.area === name).length;
+  // What the area's Save button counts: only the unsaved edits in rows that are shown.
+  const dirtyShown = (name) => Object.values(dirty).filter((d) => d.area === name && visibleKeys.has(d.key)).length;
+
+  // "Saved N" goes after about 4 seconds, or as soon as the area is edited again. A failure line stays until the next save.
+  useEffect(() => {
+    if (!areaResult || areaResult.failed) return undefined;
+    const t = setTimeout(() => setAreaResult(null), 4000);
+    return () => clearTimeout(t);
+  }, [areaResult]);
+  const resultArea = areaResult && !areaResult.failed ? areaResult.area : null;
+  const resultEdited = resultArea !== null && dirtyIn(resultArea) > 0 && savingArea === null;
+  useEffect(() => {
+    if (resultEdited) setAreaResult(null);
+  }, [resultEdited]);
 
   const pickAreaByName = (name) => {
     setPicked(name);
@@ -179,7 +194,7 @@ const Texts = ({ token, adminRole }) => {
           )}
 
           {allAreas.map((area) => {
-            const n = dirtyIn(area.name);
+            const n = dirtyShown(area.name);
             const shownItems = area.items.filter((t) => visibleKeys.has(t.key));
             const on = shownItems.length > 0 && (q || area.name === current);
             const result = areaResult?.area === area.name ? areaResult : null;

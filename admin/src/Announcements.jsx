@@ -143,19 +143,32 @@ const Announcements = ({ token, writable }) => {
   const lbl = cx(labelClass, 'block mb-1.5');
 
   if (!writable) {
-    const open = (items ?? []).filter((a) => statusOf(a, now) !== 'ended');
+    const all = items ?? [];
+    const open = all.filter((a) => statusOf(a, now) !== 'ended');
+    const ended = all.filter((a) => statusOf(a, now) === 'ended');
+    const list = (rows) => (
+      <ul className="list-none m-0 p-0">
+        {rows.map((a) => (
+          <li key={a.id} className="flex flex-col gap-1.5 py-3 border-b border-line-soft last:border-b-0 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="text-body">{announcementWhen(a, statusOf(a, now), now)}</span>
+              <span className="text-xs text-muted">{announcementMeta(a, statusOf(a, now), now).split(' \u00b7 ').slice(0, 2).join(' \u00b7 ')}</span>
+            </div>
+            <BannerPreview lang="en" style={a.style} text={a.text_en} linkUrl={a.link_url} label={a.link_label_en} />
+            <BannerPreview lang="my" style={a.style} text={a.text_my} linkUrl={a.link_url} label={a.link_label_my} />
+          </li>
+        ))}
+      </ul>
+    );
     return (
       <Card title="Announcements" subtitle={items ? announcementCounts(items, now) : undefined}>
         {loadError && <ErrorState title="Couldn't load this" text={loadError} onRetry={load} />}
-        {open.length > 0 && (
-          <ul className="list-none m-0 p-0 -mt-2.5">
-            {open.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 border-b border-line-soft last:border-b-0 text-sm">
-                <span className="min-w-0 break-words text-ink font-semibold">{a.text_en}</span>
-                <span className="text-body">{announcementWhen(a, statusOf(a, now), now)}</span>
-              </li>
-            ))}
-          </ul>
+        {open.length > 0 && <div className="-mt-2.5">{list(open)}</div>}
+        {ended.length > 0 && (
+          <details className="border-t border-line-soft pt-3">
+            <summary className="cursor-pointer text-[13px] font-bold text-jade">Ended ({ended.length})</summary>
+            {list(ended)}
+          </details>
         )}
       </Card>
     );

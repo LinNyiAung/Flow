@@ -62,7 +62,12 @@ export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = []
   useEffect(() => {
     const onResize = () => place();
     // A scroll anywhere else closes it (a scroll inside the panel does not), so it never floats over the wrong cell.
-    const onScroll = (e) => { if (!panelRef.current?.contains(e.target)) onCancel(); };
+    // While focus is inside the panel (a phone keyboard may scroll the page) it stays open and is placed again.
+    const onScroll = (e) => {
+      if (panelRef.current?.contains(e.target)) return;
+      if (panelRef.current?.contains(document.activeElement)) place();
+      else onCancel();
+    };
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } };
     const onDown = (e) => {
       if (panelRef.current?.contains(e.target) || anchorRef.current?.contains(e.target)) return;
