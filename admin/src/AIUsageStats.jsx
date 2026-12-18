@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
-import { Search, RefreshCw, Eye, ChevronDown, ChevronUp } from 'lucide-react';
+import { RefreshCw, Eye, ChevronDown, ChevronUp } from 'lucide-react';
 import { aiUsageDetailPath, aiUsageRowKey, apiRequest, errorMessage, parseLocalDate } from './api';
 import { useNotify } from './ui';
 import {
   Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, SelectField, Skeleton,
   Spinner, StatCard, TextField, cx,
 } from './kit';
+import { fmtWhen } from './yangonTime';
+import { compactNumber, costPerDayNote, daysInRange, fmtMoney, perDayNote, splitUsageRows } from './aiUsageShared';
 
 // Safe number helpers so a missing field can't crash rendering.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
@@ -61,30 +63,20 @@ const Avatar = ({ name, large }) => (
   </span>
 );
 
-// The clickable title row of a section that opens and closes.
-const SectionToggle = ({ title, expanded, onToggle }) => (
-  <h2 className="m-0">
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-expanded={expanded}
-      className="w-full flex items-center justify-between gap-3 px-5 py-4 bg-card text-ink border border-line rounded-2xl hover:bg-hover text-left text-[15px] font-extrabold focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade"
-    >
-      <span className="break-words min-w-0">{title}</span>
-      {expanded ? <ChevronUp size={18} aria-hidden="true" className="flex-shrink-0 text-muted" /> : <ChevronDown size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />}
-    </button>
-  </h2>
+// Hide / Show for a section that can be folded away (it sits in the card's header).
+const Fold = ({ title, expanded, onToggle }) => (
+  <Button size="sm" variant="ghost" icon={expanded ? ChevronUp : ChevronDown} onClick={onToggle} aria-expanded={expanded}>
+    {expanded ? 'Hide' : 'Show'}<span className="sr-only"> {title}</span>
+  </Button>
 );
 
-const FeatureStatsSection = ({ title, data, expanded, onToggle }) => {
+const FeatureStatsSection = ({ title, subtitle, data, expanded, onToggle }) => {
   if (!isFeatureStats(data)) return null;
   const total = isFeatureStats(data.total) ? data.total : {};
   return (
-    <div className="flex flex-col gap-3">
-      <SectionToggle title={title} expanded={expanded} onToggle={onToggle} />
-
+    <Card title={title} subtitle={subtitle} actions={<Fold title={title} expanded={expanded} onToggle={onToggle} />}>
       {expanded && (
-        <Card>
+        <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {Object.entries(data).filter(([key, v]) => key !== 'total' && isFeatureStats(v)).map(([feature, d]) => (
               <div key={feature} className="p-4 bg-page border border-line-soft rounded-xl min-w-0">
@@ -125,11 +117,66 @@ const FeatureStatsSection = ({ title, data, expanded, onToggle }) => {
               </div>
             ))}
           </div>
-        </Card>
+        </>
       )}
-    </div>
+    </Card>
   );
 };
+
+// People and family books share one table shape: who, then the figures, then the Detail button.
+const UsageTable = ({ rows, nameHeader, label, providers, onOpen }) => (
+  // min-width grows with the provider columns; the wrapper scrolls sideways instead of the page
+  <DataTable minWidth={820 + providers.length * 100} aria-label={label}>
+    <thead>
+      <tr>
+        {[nameHeader, 'Requests', 'Tokens (In/Out)', 'Cost', ...providers.map(providerLabel), 'Chat', 'Insights'].map((header) => (
+          <th key={header} scope="col">{header}</th>
+        ))}
+        <th scope="col" className="text-center"><span className="sr-only">Details</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {rows.map((user) => (
+        <tr key={aiUsageRowKey(user)}>
+          <td>
+            <div className="flex items-center gap-3">
+              <Avatar name={user.user_name} />
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-ink">{user.user_name}</div>
+                <div className="text-xs text-muted break-all">{user.user_email}</div>
+              </div>
+            </div>
+          </td>
+          <td>{fmtInt(user.total_requests)}</td>
+          <td>
+            <div className="text-sm text-body">{fmtInt(user.total_input_tokens)}</div>
+            <div className="text-xs text-muted">{fmtInt(user.total_output_tokens)}</div>
+          </td>
+          <td>
+            <div className="text-sm font-bold text-jade">{fmtCost(user.total_cost_usd)}</div>
+          </td>
+          {providers.map((p) => (
+            <td key={p} className={cx('font-semibold', providerText(p))}>{fmtCost(costMap(user.cost_by_provider)[p])}</td>
+          ))}
+          <td>{fmtInt(user.chat_requests_count)}</td>
+          <td>
+            <div className="text-sm text-body">{fmtInt(user.weekly_insights_count)}W</div>
+            <div className="text-xs text-muted">{fmtInt(user.monthly_insights_count)}M</div>
+          </td>
+          <td className="text-center">
+            {aiUsageDetailPath(user) ? (
+              <Button size="sm" icon={Eye} onClick={() => onOpen(user)}>
+                Detail<span className="sr-only"> for {user.user_name}</span>
+              </Button>
+            ) : (
+              <span className="text-xs text-muted" title="The family was deleted; its records have no book any more">—</span>
+            )}
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  </DataTable>
+);
 
 const AIUsageStats = ({ token }) => {
   const [sortBy, setSortBy] = useState('total_cost');
@@ -148,8 +195,9 @@ const AIUsageStats = ({ token }) => {
   const [expandedSections, setExpandedSections] = useState({
     overview: true,
     users: true,
-    budget: false,
-    transaction: false
+    budget: true,
+    transaction: true,
+    families: true,
   });
 
   const queryKey = `${sortBy}|${startDate}|${endDate}|${refreshKey}`;
@@ -175,6 +223,7 @@ const AIUsageStats = ({ token }) => {
             userUsage: Array.isArray(userUsage) ? userUsage : [],
             hasMore: Array.isArray(userUsage) && userUsage.length === USERS_PAGE_SIZE,
             exhausted: false,
+            range: { start: startDate, end: endDate },   // the dates these numbers answer, for the per-day notes
             budgetStats: isFeatureStats(budgetStats) ? budgetStats : null,
             transactionStats: isFeatureStats(transactionStats) ? transactionStats : null,
           },
@@ -265,6 +314,8 @@ const AIUsageStats = ({ token }) => {
   const stats = data?.stats;
   const userUsage = data?.userUsage ?? [];
   const userProviders = orderedProviders(stats?.cost_by_provider, ...userUsage.map((u) => u.cost_by_provider));
+  const { people, families } = splitUsageRows(userUsage);
+  const days = daysInRange(data?.range?.start, data?.range?.end);   // for the "a day" notes; null for an open range
   const records = detail.key === detailKey ? detail.records : [];
   const detailError = detail.key === detailKey ? detail.error : null;
 
@@ -282,36 +333,37 @@ const AIUsageStats = ({ token }) => {
       <PageHeader
         group="AI"
         title="AI usage & costs"
-        description="Monitor AI API usage and costs across all features"
+        description="What the AI features cost, which ones people use, and who uses them most. The dates follow this computer's time zone."
         actions={loading ? <Spinner size={20} className="text-jade" /> : null}
       />
       <p className="m-0 -mt-4 text-[13px] text-muted">
         Costs are estimates from token counts and list prices (checked Nov 7, 2026); compare with your provider invoices.
       </p>
 
-      {/* Date Range Filter */}
+      {/* Date range */}
       <Card>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <div className="flex flex-wrap items-end gap-3">
           <TextField
-            label="Start Date"
+            label="From"
             type="date"
             value={startDate}
             max={endDate || undefined}
             onChange={(e) => setStartDate(e.target.value)}
+            className="flex-[1_1_160px] max-w-[220px]"
           />
+          <span className="pb-2.5 text-sm text-muted">to</span>
           <TextField
-            label={<>End Date <span className="font-normal text-muted">(inclusive)</span></>}
+            label={<>To <span className="font-normal text-muted">(included)</span></>}
             type="date"
             value={endDate}
             min={startDate || undefined}
             onChange={(e) => setEndDate(e.target.value)}
+            className="flex-[1_1_160px] max-w-[220px]"
           />
-          <div className="flex items-center gap-2">
-            <Button variant="primary" icon={Search} onClick={refresh} className="flex-1">
-              Filter
-            </Button>
-            <IconButton label="Clear dates and reload" icon={RefreshCw} onClick={resetFilters} />
-          </div>
+          <Button variant="primary" onClick={refresh}>
+            Apply
+          </Button>
+          <IconButton label="Clear dates and reload" icon={RefreshCw} onClick={resetFilters} />
         </div>
       </Card>
 
@@ -319,130 +371,109 @@ const AIUsageStats = ({ token }) => {
 
       {data && (
         <>
-          {/* Overall Stats */}
-          <div className="flex flex-col gap-3">
-            <SectionToggle title="Overall Statistics" expanded={expandedSections.overview} onToggle={() => toggleSection('overview')} />
-
-            {expandedSections.overview && stats && (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {[
-                  { label: 'Total Requests', value: fmtInt(stats.total_requests) },
-                  { label: 'Total Tokens', value: fmtInt(stats.total_tokens) },
-                  { label: 'Total Cost', value: fmtCost(stats.total_cost_usd) },
-                  { label: 'Active Users', value: fmtInt(stats.total_users) },
-                  ...orderedProviders(stats.cost_by_provider).map((p) => ({
-                    label: `${providerLabel(p)} Cost`, value: fmtCost(costMap(stats.cost_by_provider)[p]),
-                  })),
-                  { label: 'Weekly Insights', value: fmtInt(stats.weekly_insights_requests) },
-                  { label: 'Chat Requests', value: fmtInt(stats.chat_requests) }
-                ].map((stat) => (
-                  <StatCard key={stat.label} label={stat.label} value={stat.value} />
-                ))}
+          {/* The four headline figures, then the rest of the totals */}
+          {stats && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard label="Cost" value={fmtMoney(stats.total_cost_usd)} note={costPerDayNote(stats.total_cost_usd, days)} />
+                <StatCard label="Requests" value={fmtInt(stats.total_requests)} note={perDayNote(stats.total_requests, days)} />
+                <StatCard label="Tokens" value={compactNumber(stats.total_tokens)} note={`${fmtInt(stats.total_tokens)} in total`} />
+                <StatCard label="People using AI" value={fmtInt(stats.total_users)} />
               </div>
-            )}
-          </div>
+
+              <Card
+                title="More figures"
+                subtitle="Cost by provider, and the weekly insight and chat requests."
+                actions={<Fold title="more figures" expanded={expandedSections.overview} onToggle={() => toggleSection('overview')} />}
+              >
+                {expandedSections.overview && (
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    {[
+                      ...orderedProviders(stats.cost_by_provider).map((p) => ({
+                        label: `${providerLabel(p)} cost`, value: fmtCost(costMap(stats.cost_by_provider)[p]),
+                      })),
+                      { label: 'Weekly insights', value: fmtInt(stats.weekly_insights_requests) },
+                      { label: 'Chat requests', value: fmtInt(stats.chat_requests) },
+                    ].map((stat) => (
+                      <StatCard key={stat.label} label={stat.label} value={stat.value} className="!shadow-none bg-page" />
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </>
+          )}
 
           <FeatureStatsSection
-            title="Budget Features Usage"
+            title="Budget features usage"
+            subtitle="Requests, tokens and cost of each budget feature."
             data={data.budgetStats}
             expanded={expandedSections.budget}
             onToggle={() => toggleSection('budget')}
           />
 
           <FeatureStatsSection
-            title="Transaction Extraction Usage"
+            title="Transaction extraction usage"
+            subtitle="Requests, tokens and cost of each way an entry is read from text, a photo or a voice note."
             data={data.transactionStats}
             expanded={expandedSections.transaction}
             onToggle={() => toggleSection('transaction')}
           />
 
           {/* User Usage Table */}
-          <div className="flex flex-col gap-3">
-            <SectionToggle title="User AI Usage" expanded={expandedSections.users} onToggle={() => toggleSection('users')} />
-
-            {expandedSections.users && (
+          <Card
+            padded={false}
+            title="People by AI cost"
+            subtitle="Who uses AI the most in this period, in the order chosen on the right."
+            actions={(
               <>
-                <Card>
-                  <SelectField
-                    aria-label="Sort users by"
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value)}
-                    className="md:max-w-xs"
-                  >
-                    <option value="total_cost">Sort by Total Cost</option>
-                    <option value="total_tokens">Sort by Total Tokens</option>
-                    <option value="total_requests">Sort by Total Requests</option>
-                  </SelectField>
-                </Card>
-
-                <Card padded={false}>
-                  {/* min-width grows with the provider columns; the wrapper scrolls sideways instead of the page */}
-                  <DataTable minWidth={1000 + userProviders.length * 100}>
-                    <thead>
-                      <tr>
-                        {['User', 'Requests', 'Tokens (In/Out)', 'Total Cost', ...userProviders.map(providerLabel), 'Chat', 'Insights', 'Actions'].map((header, i, all) => (
-                          <th key={i} className={i === all.length - 1 ? 'text-center' : undefined}>
-                            {header}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {userUsage.map((user) => (
-                        <tr key={aiUsageRowKey(user)}>
-                          <td>
-                            <div className="flex items-center gap-3">
-                              <Avatar name={user.user_name} />
-                              <div className="min-w-0">
-                                <div className="text-sm font-bold text-ink">{user.user_name}</div>
-                                <div className="text-xs text-muted break-all">{user.user_email}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td>{fmtInt(user.total_requests)}</td>
-                          <td>
-                            <div className="text-sm text-body">{fmtInt(user.total_input_tokens)}</div>
-                            <div className="text-xs text-muted">{fmtInt(user.total_output_tokens)}</div>
-                          </td>
-                          <td>
-                            <div className="text-sm font-bold text-jade">{fmtCost(user.total_cost_usd)}</div>
-                          </td>
-                          {userProviders.map((p) => (
-                            <td key={p} className={cx('font-semibold', providerText(p))}>{fmtCost(costMap(user.cost_by_provider)[p])}</td>
-                          ))}
-                          <td>{fmtInt(user.chat_requests_count)}</td>
-                          <td>
-                            <div className="text-sm text-body">{fmtInt(user.weekly_insights_count)}W</div>
-                            <div className="text-xs text-muted">{fmtInt(user.monthly_insights_count)}M</div>
-                          </td>
-                          <td className="text-center">
-                            {aiUsageDetailPath(user) ? (
-                              <Button size="sm" icon={Eye} onClick={() => openUser(user)}>
-                                Detail
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-muted" title="The family was deleted; its records have no book any more">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </DataTable>
-                  {userUsage.length === 0 && <div className="p-12 text-center text-muted">No AI usage in this period</div>}
-                  {data.hasMore && (
-                    <div className="p-4 border-t border-line-soft flex justify-center">
-                      <Button onClick={loadMore} busy={loadingMore}>
-                        Load more
-                      </Button>
-                    </div>
-                  )}
-                  {data.exhausted && !data.hasMore && (
-                    <div className="p-4 border-t border-line-soft text-center text-sm text-muted">No more.</div>
-                  )}
-                </Card>
+                <SelectField aria-label="Sort people by" value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="w-[190px]">
+                  <option value="total_cost">Sort by cost</option>
+                  <option value="total_tokens">Sort by tokens</option>
+                  <option value="total_requests">Sort by requests</option>
+                </SelectField>
+                <Fold title="people" expanded={expandedSections.users} onToggle={() => toggleSection('users')} />
               </>
             )}
-          </div>
+          >
+            {expandedSections.users && (
+              <div className="border-t border-line">
+                {people.length > 0 && (
+                  <UsageTable rows={people} nameHeader="Person" label="People by AI cost" providers={userProviders} onOpen={openUser} />
+                )}
+                {people.length === 0 && (
+                  <div className="p-12 text-center text-muted">
+                    {userUsage.length === 0 ? 'No AI usage in this period' : 'No people among the rows loaded so far'}
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+
+          {families.length > 0 && (
+            <Card
+              padded={false}
+              title="Family books by AI cost"
+              subtitle="AI used inside shared family books, counted once per book."
+              actions={<Fold title="family books" expanded={expandedSections.families} onToggle={() => toggleSection('families')} />}
+            >
+              {expandedSections.families && (
+                <div className="border-t border-line">
+                  <UsageTable rows={families} nameHeader="Family book" label="Family books by AI cost" providers={userProviders} onOpen={openUser} />
+                </div>
+              )}
+            </Card>
+          )}
+
+          {data.hasMore && (
+            <div className="flex justify-center">
+              <Button onClick={loadMore} busy={loadingMore}>
+                Load more
+              </Button>
+            </div>
+          )}
+          {data.exhausted && !data.hasMore && (
+            <div className="text-center text-sm text-muted">No more.</div>
+          )}
         </>
       )}
 
@@ -516,7 +547,7 @@ const AIUsageStats = ({ token }) => {
                     )}
                   </div>
                   <div className="text-xs text-muted">
-                    {record.created_at ? new Date(record.created_at).toLocaleString() : ''}
+                    {record.created_at ? fmtWhen(record.created_at) : ''}
                   </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
