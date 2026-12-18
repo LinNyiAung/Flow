@@ -67,7 +67,7 @@ const linkFocus = 'focus-visible:outline focus-visible:outline-2 focus-visible:o
 export default function UsersList({
   loading, tabError, users, hasMore, loadingMore, onLoadMore, pageSize,
   searchQuery, onSearchQuery, onSearchNow,
-  plan, status, sort, onFilters,
+  plan, status, sort, onFilters, writable,
   total, filtered, onReload, onClearFilters, onOpenUser,
 }) {
   const count = usersCountLine({ shown: users.length, total, filtered, sort });
@@ -84,7 +84,7 @@ export default function UsersList({
         <PageHeader
           group="People"
           title="Users"
-          description="Find a person to see their plan, usage and devices, or to change their plan, suspend them or send them a message."
+          description={`Find a person to see their plan, usage and devices${writable ? ', or to change their plan, suspend them or send them a message.' : '.'}`}
           actions={<ReloadButton onClick={onReload} loading={loading} />}
         />
       </div>
@@ -105,32 +105,33 @@ export default function UsersList({
               />
             </div>
             <Segmented label="Plan" options={PLAN_OPTIONS} value={plan} onChange={(v) => onFilters({ subscription_type: v })} className="hidden md:inline-flex" />
-            {/* Phones: the design's chip row (plans, then a Suspended toggle). Status and Sort sit under it. */}
-            <div className="md:hidden w-full flex items-center gap-2 overflow-x-auto">
-              <Segmented label="Plan" options={PLAN_OPTIONS} value={chipValue} onChange={(v) => onFilters({ subscription_type: v })} />
+            {/* Phones: the four plan chips fill a row of their own (no inner scrolling); the Suspended toggle and the
+                two selects follow on the next row. On wide screens the wrapper disappears (display: contents). */}
+            <Segmented fill label="Plan" options={PLAN_OPTIONS} value={chipValue} onChange={(v) => onFilters({ subscription_type: v })} className="md:hidden" />
+            <div className="w-full flex flex-wrap items-center gap-2 md:contents">
               <button
                 type="button"
                 aria-pressed={suspendedOn}
                 onClick={() => onFilters({ status: suspendedOn ? '' : 'suspended' })}
                 className={cx(
-                  'h-8 px-3.5 rounded-lg text-[13px] font-bold whitespace-nowrap cursor-pointer border transition-colors flex-shrink-0', linkFocus,
+                  'md:hidden h-8 px-3.5 rounded-lg text-[13px] font-bold whitespace-nowrap cursor-pointer border transition-colors flex-shrink-0', linkFocus,
                   suspendedOn ? 'bg-red-container text-red border-red-line' : 'bg-transparent text-muted border-outline',
                 )}
               >
                 Suspended
               </button>
+              <FilterSelect label="Status" value={status} onChange={(e) => onFilters({ status: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[170px]">
+                <option value="">All accounts</option>
+                <option value="active">Not suspended</option>
+                <option value="suspended">Suspended</option>
+              </FilterSelect>
+              <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[190px]">
+                <option value="newest">Newest joined</option>
+                <option value="oldest">Oldest joined</option>
+                <option value="last_active">Last active</option>
+                <option value="ai_cost">AI cost this month</option>
+              </FilterSelect>
             </div>
-            <FilterSelect label="Status" value={status} onChange={(e) => onFilters({ status: e.target.value })} className="flex-1 basis-[140px] md:flex-none md:w-[170px]">
-              <option value="">All accounts</option>
-              <option value="active">Not suspended</option>
-              <option value="suspended">Suspended</option>
-            </FilterSelect>
-            <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="flex-1 basis-[140px] md:flex-none md:w-[190px]">
-              <option value="newest">Newest joined</option>
-              <option value="oldest">Oldest joined</option>
-              <option value="last_active">Last active</option>
-              <option value="ai_cost">AI cost this month</option>
-            </FilterSelect>
           </div>
           {!loading && (
             <>
@@ -168,14 +169,16 @@ export default function UsersList({
           <div aria-busy={loading ? 'true' : undefined} className={cx('transition-opacity', loading && 'opacity-60')}>
             {/* Wide screens: the table. */}
             <div className="hidden md:block">
-              <DataTable minWidth={1060} aria-label="Users">
+              {/* Language and Joined show from the xl width up; the person's page always has them. */}
+              <DataTable className="min-w-[680px] xl:min-w-[1060px]" aria-label="Users">
                 <thead>
                   <tr>
-                    {['Person', 'Plan', 'Activity', 'Last active', 'Language'].map((h) => (
+                    {['Person', 'Plan', 'Activity', 'Last active'].map((h) => (
                       <th key={h} scope="col">{h}</th>
                     ))}
+                    <th scope="col" className="hidden xl:table-cell">Language</th>
                     <th scope="col" className="!text-right">{costHeading}</th>
-                    <th scope="col">Joined</th>
+                    <th scope="col" className="hidden xl:table-cell">Joined</th>
                     <th scope="col" className="!text-center"><span className="sr-only">Open</span></th>
                   </tr>
                 </thead>
@@ -190,12 +193,12 @@ export default function UsersList({
                             <Avatar name={user.name} email={user.email} />
                             <div className="flex flex-col gap-px min-w-0">
                               <span className="font-bold text-ink flex items-center gap-1.5 min-w-0">
-                                <button type="button" onClick={() => onOpenUser(user)} className={cx('bg-transparent border-0 p-0 font-bold text-ink text-left cursor-pointer truncate max-w-[220px] hover:underline rounded', linkFocus)}>
+                                <button type="button" onClick={() => onOpenUser(user)} className={cx('bg-transparent border-0 p-0 font-bold text-ink text-left cursor-pointer truncate max-w-[170px] xl:max-w-[220px] hover:underline rounded', linkFocus)}>
                                   {user.name}
                                 </button>
                                 {user.suspended && <Badge tone="red">Suspended</Badge>}
                               </span>
-                              <span className="text-xs text-muted truncate max-w-[260px]">{user.email}</span>
+                              <span className="text-xs text-muted truncate max-w-[190px] xl:max-w-[260px]">{user.email}</span>
                             </div>
                           </div>
                         </td>
@@ -210,9 +213,9 @@ export default function UsersList({
                           </div>
                         </td>
                         <td className="whitespace-nowrap">{fmtRelativeDay(user.last_active)}</td>
-                        <td>{user.language ? String(user.language).toUpperCase() : ''}</td>
+                        <td className="hidden xl:table-cell">{user.language ? String(user.language).toUpperCase() : ''}</td>
                         <td className="text-right">{fmtUsd(user.ai_cost_month)}</td>
-                        <td className="whitespace-nowrap">{fmtDay(user.created_at)}</td>
+                        <td className="hidden xl:table-cell whitespace-nowrap">{fmtDay(user.created_at)}</td>
                         <td className="text-center">
                           <IconButton size="sm" icon={ChevronRight} label={`Open ${label}`} onClick={() => onOpenUser(user)} className="!border-transparent !bg-transparent text-muted" />
                         </td>

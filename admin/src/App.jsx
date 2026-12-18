@@ -434,7 +434,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* It stays mounted (hidden) while a person opened from it is shown, so its dates, sort and loaded rows are kept. */}
         {activeTab === 'ai-usage' && (
           <div className={selectedUser ? 'hidden' : undefined}>
-            <AIUsageStats token={token} onOpenUser={(id) => openUserById(id, 'ai-usage')} />
+            <AIUsageStats token={token} onOpenUser={(id) => openUserById(id, 'ai-usage')} refreshSignal={refreshKey} />
           </div>
         )}
         {activeTab === 'ai-usage' && selectedUser && (
@@ -488,6 +488,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
             searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}
             plan={userFilters.subscription_type} status={userFilters.status} sort={userFilters.sort} onFilters={handleFilters}
+            writable={writable}
             total={stats?.total_users ?? null}
             filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status)}
             onReload={reload} onClearFilters={handleClearFilters} onOpenUser={openUser} />
