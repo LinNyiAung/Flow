@@ -1,6 +1,5 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
-import AIUsageStats from './AIUsageStats';
 import AISettings from './AISettings';
 import PlansSettings from './PlansSettings';
 import AppControl from './AppControl';
@@ -10,13 +9,10 @@ import KoToePwar from './KoToePwar';
 import Tunables from './Tunables';
 import Overview from './Overview';
 import UsersList from './UsersList';
-import Money from './Money';
 import UpgradeRequests from './UpgradeRequests';
-import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
 import UserDetail from './UserDetail';
 import AppVersions from './AppVersions';
-import Admins from './Admins';
 import ForgotPassword from './ForgotPassword';
 import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
@@ -26,7 +22,7 @@ import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
   canWrite, isSuperAdmin,
 } from './api';
-import { Button, ErrorState, NoteBar, TextField } from './kit';
+import { Button, ErrorState, NoteBar, Skeleton, TextField } from './kit';
 import { navFor, allPages } from './nav';
 import { shortcutLabel } from './search';
 import { useTheme } from './theme';
@@ -35,6 +31,19 @@ import { BrandMark } from './shell/BrandMark';
 import { Sidebar } from './shell/Sidebar';
 import { PhoneTopBar, PhoneMenu } from './shell/PhoneTopBar';
 import { SearchPalette } from './shell/SearchPalette';
+
+// Pages only some admins open are loaded when first visited, so the main bundle stays smaller.
+const AIUsageStats = lazy(() => import('./AIUsageStats'));
+const Money = lazy(() => import('./Money'));
+const Admins = lazy(() => import('./Admins'));
+const AdminLogs = lazy(() => import('./AdminLogs'));
+
+const PageLoading = () => (
+  <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
+    <Skeleton className="h-8 w-40" />
+    <Skeleton className="h-64 w-full" />
+  </div>
+);
 
 const enc = encodeURIComponent;
 const USERS_PAGE_SIZE = 50;
@@ -434,7 +443,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* It stays mounted (hidden) while a person opened from it is shown, so its dates, sort and loaded rows are kept. */}
         {activeTab === 'ai-usage' && (
           <div className={selectedUser ? 'hidden' : undefined}>
-            <AIUsageStats token={token} onOpenUser={(id) => openUserById(id, 'ai-usage')} refreshSignal={refreshKey} />
+            <Suspense fallback={<PageLoading />}>
+              <AIUsageStats token={token} onOpenUser={(id) => openUserById(id, 'ai-usage')} refreshSignal={refreshKey} />
+            </Suspense>
           </div>
         )}
         {activeTab === 'ai-usage' && selectedUser && (
@@ -495,10 +506,10 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Money Tab */}
-        {activeTab === 'money' && isSuper && <Money token={token} />}
+        {activeTab === 'money' && isSuper && <Suspense fallback={<PageLoading />}><Money token={token} /></Suspense>}
 
         {/* Admins Tab */}
-        {activeTab === 'admins' && isSuper && <Admins token={token} currentAdmin={admin} />}
+        {activeTab === 'admins' && isSuper && <Suspense fallback={<PageLoading />}><Admins token={token} currentAdmin={admin} /></Suspense>}
 
         {/* Settings Tab */}
         {activeTab === 'settings' && (
@@ -506,7 +517,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Logs Tab */}
-        {activeTab === 'logs' && isSuper && <AdminLogs token={token} />}
+        {activeTab === 'logs' && isSuper && <Suspense fallback={<PageLoading />}><AdminLogs token={token} /></Suspense>}
 
         {/* Broadcast Tab */}
         {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}
