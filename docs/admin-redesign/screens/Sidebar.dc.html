@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Noto+Sans+Myanmar:wght@400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0B6B54}a:hover{color:#05261E}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}.t th{padding:10px 16px;font-size:12px;font-weight:700;color:#5A655F;background:#F6FAF8;border-bottom:1px solid #E1E8E4;white-space:nowrap}.t td{padding:12px 16px;border-bottom:1px solid #EEF2F0;color:#3F4A45;vertical-align:middle;font-variant-numeric:tabular-nums}.t tbody tr:last-child td{border-bottom:0}.t tbody tr:hover td{background:#F9FBFA}
+
+</style>
+</helmet>
+<nav aria-label="Admin" style="width: 100%; height: 100%; min-height: 1640px; box-sizing: border-box; background: #FFFFFF; padding: 20px 14px 16px; display: flex; flex-direction: column; gap: 18px; font-family: 'Manrope', 'Noto Sans Myanmar', system-ui, sans-serif">
+<a href="{{ homeHref }}" style="display: flex; align-items: center; gap: 10px; padding: 0 6px; text-decoration: none"><svg role="img" aria-label="Toe Pwar" width="36" height="36" viewBox="0 0 36 36" style="flex-shrink: 0"><rect width="36" height="36" rx="10" fill="#0B6B54"></rect><path d="M18 19.5V11.6" stroke="#B9E9D8" stroke-width="1.6" stroke-linecap="round"></path><path d="M11 10.5c4.4 0 6.9 2.1 6.9 4.9-4.1 0-6.4-1.9-6.9-4.9z" fill="#B9E9D8"></path><path d="M25 7.2c.3 4.6-2.4 6.9-7 6.9.5-4 3-6.5 7-6.9z" fill="#80D9BF"></path><rect x="12.2" y="19.1" width="11.6" height="3" rx="1.5" fill="#F6DF9E"></rect><rect x="11" y="22.6" width="14" height="3" rx="1.5" fill="#F6DF9E"></rect><rect x="9.7" y="26.1" width="16.6" height="3" rx="1.5" fill="#F6DF9E"></rect></svg><span style="display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 800; color: #101815; letter-spacing: -0.2px">Toe Pwar</span><span style="font-size: 12px; font-weight: 600; color: #5A655F">Admin</span></span></a>
+<a href="SearchPalette.dc.html" style="display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 19px; border: 1px solid #C6D0CB; background: #F6FAF8; text-decoration: none; color: #5A655F; font-size: 14px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35"></path></svg><span style="flex: 1">Search</span><span style="font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px; border: 1px solid #E1E8E4; background: #FFFFFF">Ctrl K</span></a>
+<div style="display: flex; flex-direction: column; gap: 12px; flex: 1">
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<sc-if value="{{ g.hasTitle }}" hint-placeholder-val="{{ true }}"><div style="padding: 0 10px 4px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #5A655F">{{ g.title }}</div></sc-if>
+<sc-for list="{{ g.items }}" as="item" hint-placeholder-count="3">
+<a href="{{ item.href }}" aria-current="{{ item.current }}" style="display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 10px; text-decoration: none; font-size: 14px; background: {{ item.bg }}; color: {{ item.fg }}; font-weight: {{ item.weight }}">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{ item.d }}"></path></svg>
+<span style="flex: 1; white-space: nowrap">{{ item.label }}</span>
+<sc-if value="{{ item.hasBadge }}" hint-placeholder-val="{{ false }}"><span style="min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: #FBF3DE; color: #6E5411; font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center">{{ item.badge }}</span></sc-if>
+</a>
+</sc-for>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 14px; background: #F6FAF8; border: 1px solid #E1E8E4">
+<span aria-hidden="true" style="flex-shrink: 0; width: 34px; height: 34px; border-radius: 17px; background: #DCEFE8; color: #0B6B54; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800">{{ initials }}</span>
+<a href="{{ settingsHref }}" style="display: flex; flex-direction: column; flex: 1; min-width: 0; text-decoration: none"><span style="font-size: 13px; font-weight: 700; color: #101815; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ who }}</span><span style="font-size: 12px; font-weight: 600; color: #5A655F">{{ roleText }}</span></a>
+<a href="{{ loginHref }}" aria-label="Sign out" style="width: 32px; height: 32px; border-radius: 16px; display: inline-flex; align-items: center; justify-content: center; color: #5A655F"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"></path></svg></a>
+</div>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"prefix": {"editor": "enum", "default": "", "options": ["", "Mod", "Dark"]}, "role": {"editor": "enum", "default": "super", "options": ["super", "moderator"]}, "active": {"editor": "enum", "default": "overview", "options": ["overview", "users", "upgrades", "feedback", "broadcast", "control", "versions", "plans", "categories", "texts", "numbers", "kotoepwar", "ai", "usage", "money", "admins", "logs", "settings", "families", "renewals", "usage2", "delivery", "discounts", "quality", "jobs", "groups", "alerts", "inbox", "funnel", "referrals", "challenges", "homecards", "surveys", "firstrun", "currencies", "templates", "help", "policies", "health"]}, "$preview": {"width": 248, "height": 1640}}'>
+class Component extends DCLogic {
+renderVals() {
+const active = this.props.active ?? 'overview';
+const mod = (this.props.role ?? 'super') === 'moderator';
+const pre = this.props.prefix ?? '';
+const link = (h) => (pre ? pre + (h === 'Main.dc.html' ? 'Overview.dc.html' : h) : h);
+const groups = [{ title: '', items: [{ id: 'overview', label: 'Overview', href: 'Main.dc.html', d: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z', badge: 0 }] },
+{ title: 'People', items: [{ id: 'users', label: 'Users', href: 'Users.dc.html', d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75', badge: 0 }, { id: 'upgrades', label: 'Upgrade requests', href: 'UpgradeRequests.dc.html', d: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM16 12l-4-4-4 4M12 16V8', badge: 4 }, { id: 'inbox', label: 'Support inbox', href: 'Inbox.dc.html', d: 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z', badge: 6 }, { id: 'families', label: 'Family books', href: 'FamilyBooks.dc.html', d: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', badge: 0 }, { id: 'feedback', label: 'Feedback', href: 'Feedback.dc.html', d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', badge: 7 }] },
+{ title: 'Growth', items: [{ id: 'renewals', label: 'Renewals', href: 'Renewals.dc.html', d: 'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15', badge: 0 }, { id: 'funnel', label: 'Sign-up funnel', href: 'Funnel.dc.html', d: 'M23 6l-9.5 9.5-5-5L1 18M17 6h6v6', badge: 0 }, { id: 'usage2', label: 'Feature usage', href: 'FeatureUsage.dc.html', d: 'M3 3v18h18M8 17v-4M13 17V8M18 17v-7', badge: 0 }, { id: 'referrals', label: 'Invite a friend', href: 'Referrals.dc.html', d: 'M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z', badge: 0 }, { id: 'challenges', label: 'Challenges', href: 'Challenges.dc.html', d: 'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM17 5h3a2 2 0 0 1-2 4h-1M7 5H4a2 2 0 0 0 2 4h1', badge: 0 }] },
+{ title: 'Messaging', items: [{ id: 'broadcast', label: 'Broadcast', href: 'Broadcast.dc.html', d: 'M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z', badge: 0 }, { id: 'groups', label: 'Saved groups', href: 'Groups.dc.html', d: 'M22 3H2l8 9.46V19l4 2v-8.54L22 3z', badge: 0 }, { id: 'homecards', label: 'Home cards', href: 'HomeCards.dc.html', d: 'M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM2 10h20', badge: 0 }, { id: 'surveys', label: 'Surveys', href: 'Surveys.dc.html', d: 'M18 20V10M12 20V4M6 20v-6', badge: 0 }, { id: 'delivery', label: 'Delivery', href: 'Delivery.dc.html', d: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0', badge: 0 }] },
+{ title: 'App', items: [{ id: 'control', label: 'App control', href: 'AppControl.dc.html', d: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6', badge: 0 }, { id: 'versions', label: 'App versions', href: 'AppVersions.dc.html', d: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01', badge: 0 }, { id: 'firstrun', label: 'First-run setup', href: 'FirstRun.dc.html', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7', badge: 0 }, { id: 'plans', label: 'Plans', href: 'Plans.dc.html', d: 'M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5', badge: 0 }, { id: 'discounts', label: 'Discount codes', href: 'DiscountCodes.dc.html', d: 'M19 5 5 19M6.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', badge: 0 }, { id: 'currencies', label: 'Currencies', href: 'Currencies.dc.html', d: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 9.5c-.5-1-1.6-1.5-3-1.5-1.9 0-3 .9-3 2s1 1.7 3 2 3 .9 3 2-1.1 2-3 2c-1.4 0-2.5-.5-3-1.5M12 6v2M12 16v2', badge: 0 }, { id: 'categories', label: 'Categories', href: 'Categories.dc.html', d: 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01', badge: 0 }, { id: 'templates', label: 'Budget templates', href: 'BudgetTemplates.dc.html', d: 'M3 3h18v4H3zM3 11h8v10H3zM15 11h6v4h-6zM15 19h6v2h-6z', badge: 0 }, { id: 'texts', label: 'Texts', href: 'Texts.dc.html', d: 'M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6', badge: 0 }, { id: 'help', label: 'Help & FAQ', href: 'Help.dc.html', d: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01', badge: 0 }, { id: 'policies', label: 'Privacy & terms', href: 'Policies.dc.html', d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8', badge: 0 }, { id: 'numbers', label: 'Numbers & times', href: 'Numbers.dc.html', d: 'M12 14l4-4M3.34 19a10 10 0 1 1 17.32 0', badge: 0 }] },
+{ title: 'AI', items: [{ id: 'kotoepwar', label: 'Ko Toe Pwar', href: 'KoToePwar.dc.html', d: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01', badge: 0 }, { id: 'ai', label: 'AI providers', href: 'AIProviders.dc.html', d: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM12 8V4H8M9 13v2M15 13v2', badge: 0 }, { id: 'usage', label: 'AI usage & costs', href: 'AIUsage.dc.html', d: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z', badge: 0 }, { id: 'quality', label: 'AI quality', href: 'AIQuality.dc.html', d: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3', badge: 0 }] },
+{ title: 'Owner', items: [{ id: 'money', label: 'Money', href: 'Money.dc.html', d: 'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4', badge: 0 }, { id: 'admins', label: 'Admins', href: 'Admins.dc.html', d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z', badge: 0 }, { id: 'logs', label: 'Activity log', href: 'ActivityLog.dc.html', d: 'M22 12h-4l-3 9L9 3l-3 9H2', badge: 0 }, { id: 'jobs', label: 'Background jobs', href: 'Jobs.dc.html', d: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2', badge: 0 }, { id: 'health', label: 'Server health', href: 'ServerHealth.dc.html', d: 'M3 3h18v7H3zM3 14h18v7H3zM7 6.5h.01M7 17.5h.01', badge: 0 }, { id: 'alerts', label: 'Alerts & summary', href: 'AdminAlerts.dc.html', d: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6', badge: 0 }] }];
+return {
+homeHref: link('Main.dc.html'),
+settingsHref: pre === 'Dark' ? 'DarkSettings.dc.html' : 'Settings.dc.html',
+loginHref: pre === 'Dark' ? 'DarkLogin.dc.html' : 'Login.dc.html',
+who: mod ? 'Phyu Phyu' : 'Lin Nyi Aung',
+initials: mod ? 'PP' : 'LN',
+roleText: mod ? 'Moderator · view only' : 'Super admin',
+groups: groups.filter((g) => !(mod && g.title === 'Owner')).map((g) => ({
+title: g.title,
+hasTitle: g.title !== '',
+items: g.items.map((it) => {
+const on = it.id === active;
+return { ...it, href: link(it.href), hasBadge: it.badge > 0, current: on ? 'page' : 'false',
+bg: on ? '#DCEFE8' : 'transparent', fg: on ? '#0B6B54' : '#3F4A45', weight: on ? 700 : 600 };
+}),
+})),
+};
+}
+}
+</script>
+</body>
+</html>
