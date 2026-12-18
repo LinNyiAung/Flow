@@ -211,11 +211,37 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const reload = () => setRefreshKey((k) => k + 1);
 
   // When the open person closes, the list is back on screen: restore where it was scrolled to.
+  // After a plan change or a delete the list is reloading and still short (loading rows), so the first scroll stops
+  // early: follow the page as it grows until the place is reached, for a few seconds, unless the admin scrolls first.
   useLayoutEffect(() => {
-    if (!selectedUser && scrollBack.current !== null) {
-      window.scrollTo(0, scrollBack.current);
-      scrollBack.current = null;
-    }
+    if (selectedUser || scrollBack.current === null) return undefined;
+    const target = scrollBack.current;
+    scrollBack.current = null;
+    window.scrollTo(0, target);
+    if (Math.abs(window.scrollY - target) <= 1) return undefined;
+
+    let done = false;
+    let timer = null;
+    const until = Date.now() + 4000;
+    const stop = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchstart', stop);
+      window.removeEventListener('keydown', stop);
+    };
+    const follow = () => {
+      if (done) return;
+      window.scrollTo(0, target);
+      if (Math.abs(window.scrollY - target) <= 1 || Date.now() > until) stop();
+      else timer = setTimeout(follow, 50);
+    };
+    timer = setTimeout(follow, 50);
+    window.addEventListener('wheel', stop, { passive: true });
+    window.addEventListener('touchstart', stop, { passive: true });
+    window.addEventListener('keydown', stop);
+    return stop;
   }, [selectedUser]);
 
   // Pending upgrade requests (sidebar badge): the system stat is the count. Re-read when changing tab and after
@@ -311,7 +337,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   // The page scrolls the whole window: remember where the list was, show the person from the top, and put the list
   // back where it was when the person closes.
   const showUser = (user, from = 'users') => {
-    if (scrollBack.current === null) scrollBack.current = window.scrollY;
+    // Remember the place only when the person opens over that same list (not from Ctrl K on another page, whose
+    // scroll would mean nothing on the list).
+    if (scrollBack.current === null && activeTab === from) scrollBack.current = window.scrollY;
     window.scrollTo(0, 0);
     setSelectedUser(user);
     setActiveTab(from);
