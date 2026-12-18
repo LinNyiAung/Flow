@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle, Info, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Check, Info, X } from 'lucide-react';
 import { errorMessage, fmtKs, getPaymentPreview, parseAmount } from './api';
+import { Button } from './kit/Button';
+import { inputClass, labelClass } from './kit/fieldStyles';
 
 const NOTICE_SECONDS = 5;   // success and info notices fade after this; errors stay until closed
 const MAX_NOTICES = 4;      // the oldest goes first
@@ -17,40 +19,34 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
     return () => document.removeEventListener('keydown', onKey);
   }, [busy, onCancel]);
 
+  const titleId = useId();
+  const messageId = useId();
+  const danger = tone === 'danger';
+
   return createPortal(
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[80] animate-fadeIn p-4" onClick={busy ? undefined : onCancel}>
+    <div className="fixed inset-0 bg-[rgba(16,24,21,0.45)] flex items-center justify-center z-[80] animate-fadeIn p-4" onClick={busy ? undefined : onCancel}>
       <div
         role="alertdialog"
         aria-modal="true"
-        className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-2xl p-6 md:p-8 max-w-md w-full max-h-[calc(100dvh-2rem)] flex flex-col border border-white/10 shadow-2xl animate-slideIn"
+        aria-labelledby={titleId}
+        aria-describedby={messageId}
+        className="bg-card text-ink border border-line rounded-[20px] p-6 max-w-[440px] w-full box-border max-h-[calc(100dvh-2rem)] flex flex-col gap-[18px] shadow-[0_24px_60px_rgba(16,24,21,0.25)] animate-slideIn"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start gap-3 mb-4 flex-1 min-h-0 overflow-y-auto">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${tone === 'danger' ? 'bg-red-500/15' : 'bg-amber-500/15'}`}>
-            <AlertTriangle size={20} className={tone === 'danger' ? 'text-red-400' : 'text-amber-400'} />
+        <div className="flex items-start gap-3.5 flex-1 min-h-0 overflow-y-auto">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${danger ? 'bg-red-container text-red' : 'bg-gold-container text-gold'}`}>
+            <AlertTriangle size={20} />
           </div>
-          <div className="min-w-0 flex flex-col min-h-0">
-            <h2 className="text-lg font-bold text-slate-100 mb-1">{title}</h2>
-            <div className="text-sm text-slate-300 leading-relaxed">{message}</div>
+          <div className="min-w-0 flex flex-col gap-1.5 min-h-0">
+            <h2 id={titleId} className="m-0 text-[17px] font-extrabold text-ink break-words">{title}</h2>
+            <div id={messageId} className="text-sm text-body leading-[1.55] break-words">{message}</div>
           </div>
         </div>
-        <div className="flex gap-3 mt-6 flex-shrink-0">
-          <button
-            onClick={onCancel}
-            disabled={busy}
-            className="flex-1 p-3 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-500/30 transition-colors disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={busy}
-            autoFocus
-            className={`flex-1 p-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${tone === 'danger' ? 'bg-red-500 hover:bg-red-600' : 'bg-amber-500 hover:bg-amber-600'}`}
-          >
-            {busy && <RefreshCw size={14} className="animate-spin" />}
+        <div className="flex flex-wrap justify-end gap-2 flex-shrink-0">
+          <Button onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} busy={busy} autoFocus>
             {confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>,
@@ -61,15 +57,16 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
 // ─── Notices (success / info / error) ─────────────────────────────────────────
 const NoticeContext = createContext(null);
 
+// Toasts are dark in both modes (Toasts.dc.html); the small round icon carries the tone.
 const NOTICE_STYLE = {
-  success: { box: 'border-emerald-500/20 text-emerald-300', Icon: CheckCircle },
-  info: { box: 'border-blue-500/20 text-blue-300', Icon: Info },
-  error: { box: 'border-red-500/20 text-red-300', Icon: AlertTriangle },
+  success: { chip: 'bg-jade-container text-jade', Icon: Check },
+  info: { chip: 'bg-blue-container text-blue', Icon: Info },
+  error: { chip: 'bg-red-container text-red', Icon: AlertTriangle },
 };
 
 const NoticeItem = ({ notice, onClose }) => {
   const { id, kind, text } = notice;
-  const { box, Icon } = NOTICE_STYLE[kind] || NOTICE_STYLE.info;
+  const { chip, Icon } = NOTICE_STYLE[kind] || NOTICE_STYLE.info;
 
   useEffect(() => {
     if (kind === 'error') return undefined;
@@ -80,12 +77,14 @@ const NoticeItem = ({ notice, onClose }) => {
   return (
     <div
       role={kind === 'error' ? 'alert' : 'status'}
-      className={`pointer-events-auto flex items-start gap-3 p-3 rounded-xl border bg-slate-900 shadow-xl text-sm animate-fadeIn ${box}`}
+      className="pointer-events-auto flex items-start gap-2.5 px-3.5 py-3 rounded-[14px] bg-toast text-on-toast shadow-[0_10px_30px_rgba(16,24,21,0.25)] text-sm leading-[1.45] animate-fadeIn"
     >
-      <Icon size={16} className="flex-shrink-0 mt-0.5" />
-      <div className="flex-1 break-words">{text}</div>
-      <button onClick={() => onClose(id)} aria-label="Close" className="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity">
-        <X size={14} />
+      <span className={`flex-shrink-0 w-[22px] h-[22px] rounded-full inline-flex items-center justify-center ${chip}`}>
+        <Icon size={13} strokeWidth={2.5} aria-hidden="true" />
+      </span>
+      <div className="flex-1 min-w-0 break-words">{text}</div>
+      <button onClick={() => onClose(id)} aria-label="Close" className="flex-shrink-0 p-0 border-0 bg-transparent text-on-toast/70 hover:text-on-toast transition-colors">
+        <X size={16} />
       </button>
     </div>
   );
@@ -225,10 +224,10 @@ export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onC
   const current = preview && preview.plan === plan && (preview.expiresAt ?? null) === (expiresAt ?? null) ? preview : null;
 
   let hint = null;
-  let tone = 'text-slate-400';
+  let tone = 'text-muted';
   if (problem && (touched || value.trim() !== '')) {
     hint = problem;
-    tone = 'text-amber-400';
+    tone = 'text-gold';
   } else if (amount === 0) {
     hint = 'Recorded as free.';
   } else if (amount === null && !expiresAt) {
@@ -245,12 +244,12 @@ export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onC
 
   const hintId = `${id}-hint`;
   return (
-    <div className="space-y-2">
-      <label className="block text-slate-300 text-sm font-semibold" htmlFor={id}>Amount received (Ks)</label>
+    <div className="flex flex-col gap-1.5">
+      <label className={labelClass} htmlFor={id}>Amount received (Ks)</label>
       <input id={id} type="text" inputMode="numeric" autoComplete="off" placeholder="Optional" value={value} disabled={disabled}
         onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)}
         aria-invalid={problem ? 'true' : undefined} aria-describedby={hint ? hintId : undefined}
-        className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 disabled:opacity-50" />
+        className={inputClass} />
       {hint && <div id={hintId} role={problem ? 'alert' : undefined} className={`text-xs break-words ${tone}`}>{hint}</div>}
     </div>
   );

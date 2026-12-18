@@ -1,0 +1,2096 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-18T06:20:00Z"
+ },
+ "title": "Toe Pwar Admin redesign",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1660,
+   "title": "Overview",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Login.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Sign in",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Sidebar.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 248,
+   "h": 1640,
+   "title": "Sidebar (component)"
+  },
+  "SearchPalette.dc.html": {
+   "x": 3368,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Search (Ctrl K)"
+  },
+  "Users.dc.html": {
+   "x": 0,
+   "y": 2040,
+   "w": 1440,
+   "h": 1660,
+   "title": "Users",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "UserDetail.dc.html": {
+   "x": 1520,
+   "y": 2040,
+   "w": 1440,
+   "h": 3591,
+   "title": "User detail",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "SupportAccess.dc.html": {
+   "x": 3040,
+   "y": 2040,
+   "w": 1440,
+   "h": 1660,
+   "title": "Money setup (with permission)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DeletedPeople.dc.html": {
+   "x": 4560,
+   "y": 2040,
+   "w": 1440,
+   "h": 1660,
+   "title": "Recently deleted",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "UpgradeRequests.dc.html": {
+   "x": 6080,
+   "y": 2040,
+   "w": 1440,
+   "h": 1790,
+   "title": "Upgrade requests",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Inbox.dc.html": {
+   "x": 7600,
+   "y": 2040,
+   "w": 1440,
+   "h": 1660,
+   "title": "Support inbox",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "FamilyBooks.dc.html": {
+   "x": 9120,
+   "y": 2040,
+   "w": 1440,
+   "h": 1660,
+   "title": "Family books",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Feedback.dc.html": {
+   "x": 10640,
+   "y": 2040,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feedback",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Broadcast.dc.html": {
+   "x": 0,
+   "y": 6011,
+   "w": 1440,
+   "h": 1660,
+   "title": "Broadcast",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Groups.dc.html": {
+   "x": 1520,
+   "y": 6011,
+   "w": 1440,
+   "h": 1660,
+   "title": "Saved groups",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "HomeCards.dc.html": {
+   "x": 3040,
+   "y": 6011,
+   "w": 1440,
+   "h": 1660,
+   "title": "Home cards",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Surveys.dc.html": {
+   "x": 4560,
+   "y": 6011,
+   "w": 1440,
+   "h": 1660,
+   "title": "Surveys",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Delivery.dc.html": {
+   "x": 6080,
+   "y": 6011,
+   "w": 1440,
+   "h": 1660,
+   "title": "Notification delivery",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Renewals.dc.html": {
+   "x": 0,
+   "y": 8051,
+   "w": 1440,
+   "h": 1805,
+   "title": "Renewals & conversion",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Funnel.dc.html": {
+   "x": 1520,
+   "y": 8051,
+   "w": 1440,
+   "h": 1660,
+   "title": "Sign-up funnel",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "FeatureUsage.dc.html": {
+   "x": 3040,
+   "y": 8051,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feature usage",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Referrals.dc.html": {
+   "x": 4560,
+   "y": 8051,
+   "w": 1440,
+   "h": 1660,
+   "title": "Invite a friend",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Challenges.dc.html": {
+   "x": 6080,
+   "y": 8051,
+   "w": 1440,
+   "h": 1660,
+   "title": "Savings challenges",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AppControl.dc.html": {
+   "x": 0,
+   "y": 10236,
+   "w": 1440,
+   "h": 2423,
+   "title": "App control",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AppVersions.dc.html": {
+   "x": 1520,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "App versions",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "FirstRun.dc.html": {
+   "x": 3040,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "First-run setup",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Plans.dc.html": {
+   "x": 4560,
+   "y": 10236,
+   "w": 1440,
+   "h": 2501,
+   "title": "Plans",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DiscountCodes.dc.html": {
+   "x": 6080,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Discount codes",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Currencies.dc.html": {
+   "x": 7600,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Currencies",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Categories.dc.html": {
+   "x": 9120,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Categories",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "BudgetTemplates.dc.html": {
+   "x": 10640,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Budget templates",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Texts.dc.html": {
+   "x": 12160,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Texts",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Help.dc.html": {
+   "x": 13680,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Help & FAQ",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Policies.dc.html": {
+   "x": 15200,
+   "y": 10236,
+   "w": 1440,
+   "h": 1660,
+   "title": "Privacy & terms",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Numbers.dc.html": {
+   "x": 16720,
+   "y": 10236,
+   "w": 1440,
+   "h": 1957,
+   "title": "Numbers & times",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "KoToePwar.dc.html": {
+   "x": 0,
+   "y": 13117,
+   "w": 1440,
+   "h": 1660,
+   "title": "Ko Toe Pwar",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AIProviders.dc.html": {
+   "x": 1520,
+   "y": 13117,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI providers",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AIUsage.dc.html": {
+   "x": 3040,
+   "y": 13117,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI usage & costs",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AIQuality.dc.html": {
+   "x": 4560,
+   "y": 13117,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI quality",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Money.dc.html": {
+   "x": 0,
+   "y": 15157,
+   "w": 1440,
+   "h": 2063,
+   "title": "Money",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PaymentMatching.dc.html": {
+   "x": 1520,
+   "y": 15157,
+   "w": 1440,
+   "h": 1660,
+   "title": "Match payments",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Admins.dc.html": {
+   "x": 3040,
+   "y": 15157,
+   "w": 1440,
+   "h": 1660,
+   "title": "Admins",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ActivityLog.dc.html": {
+   "x": 4560,
+   "y": 15157,
+   "w": 1440,
+   "h": 1660,
+   "title": "Activity log",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Jobs.dc.html": {
+   "x": 6080,
+   "y": 15157,
+   "w": 1440,
+   "h": 1723,
+   "title": "Background jobs",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ServerHealth.dc.html": {
+   "x": 7600,
+   "y": 15157,
+   "w": 1440,
+   "h": 1660,
+   "title": "Server health",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "AdminAlerts.dc.html": {
+   "x": 9120,
+   "y": 15157,
+   "w": 1440,
+   "h": 1660,
+   "title": "Alerts & summary",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DailySummaryEmail.dc.html": {
+   "x": 10640,
+   "y": 15157,
+   "w": 600,
+   "h": 560,
+   "title": "Daily summary email",
+   "is_interactive": true
+  },
+  "Settings.dc.html": {
+   "x": 11320,
+   "y": 15157,
+   "w": 1440,
+   "h": 1660,
+   "title": "Settings",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ForgotEmail.dc.html": {
+   "x": 0,
+   "y": 17600,
+   "w": 1440,
+   "h": 900,
+   "title": "Reset password: email",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ForgotReset.dc.html": {
+   "x": 1520,
+   "y": 17600,
+   "w": 1440,
+   "h": 900,
+   "title": "Reset password: code",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "LoginTwoStep.dc.html": {
+   "x": 3040,
+   "y": 17600,
+   "w": 1440,
+   "h": 900,
+   "title": "Sign in: two-step code",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Verifying.dc.html": {
+   "x": 4560,
+   "y": 17600,
+   "w": 1440,
+   "h": 900,
+   "title": "Checking session",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DialogDismiss.dc.html": {
+   "x": 0,
+   "y": 18880,
+   "w": 720,
+   "h": 520,
+   "title": "Dismiss request"
+  },
+  "DialogMaintenance.dc.html": {
+   "x": 800,
+   "y": 18880,
+   "w": 720,
+   "h": 520,
+   "title": "Turn maintenance on"
+  },
+  "DialogSuspend.dc.html": {
+   "x": 1600,
+   "y": 18880,
+   "w": 720,
+   "h": 520,
+   "title": "Suspend user"
+  },
+  "DialogDeleteUser.dc.html": {
+   "x": 2400,
+   "y": 18880,
+   "w": 720,
+   "h": 520,
+   "title": "Delete user"
+  },
+  "DialogBroadcast.dc.html": {
+   "x": 3200,
+   "y": 18880,
+   "w": 720,
+   "h": 520,
+   "title": "Send broadcast"
+  },
+  "AnnouncementEditor.dc.html": {
+   "x": 4000,
+   "y": 18880,
+   "w": 720,
+   "h": 1040,
+   "title": "Announcement editor"
+  },
+  "Toasts.dc.html": {
+   "x": 4800,
+   "y": 18880,
+   "w": 720,
+   "h": 640,
+   "title": "Toasts"
+  },
+  "DialogSendMessage.dc.html": {
+   "x": 0,
+   "y": 20300,
+   "w": 720,
+   "h": 560,
+   "title": "Send a message"
+  },
+  "DialogChangeEmail.dc.html": {
+   "x": 800,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Change email"
+  },
+  "DialogResetUsage.dc.html": {
+   "x": 1600,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Reset AI usage"
+  },
+  "DialogSignOutAll.dc.html": {
+   "x": 2400,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Sign out everywhere"
+  },
+  "DialogDeleteAdmin.dc.html": {
+   "x": 3200,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Remove admin"
+  },
+  "DialogDeleteVersion.dc.html": {
+   "x": 4000,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Delete version"
+  },
+  "DialogPauseSignups.dc.html": {
+   "x": 4800,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Pause sign-ups"
+  },
+  "DialogCancelBroadcast.dc.html": {
+   "x": 5600,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Cancel broadcast"
+  },
+  "DialogBillPrice.dc.html": {
+   "x": 6400,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Change bill price"
+  },
+  "DialogPlansReview.dc.html": {
+   "x": 7200,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Review plan changes"
+  },
+  "DialogReplyFeedback.dc.html": {
+   "x": 8000,
+   "y": 20300,
+   "w": 720,
+   "h": 640,
+   "title": "Reply to feedback"
+  },
+  "DialogExport.dc.html": {
+   "x": 8800,
+   "y": 20300,
+   "w": 720,
+   "h": 600,
+   "title": "Download CSV"
+  },
+  "DialogIdleLogout.dc.html": {
+   "x": 9600,
+   "y": 20300,
+   "w": 720,
+   "h": 520,
+   "title": "Idle sign-out"
+  },
+  "DialogSetupTwoStep.dc.html": {
+   "x": 10400,
+   "y": 20300,
+   "w": 720,
+   "h": 620,
+   "title": "Set up two-step sign-in"
+  },
+  "DialogScheduleChange.dc.html": {
+   "x": 11200,
+   "y": 20300,
+   "w": 720,
+   "h": 600,
+   "title": "Schedule a change"
+  },
+  "DialogTrialDays.dc.html": {
+   "x": 12000,
+   "y": 20300,
+   "w": 720,
+   "h": 560,
+   "title": "Give more trial days"
+  },
+  "PickerPlanLimit.dc.html": {
+   "x": 0,
+   "y": 21320,
+   "w": 720,
+   "h": 520,
+   "title": "Plan limit picker"
+  },
+  "PickerDate.dc.html": {
+   "x": 800,
+   "y": 21320,
+   "w": 720,
+   "h": 560,
+   "title": "Date picker"
+  },
+  "EditorAIFeature.dc.html": {
+   "x": 1600,
+   "y": 21320,
+   "w": 720,
+   "h": 720,
+   "title": "Edit AI feature"
+  },
+  "FormAddBill.dc.html": {
+   "x": 2400,
+   "y": 21320,
+   "w": 720,
+   "h": 620,
+   "title": "Add a bill"
+  },
+  "FormEditVersion.dc.html": {
+   "x": 3200,
+   "y": 21320,
+   "w": 720,
+   "h": 800,
+   "title": "Edit version"
+  },
+  "UsersLoading.dc.html": {
+   "x": 0,
+   "y": 22500,
+   "w": 1440,
+   "h": 1660,
+   "title": "Users: loading",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "UpgradesEmpty.dc.html": {
+   "x": 1520,
+   "y": 22500,
+   "w": 1440,
+   "h": 1660,
+   "title": "Upgrade requests: empty",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "FeedbackError.dc.html": {
+   "x": 3040,
+   "y": 22500,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feedback: failed to load",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PageCrash.dc.html": {
+   "x": 4560,
+   "y": 22500,
+   "w": 1440,
+   "h": 1660,
+   "title": "Page crashed",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "StatesKit.dc.html": {
+   "x": 6080,
+   "y": 22500,
+   "w": 1440,
+   "h": 2400,
+   "title": "States for every screen"
+  },
+  "ModOverview.dc.html": {
+   "x": 0,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Overview (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModUsers.dc.html": {
+   "x": 1520,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Users (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModUserDetail.dc.html": {
+   "x": 3040,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "User detail (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModUpgradeRequests.dc.html": {
+   "x": 4560,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Upgrade requests (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModInbox.dc.html": {
+   "x": 6080,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Support inbox (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModFamilyBooks.dc.html": {
+   "x": 7600,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Family books (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModFeedback.dc.html": {
+   "x": 9120,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feedback (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModBroadcast.dc.html": {
+   "x": 10640,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Broadcast (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModGroups.dc.html": {
+   "x": 12160,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Saved groups (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModHomeCards.dc.html": {
+   "x": 13680,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Home cards (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModSurveys.dc.html": {
+   "x": 15200,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Surveys (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModDelivery.dc.html": {
+   "x": 16720,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Notification delivery (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModRenewals.dc.html": {
+   "x": 18240,
+   "y": 25280,
+   "w": 1440,
+   "h": 1821,
+   "title": "Renewals & conversion (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModFunnel.dc.html": {
+   "x": 19760,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Sign-up funnel (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModFeatureUsage.dc.html": {
+   "x": 21280,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feature usage (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModReferrals.dc.html": {
+   "x": 22800,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Invite a friend (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModChallenges.dc.html": {
+   "x": 24320,
+   "y": 25280,
+   "w": 1440,
+   "h": 1660,
+   "title": "Savings challenges (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModAppControl.dc.html": {
+   "x": 0,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "App control (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModAppVersions.dc.html": {
+   "x": 1520,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "App versions (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModFirstRun.dc.html": {
+   "x": 3040,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "First-run setup (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModPlans.dc.html": {
+   "x": 4560,
+   "y": 27481,
+   "w": 1440,
+   "h": 2458,
+   "title": "Plans (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModDiscountCodes.dc.html": {
+   "x": 6080,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Discount codes (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModCurrencies.dc.html": {
+   "x": 7600,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Currencies (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModCategories.dc.html": {
+   "x": 9120,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Categories (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModBudgetTemplates.dc.html": {
+   "x": 10640,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Budget templates (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModTexts.dc.html": {
+   "x": 12160,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Texts (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModHelp.dc.html": {
+   "x": 13680,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Help & FAQ (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModPolicies.dc.html": {
+   "x": 15200,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Privacy & terms (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModNumbers.dc.html": {
+   "x": 16720,
+   "y": 27481,
+   "w": 1440,
+   "h": 2011,
+   "title": "Numbers & times (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModKoToePwar.dc.html": {
+   "x": 18240,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "Ko Toe Pwar (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModAIProviders.dc.html": {
+   "x": 19760,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI providers (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModAIUsage.dc.html": {
+   "x": 21280,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI usage & costs (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "ModAIQuality.dc.html": {
+   "x": 22800,
+   "y": 27481,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI quality (moderator)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PhoneOverview.dc.html": {
+   "x": 0,
+   "y": 30319,
+   "w": 390,
+   "h": 957,
+   "title": "Phone: overview",
+   "is_interactive": true
+  },
+  "PhoneMenu.dc.html": {
+   "x": 470,
+   "y": 30319,
+   "w": 390,
+   "h": 1960,
+   "title": "Phone: menu",
+   "is_interactive": true
+  },
+  "PhoneUsers.dc.html": {
+   "x": 940,
+   "y": 30319,
+   "w": 390,
+   "h": 978,
+   "title": "Phone: users",
+   "is_interactive": true
+  },
+  "PhoneUserDetail.dc.html": {
+   "x": 1410,
+   "y": 30319,
+   "w": 390,
+   "h": 5910,
+   "title": "Phone: user detail",
+   "is_interactive": true
+  },
+  "PhoneSupportAccess.dc.html": {
+   "x": 1880,
+   "y": 30319,
+   "w": 390,
+   "h": 2758,
+   "title": "Phone: money setup (with permission)",
+   "is_interactive": true
+  },
+  "PhoneDeletedPeople.dc.html": {
+   "x": 2350,
+   "y": 30319,
+   "w": 390,
+   "h": 832,
+   "title": "Phone: recently deleted",
+   "is_interactive": true
+  },
+  "PhoneUpgrade.dc.html": {
+   "x": 2820,
+   "y": 30319,
+   "w": 390,
+   "h": 941,
+   "title": "Phone: upgrade request",
+   "is_interactive": true
+  },
+  "PhoneInbox.dc.html": {
+   "x": 3290,
+   "y": 30319,
+   "w": 390,
+   "h": 1732,
+   "title": "Phone: support inbox",
+   "is_interactive": true
+  },
+  "PhoneFamilyBooks.dc.html": {
+   "x": 3760,
+   "y": 30319,
+   "w": 390,
+   "h": 2408,
+   "title": "Phone: family books",
+   "is_interactive": true
+  },
+  "PhoneFeedback.dc.html": {
+   "x": 4230,
+   "y": 30319,
+   "w": 390,
+   "h": 1702,
+   "title": "Phone: feedback",
+   "is_interactive": true
+  },
+  "PhoneBroadcast.dc.html": {
+   "x": 4700,
+   "y": 30319,
+   "w": 390,
+   "h": 2839,
+   "title": "Phone: broadcast",
+   "is_interactive": true
+  },
+  "PhoneGroups.dc.html": {
+   "x": 5170,
+   "y": 30319,
+   "w": 390,
+   "h": 1582,
+   "title": "Phone: saved groups",
+   "is_interactive": true
+  },
+  "PhoneHomeCards.dc.html": {
+   "x": 5640,
+   "y": 30319,
+   "w": 390,
+   "h": 1820,
+   "title": "Phone: home cards",
+   "is_interactive": true
+  },
+  "PhoneSurveys.dc.html": {
+   "x": 6110,
+   "y": 30319,
+   "w": 390,
+   "h": 1833,
+   "title": "Phone: surveys",
+   "is_interactive": true
+  },
+  "PhoneDelivery.dc.html": {
+   "x": 6580,
+   "y": 30319,
+   "w": 390,
+   "h": 2077,
+   "title": "Phone: notification delivery",
+   "is_interactive": true
+  },
+  "PhoneRenewals.dc.html": {
+   "x": 7050,
+   "y": 30319,
+   "w": 390,
+   "h": 2855,
+   "title": "Phone: renewals & conversion",
+   "is_interactive": true
+  },
+  "PhoneFunnel.dc.html": {
+   "x": 7520,
+   "y": 30319,
+   "w": 390,
+   "h": 2093,
+   "title": "Phone: sign-up funnel",
+   "is_interactive": true
+  },
+  "PhoneFeatureUsage.dc.html": {
+   "x": 7990,
+   "y": 30319,
+   "w": 390,
+   "h": 2034,
+   "title": "Phone: feature usage",
+   "is_interactive": true
+  },
+  "PhoneReferrals.dc.html": {
+   "x": 8460,
+   "y": 30319,
+   "w": 390,
+   "h": 1894,
+   "title": "Phone: invite a friend",
+   "is_interactive": true
+  },
+  "PhoneChallenges.dc.html": {
+   "x": 8930,
+   "y": 30319,
+   "w": 390,
+   "h": 1630,
+   "title": "Phone: savings challenges",
+   "is_interactive": true
+  },
+  "PhoneAppControl.dc.html": {
+   "x": 0,
+   "y": 36609,
+   "w": 390,
+   "h": 3920,
+   "title": "Phone: app control",
+   "is_interactive": true
+  },
+  "PhoneAppVersions.dc.html": {
+   "x": 470,
+   "y": 36609,
+   "w": 390,
+   "h": 2345,
+   "title": "Phone: app versions",
+   "is_interactive": true
+  },
+  "PhoneFirstRun.dc.html": {
+   "x": 940,
+   "y": 36609,
+   "w": 390,
+   "h": 2143,
+   "title": "Phone: first-run setup",
+   "is_interactive": true
+  },
+  "PhonePlans.dc.html": {
+   "x": 1410,
+   "y": 36609,
+   "w": 390,
+   "h": 3913,
+   "title": "Phone: plans",
+   "is_interactive": true
+  },
+  "PhoneDiscountCodes.dc.html": {
+   "x": 1880,
+   "y": 36609,
+   "w": 390,
+   "h": 1909,
+   "title": "Phone: discount codes",
+   "is_interactive": true
+  },
+  "PhoneCurrencies.dc.html": {
+   "x": 2350,
+   "y": 36609,
+   "w": 390,
+   "h": 1363,
+   "title": "Phone: currencies",
+   "is_interactive": true
+  },
+  "PhoneCategories.dc.html": {
+   "x": 2820,
+   "y": 36609,
+   "w": 390,
+   "h": 1753,
+   "title": "Phone: categories",
+   "is_interactive": true
+  },
+  "PhoneBudgetTemplates.dc.html": {
+   "x": 3290,
+   "y": 36609,
+   "w": 390,
+   "h": 1626,
+   "title": "Phone: budget templates",
+   "is_interactive": true
+  },
+  "PhoneTexts.dc.html": {
+   "x": 3760,
+   "y": 36609,
+   "w": 390,
+   "h": 2293,
+   "title": "Phone: texts",
+   "is_interactive": true
+  },
+  "PhoneHelp.dc.html": {
+   "x": 4230,
+   "y": 36609,
+   "w": 390,
+   "h": 1553,
+   "title": "Phone: help & FAQ",
+   "is_interactive": true
+  },
+  "PhonePolicies.dc.html": {
+   "x": 4700,
+   "y": 36609,
+   "w": 390,
+   "h": 1277,
+   "title": "Phone: privacy & terms",
+   "is_interactive": true
+  },
+  "PhoneNumbers.dc.html": {
+   "x": 5170,
+   "y": 36609,
+   "w": 390,
+   "h": 3224,
+   "title": "Phone: numbers & times",
+   "is_interactive": true
+  },
+  "PhoneKoToePwar.dc.html": {
+   "x": 5640,
+   "y": 36609,
+   "w": 390,
+   "h": 2227,
+   "title": "Phone: Ko Toe Pwar",
+   "is_interactive": true
+  },
+  "PhoneAIProviders.dc.html": {
+   "x": 6110,
+   "y": 36609,
+   "w": 390,
+   "h": 1807,
+   "title": "Phone: AI providers",
+   "is_interactive": true
+  },
+  "PhoneAIUsage.dc.html": {
+   "x": 6580,
+   "y": 36609,
+   "w": 390,
+   "h": 2349,
+   "title": "Phone: AI usage & costs",
+   "is_interactive": true
+  },
+  "PhoneAIQuality.dc.html": {
+   "x": 7050,
+   "y": 36609,
+   "w": 390,
+   "h": 1539,
+   "title": "Phone: AI quality",
+   "is_interactive": true
+  },
+  "PhoneMoney.dc.html": {
+   "x": 7520,
+   "y": 36609,
+   "w": 390,
+   "h": 3547,
+   "title": "Phone: money",
+   "is_interactive": true
+  },
+  "PhonePaymentMatching.dc.html": {
+   "x": 7990,
+   "y": 36609,
+   "w": 390,
+   "h": 2464,
+   "title": "Phone: match payments",
+   "is_interactive": true
+  },
+  "PhoneAdmins.dc.html": {
+   "x": 8460,
+   "y": 36609,
+   "w": 390,
+   "h": 1476,
+   "title": "Phone: admins",
+   "is_interactive": true
+  },
+  "PhoneActivityLog.dc.html": {
+   "x": 8930,
+   "y": 36609,
+   "w": 390,
+   "h": 1451,
+   "title": "Phone: activity log",
+   "is_interactive": true
+  },
+  "PhoneJobs.dc.html": {
+   "x": 9400,
+   "y": 36609,
+   "w": 390,
+   "h": 2632,
+   "title": "Phone: background jobs",
+   "is_interactive": true
+  },
+  "PhoneServerHealth.dc.html": {
+   "x": 9870,
+   "y": 36609,
+   "w": 390,
+   "h": 2118,
+   "title": "Phone: server health",
+   "is_interactive": true
+  },
+  "PhoneAdminAlerts.dc.html": {
+   "x": 10340,
+   "y": 36609,
+   "w": 390,
+   "h": 1599,
+   "title": "Phone: alerts & summary",
+   "is_interactive": true
+  },
+  "PhoneSettings.dc.html": {
+   "x": 10810,
+   "y": 36609,
+   "w": 390,
+   "h": 1559,
+   "title": "Phone: settings",
+   "is_interactive": true
+  },
+  "DarkOverview.dc.html": {
+   "x": 0,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Overview (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkLogin.dc.html": {
+   "x": 1520,
+   "y": 40909,
+   "w": 1440,
+   "h": 900,
+   "title": "Sign in (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkSidebar.dc.html": {
+   "x": 3040,
+   "y": 40909,
+   "w": 248,
+   "h": 1640,
+   "title": "Sidebar (dark)"
+  },
+  "DarkUsers.dc.html": {
+   "x": 3368,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Users (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkUserDetail.dc.html": {
+   "x": 4888,
+   "y": 40909,
+   "w": 1440,
+   "h": 3591,
+   "title": "User detail (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkSupportAccess.dc.html": {
+   "x": 6408,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Money setup (with permission) (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkDeletedPeople.dc.html": {
+   "x": 7928,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Recently deleted (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkUpgradeRequests.dc.html": {
+   "x": 9448,
+   "y": 40909,
+   "w": 1440,
+   "h": 1790,
+   "title": "Upgrade requests (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkInbox.dc.html": {
+   "x": 10968,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Support inbox (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkFamilyBooks.dc.html": {
+   "x": 12488,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Family books (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkFeedback.dc.html": {
+   "x": 14008,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feedback (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkBroadcast.dc.html": {
+   "x": 15528,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Broadcast (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkGroups.dc.html": {
+   "x": 17048,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Saved groups (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkHomeCards.dc.html": {
+   "x": 18568,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Home cards (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkSurveys.dc.html": {
+   "x": 20088,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Surveys (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkDelivery.dc.html": {
+   "x": 21608,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Notification delivery (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkRenewals.dc.html": {
+   "x": 23128,
+   "y": 40909,
+   "w": 1440,
+   "h": 1805,
+   "title": "Renewals & conversion (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkFunnel.dc.html": {
+   "x": 24648,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Sign-up funnel (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkFeatureUsage.dc.html": {
+   "x": 26168,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Feature usage (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkReferrals.dc.html": {
+   "x": 27688,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Invite a friend (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkChallenges.dc.html": {
+   "x": 29208,
+   "y": 40909,
+   "w": 1440,
+   "h": 1660,
+   "title": "Savings challenges (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAppControl.dc.html": {
+   "x": 0,
+   "y": 44880,
+   "w": 1440,
+   "h": 2423,
+   "title": "App control (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAppVersions.dc.html": {
+   "x": 1520,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "App versions (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkFirstRun.dc.html": {
+   "x": 3040,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "First-run setup (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkPlans.dc.html": {
+   "x": 4560,
+   "y": 44880,
+   "w": 1440,
+   "h": 2501,
+   "title": "Plans (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkDiscountCodes.dc.html": {
+   "x": 6080,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Discount codes (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkCurrencies.dc.html": {
+   "x": 7600,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Currencies (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkCategories.dc.html": {
+   "x": 9120,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Categories (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkBudgetTemplates.dc.html": {
+   "x": 10640,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Budget templates (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkTexts.dc.html": {
+   "x": 12160,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Texts (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkHelp.dc.html": {
+   "x": 13680,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Help & FAQ (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkPolicies.dc.html": {
+   "x": 15200,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Privacy & terms (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkNumbers.dc.html": {
+   "x": 16720,
+   "y": 44880,
+   "w": 1440,
+   "h": 1957,
+   "title": "Numbers & times (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkKoToePwar.dc.html": {
+   "x": 18240,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Ko Toe Pwar (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAIProviders.dc.html": {
+   "x": 19760,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI providers (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAIUsage.dc.html": {
+   "x": 21280,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI usage & costs (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAIQuality.dc.html": {
+   "x": 22800,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "AI quality (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkMoney.dc.html": {
+   "x": 24320,
+   "y": 44880,
+   "w": 1440,
+   "h": 2063,
+   "title": "Money (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkPaymentMatching.dc.html": {
+   "x": 25840,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Match payments (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAdmins.dc.html": {
+   "x": 27360,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Admins (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkActivityLog.dc.html": {
+   "x": 28880,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Activity log (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkJobs.dc.html": {
+   "x": 30400,
+   "y": 44880,
+   "w": 1440,
+   "h": 1723,
+   "title": "Background jobs (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkServerHealth.dc.html": {
+   "x": 31920,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Server health (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkAdminAlerts.dc.html": {
+   "x": 33440,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Alerts & summary (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DarkSettings.dc.html": {
+   "x": 34960,
+   "y": 44880,
+   "w": 1440,
+   "h": 1660,
+   "title": "Settings (dark)",
+   "expand": "fill",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Login.dc.html",
+  "Sidebar.dc.html",
+  "SearchPalette.dc.html",
+  "Users.dc.html",
+  "UserDetail.dc.html",
+  "SupportAccess.dc.html",
+  "DeletedPeople.dc.html",
+  "UpgradeRequests.dc.html",
+  "Inbox.dc.html",
+  "FamilyBooks.dc.html",
+  "Feedback.dc.html",
+  "Broadcast.dc.html",
+  "Groups.dc.html",
+  "HomeCards.dc.html",
+  "Surveys.dc.html",
+  "Delivery.dc.html",
+  "Renewals.dc.html",
+  "Funnel.dc.html",
+  "FeatureUsage.dc.html",
+  "Referrals.dc.html",
+  "Challenges.dc.html",
+  "AppControl.dc.html",
+  "AppVersions.dc.html",
+  "FirstRun.dc.html",
+  "Plans.dc.html",
+  "DiscountCodes.dc.html",
+  "Currencies.dc.html",
+  "Categories.dc.html",
+  "BudgetTemplates.dc.html",
+  "Texts.dc.html",
+  "Help.dc.html",
+  "Policies.dc.html",
+  "Numbers.dc.html",
+  "KoToePwar.dc.html",
+  "AIProviders.dc.html",
+  "AIUsage.dc.html",
+  "AIQuality.dc.html",
+  "Money.dc.html",
+  "PaymentMatching.dc.html",
+  "Admins.dc.html",
+  "ActivityLog.dc.html",
+  "Jobs.dc.html",
+  "ServerHealth.dc.html",
+  "AdminAlerts.dc.html",
+  "DailySummaryEmail.dc.html",
+  "Settings.dc.html",
+  "ForgotEmail.dc.html",
+  "ForgotReset.dc.html",
+  "LoginTwoStep.dc.html",
+  "Verifying.dc.html",
+  "DialogDismiss.dc.html",
+  "DialogMaintenance.dc.html",
+  "DialogSuspend.dc.html",
+  "DialogDeleteUser.dc.html",
+  "DialogBroadcast.dc.html",
+  "AnnouncementEditor.dc.html",
+  "Toasts.dc.html",
+  "DialogSendMessage.dc.html",
+  "DialogChangeEmail.dc.html",
+  "DialogResetUsage.dc.html",
+  "DialogSignOutAll.dc.html",
+  "DialogDeleteAdmin.dc.html",
+  "DialogDeleteVersion.dc.html",
+  "DialogPauseSignups.dc.html",
+  "DialogCancelBroadcast.dc.html",
+  "DialogBillPrice.dc.html",
+  "DialogPlansReview.dc.html",
+  "DialogReplyFeedback.dc.html",
+  "DialogExport.dc.html",
+  "DialogIdleLogout.dc.html",
+  "DialogSetupTwoStep.dc.html",
+  "DialogScheduleChange.dc.html",
+  "DialogTrialDays.dc.html",
+  "PickerPlanLimit.dc.html",
+  "PickerDate.dc.html",
+  "EditorAIFeature.dc.html",
+  "FormAddBill.dc.html",
+  "FormEditVersion.dc.html",
+  "UsersLoading.dc.html",
+  "UpgradesEmpty.dc.html",
+  "FeedbackError.dc.html",
+  "PageCrash.dc.html",
+  "StatesKit.dc.html",
+  "ModOverview.dc.html",
+  "ModUsers.dc.html",
+  "ModUserDetail.dc.html",
+  "ModUpgradeRequests.dc.html",
+  "ModInbox.dc.html",
+  "ModFamilyBooks.dc.html",
+  "ModFeedback.dc.html",
+  "ModBroadcast.dc.html",
+  "ModGroups.dc.html",
+  "ModHomeCards.dc.html",
+  "ModSurveys.dc.html",
+  "ModDelivery.dc.html",
+  "ModRenewals.dc.html",
+  "ModFunnel.dc.html",
+  "ModFeatureUsage.dc.html",
+  "ModReferrals.dc.html",
+  "ModChallenges.dc.html",
+  "ModAppControl.dc.html",
+  "ModAppVersions.dc.html",
+  "ModFirstRun.dc.html",
+  "ModPlans.dc.html",
+  "ModDiscountCodes.dc.html",
+  "ModCurrencies.dc.html",
+  "ModCategories.dc.html",
+  "ModBudgetTemplates.dc.html",
+  "ModTexts.dc.html",
+  "ModHelp.dc.html",
+  "ModPolicies.dc.html",
+  "ModNumbers.dc.html",
+  "ModKoToePwar.dc.html",
+  "ModAIProviders.dc.html",
+  "ModAIUsage.dc.html",
+  "ModAIQuality.dc.html",
+  "PhoneOverview.dc.html",
+  "PhoneMenu.dc.html",
+  "PhoneUsers.dc.html",
+  "PhoneUserDetail.dc.html",
+  "PhoneSupportAccess.dc.html",
+  "PhoneDeletedPeople.dc.html",
+  "PhoneUpgrade.dc.html",
+  "PhoneInbox.dc.html",
+  "PhoneFamilyBooks.dc.html",
+  "PhoneFeedback.dc.html",
+  "PhoneBroadcast.dc.html",
+  "PhoneGroups.dc.html",
+  "PhoneHomeCards.dc.html",
+  "PhoneSurveys.dc.html",
+  "PhoneDelivery.dc.html",
+  "PhoneRenewals.dc.html",
+  "PhoneFunnel.dc.html",
+  "PhoneFeatureUsage.dc.html",
+  "PhoneReferrals.dc.html",
+  "PhoneChallenges.dc.html",
+  "PhoneAppControl.dc.html",
+  "PhoneAppVersions.dc.html",
+  "PhoneFirstRun.dc.html",
+  "PhonePlans.dc.html",
+  "PhoneDiscountCodes.dc.html",
+  "PhoneCurrencies.dc.html",
+  "PhoneCategories.dc.html",
+  "PhoneBudgetTemplates.dc.html",
+  "PhoneTexts.dc.html",
+  "PhoneHelp.dc.html",
+  "PhonePolicies.dc.html",
+  "PhoneNumbers.dc.html",
+  "PhoneKoToePwar.dc.html",
+  "PhoneAIProviders.dc.html",
+  "PhoneAIUsage.dc.html",
+  "PhoneAIQuality.dc.html",
+  "PhoneMoney.dc.html",
+  "PhonePaymentMatching.dc.html",
+  "PhoneAdmins.dc.html",
+  "PhoneActivityLog.dc.html",
+  "PhoneJobs.dc.html",
+  "PhoneServerHealth.dc.html",
+  "PhoneAdminAlerts.dc.html",
+  "PhoneSettings.dc.html",
+  "DarkOverview.dc.html",
+  "DarkLogin.dc.html",
+  "DarkSidebar.dc.html",
+  "DarkUsers.dc.html",
+  "DarkUserDetail.dc.html",
+  "DarkSupportAccess.dc.html",
+  "DarkDeletedPeople.dc.html",
+  "DarkUpgradeRequests.dc.html",
+  "DarkInbox.dc.html",
+  "DarkFamilyBooks.dc.html",
+  "DarkFeedback.dc.html",
+  "DarkBroadcast.dc.html",
+  "DarkGroups.dc.html",
+  "DarkHomeCards.dc.html",
+  "DarkSurveys.dc.html",
+  "DarkDelivery.dc.html",
+  "DarkRenewals.dc.html",
+  "DarkFunnel.dc.html",
+  "DarkFeatureUsage.dc.html",
+  "DarkReferrals.dc.html",
+  "DarkChallenges.dc.html",
+  "DarkAppControl.dc.html",
+  "DarkAppVersions.dc.html",
+  "DarkFirstRun.dc.html",
+  "DarkPlans.dc.html",
+  "DarkDiscountCodes.dc.html",
+  "DarkCurrencies.dc.html",
+  "DarkCategories.dc.html",
+  "DarkBudgetTemplates.dc.html",
+  "DarkTexts.dc.html",
+  "DarkHelp.dc.html",
+  "DarkPolicies.dc.html",
+  "DarkNumbers.dc.html",
+  "DarkKoToePwar.dc.html",
+  "DarkAIProviders.dc.html",
+  "DarkAIUsage.dc.html",
+  "DarkAIQuality.dc.html",
+  "DarkMoney.dc.html",
+  "DarkPaymentMatching.dc.html",
+  "DarkAdmins.dc.html",
+  "DarkActivityLog.dc.html",
+  "DarkJobs.dc.html",
+  "DarkServerHealth.dc.html",
+  "DarkAdminAlerts.dc.html",
+  "DarkSettings.dc.html"
+ ],
+ "notes": {
+  "shell": {
+   "x": 0,
+   "y": -240,
+   "text": "Start here: overview, sign-in and the shared sidebar",
+   "kind": "title1",
+   "maxW": 4808
+  },
+  "people": {
+   "x": 0,
+   "y": 1800,
+   "text": "People",
+   "kind": "title1",
+   "maxW": 12080
+  },
+  "messaging": {
+   "x": 0,
+   "y": 5771,
+   "text": "Messaging",
+   "kind": "title1",
+   "maxW": 7520
+  },
+  "growth": {
+   "x": 0,
+   "y": 7811,
+   "text": "Growth",
+   "kind": "title1",
+   "maxW": 7520
+  },
+  "app": {
+   "x": 0,
+   "y": 9996,
+   "text": "App settings and content",
+   "kind": "title1",
+   "maxW": 18160
+  },
+  "ai": {
+   "x": 0,
+   "y": 12877,
+   "text": "Ko Toe Pwar and AI",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "owner": {
+   "x": 0,
+   "y": 14917,
+   "text": "Owner only, and your account",
+   "kind": "title1",
+   "maxW": 12760
+  },
+  "reset": {
+   "x": 0,
+   "y": 17360,
+   "text": "Password reset and session check",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "dialogs": {
+   "x": 0,
+   "y": 18640,
+   "text": "Pop-ups and messages",
+   "kind": "title1",
+   "maxW": 5520
+  },
+  "dialogs2": {
+   "x": 0,
+   "y": 20060,
+   "text": "More pop-ups",
+   "kind": "title1",
+   "maxW": 12720
+  },
+  "pickers": {
+   "x": 0,
+   "y": 21080,
+   "text": "Pickers and forms",
+   "kind": "title1",
+   "maxW": 3920
+  },
+  "states": {
+   "x": 0,
+   "y": 22260,
+   "text": "Loading, empty and error states",
+   "kind": "title1",
+   "maxW": 7520
+  },
+  "readonly": {
+   "x": 0,
+   "y": 25040,
+   "text": "Moderator view (read only)",
+   "kind": "title1",
+   "maxW": 25760
+  },
+  "readonly2": {
+   "x": 0,
+   "y": 27241,
+   "text": "Moderator view: app and AI",
+   "kind": "title1",
+   "maxW": 24240
+  },
+  "phone": {
+   "x": 0,
+   "y": 30079,
+   "text": "On a phone: people, messaging and growth",
+   "kind": "title1",
+   "maxW": 9320
+  },
+  "phone2": {
+   "x": 0,
+   "y": 36369,
+   "text": "On a phone: app, AI and owner",
+   "kind": "title1",
+   "maxW": 11200
+  },
+  "dark1": {
+   "x": 0,
+   "y": 40669,
+   "text": "Dark mode: start, people, messaging and growth",
+   "kind": "title1",
+   "maxW": 30648
+  },
+  "dark2": {
+   "x": 0,
+   "y": 44640,
+   "text": "Dark mode: app, AI and owner",
+   "kind": "title1",
+   "maxW": 36400
+  }
+ },
+ "designSystems": []
+}

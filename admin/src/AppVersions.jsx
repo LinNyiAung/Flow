@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
 import {
-  Smartphone, Plus, Edit2, ToggleLeft, ToggleRight, Download, CheckCircle,
-  AlertTriangle, Globe, Apple, ExternalLink, Trash2, RefreshCw, AlertCircle,
+  Smartphone, Plus, Edit2, Download, CheckCircle,
+  AlertTriangle, ExternalLink, Trash2, AlertCircle, RefreshCw,
 } from 'lucide-react';
 import {
   getAppVersions, createAppVersion, updateAppVersion, deleteAppVersion,
   errorMessage, canWrite, isSuperAdmin,
 } from './api';
 import { useConfirm, useNotify } from './ui';
-
+import {
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, Modal, PageHeader, SelectField, Skeleton, StatCard, TextArea, TextField,
+} from './kit';
 const VERSIONS_PAGE_SIZE = 50;
 
 const EMPTY_VERSION_FORM = {
@@ -30,6 +32,84 @@ const compareVersions = (a, b) => {
   }
   return 0;
 };
+
+
+
+const PLATFORM_TONE = { android: 'jade', ios: 'blue' };
+const PLATFORM_SHORT = { android: 'Android', ios: 'iOS' };
+
+function PlatformBadge({ platform }) {
+  return <Badge tone={PLATFORM_TONE[platform] ?? 'grey'}>{PLATFORM_SHORT[platform] ?? 'All Platforms'}</Badge>;
+}
+
+// The Force Update state: a button for people who can write, a plain badge for moderators.
+function ForceChip({ v, writable, onToggle }) {
+  const label = v.is_force_update ? (v.is_active ? 'Forced' : 'Forced (inactive)') : 'Optional';
+  const title = v.is_force_update
+    ? (v.is_active ? `Users on versions older than v${v.version} must update` : 'Not enforced — this version is inactive')
+    : 'Optional update';
+  const tone = v.is_force_update ? (v.is_active ? 'bg-red-container text-red' : 'bg-red-container/50 text-red/70') : 'bg-line-soft text-muted';
+  const cls = `inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-lg text-xs font-bold whitespace-nowrap ${tone}`;
+  const icon = v.is_force_update ? <AlertTriangle size={13} aria-hidden="true" /> : <CheckCircle size={13} aria-hidden="true" />;
+  return writable ? (
+    <button type="button" onClick={() => onToggle(v)} title={title} className={`${cls} cursor-pointer hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade`}>
+      {icon}{label}
+    </button>
+  ) : (
+    <span title={title} className={cls}>{icon}{label}</span>
+  );
+}
+
+// The Active state, drawn as a switch for people who can write.
+function ActiveChip({ v, writable, onToggle }) {
+  const label = v.is_active ? 'Active' : 'Inactive';
+  if (!writable) {
+    return <Badge tone={v.is_active ? 'jade' : 'grey'}>{label}</Badge>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(v)}
+      className={`inline-flex items-center gap-2 h-[26px] pl-1.5 pr-2.5 rounded-full text-xs font-bold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade ${v.is_active ? 'bg-jade-container text-jade' : 'bg-line-soft text-muted'}`}
+    >
+      <span className={`relative w-7 h-4 rounded-full flex-shrink-0 ${v.is_active ? 'bg-jade-fill' : 'bg-outline'}`}>
+        <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-on-jade transition-transform ${v.is_active ? 'translate-x-3' : ''}`} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+function MinBadge({ v }) {
+  if (!v.min_supported_version) return <span className="text-muted text-xs">—</span>;
+  return (
+    <span
+      title={v.is_active ? 'Users below this version must update' : 'Not enforced — this version is inactive'}
+      className={`inline-flex items-center h-[22px] px-2 rounded-lg text-xs font-bold bg-gold-container text-gold ${v.is_active ? '' : 'opacity-60'}`}
+    >
+      ≥ v{v.min_supported_version}
+    </span>
+  );
+}
+
+function DownloadLink({ url, className = '' }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      title={url}
+      className={`flex items-center gap-1.5 text-jade hover:text-jade-deep text-xs font-semibold min-w-0 ${className}`}
+    >
+      <ExternalLink size={12} aria-hidden="true" className="flex-shrink-0" />
+      <span className="truncate">
+        {String(url ?? '').replace(/^https?:\/\//, '').slice(0, 30)}{String(url ?? '').length > 35 ? '…' : ''}
+      </span>
+    </a>
+  );
+}
+
+const publishedOn = (v) => (v.created_at ? new Date(v.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
 const AppVersionManagement = ({ token, adminRole }) => {
   const [platformFilter, setPlatformFilter] = useState('');
@@ -233,18 +313,6 @@ const AppVersionManagement = ({ token, adminRole }) => {
     if (done) notify('success', `Version ${v.version} deleted.`);
   };
 
-  const platformIcon = (p) => {
-    if (p === 'android') return <Globe size={14} className="text-emerald-400" />;
-    if (p === 'ios') return <Apple size={14} className="text-blue-400" />;
-    return <Smartphone size={14} className="text-slate-400" />;
-  };
-
-  const platformLabel = (p) => {
-    if (p === 'android') return <span className="text-emerald-400">Android</span>;
-    if (p === 'ios') return <span className="text-blue-400">iOS</span>;
-    return <span className="text-slate-300">All Platforms</span>;
-  };
-
   const versions = list.items;
   // Summary counts (over loaded versions)
   const total = versions.length;
@@ -256,415 +324,269 @@ const AppVersionManagement = ({ token, adminRole }) => {
     .sort(compareVersions)
     .pop();
 
+  const rowActions = (v) => (
+    <div className="flex items-center justify-center gap-1.5">
+      <IconButton label="Edit" icon={Edit2} size="sm" onClick={() => openEdit(v)} />
+      {isSuperAdmin(adminRole) && (
+        <IconButton label="Delete" icon={Trash2} size="sm" onClick={() => handleDelete(v)} className="!text-red" />
+      )}
+    </div>
+  );
+
   return (
-    <div className="animate-slideIn">
-      {/* Header */}
-      <div className="mb-6 md:mb-8 mt-2 md:mt-0 flex flex-col md:flex-row md:items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">
-            App Version Management
-          </h1>
-          <p className="text-slate-400 font-medium text-sm md:text-base">
-            Control app versions and force-update enforcement{!writable && ' (read-only)'}
-          </p>
-        </div>
-        {writable && (
-          <button
-            onClick={openCreate}
-            className="w-full md:w-auto px-6 py-3.5 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl text-white text-[15px] font-semibold flex items-center justify-center gap-2 hover:-translate-y-0.5 transition-transform shadow-lg shadow-blue-500/30"
-          >
-            <Plus size={18} />
-            Publish New Version
-          </button>
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="App"
+        title="App versions"
+        description={`Control app versions and force-update enforcement${!writable ? ' (read-only)' : ''}`}
+        actions={writable && (
+          <Button variant="primary" icon={Plus} onClick={openCreate}>Publish New Version</Button>
         )}
-      </div>
+      />
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        {[
-          { label: 'Total Versions', value: `${total}${list.hasMore ? '+' : ''}`, color: 'text-blue-400', bg: 'bg-blue-500/10', icon: Smartphone },
-          { label: 'Active Versions', value: active, color: 'text-emerald-400', bg: 'bg-emerald-500/10', icon: CheckCircle },
-          {
-            label: 'Active Forced Versions', value: forceCount, color: 'text-red-400', bg: 'bg-red-500/10', icon: AlertTriangle,
-            hint: forceCount > 0
-              ? 'Users below the newest of these must update.'
-              : effectiveMin ? `No forced versions; min supported is v${effectiveMin}.` : 'No version is currently enforced.',
-          },
-        ].map((s) => (
-          <div key={s.label} className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-5 rounded-2xl border border-white/5">
-            <div className={`w-11 h-11 ${s.bg} rounded-xl flex items-center justify-center mb-3`}>
-              <s.icon size={22} className={s.color} />
-            </div>
-            <div className={`text-3xl font-bold mb-1 ${s.color}`}>{s.value}</div>
-            <div className="text-sm text-slate-400">{s.label}</div>
-            {s.hint && <div className="text-xs text-slate-500 mt-1">{s.hint}</div>}
-          </div>
-        ))}
-      </div>
-
-      {/* Filters */}
-      <div className="flex items-center gap-3 mb-5">
-        <select
-          value={platformFilter}
-          onChange={(e) => setPlatformFilter(e.target.value)}
-          className="px-4 py-2.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-300 text-sm outline-none focus:border-blue-500 cursor-pointer"
-        >
-          <option value="">All Platforms</option>
-          <option value="android">Android</option>
-          <option value="ios">iOS</option>
-          <option value="all">All</option>
-        </select>
-        <button onClick={reload} className="p-2.5 bg-slate-700/50 border border-white/5 rounded-xl text-slate-400 hover:text-white transition-colors">
-          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-        </button>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 md:gap-4">
+        <StatCard label="Total Versions" value={`${total}${list.hasMore ? '+' : ''}`} />
+        <StatCard label="Active Versions" value={active} />
+        <StatCard
+          className="col-span-2 sm:col-span-1"
+          label="Active Forced Versions"
+          value={forceCount}
+          note={forceCount > 0
+            ? 'Users below the newest of these must update.'
+            : effectiveMin ? `No forced versions; min supported is v${effectiveMin}.` : 'No version is currently enforced.'}
+        />
       </div>
 
       {/* How Force Update Works */}
-      <div className="bg-blue-500/5 border border-blue-500/20 rounded-2xl p-5 mb-6 flex items-start gap-3">
-        <AlertCircle size={20} className="text-blue-400 mt-0.5 flex-shrink-0" />
-        <div className="text-sm text-blue-300/80 leading-relaxed">
-          <strong className="text-blue-300">How it works:</strong> On startup the app checks all <em>active</em> versions for its platform (plus "All Platforms").
+      <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl bg-blue-container text-blue text-[13px] font-medium leading-relaxed">
+        <AlertCircle size={17} aria-hidden="true" className="flex-shrink-0 mt-0.5" />
+        <div className="min-w-0">
+          <strong>How it works:</strong> On startup the app checks all <em>active</em> versions for its platform (plus "All Platforms").
           A user is <strong>forced</strong> to update if <em>any</em> active version newer than theirs is marked <strong>Forced</strong> — even when a newer optional version also exists —
           or if they are below the highest <strong>Min Supported Version</strong> among active versions{effectiveMin ? <> (currently <strong>v{effectiveMin}</strong>)</> : null}.
           Inactive versions are ignored entirely.
         </div>
       </div>
 
-      {/* Versions Table */}
-      <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 overflow-hidden">
+      {/* Versions */}
+      <Card
+        padded={false}
+        title="All versions"
+        actions={(
+          <>
+            <div className="relative">
+              <select
+                aria-label="Platform filter"
+                value={platformFilter}
+                onChange={(e) => setPlatformFilter(e.target.value)}
+                className="h-10 pl-3.5 pr-3 border border-outline rounded-xl bg-card text-sm font-medium text-ink cursor-pointer focus:outline-none focus:border-jade focus:ring-2 focus:ring-jade/25"
+              >
+                <option value="">All Platforms</option>
+                <option value="android">Android</option>
+                <option value="ios">iOS</option>
+                <option value="all">All</option>
+              </select>
+            </div>
+            <IconButton label="Reload" icon={RefreshCw} onClick={reload} className={loading ? '[&>svg]:animate-spin' : ''} />
+          </>
+        )}
+      >
         {loading && versions.length === 0 ? (
-          <div className="p-16 flex items-center justify-center">
-            <RefreshCw size={28} className="animate-spin text-blue-500" />
+          <div aria-busy="true" aria-label="Loading versions" className="flex flex-col">
+            {Array.from({ length: 5 }, (_, i) => (
+              <div key={i} className="flex items-center gap-4 px-5 py-3.5 border-t border-line-soft">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-[22px] w-16" />
+                <Skeleton className="h-3 flex-1 max-w-[260px]" />
+                <Skeleton className="h-3 w-20 hidden md:block" />
+              </div>
+            ))}
           </div>
         ) : list.error && !loading ? (
-          <div className="p-16 text-center text-red-400">{list.error}</div>
+          <div className="p-5 pt-0"><ErrorState title={list.error} /></div>
         ) : versions.length === 0 ? (
-          <div className="p-16 text-center">
-            <Smartphone size={40} className="text-slate-600 mx-auto mb-3" />
-            <div className="text-slate-400 text-lg font-semibold mb-1">No versions published yet</div>
-            {writable && <div className="text-slate-500 text-sm">Click "Publish New Version" to get started.</div>}
+          <div className="p-5 pt-0">
+            <EmptyState
+              icon={Smartphone}
+              title="No versions published yet"
+              text={writable ? 'Click "Publish New Version" to get started.' : undefined}
+            />
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse min-w-[900px]">
-              <thead>
-                <tr className="bg-slate-900/50 border-b border-white/5">
-                  {['Version', 'Platform', 'Download URL', 'Force Update', 'Min Supported', 'Status', 'Published', ...(writable ? ['Actions'] : [])].map((h, i) => (
-                    <th key={h} className={`px-5 py-4 text-left text-slate-400 text-xs font-semibold tracking-wider uppercase ${i === 7 ? 'text-center' : ''}`}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {versions.map((v, index) => {
-                  const forceClasses = v.is_force_update
-                    ? (v.is_active ? 'bg-red-500/15 border-red-500/30 text-red-400' : 'bg-red-500/5 border-red-500/20 text-red-400/60')
-                    : 'bg-slate-700/50 border-slate-600/30 text-slate-500';
-                  const forceLabel = v.is_force_update ? (v.is_active ? 'Forced' : 'Forced (inactive)') : 'Optional';
-                  const forceTitle = v.is_force_update
-                    ? (v.is_active
-                      ? `Users on versions older than v${v.version} must update`
-                      : 'Not enforced — this version is inactive')
-                    : 'Optional update';
-                  return (
-                  <tr key={v.id} className="border-b border-white/5 hover:bg-slate-800/40 transition-colors animate-slideIn" style={{ animationDelay: `${Math.min(index, 20) * 40}ms` }}>
-                    {/* Version */}
-                    <td className="px-5 py-4">
-                      <div className="text-base font-bold text-slate-100">v{v.version}</div>
-                      {v.release_notes && (
-                        <div className="text-xs text-slate-500 mt-0.5 max-w-[140px] truncate" title={v.release_notes}>
-                          {v.release_notes}
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Platform */}
-                    <td className="px-5 py-4">
-                      <div className="flex items-center gap-1.5 text-sm font-semibold">
-                        {platformIcon(v.platform)}
-                        {platformLabel(v.platform)}
-                      </div>
-                    </td>
-
-                    {/* Download URL */}
-                    <td className="px-5 py-4">
-                      <a href={v.download_url} target="_blank" rel="noreferrer"
-                        className="flex items-center gap-1.5 text-blue-400 hover:text-blue-300 text-xs font-medium max-w-[180px] truncate transition-colors"
-                        title={v.download_url}>
-                        <ExternalLink size={12} className="flex-shrink-0" />
-                        {String(v.download_url ?? '').replace(/^https?:\/\//, '').slice(0, 30)}{String(v.download_url ?? '').length > 35 ? '…' : ''}
-                      </a>
-                    </td>
-
-                    {/* Force Update Toggle */}
-                    <td className="px-5 py-4">
-                      {writable ? (
-                        <button
-                          onClick={() => handleToggleForce(v)}
-                          title={forceTitle}
-                          className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all hover:brightness-125 ${forceClasses}`}
-                        >
-                          {v.is_force_update ? <AlertTriangle size={13} /> : <CheckCircle size={13} />}
-                          {forceLabel}
-                        </button>
-                      ) : (
-                        <span title={forceTitle} className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border ${forceClasses}`}>
-                          {v.is_force_update ? <AlertTriangle size={13} /> : <CheckCircle size={13} />}
-                          {forceLabel}
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Min Supported Version */}
-                    <td className="px-5 py-4">
-                      {v.min_supported_version ? (
-                        <span
-                          title={v.is_active ? 'Users below this version must update' : 'Not enforced — this version is inactive'}
-                          className={`px-2.5 py-1 border text-xs font-semibold rounded-lg ${v.is_active ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : 'bg-amber-500/5 border-amber-500/15 text-amber-400/50'}`}
-                        >
-                          ≥ v{v.min_supported_version}
-                        </span>
-                      ) : (
-                        <span className="text-slate-600 text-xs">—</span>
-                      )}
-                    </td>
-
-                    {/* Active Toggle */}
-                    <td className="px-5 py-4">
-                      {writable ? (
-                        <button
-                          onClick={() => handleToggleActive(v)}
-                          className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                            v.is_active
-                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25'
-                              : 'bg-slate-700/50 border-slate-600/30 text-slate-500 hover:border-slate-500/50'
-                          }`}
-                        >
-                          {v.is_active ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
-                          {v.is_active ? 'Active' : 'Inactive'}
-                        </button>
-                      ) : (
-                        <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                          v.is_active ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400' : 'bg-slate-700/50 border-slate-600/30 text-slate-500'
-                        }`}>
-                          {v.is_active ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
-                          {v.is_active ? 'Active' : 'Inactive'}
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Published date */}
-                    <td className="px-5 py-4 text-xs text-slate-500">
-                      {v.created_at ? new Date(v.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                      <div className="text-slate-600 mt-0.5">{v.created_by_email}</div>
-                    </td>
-
-                    {/* Actions */}
-                    {writable && (
-                      <td className="px-5 py-4">
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            onClick={() => openEdit(v)}
-                            className="p-2 text-slate-400 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors"
-                            title="Edit"
-                          >
-                            <Edit2 size={15} />
-                          </button>
-                          {isSuperAdmin(adminRole) && (
-                            <button
-                              onClick={() => handleDelete(v)}
-                              className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                              title="Delete"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    )}
+          <>
+            {/* Wide screens: the table. */}
+            <div className="hidden md:block border-t border-line">
+              <DataTable minWidth={900} aria-label="App versions">
+                <thead>
+                  <tr>
+                    {['Version', 'Platform', 'Download URL', 'Force Update', 'Min Supported', 'Status', 'Published'].map((h) => (
+                      <th key={h} scope="col">{h}</th>
+                    ))}
+                    {writable && <th scope="col" className="!text-center">Actions</th>}
                   </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {versions.map((v) => (
+                    <tr key={v.id}>
+                      <td>
+                        <div className="text-base font-extrabold text-ink">v{v.version}</div>
+                        {v.release_notes && (
+                          <div className="text-xs text-muted mt-0.5 max-w-[140px] truncate" title={v.release_notes}>{v.release_notes}</div>
+                        )}
+                      </td>
+                      <td><PlatformBadge platform={v.platform} /></td>
+                      <td><DownloadLink url={v.download_url} className="max-w-[180px]" /></td>
+                      <td><ForceChip v={v} writable={writable} onToggle={handleToggleForce} /></td>
+                      <td><MinBadge v={v} /></td>
+                      <td><ActiveChip v={v} writable={writable} onToggle={handleToggleActive} /></td>
+                      <td className="text-xs text-muted">
+                        {publishedOn(v)}
+                        <div className="mt-0.5">{v.created_by_email}</div>
+                      </td>
+                      {writable && <td>{rowActions(v)}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </DataTable>
+            </div>
+
+            {/* Phones: one card per version. */}
+            <ul className="md:hidden list-none m-0 p-3 border-t border-line flex flex-col gap-2.5">
+              {versions.map((v) => (
+                <li key={v.id} className="flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-base font-extrabold text-ink">v{v.version}</span>
+                    <PlatformBadge platform={v.platform} />
+                    <span className="ml-auto"><ActiveChip v={v} writable={writable} onToggle={handleToggleActive} /></span>
+                  </div>
+                  {v.release_notes && <div className="text-xs text-muted break-words">{v.release_notes}</div>}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ForceChip v={v} writable={writable} onToggle={handleToggleForce} />
+                    <MinBadge v={v} />
+                  </div>
+                  <DownloadLink url={v.download_url} />
+                  <div className="text-xs text-muted break-words">
+                    {publishedOn(v)}{v.created_by_email ? ` · ${v.created_by_email}` : ''}
+                  </div>
+                  {writable && <div className="flex justify-end border-t border-line-soft pt-2">{rowActions(v)}</div>}
+                </li>
+              ))}
+            </ul>
+
             {list.hasMore && (
-              <div className="p-4 border-t border-white/5 flex justify-center">
-                <button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                  className="px-5 py-2.5 bg-slate-700/50 border border-white/10 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-700 transition-colors flex items-center gap-2 disabled:opacity-50"
-                >
-                  {loadingMore && <RefreshCw size={14} className="animate-spin" />}
-                  Load more
-                </button>
+              <div className="p-3.5 border-t border-line flex justify-center">
+                <Button size="sm" busy={loadingMore} onClick={loadMore}>Load more</Button>
               </div>
             )}
-          </div>
+          </>
         )}
-      </div>
+      </Card>
 
       {/* Create / Edit Modal */}
       {showForm && writable && (
-        <div
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4"
-          onClick={() => setShowForm(false)}
-        >
-          <div
-            className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-3xl p-6 md:p-10 max-w-lg w-full border border-white/10 shadow-2xl animate-slideIn max-h-[90vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center gap-3 mb-7">
-              <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl flex items-center justify-center flex-shrink-0">
-                <Smartphone size={22} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-xl font-bold text-slate-100">
-                  {editingVersion ? `Edit v${editingVersion.version}` : 'Publish New Version'}
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {editingVersion ? 'Update version details below' : 'Fill in the details for the new app release'}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-5">
-              {/* Version & Platform row */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-2">Version <span className="text-red-400">*</span></label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 2.1.0"
-                    value={form.version}
-                    disabled={!!editingVersion}
-                    onChange={(e) => editForm({ version: e.target.value })}
-                    className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-2">Platform <span className="text-red-400">*</span></label>
-                  <select
-                    value={form.platform}
-                    disabled={!!editingVersion}
-                    onChange={(e) => editForm({ platform: e.target.value })}
-                    className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <option value="all">All Platforms</option>
-                    <option value="android">Android</option>
-                    <option value="ios">iOS</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Download URL */}
-              <div>
-                <label className="block text-slate-300 text-sm font-semibold mb-2">
-                  Download URL <span className="text-red-400">*</span>
-                </label>
-                <input
-                  type="url"
-                  placeholder="https://play.google.com/store/apps/..."
-                  value={form.download_url}
-                  onChange={(e) => editForm({ download_url: e.target.value })}
-                  className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500"
-                />
-                <p className="text-xs text-slate-500 mt-1">Play Store link, App Store link, or direct APK URL.</p>
-              </div>
-
-              {/* Min Supported Version */}
-              <div>
-                <label className="block text-slate-300 text-sm font-semibold mb-2">Min Supported Version</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 1.5.0 (optional)"
-                  value={form.min_supported_version}
-                  onChange={(e) => editForm({ min_supported_version: e.target.value })}
-                  className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500"
-                />
-                <p className="text-xs text-slate-500 mt-1">
-                  While this version is active, users below this version are force-updated regardless of the force flag.
-                  {editingVersion && ' Leave empty to clear it.'}
-                </p>
-              </div>
-
-              {/* Release Notes */}
-              <div>
-                <label className="block text-slate-300 text-sm font-semibold mb-2">Release Notes</label>
-                <textarea
-                  rows={3}
-                  placeholder="What's new in this version..."
-                  value={form.release_notes}
-                  onChange={(e) => editForm({ release_notes: e.target.value })}
-                  className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500 resize-none"
-                />
-              </div>
-
-              {/* Force Update Toggle */}
-              <div
-                className={`p-4 rounded-xl border-2 cursor-pointer transition-all select-none ${
-                  form.is_force_update
-                    ? 'border-red-500/50 bg-red-500/10'
-                    : 'border-slate-600/30 bg-slate-800/30 hover:border-slate-500/50'
-                }`}
-                onClick={() => editForm({ is_force_update: !form.is_force_update })}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <AlertTriangle size={18} className={form.is_force_update ? 'text-red-400' : 'text-slate-500'} />
-                    <div>
-                      <div className={`text-sm font-semibold ${form.is_force_update ? 'text-red-300' : 'text-slate-300'}`}>
-                        Force Update
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">Block users on older versions until they update</div>
-                    </div>
-                  </div>
-                  <div className={`w-11 h-6 rounded-full relative transition-all ${form.is_force_update ? 'bg-red-500' : 'bg-slate-600'}`}>
-                    <div className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-all ${form.is_force_update ? 'left-5' : 'left-0.5'}`} />
-                  </div>
-                </div>
-              </div>
-
-              {/* Force Update Warning */}
-              {form.is_force_update && (
-                <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 flex items-start gap-2.5">
-                  <AlertCircle size={16} className="text-red-400 mt-0.5 flex-shrink-0" />
-                  <p className="text-xs text-red-300">
-                    <strong>Warning:</strong> Force update will block all users on versions older than this one from using the app — even if a newer optional version exists. Use only for critical security fixes or breaking changes.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {touched && formIncomplete && (
-              <p className="text-xs text-amber-400 mt-5">Version and Download URL are required.</p>
-            )}
-
-            {/* Modal Actions */}
-            <div className={`flex gap-3 ${touched && formIncomplete ? 'mt-3' : 'mt-8'}`}>
-              <button
-                onClick={() => setShowForm(false)}
-                className="flex-1 p-3.5 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold hover:bg-slate-500/30 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSave}
+        <Modal
+          title={editingVersion ? `Edit v${editingVersion.version}` : 'Publish New Version'}
+          size="md"
+          closeOnBackdrop={false}
+          onClose={() => setShowForm(false)}
+          footer={(
+            <>
+              <Button onClick={() => setShowForm(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                icon={Download}
+                busy={saving}
                 disabled={saving || formIncomplete}
-                className={`flex-1 p-3.5 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 transition-all ${
-                  saving || formIncomplete ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 shadow-lg shadow-blue-500/30'
-                }`}
+                onClick={handleSave}
               >
-                {saving ? (
-                  <><RefreshCw size={16} className="animate-spin" /> Saving...</>
-                ) : (
-                  <><Download size={16} /> {editingVersion ? 'Save Changes' : 'Publish Version'}</>
-                )}
-              </button>
+                {saving ? 'Saving...' : editingVersion ? 'Save Changes' : 'Publish Version'}
+              </Button>
+            </>
+          )}
+        >
+          <p className="m-0 text-xs text-muted">
+            {editingVersion ? 'Update version details below' : 'Fill in the details for the new app release'}
+          </p>
+
+          <div className="grid grid-cols-2 gap-3">
+            <TextField
+              label="Version *"
+              placeholder="e.g. 2.1.0"
+              value={form.version}
+              disabled={!!editingVersion}
+              onChange={(e) => editForm({ version: e.target.value })}
+            />
+            <SelectField
+              label="Platform *"
+              value={form.platform}
+              disabled={!!editingVersion}
+              onChange={(e) => editForm({ platform: e.target.value })}
+            >
+              <option value="all">All Platforms</option>
+              <option value="android">Android</option>
+              <option value="ios">iOS</option>
+            </SelectField>
+          </div>
+
+          <TextField
+            type="url"
+            label="Download URL *"
+            placeholder="https://play.google.com/store/apps/..."
+            value={form.download_url}
+            onChange={(e) => editForm({ download_url: e.target.value })}
+            hint="Play Store link, App Store link, or direct APK URL."
+          />
+
+          <TextField
+            label="Min Supported Version"
+            placeholder="e.g. 1.5.0 (optional)"
+            value={form.min_supported_version}
+            onChange={(e) => editForm({ min_supported_version: e.target.value })}
+            hint={`While this version is active, users below this version are force-updated regardless of the force flag.${editingVersion ? ' Leave empty to clear it.' : ''}`}
+          />
+
+          <TextArea
+            label="Release Notes"
+            rows={3}
+            placeholder="What's new in this version..."
+            value={form.release_notes}
+            onChange={(e) => editForm({ release_notes: e.target.value })}
+          />
+
+          {/* Force Update Toggle */}
+          <div
+            className={`p-3.5 rounded-xl border cursor-pointer select-none ${form.is_force_update ? 'border-red-line bg-red-container' : 'border-line bg-hover'}`}
+            onClick={() => editForm({ is_force_update: !form.is_force_update })}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <AlertTriangle size={18} aria-hidden="true" className={`flex-shrink-0 ${form.is_force_update ? 'text-red' : 'text-muted'}`} />
+                <div className="min-w-0">
+                  <div className={`text-sm font-bold ${form.is_force_update ? 'text-red-deep' : 'text-ink'}`}>Force Update</div>
+                  <div className="text-xs text-muted mt-0.5">Block users on older versions until they update</div>
+                </div>
+              </div>
+              <div className={`w-11 h-6 rounded-full relative flex-shrink-0 transition-colors ${form.is_force_update ? 'bg-red-fill' : 'bg-outline'}`}>
+                <div className={`absolute top-0.5 w-5 h-5 bg-on-jade rounded-full shadow-sm transition-all ${form.is_force_update ? 'left-5' : 'left-0.5'}`} />
+              </div>
             </div>
           </div>
-        </div>
+
+          {/* Force Update Warning */}
+          {form.is_force_update && (
+            <div className="bg-red-container text-red-deep rounded-xl p-3 flex items-start gap-2.5">
+              <AlertCircle size={16} aria-hidden="true" className="text-red mt-0.5 flex-shrink-0" />
+              <p className="m-0 text-xs">
+                <strong>Warning:</strong> Force update will block all users on versions older than this one from using the app — even if a newer optional version exists. Use only for critical security fixes or breaking changes.
+              </p>
+            </div>
+          )}
+
+          {touched && formIncomplete && (
+            <p role="alert" className="m-0 px-3 py-2 rounded-xl bg-gold-container text-gold text-xs font-medium">Version and Download URL are required.</p>
+          )}
+        </Modal>
       )}
     </div>
   );

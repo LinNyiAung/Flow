@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, AlertCircle, AlertTriangle, Save, ToggleLeft, Wrench } from 'lucide-react';
+import { RefreshCw, AlertTriangle, Save } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite } from './api';
 import { ConfirmDialog } from './ui';
+import { Badge, Button, Card, ErrorState, IconButton, PageHeader, Skeleton, cx, hintClass, labelClass, textAreaClass } from './kit';
 import Announcements from './Announcements';
 import {
-  MAX_MESSAGE, card, field, isoToLocalInput, localInputToIso, errorLines,
+  MAX_MESSAGE, field, isoToLocalInput, localInputToIso, errorLines,
 } from './appControlShared';
 import { ErrorBox, NoticeBox, Counter, Toggle } from './AppControlParts';
 
@@ -51,35 +52,35 @@ const toBody = (draft) => ({
 const MessageFields = ({ idPrefix, en, my, onEn, onMy }) => (
   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <div className="min-w-0">
-      <label htmlFor={`${idPrefix}-en`} className="block text-xs font-semibold text-slate-400 mb-1.5">English message (optional)</label>
-      <textarea id={`${idPrefix}-en`} lang="en" rows={2} value={en} onChange={(e) => onEn(e.target.value)} className={`${field} resize-y`} />
+      <label htmlFor={`${idPrefix}-en`} className={cx(labelClass, 'block mb-1.5')}>English message (optional)</label>
+      <textarea id={`${idPrefix}-en`} lang="en" rows={2} value={en} onChange={(e) => onEn(e.target.value)} className={textAreaClass} />
       <Counter value={en} max={MAX_MESSAGE} />
     </div>
     <div className="min-w-0">
-      <label htmlFor={`${idPrefix}-my`} className="block text-xs font-semibold text-slate-400 mb-1.5">Myanmar message (optional)</label>
-      <textarea id={`${idPrefix}-my`} lang="my" rows={2} value={my} onChange={(e) => onMy(e.target.value)} className={`${field} resize-y`} />
+      <label htmlFor={`${idPrefix}-my`} className={cx(labelClass, 'block mb-1.5')}>Myanmar message (optional)</label>
+      <textarea id={`${idPrefix}-my`} lang="my" rows={2} value={my} onChange={(e) => onMy(e.target.value)} className={textAreaClass} />
       <Counter value={my} max={MAX_MESSAGE} />
     </div>
   </div>
 );
 
 const Preview = ({ text }) => (
-  <p className="mt-3 text-xs text-slate-400">
-    <span className="font-semibold text-slate-300">Users see: </span>{text}
+  <p className="m-0 mt-3 text-xs text-muted break-words">
+    <span className="font-bold text-body">Users see: </span>{text}
   </p>
 );
 
 const SwitchRow = ({ name, id, value, onChange }) => {
   const standard = `Paused for now: ${name}. Please try again later.`;
   return (
-    <div className="p-4 border-b border-white/5 last:border-b-0">
+    <div className="p-4 border-b border-line-soft last:border-b-0">
       <div className="flex items-center justify-between gap-4 mb-3">
         <div className="min-w-0">
-          <div className="text-sm font-bold text-slate-100">{name}</div>
-          <div className="text-xs text-slate-500 break-all">{id}</div>
+          <div className="text-sm font-bold text-ink break-words">{name}</div>
+          <div className="text-xs text-muted break-all">{id}</div>
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
-          <span className={`text-xs font-semibold ${value.paused ? 'text-amber-300' : 'text-slate-500'}`}>{value.paused ? 'Paused' : 'Running'}</span>
+          <Badge tone={value.paused ? 'gold' : 'grey'}>{value.paused ? 'Paused' : 'Running'}</Badge>
           <Toggle checked={value.paused} label={`Pause ${name}`} onChange={(paused) => onChange({ ...value, paused })} />
         </div>
       </div>
@@ -89,7 +90,6 @@ const SwitchRow = ({ name, id, value, onChange }) => {
     </div>
   );
 };
-
 /** Problems the form can see before asking the server (the server's 422 stays the source of truth). */
 const findProblems = (draft, nameOf) => {
   const out = [];
@@ -178,7 +178,13 @@ const AppControl = ({ token, adminRole }) => {
   const handleSave = () => (needsConfirm ? setConfirming(true) : doSave());
 
   if (loading && !draft) {
-    return <div className="flex items-center justify-center p-20"><RefreshCw size={32} className="animate-spin text-blue-500" /></div>;
+    return (
+      <div className="flex flex-col gap-4 max-w-[1240px]" aria-busy="true">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="h-44 w-full rounded-2xl" />
+        <Skeleton className="h-64 w-full rounded-2xl" />
+      </div>
+    );
   }
 
   const testers = draft ? parseTesters(draft.maintenance.testers) : [];
@@ -187,107 +193,88 @@ const AppControl = ({ token, adminRole }) => {
   const testerText = testers.length ? `Only these testers can still get in: ${testers.join(', ')}.` : 'Nobody is listed as a tester, so nobody can get in.';
 
   return (
-    <div className="animate-slideIn">
-      <div className="mb-8 mt-2 md:mt-0 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">
-            App control
-          </h1>
-          <p className="text-slate-400 font-medium text-sm md:text-base">
-            Pause features, put the app into maintenance, and show announcements{writable ? '' : ' (read-only)'}
-          </p>
-        </div>
-        <button onClick={reload} title="Reload" aria-label="Reload"
-          className="p-3 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 hover:bg-slate-500/30 flex-shrink-0">
-          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-        </button>
-      </div>
+    <div className="animate-slideIn flex flex-col gap-6 max-w-[1240px]">
+      <PageHeader
+        group="App"
+        title="App control"
+        description={`Pause features, put the app into maintenance, and show announcements${writable ? '' : ' (read-only)'}`}
+        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reload} className={loading ? '[&>svg]:animate-spin' : ''} />}
+      />
 
       {loadError && (
-        <div className="p-6 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row items-start md:items-center gap-4 mb-6">
-          <AlertCircle size={22} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300">{loadError}</div>
-          <button onClick={reload} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 flex items-center gap-2">
-            <RefreshCw size={14} /> Retry
-          </button>
-        </div>
+        <ErrorState title="Couldn't load this" text={loadError} onRetry={reload} />
       )}
 
       {draft && (
         <>
-          <fieldset disabled={!writable || busy} className="border-0 p-0 m-0 min-w-0">
-            <div className="flex items-center gap-2 mb-1">
-              <Wrench size={20} className="text-amber-400" />
-              <h2 className="text-xl font-bold text-slate-100">Maintenance</h2>
-            </div>
-            <p className="text-slate-400 text-sm mb-4">
-              While on, everyone is told the app is under maintenance, except the testers listed here. This panel keeps working.
-            </p>
-            <div className={`${card} p-5 mb-8`}>
-              <div className="flex items-center justify-between gap-4 mb-4">
-                <div className="text-sm font-bold text-slate-100">Maintenance mode</div>
+          <fieldset disabled={!writable || busy} className="border-0 p-0 m-0 min-w-0 flex flex-col gap-6">
+            <Card title="Maintenance">
+              <p className="m-0 -mt-2 text-[13px] text-muted">
+                While on, everyone is told the app is under maintenance, except the testers listed here. This panel keeps working.
+              </p>
+              <div className="flex items-center justify-between gap-4">
+                <div className="text-sm font-bold text-ink">Maintenance mode</div>
                 <div className="flex items-center gap-3">
-                  <span className={`text-xs font-semibold ${draft.maintenance.on ? 'text-amber-300' : 'text-slate-500'}`}>{draft.maintenance.on ? 'On' : 'Off'}</span>
+                  <Badge tone={draft.maintenance.on ? 'gold' : 'grey'}>{draft.maintenance.on ? 'On' : 'Off'}</Badge>
                   <Toggle checked={draft.maintenance.on} label="Maintenance mode" onChange={(on) => setMaintenance({ on })} />
                 </div>
               </div>
-              <MessageFields idPrefix="maintenance" en={draft.maintenance.en} my={draft.maintenance.my}
-                onEn={(en) => setMaintenance({ en })} onMy={(my) => setMaintenance({ my })} />
-              <Preview text={draft.maintenance.en.trim() || STANDARD_MAINTENANCE} />
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-5">
+              <div>
+                <MessageFields idPrefix="maintenance" en={draft.maintenance.en} my={draft.maintenance.my}
+                  onEn={(en) => setMaintenance({ en })} onMy={(my) => setMaintenance({ my })} />
+                <Preview text={draft.maintenance.en.trim() || STANDARD_MAINTENANCE} />
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="min-w-0">
-                  <label htmlFor="maintenance-back-by" className="block text-xs font-semibold text-slate-400 mb-1.5">Back by (optional, your local time)</label>
+                  <label htmlFor="maintenance-back-by" className={cx(labelClass, 'block mb-1.5')}>Back by (optional, your local time)</label>
                   <input id="maintenance-back-by" type="datetime-local" value={draft.maintenance.backBy}
-                    onChange={(e) => setMaintenance({ backBy: e.target.value })} className={field} />
+                    onChange={(e) => setMaintenance({ backBy: e.target.value })} className={`${field} h-10`} />
                 </div>
                 <div className="min-w-0">
-                  <label htmlFor="maintenance-testers" className="block text-xs font-semibold text-slate-400 mb-1.5">Testers who can still get in (one email per line)</label>
+                  <label htmlFor="maintenance-testers" className={cx(labelClass, 'block mb-1.5')}>Testers who can still get in (one email per line)</label>
                   <textarea id="maintenance-testers" rows={3} value={draft.maintenance.testers}
-                    placeholder="you@example.com" onChange={(e) => setMaintenance({ testers: e.target.value })} className={`${field} resize-y`} />
-                  <div className={`text-xs mt-1 ${testers.length > MAX_TESTERS ? 'text-red-300' : 'text-slate-500'}`}>{testers.length}/{MAX_TESTERS} testers</div>
+                    placeholder="you@example.com" onChange={(e) => setMaintenance({ testers: e.target.value })} className={textAreaClass} />
+                  <div className={cx('text-xs mt-1', testers.length > MAX_TESTERS ? 'text-red' : 'text-muted')}>{testers.length}/{MAX_TESTERS} testers</div>
                 </div>
               </div>
-            </div>
+            </Card>
 
-            <div className="flex items-center gap-2 mb-1">
-              <ToggleLeft size={20} className="text-blue-400" />
-              <h2 className="text-xl font-bold text-slate-100">Features</h2>
+            <div>
+              <h2 className="m-0 text-[17px] font-extrabold text-ink">Features</h2>
+              <p className="m-0 mt-1 text-[13px] text-muted">
+                Each switch pauses one thing for everyone. Leave a message empty to show the standard sentence.
+              </p>
             </div>
-            <p className="text-slate-400 text-sm mb-4">
-              Each switch pauses one thing for everyone. Leave a message empty to show the standard sentence.
-            </p>
             {GROUPS.map((group) => (
-              <div key={group.title} className="mb-8">
-                <h3 className="text-base font-bold text-slate-200 mb-1">{group.title}</h3>
-                <p className="text-slate-500 text-xs mb-3">{group.hint}</p>
-                <div className={`${card} overflow-hidden`}>
+              <Card key={group.title} title={group.title} padded={false}>
+                <p className="m-0 px-5 -mt-2 pb-3 text-[13px] text-muted">{group.hint}</p>
+                <div className="border-t border-line-soft">
                   {group.keys.filter((k) => draft.switches[k]).map((k) => (
                     <SwitchRow key={k} id={k} name={nameOf(k)} value={draft.switches[k]} onChange={(v) => setSwitch(k, v)} />
                   ))}
                 </div>
-              </div>
+              </Card>
             ))}
           </fieldset>
 
           {writable && (
-            <div className="space-y-3 mb-8">
+            <div className="flex flex-col gap-3">
               {problems.length > 0 && (
-                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200 space-y-1">
+                <div className="px-4 py-3 bg-gold-container text-gold rounded-xl text-[13px] font-medium space-y-1">
                   {problems.map((p, i) => (
-                    <div key={i} className="flex items-start gap-1.5 min-w-0">
-                      <AlertTriangle size={14} className="flex-shrink-0 mt-px" />
+                    <div key={i} className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle size={15} aria-hidden="true" className="flex-shrink-0 mt-px" />
                       <span className="min-w-0 break-words">{p}</span>
                     </div>
                   ))}
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-3">
-                <button onClick={handleSave} disabled={busy || !dirty || problems.length > 0}
-                  className="px-5 py-2.5 bg-blue-500 hover:bg-blue-600 rounded-xl text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
-                  {busy ? <RefreshCw size={15} className="animate-spin" /> : <Save size={15} />}
+                <Button variant="primary" onClick={handleSave} disabled={busy || !dirty || problems.length > 0} busy={busy}
+                  icon={Save}>
                   Save
-                </button>
-                {dirty && !busy && <span className="text-xs text-slate-400">Unsaved changes</span>}
+                </Button>
+                {dirty && !busy && <span className={hintClass}>Unsaved changes</span>}
               </div>
             </div>
           )}
@@ -298,7 +285,6 @@ const AppControl = ({ token, adminRole }) => {
           <Announcements token={token} writable={writable} />
         </>
       )}
-
       {confirming && (
         <ConfirmDialog
           title={turningMaintenanceOn ? 'Turn maintenance on?' : 'Pause sign-ups?'}

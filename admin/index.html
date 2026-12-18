@@ -4,7 +4,21 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/shield.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Flow Finance - Admin Panel</title>
+    <title>Toe Pwar admin</title>
+    <script>
+      // Sets the saved theme before the page is drawn, so a dark-theme admin sees no light flash while the bundle loads.
+      // Same result as applySavedTheme in src/theme.js (keep the two in step).
+      (function () {
+        try {
+          var choice = window.localStorage.getItem('admin_theme');
+          if (choice !== 'light' && choice !== 'dark') choice = 'system';
+          var dark = choice === 'dark' || (choice === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch (e) { /* the bundle applies the theme once it loads */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

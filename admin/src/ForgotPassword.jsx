@@ -1,24 +1,93 @@
-import { useState } from 'react';
-import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { ApiError, errorMessage, requestAdminReset, resetAdminPassword } from './api';
+import { Button, TextField, cx, errorClass, labelClass } from './kit';
+import { AuthPage } from './shell/AuthPage';
+import { BrandMark } from './shell/BrandMark';
 
-const INPUT = 'w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all duration-200 focus:border-blue-500 focus:bg-slate-800/80';
-const LABEL = 'block text-slate-300 text-sm font-semibold mb-2 tracking-wide';
-const LINK = 'text-sm text-blue-400 hover:text-blue-300 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+const LINK = 'bg-transparent border-0 p-0 text-sm font-bold text-jade hover:text-jade-deep cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade';
+const SUBMIT = 'w-full !h-12 text-[15px]';
+const CODE_LENGTH = 6;
 
 const serverError = (err) =>
   err instanceof ApiError ? errorMessage(err, 'Something went wrong. Try again.') : "Couldn't reach the server. Try again.";
 
-const FieldError = ({ show, children }) =>
-  show ? <p className="text-red-400 text-xs mt-1.5">{children}</p> : null;
-
-const PrimaryButton = ({ busy, disabled, busyLabel, children }) => (
-  <button type="submit" disabled={disabled || busy}
-    className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg tracking-wide flex items-center justify-center gap-2 ${disabled || busy ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30 cursor-pointer'}`}>
-    {busy && <Loader2 size={18} className="animate-spin" />}
-    {busy ? busyLabel : children}
-  </button>
+const Steps = ({ step }) => (
+  <div aria-label={`Step ${step} of 2`} className="flex gap-1.5 justify-center">
+    {[1, 2].map((n) => (
+      <span key={n} className={cx('w-7 h-1 rounded-sm', n <= step ? 'bg-jade' : 'bg-track')} />
+    ))}
+  </div>
 );
+
+const Heading = ({ title, children }) => (
+  <div className="flex flex-col items-center gap-3 text-center">
+    <BrandMark size={48} />
+    <h1 className="m-0 text-[22px] font-extrabold tracking-tight text-ink">{title}</h1>
+    <p className="m-0 text-sm text-muted leading-normal break-words max-w-full">{children}</p>
+  </div>
+);
+
+/**
+ * Six boxes for the code. The value is one string of digits (`value`); typing, pasting or a one-time-code autofill
+ * that brings several digits at once fills the boxes in order. Backspace on an empty box goes back one.
+ */
+const CodeBoxes = ({ value, onChange, onBlur, error }) => {
+  const refs = useRef([]);
+  const focusBox = (i) => refs.current[Math.max(0, Math.min(CODE_LENGTH - 1, i))]?.focus();
+
+  const put = (i, raw) => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) {
+      if (raw === '') onChange(value.slice(0, i) + value.slice(i + 1));
+      return;
+    }
+    // Overwrite from this box on, keeping what comes after the digits that were typed or pasted.
+    const next = (value.slice(0, i) + digits + value.slice(i + digits.length)).slice(0, CODE_LENGTH);
+    onChange(next);
+    focusBox(Math.min(i + digits.length, next.length, CODE_LENGTH - 1));
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span id="code-label" className={labelClass}>6-digit code</span>
+      <div
+        role="group"
+        aria-labelledby="code-label"
+        className="flex gap-2 justify-between"
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onBlur(); }}
+      >
+        {Array.from({ length: CODE_LENGTH }, (_, i) => (
+          <input
+            key={i}
+            ref={(el) => { refs.current[i] = el; }}
+            aria-label={`Digit ${i + 1}`}
+            aria-invalid={error ? 'true' : undefined}
+            type="text"
+            inputMode="numeric"
+            autoComplete={i === 0 ? 'one-time-code' : 'off'}
+            autoFocus={i === 0}
+            value={value[i] ?? ''}
+            onChange={(e) => put(i, e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              if (e.key === 'Backspace' && !value[i] && i > 0) { e.preventDefault(); onChange(value.slice(0, i - 1)); focusBox(i - 1); }
+              else if (e.key === 'ArrowLeft') { e.preventDefault(); focusBox(i - 1); }
+              else if (e.key === 'ArrowRight') { e.preventDefault(); focusBox(i + 1); }
+            }}
+            onPaste={(e) => { e.preventDefault(); put(i, e.clipboardData.getData('text')); }}
+            className={cx(
+              'flex-1 min-w-0 max-w-[44px] h-[52px] box-border text-center rounded-xl border bg-card text-[22px] font-extrabold text-ink',
+              'focus:outline-none focus:border-jade focus:ring-2 focus:ring-jade/25',
+              error ? 'border-red' : 'border-outline',
+            )}
+          />
+        ))}
+      </div>
+      {error && <span role="alert" className={errorClass}>{error}</span>}
+    </div>
+  );
+};
 
 const ForgotPassword = ({ initialEmail = '', onDone, onBack }) => {
   const [step, setStep] = useState(1);
@@ -82,63 +151,65 @@ const ForgotPassword = ({ initialEmail = '', onDone, onBack }) => {
   };
 
   const errorBox = error && (
-    <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 flex items-center gap-3 animate-slideUp">
-      <AlertCircle size={18} className="text-red-500 flex-shrink-0" />
-      <span className="text-red-300 text-sm">{error}</span>
+    <div role="alert" className="flex items-center gap-3 p-3 rounded-xl bg-red-container text-red-deep text-sm font-medium">
+      <AlertCircle size={18} aria-hidden="true" className="flex-shrink-0 text-red" />
+      <span className="min-w-0 break-words">{error}</span>
     </div>
   );
 
   if (step === 1) {
     return (
-      <form onSubmit={sendCode} className="space-y-5" noValidate>
-        <p className="text-slate-300 text-sm text-center">Enter your admin email and we will send you a 6-digit code.</p>
-        {errorBox}
-        <div>
-          <label className={LABEL}>Email Address</label>
-          <input type="email" value={email} autoFocus autoComplete="email"
-            onChange={(e) => setEmail(e.target.value)} onBlur={() => touch('email')} className={INPUT} />
-          <FieldError show={touched.email && !emailOk}>Enter a valid email address.</FieldError>
-        </div>
-        <PrimaryButton busy={busy} disabled={!emailOk} busyLabel="Sending...">Send code</PrimaryButton>
-        <div className="text-center">
-          <button type="button" className={LINK} disabled={busy} onClick={() => onBack(email)}>Back to sign in</button>
-        </div>
-      </form>
+      <AuthPage>
+        <Steps step={1} />
+        <Heading title="Reset your password">Enter your admin email and we will send you a 6-digit code.</Heading>
+        <form onSubmit={sendCode} className="flex flex-col gap-5 m-0" noValidate>
+          {errorBox}
+          <TextField
+            label="Email" type="email" value={email} autoFocus autoComplete="email"
+            onChange={(e) => setEmail(e.target.value)} onBlur={() => touch('email')}
+            error={touched.email && !emailOk ? 'Enter a valid email address.' : undefined}
+          />
+          <Button type="submit" variant="primary" busy={busy} disabled={!emailOk} className={SUBMIT}>
+            {busy ? 'Sending...' : 'Send code'}
+          </Button>
+          <button type="button" className={cx(LINK, 'self-center')} disabled={busy} onClick={() => onBack(email)}>Back to sign in</button>
+        </form>
+      </AuthPage>
     );
   }
 
   return (
-    <form onSubmit={setNewPassword} className="space-y-5" noValidate>
-      <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 flex items-center gap-3">
-        <CheckCircle size={18} className="text-emerald-400 flex-shrink-0" />
-        <span className="text-emerald-300 text-sm">{info}</span>
-      </div>
-      {errorBox}
-      <div>
-        <label className={LABEL}>6-digit code</label>
-        <input type="text" inputMode="numeric" maxLength={6} value={code} autoFocus autoComplete="one-time-code"
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          onBlur={() => touch('code')} className={`${INPUT} tracking-[0.4em]`} />
-        <FieldError show={touched.code && !codeOk}>Enter the 6-digit code from the email.</FieldError>
-      </div>
-      <div>
-        <label className={LABEL}>New password</label>
-        <input type="password" value={password} autoComplete="new-password"
-          onChange={(e) => setPassword(e.target.value)} onBlur={() => touch('password')} className={INPUT} />
-        <FieldError show={touched.password && !passwordOk}>Use at least 8 characters.</FieldError>
-      </div>
-      <div>
-        <label className={LABEL}>Confirm new password</label>
-        <input type="password" value={confirm} autoComplete="new-password"
-          onChange={(e) => setConfirm(e.target.value)} onBlur={() => touch('confirm')} className={INPUT} />
-        <FieldError show={touched.confirm && !confirmOk}>The two passwords do not match.</FieldError>
-      </div>
-      <PrimaryButton busy={busy} disabled={!(codeOk && passwordOk && confirmOk)} busyLabel="Saving...">Set new password</PrimaryButton>
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <button type="button" className={LINK} disabled={busy} onClick={sendNewCode}>Send a new code</button>
-        <button type="button" className={LINK} disabled={busy} onClick={() => onBack(email)}>Back to sign in</button>
-      </div>
-    </form>
+    <AuthPage>
+      <Steps step={2} />
+      <Heading title="Check your email">{info}</Heading>
+      <form onSubmit={setNewPassword} className="flex flex-col gap-5 m-0" noValidate>
+        {errorBox}
+        <CodeBoxes
+          value={code}
+          onChange={(next) => setCode(next.replace(/\D/g, '').slice(0, CODE_LENGTH))}
+          onBlur={() => touch('code')}
+          error={touched.code && !codeOk ? 'Enter the 6-digit code from the email.' : undefined}
+        />
+        <TextField
+          label="New password" type="password" value={password} autoComplete="new-password"
+          onChange={(e) => setPassword(e.target.value)} onBlur={() => touch('password')}
+          hint="Use at least 8 characters."
+          error={touched.password && !passwordOk ? 'Use at least 8 characters.' : undefined}
+        />
+        <TextField
+          label="Confirm new password" type="password" value={confirm} autoComplete="new-password"
+          onChange={(e) => setConfirm(e.target.value)} onBlur={() => touch('confirm')}
+          error={touched.confirm && !confirmOk ? 'The two passwords do not match.' : undefined}
+        />
+        <Button type="submit" variant="primary" busy={busy} disabled={!(codeOk && passwordOk && confirmOk)} className={SUBMIT}>
+          {busy ? 'Saving...' : 'Set new password'}
+        </Button>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <button type="button" className={LINK} disabled={busy} onClick={sendNewCode}>Send a new code</button>
+          <button type="button" className={LINK} disabled={busy} onClick={() => onBack(email)}>Back to sign in</button>
+        </div>
+      </form>
+    </AuthPage>
   );
 };
 

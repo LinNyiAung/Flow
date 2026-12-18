@@ -1,10 +1,12 @@
 import { Component } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { Button } from './kit';
 
 /**
  * Catches render errors in a section of the panel so a single bad response
  * can't blank the whole app. Give it a `resetKey` (e.g. the active tab) to
- * clear the error when the user navigates elsewhere.
+ * clear the error when the user navigates elsewhere. `onGoHome`, when given,
+ * adds a "Go to Overview" button next to "Try again".
  */
 export default class ErrorBoundary extends Component {
   constructor(props) {
@@ -28,18 +30,34 @@ export default class ErrorBoundary extends Component {
   }
 
   render() {
-    if (!this.state.error) return this.props.children;
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const { onGoHome } = this.props;
+    // The stack when the browser gives one (it starts with the message), else the message alone.
+    const details = error?.stack || error?.message || 'Unexpected error';
     return (
-      <div className="p-10 md:p-16 bg-red-500/5 border border-red-500/20 rounded-2xl text-center animate-slideIn">
-        <AlertTriangle size={36} className="text-red-400 mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-slate-100 mb-2">Something went wrong displaying this page</h2>
-        <p className="text-sm text-slate-400 mb-6 break-words">{this.state.error?.message || 'Unexpected error'}</p>
-        <button
-          onClick={() => this.setState({ error: null })}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-500/15 border border-blue-500/30 rounded-xl text-blue-400 text-sm font-semibold hover:bg-blue-500/25 transition-colors"
-        >
-          <RefreshCw size={16} /> Try again
-        </button>
+      <div className="flex items-center justify-center py-16 md:py-20">
+        <section className="bg-card border border-line rounded-2xl shadow-card p-5 md:p-7 min-w-0 max-w-full box-border animate-slideIn">
+          <div className="flex flex-col items-center gap-3.5 px-3 py-6 text-center max-w-[440px] mx-auto">
+            <span className="w-14 h-14 rounded-2xl bg-red-container text-red inline-flex items-center justify-center">
+              <AlertTriangle size={26} aria-hidden="true" />
+            </span>
+            <h1 className="m-0 text-xl font-extrabold text-ink">Something went wrong displaying this page</h1>
+            <p className="m-0 text-sm text-muted leading-relaxed">
+              Your data is safe. Try the page again, or go to another page from the menu. If it keeps happening, send the details below to the developer.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 min-w-0">
+              <Button variant="primary" icon={RefreshCw} onClick={() => this.setState({ error: null })}>Try again</Button>
+              {onGoHome && (
+                <Button onClick={() => { this.setState({ error: null }); onGoHome(); }}>Go to Overview</Button>
+              )}
+            </div>
+            <details className="w-full text-left">
+              <summary className="cursor-pointer text-[13px] font-bold text-jade">Details for the developer</summary>
+              <pre className="mt-2 mb-0 px-3 py-2.5 rounded-[10px] bg-page border border-line-soft text-xs text-body whitespace-pre-wrap break-words max-h-48 overflow-auto">{details}</pre>
+            </details>
+          </div>
+        </section>
       </div>
     );
   }

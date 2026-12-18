@@ -52,12 +52,12 @@ export const personText = (p) => {
   return { email, gone };
 };
 
-/** { text, cls } of the source badge. A typed 0 is "Free". */
+/** { text, tone } of the source badge (a kit Badge tone). A typed 0 is "Free". */
 export const sourceBadge = (p) => {
-  if (p.source === 'entered' && p.amount_mmk === 0) return { text: 'Free', cls: 'bg-slate-500/15 text-slate-300' };
-  if (p.source === 'entered') return { text: 'Typed', cls: 'bg-blue-500/15 text-blue-300' };
-  if (p.source === 'list_price') return { text: 'List price', cls: 'bg-emerald-500/15 text-emerald-300' };
-  return { text: 'Estimated', cls: 'bg-amber-500/15 text-amber-300' };
+  if (p.source === 'entered' && p.amount_mmk === 0) return { text: 'Free', tone: 'grey' };
+  if (p.source === 'entered') return { text: 'Typed', tone: 'blue' };
+  if (p.source === 'list_price') return { text: 'List price', tone: 'jade' };
+  return { text: 'Estimated', tone: 'gold' };
 };
 
 export const ONLY_SUPER = 'Only super admins can see money.';

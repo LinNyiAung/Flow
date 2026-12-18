@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import { getBills, addBill, changeBillPrice, stopBill, removeBill, fmtKs } from './api';
 import { useConfirm, useNotify } from './ui';
 import { currentMonth, fmtUsd, monthText, moneyError } from './moneyFormat';
-import { cardCls, fieldCls, btnPlain, btnPrimary, btnDanger, Field, MonthSelect, LoadError, Spinner } from './MoneyParts';
+import { MonthSelect, LoadError, Spinner } from './MoneyParts';
+import { Badge, Button, Card, DataTable, EmptyState, Modal, SelectField, TextField, cx } from './kit';
 
 const MAX_NAME = 60;
 
@@ -23,22 +25,17 @@ function PriceFields({ idPrefix, amount, currency, every, onChange, touched }) {
   const parsed = parseBillAmount(amount);
   return (
     <>
-      <Field label="Amount" htmlFor={`${idPrefix}-amount`} problem={touched ? parsed.problem : null}>
-        <input id={`${idPrefix}-amount`} type="text" inputMode="decimal" maxLength={12} value={amount}
-          onChange={(e) => onChange({ amount: e.target.value.replace(/[^\d.]/g, '') })} className={fieldCls} />
-      </Field>
-      <Field label="Currency" htmlFor={`${idPrefix}-currency`}>
-        <select id={`${idPrefix}-currency`} value={currency} onChange={(e) => onChange({ currency: e.target.value })} className={fieldCls}>
-          <option value="usd">$ (US dollars)</option>
-          <option value="mmk">Ks (kyat)</option>
-        </select>
-      </Field>
-      <Field label="Paid" htmlFor={`${idPrefix}-every`}>
-        <select id={`${idPrefix}-every`} value={every} onChange={(e) => onChange({ every: e.target.value })} className={fieldCls}>
-          <option value="month">Monthly</option>
-          <option value="year">Yearly</option>
-        </select>
-      </Field>
+      <TextField label="Amount" id={`${idPrefix}-amount`} type="text" inputMode="decimal" maxLength={12} value={amount}
+        error={touched ? parsed.problem : null}
+        onChange={(e) => onChange({ amount: e.target.value.replace(/[^\d.]/g, '') })} />
+      <SelectField label="Currency" id={`${idPrefix}-currency`} value={currency} onChange={(e) => onChange({ currency: e.target.value })}>
+        <option value="usd">$ (US dollars)</option>
+        <option value="mmk">Ks (kyat)</option>
+      </SelectField>
+      <SelectField label="Paid" id={`${idPrefix}-every`} value={every} onChange={(e) => onChange({ every: e.target.value })}>
+        <option value="month">Monthly</option>
+        <option value="year">Yearly</option>
+      </SelectField>
     </>
   );
 }
@@ -72,22 +69,33 @@ function AddBill({ token, onDone }) {
     }
   };
 
-  if (!open) return <button type="button" onClick={() => setOpen(true)} className={btnPrimary}>Add a bill</button>;
   return (
-    <form onSubmit={submit} noValidate className="p-4 rounded-xl border border-white/10 bg-slate-900/30 grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <Field label="Name" htmlFor="bill-name" problem={touched ? nameProblem : null}>
-        <input id="bill-name" type="text" maxLength={MAX_NAME} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={fieldCls} />
-      </Field>
-      <PriceFields idPrefix="bill-new" amount={f.amount} currency={f.currency} every={f.every} touched={touched}
-        onChange={(patch) => setF({ ...f, ...patch })} />
-      <Field label="From month" htmlFor="bill-from">
-        <MonthSelect id="bill-from" value={f.from} onChange={(from) => setF({ ...f, from })} />
-      </Field>
-      <div className="sm:col-span-2 flex gap-2">
-        <button type="submit" disabled={busy} className={btnPrimary}>Add bill</button>
-        <button type="button" onClick={() => setOpen(false)} className={btnPlain}>Cancel</button>
-      </div>
-    </form>
+    <>
+      <Button variant="primary" size="sm" icon={Plus} onClick={() => setOpen(true)}>Add a bill</Button>
+      {open && (
+        <Modal
+          title="Add a bill"
+          size="sm"
+          closeOnBackdrop={false}
+          onClose={() => { if (!busy) setOpen(false); }}
+          footer={(
+            <>
+              <Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+              <Button type="submit" form="bill-add-form" variant="primary" icon={Plus} busy={busy}>Add bill</Button>
+            </>
+          )}
+        >
+          <form id="bill-add-form" onSubmit={submit} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <p className="sm:col-span-2 m-0 text-[13px] text-muted">A running cost, like hosting or a phone number. It counts toward costs from the month you pick.</p>
+            <TextField className="sm:col-span-2" label="Name" id="bill-name" type="text" maxLength={MAX_NAME} value={f.name}
+              error={touched ? nameProblem : null} autoFocus onChange={(e) => setF({ ...f, name: e.target.value })} />
+            <PriceFields idPrefix="bill-new" amount={f.amount} currency={f.currency} every={f.every} touched={touched}
+              onChange={(patch) => setF({ ...f, ...patch })} />
+            <MonthSelect label="From month" id="bill-from" value={f.from} onChange={(from) => setF({ ...f, from })} />
+          </form>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -134,42 +142,64 @@ function BillRow({ b, token, thisMonth, onDone }) {
     if (ok) { notify('success', 'Bill removed.'); onDone(); }
   };
 
+  const closePanel = () => { if (!busy) setPanel(null); };
+
   return (
-    <li className="py-3 border-t border-white/5 first:border-t-0">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex-1 min-w-[10rem]">
-          <div className={`text-sm font-semibold ${ended ? 'text-slate-500' : 'text-slate-100'} break-words`}>{b.name}</div>
-          <div className="text-xs text-slate-400">
-            {priceText(b)}, from {monthText(b.from_month)}{b.to_month ? `, until ${monthText(b.to_month)}` : ''}{ended ? ' (ended)' : ''}
-          </div>
+    <tr>
+      <td>
+        <div className={cx('font-bold break-words min-w-[10rem] flex flex-wrap items-center gap-2', ended ? 'text-muted' : 'text-ink')}>
+          {b.name}
+          {ended && <Badge tone="grey">Ended</Badge>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {!ended && <button type="button" onClick={() => open('change')} className={btnPlain}>Change price</button>}
-          {!b.to_month && <button type="button" onClick={() => setPanel('stop')} className={btnPlain}>Stop</button>}
-          <button type="button" onClick={remove} className={btnDanger}>Remove</button>
+        <div className="text-xs text-muted">
+          from {monthText(b.from_month)}{b.to_month ? `, until ${monthText(b.to_month)}` : ''}
         </div>
-      </div>
-      {panel === 'change' && (
-        <form onSubmit={change} noValidate className="mt-3 p-4 rounded-xl border border-white/10 bg-slate-900/30 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <PriceFields idPrefix={`bill-${b.id}`} amount={f.amount} currency={f.currency} every={f.every} touched={touched}
-            onChange={(patch) => setF({ ...f, ...patch })} />
-          <p className="sm:col-span-3 text-xs text-slate-400">From this month; earlier months keep the old price.</p>
-          <div className="sm:col-span-3 flex gap-2">
-            <button type="submit" disabled={busy} className={btnPrimary}>Change price</button>
-            <button type="button" onClick={() => setPanel(null)} className={btnPlain}>Cancel</button>
-          </div>
-        </form>
-      )}
-      {panel === 'stop' && (
-        <div className="mt-3 p-4 rounded-xl border border-white/10 bg-slate-900/30 flex flex-wrap items-end gap-3">
-          <Field label="Last month paid" htmlFor={`bill-${b.id}-last`}>
-            <MonthSelect id={`bill-${b.id}-last`} value={last} min={b.from_month} forward={3} onChange={setLast} />
-          </Field>
-          <button type="button" disabled={busy} onClick={() => run(() => stopBill(token, b.id, last), 'Bill stopped.', 'Could not stop the bill.')} className={btnPrimary}>Stop bill</button>
-          <button type="button" onClick={() => setPanel(null)} className={btnPlain}>Cancel</button>
+      </td>
+      <td className="whitespace-nowrap">{priceText(b)}</td>
+      <td>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {!ended && <Button size="sm" onClick={() => open('change')}>Change price</Button>}
+          {!b.to_month && <Button size="sm" onClick={() => setPanel('stop')}>Stop</Button>}
+          <Button size="sm" variant="danger" icon={Trash2} onClick={remove}>Remove</Button>
         </div>
-      )}
-    </li>
+        {panel === 'change' && (
+          <Modal
+            title={`Change the price of ${b.name}`}
+            size="sm"
+            closeOnBackdrop={false}
+            onClose={closePanel}
+            footer={(
+              <>
+                <Button onClick={closePanel} disabled={busy}>Cancel</Button>
+                <Button type="submit" form={`bill-${b.id}-change`} variant="primary" busy={busy}>Change price</Button>
+              </>
+            )}
+          >
+            <form id={`bill-${b.id}-change`} onSubmit={change} noValidate className="grid grid-cols-1 gap-3">
+              <PriceFields idPrefix={`bill-${b.id}`} amount={f.amount} currency={f.currency} every={f.every} touched={touched}
+                onChange={(patch) => setF({ ...f, ...patch })} />
+              <p className="m-0 text-[13px] text-muted">From this month; earlier months keep the old price.</p>
+            </form>
+          </Modal>
+        )}
+        {panel === 'stop' && (
+          <Modal
+            title={`Stop ${b.name}`}
+            size="sm"
+            closeOnBackdrop={false}
+            onClose={closePanel}
+            footer={(
+              <>
+                <Button onClick={closePanel} disabled={busy}>Cancel</Button>
+                <Button variant="primary" busy={busy} onClick={() => run(() => stopBill(token, b.id, last), 'Bill stopped.', 'Could not stop the bill.')}>Stop bill</Button>
+              </>
+            )}
+          >
+            <MonthSelect label="Last month paid" id={`bill-${b.id}-last`} value={last} min={b.from_month} forward={3} onChange={setLast} />
+          </Modal>
+        )}
+      </td>
+    </tr>
   );
 }
 
@@ -197,19 +227,33 @@ export default function MoneyBills({ token, onChanged }) {
   const sorted = [...bills].sort((a, b) => Number(live(b)) - Number(live(a)) || a.name.localeCompare(b.name) || b.from_month.localeCompare(a.from_month));
 
   return (
-    <section className={cardCls} aria-label="Bills">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-        <h3 className="text-base md:text-lg font-bold text-slate-100">Bills</h3>
-      </div>
-      {error && <LoadError message={error} onRetry={() => { setLoaded(false); setAttempt((n) => n + 1); }} />}
-      {!loaded && <Spinner />}
-      {loaded && !error && bills.length === 0 && <p className="text-sm text-slate-400 mb-3">No bills yet.</p>}
-      {sorted.length > 0 && (
-        <ul className="mb-3">
-          {sorted.map((b) => <BillRow key={b.id} b={b} token={token} thisMonth={thisMonth} onDone={done} />)}
-        </ul>
+    <Card
+      title="Bills"
+      aria-label="Bills"
+      padded={false}
+      actions={loaded && !error ? <AddBill token={token} onDone={done} /> : null}
+    >
+      {(error || !loaded || bills.length === 0) && (
+        <div className="px-5 pb-5 flex flex-col gap-3">
+          {error && <LoadError message={error} onRetry={() => { setLoaded(false); setAttempt((n) => n + 1); }} />}
+          {!loaded && <Spinner />}
+          {loaded && !error && bills.length === 0 && <EmptyState title="No bills yet." />}
+        </div>
       )}
-      {loaded && !error && <AddBill token={token} onDone={done} />}
-    </section>
+      {sorted.length > 0 && (
+        <DataTable minWidth={560} aria-label="Bills">
+          <thead>
+            <tr>
+              <th scope="col">Bill</th>
+              <th scope="col">Price</th>
+              <th scope="col" className="!text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((b) => <BillRow key={b.id} b={b} token={token} thisMonth={thisMonth} onDone={done} />)}
+          </tbody>
+        </DataTable>
+      )}
+    </Card>
   );
 }

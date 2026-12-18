@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Ban, CheckCircle, LogOut, Mail, KeyRound, Send, Pencil } from 'lucide-react';
+import { Ban, Mail, Send, Trash2 } from 'lucide-react';
 import {
-  suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
-  sendUserResetCode, messageUser, getCurrencies, canWrite, isSuperAdmin, ApiError,
+  apiRequest, suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
+  sendUserResetCode, messageUser, getCurrencies, errorMessage, ApiError,
 } from './api';
 import { useConfirm, useNotify } from './ui';
+import ActionModal from './ActionModal';
+import { Segmented, TextArea, TextField } from './kit';
 
 const EMAIL_REMINDER = 'Only do this after checking who you are talking to (recent entries, budget names, their plan).';
 const MESSAGE_TYPES = [
@@ -20,29 +22,21 @@ const RESET_REASONS = {
 
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
-const inputCls = 'w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 transition-all';
-const btnCls = 'w-full p-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
-const neutralBtn = `${btnCls} bg-blue-500/15 border-blue-500/30 text-blue-400 hover:bg-blue-500/25`;
-const dangerBtn = `${btnCls} bg-red-500/10 border-red-500/30 text-red-400 hover:bg-red-500/20`;
+const deleteUser = (token, userId) => apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, { token, method: 'DELETE' });
 
-const Section = ({ title, children }) => (
-  <div className="p-4 bg-slate-900/40 rounded-xl border border-white/5 space-y-3">
-    <div className="text-slate-300 text-sm font-semibold">{title}</div>
-    {children}
-  </div>
-);
-
-/** The suspension status (everyone) and the actions on a person (admins; the email correction super admins only). */
-const UserActions = (props) => {
-  const { token, user, adminRole, onChanged } = props;
-  const writable = canWrite(adminRole);
-  const isSuper = isSuperAdmin(adminRole);
+/**
+ * Everything an admin can do to one person except the plan: suspend/unsuspend, sign out, reset code, message, edit
+ * name and currency, correct the email, delete. Returns the handlers for the page's buttons, the profile draft and
+ * `modals` (render it once). `onChanged` re-reads the person (rejects when that fails); `onDeleted` runs after a delete.
+ */
+export default function useUserActions({ token, user, onChanged, onDeleted }) {
   const who = `${user.name || 'This person'} (${user.email})`;
-  const detailLoaded = user.suspension !== undefined;
+  const firstName = user.name || user.email;
   const suspension = user.suspension || null;
 
   const askConfirm = useConfirm();
   const notify = useNotify();
+  const [active, setActive] = useState(null); // 'suspend' | 'message' | 'email' | 'delete'
   const [reason, setReason] = useState('');
   const [name, setName] = useState(user.name || '');
   const [currency, setCurrency] = useState(user.default_currency || 'usd');
@@ -51,6 +45,7 @@ const UserActions = (props) => {
   const [msgTitle, setMsgTitle] = useState('');
   const [msgBody, setMsgBody] = useState('');
   const [msgType, setMsgType] = useState('system_broadcast');
+  const [typedEmail, setTypedEmail] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -63,8 +58,21 @@ const UserActions = (props) => {
   const currencyOptions = currencyList.filter((c) => c.active || c.code === currentCode);
   if (!currencyOptions.some((c) => c.code === currentCode)) currencyOptions.unshift({ code: currentCode, name: '' });
 
-  // Asks first, then runs the action (the dialog shows the wait and any error). `c.run` returns the success text;
-  // `c.after` clears drafts on success.
+  const close = () => setActive(null);
+
+  // After a success: the notice, the drafts cleared, the person re-read.
+  const afterSuccess = async (text, after) => {
+    notify('success', text);
+    if (after) after();
+    try {
+      await onChanged();
+    } catch {
+      notify('error', 'Done, but the details could not be refreshed. Go back to the list and open this person again.');
+    }
+  };
+
+  // Asks first (a plain confirm box), then runs the action (the box shows the wait and any error). `c.run` returns
+  // the success text; `c.after` clears drafts on success.
   const ask = async (c) => {
     let text = '';
     const ok = await askConfirm({
@@ -84,20 +92,28 @@ const UserActions = (props) => {
       },
     });
     if (!ok) return;
-    notify('success', text);
-    if (c.after) c.after();
-    try {
-      await onChanged();
-    } catch {
-      notify('error', 'Done, but the details could not be refreshed. Close and reopen this person.');
-    }
+    await afterSuccess(text, c.after);
   };
 
-  const doSuspend = () => ask({
-    title: 'Suspend this person?',
-    message: `${who} cannot sign in until you unsuspend them. They get no notices or AI work meanwhile. Reason: ${reason.trim()}`,
-    confirmLabel: 'Suspend',
-    tone: 'danger',
+  // The same for a pop-up with a form: runs at once (the pop-up is the question), closes on success.
+  const submitModal = async (c) => {
+    let text;
+    try {
+      text = await c.run();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) { // the state moved on: show it and close
+        try { await onChanged(); } catch { /* the error notice stays */ }
+        close();
+        notify('error', errorMessage(err, 'Something went wrong'));
+        return;
+      }
+      throw err;
+    }
+    close();
+    await afterSuccess(text, c.after);
+  };
+
+  const doSuspend = () => submitModal({
     run: async () => { await suspendUser(token, user.id, reason.trim()); return 'Suspended.'; },
     after: () => setReason(''),
   });
@@ -159,11 +175,7 @@ const UserActions = (props) => {
     },
   });
 
-  const doMessage = () => ask({
-    title: 'Send this message?',
-    message: `${who} gets "${msgTitle.trim()}" as a ${MESSAGE_TYPES.find((t) => t.value === msgType).label.toLowerCase()} on their devices.`,
-    confirmLabel: 'Send message',
-    tone: 'warning',
+  const doMessage = () => submitModal({
     run: async () => {
       const r = await messageUser(token, user.id, {
         title: msgTitle.trim(), message: msgBody.trim(), notification_type: msgType,
@@ -177,88 +189,77 @@ const UserActions = (props) => {
   });
 
   const emailValue = newEmail.trim();
-  const doEmail = () => ask({
-    title: 'Correct the sign-in email?',
-    message: `${who} will sign in with ${emailValue} from now on. ${EMAIL_REMINDER}`,
-    confirmLabel: 'Change email',
-    tone: 'danger',
+  const doEmail = () => submitModal({
     run: async () => { await changeUserEmail(token, user.id, emailValue); return 'Sign-in email changed.'; },
     after: () => setNewEmail(''),
   });
 
-  return (
-    <div className="mb-8">
-      <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Account{writable ? ' actions' : ''}</h3>
+  const doDelete = async () => {
+    await deleteUser(token, user.id);
+    close();
+    notify('success', `${user.email} deleted.`);
+    onDeleted();
+  };
 
-      {suspension ? (
-        <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl mb-4 text-sm">
-          <div className="font-semibold text-red-300 flex items-center gap-2"><Ban size={16} />Suspended</div>
-          <div className="text-slate-300 mt-1 break-words">Reason: {suspension.reason}</div>
-          <div className="text-xs text-slate-400 mt-1">
-            {fmtWhen(suspension.at)}{suspension.by_email ? ` by ${suspension.by_email}` : ''}
+  const modals = (
+    <>
+      {active === 'suspend' && (
+        <ActionModal title={`Suspend ${firstName}?`} confirmLabel="Suspend" tone="danger" icon={Ban}
+          canConfirm={!!reason.trim()} onConfirm={doSuspend} onClose={close}>
+          <p className="m-0 break-words">{who} cannot sign in until you unsuspend them. They get no notices or AI work meanwhile.</p>
+          <TextField label="Reason (required, shown to admins only)" value={reason} onChange={(e) => setReason(e.target.value)}
+            maxLength={500} autoFocus placeholder="For example: spam sign-ups" />
+        </ActionModal>
+      )}
+
+      {active === 'message' && (
+        <ActionModal title={`Send ${firstName} a message`} confirmLabel="Send message" icon={Send}
+          canConfirm={!!msgTitle.trim() && !!msgBody.trim()} onConfirm={doMessage} onClose={close}>
+          <p className="m-0 break-words">{who} gets it in the app and as a notification on their devices.</p>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-bold text-body">Kind</span>
+            <Segmented label="Message type" options={MESSAGE_TYPES} value={msgType} onChange={setMsgType} />
           </div>
-        </div>
-      ) : (
-        detailLoaded && <div className="text-xs text-slate-500 mb-4">Not suspended.</div>
+          <TextField label="Title" value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} maxLength={100} autoFocus />
+          <TextArea label="Message" value={msgBody} onChange={(e) => setMsgBody(e.target.value)} maxLength={500} rows={3}
+            hint={`${msgBody.length} of 500 characters`} />
+        </ActionModal>
       )}
-      {!detailLoaded && user.suspended && <div className="text-xs text-red-300 mb-4">Suspended (loading details…)</div>}
 
-      {writable && detailLoaded && (
-        <div className="space-y-3">
-          {suspension ? (
-            <button onClick={doUnsuspend}  className={neutralBtn}><CheckCircle size={16} />Unsuspend</button>
-          ) : (
-            <Section title="Suspend">
-              <textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={2}
-                placeholder="Reason (required, shown to admins only)" aria-label="Suspension reason" className={inputCls} />
-              <button onClick={doSuspend} disabled={!reason.trim()} className={dangerBtn}><Ban size={16} />Suspend</button>
-            </Section>
-          )}
-
-          <button onClick={doSignOut}  className={neutralBtn}><LogOut size={16} />Sign out everywhere</button>
-
-          <Section title="Edit profile">
-            <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
-              aria-label="Name" placeholder="Name" className={inputCls} />
-            <label className="block text-slate-400 text-xs">Default currency</label>
-            <select value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Default currency" className={inputCls}>
-              {currencyOptions.map((c) => (
-                <option key={c.code} value={c.code}>{c.name ? `${c.code.toUpperCase()} — ${c.name}` : c.code.toUpperCase()}</option>
-              ))}
-            </select>
-            {nameInvalid && <div className="text-xs text-amber-400">A name needs at least 2 characters.</div>}
-            <button onClick={doProfile} disabled={!profileChanged || nameInvalid} className={neutralBtn}><Pencil size={16} />Save changes</button>
-          </Section>
-
-          <button onClick={doResetCode} disabled={!!suspension} className={neutralBtn}><KeyRound size={16} />Send reset code</button>
-          {suspension && <div className="text-xs text-slate-500">Suspended people get no reset codes.</div>}
-
-          <Section title="Message">
-            <input type="text" value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} maxLength={100}
-              aria-label="Message title" placeholder="Title" className={inputCls} />
-            <textarea value={msgBody} onChange={(e) => setMsgBody(e.target.value)} maxLength={500} rows={3}
-              aria-label="Message text" placeholder="Message" className={inputCls} />
-            <select value={msgType} onChange={(e) => setMsgType(e.target.value)} aria-label="Message type" className={inputCls}>
-              {MESSAGE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </select>
-            <button onClick={doMessage} disabled={!msgTitle.trim() || !msgBody.trim() || !!suspension} className={neutralBtn}>
-              <Send size={16} />Send message
-            </button>
-            {suspension && <div className="text-xs text-slate-500">Suspended people get no messages.</div>}
-          </Section>
-
-          {isSuper && (
-            <Section title="Correct sign-in email">
-              <div className="text-xs text-amber-400">{EMAIL_REMINDER}</div>
-              <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
-                aria-label="New sign-in email" placeholder="New email address" className={inputCls} />
-              <button onClick={doEmail} disabled={!emailValue} className={dangerBtn}><Mail size={16} />Change email</button>
-            </Section>
-          )}
-        </div>
+      {active === 'email' && (
+        <ActionModal title={`Change ${firstName}'s email`} confirmLabel="Change email" tone="danger" icon={Mail}
+          canConfirm={!!emailValue} onConfirm={doEmail} onClose={close}>
+          <p className="m-0 break-words">{who} will sign in with the new email from now on.</p>
+          <div className="text-xs text-gold break-words">{EMAIL_REMINDER}</div>
+          <TextField label="Current email" value={user.email} readOnly disabled />
+          <TextField label="New email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
+            autoFocus placeholder="New email address" />
+        </ActionModal>
       )}
-    </div>
+
+      {active === 'delete' && (
+        <ActionModal title={`Delete ${firstName}?`} confirmLabel="Delete account" tone="danger" icon={Trash2}
+          errorText="Failed to delete user" canConfirm={typedEmail.trim().toLowerCase() === String(user.email).toLowerCase()} onConfirm={doDelete} onClose={close}>
+          <p className="m-0 break-words">Delete {who}? Their books, entries and chats are deleted. This can&apos;t be undone.</p>
+          <TextField label="Type their email to confirm" value={typedEmail} onChange={(e) => setTypedEmail(e.target.value)}
+            autoFocus autoComplete="off" hint={user.email} />
+        </ActionModal>
+      )}
+    </>
   );
-};
 
-export default UserActions;
+  return {
+    suspension,
+    openSuspend: () => { setReason(''); setActive('suspend'); },
+    openMessage: () => setActive('message'),
+    openEmail: () => setActive('email'),
+    openDelete: () => { setTypedEmail(''); setActive('delete'); },
+    doUnsuspend,
+    doSignOut,
+    doResetCode,
+    profile: {
+      name, setName, currency, setCurrency, currencyOptions, changed: profileChanged, nameInvalid, save: doProfile,
+    },
+    modals,
+  };
+}

@@ -24,11 +24,13 @@ export const FEATURE_LABELS = {
   reports: 'Reports',
 };
 
-// Badge colours per plan (Tailwind classes), shared by the users list and the upgrade requests list.
+// Badge colours per plan, shared by the users list and the upgrade requests list: Free blue, Plus gold, Pro jade.
+// PLAN_TONE is for the kit Badge; PLAN_BADGE is the same pair as classes for the places that draw their own badge.
+export const PLAN_TONE = { free: 'blue', plus: 'gold', pro: 'jade' };
 export const PLAN_BADGE = {
-  free: 'bg-slate-500/15 border-slate-500/30 text-slate-400',
-  plus: 'bg-amber-500/15 border-amber-500/30 text-amber-500',
-  pro: 'bg-violet-500/15 border-violet-500/30 text-violet-400',
+  free: 'bg-blue-container border-transparent text-blue',
+  plus: 'bg-gold-container border-transparent text-gold',
+  pro: 'bg-jade-container border-transparent text-jade',
 };
 
 // The family limit fields on the Plans page.

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Noto+Sans+Myanmar:wght@400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#7fd9be}a:hover{color:#c6f7e6}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}.t th{padding:10px 16px;font-size:12px;font-weight:700;color:#a9b4ae;background:#0f1412;border-bottom:1px solid #2a3430;white-space:nowrap}.t td{padding:12px 16px;border-bottom:1px solid #222b27;color:#b7c1bb;vertical-align:middle;font-variant-numeric:tabular-nums}.t tbody tr:last-child td{border-bottom:0}.t tbody tr:hover td{background:#1c2421}
+
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 40px 20px; background: #0f1412; font-family: 'Manrope', 'Noto Sans Myanmar', system-ui, sans-serif; color: #e4eae6"><div style="width: 100%; max-width: 400px; box-sizing: border-box; background: #171e1b; border: 1px solid #2a3430; border-radius: 24px; padding: 36px 32px; display: flex; flex-direction: column; gap: 20px; box-shadow: 0 8px 30px rgba(16, 24, 21, 0.08)">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center"><svg role="img" aria-label="Toe Pwar" width="56" height="56" viewBox="0 0 36 36" style="flex-shrink: 0"><rect width="56" height="56" rx="10" fill="#0a7a5e"></rect><path d="M18 19.5V11.6" stroke="#B9E9D8" stroke-width="1.6" stroke-linecap="round"></path><path d="M11 10.5c4.4 0 6.9 2.1 6.9 4.9-4.1 0-6.4-1.9-6.9-4.9z" fill="#b9e9d8"></path><path d="M25 7.2c.3 4.6-2.4 6.9-7 6.9.5-4 3-6.5 7-6.9z" fill="#80d9bf"></path><rect x="12.2" y="19.1" width="11.6" height="3" rx="1.5" fill="#f6df9e"></rect><rect x="11" y="22.6" width="14" height="3" rx="1.5" fill="#f6df9e"></rect><rect x="9.7" y="26.1" width="16.6" height="3" rx="1.5" fill="#f6df9e"></rect></svg>
+<h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.3px; color: #e4eae6">Toe Pwar Admin</h1>
+<p style="margin: 0; font-size: 14px; color: #a9b4ae">Sign in to manage the app.</p></div>
+<div style="display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: #38321a; color: #f6de9c; font-size: 13px; font-weight: 500; line-height: 1.5"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2"></path></svg><div>Your session has ended. Please sign in again.</div></div>
+<form style="display: flex; flex-direction: column; gap: 16px; margin: 0">
+<div style="display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0"><label for="f-le" style="font-size: 12px; font-weight: 700; color: #b7c1bb">Email</label><div style="position: relative"><input id="f-le" type="email" value="lin@pahtama.com" placeholder="" style="width: 100%; height: 40px; padding: 0 14px 0 14px; border: 1px solid #3b453f; border-radius: 12px; background: #171e1b; font-family: 'Manrope', 'Noto Sans Myanmar', system-ui, sans-serif; font-size: 14px; font-weight: 500; color: #e4eae6; box-sizing: border-box"></div></div>
+<div style="display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0"><label for="f-lp" style="font-size: 12px; font-weight: 700; color: #b7c1bb">Password</label><div style="position: relative"><input id="f-lp" type="password" value="" placeholder="" style="width: 100%; height: 40px; padding: 0 14px 0 14px; border: 1px solid #3b453f; border-radius: 12px; background: #171e1b; font-family: 'Manrope', 'Noto Sans Myanmar', system-ui, sans-serif; font-size: 14px; font-weight: 500; color: #e4eae6; box-sizing: border-box"></div></div>
+<a href="ForgotEmail.dc.html" style="align-self: flex-end; font-size: 13px; font-weight: 700; text-decoration: none; margin-top: -8px">Forgot password?</a>
+<a href="DarkOverview.dc.html" style="display: flex; align-items: center; justify-content: center; height: 48px; border-radius: 24px; background: #0a7a5e; color: #FFFFFF; font-size: 15px; font-weight: 700; text-decoration: none">Sign in</a>
+</form></div><p style="margin: 0; font-size: 12px; color: #a9b4ae">For Toe Pwar staff only.</p></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

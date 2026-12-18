@@ -1,13 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
-import {
-  Crown, Trash2, RefreshCw, Calendar, DollarSign, Target, Smartphone, User, AlertCircle,
-} from 'lucide-react';
-import UserActions from './UserActions';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { ChevronRight, KeyRound, LogOut, RefreshCw, Save, Send, Ban, CheckCircle, Mail, Trash2 } from 'lucide-react';
+import useUserActions from './UserActions';
 import {
   apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserPlanHistory, getUserUsage, resetUserUsage, parseAmount, paymentNote,
 } from './api';
-import { PLANS, planLabel, featureLabel } from './planLabels';
+import { PLANS, PLAN_TONE, planLabel, featureLabel } from './planLabels';
 import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui';
+import {
+  Badge, Button, Card, DataTable, ErrorState, SelectField, Segmented, Skeleton, TextField, cx,
+} from './kit';
 
 const enc = encodeURIComponent;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,10 +17,17 @@ const PLAN_DURATIONS = [{ label: '1 Month', days: 30 }, { label: '3 Months', day
 const fmtNum = (v) => (Number(v) || 0).toLocaleString();
 const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
 const fmtDay = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtUs = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+
+const initials = (name) => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
+};
 
 const updateUserSubscription = (token, userId, data) =>
   apiRequest(`/api/admin/users/${enc(userId)}/subscription`, { token, method: 'PUT', body: data });
-const deleteUser = (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token, method: 'DELETE' });
 
 /** The first reason the custom expiry date can't be applied, or null when it can. */
 const dateProblem = (value) => {
@@ -32,21 +40,26 @@ const dateProblem = (value) => {
 
 // Put the person on `plan` for `days` more days. On the plan they already have, count from the current expiry
 // (when it is still ahead); on a different plan, or on a free trial (unpaid time), count from now.
+// `onTop` says the days are added to time they already have.
 const planExpiry = (user, plan, days) => {
   const now = Date.now();
   const cur = user.subscription_expires_at ? new Date(user.subscription_expires_at).getTime() : NaN;
   const onTrial = user.trial_ends_at ? new Date(user.trial_ends_at).getTime() > now : false;
-  const base = !onTrial && user.subscription_type === plan && Number.isFinite(cur) && cur > now ? cur : now;
-  return new Date(base + days * DAY_MS).toISOString();
+  const onTop = !onTrial && user.subscription_type === plan && Number.isFinite(cur) && cur > now;
+  return { iso: new Date((onTop ? cur : now) + days * DAY_MS).toISOString(), onTop };
 };
 
-// ─── User plan usage (inside the user window) ─────────────────────────────────
-const usageText = (u) => {
-  if (u.mode === 'counted') return `${fmtNum(u.used)}/${fmtNum(u.limit)} this ${u.period}`;
-  return u.mode === 'included' ? 'Included' : 'Locked';
-};
+const initialDate = (user, plan) =>
+  (user.subscription_type === plan && user.subscription_expires_at ? toLocalDateInput(new Date(user.subscription_expires_at)) : '');
 
-const UserUsagePanel = ({ token, user, writable }) => {
+const Bar = ({ pct, label, warn }) => (
+  <div role="img" aria-label={label} className="h-1.5 rounded-[3px] bg-track overflow-hidden">
+    <div className={cx('h-full rounded-[3px]', warn ? 'bg-gold' : 'bg-chart-1')} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+  </div>
+);
+
+// ─── AI usage ─────────────────────────────────────────────────────────────────
+const UsageCard = ({ token, user, writable }) => {
   const [usage, setUsage] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -82,62 +95,69 @@ const UserUsagePanel = ({ token, user, writable }) => {
     }
   };
 
+  const cap = Number(usage?.cost_cap_usd) || 0;
+  const spend = Number(usage?.month_spend_usd) || 0;
+
   return (
-    <div className="mb-8">
-      <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">AI Usage</h3>
-
-      {loading && !usage && <div className="p-6 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-blue-500" /></div>}
-
-      {error && (
-        <div role="alert" className="p-3 bg-red-500/5 border border-red-500/20 rounded-xl text-xs text-red-300 flex items-start gap-2 min-w-0">
-          <AlertCircle size={14} className="flex-shrink-0 mt-px" />
-          <span className="flex-1 min-w-0 break-words">{error}</span>
-          <button onClick={() => { setLoading(true); load(); }} className="font-semibold underline flex-shrink-0">Retry</button>
+    <Card
+      title="AI usage"
+      actions={writable && usage && (
+        <Button size="sm" icon={RefreshCw} onClick={() => setConfirming(true)} disabled={resetting}>Reset usage</Button>
+      )}
+    >
+      {loading && !usage && (
+        <div aria-busy="true" aria-label="Loading usage" className="flex flex-col gap-3">
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-3 w-2/3" />
+          <Skeleton className="h-3 w-1/2" />
         </div>
       )}
 
+      {error && <ErrorState title={error} onRetry={() => { setLoading(true); load(); }} />}
+
       {usage && (
         <>
-          <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
-            <span className="text-slate-400">Plan now</span>
-            <span className="font-semibold text-slate-100">{planLabel(usage.plan)}</span>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted">Plan now</span>
+            <Badge tone={PLAN_TONE[usage.plan] ?? 'blue'}>{planLabel(usage.plan)}</Badge>
             {usage.plan !== user.subscription_type && (
-              <span className="text-xs text-slate-500">({planLabel(user.subscription_type)} has ended)</span>
+              <span className="text-xs text-muted">({planLabel(user.subscription_type)} has ended)</span>
             )}
-            {usage.cost_cap_reached && (
-              <span className="px-2.5 py-1 rounded-full border text-xs font-semibold bg-red-500/15 border-red-500/30 text-red-300">Cost cap reached</span>
-            )}
+            {usage.cost_cap_reached && <Badge tone="red">Cost cap reached</Badge>}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 rounded-xl bg-jade-container text-jade-deep">
+            <span className="text-sm font-semibold">AI spend this month</span>
+            <span className="text-[22px] font-extrabold tabular-nums">{fmtUsd(usage.month_spend_usd)}</span>
+            <span className="text-[13px]">of a {fmtUsd(usage.cost_cap_usd)} cap</span>
+            <div className="flex-1 basis-[160px] h-1.5 rounded-[3px] bg-jade/20">
+              <div className="h-full rounded-[3px] bg-jade" style={{ width: `${cap > 0 ? Math.min(100, (spend / cap) * 100) : 0}%` }} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-[18px] gap-y-4">
             {Object.entries(usage.features).map(([feature, u]) => {
-              const atLimit = u.mode === 'counted' && u.used >= u.limit;
+              const counted = u.mode === 'counted';
+              const atLimit = counted && u.used >= u.limit;
               return (
-                <div key={feature} className="px-3 py-2.5 bg-slate-900/40 rounded-xl border border-white/5 min-w-0">
-                  <div className="text-xs text-slate-500 truncate">{featureLabel(feature)}</div>
-                  <div className={`text-[13px] font-semibold ${atLimit ? 'text-amber-400' : u.mode === 'locked' ? 'text-slate-500' : 'text-slate-100'}`}>
-                    {usageText(u)}
+                <div key={feature} className="flex flex-col gap-1.5 min-w-0">
+                  <div className="flex justify-between gap-2 text-sm">
+                    <span className="font-semibold text-ink truncate">{featureLabel(feature)}</span>
+                    {counted ? (
+                      <span className="text-body tabular-nums whitespace-nowrap"><b className={atLimit ? 'text-gold' : 'text-ink'}>{fmtNum(u.used)}</b> of {fmtNum(u.limit)} this {u.period}</span>
+                    ) : (
+                      <span className={cx('whitespace-nowrap', u.mode === 'locked' ? 'text-muted' : 'text-body')}>{u.mode === 'included' ? 'Included' : 'Locked'}</span>
+                    )}
                   </div>
+                  {counted && <Bar pct={u.limit > 0 ? (u.used / u.limit) * 100 : 100} warn={atLimit} label={`${featureLabel(feature)}: ${fmtNum(u.used)} of ${fmtNum(u.limit)}`} />}
                 </div>
               );
             })}
           </div>
-          <div className="text-xs text-slate-400">
-            AI spend this month: <span className="text-slate-200 font-semibold">{fmtUsd(usage.month_spend_usd)}</span> of a {fmtUsd(usage.cost_cap_usd)} cap
-          </div>
         </>
       )}
 
-      {resetError && <div role="alert" className="mt-3 text-xs text-red-300 break-words">{resetError}</div>}
-
-      {writable && usage && (
-        <button
-          onClick={() => setConfirming(true)}
-          disabled={resetting}
-          className="mt-4 w-full p-3 bg-slate-500/10 border border-slate-500/30 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-500/20 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-        >
-          <RefreshCw size={14} />Reset usage
-        </button>
-      )}
+      {resetError && <div role="alert" className="text-xs text-red break-words">{resetError}</div>}
 
       {confirming && (
         <ConfirmDialog
@@ -150,11 +170,11 @@ const UserUsagePanel = ({ token, user, writable }) => {
           onCancel={() => setConfirming(false)}
         />
       )}
-    </div>
+    </Card>
   );
 };
 
-// ─── Plan history (inside the user window) ────────────────────────────────────
+// ─── Plan history ─────────────────────────────────────────────────────────────
 const START_LABEL = { trial: 'Trial', admin: 'Set by admin', request: 'Upgrade request', migrated: 'Before history' };
 const END_LABEL = { expired: 'Expired', replaced: 'Replaced', ended_by_admin: 'Ended by admin' };
 
@@ -169,7 +189,7 @@ const historyLine = (p) => {
   return { dates: `${from} to ${to}`, start, end };
 };
 
-const PlanHistoryPanel = ({ token, user }) => {
+const PlanHistory = ({ token, user }) => {
   const [items, setItems] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -188,64 +208,71 @@ const PlanHistoryPanel = ({ token, user }) => {
   useEffect(() => { load(); }, [load]);
 
   return (
-    <div className="mb-8">
-      <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Plan history</h3>
+    <div className="flex flex-col gap-3">
+      <h3 className="m-0 text-sm font-bold text-ink">Plan history</h3>
 
-      {loading && !items && <div className="p-6 flex items-center justify-center"><RefreshCw size={20} className="animate-spin text-blue-500" /></div>}
-
-      {error && (
-        <div role="alert" className="p-3 bg-red-500/5 border border-red-500/20 rounded-xl text-xs text-red-300 flex items-start gap-2 min-w-0">
-          <AlertCircle size={14} className="flex-shrink-0 mt-px" />
-          <span className="flex-1 min-w-0 break-words">{error}</span>
-          <button onClick={() => { setLoading(true); load(); }} className="font-semibold underline flex-shrink-0">Retry</button>
+      {loading && !items && (
+        <div aria-busy="true" aria-label="Loading plan history" className="flex flex-col gap-2">
+          <Skeleton className="h-3 w-full" />
+          <Skeleton className="h-3 w-4/5" />
         </div>
       )}
 
-      {items && items.length === 0 && <div className="text-sm text-slate-500">No paid plans yet.</div>}
+      {error && <ErrorState title={error} onRetry={() => { setLoading(true); load(); }} />}
+
+      {items && items.length === 0 && <div className="text-sm text-muted">No paid plans yet.</div>}
 
       {items && items.length > 0 && (
-        <div className="rounded-xl border border-white/5 divide-y divide-white/5">
-          {items.map((p) => {
-            const line = historyLine(p);
-            return (
-              <div key={p.id} className="px-4 py-3 text-[13px] min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="font-semibold text-slate-100">{planLabel(p.plan)}</span>
-                  <span className="text-slate-300">{line.dates}</span>
-                </div>
-                <div className="text-xs text-slate-500 break-words">
-                  {line.start}{p.granted_by ? ` by ${adminName(p.granted_by)}` : ''}
-                  {' · '}
-                  {line.end}{p.ended_by ? ` by ${adminName(p.ended_by)}` : ''}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <DataTable minWidth={520} aria-label="Plan history">
+          <thead>
+            <tr>
+              <th scope="col">Plan</th>
+              <th scope="col">Dates</th>
+              <th scope="col">Started</th>
+              <th scope="col">Ended</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((p) => {
+              const line = historyLine(p);
+              return (
+                <tr key={p.id}>
+                  <td><Badge tone={PLAN_TONE[p.plan] ?? 'blue'}>{planLabel(p.plan)}</Badge></td>
+                  <td className="whitespace-nowrap">{line.dates}</td>
+                  <td>{line.start}{p.granted_by ? ` by ${adminName(p.granted_by)}` : ''}</td>
+                  <td>{line.end}{p.ended_by ? ` by ${adminName(p.ended_by)}` : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </DataTable>
       )}
     </div>
   );
 };
 
-const initialDate = (user, plan) =>
-  (user.subscription_type === plan && user.subscription_expires_at ? toLocalDateInput(new Date(user.subscription_expires_at)) : '');
-
+// ─── The page ─────────────────────────────────────────────────────────────────
 /**
- * The selected person's window: plan controls, account actions, usage, statistics and delete.
- * The Dashboard owns the person (`user`) and the list; this reports back through
- * `onClose`, `onListChanged` (reload the list), `onRefresh` (re-read this person; rejects on failure) and `onDeleted`.
+ * One person's page (shown in the Users tab): plan controls, usage, devices, account actions and delete.
+ * The Dashboard owns the person (`user`) and the list; this reports back through `onClose` (back to the list),
+ * `onListChanged` (reload the list), `onRefresh` (re-read this person; rejects on failure) and `onDeleted`.
  */
-const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh, onDeleted }) => {
+const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onListChanged, onRefresh, onDeleted }) => {
   const writable = canWrite(adminRole);
   const isSuper = isSuperAdmin(adminRole);
   const askConfirm = useConfirm();
   const notify = useNotify();
   const who = `${user.name || user.email} (${user.email})`;
+  const detailLoaded = user.suspension !== undefined;
 
-  // The plan chosen in the picker; the window is re-created for each person (keyed by id), so this starts fresh.
+  const actions = useUserActions({ token, user, onChanged: onRefresh, onDeleted });
+  const { suspension, profile } = actions;
+
+  // The plan chosen in the picker; the page is re-created for each person (keyed by id), so this starts fresh.
   const [planPick, setPlanPick] = useState(user.subscription_type === 'free' ? 'plus' : user.subscription_type);
   const [dateValue, setDateValue] = useState(() => initialDate(user, planPick));
   const [dateTouched, setDateTouched] = useState(false); // the admin has picked or typed a date
+  const [durationPick, setDurationPick] = useState(null); // days of the chosen preset
   const [saving, setSaving] = useState(false);
   const [amountText, setAmountText] = useState(''); // "Amount received (Ks)": empty = let the server price it
   const amount = parseAmount(amountText);
@@ -254,16 +281,31 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
     setPlanPick(plan);
     setDateValue(initialDate(user, plan));
     setDateTouched(false);
+    setDurationPick(null);
+  };
+
+  const pickDuration = (days) => {
+    setDurationPick(days);
+    setDateValue(initialDate(user, planPick));
+    setDateTouched(false);
   };
 
   const sameAsCurrent = user.subscription_type === planPick;
   const problem = dateProblem(dateValue);
   const todayInput = toLocalDateInput(new Date());
-  // The end date the amount hint asks about: the custom date, once it is usable and the admin has changed it from the
-  // pre-filled one. Before that the buttons above it decide the end date, so the hint stays neutral.
-  const previewEnd = problem || dateValue === initialDate(user, planPick) ? null : parseLocalDate(dateValue, true).toISOString();
+  const preset = PLAN_DURATIONS.find((d) => d.days === durationPick) || null;
+  // The end date a chosen preset gives (counted once per choice, so the amount hint below isn't re-asked on every render).
+  const presetEnd = useMemo(
+    () => (durationPick ? planExpiry(user, planPick, durationPick) : null),
+    [user, planPick, durationPick],
+  );
+  // The custom date, once it is usable and the admin has changed it from the pre-filled one.
+  const customEnd = !durationPick && !problem && dateValue !== initialDate(user, planPick) ? parseLocalDate(dateValue, true).toISOString() : null;
+  const previewEnd = presetEnd ? presetEnd.iso : customEnd;
+  // What the main button would apply: the preset, else the custom date.
+  const applyEnd = presetEnd ? presetEnd.iso : (!problem ? parseLocalDate(dateValue, true).toISOString() : null);
 
-  // Saves the plan and reports it; the list reloads and the window closes.
+  // Saves the plan and reports it; the list reloads and the page closes.
   const savePlan = async (plan, expiresAt) => {
     if (amount.problem) return;
     setSaving(true);
@@ -282,12 +324,7 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
     onClose();
   };
 
-  const setPlanFor = (days) => savePlan(planPick, planExpiry(user, planPick, days));
-
-  const applyCustomDate = () => {
-    if (dateProblem(dateValue)) return;
-    savePlan(planPick, parseLocalDate(dateValue, true).toISOString());
-  };
+  const applyPlan = () => { if (applyEnd) savePlan(planPick, applyEnd); };
 
   const downgrade = async () => {
     const ok = await askConfirm({
@@ -304,151 +341,256 @@ const UserDetail = ({ token, user, adminRole, onClose, onListChanged, onRefresh,
     onClose();
   };
 
-  const removeUser = async () => {
-    const ok = await askConfirm({
-      title: 'Delete this person?',
-      message: `Delete ${who}? Their books, entries and chats are deleted. This can't be undone.`,
-      confirmLabel: 'Delete',
-      tone: 'danger',
-      errorText: 'Failed to delete user',
-      run: async () => { await deleteUser(token, user.id); },
-    });
-    if (!ok) return;
-    notify('success', `${user.email} deleted.`);
-    onDeleted();
-  };
+  const effective = user.effective_plan ?? user.subscription_type;
+  const expired = user.subscription_type !== 'free' && effective === 'free';
+  const planSubtitle = user.subscription_type === 'free'
+    ? 'Free user'
+    : [
+      user.subscription_expires_at && `Expires ${fmtUs(user.subscription_expires_at)}`,
+      user.subscription_expires_at && (expired
+        ? 'Now on the Free plan'
+        : `${Math.max(0, Math.ceil((new Date(user.subscription_expires_at) - new Date()) / DAY_MS))} days remaining`),
+    ].filter(Boolean).join(' · ');
+
+  const joinedAt = user.created_at ? new Date(user.created_at) : null;
+  const stats = [
+    { label: 'Transactions', value: fmtNum(user.total_transactions) },
+    { label: 'Goals', value: fmtNum(user.total_goals) },
+    { label: 'Currency', value: String(user.default_currency || '—').toUpperCase() },
+    { label: 'Devices', value: fmtNum(user.device_count) },
+    {
+      label: 'Joined',
+      value: joinedAt ? joinedAt.toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : '—',
+      note: joinedAt ? String(joinedAt.getFullYear()) : null,
+    },
+  ];
+
+  const canAct = writable && detailLoaded;
+  const devices = user.devices || [];
 
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 animate-fadeIn p-4" onClick={onClose}>
-      <div className="bg-gradient-to-br from-slate-800 to-slate-700 rounded-3xl p-6 md:p-10 max-w-xl w-full max-h-[90vh] overflow-y-auto border border-white/10 shadow-2xl animate-slideIn" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-4 mb-8">
-          <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-violet-500 rounded-2xl flex items-center justify-center text-2xl font-bold text-white shadow-lg flex-shrink-0">{(user.name || '?').charAt(0).toUpperCase()}</div>
-          <div className="flex-1 min-w-0">
-            <h2 className="text-2xl font-bold text-slate-100 mb-1 truncate">{user.name}</h2>
-            <div className="text-sm text-slate-400 truncate">{user.email}</div>
-          </div>
-        </div>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-4">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] font-semibold text-muted min-w-0">
+          <button type="button" onClick={onClose}
+            className="bg-transparent border-0 p-0 font-semibold text-jade cursor-pointer hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade rounded">
+            {backLabel}
+          </button>
+          <ChevronRight size={14} aria-hidden="true" className="flex-shrink-0" />
+          <span className="text-ink truncate" aria-current="page">{user.name || user.email}</span>
+        </nav>
 
-        <div className="mb-8">
-          <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Subscription{writable ? ' Management' : ''}</h3>
-          {user.subscription_type === 'free' ? (
-            <div className="p-4 bg-slate-500/10 border border-slate-500/30 rounded-xl mb-4">
-              <div className="flex items-center gap-2"><User size={18} className="text-slate-500" /><span className="text-sm font-semibold text-slate-400">Free User</span></div>
-            </div>
-          ) : (
-            <div className={`p-4 border rounded-xl mb-4 ${user.subscription_type === 'pro' ? 'bg-violet-500/10 border-violet-500/30' : 'bg-amber-500/10 border-amber-500/30'}`}>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-2">
-                <div className="flex items-center gap-2">
-                  <Crown size={18} className={user.subscription_type === 'pro' ? 'text-violet-400' : 'text-amber-500'} />
-                  <span className={`text-sm font-semibold ${user.subscription_type === 'pro' ? 'text-violet-300' : 'text-amber-400'}`}>{planLabel(user.subscription_type)} {(user.effective_plan ?? user.subscription_type) === 'free' ? 'Expired' : 'Active'}</span>
-                </div>
-                {user.subscription_expires_at && <div className="text-xs text-slate-300/80">Expires: {new Date(user.subscription_expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</div>}
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <span aria-hidden="true" className="flex-shrink-0 w-16 h-16 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[21px] font-extrabold">
+              {initials(user.name)}
+            </span>
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <h1 className="m-0 text-[22px] md:text-[28px] leading-tight font-extrabold tracking-[-0.4px] text-ink break-words">{user.name}</h1>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted min-w-0">
+                <span className="break-all">{user.email}</span>
+                <Badge tone={PLAN_TONE[effective] ?? 'blue'}>{planLabel(effective)}</Badge>
+                {(suspension || (!detailLoaded && user.suspended)) && <Badge tone="red">Suspended</Badge>}
               </div>
-              {user.subscription_expires_at && (
-                <div className="text-xs text-slate-300/70">
-                  {(user.effective_plan ?? user.subscription_type) === 'free'
-                    ? 'Now on the Free plan'
-                    : `${Math.max(0, Math.ceil((new Date(user.subscription_expires_at) - new Date()) / DAY_MS))} days remaining`}
-                </div>
-              )}
+            </div>
+          </div>
+
+          {canAct && (
+            <div className="flex flex-wrap gap-2">
+              <Button icon={Send} onClick={actions.openMessage} disabled={!!suspension}>Send message</Button>
+              <Button icon={KeyRound} onClick={actions.doResetCode} disabled={!!suspension}>Send reset code</Button>
             </div>
           )}
-          {writable && (
-            <>
-              <label className="block text-slate-300 text-sm font-semibold mb-2">Plan</label>
-              <div className="grid grid-cols-3 gap-2 mb-4" role="group" aria-label="Plan">
-                {PLANS.map((plan) => (
-                  <button key={plan} onClick={() => pickPlan(plan)} aria-pressed={planPick === plan}
-                    className={`p-3 rounded-xl border-2 text-sm font-semibold transition-all ${planPick === plan ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
-                    {planLabel(plan)}{user.subscription_type === plan ? ' (current)' : ''}
-                  </button>
-                ))}
-              </div>
-              {planPick === 'free' ? (
-                <button disabled={user.subscription_type === 'free' || saving} onClick={downgrade}
-                  className="w-full p-3.5 bg-slate-500/10 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold hover:bg-slate-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
-                  {user.subscription_type === 'free' ? 'Already on Free' : 'Downgrade to Free'}
-                </button>
-              ) : (
-                <>
-                  <div className="mb-4">
+        </header>
+
+        {suspension ? (
+          <div className="px-4 py-3.5 rounded-[14px] bg-red-container text-red-deep text-sm flex flex-col gap-1 min-w-0">
+            <div className="font-bold flex items-center gap-2"><Ban size={16} aria-hidden="true" />Suspended</div>
+            <div className="break-words">Reason: {suspension.reason}</div>
+            <div className="text-xs">{fmtWhen(suspension.at)}{suspension.by_email ? ` by ${suspension.by_email}` : ''}</div>
+          </div>
+        ) : (
+          detailLoaded
+            ? <div className="text-[13px] text-muted">Not suspended.</div>
+            : user.suspended && <div className="text-[13px] text-red">Suspended (loading details…)</div>
+        )}
+        {canAct && suspension && (
+          <div className="text-xs text-muted flex flex-col gap-0.5">
+            <span>Suspended people get no reset codes.</span>
+            <span>Suspended people get no messages.</span>
+          </div>
+        )}
+      </div>
+
+      <Card>
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(110px,1fr))]">
+          {stats.map((s) => (
+            <div key={s.label} className="flex flex-col gap-1 min-w-0">
+              <div className="text-[13px] font-semibold text-body">{s.label}</div>
+              <div className="text-[28px] leading-tight font-extrabold tracking-[-0.5px] text-ink tabular-nums break-words">{s.value}</div>
+              {s.note && <div className="text-[13px] font-medium text-muted">{s.note}</div>}
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <div className="flex flex-wrap gap-4 items-start">
+        <div className="flex-[2_1_520px] min-w-0 flex flex-col gap-4">
+          <Card
+            title="Plan"
+            actions={<Badge tone={PLAN_TONE[effective] ?? 'blue'}>{user.subscription_type === 'free' ? 'Free user' : `${planLabel(user.subscription_type)} ${expired ? 'Expired' : 'Active'}`}</Badge>}
+          >
+            {planSubtitle && <p className="m-0 -mt-2 text-[13px] text-muted">{planSubtitle}</p>}
+
+            {writable && (
+              <div className="flex flex-col gap-3 p-4 rounded-xl bg-page border border-line-soft">
+                <div className="text-[13px] font-bold text-body">Subscription management</div>
+                <Segmented
+                  label="Plan"
+                  options={PLANS.map((plan) => ({ value: plan, label: `${planLabel(plan)}${user.subscription_type === plan ? ' (current)' : ''}` }))}
+                  value={planPick}
+                  onChange={pickPlan}
+                />
+
+                {planPick === 'free' ? (
+                  <div>
+                    <Button variant="danger" onClick={downgrade} disabled={user.subscription_type === 'free' || saving}>
+                      {user.subscription_type === 'free' ? 'Already on Free' : 'Downgrade to Free'}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
                     <AmountReceivedField id={`amount-received-${user.id}`} token={token} userId={user.id} plan={planPick}
                       expiresAt={previewEnd} value={amountText} onChange={setAmountText} disabled={saving}
                       idleHint="Empty = the list price for the time you add." />
-                  </div>
-                  <label className="block text-slate-300 text-sm font-semibold mb-2">
-                    {sameAsCurrent ? `Extend ${planLabel(planPick)} Period` : `Set to ${planLabel(planPick)} for`}
-                  </label>
-                  <div className="grid grid-cols-2 gap-2 mb-3">
-                    {PLAN_DURATIONS.map((preset) => (
-                      <button key={preset.days} onClick={() => setPlanFor(preset.days)} disabled={saving || !!amount.problem}
-                        className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-600/20 border border-amber-500/30 rounded-xl text-amber-400 text-sm font-semibold hover:from-amber-500/30 hover:to-orange-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
-                        {sameAsCurrent ? '+' : <Crown size={14} />}{preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="p-4 bg-slate-900/40 rounded-xl border border-white/5 space-y-3">
-                    <label className="block text-slate-300 text-sm font-semibold" htmlFor={`expire-date-${user.id}`}>{sameAsCurrent ? 'Or Set New Expiry Date' : `Or Set Custom ${planLabel(planPick)} Period`}</label>
-                    <input type="date" id={`expire-date-${user.id}`} min={todayInput}
+
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-bold text-body">{sameAsCurrent ? `Extend ${planLabel(planPick)} period` : `Set to ${planLabel(planPick)} for`}</span>
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Length">
+                        {PLAN_DURATIONS.map((d) => {
+                          const on = durationPick === d.days;
+                          return (
+                            <button key={d.days} type="button" aria-pressed={on} onClick={() => pickDuration(d.days)} disabled={saving}
+                              className={cx(
+                                'h-8 px-3 rounded-lg border text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60',
+                                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade',
+                                on ? 'bg-jade-fill border-jade-fill text-on-jade' : 'bg-card border-outline text-ink hover:bg-hover',
+                              )}>
+                              {sameAsCurrent ? '+' : ''}{d.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <TextField
+                      id={`expire-date-${user.id}`}
+                      type="date"
+                      min={todayInput}
+                      label={sameAsCurrent ? 'Or set a new expiry date' : `Or set a custom ${planLabel(planPick)} period`}
                       value={dateValue}
-                      onChange={(e) => { setDateValue(e.target.value); setDateTouched(true); }}
-                      className="w-full px-4 py-3 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-sm outline-none focus:border-blue-500 focus:bg-slate-800/80 transition-all" />
-                    {(dateTouched || dateValue) && problem &&<div role="alert" className="text-xs text-amber-400">{problem}</div>}
-                    <button onClick={applyCustomDate} disabled={!!problem || !!amount.problem || saving} className="w-full p-3 bg-blue-500/15 border border-blue-500/30 rounded-xl text-blue-400 text-sm font-semibold hover:bg-blue-500/25 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
-                      <Crown size={16} />{sameAsCurrent ? 'Update Expiry Date' : `Upgrade to ${planLabel(planPick)}`}
-                    </button>
-                  </div>
-                </>
-              )}
-            </>
-          )}
-        </div>
+                      onChange={(e) => { setDateValue(e.target.value); setDateTouched(true); setDurationPick(null); }}
+                      error={!durationPick && (dateTouched || dateValue) && problem ? problem : undefined}
+                    />
 
-        <PlanHistoryPanel key={`history-${user.id}`} token={token} user={user} />
-
-        <UserActions key={`actions-${user.id}`} token={token} user={user} adminRole={adminRole} onChanged={onRefresh} />
-
-        <UserUsagePanel key={user.id} token={token} user={user} writable={writable} />
-
-        <div className="mb-8">
-          <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Statistics</h3>
-          <div className="grid grid-cols-2 gap-4">
-            {[
-              { label: 'Transactions', value: fmtNum(user.total_transactions), icon: DollarSign },
-              { label: 'Goals', value: fmtNum(user.total_goals), icon: Target },
-              { label: 'Currency', value: String(user.default_currency || '—').toUpperCase(), icon: DollarSign },
-              { label: 'Devices', value: fmtNum(user.device_count), icon: Smartphone },
-              { label: 'Joined', value: user.created_at ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '—', icon: Calendar },
-            ].map((stat) => (
-              <div key={stat.label} className="p-4 bg-slate-900/40 rounded-xl border border-white/5">
-                <div className="flex items-center gap-2 mb-2"><stat.icon size={16} className="text-slate-500" /><div className="text-[13px] text-slate-500 truncate">{stat.label}</div></div>
-                <div className="text-lg md:text-xl font-bold text-slate-100 truncate">{stat.value}</div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <p className="m-0 text-[13px] text-muted font-medium leading-normal min-w-0 break-words">
+                        {applyEnd && (
+                          <>New end date: <b className="text-ink">{fmtDay(new Date(applyEnd))}</b>{presetEnd?.onTop ? ' (added on top of the current plan)' : ''}</>
+                        )}
+                      </p>
+                      <span className="flex-1" />
+                      <Button variant="primary" onClick={applyPlan} busy={saving} disabled={!applyEnd || !!amount.problem}>
+                        {preset
+                          ? (sameAsCurrent ? `Extend ${planLabel(planPick)} by ${preset.label.toLowerCase()}` : `Give ${planLabel(planPick)} for ${preset.label.toLowerCase()}`)
+                          : (sameAsCurrent ? 'Update expiry date' : `Upgrade to ${planLabel(planPick)}`)}
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
-            ))}
-          </div>
-          {(user.devices || []).length > 0 && (
-            <div className="mt-4 rounded-xl border border-white/5 divide-y divide-white/5">
-              {user.devices.map((dev, i) => (
-                <div key={i} className="flex items-center justify-between gap-3 px-4 py-3 text-[13px]">
-                  <span className="text-slate-400">Added {new Date(dev.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                  <span className="text-slate-500">Last seen {new Date(dev.last_seen_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                </div>
-              ))}
-            </div>
-          )}
+            )}
+
+            <PlanHistory key={`history-${user.id}`} token={token} user={user} />
+          </Card>
+
+          <UsageCard key={`usage-${user.id}`} token={token} user={user} writable={writable} />
         </div>
 
-        {isSuper && (
-          <div>
-            <h3 className="text-xs font-bold text-slate-400 mb-4 uppercase tracking-wider">Danger Zone</h3>
-            <button onClick={removeUser} className="w-full p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-red-500/20 transition-colors">
-              <Trash2 size={16} />Delete User Account
-            </button>
-          </div>
-        )}
+        <div className="flex-[1_1_300px] min-w-0 flex flex-col gap-4">
+          <Card
+            title="Devices"
+            actions={canAct && <Button size="sm" icon={LogOut} onClick={actions.doSignOut}>Sign out everywhere</Button>}
+          >
+            <p className="m-0 -mt-2 text-[13px] text-muted">{fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}</p>
+            {devices.length > 0 && (
+              <ul className="list-none m-0 p-0 flex flex-col -mt-2">
+                {devices.map((dev, i) => (
+                  <li key={i} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-2.5 border-b border-line-soft last:border-b-0 text-[13px]">
+                    <span className="font-semibold text-ink">Added {fmtUs(dev.created_at)}</span>
+                    <span className="text-muted">Last seen {fmtUs(dev.last_seen_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
 
-        <button onClick={onClose} className="w-full p-3.5 bg-slate-500/20 border border-slate-500/30 rounded-xl text-slate-400 text-sm font-semibold mt-4 hover:bg-slate-500/30 transition-colors">Close</button>
+          {canAct && (
+            <Card title="Account details">
+              <TextField label="Name" value={profile.name} onChange={(e) => profile.setName(e.target.value)} maxLength={100}
+                error={profile.nameInvalid ? 'A name needs at least 2 characters.' : undefined} />
+              <SelectField label="Default currency" value={profile.currency} onChange={(e) => profile.setCurrency(e.target.value)}>
+                {profile.currencyOptions.map((c) => (
+                  <option key={c.code} value={c.code}>{c.name ? `${c.code.toUpperCase()} — ${c.name}` : c.code.toUpperCase()}</option>
+                ))}
+              </SelectField>
+              {isSuper && (
+                <div className="flex flex-col gap-1.5 min-w-0">
+                  <span className="text-xs font-bold text-body">Sign-in email</span>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-sm text-ink break-all min-w-0 flex-1 basis-[160px]">{user.email}</span>
+                    <Button size="sm" icon={Mail} onClick={actions.openEmail}>Correct sign-in email</Button>
+                  </div>
+                </div>
+              )}
+              <div className="flex justify-end">
+                <Button variant="primary" size="sm" icon={Save} onClick={profile.save} disabled={!profile.changed || profile.nameInvalid}>Save changes</Button>
+              </div>
+            </Card>
+          )}
+
+          {(canAct || isSuper) && (
+            <section className="border border-red-line rounded-2xl p-5 flex flex-col gap-3.5 bg-card min-w-0 box-border">
+              <h2 className="m-0 text-base font-bold text-red">Danger zone</h2>
+              {canAct && (
+                <div className="flex flex-wrap items-center gap-3 min-w-0">
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1 basis-[180px]">
+                    <span className="font-semibold text-ink text-sm">{suspension ? 'Unsuspend account' : 'Suspend account'}</span>
+                    <span className="text-xs text-muted">{suspension ? 'They can sign in again.' : 'Blocks sign-in, messages and reset codes.'}</span>
+                  </div>
+                  {suspension ? (
+                    <Button size="sm" icon={CheckCircle} onClick={actions.doUnsuspend}>Unsuspend</Button>
+                  ) : (
+                    <Button size="sm" icon={Ban} onClick={actions.openSuspend} className="!text-red !border-red-line">Suspend</Button>
+                  )}
+                </div>
+              )}
+              {canAct && isSuper && <div className="border-t border-line-soft" />}
+              {isSuper && (
+                <div className="flex flex-wrap items-center gap-3 min-w-0">
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1 basis-[180px]">
+                    <span className="font-semibold text-ink text-sm">Delete user account</span>
+                    <span className="text-xs text-muted">Their books, entries and chats are deleted. This can&apos;t be undone.</span>
+                  </div>
+                  <Button size="sm" variant="danger" icon={Trash2} onClick={actions.openDelete}>Delete</Button>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       </div>
+
+      {actions.modals}
     </div>
   );
 };

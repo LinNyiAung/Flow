@@ -1,14 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
-import { Activity, AlertCircle, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Activity, RefreshCw, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { getAdminLogs, getAdminLogFilters, errorMessage } from './api';
+import { Badge, Button, Card, EmptyState, ErrorState, IconButton, PageHeader, SelectField, Skeleton, cx, inputClass } from './kit';
 
 const PAGE_SIZE = 50;
 
 const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' }) : '');
 const actionLabel = (a) => String(a || '').replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
-
-const selectCls = 'flex-1 min-w-[160px] px-4 py-3 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500/50';
-const pageBtn = 'inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-300 text-sm font-semibold hover:bg-slate-500/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 
 /**
  * The audit trail of admin actions (super admin only; the parent mounts it only for them). Owns its filters
@@ -78,79 +76,84 @@ const AdminLogs = ({ token }) => {
   const filtered = !!(action || adminEmail || userEmail);
 
   return (
-    <div className="animate-slideIn">
-      <div className="mb-6 md:mb-8 mt-2 md:mt-0">
-        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Activity Logs</h1>
-        <p className="text-slate-400 font-medium text-sm md:text-base">Audit trail of all admin actions, newest first. Times are in your local time.</p>
-      </div>
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="Owner"
+        title="Activity log"
+        description="Audit trail of all admin actions, newest first. Times are in your local time."
+      />
 
-      {filtersError && (
-        <div role="alert" className="mb-4 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
-          <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300">Couldn't load the filter choices.</div>
-          <button onClick={() => setFiltersKey((k) => k + 1)} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
-            <RefreshCw size={14} /> Retry
-          </button>
+      {filtersError && <ErrorState title="Couldn't load the filter choices." onRetry={() => setFiltersKey((k) => k + 1)} />}
+
+      <Card padded={false}>
+        <div className="p-4 flex flex-wrap items-end gap-2.5 border-b border-line">
+          <SelectField label="Action" value={action} onChange={changeFilter(setAction)} className="flex-1 basis-[160px]">
+            <option value="">All actions</option>
+            {filters.actions.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
+          </SelectField>
+          <SelectField label="Admin" value={adminEmail} onChange={changeFilter(setAdminEmail)} className="flex-1 basis-[160px]">
+            <option value="">All admins</option>
+            {filters.admin_emails.map((a) => <option key={a} value={a}>{a}</option>)}
+          </SelectField>
+          <div className="relative flex-[2] basis-[220px] min-w-0">
+            <Search size={17} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+            <input type="search" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} maxLength={200}
+              aria-label="Person's email" placeholder="Search a person's email"
+              className={cx(inputClass, '!rounded-full !pl-[38px]')} />
+          </div>
+          <IconButton label="Reload" icon={RefreshCw} onClick={() => setReloadKey((k) => k + 1)} className={loading ? '[&>svg]:animate-spin' : ''} />
         </div>
-      )}
 
-      <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-4 md:p-6 rounded-2xl border border-white/5 mb-6 flex flex-wrap gap-4">
-        <select value={action} onChange={changeFilter(setAction)} aria-label="Action" className={selectCls}>
-          <option value="">All actions</option>
-          {filters.actions.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
-        </select>
-        <select value={adminEmail} onChange={changeFilter(setAdminEmail)} aria-label="Admin" className={selectCls}>
-          <option value="">All admins</option>
-          {filters.admin_emails.map((a) => <option key={a} value={a}>{a}</option>)}
-        </select>
-        <input type="search" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} maxLength={200}
-          aria-label="Person's email" placeholder="Search a person's email"
-          className="flex-[2] min-w-[200px] px-4 py-3 bg-slate-900/50 border border-slate-600/20 rounded-xl text-slate-100 text-[15px] outline-none focus:border-blue-500/50" />
-        <button onClick={() => setReloadKey((k) => k + 1)} title="Reload"
-          className="px-4 py-3 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 hover:bg-slate-500/30 transition-colors">
-          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-        </button>
-      </div>
-
-      <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 p-4 md:p-8">
         {loading ? (
-          <div className="p-16 flex items-center justify-center"><RefreshCw size={28} className="animate-spin text-blue-500" /></div>
-        ) : data.error ? (
-          <div role="alert" className="p-12 text-center text-red-400">{data.error}</div>
-        ) : rows.length === 0 ? (
-          <div className="p-16 text-center text-slate-400">{filtered ? 'No activity matches these filters' : 'No activity logs found'}</div>
-        ) : (
-          rows.map((log) => (
-            <div key={log.id} className="p-4 md:p-5 bg-slate-900/40 rounded-xl mb-3 border border-white/5">
-              <div className="flex flex-col md:flex-row md:justify-between md:items-start mb-3 gap-2">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 bg-blue-500/15 rounded-lg flex items-center justify-center flex-shrink-0"><Activity size={18} className="text-blue-500" /></div>
-                  <div className="min-w-0">
-                    <div className="text-[15px] font-semibold text-slate-100 mb-1">{actionLabel(log.action)}</div>
-                    <div className="text-[13px] text-slate-500 break-all">
-                      by {log.admin_email}
-                      {!log.admin_id && <span className="ml-2 text-amber-400/80">(not an admin)</span>}
-                    </div>
-                    {log.target_user_email && <div className="text-[13px] text-slate-400 break-all">on {log.target_user_email}</div>}
-                  </div>
+          <div aria-busy="true" aria-label="Loading activity" className="flex flex-col">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="flex items-center gap-3 px-5 py-4 border-b border-line-soft last:border-b-0">
+                <Skeleton className="w-9 h-9 !rounded-full flex-shrink-0" />
+                <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                  <Skeleton className="h-3 w-2/5 max-w-[220px]" />
+                  <Skeleton className="h-3 w-3/5 max-w-[320px]" />
                 </div>
-                <div className="text-[13px] text-slate-500 pl-12 md:pl-0 flex-shrink-0">{fmtWhen(log.timestamp)}</div>
               </div>
-              {log.details && <div className="p-3 bg-slate-800/50 rounded-lg text-[13px] text-slate-400 font-mono ml-0 md:ml-12 break-words">{log.details}</div>}
-            </div>
-          ))
+            ))}
+          </div>
+        ) : data.error ? (
+          <div className="p-4"><ErrorState title={data.error} /></div>
+        ) : rows.length === 0 ? (
+          <div className="p-4"><EmptyState icon={Activity} title={filtered ? 'No activity matches these filters' : 'No activity logs found'} /></div>
+        ) : (
+          <ul className="list-none m-0 p-0">
+            {rows.map((log) => (
+              <li key={log.id} className="px-5 py-4 border-b border-line-soft last:border-b-0 flex flex-col gap-2 min-w-0">
+                <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-2">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span aria-hidden="true" className="w-9 h-9 flex-shrink-0 rounded-full bg-jade-container text-jade inline-flex items-center justify-center">
+                      <Activity size={17} />
+                    </span>
+                    <div className="min-w-0 flex flex-col gap-0.5">
+                      <div className="text-[15px] font-bold text-ink break-words">{actionLabel(log.action)}</div>
+                      <div className="text-[13px] text-muted break-all">
+                        by {log.admin_email}
+                        {!log.admin_id && <Badge tone="gold" className="ml-2">not an admin</Badge>}
+                      </div>
+                      {log.target_user_email && <div className="text-[13px] text-body break-all">on {log.target_user_email}</div>}
+                    </div>
+                  </div>
+                  <div className="text-[13px] text-muted pl-12 md:pl-0 flex-shrink-0">{fmtWhen(log.timestamp)}</div>
+                </div>
+                {log.details && <div className="p-3 bg-page border border-line-soft rounded-lg text-[13px] text-body font-mono ml-0 md:ml-12 break-words">{log.details}</div>}
+              </li>
+            ))}
+          </ul>
         )}
 
-        <div className="flex items-center justify-between gap-3 mt-4">
-          <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0 || loading} className={pageBtn}>
-            <ChevronLeft size={16} /> Newer
-          </button>
-          <span className="text-xs text-slate-500">Page {page + 1}</span>
-          <button onClick={() => setPage((p) => p + 1)} disabled={loading || rows.length < PAGE_SIZE} className={pageBtn}>
-            Older <ChevronRight size={16} />
-          </button>
+        <div className="flex items-center justify-between gap-3 p-3.5 border-t border-line">
+          <Button size="sm" icon={ChevronLeft} onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0 || loading}>Newer</Button>
+          <span className="text-xs text-muted">Page {page + 1}</span>
+          <Button size="sm" onClick={() => setPage((p) => p + 1)} disabled={loading || rows.length < PAGE_SIZE}>
+            Older <ChevronRight size={16} aria-hidden="true" />
+          </Button>
         </div>
-      </div>
+      </Card>
     </div>
   );
 };

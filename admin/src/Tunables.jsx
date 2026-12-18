@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, AlertCircle, Save, CheckCircle } from 'lucide-react';
 import { getTunables, updateTunables, errorMessage, canWrite, ApiError } from './api';
 import { ConfirmDialog } from './ui';
-import { card } from './appControlShared';
+import { Button, Card, ErrorState, IconButton, PageHeader, Skeleton } from './kit';
 import TunableField from './TunableField';
 import { toDraft, parseDraft, sameSetting, formatValue } from './tunablesShared';
 
@@ -134,57 +134,44 @@ const Tunables = ({ token, adminRole }) => {
   };
 
   if (loading && settings.length === 0) {
-    return <div className="flex items-center justify-center p-20"><RefreshCw size={32} className="animate-spin text-blue-500" /></div>;
+    return (
+      <div aria-busy="true" aria-label="Loading settings" className="flex flex-col gap-4">
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
   }
 
   return (
-    <div className="animate-slideIn">
-      <div className="mb-8 mt-2 md:mt-0 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">
-            Numbers &amp; times
-          </h1>
-          <p className="text-slate-400 font-medium text-sm md:text-base">
-            Trial length, reminder days, unusual-spending bars and job times{writable ? '' : ' (read-only)'}. Changes apply within a minute.
-          </p>
-        </div>
-        <button onClick={reloadAll} title="Reload" aria-label="Reload"
-          className="p-3 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 hover:bg-slate-500/30 flex-shrink-0">
-          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-        </button>
-      </div>
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="App"
+        title="Numbers &amp; times"
+        description={`Trial length, reminder days, unusual-spending bars and job times${writable ? '' : ' (read-only)'}. Changes apply within a minute.`}
+        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reloadAll} className={loading ? '[&>svg]:animate-spin' : ''} />}
+      />
 
-      {loadError && (
-        <div className="p-6 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row items-start md:items-center gap-4 mb-6">
-          <AlertCircle size={22} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300">{loadError}</div>
-          <button onClick={reloadAll} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 flex items-center gap-2">
-            <RefreshCw size={14} /> Retry
-          </button>
-        </div>
-      )}
+      {loadError && <ErrorState title={loadError} onRetry={reloadAll} />}
 
       {conflict && (
-        <div role="alert" className="p-4 bg-amber-500/5 border border-amber-500/30 rounded-2xl flex flex-col md:flex-row items-start md:items-center gap-3 mb-6">
-          <AlertCircle size={20} className="text-amber-400 flex-shrink-0" />
-          <div className="flex-1 min-w-0 text-sm text-amber-200">
+        <div role="alert" className="px-4 py-3.5 bg-gold-container text-gold rounded-[14px] flex flex-col md:flex-row items-start md:items-center gap-3">
+          <AlertCircle size={20} aria-hidden="true" className="flex-shrink-0" />
+          <div className="flex-1 min-w-0 text-sm font-medium">
             {conflict.reloaded
               ? 'Reloaded. Your edits are kept; the server\'s values are shown beside them. Check them and save again.'
               : conflict.message}
           </div>
           {!conflict.reloaded && (
-            <button type="button" onClick={reload} disabled={reloading}
-              className="px-4 py-2 bg-amber-500/15 border border-amber-500/30 rounded-lg text-amber-200 text-sm font-semibold hover:bg-amber-500/25 flex items-center gap-2 disabled:opacity-40">
-              <RefreshCw size={14} className={reloading ? 'animate-spin' : ''} /> Reload
-            </button>
+            <Button size="sm" icon={RefreshCw} onClick={reload} disabled={reloading}
+              className={reloading ? '[&>svg]:animate-spin' : ''}>
+              Reload
+            </Button>
           )}
         </div>
       )}
-
       {groups.map((g) => (
-        <div key={g.name} className="mb-8">
-          <h2 className="text-base font-bold text-slate-200 mb-3">{g.name}</h2>
-          <div className={`${card} overflow-hidden`}>
+        <Card key={g.name} title={g.name} padded={false}>
+          <div>
             {g.items.map((r) => (
               <TunableField key={r.s.key} setting={r.s} draft={r.draft} disabled={!writable || busy}
                 onChange={(v) => setDraft(r.s.key, v)}
@@ -194,23 +181,22 @@ const Tunables = ({ token, adminRole }) => {
                 onUseDefault={() => setDraft(r.s.key, toDraft(r.s, r.s.default))} />
             ))}
           </div>
-        </div>
+        </Card>
       ))}
 
       {writable && settings.length > 0 && (
-        <div className="mb-8 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={() => setConfirming(true)} disabled={busy || edits.length === 0 || hasLocalError}
-            className="px-5 py-2.5 bg-blue-500 hover:bg-blue-600 rounded-xl text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
-            {busy ? <RefreshCw size={15} className="animate-spin" /> : <Save size={15} />}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" icon={Save} busy={busy} onClick={() => setConfirming(true)}
+            disabled={edits.length === 0 || hasLocalError}>
             Save
-          </button>
-          {edits.length > 0 && !busy && <span className="text-sm text-slate-400">{edits.length} unsaved {edits.length === 1 ? 'change' : 'changes'}</span>}
+          </Button>
+          {edits.length > 0 && !busy && <span className="text-sm text-muted">{edits.length} unsaved {edits.length === 1 ? 'change' : 'changes'}</span>}
           {saved && edits.length === 0 && (
-            <span className="text-sm text-emerald-300 flex items-center gap-1.5"><CheckCircle size={15} /> Saved</span>
+            <span className="text-sm text-jade font-semibold flex items-center gap-1.5"><CheckCircle size={15} aria-hidden="true" /> Saved</span>
           )}
           {saveError && (
-            <span role="alert" className="text-sm text-red-300 flex items-center gap-1.5 min-w-0">
-              <AlertCircle size={15} className="flex-shrink-0" /> <span className="break-words">{saveError}</span>
+            <span role="alert" className="text-sm text-red flex items-center gap-1.5 min-w-0">
+              <AlertCircle size={15} aria-hidden="true" className="flex-shrink-0" /> <span className="break-words">{saveError}</span>
             </span>
           )}
         </div>
@@ -228,8 +214,8 @@ const Tunables = ({ token, adminRole }) => {
             <ul className="space-y-1.5">
               {edits.map((r) => (
                 <li key={r.s.key} className="break-words">
-                  <span className="font-semibold text-slate-100">{r.s.label}:</span>{' '}
-                  {formatValue(r.s, r.s.value)} <span className="text-slate-500">&rarr;</span> {formatValue(r.s, r.parsed.value)}
+                  <span className="font-bold text-ink">{r.s.label}:</span>{' '}
+                  {formatValue(r.s, r.s.value)} <span className="text-muted">&rarr;</span> {formatValue(r.s, r.parsed.value)}
                 </li>
               ))}
             </ul>

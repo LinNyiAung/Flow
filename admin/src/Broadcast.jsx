@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Users, Send, Lock, RefreshCw, AlertCircle } from 'lucide-react';
+import { Send, Lock, AlertCircle } from 'lucide-react';
 import { apiRequest, errorMessage, scheduleBroadcast } from './api';
 import { useConfirm, useNotify } from './ui';
-import { field, localInputToIso } from './appControlShared';
+import { localInputToIso } from './appControlShared';
+import { Button, Card, ErrorState, PageHeader, SelectField, Segmented, StatCard, TextArea, TextField, cx, hintClass, labelClass } from './kit';
 import { fmtYangonDateTime } from './yangonTime';
 import { BROADCAST_TARGETS, BROADCAST_TYPES, fmtNum } from './broadcastShared';
 import BroadcastHistory from './BroadcastHistory';
@@ -17,12 +18,13 @@ const MAX_AHEAD_MS = 90 * 24 * 60 * 60 * 1000;
 const EMPTY_BROADCAST_FORM = { title: '', message: '', target_users: 'all', notification_type: 'system_broadcast' };
 
 const STAT_CARDS = [
-  { label: 'Total Users', key: 'total_users', pushKey: 'users_with_push_enabled', color: 'text-blue-500', bg: 'bg-blue-500/10' },
-  { label: 'Free Users', key: 'free_users', pushKey: 'free_with_push', color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-  { label: 'Plus Users', key: 'plus_users', pushKey: 'plus_with_push', color: 'text-amber-500', bg: 'bg-amber-500/10' },
-  { label: 'Pro Users', key: 'pro_users', pushKey: 'pro_with_push', color: 'text-violet-400', bg: 'bg-violet-500/10' },
-  { label: 'Paid Users', key: 'paid_users', pushKey: 'paid_with_push', color: 'text-orange-400', bg: 'bg-orange-500/10' },
+  { label: 'Total Users', key: 'total_users', pushKey: 'users_with_push_enabled' },
+  { label: 'Free Users', key: 'free_users', pushKey: 'free_with_push' },
+  { label: 'Plus Users', key: 'plus_users', pushKey: 'plus_with_push' },
+  { label: 'Pro Users', key: 'pro_users', pushKey: 'pro_with_push' },
+  { label: 'Paid Users', key: 'paid_users', pushKey: 'paid_with_push' },
 ];
+
 
 /** The first reason the form can't be sent yet, or null when it can. */
 const formProblem = (form) => {
@@ -44,14 +46,14 @@ const whenProblem = (text) => {
 
 /** A neutral phone-notification look. Title and message are plain text, never HTML. */
 const NotificationPreview = ({ title, message }) => (
-  <div className="mt-4 w-full max-w-full min-w-0 overflow-hidden rounded-2xl bg-slate-100 text-slate-900 p-3 shadow-md">
+  <div className="mt-4 w-full max-w-full min-w-0 overflow-hidden rounded-2xl bg-track text-ink p-3">
     <div className="flex items-center gap-2 mb-1.5 min-w-0">
-      <div className="w-5 h-5 rounded-md bg-gradient-to-br from-blue-500 to-violet-500 flex-shrink-0" />
-      <span className="text-xs font-semibold text-slate-600">Toe Pwar</span>
-      <span className="text-xs text-slate-500">· now</span>
+      <div className="w-5 h-5 rounded-md bg-jade-fill flex-shrink-0" />
+      <span className="text-xs font-bold text-body">Toe Pwar</span>
+      <span className="text-xs text-muted">&middot; now</span>
     </div>
     <div className="text-sm font-bold truncate min-w-0">{title}</div>
-    <div className="text-sm text-slate-700 line-clamp-3 whitespace-pre-line break-words">{message}</div>
+    <div className="text-sm text-body line-clamp-3 whitespace-pre-line break-words">{message}</div>
   </div>
 );
 
@@ -169,114 +171,99 @@ const Broadcast = ({ token, writable }) => {
 
   const cannotSend = sending || preparing || !!problem;
 
+  const choice = (on) => cx(
+    'flex flex-col items-start gap-0.5 min-w-0 px-3 py-2.5 rounded-xl text-left cursor-pointer transition-colors',
+    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade',
+    on ? 'border-[1.5px] border-jade bg-jade-container' : 'border border-outline bg-card hover:bg-hover',
+  );
+  const whenError = (sendAt || tried) ? whenProblem(sendAt) : null;
+
   return (
-    <div className="animate-slideIn">
-      <div className="mb-6 md:mb-8 mt-2 md:mt-0">
-        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">Broadcast Notifications</h1>
-        <p className="text-slate-400 font-medium text-sm md:text-base">Send notifications to all users or specific groups</p>
-      </div>
+    <div className="animate-slideIn flex flex-col gap-6 max-w-[1240px]">
+      <PageHeader
+        group="Messaging"
+        title="Broadcast"
+        description="Send notifications to all users or specific groups"
+      />
 
       {statsState.error && !loading && (
-        <div className="mb-6 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
-          <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300">{statsState.error}</div>
-          <button onClick={reload} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
-            <RefreshCw size={14} /> Retry
-          </button>
-        </div>
+        <ErrorState title="Couldn't load this" text={statsState.error} onRetry={reload} />
       )}
 
       {stats && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 md:gap-6 mb-8">
+        <div className="grid grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
           {STAT_CARDS.map((stat) => (
-            <div key={stat.label} className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 p-5 md:p-7 rounded-2xl border border-white/5 shadow-xl">
-              <div className={`w-12 h-12 md:w-14 md:h-14 ${stat.bg} rounded-2xl flex items-center justify-center mb-5`}>
-                <Users size={24} className={`md:w-7 md:h-7 ${stat.color}`} strokeWidth={2} />
-              </div>
-              <div className="text-3xl md:text-4xl font-bold text-slate-100 mb-2">{fmtNum(stats[stat.key])}</div>
-              <div className="text-sm text-slate-400 font-medium mb-1">{stat.label}</div>
-              <div className="text-xs text-slate-500">{fmtNum(stats[stat.pushKey])} with push</div>
-            </div>
+            <StatCard key={stat.label} label={stat.label} value={fmtNum(stats[stat.key])} note={`${fmtNum(stats[stat.pushKey])} with push`} />
           ))}
         </div>
       )}
 
       {!writable ? (
-        <div className="bg-slate-500/10 border border-slate-500/30 rounded-2xl p-5 flex items-start gap-3">
-          <Lock size={20} className="text-slate-400 mt-0.5 flex-shrink-0" />
-          <div className="text-sm text-slate-300">Sending broadcast notifications requires the Admin or Super Admin role. Moderators have read-only access.</div>
+        <div className="flex items-start gap-3 px-4 py-3.5 rounded-[14px] bg-blue-container text-blue text-sm font-medium leading-normal">
+          <Lock size={18} aria-hidden="true" className="mt-0.5 flex-shrink-0" />
+          <div className="min-w-0 break-words">Sending broadcast notifications requires the Admin or Super Admin role. Moderators have read-only access.</div>
         </div>
       ) : (
-        <div className="bg-gradient-to-br from-slate-800/60 to-slate-700/30 rounded-2xl border border-white/5 p-6 md:p-8">
-          <h2 className="text-xl md:text-2xl font-bold mb-6 text-slate-100">Send Broadcast Notification</h2>
-          <div className="space-y-6">
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-3">Target Users</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 md:gap-4">
+        <Card title="Send Broadcast Notification">
+          <div className="flex flex-col gap-5">
+            <fieldset className="border-0 m-0 p-0 min-w-0 flex flex-col gap-2">
+              <legend className={cx(labelClass, 'mb-2 p-0')}>Target Users</legend>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
                 {BROADCAST_TARGETS.map((option) => (
-                  <button key={option.value} onClick={() => setForm({ ...form, target_users: option.value })}
-                    className={`p-4 rounded-xl border-2 transition-all ${form.target_users === option.value ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
-                    <div className="text-lg font-bold mb-1">{option.label}</div>
-                    <div className="text-sm opacity-70">{stats ? `${fmtNum(stats[option.statKey])} users` : '–'}</div>
+                  <button key={option.value} type="button" aria-pressed={form.target_users === option.value}
+                    onClick={() => setForm({ ...form, target_users: option.value })}
+                    className={choice(form.target_users === option.value)}>
+                    <span className={cx('text-sm font-bold break-words', form.target_users === option.value ? 'text-jade' : 'text-ink')}>{option.label}</span>
+                    <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtNum(stats[option.statKey])} users` : '\u2013'}</span>
                   </button>
                 ))}
               </div>
-            </div>
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-3">When</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
-                {[{ value: 'now', label: 'Send now' }, { value: 'later', label: 'Send later' }].map((option) => (
-                  <button key={option.value} type="button" onClick={() => setWhen(option.value)}
-                    className={`p-4 rounded-xl border-2 transition-all text-lg font-bold ${when === option.value ? 'border-blue-500 bg-blue-500/10 text-blue-400' : 'border-slate-600/30 bg-slate-800/50 text-slate-400 hover:border-slate-500/50'}`}>
-                    {option.label}
-                  </button>
-                ))}
+            </fieldset>
+
+            <div className="flex flex-col gap-1.5">
+              <span className={labelClass}>When</span>
+              <div>
+                <Segmented label="When" value={when} onChange={setWhen}
+                  options={[{ value: 'now', label: 'Send now' }, { value: 'later', label: 'Send later' }]} />
               </div>
               {when === 'later' && (
-                <div className="mt-3">
-                  <input type="datetime-local" aria-label="Send at" value={sendAt}
-                    onChange={(e) => setSendAt(e.target.value)}
-                    className={field} />
-                  {(sendAt || tried) && whenProblem(sendAt) && <p className="text-sm text-red-400 mt-2">{whenProblem(sendAt)}</p>}
-                  <div className="text-xs text-slate-500 mt-2">Your browser&apos;s time zone. The confirm shows the Yangon time.</div>
+                <div className="mt-1.5 max-w-[360px] flex flex-col gap-1.5">
+                  <TextField type="datetime-local" aria-label="Send at" value={sendAt} onChange={(e) => setSendAt(e.target.value)} error={whenError || undefined} />
+                  <div className={hintClass}>Your browser&apos;s time zone. The confirm shows the Yangon time.</div>
                 </div>
               )}
             </div>
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-3">Notification Type</label>
-              <select value={form.notification_type} onChange={(e) => setForm({ ...form, notification_type: e.target.value })}
-                className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none cursor-pointer focus:border-blue-500">
-                {BROADCAST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
+
+            <SelectField label="Notification Type" className="max-w-[360px]" value={form.notification_type}
+              onChange={(e) => setForm({ ...form, notification_type: e.target.value })}>
+              {BROADCAST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </SelectField>
+
+            <TextField label="Title" value={form.title} onChange={(e) => editForm({ title: e.target.value })}
+              placeholder="Enter notification title..." maxLength={100} hint={`${form.title.length}/100 characters`} />
+
+            <TextArea label="Message" value={form.message} onChange={(e) => editForm({ message: e.target.value })}
+              placeholder="Enter notification message..." rows={6} maxLength={500} hint={`${form.message.length}/500 characters`} />
+
+            {touched && problem && <p role="alert" className="m-0 text-sm text-red">{problem}</p>}
+
+            <div className="flex flex-wrap justify-end">
+              <Button variant="primary" onClick={handleSend} disabled={cannotSend} busy={sending || preparing} className="w-full sm:w-auto">
+                {sending ? (when === 'later' ? 'Scheduling...' : 'Sending...')
+                  : preparing ? 'Checking\u2026'
+                    : <><Send size={16} aria-hidden="true" />{when === 'later' ? 'Schedule Broadcast' : 'Send Broadcast Notification'}</>}
+              </Button>
             </div>
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-3">Title</label>
-              <input type="text" value={form.title} onChange={(e) => editForm({ title: e.target.value })}
-                placeholder="Enter notification title..." maxLength={100}
-                className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all focus:border-blue-500 focus:bg-slate-800/80" />
-              <div className="text-xs text-slate-500 mt-2">{form.title.length}/100 characters</div>
-            </div>
-            <div>
-              <label className="block text-slate-300 text-sm font-semibold mb-3">Message</label>
-              <textarea value={form.message} onChange={(e) => editForm({ message: e.target.value })}
-                placeholder="Enter notification message..." rows={6} maxLength={500}
-                className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all focus:border-blue-500 focus:bg-slate-800/80 resize-none" />
-              <div className="text-xs text-slate-500 mt-2">{form.message.length}/500 characters</div>
-            </div>
-            {touched && problem && <p className="text-sm text-red-400">{problem}</p>}
-            <button onClick={handleSend} disabled={cannotSend}
-              className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg flex items-center justify-center gap-3 ${cannotSend ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30'}`}>
-              {sending ? <><RefreshCw size={20} className="animate-spin" />{when === 'later' ? 'Scheduling...' : 'Sending...'}</> : preparing ? <><RefreshCw size={20} className="animate-spin" />Checking…</> : <><Send size={20} />{when === 'later' ? 'Schedule Broadcast' : 'Send Broadcast Notification'}</>}
-            </button>
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3">
-              <AlertCircle size={20} className="text-amber-500 mt-0.5 flex-shrink-0" />
-              <div className="text-sm text-amber-300">
+
+            <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-gold-container text-gold text-[13px] font-medium leading-normal">
+              <AlertCircle size={18} aria-hidden="true" className="mt-0.5 flex-shrink-0" />
+              <div className="min-w-0 break-words">
                 <strong>Note:</strong> {when === 'later' ? "When it's due, this goes to" : 'This will send notifications to'} {target?.sentence ?? 'the selected users'}.
                 Users who have disabled this notification type will not receive it.
               </div>
             </div>
           </div>
-        </div>
+        </Card>
       )}
 
       <BroadcastHistory token={token} writable={writable} refreshKey={refreshKey} onChanged={reload} />
