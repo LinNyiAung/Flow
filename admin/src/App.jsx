@@ -261,7 +261,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     }
   };
 
-  const handleNavClick = (tabId) => { setActiveTab(tabId); setMenuOpen(false); };
+  // Choosing a page from the menu leaves any open person (a person is a page inside the Users tab).
+  const handleNavClick = (tabId) => { setActiveTab(tabId); setSelectedUser(null); setMenuOpen(false); };
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
@@ -277,7 +278,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const showUser = (user) => setSelectedUser(user);
+  // A person opens as a page in the Users tab, wherever the click came from (the list, Ctrl K, an upgrade request).
+  const showUser = (user) => { setSelectedUser(user); setActiveTab('users'); setMenuOpen(false); };
 
   // The list row has no detail fields (devices, budgets...): show it at once, then fill in the detail.
   const openUser = async (user) => {
@@ -329,9 +331,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
       {/* Main Content */}
       <div className="md:ml-[248px] min-w-0 px-4 py-4 md:px-10 md:py-8">
         <div className="max-w-[1240px]">
-        <ErrorBoundary resetKey={activeTab} onGoHome={() => setActiveTab('overview')}>
+        <ErrorBoundary resetKey={activeTab} onGoHome={() => handleNavClick('overview')}>
 
-        {tabError && (
+        {tabError && !selectedUser && (
           <div className="mb-6"><ErrorState title={tabError} onRetry={reload} /></div>
         )}
 
@@ -369,7 +371,14 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} />}
 
         {/* Users Tab */}
-        {activeTab === 'users' && (
+        {activeTab === 'users' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role}
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
+        )}
+        {activeTab === 'users' && !selectedUser && (
           <UsersList
             writable={writable} loading={usersLoading} tabError={tabError}
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers}
@@ -398,15 +407,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         </ErrorBoundary>
         </div>
       </div>
-
-      {/* User Detail Window */}
-      {selectedUser && (
-        <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role}
-          onClose={() => setSelectedUser(null)}
-          onListChanged={reload}
-          onRefresh={() => refreshUser(selectedUser.id)}
-          onDeleted={() => { reload(); setSelectedUser(null); }} />
-      )}
 
     </div>
   );
