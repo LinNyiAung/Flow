@@ -3,6 +3,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { getMoneyPayments, editPaymentAmount, removePayment, repriceEstimates, parseAmount, fmtKs } from './api';
 import { useConfirm, useNotify } from './ui';
 import { dayText, personText, sourceBadge, moneyError } from './moneyFormat';
+import { fmtDay, fmtRelativeDay } from './yangonTime';
 import { LoadError, Spinner } from './MoneyParts';
 import { Badge, Button, Card, DataTable, EmptyState, IconButton, errorClass, inputClass } from './kit';
 
@@ -27,16 +28,23 @@ function PaymentRow({ p, onEdit, onRemove }) {
 
   return (
     <tr>
-      <td className="whitespace-nowrap">{dayText(p.paid_at)}</td>
+      <td className="whitespace-nowrap" title={fmtDay(p.paid_at)}>{fmtRelativeDay(p.paid_at)}</td>
       <td className="break-all min-w-[10rem]">
         {who.email}
         {who.gone && <span className="text-muted">{who.email ? ' (deleted account)' : 'deleted account'}</span>}
       </td>
-      <td className="whitespace-nowrap">{p.plan === 'pro' ? 'Pro' : 'Plus'}, {p.months} {p.months === 1 ? 'month' : 'months'}</td>
-      <td><Badge tone={badge.tone}>{badge.text}</Badge></td>
+      <td>
+        <div className="flex flex-col items-start gap-0.5">
+          <Badge tone={p.plan === 'pro' ? 'jade' : 'blue'}>{p.plan === 'pro' ? 'Pro' : 'Plus'}</Badge>
+          <span className="text-xs text-muted whitespace-nowrap">{p.months} {p.months === 1 ? 'month' : 'months'}</span>
+        </div>
+      </td>
       <td className="text-right">
         {!editing ? (
-          <span className="font-bold text-ink whitespace-nowrap">{fmtKs(p.amount_mmk)}</span>
+          <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            <Badge tone={badge.tone}>{badge.text}</Badge>
+            <span className="font-bold text-ink whitespace-nowrap">{fmtKs(p.amount_mmk)}</span>
+          </span>
         ) : (
           <div className="flex flex-col items-end gap-1">
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -72,7 +80,7 @@ function PaymentRow({ p, onEdit, onRemove }) {
   );
 }
 
-export default function MoneyPayments({ token, estimatedRows, onChanged }) {
+export default function MoneyPayments({ token, estimatedRows, onChanged, refresh = 0 }) {
   const confirm = useConfirm();
   const notify = useNotify();
   const [items, setItems] = useState([]);
@@ -95,7 +103,7 @@ export default function MoneyPayments({ token, estimatedRows, onChanged }) {
         setLoaded(true);
       });
     return () => controller.abort();
-  }, [token, attempt]);
+  }, [token, attempt, refresh]);
 
   const reload = useCallback(() => { setAttempt((n) => n + 1); onChanged(); }, [onChanged]);
 
@@ -155,6 +163,7 @@ export default function MoneyPayments({ token, estimatedRows, onChanged }) {
   return (
     <Card
       title="Payments"
+      subtitle="Recorded when an admin gives someone Plus or Pro"
       aria-label="Payments"
       padded={false}
       actions={estimatedRows > 0 ? <Button size="sm" onClick={reprice}>Re-price estimates</Button> : null}
@@ -167,13 +176,12 @@ export default function MoneyPayments({ token, estimatedRows, onChanged }) {
         </div>
       )}
       {items.length > 0 && (
-        <DataTable minWidth={760} aria-label="Payments">
+        <DataTable minWidth={560} aria-label="Payments">
           <thead>
             <tr>
               <th scope="col">When</th>
               <th scope="col">Person</th>
               <th scope="col">Plan</th>
-              <th scope="col">Source</th>
               <th scope="col" className="!text-right">Amount</th>
               <th scope="col" className="!text-right">Actions</th>
             </tr>

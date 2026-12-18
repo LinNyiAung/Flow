@@ -297,6 +297,9 @@ export const stopBill = (token, id, toMonth) =>
 
 export const removeBill = (token, id) => apiRequest(`${MONEY}/bills/${enc(id)}`, { token, method: 'DELETE' });
 
+/** Every rate ever set: [{id, mmk_per_usd, from_month 'YYYY-MM'}]. */
+export const getMoneyRates = (token, signal) => apiRequest(`${MONEY}/rates`, { token, signal });
+
 /** Kyat per $1, from a month ('YYYY-MM'). */
 export const setRate = (token, mmkPerUsd, fromMonth) =>
   apiRequest(`${MONEY}/rates`, { token, method: 'POST', body: { mmk_per_usd: mmkPerUsd, from_month: fromMonth } });
