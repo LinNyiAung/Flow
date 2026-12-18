@@ -34,7 +34,7 @@ bool canChangeEntry(Transaction t, {required bool familyBook, FamilyProvider? fa
   if (!family.isAdmin) return false;
   if (adderId == null) return true;
   for (final m in family.members) {
-    if (m.id == adderId) return m.isFormer || !m.isAccount;
+    if (m.id == adderId) return !(m.isActive && m.isAccount);
   }
   return true;
 }

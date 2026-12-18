@@ -3516,6 +3516,10 @@ def section_entry_rights():
         r = delete(M, dd2)
         check(r.status_code == 200 and desc(dd2) is None, "entry rights: after an admin left, the owner may delete his entry",
               f"{r.status_code} {r.text[:200]}")
+        r = edit(E, dd1, "by Eve")
+        check(_code(r, 403, "not_allowed") and desc(dd1) == "by Fay",
+              "entry rights: a plain member can't change a former member's entry (403 not_allowed, unchanged)",
+              f"{r.status_code} {r.text[:200]} {desc(dd1)}")
         legacy = tx(F, description="no adder")
         db.sql("UPDATE transactions SET added_by_member_id = NULL WHERE id = %s", legacy)
         r = edit(M, legacy, "by owner")

@@ -21,7 +21,8 @@ Sections:
     (maker, someone else, family deleted, payment move), the legs' refusals in /api/transactions, /api/transfers gone.
   family_payment -- a family entry paid from a member's own account (Task 5): the move and legs, the balances, lists and
     privacy (no personal account id for anyone else), the payer's edits mirrored onto the legs, an admin's edits and
-    deletes leaving them, undo refused for a payment, repeating payments (paid only while the payer is an active
+    deletes leaving them (only once the payer is no longer an active member: until then only the payer changes it),
+    undo refused for a payment, repeating payments (paid only while the payer is an active
     member and the account usable), and the family deleted after a payment.
   wallet_literal -- an entry's account_id 'family_wallet' (Ruling F-C1): the family wallet in the entry's currency
     (made when missing) on create, batch-create and update; the payer's PUT naming it drops the payment, with a change
@@ -1580,6 +1581,23 @@ def section_family_payment():
               "family_payment: after the payer left, an admin deleting the bill removes only the entry: the move and "
               "KBZPay stay", (r.status_code, r.text[:200]))
         db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", pm)
+        # The payer has left, so the rights check passes for an admin: the paid-bill guards (transaction_routes) are
+        # what refuse them naming their own account and changing the type of a bill whose payer isn't the caller.
+        e4 = _fpost(fh, c, kbz["id"], amount=30).json()
+        db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
+        wallet4 = _wallet_bal(c, owner, wallet)
+        for label, body in (("naming their own account", {"account_id": ocash["id"]}),
+                            ("changing its type", {"type": "inflow", "category_id": _cat(SALARY)["id"]})):
+            r = c.put(f"/api/transactions/{e4['id']}", headers=oh, json=body)
+            row4 = db.sql("SELECT amount, type, account_id FROM transactions WHERE id = %s", e4["id"])[0]
+            check(r.status_code == 403 and _code(r) == "not_allowed" and row4["amount"] == 30
+                  and row4["type"] == "outflow" and row4["account_id"] == wallet
+                  and all(x["amount"] == 30 for x in _legs_of(e4["paid_by_move_id"]).values())
+                  and _bal(c, payer, kbz["id"]) == 9770 and _wallet_bal(c, owner, wallet) == wallet4,
+                  f"family_payment: after the payer left, an admin {label} on their paid bill is 403 not_allowed "
+                  "(the paid-bill guard) and changes nothing", (r.status_code, r.text[:200], row4))
+        db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", pm)
+        c.delete(f"/api/transactions/{e4['id']}", headers=fh)  # back to KBZPay 9,800 for what follows
         e3 = _fpost(fh, c, kbz["id"], amount=120).json()
         r = c.delete(f"/api/transactions/{e3['id']}", headers=fh)
         check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE id = %s", e3["id"])

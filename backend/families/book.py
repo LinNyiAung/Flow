@@ -98,13 +98,17 @@ def require_admin(book: Book) -> None:
         _fail(book.person, 403, "not_allowed")
 
 
+def active_account_ids_of(members: Iterable[Mapping[str, Any]]) -> Set[str]:
+    """Ids of the active account members in `members`. The test is the member's status and kind, never the role: a
+    member who left keeps their role."""
+    return {m["id"] for m in members if m["status"] == "active" and m["kind"] == "account" and m["user_id"]}
+
+
 async def active_account_ids(book: Book) -> Set[str]:
-    """Ids of this family's active account members (one query); empty for a personal book. The test is the member's
-    status and kind, never the role: a member who left keeps their role."""
+    """Ids of this family's active account members (one query); empty for a personal book."""
     if not book.is_family:
         return set()
-    return {m["id"] for m in await fdb.list_members(book.family["id"])
-            if m["status"] == "active" and m["kind"] == "account" and m["user_id"]}
+    return active_account_ids_of(await fdb.list_members(book.family["id"]))
 
 
 def can_change_entry(book: Book, entry: Mapping[str, Any], active_ids: Collection[str]) -> bool:
@@ -122,7 +126,12 @@ def can_change_entry(book: Book, entry: Mapping[str, Any], active_ids: Collectio
 
 async def require_change_entry(book: Book, entry: Mapping[str, Any]) -> None:
     """403 not_allowed unless can_change_entry."""
-    if book.is_family and not can_change_entry(book, entry, await active_account_ids(book)):
+    if not book.is_family:
+        return
+    added = entry.get("added_by_member_id")
+    if added is not None and added == (book.member or {}).get("id"):
+        return
+    if not can_change_entry(book, entry, await active_account_ids(book)):
         _fail(book.person, 403, "not_allowed")
 
 

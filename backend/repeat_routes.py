@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path
 from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
 from category_picking import pick_category
-from families.book import Book, can_change_entry, clean_for_whom, get_book, refuse, require_change_entry, require_writable
+from families.book import Book, active_account_ids_of, can_change_entry, clean_for_whom, get_book, refuse, require_change_entry, require_writable
 import currency_list
 from models import AddedBy
 from moves import repeat_payer
@@ -82,7 +82,7 @@ async def _people(book: Book) -> Tuple[Dict[str, str], Set[str]]:
         return {}, set()
     members = await families_db.list_members(book.family["id"])
     return ({m["id"]: m["display_name"] for m in members},
-            {m["id"] for m in members if m["status"] == "active" and m["kind"] == "account" and m["user_id"]})
+            active_account_ids_of(members))
 
 
 async def _response(book: Book, repeat: Dict[str, Any], people: Tuple[Dict[str, str], Set[str]]) -> RepeatResponse:
@@ -220,8 +220,9 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
 
 @router.post("/{repeat_id}/stop", response_model=RepeatResponse)
 async def stop_repeat_route(repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> RepeatResponse:
-    """Stop an active repeat: it makes no more copies. Allowed even in a read-only family, to whoever may change the
-    repeat's entries (a member only the repeats they set up). The person told is the one who set it up."""
+    """Stop an active repeat: it makes no more copies. Allowed even in a read-only family, but only to the member who
+    set it up; an owner or admin may stop it only once that member is no longer an active account member. The person
+    told is the one who set it up."""
     repeat = await _get(book, repeat_id)
     await require_change_entry(book, repeat)
     if repeat["status"] != "active":

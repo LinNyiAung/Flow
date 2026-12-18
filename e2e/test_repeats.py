@@ -1077,7 +1077,7 @@ def section_routes():
         check(r.status_code == 200 and rw["payer_user_id"] is None and rw["pay_from_account_id"] is None,
               "routes: choosing the wallet clears the payer and the pay-from account", (r.status_code, r.text[:200], rw))
 
-        # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may stop it
+        # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may not stop it while M is active
         RP = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh, account_id=kbz)
         check(row(RP) and row(RP)["payer_user_id"] == member["id"] and row(RP)["pay_from_account_id"] == kbz,
               "routes: setup, a repeat paid from the member's KBZPay account", row(RP))
@@ -1155,6 +1155,20 @@ def section_routes():
         r = stop(RL, oh)
         check(r.status_code == 200 and r.json()["status"] == "stopped",
               "routes: once the setter has left, the owner may stop the repeat (200)", (r.status_code, r.text[:200]))
+        # (a2) the setter has left, so the rights check passes: the old guard is what refuses an admin naming their own
+        # account (only the one who set a repeat up can be its payer)
+        leaver2 = _person(c, tag, made, "Leaver2")
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Leaver2', 'account', 'member')", f"rp-{tag}-leaver2", fam[0]["id"], leaver2["id"])
+        _hold_jobs(leaver2["id"], fbook)
+        RL2 = start({"frequency": "daily"}, 5, when=_noon(ftoday), headers={**leaver2["h"], "X-Book": "family"})
+        lr2 = c.post("/api/family/leave", headers=leaver2["h"])
+        r = patch(RL2, {"account_id": ocash}, oh)
+        rl2 = row(RL2)
+        check(RL2 and lr2.status_code == 200 and r.status_code == 403 and _code(r) == "not_allowed"
+              and rl2["payer_user_id"] is None and rl2["pay_from_account_id"] is None and rl2["amount"] == Decimal(5),
+              "routes: setter has left: an admin naming their own account is 403 not_allowed (the payer guard), "
+              "repeat unchanged", (RL2, lr2.status_code, r.status_code, r.text[:200], rl2))
         # (b) the pay-from account is deleted (its first entry and payment go first, so it has no entries)
         d1 = c.delete(f"/api/transactions/{RD}", headers=mh)
         d2 = c.delete(f"/api/accounts/{kbz2}", headers=member["h"])
