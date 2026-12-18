@@ -115,7 +115,7 @@ const Texts = ({ token, adminRole }) => {
     return () => clearTimeout(t);
   }, [areaResult]);
   const resultArea = areaResult && !areaResult.failed ? areaResult.area : null;
-  const resultEdited = resultArea !== null && dirtyIn(resultArea) > 0 && savingArea === null;
+  const resultEdited = resultArea !== null && dirtyShown(resultArea) > 0 && savingArea === null;
   useEffect(() => {
     if (resultEdited) setAreaResult(null);
   }, [resultEdited]);

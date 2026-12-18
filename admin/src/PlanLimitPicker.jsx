@@ -62,10 +62,16 @@ export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = []
   useEffect(() => {
     const onResize = () => place();
     // A scroll anywhere else closes it (a scroll inside the panel does not), so it never floats over the wrong cell.
-    // While focus is inside the panel (a phone keyboard may scroll the page) it stays open and is placed again.
+    // A scroll closes it, with two rules: it also closes once its cell is out of the visible area (under the sticky
+    // top bar or off the screen), and the one exception is the "How many" box having focus (the phone keyboard
+    // opening scrolls the page), where it is placed again instead.
     const onScroll = (e) => {
       if (panelRef.current?.contains(e.target)) return;
-      if (panelRef.current?.contains(document.activeElement)) place();
+      const r = anchorRef.current?.getBoundingClientRect();
+      const bar = document.querySelector('header.sticky')?.offsetHeight ?? 0;
+      const cellVisible = !!r && r.bottom > bar && r.top < window.innerHeight;
+      const typing = document.activeElement?.id === `${titleId}-quota`;
+      if (typing && cellVisible) place();
       else onCancel();
     };
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } };
