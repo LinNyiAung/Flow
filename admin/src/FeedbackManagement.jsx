@@ -1,20 +1,22 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  MessageSquare, Star, Trash2, Bug, Lightbulb, ThumbsUp, RefreshCw, ChevronDown,
+  MessageSquare, Star, Trash2, Bug, Lightbulb, ThumbsUp, ChevronDown,
 } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite, isSuperAdmin } from './api';
 import { useConfirm, useNotify } from './ui';
 import {
-  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Skeleton, StatCard, cx, selectClass,
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, StatCard, cx, labelClass, selectClass,
 } from './kit';
+import { fmtWhen } from './yangonTime';
+import { categoryLabel, fmtAverage } from './feedbackShared';
 
 const PAGE_SIZE = 25;
-const STATS_ERROR = "Couldn't load the totals.";
+const NOT_ANSWERED = "The server didn't answer. Nothing was changed.";
 
 const CATEGORY_OPTIONS = [
   { value: '', label: 'All' },
   { value: 'bug', label: 'Bugs' },
-  { value: 'feature_request', label: 'Feature requests' },
+  { value: 'feature_request', label: 'Ideas' },
   { value: 'usability', label: 'Usability' },
   { value: 'general', label: 'General' },
 ];
@@ -26,14 +28,12 @@ const STATUS_PILL = {
   pending: 'bg-gold-container text-gold',
 };
 
-const categoryLabel = (category) => String(category ?? '').replace(/_/g, ' ');
-
-function Stars({ rating }) {
+function Stars({ rating, size = 14, label }) {
   if (!rating) return <span className="text-sm text-muted">No rating</span>;
   return (
-    <span role="img" aria-label={`${rating} of 5 stars`} className="inline-flex gap-0.5">
+    <span role="img" aria-label={label ?? `${rating} of 5 stars`} className="inline-flex gap-0.5">
       {[...Array(5)].map((_, i) => (
-        <Star key={i} size={14} aria-hidden="true" className={i < rating ? 'fill-gold text-gold' : 'text-outline'} />
+        <Star key={i} size={size} aria-hidden="true" className={i < rating ? 'fill-gold text-gold' : 'text-outline'} />
       ))}
     </span>
   );
@@ -103,7 +103,8 @@ function FeedbackSkeleton() {
   );
 }
 
-const FeedbackManagement = ({ token, adminRole }) => {
+/** onChanged(): a status or a delete changed the waiting count, so the sidebar badge should be read again. */
+const FeedbackManagement = ({ token, adminRole, onChanged }) => {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -137,7 +138,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
       .catch((err) => {
         if (cancelled) return;
         console.error(err);
-        setList({ key: queryKey, items: [], hasMore: false, error: errorMessage(err, 'Failed to load feedback data') });
+        setList({ key: queryKey, items: [], hasMore: false, error: errorMessage(err, NOT_ANSWERED) });
       });
     return () => { cancelled = true; };
   }, [token, categoryFilter, statusFilter, queryKey]);
@@ -148,7 +149,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
     const req = ++statsReq.current;
     apiRequest('/api/admin/feedback/stats', { token })
       .then((data) => { if (!cancelled && req === statsReq.current) { setStats({ data, error: null }); setStatsBusy(false); } })
-      .catch((err) => { if (!cancelled && req === statsReq.current) { setStats({ data: null, error: errorMessage(err, STATS_ERROR) }); setStatsBusy(false); } });
+      .catch((err) => { if (!cancelled && req === statsReq.current) { setStats({ data: null, error: errorMessage(err, NOT_ANSWERED) }); setStatsBusy(false); } });
     return () => { cancelled = true; };
   }, [token, refreshKey]);
 
@@ -160,7 +161,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
     setStatsBusy(true);
     apiRequest('/api/admin/feedback/stats', { token })
       .then((data) => { if (req === statsReq.current) setStats({ data, error: null }); })
-      .catch((err) => { if (req === statsReq.current) setStats((prev) => ({ ...prev, error: errorMessage(err, STATS_ERROR) })); })
+      .catch((err) => { if (req === statsReq.current) setStats((prev) => ({ ...prev, error: errorMessage(err, NOT_ANSWERED) })); })
       .finally(() => { if (req === statsReq.current) setStatsBusy(false); });
   };
 
@@ -194,6 +195,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
       });
       setList((prev) => ({ ...prev, items: prev.items.map((fb) => (fb.id === id ? { ...fb, status: newStatus } : fb)) }));
       reloadStats();
+      if (onChanged) onChanged();
     } catch (err) {
       notify('error', errorMessage(err, 'Failed to update status'));
     }
@@ -213,65 +215,68 @@ const FeedbackManagement = ({ token, adminRole }) => {
     if (!ok) return;
     setList((prev) => ({ ...prev, items: prev.items.filter((fb) => fb.id !== item.id) }));
     reloadStats();
+    if (onChanged) onChanged();
     notify('success', 'Feedback deleted.');
   };
 
   const feedbacks = statusFilter ? list.items.filter((f) => f.status === statusFilter) : list.items;
-  const s = stats.data;
-  const statValue = (v) => (s ? (Number(v) || 0).toLocaleString() : '—');
-  const avgRating = s && typeof s.average_rating === 'number' ? s.average_rating.toFixed(1) : '—';
-  const dateOf = (item) => (item.created_at ? new Date(item.created_at).toLocaleDateString() : '');
+  const s = stats.error ? null : stats.data;
+  const notLoaded = !!stats.error;   // the design keeps the cards and shows a dash with "Not loaded"
+  const statValue = (v) => (s ? (Number(v) || 0).toLocaleString() : '\u2013');
+  const loadError = list.error || stats.error;
+  const rounded = s && typeof s.average_rating === 'number' ? Math.round(s.average_rating) : 0;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="hidden md:block">
-        <PageHeader
-          group="People"
-          title="Feedback"
-          description={`Manage bug reports and feature requests${writable ? '' : ' (read-only)'}`}
+      <PageHeader
+        group="People"
+        title="Feedback"
+        description={'What people send from the app\u2019s Help screen. Read the newest first, then mark each one reviewed or resolved.'}
+        actions={<ReloadButton onClick={refresh} loading={loading || statsBusy} />}
+      />
+
+      {loadError && !loading && (
+        <ErrorState title={'Couldn\u2019t load feedback'} text={loadError} onRetry={refresh} />
+      )}
+
+      {/* Totals over all feedback */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Waiting for review" value={statValue(s?.pending)} note={notLoaded ? 'Not loaded' : undefined} />
+        <StatCard label="Resolved" value={statValue(s?.resolved)} note={notLoaded ? 'Not loaded' : undefined} />
+        <StatCard label="Total feedback" value={statValue(s?.total)} note={notLoaded ? 'Not loaded' : undefined} />
+        <StatCard
+          label="Average rating"
+          value={(
+            <span className="inline-flex flex-wrap items-center gap-2">
+              {fmtAverage(s?.average_rating)}
+              {rounded > 0 && <Stars rating={rounded} size={18} label={`${fmtAverage(s?.average_rating)} of 5 stars`} />}
+            </span>
+          )}
+          note={notLoaded ? 'Not loaded' : undefined}
         />
       </div>
 
-      {/* Totals over all feedback */}
-      {stats.error ? (
-        <ErrorState title={stats.error} text={statsBusy ? 'Trying again…' : undefined} onRetry={reloadStats} />
-      ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard label="Total feedback" value={statValue(s?.total)} />
-          <StatCard label="Pending review" value={statValue(s?.pending)} />
-          <StatCard label="Resolved" value={statValue(s?.resolved)} />
-          <StatCard
-            label="Average rating"
-            value={(
-              <span className="inline-flex items-center gap-2">
-                {avgRating}
-                <Star size={22} aria-hidden="true" className="fill-gold text-gold" />
-              </span>
-            )}
-          />
-        </div>
-      )}
-
       <Card padded={false}>
-        <div className="p-4 flex flex-wrap items-center gap-2.5 border-b border-line">
+        <div className="p-4 flex flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-line">
           <Segmented label="Category" options={CATEGORY_OPTIONS} value={categoryFilter} onChange={setCategoryFilter} />
-          <div className="relative flex-1 basis-[150px] min-w-0 md:flex-none md:w-[190px]">
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status filter" className={cx(selectClass, 'cursor-pointer')}>
-              <option value="">All statuses</option>
-              <option value="pending">Pending</option>
-              <option value="reviewed">Reviewed</option>
-              <option value="resolved">Resolved</option>
-            </select>
-            <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+          <div className="flex items-center gap-2 flex-1 basis-[200px] min-w-0 md:flex-none md:ml-auto">
+            <label htmlFor="feedback-status" className={labelClass}>Status</label>
+            <div className="relative flex-1 min-w-0 md:w-[200px] md:flex-none">
+              <select id="feedback-status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={cx(selectClass, 'cursor-pointer')}>
+                <option value="">All statuses</option>
+                <option value="pending">Waiting for review</option>
+                <option value="reviewed">Reviewed</option>
+                <option value="resolved">Resolved</option>
+              </select>
+              <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+            </div>
           </div>
-          <IconButton label="Reload" icon={RefreshCw} onClick={refresh} className={loading ? '[&>svg]:animate-spin' : ''} />
         </div>
 
         {loading ? (
           <FeedbackSkeleton />
         ) : list.error ? (
-          <div className="p-4 flex flex-col gap-3">
-            <ErrorState title={list.error} onRetry={refresh} />
+          <div className="p-4">
             <EmptyState icon={MessageSquare} title="No feedback to show" text="Try again with Retry above." />
           </div>
         ) : feedbacks.length === 0 && !list.hasMore ? (
@@ -285,7 +290,7 @@ const FeedbackManagement = ({ token, adminRole }) => {
               <DataTable minWidth={900} aria-label="Feedback">
                 <thead>
                   <tr>
-                    <th scope="col">Date / User</th>
+                    <th scope="col">From</th>
                     <th scope="col">Type</th>
                     <th scope="col">Message</th>
                     <th scope="col">Rating</th>
@@ -299,10 +304,10 @@ const FeedbackManagement = ({ token, adminRole }) => {
                       <td>
                         <div className="font-bold text-ink break-words">{item.user_name || 'Unknown'}</div>
                         <div className="text-xs text-muted break-all">{item.user_email}</div>
-                        <div className="text-xs text-muted mt-1">{dateOf(item)}</div>
+                        <div className="text-xs text-muted mt-1">{fmtWhen(item.created_at)}</div>
                       </td>
                       <td>
-                        <div className="flex items-center gap-2 capitalize whitespace-nowrap">
+                        <div className="flex items-center gap-2 whitespace-nowrap">
                           <CategoryIcon category={item.category} />
                           {categoryLabel(item.category)}
                         </div>
@@ -325,11 +330,11 @@ const FeedbackManagement = ({ token, adminRole }) => {
                     <div className="min-w-0">
                       <div className="font-bold text-ink break-words">{item.user_name || 'Unknown'}</div>
                       <div className="text-xs text-muted break-all">{item.user_email}</div>
-                      <div className="text-xs text-muted mt-0.5">{dateOf(item)}</div>
+                      <div className="text-xs text-muted mt-0.5">{fmtWhen(item.created_at)}</div>
                     </div>
                     {canDelete && <DeleteButton item={item} onDelete={deleteFeedback} />}
                   </div>
-                  <div className="flex items-center gap-2 text-[13px] text-body capitalize">
+                  <div className="flex items-center gap-2 text-[13px] text-body">
                     <CategoryIcon category={item.category} />
                     {categoryLabel(item.category)}
                   </div>
