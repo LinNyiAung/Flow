@@ -19,6 +19,24 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', cancel
     return () => document.removeEventListener('keydown', onKey);
   }, [busy, onCancel]);
 
+  // Whatever had focus when the box opened gets it back when the box closes (read at first render, before autoFocus moves it).
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => () => {
+    if (opener && opener !== document.body && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+  }, [opener]);
+
+  // Tab stays on the box's own buttons.
+  const keepTabInside = (e) => {
+    if (e.key !== 'Tab') return;
+    const buttons = [...e.currentTarget.querySelectorAll('button:not([disabled])')];
+    if (!buttons.length) { e.preventDefault(); return; }
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const here = document.activeElement;
+    if (e.shiftKey && (here === first || !buttons.includes(here))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (here === last || !buttons.includes(here))) { e.preventDefault(); first.focus(); }
+  };
+
   const titleId = useId();
   const messageId = useId();
   const danger = tone === 'danger';
@@ -32,6 +50,7 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', cancel
         aria-describedby={messageId}
         className="bg-card text-ink border border-line rounded-[20px] p-6 max-w-[440px] w-full box-border max-h-[calc(100dvh-2rem)] flex flex-col gap-[18px] shadow-[0_24px_60px_rgba(16,24,21,0.25)] animate-slideIn"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={keepTabInside}
       >
         <div className="flex items-start gap-3.5 flex-1 min-h-0 overflow-y-auto">
           <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${danger ? 'bg-red-container text-red' : 'bg-gold-container text-gold'}`}>

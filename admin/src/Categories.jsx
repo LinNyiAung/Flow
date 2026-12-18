@@ -207,6 +207,7 @@ const Categories = ({ token, adminRole }) => {
       title: 'Discard your changes?',
       message: 'You have unsaved changes in the edit panel.',
       confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
       tone: 'danger',
     });
     if (ok) dirtyRef.current = false;

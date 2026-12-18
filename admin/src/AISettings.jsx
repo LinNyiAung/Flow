@@ -282,6 +282,7 @@ const FeatureEditor = ({ row, providers, knownModels, writable, busy, message, o
       title: 'Discard your changes?',
       message: `You have unsaved changes to ${row.label}.`,
       confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
       tone: 'danger',
     });
     if (ok) onClose();

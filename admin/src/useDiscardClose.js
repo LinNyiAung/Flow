@@ -13,6 +13,7 @@ export function useDiscardClose(dirty, onClose, message = 'You have unsaved chan
       title: 'Discard your changes?',
       message,
       confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
       tone: 'danger',
     });
     if (ok) onClose();
