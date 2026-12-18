@@ -68,7 +68,7 @@ export default function Overview({ token, stats, systemStats, loading, adminName
           <button
             type="button"
             onClick={onOpenRequests}
-            className="flex items-center gap-3 md:flex-col md:items-stretch md:gap-2.5 p-3.5 md:p-4 rounded-[14px] md:rounded-2xl bg-card border border-line text-left cursor-pointer min-w-0 shadow-[0_1px_2px_rgba(16,24,21,0.05)] hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+            className="flex items-center gap-3 md:flex-col md:items-stretch md:gap-2.5 p-3.5 md:p-4 rounded-[14px] md:rounded-2xl bg-card border border-line text-left cursor-pointer min-w-0 shadow-card hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
           >
             <span className="flex items-center justify-between md:w-full flex-shrink-0">
               <span className="w-9 h-9 md:w-[34px] md:h-[34px] rounded-[10px] bg-gold-container text-gold inline-flex items-center justify-center">

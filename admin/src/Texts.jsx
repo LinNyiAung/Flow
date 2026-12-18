@@ -120,12 +120,10 @@ const Texts = ({ token, adminRole }) => {
       {areas.map((area) => (
         <Card key={area.name} padded={false}
           title={<>{area.name} <span className="text-muted font-semibold">({area.items.length})</span></>}>
-          <div>
-            {area.items.map((item) => (
-              <TextRow key={item.key} item={item} writable={writable}
-                token={token} onChanged={onChanged} onReload={reloadOne} />
-            ))}
-          </div>
+          {area.items.map((item) => (
+            <TextRow key={item.key} item={item} writable={writable}
+              token={token} onChanged={onChanged} onReload={reloadOne} />
+          ))}
         </Card>
       ))}
     </div>

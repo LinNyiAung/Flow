@@ -1,7 +1,7 @@
 import { errorMessage, ApiError } from './api';
 
 export const MAX_MESSAGE = 300;
-export const card = 'bg-card border border-line rounded-2xl shadow-[0_1px_2px_rgba(16,24,21,0.05)]';
+export const card = 'bg-card border border-line rounded-2xl shadow-card';
 export const field = 'w-full min-w-0 box-border px-3.5 py-2.5 border border-outline rounded-xl bg-card text-sm font-medium text-ink placeholder:text-muted/70 focus:outline-none focus:border-jade focus:ring-2 focus:ring-jade/25 disabled:opacity-60 disabled:cursor-not-allowed';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

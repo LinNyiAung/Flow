@@ -520,11 +520,11 @@ const AIUsageStats = ({ token }) => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <div className="text-xs text-muted">Input Tokens</div>
-                    <div className="text-sm font-bold text-chart-3 tabular-nums">{fmtInt(record.input_tokens)}</div>
+                    <div className="text-sm font-bold text-ink tabular-nums">{fmtInt(record.input_tokens)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-muted">Output Tokens</div>
-                    <div className="text-sm font-bold text-chart-2 tabular-nums">{fmtInt(record.output_tokens)}</div>
+                    <div className="text-sm font-bold text-ink tabular-nums">{fmtInt(record.output_tokens)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-muted">Total Tokens</div>

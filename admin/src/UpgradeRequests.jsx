@@ -63,7 +63,7 @@ function RequestsSkeleton() {
 function RequestCard({ item, status, writable, busy, grantBusy, onOpenUser, onGrant, onHandle }) {
   const pendingItem = writable && item.status === 'pending';
   return (
-    <article className="bg-card border border-line rounded-2xl shadow-[0_1px_2px_rgba(16,24,21,0.05)] p-4 md:px-5 md:py-[18px] flex flex-col gap-3.5 min-w-0">
+    <article className="bg-card border border-line rounded-2xl shadow-card p-4 md:px-5 md:py-[18px] flex flex-col gap-3.5 min-w-0">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="flex items-center gap-2.5 flex-1 basis-[240px] min-w-0">
           <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">

@@ -1,5 +1,3 @@
-import colors from 'tailwindcss/colors';
-
 /** @type {import('tailwindcss').Config} */
 
 // Every colour is a CSS variable (index.css) holding "r g b", so opacity modifiers work and light/dark switch by
@@ -31,10 +29,9 @@ export default {
         'on-jade': token('on-jade'),
         gold: token('gold'),
         'gold-container': token('gold-container'),
-        // blue and red keep Tailwind's numbered shades (blue-500, ...) for the pages not yet moved to the tokens.
-        blue: { ...colors.blue, DEFAULT: token('blue') },
+        blue: token('blue'),
         'blue-container': token('blue-container'),
-        red: { ...colors.red, DEFAULT: token('red') },
+        red: token('red'),
         'red-container': token('red-container'),
         'red-deep': token('red-deep'),
         'red-fill': token('red-fill'),
@@ -53,19 +50,6 @@ export default {
         sans: ['Manrope', '"Noto Sans Myanmar"', 'system-ui', 'sans-serif'],
       },
       keyframes: {
-        // Still used by the pages that have not moved to the kit yet.
-        float: {
-          '0%, 100%': { transform: 'translate(0, 0)' },
-          '50%': { transform: 'translate(30px, -30px)' },
-        },
-        'float-reverse': {
-          '0%, 100%': { transform: 'translate(0, 0)' },
-          '50%': { transform: 'translate(-30px, 30px)' },
-        },
-        slideUp: {
-          'from': { opacity: '0', transform: 'translateY(30px)' },
-          'to': { opacity: '1', transform: 'translateY(0)' },
-        },
         slideIn: {
           'from': { opacity: '0', transform: 'translateY(20px)' },
           'to': { opacity: '1', transform: 'translateY(0)' },
@@ -76,9 +60,6 @@ export default {
         }
       },
       animation: {
-        float: 'float 20s ease-in-out infinite',
-        'float-reverse': 'float-reverse 15s ease-in-out infinite',
-        slideUp: 'slideUp 0.6s ease-out forwards',
         slideIn: 'slideIn 0.5s ease-out forwards',
         fadeIn: 'fadeIn 0.2s ease-out forwards',
       }

@@ -37,7 +37,7 @@ export default class ErrorBoundary extends Component {
     const details = error?.stack || error?.message || 'Unexpected error';
     return (
       <div className="flex items-center justify-center py-16 md:py-20">
-        <section className="bg-card border border-line rounded-2xl shadow-[0_1px_2px_rgba(16,24,21,0.05)] p-5 md:p-7 min-w-0 max-w-full box-border animate-slideIn">
+        <section className="bg-card border border-line rounded-2xl shadow-card p-5 md:p-7 min-w-0 max-w-full box-border animate-slideIn">
           <div className="flex flex-col items-center gap-3.5 px-3 py-6 text-center max-w-[440px] mx-auto">
             <span className="w-14 h-14 rounded-2xl bg-red-container text-red inline-flex items-center justify-center">
               <AlertTriangle size={26} aria-hidden="true" />
