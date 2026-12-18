@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, AlertCircle, AlertTriangle, Save, RotateCcw, Play } from 'lucide-react';
 import { getPersona, savePersona, resetPersona, tryPersona, errorMessage, canWrite, ApiError } from './api';
 import { useConfirm, useNotify } from './ui';
-import { card, field } from './appControlShared';
+import { Badge, Button, Card, ErrorState, IconButton, PageHeader, Skeleton, TextArea, TextField, cx } from './kit';
 
 const FALLBACK_MAX = 1500;
 
@@ -26,9 +26,9 @@ const CARDS = [
 const isConflict = (err) => err instanceof ApiError && err.status === 409;
 
 const ErrorLine = ({ message, children }) => (
-  <div role="alert" className="mt-2 p-2.5 bg-red-500/5 border border-red-500/20 rounded-lg text-xs text-red-300">
+  <div role="alert" className="p-3 bg-red-container text-red-deep rounded-xl text-[13px]">
     <div className="flex items-start gap-1.5 min-w-0">
-      <AlertCircle size={14} className="flex-shrink-0 mt-px" />
+      <AlertCircle size={14} aria-hidden="true" className="flex-shrink-0 mt-0.5 text-red" />
       <span className="min-w-0 break-words">{message}</span>
     </div>
     {children}
@@ -110,43 +110,38 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
   };
 
   return (
-    <div className={`${card} p-4 md:p-6 min-w-0`}>
-      <div className="flex flex-wrap items-center gap-2 mb-1">
-        <h2 className="text-base font-bold text-slate-100">{spec.title}</h2>
-        {override && (
-          <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300">
-            Changed from the original
-          </span>
-        )}
-      </div>
-      <p className="text-xs text-slate-400 mb-3">Used in: {spec.usedIn}</p>
+    <Card
+      title={spec.title}
+      actions={override && <Badge tone="gold">Changed from the original</Badge>}
+    >
+      <p className="m-0 -mt-2 text-[13px] text-muted">Used in: {spec.usedIn}</p>
 
-      <label htmlFor={id} className="sr-only">{spec.title}</label>
-      <textarea id={id} rows={10} value={value} readOnly={!writable || busy}
-        onChange={(e) => onValue(spec.which, e.target.value)}
-        className={`${field} resize-y leading-relaxed`} />
-      <div className={`text-xs mt-1 ${tooLong ? 'text-red-300' : 'text-slate-500'}`}>
-        {value.length.toLocaleString()} / {max.toLocaleString()}
+      <div className="flex flex-col gap-1.5 min-w-0">
+        <TextArea id={id} aria-label={spec.title} rows={10} value={value} readOnly={!writable || busy}
+          onChange={(e) => onValue(spec.which, e.target.value)} />
+        <div className={cx('text-xs', tooLong ? 'text-red font-semibold' : 'text-muted')}>
+          {value.length.toLocaleString()} / {max.toLocaleString()}
+        </div>
       </div>
 
       {override?.invalid && (
-        <div role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-amber-300">
-          <AlertTriangle size={14} className="flex-shrink-0 mt-px" />
+        <div role="alert" className="flex items-start gap-1.5 text-[13px] text-gold">
+          <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-0.5" />
           <span className="min-w-0 break-words">
             The saved text no longer fits ({override.invalid}), so the original is used. Fix it and save, or reset.
           </span>
         </div>
       )}
       {reloaded && dirty && (
-        <div className="mt-2 p-2.5 bg-amber-500/5 border border-amber-500/20 rounded-lg text-xs text-amber-200">
-          <div className="font-semibold mb-1">Someone else changed this. The text on the server now (your typing is kept above):</div>
+        <div className="p-3 bg-gold-container text-gold rounded-xl text-[13px]">
+          <div className="font-bold mb-1">Someone else changed this. The text on the server now (your typing is kept above):</div>
           <div lang={spec.which === 'myanmar' ? 'my' : undefined} data-testid={`${id}-server-text`}
-            className="whitespace-pre-wrap break-words text-slate-300">{current}</div>
+            className="whitespace-pre-wrap break-words text-body">{current}</div>
         </div>
       )}
       {override?.default_changed && !override.invalid && (
-        <div className="mt-2 flex items-start gap-1.5 text-xs text-amber-300">
-          <AlertTriangle size={14} className="flex-shrink-0 mt-px" />
+        <div className="flex items-start gap-1.5 text-[13px] text-gold">
+          <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-0.5" />
           <span>The original changed since your edit. Check that your text still fits.</span>
         </div>
       )}
@@ -154,38 +149,34 @@ const PersonaCard = ({ spec, entry, max, value, onValue, writable, token, onSave
       {error && (
         <ErrorLine message={error.message}>
           {error.conflict && (
-            <button type="button" onClick={reloadText} disabled={reloading}
-              className="mt-2 px-3 py-1 bg-red-500/15 border border-red-500/30 rounded-lg text-red-200 font-semibold hover:bg-red-500/25 disabled:opacity-40">
+            <Button size="sm" onClick={reloadText} disabled={reloading} className="mt-2">
               {reloading ? 'Reloading...' : 'Reload this text'}
-            </button>
+            </Button>
           )}
         </ErrorLine>
       )}
 
       {writable && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={save} disabled={busy || !dirty || empty || tooLong}
-            className="px-4 py-2 bg-blue-500 hover:bg-blue-600 rounded-xl text-white text-sm font-semibold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
-            {busy ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" size="sm" icon={Save} busy={busy} onClick={save} disabled={!dirty || empty || tooLong}>
             Save
-          </button>
+          </Button>
           {override && (
-            <button type="button" onClick={reset} disabled={busy}
-              className="px-4 py-2 bg-slate-500/20 border border-slate-500/30 hover:bg-slate-500/30 rounded-xl text-slate-300 text-sm font-semibold flex items-center gap-1.5 disabled:opacity-40">
-              <RotateCcw size={14} /> Reset to original
-            </button>
+            <Button size="sm" icon={RotateCcw} onClick={reset} disabled={busy}>
+              Reset to original
+            </Button>
           )}
-          {dirty && !busy && <span className="text-xs text-slate-400">Unsaved</span>}
+          {dirty && !busy && <Badge tone="blue">Unsaved</Badge>}
         </div>
       )}
-    </div>
+    </Card>
   );
 };
 
 const Answer = ({ label, lang, text }) => (
-  <div className="min-w-0">
-    <div className="text-xs font-semibold text-slate-400 mb-1.5">{label}</div>
-    <div lang={lang} className="p-3 bg-slate-900/50 border border-slate-600/30 rounded-xl text-sm text-slate-100 whitespace-pre-wrap break-words">
+  <div className="min-w-0 flex flex-col gap-1.5">
+    <span className="text-xs font-bold text-body">{label}</span>
+    <div lang={lang} className="px-3.5 py-3 bg-page border border-line-soft rounded-[14px] text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">
       {text}
     </div>
   </div>
@@ -219,40 +210,41 @@ const TryIt = ({ token, personality, myanmar }) => {
   };
 
   return (
-    <div className={`${card} p-4 md:p-6 min-w-0`}>
-      <h2 className="text-base font-bold text-slate-100 mb-3">Try it</h2>
-
-      <div role="group" aria-label="What to try" className="flex flex-wrap gap-2 mb-3">
+    <Card title="Try it">
+      <div role="group" aria-label="What to try" className="flex flex-wrap gap-1.5">
         {[{ id: 'chat', label: 'Chat' }, { id: 'report', label: 'Weekly report' }].map((o) => (
           <button key={o.id} type="button" aria-pressed={kind === o.id} onClick={() => setKind(o.id)} disabled={running}
-            className={`px-4 py-2 rounded-xl text-sm font-semibold border disabled:opacity-60 ${kind === o.id
-              ? 'bg-blue-500/20 border-blue-500/40 text-blue-200'
-              : 'bg-slate-500/20 border-slate-500/30 text-slate-300 hover:bg-slate-500/30'}`}>
+            className={cx(
+              'h-8 px-3 rounded-lg border text-[13px] font-semibold whitespace-nowrap disabled:opacity-60',
+              'focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade',
+              kind === o.id
+                ? 'bg-jade-fill border-jade-fill text-on-jade'
+                : 'bg-card border-outline text-ink hover:bg-hover',
+            )}>
             {o.label}
           </button>
         ))}
       </div>
 
       {kind === 'chat' && (
-        <input type="text" aria-label="Question" placeholder="How am I doing this month?" value={question}
+        <TextField type="text" aria-label="Question" placeholder="How am I doing this month?" value={question}
           onChange={(e) => setQuestion(e.target.value)} disabled={running}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !running) run(); }}
-          className={`${field} mb-3`} />
+          onKeyDown={(e) => { if (e.key === 'Enter' && !running) run(); }} />
       )}
 
-      <button type="button" onClick={run} disabled={running}
-        className="px-4 py-2 bg-blue-500 hover:bg-blue-600 rounded-xl text-white text-sm font-semibold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
-        {running ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
-        {running ? 'Trying...' : 'Try it'}
-      </button>
-      <p className="text-xs text-slate-500 mt-2">
-        Uses the texts in the boxes above, saved or not. Each try costs a fraction of a cent.
-      </p>
+      <div className="flex flex-col items-start gap-2">
+        <Button variant="primary" icon={running ? undefined : Play} busy={running} onClick={run}>
+          {running ? 'Trying...' : 'Try it'}
+        </Button>
+        <p className="m-0 text-xs text-muted">
+          Uses the texts in the boxes above, saved or not. Each try costs a fraction of a cent.
+        </p>
+      </div>
 
       {error && <ErrorLine message={error} />}
 
       {result && !error && (
-        <div className="mt-4">
+        <div>
           {result.kind === 'chat' ? (
             <Answer label="Answer" lang={undefined} text={result.answer} />
           ) : (
@@ -263,7 +255,7 @@ const TryIt = ({ token, personality, myanmar }) => {
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 };
 
@@ -331,38 +323,27 @@ const KoToePwar = ({ token, adminRole }) => {
   const onValue = (which, text) => setEdit((e) => ({ ...e, [which]: { ...e[which], draft: text } }));
 
   if (loading && !data) {
-    return <div className="flex items-center justify-center p-20"><RefreshCw size={32} className="animate-spin text-blue-500" /></div>;
+    return (
+      <div aria-busy="true" aria-label="Loading Ko Toe Pwar" className="flex flex-col gap-4">
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
   }
 
   return (
-    <div className="animate-slideIn">
-      <div className="mb-8 mt-2 md:mt-0 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-br from-slate-100 to-slate-400 bg-clip-text text-transparent">
-            Ko Toe Pwar
-          </h1>
-          <p className="text-slate-400 font-medium text-sm md:text-base">
-            Edit his personality and how he speaks Myanmar{writable ? '' : ' (read-only)'}. The rules about money and figures stay fixed.
-          </p>
-        </div>
-        <button onClick={reloadAll} title="Reload" aria-label="Reload"
-          className="p-3 bg-slate-500/20 border border-slate-400/20 rounded-xl text-slate-400 hover:bg-slate-500/30 flex-shrink-0">
-          <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-        </button>
-      </div>
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="AI"
+        title="Ko Toe Pwar"
+        description={`Edit his personality and how he speaks Myanmar${writable ? '' : ' (read-only)'}. The rules about money and figures stay fixed.`}
+        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reloadAll} className={loading ? '[&>svg]:animate-spin' : ''} />}
+      />
 
-      {loadError && (
-        <div className="p-6 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row items-start md:items-center gap-4 mb-6">
-          <AlertCircle size={22} className="text-red-400 flex-shrink-0" />
-          <div className="flex-1 text-sm text-red-300 min-w-0 break-words">{loadError}</div>
-          <button onClick={reloadAll} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 flex items-center gap-2">
-            <RefreshCw size={14} /> Retry
-          </button>
-        </div>
-      )}
+      {loadError && <ErrorState title={loadError} onRetry={reloadAll} />}
 
       {data && (
-        <div className="space-y-6">
+        <div className="flex flex-col gap-6">
           {CARDS.map((spec) => (
             <PersonaCard key={spec.which} spec={spec} entry={data.texts[spec.which]} max={data.max || FALLBACK_MAX}
               value={edit[spec.which].draft} onValue={onValue} writable={writable} token={token}
