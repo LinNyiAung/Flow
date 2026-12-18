@@ -16,5 +16,6 @@ export { Spinner } from './Spinner';
 export { StatCard } from './StatCard';
 export { TextArea } from './TextArea';
 export { TextField } from './TextField';
+export { UnsavedBar } from './UnsavedBar';
 export { inputClass, selectClass, textAreaClass, labelClass, hintClass, errorClass } from './fieldStyles';
 export { cx } from './cx';

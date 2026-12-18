@@ -1,25 +1,32 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, AlertTriangle, Save } from 'lucide-react';
+import { AlertTriangle, Check, Plus, ShieldAlert } from 'lucide-react';
 import { apiRequest, errorMessage, canWrite } from './api';
 import { ConfirmDialog } from './ui';
-import { Badge, Button, Card, ErrorState, IconButton, PageHeader, Skeleton, cx, hintClass, labelClass, textAreaClass } from './kit';
+import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Skeleton, TextField, UnsavedBar, cx, inputClass, labelClass, hintClass, textAreaClass } from './kit';
 import Announcements from './Announcements';
 import {
-  MAX_MESSAGE, field, isoToLocalInput, localInputToIso, errorLines,
+  MAX_MESSAGE, isoToLocalInput, localInputToIso, errorLines,
 } from './appControlShared';
-import { ErrorBox, NoticeBox, Counter, Toggle } from './AppControlParts';
+import {
+  switchOn, pausedFromSwitch, SWITCH_HELP, describeChanges, changesSummary, testerInitials,
+} from './appControlSwitches';
+import { fmtWhen } from './yangonTime';
+import { ErrorBox, NoticeBox, Toggle } from './AppControlParts';
 
 const MAX_TESTERS = 50;
 const STANDARD_MAINTENANCE = 'Toe Pwar is under maintenance. Please try again soon.';
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 // The sections of switches, in the order they appear.
 const GROUPS = [
-  { title: 'Ko Toe Pwar features', hint: 'AI features. Pausing one refuses new requests; saved reports, chat history and stored translations stay readable.', keys: ['chat', 'voice', 'receipts', 'budget_ideas', 'reports', 'custom_reports', 'translation'] },
+  { title: 'Ko Toe Pwar features', hint: 'Pausing one refuses new requests. Saved reports, chats and translations stay readable.', keys: ['chat', 'voice', 'receipts', 'budget_ideas', 'reports', 'custom_reports', 'translation'] },
   { title: 'Accounts', hint: 'Who can join.', keys: ['signups', 'free_trial'] },
   { title: 'Family', hint: 'Family books.', keys: ['family_new'] },
 ];
 
 // ─── Draft <-> document ───────────────────────────────────────────────────────
+// The draft keeps the server's `paused` flag as it is. Only the switch on screen shows the opposite (see
+// appControlSwitches.js), so toBody sends the same values as before for the same real result.
 const toDraft = (doc, keys) => ({
   switches: Object.fromEntries(keys.map((k) => {
     const s = doc.switches?.[k] ?? {};
@@ -49,47 +56,37 @@ const toBody = (draft) => ({
   },
 });
 
-const MessageFields = ({ idPrefix, en, my, onEn, onMy }) => (
-  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-    <div className="min-w-0">
-      <label htmlFor={`${idPrefix}-en`} className={cx(labelClass, 'block mb-1.5')}>English message (optional)</label>
-      <textarea id={`${idPrefix}-en`} lang="en" rows={2} value={en} onChange={(e) => onEn(e.target.value)} className={textAreaClass} />
-      <Counter value={en} max={MAX_MESSAGE} />
-    </div>
-    <div className="min-w-0">
-      <label htmlFor={`${idPrefix}-my`} className={cx(labelClass, 'block mb-1.5')}>Myanmar message (optional)</label>
-      <textarea id={`${idPrefix}-my`} lang="my" rows={2} value={my} onChange={(e) => onMy(e.target.value)} className={textAreaClass} />
-      <Counter value={my} max={MAX_MESSAGE} />
-    </div>
-  </div>
-);
+const tooLong = (text) => (text.length > MAX_MESSAGE ? `At most ${MAX_MESSAGE} characters (now ${text.length})` : undefined);
 
-const Preview = ({ text }) => (
-  <p className="m-0 mt-3 text-xs text-muted break-words">
-    <span className="font-bold text-body">Users see: </span>{text}
-  </p>
-);
-
-const SwitchRow = ({ name, id, value, onChange }) => {
+const SwitchRow = ({ name, id, help, value, changed, onChange }) => {
   const standard = `Paused for now: ${name}. Please try again later.`;
   return (
-    <div className="p-4 border-b border-line-soft last:border-b-0">
-      <div className="flex items-center justify-between gap-4 mb-3">
-        <div className="min-w-0">
-          <div className="text-sm font-bold text-ink break-words">{name}</div>
-          <div className="text-xs text-muted break-all">{id}</div>
+    <div className="py-3 border-b border-line-soft last:border-b-0">
+      <div className="flex items-center gap-3.5">
+        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink break-words">
+            {name}
+            {changed && <Badge tone="gold">Changed</Badge>}
+          </span>
+          {help && <span className="text-[13px] leading-[1.4] text-muted">{help}</span>}
         </div>
-        <div className="flex items-center gap-3 flex-shrink-0">
-          <Badge tone={value.paused ? 'gold' : 'grey'}>{value.paused ? 'Paused' : 'Running'}</Badge>
-          <Toggle checked={value.paused} label={`Pause ${name}`} onChange={(paused) => onChange({ ...value, paused })} />
-        </div>
+        <Toggle checked={switchOn(value.paused)} label={name} onChange={(on) => onChange({ ...value, paused: pausedFromSwitch(on) })} />
       </div>
-      <MessageFields idPrefix={`switch-${id}`} en={value.en} my={value.my}
-        onEn={(en) => onChange({ ...value, en })} onMy={(my) => onChange({ ...value, my })} />
-      <Preview text={value.en.trim() || standard} />
+      {value.paused && (
+        <div className="flex flex-col gap-2.5 p-3 mt-2.5 rounded-xl bg-page border border-line-soft">
+          <span className="text-xs font-bold text-body">What people see while it&rsquo;s paused (optional)</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <TextField id={`switch-${id}-en`} aria-label={`${name}: English message`} lang="en" value={value.en}
+              placeholder={standard} error={tooLong(value.en)} onChange={(e) => onChange({ ...value, en: e.target.value })} />
+            <TextField id={`switch-${id}-my`} aria-label={`${name}: Myanmar message`} lang="my" value={value.my}
+              placeholder="Myanmar text" error={tooLong(value.my)} onChange={(e) => onChange({ ...value, my: e.target.value })} />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+
 /** Problems the form can see before asking the server (the server's 422 stays the source of truth). */
 const findProblems = (draft, nameOf) => {
   const out = [];
@@ -100,11 +97,18 @@ const findProblems = (draft, nameOf) => {
   if (m.en.length > MAX_MESSAGE || m.my.length > MAX_MESSAGE) out.push(`Maintenance: messages can be at most ${MAX_MESSAGE} characters`);
   const testers = parseTesters(m.testers);
   if (testers.length > MAX_TESTERS) out.push(`Maintenance: at most ${MAX_TESTERS} testers`);
-  const bad = testers.find((t) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t));
+  const bad = testers.find((t) => !EMAIL.test(t));
   if (bad) out.push(`Maintenance: "${bad}" is not a valid email address`);
   if (m.backBy && !localInputToIso(m.backBy)) out.push('Maintenance: the "back by" time is not valid');
   return out;
 };
+
+const TesterChip = ({ email }) => (
+  <span className="inline-flex items-center gap-1.5 h-[30px] pl-2.5 pr-2.5 rounded-full bg-page border border-line text-[13px] font-semibold text-ink max-w-full">
+    <span aria-hidden="true" className="flex-shrink-0 w-5 h-5 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">{testerInitials(email)}</span>
+    <span className="min-w-0 truncate">{email}</span>
+  </span>
+);
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 const AppControl = ({ token, adminRole }) => {
@@ -117,6 +121,9 @@ const AppControl = ({ token, adminRole }) => {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);   // { errors, notice }
   const [confirming, setConfirming] = useState(false);
+  const [addingTester, setAddingTester] = useState(false);
+  const [newTester, setNewTester] = useState('');
+  const [testerError, setTesterError] = useState(null);
 
   const keys = useMemo(() => switches.map((s) => s.key), [switches]);
   const nameOf = useCallback((k) => switches.find((s) => s.key === k)?.name_en ?? k, [switches]);
@@ -145,14 +152,37 @@ const AppControl = ({ token, adminRole }) => {
     fetchSettings();
   };
 
+  const savedDraft = useMemo(() => (saved ? toDraft(saved, keys) : null), [saved, keys]);
   const problems = useMemo(() => (draft ? findProblems(draft, nameOf) : []), [draft, nameOf]);
+  const changes = useMemo(() => describeChanges(savedDraft, draft, nameOf), [savedDraft, draft, nameOf]);
   const dirty = useMemo(
-    () => !!(saved && draft) && JSON.stringify(draft) !== JSON.stringify(toDraft(saved, keys)),
-    [saved, draft, keys],
+    () => !!(savedDraft && draft) && JSON.stringify(draft) !== JSON.stringify(savedDraft),
+    [savedDraft, draft],
   );
 
   const setSwitch = (key, value) => setDraft((d) => ({ ...d, switches: { ...d.switches, [key]: value } }));
   const setMaintenance = (patch) => setDraft((d) => ({ ...d, maintenance: { ...d.maintenance, ...patch } }));
+
+  const discard = () => {
+    setDraft(toDraft(saved, keys));
+    setMessage(null);
+    setAddingTester(false);
+    setNewTester('');
+    setTesterError(null);
+  };
+
+  const addTester = () => {
+    const email = newTester.trim();
+    if (!EMAIL.test(email)) {
+      setTesterError('Enter a valid email address.');
+      return;
+    }
+    const current = parseTesters(draft.maintenance.testers);
+    if (!current.some((t) => t.toLowerCase() === email.toLowerCase())) setMaintenance({ testers: [...current, email].join('\n') });
+    setNewTester('');
+    setTesterError(null);
+    setAddingTester(false);
+  };
 
   const doSave = async () => {
     setConfirming(false);
@@ -170,7 +200,7 @@ const AppControl = ({ token, adminRole }) => {
     }
   };
 
-  // Maintenance turning on, or sign-ups getting paused, is the kind of change that locks people out: ask first.
+  // Maintenance turning on, or sign-ups getting paused (the sign-ups switch turned off), locks people out: ask first.
   const needsConfirm = !!(saved && draft) && (
     (draft.maintenance.on && !saved.maintenance?.on)
     || (draft.switches.signups?.paused && !saved.switches?.signups?.paused)
@@ -188,17 +218,29 @@ const AppControl = ({ token, adminRole }) => {
   }
 
   const testers = draft ? parseTesters(draft.maintenance.testers) : [];
-  const turningMaintenanceOn = !!draft && draft.maintenance.on && !saved?.maintenance?.on;
-  const pausingSignups = !!draft && draft.switches.signups?.paused && !saved?.switches?.signups?.paused;
+  const maintenanceOn = !!draft && draft.maintenance.on;
+  const turningMaintenanceOn = maintenanceOn && !saved?.maintenance?.on;
+  const turningSignupsOff = !!draft && draft.switches.signups?.paused && !saved?.switches?.signups?.paused;
   const testerText = testers.length ? `Only these testers can still get in: ${testers.join(', ')}.` : 'Nobody is listed as a tester, so nobody can get in.';
+  const backBy = draft?.maintenance.backBy ? fmtWhen(localInputToIso(draft.maintenance.backBy)) : '';
+  const rowsOf = (group) => group.keys.filter((k) => draft.switches[k]).map((k) => (
+    <SwitchRow key={k} id={k} name={nameOf(k)} help={SWITCH_HELP[k]} value={draft.switches[k]}
+      changed={JSON.stringify(draft.switches[k]) !== JSON.stringify(savedDraft?.switches[k])}
+      onChange={(v) => setSwitch(k, v)} />
+  ));
+  const groupCard = (group) => (
+    <Card key={group.title} title={group.title} subtitle={group.hint} className="!gap-3">
+      <div className="-mt-2.5">{rowsOf(group)}</div>
+    </Card>
+  );
 
   return (
     <div className="animate-slideIn flex flex-col gap-6 max-w-[1240px]">
       <PageHeader
         group="App"
         title="App control"
-        description={`Pause features, put the app into maintenance, and show announcements${writable ? '' : ' (read-only)'}`}
-        actions={<IconButton label="Reload" icon={RefreshCw} onClick={reload} className={loading ? '[&>svg]:animate-spin' : ''} />}
+        description="Switch parts of the app on and off, show a banner, or close the app for maintenance. The app picks up changes within about a minute."
+        actions={<ReloadButton onClick={reload} loading={loading} />}
       />
 
       {loadError && (
@@ -207,77 +249,95 @@ const AppControl = ({ token, adminRole }) => {
 
       {draft && (
         <>
-          <fieldset disabled={!writable || busy} className="border-0 p-0 m-0 min-w-0 flex flex-col gap-6">
-            <Card title="Maintenance">
-              <p className="m-0 -mt-2 text-[13px] text-muted">
-                While on, everyone is told the app is under maintenance, except the testers listed here. This panel keeps working.
-              </p>
-              <div className="flex items-center justify-between gap-4">
-                <div className="text-sm font-bold text-ink">Maintenance mode</div>
-                <div className="flex items-center gap-3">
-                  <Badge tone={draft.maintenance.on ? 'gold' : 'grey'}>{draft.maintenance.on ? 'On' : 'Off'}</Badge>
-                  <Toggle checked={draft.maintenance.on} label="Maintenance mode" onChange={(on) => setMaintenance({ on })} />
+          {writable && dirty && (
+            <UnsavedBar summary={changesSummary(changes)} onDiscard={discard} onSave={handleSave} busy={busy} disabled={problems.length > 0} />
+          )}
+          {writable && problems.length > 0 && (
+            <div className="px-4 py-3 bg-gold-container text-gold rounded-xl text-[13px] font-medium space-y-1">
+              {problems.map((p, i) => (
+                <div key={i} className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle size={15} aria-hidden="true" className="flex-shrink-0 mt-px" />
+                  <span className="min-w-0 break-words">{p}</span>
                 </div>
-              </div>
-              <div>
-                <MessageFields idPrefix="maintenance" en={draft.maintenance.en} my={draft.maintenance.my}
-                  onEn={(en) => setMaintenance({ en })} onMy={(my) => setMaintenance({ my })} />
-                <Preview text={draft.maintenance.en.trim() || STANDARD_MAINTENANCE} />
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="min-w-0">
-                  <label htmlFor="maintenance-back-by" className={cx(labelClass, 'block mb-1.5')}>Back by (optional, your local time)</label>
-                  <input id="maintenance-back-by" type="datetime-local" value={draft.maintenance.backBy}
-                    onChange={(e) => setMaintenance({ backBy: e.target.value })} className={`${field} h-10`} />
-                </div>
-                <div className="min-w-0">
-                  <label htmlFor="maintenance-testers" className={cx(labelClass, 'block mb-1.5')}>Testers who can still get in (one email per line)</label>
-                  <textarea id="maintenance-testers" rows={3} value={draft.maintenance.testers}
-                    placeholder="you@example.com" onChange={(e) => setMaintenance({ testers: e.target.value })} className={textAreaClass} />
-                  <div className={cx('text-xs mt-1', testers.length > MAX_TESTERS ? 'text-red' : 'text-muted')}>{testers.length}/{MAX_TESTERS} testers</div>
-                </div>
-              </div>
-            </Card>
-
-            <div>
-              <h2 className="m-0 text-[17px] font-extrabold text-ink">Features</h2>
-              <p className="m-0 mt-1 text-[13px] text-muted">
-                Each switch pauses one thing for everyone. Leave a message empty to show the standard sentence.
-              </p>
-            </div>
-            {GROUPS.map((group) => (
-              <Card key={group.title} title={group.title} padded={false}>
-                <p className="m-0 px-5 -mt-2 pb-3 text-[13px] text-muted">{group.hint}</p>
-                <div className="border-t border-line-soft">
-                  {group.keys.filter((k) => draft.switches[k]).map((k) => (
-                    <SwitchRow key={k} id={k} name={nameOf(k)} value={draft.switches[k]} onChange={(v) => setSwitch(k, v)} />
-                  ))}
-                </div>
-              </Card>
-            ))}
-          </fieldset>
-
-          {writable && (
-            <div className="flex flex-col gap-3">
-              {problems.length > 0 && (
-                <div className="px-4 py-3 bg-gold-container text-gold rounded-xl text-[13px] font-medium space-y-1">
-                  {problems.map((p, i) => (
-                    <div key={i} className="flex items-start gap-2 min-w-0">
-                      <AlertTriangle size={15} aria-hidden="true" className="flex-shrink-0 mt-px" />
-                      <span className="min-w-0 break-words">{p}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-3">
-                <Button variant="primary" onClick={handleSave} disabled={busy || !dirty || problems.length > 0} busy={busy}
-                  icon={Save}>
-                  Save
-                </Button>
-                {dirty && !busy && <span className={hintClass}>Unsaved changes</span>}
-              </div>
+              ))}
             </div>
           )}
+
+          <fieldset disabled={!writable || busy} className="border-0 p-0 m-0 min-w-0 flex flex-col gap-6">
+            <Card>
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span aria-hidden="true" className={cx('w-10 h-10 rounded-xl flex-shrink-0 inline-flex items-center justify-center', maintenanceOn ? 'bg-gold-container text-gold' : 'bg-jade-container text-jade')}>
+                  {maintenanceOn ? <ShieldAlert size={20} /> : <Check size={20} />}
+                </span>
+                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                  <h2 className="m-0 text-base font-bold text-ink break-words">{maintenanceOn ? 'Maintenance mode is on' : 'Maintenance mode is off'}</h2>
+                  <p className="m-0 text-[13px] font-medium leading-normal text-muted">
+                    {maintenanceOn
+                      ? 'Everyone except the testers is told the app is under maintenance. This panel keeps working.'
+                      : 'Everyone can use the app. Turn it on to show a message and keep people out while you work.'}
+                  </p>
+                </div>
+                <Toggle checked={maintenanceOn} label="Maintenance mode" onChange={(on) => setMaintenance({ on })} />
+              </div>
+              <details className="border-t border-line-soft pt-3.5">
+                <summary className="cursor-pointer text-[13px] font-bold text-jade">Message and testers for next time</summary>
+                <div className="flex flex-col gap-3.5 pt-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <TextField id="maintenance-en" label="English message (optional)" lang="en" value={draft.maintenance.en}
+                      placeholder={STANDARD_MAINTENANCE} error={tooLong(draft.maintenance.en)} onChange={(e) => setMaintenance({ en: e.target.value })} />
+                    <TextField id="maintenance-my" label="Myanmar message (optional)" lang="my" value={draft.maintenance.my}
+                      error={tooLong(draft.maintenance.my)} onChange={(e) => setMaintenance({ my: e.target.value })} />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                      <label htmlFor="maintenance-back-by" className={labelClass}>Back by (optional)</label>
+                      <input id="maintenance-back-by" type="datetime-local" value={draft.maintenance.backBy}
+                        onChange={(e) => setMaintenance({ backBy: e.target.value })} className={inputClass} />
+                      <span className={hintClass}>Your local time</span>
+                    </div>
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                      <label htmlFor="maintenance-testers" className={labelClass}>Testers who can still get in</label>
+                      <textarea id="maintenance-testers" rows={3} value={draft.maintenance.testers}
+                        placeholder="you@example.com" onChange={(e) => setMaintenance({ testers: e.target.value })} className={textAreaClass} />
+                      <span className={cx(hintClass, testers.length > MAX_TESTERS && '!text-red')}>One email per line ({testers.length}/{MAX_TESTERS})</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </Card>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+              {groupCard(GROUPS[0])}
+              <div className="flex flex-col gap-4 min-w-0">
+                {GROUPS.slice(1).map(groupCard)}
+              </div>
+            </div>
+
+            <Card
+              title="Testers"
+              subtitle="People who can still sign in during maintenance."
+              actions={writable && !addingTester && (
+                <Button size="sm" icon={Plus} onClick={() => setAddingTester(true)}>Add tester</Button>
+              )}
+            >
+              {testers.length === 0
+                ? <p className="m-0 text-sm text-muted">No testers yet. While maintenance is on, nobody can get in.</p>
+                : <div className="flex flex-wrap items-center gap-2 min-w-0">{testers.map((t) => <TesterChip key={t} email={t} />)}</div>}
+              {addingTester && (
+                <div className="flex flex-wrap items-start gap-2">
+                  <TextField id="new-tester" aria-label="Tester email" type="email" placeholder="you@example.com" value={newTester}
+                    error={testerError} className="flex-1 min-w-[220px]"
+                    onChange={(e) => { setNewTester(e.target.value); setTesterError(null); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTester(); } }} />
+                  <Button variant="primary" onClick={addTester}>Add</Button>
+                  <Button onClick={() => { setAddingTester(false); setNewTester(''); setTesterError(null); }}>Cancel</Button>
+                </div>
+              )}
+              {changes.includes('Testers') && (
+                <p className="m-0 text-[13px] font-medium leading-normal text-muted">The tester list changes when you save.</p>
+              )}
+            </Card>
+          </fieldset>
 
           <ErrorBox lines={message?.errors} />
           <NoticeBox text={message?.notice} />
@@ -287,16 +347,22 @@ const AppControl = ({ token, adminRole }) => {
       )}
       {confirming && (
         <ConfirmDialog
-          title={turningMaintenanceOn ? 'Turn maintenance on?' : 'Pause sign-ups?'}
+          title={turningMaintenanceOn && turningSignupsOff ? 'Turn maintenance on and sign-ups off?' : turningMaintenanceOn ? 'Turn maintenance on?' : 'Turn off sign-ups?'}
           tone="warning"
-          confirmLabel="Save"
+          confirmLabel={turningMaintenanceOn && turningSignupsOff ? 'Save changes' : turningMaintenanceOn ? 'Turn maintenance on' : 'Turn off sign-ups'}
           busy={busy}
           onCancel={() => setConfirming(false)}
           onConfirm={doSave}
           message={(
             <div className="space-y-2">
-              {turningMaintenanceOn && <p>Everyone except the testers will see the maintenance message and be locked out of the app. {testerText}</p>}
-              {pausingSignups && <p>New people will not be able to sign up until you resume sign-ups.</p>}
+              {turningMaintenanceOn && (
+                <>
+                  <p>Everyone except the testers will see the maintenance message and be locked out of the app. {testerText}</p>
+                  <p><span className="font-bold text-ink">People will see: </span>{draft.maintenance.en.trim() || STANDARD_MAINTENANCE}</p>
+                  {backBy && <p>Back by {backBy}</p>}
+                </>
+              )}
+              {turningSignupsOff && <p>New people will not be able to sign up until you turn sign-ups back on. People who already have an account are not affected.</p>}
             </div>
           )}
         />

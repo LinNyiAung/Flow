@@ -4,6 +4,7 @@ import { apiRequest, errorMessage } from './api';
 import { ConfirmDialog } from './ui';
 import { Badge, Button, Card, ErrorState, IconButton, Modal, Segmented, cx, labelClass, inputClass, textAreaClass } from './kit';
 import { PLANS, planLabel } from './planLabels';
+import { statusOf, announcementMeta } from './announcementsShared';
 import {
   isoToLocalInput, localInputToIso, errorLines,
 } from './appControlShared';
@@ -31,50 +32,49 @@ const toBody = (f) => ({
   plans: f.plans, starts_at: localInputToIso(f.startsAt), ends_at: localInputToIso(f.endsAt),
 });
 
-const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'no end');
-
-const statusOf = (a, now) => {
-  if (new Date(a.starts_at) > now) return 'scheduled';
-  if (a.ends_at && new Date(a.ends_at) <= now) return 'ended';
-  return 'live';
+const ORDER = ['live', 'scheduled', 'ended'];
+const STATE = {
+  live: { label: 'Live now', tone: 'jade', dot: 'bg-jade' },
+  scheduled: { label: 'Scheduled', tone: 'blue', dot: 'bg-blue' },
+  ended: { label: 'Ended', tone: 'grey', dot: 'bg-muted' },
 };
-const SECTIONS = [['live', 'Live'], ['scheduled', 'Scheduled'], ['ended', 'Ended']];
 
 const STYLE_BOX = {
   info: 'bg-blue-container text-blue',
   warning: 'bg-gold-container text-gold',
 };
 
-/** One announcement as the app shows it in one language. */
-const BannerPreview = ({ lang, style, text, linkUrl, label }) => (
-  <div className={`p-3 rounded-xl text-sm ${STYLE_BOX[style] ?? STYLE_BOX.info}`}>
-    <div className="text-[10px] font-bold uppercase tracking-wider opacity-70 mb-1">{lang === 'en' ? 'English' : 'Myanmar'}</div>
+/** One announcement as the app shows it in one language. `caption` names the language (the form's preview uses it). */
+const BannerPreview = ({ lang, style, text, linkUrl, label, caption = false }) => (
+  <div className={`px-3 py-2.5 rounded-xl text-[13px] font-semibold ${lang === 'my' ? 'leading-[1.6]' : 'leading-[1.45]'} ${STYLE_BOX[style] ?? STYLE_BOX.info}`}>
+    {caption && <div className="text-[10px] font-bold uppercase tracking-wider opacity-70 mb-1">{lang === 'en' ? 'English' : 'Myanmar'}</div>}
     <div lang={lang} className="break-words whitespace-pre-wrap">{text || '\u2026'}</div>
-    {linkUrl && <div className="mt-1.5 text-xs font-bold underline">{label || 'Open'}</div>}
+    {linkUrl && <div className="mt-1 text-xs font-bold underline">{label || 'Open'}</div>}
   </div>
 );
 
-const Row = ({ a, status, writable, onEdit, onDelete }) => (
-  <div className="p-4 border-t border-line-soft first:border-t-0">
-    <div className="flex items-start justify-between gap-3 mb-3">
-      <div className="min-w-0 text-xs text-muted break-words">
-        <span className="font-bold text-body">{fmtWhen(a.starts_at)}</span> to <span className="font-bold text-body">{fmtWhen(a.ends_at)}</span>
-        {' \u00b7 '}{a.style}{' \u00b7 '}{a.plans.map(planLabel).join(', ')}
-        {status === 'live' && <Badge tone="jade" className="ml-2">Live now</Badge>}
+const Row = ({ a, status, writable, onEdit, onDelete }) => {
+  const state = STATE[status];
+  return (
+    <div className="flex flex-col gap-2.5 py-3.5 border-b border-line-soft last:border-b-0">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <Badge tone={state.tone}><span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${state.dot}`} />{state.label}</Badge>
+        <p className="m-0 text-[13px] font-medium leading-normal text-muted break-words">{announcementMeta(a, status)}</p>
+        <span className="flex-1" />
+        {writable && (
+          <>
+            <Button variant="ghost" size="sm" icon={Edit2} onClick={() => onEdit(a)} aria-label="Edit announcement">Edit</Button>
+            <IconButton size="sm" icon={Trash2} label="Delete announcement" onClick={() => onDelete(a)} />
+          </>
+        )}
       </div>
-      {writable && (
-        <div className="flex gap-2 flex-shrink-0">
-          <IconButton size="sm" icon={Edit2} label="Edit announcement" onClick={() => onEdit(a)} />
-          <IconButton size="sm" icon={Trash2} label="Delete announcement" onClick={() => onDelete(a)} className="[&>svg]:text-red" />
-        </div>
-      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <BannerPreview lang="en" style={a.style} text={a.text_en} linkUrl={a.link_url} label={a.link_label_en} />
+        <BannerPreview lang="my" style={a.style} text={a.text_my} linkUrl={a.link_url} label={a.link_label_my} />
+      </div>
     </div>
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-      <BannerPreview lang="en" style={a.style} text={a.text_en} linkUrl={a.link_url} label={a.link_label_en} />
-      <BannerPreview lang="my" style={a.style} text={a.text_my} linkUrl={a.link_url} label={a.link_label_my} />
-    </div>
-  </div>
-);
+  );
+};
 const Announcements = ({ token, writable }) => {
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -146,34 +146,29 @@ const Announcements = ({ token, writable }) => {
     <div className="flex flex-col gap-4">
       <Card
         title="Announcements"
+        subtitle="A banner at the top of the app's home screen."
         actions={writable && !form && (
-          <Button variant="primary" icon={Plus} onClick={() => { setForm(emptyForm()); setFormErrors(null); setMessage(null); }}>
+          <Button variant="primary" size="sm" icon={Plus} onClick={() => { setForm(emptyForm()); setFormErrors(null); setMessage(null); }}>
             New announcement
           </Button>
         )}
       >
-        <p className="m-0 -mt-2 text-[13px] text-muted">
-          A banner signed-in users see in the app during its time window. If several are live, the newest one shows. Changes show in the app the next time it starts or comes back to the front.
-        </p>
-
         <ErrorBox lines={message?.errors} />
         <NoticeBox text={message?.notice} />
 
         {loadError && <ErrorState title="Couldn't load this" text={loadError} onRetry={load} />}
 
         {items && items.length === 0 && <p className="m-0 text-sm text-muted">No announcements yet.</p>}
-        {items && SECTIONS.map(([status, title]) => {
-          const rows = items.filter((a) => statusOf(a, now) === status);
-          if (rows.length === 0) return null;
-          return (
-            <div key={status}>
-              <h3 className="m-0 mb-2 text-sm font-extrabold text-ink">{title} <span className="text-muted font-semibold">({rows.length})</span></h3>
-              <div className="rounded-xl border border-line-soft overflow-hidden">
-                {rows.map((a) => <Row key={a.id} a={a} status={status} writable={writable} onEdit={(x) => { setForm(toForm(x)); setFormErrors(null); setMessage(null); }} onDelete={setDeleting} />)}
-              </div>
-            </div>
-          );
-        })}
+        {items && items.length > 0 && (
+          <div className="-mt-2.5">
+            {ORDER.flatMap((status) => items.filter((a) => statusOf(a, now) === status).map((a) => (
+              <Row key={a.id} a={a} status={status} writable={writable} onEdit={(x) => { setForm(toForm(x)); setFormErrors(null); setMessage(null); }} onDelete={setDeleting} />
+            )))}
+          </div>
+        )}
+        <p className="m-0 text-[13px] leading-normal text-muted">
+          If several are live, the newest one shows. Changes show in the app the next time it starts or comes back to the front.
+        </p>
       </Card>
 
       {form && (
@@ -247,8 +242,8 @@ const Announcements = ({ token, writable }) => {
             <div>
               <div className={lbl}>Preview</div>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <BannerPreview lang="en" style={form.style} text={form.textEn} linkUrl={form.linkUrl} label={form.labelEn} />
-                <BannerPreview lang="my" style={form.style} text={form.textMy} linkUrl={form.linkUrl} label={form.labelMy} />
+                <BannerPreview caption lang="en" style={form.style} text={form.textEn} linkUrl={form.linkUrl} label={form.labelEn} />
+                <BannerPreview caption lang="my" style={form.style} text={form.textMy} linkUrl={form.linkUrl} label={form.labelMy} />
               </div>
             </div>
           </fieldset>
