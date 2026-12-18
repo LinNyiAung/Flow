@@ -39,8 +39,8 @@ describe('sumMonths', () => {
       const p = sumMonths(input);
       expect(p.money_in_mmk).toBe(0);
       expect(p.ai_cost_usd).toBe(0);
-      expect(p.costs_mmk).toBeNull();
-      expect(p.profit_mmk).toBeNull();
+      expect(p.costs_mmk).toBe(0);
+      expect(p.profit_mmk).toBe(0);
     }
   });
   it('treats a missing number as 0', () => {
@@ -87,7 +87,7 @@ describe('chartSubtitle', () => {
   });
   it('does not claim profit without a rate or for months without one', () => {
     expect(chartSubtitle([month()], false)).toContain('Set a rate');
-    expect(chartSubtitle([month({ profit_mmk: null })], true)).toContain('before the first rate');
+    expect(chartSubtitle([month({ profit_mmk: null })], true)).toBe('Millions of kyat.');
   });
   it('copes with no months', () => {
     expect(chartSubtitle([], true)).toBe('Millions of kyat.');

@@ -37,7 +37,7 @@ function PeriodCard({ title, period, hasRate }) {
       <div className="flex flex-col gap-0.5 min-w-0">
         <span className="text-xs font-bold text-muted">Profit</span>
         {profit === null || profit === undefined
-          ? <span className="text-sm text-muted">{hasRate ? 'No rate was set for part of this time' : 'Set a rate to see profit'}</span>
+          ? <span className="text-sm text-muted">{hasRate ? 'No profit figure for this time' : 'Set a rate to see profit'}</span>
           : <span className={cx('text-[28px] leading-tight font-extrabold tracking-[-0.5px] tabular-nums break-words', profit >= 0 ? 'text-jade' : 'text-red')}>{fmtKs(num(profit))}</span>}
       </div>
       <dl className="m-0">

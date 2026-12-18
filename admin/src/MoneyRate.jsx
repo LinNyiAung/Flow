@@ -62,7 +62,7 @@ export default function MoneyRate({ token, rate, onDone, refresh = 0 }) {
         <TextField className="!w-[160px]" label="New rate" id="rate-value" type="text" inputMode="decimal" maxLength={11} placeholder="4,500"
           suffix="Ks" value={text} disabled={busy} error={touched ? problem : null}
           onChange={(e) => setText(e.target.value.replace(/[^\d.]/g, ''))} />
-        <MonthSelect className="!w-[150px]" label="From month" id="rate-from" value={from} onChange={setFrom} />
+        <MonthSelect className="!w-[150px]" label="From month" id="rate-from" value={from} onChange={setFrom} disabled={busy} />
         <Button type="submit" variant="primary" size="sm" busy={busy} className="mb-1">Save rate</Button>
       </form>
       {historyError && (
@@ -89,7 +89,11 @@ export default function MoneyRate({ token, rate, onDone, refresh = 0 }) {
           </tbody>
         </DataTable>
       )}
-      <p className="m-0 text-[13px] font-medium leading-normal text-muted">Each month&rsquo;s costs keep the rate that applied then.</p>
+      {rate && (
+        <p className="m-0 text-[13px] font-medium leading-normal text-muted">
+          Each month&rsquo;s costs use the rate set for that month; months before the first rate use the first one.
+        </p>
+      )}
     </Card>
   );
 }

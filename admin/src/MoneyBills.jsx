@@ -91,7 +91,7 @@ function AddBillModal({ token, onClose, onDone }) {
           error={touched ? nameProblem : null} autoFocus disabled={busy} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <PriceFields idPrefix="bill-new" amount={f.amount} currency={f.currency} every={f.every} touched={touched} disabled={busy}
           onChange={(patch) => setF({ ...f, ...patch })} />
-        <MonthSelect label="From month" id="bill-from" value={f.from} onChange={(from) => setF({ ...f, from })} />
+        <MonthSelect label="From month" id="bill-from" value={f.from} disabled={busy} onChange={(from) => setF({ ...f, from })} />
       </form>
     </Modal>
   );
@@ -176,7 +176,7 @@ function StopModal({ b, token, thisMonth, onClose, onDone }) {
         </>
       )}
     >
-      <MonthSelect label="Last month paid" id={`bill-${b.id}-last`} value={last} min={b.from_month} forward={3} onChange={setLast} />
+      <MonthSelect label="Last month paid" id={`bill-${b.id}-last`} value={last} min={b.from_month} forward={3} disabled={busy} onChange={setLast} />
     </Modal>
   );
 }

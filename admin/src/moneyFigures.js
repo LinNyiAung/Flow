@@ -20,13 +20,14 @@ export const monthStartText = (ym) => {
 
 /**
  * The period card for several months added together, in the shape the server uses for one period. Costs and profit are
- * null as soon as one month has no rate (the server does the same for "all time"), and for an empty list every
- * figure is 0 with profit and costs null.
+ * null as soon as one month has no costs (the server does the same for "all time"), and for an empty list every
+ * figure is 0.
  */
 export function sumMonths(months) {
   const list = Array.isArray(months) ? months : [];
   const sum = (key) => list.reduce((total, m) => total + num(m?.[key]), 0);
-  const known = list.length > 0 && list.every((m) => m && m.costs_mmk !== null && m.costs_mmk !== undefined);
+  // Costs are null only when no rate exists at all (the server gives earlier months the first rate). Nothing to add up costs nothing.
+  const known = list.length === 0 || list.every((m) => m && m.costs_mmk !== null && m.costs_mmk !== undefined);
   const costs = known ? sum('costs_mmk') : null;
   const moneyIn = sum('money_in_mmk');
   return {
@@ -77,7 +78,7 @@ export function chartSubtitle(months, hasRate) {
   if (!hasRate) return 'Millions of kyat. Set a rate to see costs and profit.';
   if (list.length === 0) return 'Millions of kyat.';
   const known = list.filter((m) => m.profit_mmk !== null && m.profit_mmk !== undefined);
-  if (known.length < list.length) return 'Millions of kyat. Months before the first rate show no costs.';
+  if (known.length < list.length) return 'Millions of kyat.';   // some month has no profit figure: claim nothing about profit
   const losses = known.filter((m) => num(m.profit_mmk) < 0).length;
   if (losses === 1) return 'Millions of kyat. One month made a loss.';
   if (losses > 1) return `Millions of kyat. ${losses} months made a loss.`;

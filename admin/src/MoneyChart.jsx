@@ -46,12 +46,12 @@ export default function MoneyChart({ months, hasRate }) {
                   aria-label={title}
                   className="flex-1 min-w-0 p-0 border-0 bg-transparent cursor-default rounded-sm flex flex-col items-center gap-1.5 hover:bg-hover focus-visible:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade"
                 >
-                  <div className="w-full flex items-end justify-center gap-0.5" style={{ height: PLOT_HEIGHT }}>
-                    <div className="w-[38%] max-w-[18px] bg-chart-1 rounded-t-[4px]" style={{ height: `${barPercent(m.money_in_mmk, top)}%`, minHeight: num(m.money_in_mmk) > 0 ? 2 : 0 }} />
+                  <span className="w-full flex items-end justify-center gap-0.5" style={{ height: PLOT_HEIGHT }}>
+                    <span className="block w-[38%] max-w-[18px] bg-chart-1 rounded-t-[4px]" style={{ height: `${barPercent(m.money_in_mmk, top)}%`, minHeight: num(m.money_in_mmk) > 0 ? 2 : 0 }} />
                     {hasRate && (
-                      <div className="w-[38%] max-w-[18px] bg-chart-2 rounded-t-[4px]" style={{ height: `${barPercent(costOf(m), top)}%`, minHeight: costOf(m) > 0 ? 2 : 0 }} />
+                      <span className="block w-[38%] max-w-[18px] bg-chart-2 rounded-t-[4px]" style={{ height: `${barPercent(costOf(m), top)}%`, minHeight: costOf(m) > 0 ? 2 : 0 }} />
                     )}
-                  </div>
+                  </span>
                   <span className="text-[10px] sm:text-xs font-semibold text-muted">{monthShort(m.month)}</span>
                 </button>
               );

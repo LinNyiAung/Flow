@@ -47,6 +47,7 @@ function PaymentRow({ p, onEdit, onRemove }) {
           </span>
         ) : (
           <div className="flex flex-col items-end gap-1">
+            <Badge tone={badge.tone}>{badge.text}</Badge>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <input
                 type="text"
