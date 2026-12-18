@@ -449,7 +449,7 @@ const PlansSettings = ({ token, adminRole }) => {
     <div className="animate-slideIn flex flex-col gap-2">
       <div className="mb-4">
         <PageHeader
-          group="Money"
+          group="App"
           title="Plans"
           description={writable
             ? 'What each plan includes, how often each AI feature can be used, the monthly AI cost cap and the prices'

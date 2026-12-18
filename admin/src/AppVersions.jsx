@@ -203,7 +203,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
     if (formIncomplete) return;
     setSaving(true);
     try {
-      // Empty fields are sent as null Ã¢â‚¬â€ the server clears them on update.
+      // Empty fields are sent as null — the server clears them on update.
       const minSupported = form.min_supported_version.trim() || null;
       const releaseNotes = form.release_notes.trim() || null;
       if (editingVersion) {
@@ -337,7 +337,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
     <div className="animate-slideIn flex flex-col gap-6">
       <PageHeader
         group="App"
-        title="App Version Management"
+        title="App versions"
         description={`Control app versions and force-update enforcement${!writable ? ' (read-only)' : ''}`}
         actions={writable && (
           <Button variant="primary" icon={Plus} onClick={openCreate}>Publish New Version</Button>
@@ -363,7 +363,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
         <AlertCircle size={17} aria-hidden="true" className="flex-shrink-0 mt-0.5" />
         <div className="min-w-0">
           <strong>How it works:</strong> On startup the app checks all <em>active</em> versions for its platform (plus "All Platforms").
-          A user is <strong>forced</strong> to update if <em>any</em> active version newer than theirs is marked <strong>Forced</strong> â€” even when a newer optional version also exists â€”
+          A user is <strong>forced</strong> to update if <em>any</em> active version newer than theirs is marked <strong>Forced</strong> — even when a newer optional version also exists —
           or if they are below the highest <strong>Min Supported Version</strong> among active versions{effectiveMin ? <> (currently <strong>v{effectiveMin}</strong>)</> : null}.
           Inactive versions are ignored entirely.
         </div>
@@ -467,7 +467,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
                   </div>
                   <DownloadLink url={v.download_url} />
                   <div className="text-xs text-muted break-words">
-                    {publishedOn(v)}{v.created_by_email ? ` Â· ${v.created_by_email}` : ''}
+                    {publishedOn(v)}{v.created_by_email ? ` · ${v.created_by_email}` : ''}
                   </div>
                   {writable && <div className="flex justify-end border-t border-line-soft pt-2">{rowActions(v)}</div>}
                 </li>
@@ -578,7 +578,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
             <div className="bg-red-container text-red-deep rounded-xl p-3 flex items-start gap-2.5">
               <AlertCircle size={16} aria-hidden="true" className="text-red mt-0.5 flex-shrink-0" />
               <p className="m-0 text-xs">
-                <strong>Warning:</strong> Force update will block all users on versions older than this one from using the app â€” even if a newer optional version exists. Use only for critical security fixes or breaking changes.
+                <strong>Warning:</strong> Force update will block all users on versions older than this one from using the app — even if a newer optional version exists. Use only for critical security fixes or breaking changes.
               </p>
             </div>
           )}
