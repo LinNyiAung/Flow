@@ -55,7 +55,7 @@ const BannerPreview = ({ lang, style, text, linkUrl, label }) => (
 );
 
 const Row = ({ a, status, writable, onEdit, onDelete }) => (
-  <div className="p-4 border-t border-line-soft first:border-t-0 ">
+  <div className="p-4 border-t border-line-soft first:border-t-0">
     <div className="flex items-start justify-between gap-3 mb-3">
       <div className="min-w-0 text-xs text-muted break-words">
         <span className="font-bold text-body">{fmtWhen(a.starts_at)}</span> to <span className="font-bold text-body">{fmtWhen(a.ends_at)}</span>

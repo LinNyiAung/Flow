@@ -191,7 +191,7 @@ const Broadcast = ({ token, writable }) => {
       )}
 
       {stats && (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
           {STAT_CARDS.map((stat) => (
             <StatCard key={stat.label} label={stat.label} value={fmtNum(stats[stat.key])} note={`${fmtNum(stats[stat.pushKey])} with push`} />
           ))}

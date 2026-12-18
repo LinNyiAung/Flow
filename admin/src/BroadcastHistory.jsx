@@ -28,7 +28,7 @@ function ScheduledRow({ row, writable, onCancel }) {
           <div className="text-xs text-muted mt-1 break-all">by {row.created_by_email}</div>
         </div>
         {writable && (
-          <Button size="sm" onClick={() => onCancel(row)}>Cancel</Button>
+          <Button size="sm" variant="danger" onClick={() => onCancel(row)}>Cancel</Button>
         )}
       </div>
     </li>
