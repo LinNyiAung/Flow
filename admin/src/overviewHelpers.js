@@ -40,6 +40,30 @@ export const activeSubLine = (active7, totalUsers, activeToday) => {
   return `${fmtPct((num(active7) / total) * 100)} of all users · ${today}`;
 };
 
+/** Dollars as text: "$186.40"; a tiny non-zero amount keeps four decimals so it never shows as "$0.00". */
+export const fmtUsd = (v) => {
+  const n = num(v);
+  const digits = n > 0 && n < 0.01 ? 4 : 2;
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+};
+
+/** "About $0.044 per active user"; null (leave it out) when the cost is missing or nobody was active. */
+export const costPerUserLine = (costUsd, activeUsers) => {
+  if (costUsd == null || costUsd === '' || !Number.isFinite(Number(costUsd))) return null;
+  const active = num(activeUsers);
+  if (active <= 0) return null;
+  const per = Number(costUsd) / active;
+  const text = per > 0 && per < 0.001 ? per.toFixed(4) : per.toFixed(3);
+  return `About $${text} per active user`;
+};
+
+/** The start of the current month on the Yangon clock (UTC+6:30, no daylight saving) as an ISO time. */
+export const yangonMonthStartIso = (now = new Date()) => {
+  const OFFSET = 6.5 * 3600000;
+  const shifted = new Date(now.getTime() + OFFSET);
+  return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), 1) - OFFSET).toISOString();
+};
+
 /** "Plus 842 · Pro 284". */
 export const paidSubLine = (plus, pro) => `Plus ${fmtCount(plus)} · Pro ${fmtCount(pro)}`;
 

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   activeSubLine, axisLabels, beforeLastN, chartAriaLabel, chartSubtitle, chartWindow, fmtCount, fmtIsoDay, fmtPct,
-  joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts,
+  joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts, costPerUserLine, fmtUsd, yangonMonthStartIso,
 } from './overviewHelpers';
 
 const series = (counts) => counts.map((count, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, count }));
@@ -52,6 +52,33 @@ describe('KPI sub-lines', () => {
   });
   it('drops the share when there are no users', () => {
     expect(activeSubLine(0, 0, 0)).toBe('0 today');
+  });
+});
+
+describe('AI cost helpers', () => {
+  it('gives the cost per active user', () => {
+    expect(costPerUserLine(186.4, 4215)).toBe('About $0.044 per active user');
+    expect(costPerUserLine('12', 3)).toBe('About $4.000 per active user');
+    expect(costPerUserLine(1, 4215)).toBe('About $0.0002 per active user');
+  });
+  it('leaves the line out with 0 active users or a missing cost', () => {
+    expect(costPerUserLine(186.4, 0)).toBeNull();
+    expect(costPerUserLine(186.4, undefined)).toBeNull();
+    expect(costPerUserLine(undefined, 10)).toBeNull();
+    expect(costPerUserLine(null, 10)).toBeNull();
+    expect(costPerUserLine('abc', 10)).toBeNull();
+  });
+  it('formats dollars', () => {
+    expect(fmtUsd(186.4)).toBe('$186.40');
+    expect(fmtUsd(1234.5)).toBe('$1,234.50');
+    expect(fmtUsd(0)).toBe('$0.00');
+    expect(fmtUsd(0.0042)).toBe('$0.0042');
+  });
+  it('finds the start of the month in Yangon time', () => {
+    // 20 Dec 2026 noon UTC -> month starts 1 Dec 00:00 Yangon = 30 Nov 17:30 UTC
+    expect(yangonMonthStartIso(new Date('2026-12-20T12:00:00Z'))).toBe('2026-11-30T17:30:00.000Z');
+    // 31 Dec 18:00 UTC is already 1 Jan 00:30 in Yangon
+    expect(yangonMonthStartIso(new Date('2026-12-31T18:00:00Z'))).toBe('2026-12-31T17:30:00.000Z');
   });
 });
 

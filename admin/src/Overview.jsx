@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { getAiUsageStats } from './api';
 import { ArrowUpCircle, ChevronRight } from 'lucide-react';
 import Trends from './Trends';
 import { Card, PageHeader, ReloadButton, Segmented, Skeleton } from './kit';
-import { activeSubLine, fmtCount, fmtPct, joinedSubLine, paidSubLine, planMix } from './overviewHelpers';
+import {
+  activeSubLine, costPerUserLine, fmtCount, fmtPct, fmtUsd, joinedSubLine, paidSubLine, planMix, yangonMonthStartIso,
+} from './overviewHelpers';
 import { fmtYangonDay, greetingFor, yangonHour } from './yangonTime';
 
 const KPI_GRID = 'grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-4';
@@ -63,7 +66,16 @@ function PlanMixCard({ stats, systemStats }) {
 export default function Overview({ token, stats, systemStats, loading, adminName, onReload, onOpenRequests }) {
   const [range, setRange] = useState(30);        // chart window: 7, 30 or 90 days
   const [reloadKey, setReloadKey] = useState(0);   // tells the chart to fetch again when Reload is pressed
+  const [aiCost, setAiCost] = useState(null);   // this month's AI cost in USD; null (card left out) if it can't be read
   const hasData = Boolean(stats && systemStats);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getAiUsageStats(token, yangonMonthStartIso(), controller.signal)
+      .then((res) => setAiCost(Number.isFinite(Number(res?.total_cost_usd)) && res?.total_cost_usd != null ? Number(res.total_cost_usd) : null))
+      .catch((err) => { if (err?.name !== 'AbortError') setAiCost(null); });
+    return () => controller.abort();
+  }, [token, reloadKey]);
   const reload = () => { setReloadKey((n) => n + 1); onReload(); };
   const header = (
     <PageHeader
@@ -124,7 +136,7 @@ export default function Overview({ token, stats, systemStats, loading, adminName
         </div>
       </div>
 
-      <div className={KPI_GRID}>
+      <div className={aiCost == null ? KPI_GRID : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 md:gap-4'}>
         <Kpi label="Total users" value={fmtCount(stats.total_users)} note={joinedSubLine(stats.new_users_last_30_days, 30)} />
         <Kpi
           label="Active in 7 days"
@@ -132,6 +144,9 @@ export default function Overview({ token, stats, systemStats, loading, adminName
           note={activeSubLine(stats.active_users_last_7_days, stats.total_users, systemStats.active_users_today)}
         />
         <Kpi label="Paid users" value={fmtCount(stats.paid_users)} note={paidSubLine(stats.plus_users, stats.pro_users)} />
+        {aiCost != null && (
+          <Kpi label="AI cost this month" value={fmtUsd(aiCost)} note={costPerUserLine(aiCost, stats.active_users_last_7_days)} />
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
@@ -143,18 +158,16 @@ export default function Overview({ token, stats, systemStats, loading, adminName
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="In the app">
-          <div className="grid grid-cols-2 gap-5">
-            {[{ label: 'Transactions', value: stats.total_transactions }, { label: 'Goals', value: stats.total_goals }].map((r) => (
-              <div key={r.label} className="flex flex-col gap-1 min-w-0">
-                <div className="text-[13px] font-semibold text-body">{r.label}</div>
-                <div className="text-[28px] leading-tight font-extrabold tracking-[-0.5px] text-ink tabular-nums break-words">{fmtCount(r.value)}</div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
+      <Card title="In the app">
+        <div className="grid grid-cols-2 gap-5">
+          {[{ label: 'Transactions', value: stats.total_transactions }, { label: 'Goals', value: stats.total_goals }].map((r) => (
+            <div key={r.label} className="flex flex-col gap-1 min-w-0">
+              <div className="text-[13px] font-semibold text-body">{r.label}</div>
+              <div className="text-[28px] leading-tight font-extrabold tracking-[-0.5px] text-ink tabular-nums break-words">{fmtCount(r.value)}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }

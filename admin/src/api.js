@@ -310,6 +310,10 @@ export const setRate = (token, mmkPerUsd, fromMonth) =>
 export const getTrends = (token, days, signal) =>
   apiRequest('/api/admin/stats/trends', { token, params: { days }, signal });
 
+/** AI usage totals from `start` (an ISO time) on; readable by moderators. Resolves to { total_cost_usd, total_users, ... }. */
+export const getAiUsageStats = (token, start, signal) =>
+  apiRequest('/api/admin/ai-usage/stats', { token, params: { start_date: start }, signal });
+
 // ─── Activity logs (super admin) ──────────────────────────────────────────────
 export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });
 export const getAdminLogFilters = (token) => apiRequest('/api/admin/logs/filters', { token });
