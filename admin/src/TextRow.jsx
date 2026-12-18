@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { Save, RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { RotateCcw, AlertCircle, AlertTriangle } from 'lucide-react';
 import { apiRequest, errorMessage, ApiError } from './api';
 import { ConfirmDialog } from './ui';
 import { Badge, Button, textAreaClass } from './kit';
 import { Counter } from './AppControlParts';
+import { languagesText, editorId } from './textsShared';
 
 export const MAX_TEXT = 1000;
 const LANGS = [
@@ -19,14 +20,18 @@ const detailMessage = (err) => {
 };
 const isConflict = (err) => err instanceof ApiError && err.status === 409;
 
-/** One language of one text: the editor, its default, and Save / Reset. */
-const LangEditor = ({ textKey, lang, label, def, override, writable, token, onChanged, onReload }) => {
+/**
+ * One language of one text: the editor and its default. It keeps its own draft and talks to the server one language
+ * at a time (the version check and the 409 conflict flow are unchanged). The page's "Save N changes" and the row's
+ * Reset reach it through `registry`: it lists itself there with `save` / `reset` and tells the page when it holds an
+ * unsaved edit.
+ */
+const LangEditor = ({ textKey, area, lang, label, def, override, writable, token, registry, onChanged, onReload }) => {
   const current = override ? override.text : def;
   const [value, setValue] = useState(current);
   const [base, setBase] = useState(current); // what the box held when it was last in step with the server
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);   // { message, conflict }
-  const [confirming, setConfirming] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [reloaded, setReloaded] = useState(false); // after a conflict the page refetched: show the server's text next to the draft
 
@@ -39,6 +44,7 @@ const LangEditor = ({ textKey, lang, label, def, override, writable, token, onCh
   const dirty = value !== current;
   const tooLong = value.length > MAX_TEXT;
   const path = `/api/admin/texts/${encodeURIComponent(textKey)}/${lang}`;
+  const id = editorId(textKey, lang);
 
   const save = async () => {
     setBusy(true);
@@ -63,17 +69,25 @@ const LangEditor = ({ textKey, lang, label, def, override, writable, token, onCh
     setError(null);
     try {
       await apiRequest(path, { token, method: 'DELETE', params: { version: override.version } });
-      setConfirming(false);
       setValue(def);
       setReloaded(false);
       onChanged(lang, null);
     } catch (err) {
-      setConfirming(false);
       setError({ message: detailMessage(err), conflict: isConflict(err) });
     } finally {
       setBusy(false);
     }
   };
+
+  // The latest save / reset, for the page's "Save N changes" and the row's Reset.
+  useEffect(() => {
+    registry.savers.set(id, { area, save, reset, dirty: dirty && !tooLong, hasOverride: !!override });
+  });
+  useEffect(() => () => { registry.savers.delete(id); }, [registry, id]);
+  useEffect(() => {
+    registry.onDirty(id, area, dirty && !tooLong);
+    return () => registry.onDirty(id, area, false);
+  }, [registry, id, area, dirty, tooLong]);
 
   // Refetch after a conflict. The draft stays; the server's current text is shown beside it so the redo is deliberate.
   const reloadText = async () => {
@@ -88,25 +102,22 @@ const LangEditor = ({ textKey, lang, label, def, override, writable, token, onCh
     }
   };
 
-  const id = `text-${textKey}-${lang}`;
   return (
-    <div className="min-w-0">
-      <div className="flex items-center gap-2 mb-1.5">
-        <label htmlFor={id} className="text-xs font-bold text-body">{label}</label>
-        {override && <Badge tone="gold">Changed</Badge>}
-      </div>
-      <textarea id={id} lang={lang} rows={3} value={value} readOnly={!writable || busy}
-        onChange={(e) => setValue(e.target.value)} className={textAreaClass} />
-      <Counter value={value} max={MAX_TEXT} />
+    <div className="min-w-0 flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-xs font-bold text-body">{label}</label>
+      <textarea id={id} lang={lang} rows={2} value={value} readOnly={!writable || busy}
+        aria-invalid={tooLong ? 'true' : undefined}
+        onChange={(e) => setValue(e.target.value)} className={`${textAreaClass} !min-h-[64px]`} />
+      {value.length >= MAX_TEXT - 100 && <Counter value={value} max={MAX_TEXT} />}
 
       {override && (
-        <div className="mt-2 text-xs text-muted leading-normal">
+        <div className="text-xs text-muted leading-normal">
           <b className="font-bold text-body">Default: </b>
           <span lang={lang} className="whitespace-pre-wrap break-words">{def}</span>
         </div>
       )}
       {override?.invalid && (
-        <div role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-gold">
+        <div role="alert" className="flex items-start gap-1.5 text-xs text-gold">
           <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
           <span className="min-w-0 break-words">
             Your edit no longer fits this text ({override.invalid}); the default is used. Fix it and save, or reset.
@@ -114,20 +125,14 @@ const LangEditor = ({ textKey, lang, label, def, override, writable, token, onCh
         </div>
       )}
       {reloaded && dirty && (
-        <div className="mt-2 px-3 py-2.5 bg-gold-container rounded-xl text-xs text-gold">
+        <div className="px-3 py-2.5 bg-gold-container rounded-xl text-xs text-gold">
           <div className="font-bold mb-1">Someone else changed this. The text on the server now (your typing is kept above):</div>
           <div lang={lang} className="whitespace-pre-wrap break-words text-ink">{current}</div>
         </div>
       )}
-      {override?.default_changed && !override.invalid && (
-        <div className="mt-2 flex items-start gap-1.5 text-xs text-gold">
-          <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
-          <span>Default changed since your edit. Check that your text still fits.</span>
-        </div>
-      )}
 
       {error && (
-        <div role="alert" className="mt-2 px-3 py-2.5 bg-red-container rounded-xl text-xs text-red-deep">
+        <div role="alert" className="px-3 py-2.5 bg-red-container rounded-xl text-xs text-red-deep">
           <div className="flex items-start gap-1.5 min-w-0">
             <AlertCircle size={14} aria-hidden="true" className="flex-shrink-0 mt-px text-red" />
             <span className="min-w-0 break-words">{error.message}</span>
@@ -139,55 +144,68 @@ const LangEditor = ({ textKey, lang, label, def, override, writable, token, onCh
           )}
         </div>
       )}
+    </div>
+  );
+};
 
-      {writable && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button variant="primary" size="sm" icon={busy ? undefined : Save} busy={busy} onClick={save} disabled={!dirty || tooLong}>
-            Save
+const TextRow = ({ item, writable, token, registry, onChanged, onReload }) => {
+  const [confirming, setConfirming] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const editedLangs = LANGS.filter((l) => item.override?.[l.id]).map((l) => l.id);
+  const changed = editedLangs.length > 0;
+  const defaultChanged = LANGS.some((l) => item.override?.[l.id]?.default_changed && !item.override[l.id].invalid);
+
+  // One Reset for the text: it removes the edit in each language that has one (a request per language).
+  const resetRow = async () => {
+    setResetting(true);
+    for (const lang of editedLangs) {
+      await registry.savers.get(editorId(item.key, lang))?.reset();
+    }
+    setResetting(false);
+    setConfirming(false);
+  };
+
+  return (
+    <div className="py-4 border-b border-line-soft last:border-b-0 flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <code className="inline-block max-w-full font-mono text-xs text-body bg-page border border-line-soft px-1.5 py-0.5 rounded-md break-all">{item.key}</code>
+        {changed && <Badge tone="gold">Changed</Badge>}
+        {defaultChanged && <span title="Check that your text still fits."><Badge tone="gold">Default changed since your edit</Badge></span>}
+        <span className="flex-1" />
+        {writable && changed && (
+          <Button variant="ghost" size="sm" icon={RotateCcw} onClick={() => setConfirming(true)} disabled={resetting}
+            aria-label={`Reset ${item.key} to the default`}>
+            Reset
           </Button>
-          {override && (
-            <Button size="sm" icon={RotateCcw} onClick={() => setConfirming(true)} disabled={busy}>
-              Reset
-            </Button>
-          )}
-          {dirty && !busy && <span className="text-xs text-muted">Unsaved</span>}
-        </div>
-      )}
+        )}
+      </div>
+      <div className="text-xs text-muted">
+        {item.placeholders.length
+          ? `Must keep: ${item.placeholders.map((p) => `{${p}}`).join(', ')}`
+          : 'No placeholders'}
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {LANGS.map((l) => (
+          <LangEditor key={l.id} textKey={item.key} area={item.area} lang={l.id} label={l.label}
+            def={item.default[l.id] ?? ''} override={item.override?.[l.id] ?? null}
+            writable={writable} token={token} registry={registry}
+            onChanged={(lang, ov) => onChanged(item.key, lang, ov)}
+            onReload={() => onReload()} />
+        ))}
+      </div>
 
       {confirming && (
         <ConfirmDialog
           title="Reset to the default?"
           confirmLabel="Reset"
-          busy={busy}
+          busy={resetting}
           onCancel={() => setConfirming(false)}
-          onConfirm={reset}
-          message={`Your ${label} text for ${textKey} is removed and the built-in default is used again.`}
+          onConfirm={resetRow}
+          message={`Your ${languagesText(editedLangs)} text for ${item.key} is removed and the built-in default is used again.`}
         />
       )}
     </div>
   );
 };
-
-const TextRow = ({ item, writable, token, onChanged, onReload }) => (
-  <div className="p-5 border-b border-line-soft last:border-b-0">
-    <div className="mb-3 min-w-0">
-      <code className="inline-block max-w-full font-mono text-xs text-body bg-page border border-line-soft px-1.5 py-0.5 rounded-md break-all">{item.key}</code>
-      <div className="mt-1.5 text-xs text-muted">
-        {item.area} · {item.placeholders.length
-          ? `Must keep: ${item.placeholders.map((p) => `{${p}}`).join(', ')}`
-          : 'No placeholders'}
-      </div>
-    </div>
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      {LANGS.map((l) => (
-        <LangEditor key={l.id} textKey={item.key} lang={l.id} label={l.label}
-          def={item.default[l.id] ?? ''} override={item.override?.[l.id] ?? null}
-          writable={writable} token={token}
-          onChanged={(lang, ov) => onChanged(item.key, lang, ov)}
-          onReload={() => onReload()} />
-      ))}
-    </div>
-  </div>
-);
 
 export default TextRow;
