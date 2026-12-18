@@ -397,6 +397,14 @@ export const updateCategory = (token, id, body) =>
 export const reorderCategories = (token, body) =>
   apiRequest('/api/admin/categories/order', { token, method: 'PUT', body });
 
+// ─── People search ────────────────────────────────────────────────────────────
+/**
+ * Up to `limit` people whose name or email fits `query`: the same request, with the same parameter names, as the
+ * Users list (GET /api/admin/users with search/sort/skip/limit). Used by the Ctrl K search.
+ */
+export const searchUsers = (token, query, signal, limit = 8) =>
+  apiRequest('/api/admin/users', { token, params: { search: query, sort: 'newest', skip: 0, limit }, signal });
+
 // ─── Roles ────────────────────────────────────────────────────────────────────
 /** admin and super_admin can make changes; moderators are read-only. */
 export const canWrite = (role) => role === 'admin' || role === 'super_admin';

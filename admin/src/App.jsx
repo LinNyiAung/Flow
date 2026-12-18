@@ -1,10 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Users, Shield, BarChart3, Activity, Search, LogOut, TrendingUp,
-  AlertCircle, Crown, Zap, Eye, Trash2, RefreshCw, Calendar,
-  DollarSign, Target, Send, Menu, X, Settings, Lock, User, MessageSquare,
-  Smartphone, Plus, Edit2, ToggleLeft, ToggleRight, Download, CheckCircle,
-  AlertTriangle, Globe, Apple, ExternalLink, Bot, Layers, ArrowUpCircle, SlidersHorizontal, Languages, Gauge, Wallet, Smile, Tags
+  Users, Activity, Search, TrendingUp, AlertCircle, Crown, Zap, Eye, RefreshCw,
+  DollarSign, Target, CheckCircle, Clock, ArrowUpCircle,
 } from 'lucide-react';
 import AIUsageStats from './AIUsageStats';
 import AISettings from './AISettings';
@@ -31,11 +28,21 @@ import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
   canWrite, isSuperAdmin,
 } from './api';
-import { PLANS, PLAN_BADGE, planLabel } from './planLabels';
+import { PLAN_BADGE, planLabel } from './planLabels';
+import { Button, ErrorState, TextField } from './kit';
+import { navFor, allPages } from './nav';
+import { shortcutLabel } from './search';
+import { useTheme } from './theme';
+import { AuthPage } from './shell/AuthPage';
+import { BrandMark } from './shell/BrandMark';
+import { Sidebar } from './shell/Sidebar';
+import { PhoneTopBar, PhoneMenu } from './shell/PhoneTopBar';
+import { SearchPalette } from './shell/SearchPalette';
 
 const enc = encodeURIComponent;
 const USERS_PAGE_SIZE = 50;
 const fmtNum = (v) => (Number(v) || 0).toLocaleString();
+const SHORTCUT = shortcutLabel(typeof navigator === 'undefined' ? '' : navigator.platform);
 
 // ─── API Service ──────────────────────────────────────────────────────────────
 const api = {
@@ -75,71 +82,55 @@ const LoginPage = ({ onLogin, notice }) => {
     }
   };
 
+  if (forgot) {
+    return (
+      <ForgotPassword
+        initialEmail={email}
+        onDone={(e, message) => { setEmail(e); setPassword(''); setError(''); setResetNotice(message); setForgot(false); }}
+        onBack={(e) => { setEmail(e); setForgot(false); }}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-700 flex items-center justify-center font-sans relative overflow-hidden text-slate-200 p-4">
-      <div className="absolute top-[10%] left-[5%] w-[300px] md:w-[500px] h-[300px] md:h-[500px] rounded-full bg-blue-500/15 blur-[60px] animate-float" />
-      <div className="absolute bottom-[10%] right-[5%] w-[250px] md:w-[400px] h-[250px] md:h-[400px] rounded-full bg-purple-500/15 blur-[60px] animate-float-reverse" />
-
-      <div className="bg-slate-900/70 backdrop-blur-xl rounded-3xl p-8 md:p-12 w-full max-w-md shadow-2xl border border-white/10 relative z-10 animate-slideUp">
-        <div className="w-[72px] h-[72px] bg-gradient-to-br from-blue-500 to-violet-500 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg shadow-blue-500/30">
-          <Shield size={36} className="text-white" strokeWidth={2.5} />
-        </div>
-        <h1 className="text-3xl font-bold text-center mb-2 bg-gradient-to-br from-slate-100 to-slate-300 bg-clip-text text-transparent tracking-tight">
-          Admin Portal
-        </h1>
-        <p className="text-center text-slate-400 text-[15px] mb-8 font-medium">Flow Finance Admin Dashboard</p>
-
-        {forgot ? (
-          <ForgotPassword
-            initialEmail={email}
-            onDone={(e, message) => { setEmail(e); setPassword(''); setError(''); setResetNotice(message); setForgot(false); }}
-            onBack={(e) => { setEmail(e); setForgot(false); }}
-          />
-        ) : (<>
-        {resetNotice && !error ? (
-          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 mb-6 flex items-center gap-3 animate-slideUp">
-            <CheckCircle size={18} className="text-emerald-400 flex-shrink-0" />
-            <span className="text-emerald-300 text-sm">{resetNotice}</span>
-          </div>
-        ) : notice && !error && (
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 mb-6 flex items-center gap-3 animate-slideUp">
-            <AlertCircle size={18} className="text-amber-500" />
-            <span className="text-amber-300 text-sm">{notice}</span>
-          </div>
-        )}
-
-        {error && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 mb-6 flex items-center gap-3 animate-slideUp">
-            <AlertCircle size={18} className="text-red-500 flex-shrink-0" />
-            <span className="text-red-300 text-sm">{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label className="block text-slate-300 text-sm font-semibold mb-2 tracking-wide">Email Address</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required
-              className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all duration-200 focus:border-blue-500 focus:bg-slate-800/80" />
-          </div>
-          <div>
-            <label className="block text-slate-300 text-sm font-semibold mb-2 tracking-wide">Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required
-              className="w-full px-4 py-3.5 bg-slate-800/50 border border-slate-600/30 rounded-xl text-slate-100 text-[15px] outline-none transition-all duration-200 focus:border-blue-500 focus:bg-slate-800/80" />
-            <div className="mt-2 text-right">
-              <button type="button" onClick={() => { setError(''); setResetNotice(''); setForgot(true); }}
-                className="text-sm text-blue-400 hover:text-blue-300 transition-colors cursor-pointer">
-                Forgot password?
-              </button>
-            </div>
-          </div>
-          <button type="submit" disabled={loading}
-            className={`w-full py-4 rounded-xl text-white text-base font-semibold transition-all duration-300 shadow-lg tracking-wide ${loading ? 'bg-slate-600 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-violet-500 hover:-translate-y-0.5 hover:shadow-blue-500/40 shadow-blue-500/30 cursor-pointer'}`}>
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
-        </>)}
+    <AuthPage>
+      <div className="flex flex-col items-center gap-3 text-center">
+        <BrandMark size={56} />
+        <h1 className="m-0 text-2xl font-extrabold tracking-tight text-ink">Toe Pwar Admin</h1>
+        <p className="m-0 text-sm text-muted">Sign in to manage the app.</p>
       </div>
-    </div>
+
+      {resetNotice && !error ? (
+        <div role="status" className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl bg-jade-container text-jade text-[13px] font-medium leading-normal">
+          <CheckCircle size={17} aria-hidden="true" className="flex-shrink-0 mt-px" />
+          <div className="min-w-0 break-words">{resetNotice}</div>
+        </div>
+      ) : notice && !error && (
+        <div role="status" className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl bg-gold-container text-gold text-[13px] font-medium leading-normal">
+          <Clock size={17} aria-hidden="true" className="flex-shrink-0 mt-px" />
+          <div className="min-w-0 break-words">{notice}</div>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl bg-red-container text-red-deep text-[13px] font-medium leading-normal">
+          <AlertCircle size={17} aria-hidden="true" className="flex-shrink-0 mt-px text-red" />
+          <div className="min-w-0 break-words">{error}</div>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4 m-0">
+        <TextField label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
+        <TextField label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+        <button type="button" onClick={() => { setError(''); setResetNotice(''); setForgot(true); }}
+          className="self-end -mt-2 bg-transparent border-0 p-0 text-[13px] font-bold text-jade hover:text-jade-deep cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade">
+          Forgot password?
+        </button>
+        <Button type="submit" variant="primary" busy={loading} className="w-full !h-12 text-[15px] !font-bold">
+          {loading ? 'Signing in...' : 'Sign in'}
+        </Button>
+      </form>
+    </AuthPage>
   );
 };
 
@@ -148,7 +139,7 @@ const LoginPage = ({ onLogin, notice }) => {
 // Tabs whose data is loaded by the Dashboard itself (others load their own).
 const DASHBOARD_DATA_TABS = ['overview', 'users'];
 
-const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) => {
+const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, themeChoice, onThemeChange }) => {
   const [activeTab, setActiveTab] = useState('overview');
   const [refreshKey, setRefreshKey] = useState(0);
   const [badgeKey, setBadgeKey] = useState(0);   // bumps the sidebar count only, so a list keeps its loaded pages
@@ -164,7 +155,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
   const [statusDraft, setStatusDraft] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
   const [selectedUser, setSelectedUser] = useState(null);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);       // the phone menu
+  const [searchOpen, setSearchOpen] = useState(false);    // Ctrl K search
   const notify = useNotify();
   const [pendingRequests, setPendingRequests] = useState(0);  // count shown on the Upgrade Requests sidebar item
 
@@ -275,7 +267,21 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
     }
   };
 
-  const handleNavClick = (tabId) => { setActiveTab(tabId); setIsSidebarOpen(false); };
+  const handleNavClick = (tabId) => { setActiveTab(tabId); setMenuOpen(false); };
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+
+  // Ctrl K (⌘ K on a Mac) opens or closes the search from anywhere.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const showUser = (user) => setSelectedUser(user);
 
@@ -303,119 +309,36 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
     catch (error) { notify('error', errorMessage(error, 'Failed to load the user')); }
   };
 
-  const navItems = [
-    { id: 'overview', icon: BarChart3, label: 'Overview' },
-    { id: 'users', icon: Users, label: 'Users' },
-    { id: 'broadcast', icon: Send, label: 'Broadcast' },
-    { id: 'app-versions', icon: Smartphone, label: 'App Versions' },
-    { id: 'ai-usage', icon: Zap, label: 'AI Usage & Costs' },
-    { id: 'ai', icon: Bot, label: 'AI Providers' },
-    { id: 'plans', icon: Layers, label: 'Plans' },
-    { id: 'app-control', icon: SlidersHorizontal, label: 'App control' },
-    { id: 'texts', icon: Languages, label: 'Texts' },
-    { id: 'categories', icon: Tags, label: 'Categories' },
-    { id: 'ko-toe-pwar', icon: Smile, label: 'Ko Toe Pwar' },
-    { id: 'numbers', icon: Gauge, label: 'Numbers & times' },
-    { id: 'upgrade-requests', icon: ArrowUpCircle, label: 'Upgrade Requests', badge: pendingRequests },
-    { id: 'feedback', icon: MessageSquare, label: 'Feedback' },
-    { id: 'settings', icon: Settings, label: 'Settings' },
-    ...(isSuper ? [
-      { id: 'money', icon: Wallet, label: 'Money' },
-      { id: 'admins', icon: Shield, label: 'Admins' },
-      { id: 'logs', icon: Activity, label: 'Activity Logs' },
-    ] : []),
-  ];
+  const groups = useMemo(() => navFor(admin.role), [admin.role]);
+  const pages = useMemo(() => allPages(admin.role), [admin.role]);
+  const pageTitle = pages.find((p) => p.id === activeTab)?.label ?? '';
+  const badges = { 'upgrade-requests': pendingRequests };
 
   const users = usersState.items;
   const usersLoading = activeTab === 'users' && loading;
   const adminName = admin.name || admin.email || 'Admin';
-  const roleLabel = String(admin.role || '').replace('_', ' ');
+
+  const navProps = {
+    groups, activeId: activeTab, badges, admin, themeChoice, onThemeChange,
+    onNavigate: handleNavClick, onOpenSearch: () => setSearchOpen(true), shortcut: SHORTCUT,
+    onSignOut: () => onLogout(),
+  };
 
   return (
-    <div className="min-h-screen bg-[#0A0F1E] font-sans text-slate-200">
+    <div className="min-h-screen bg-page font-sans text-ink">
 
-      {/* Mobile Header */}
-      <div className="md:hidden flex items-center justify-between p-4 bg-slate-900 border-b border-white/5 sticky top-0 z-30">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-violet-500 rounded-lg flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <Shield size={18} className="text-white" strokeWidth={2.5} />
-          </div>
-          <div className="text-base font-bold text-slate-100">Flow Finance</div>
-        </div>
-        <button onClick={() => setIsSidebarOpen(true)} className="p-2 text-slate-400 hover:text-white bg-slate-800/50 rounded-lg border border-white/5">
-          <Menu size={24} />
-        </button>
-      </div>
-
-      {isSidebarOpen && <div className="fixed inset-0 bg-black/60 z-40 md:hidden backdrop-blur-sm animate-fadeIn" onClick={() => setIsSidebarOpen(false)} />}
-
-      {/* Sidebar */}
-      <div className={`fixed left-0 top-0 bottom-0 w-[280px] bg-gradient-to-b from-slate-900 to-slate-800 border-r border-white/5 p-8 flex flex-col z-50 transition-transform duration-300 ease-in-out ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
-        <button onClick={() => setIsSidebarOpen(false)} className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white md:hidden"><X size={20} /></button>
-
-        <div className="flex items-center gap-3 mb-10 pb-6 border-b border-white/10">
-          <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-violet-500 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <Shield size={24} className="text-white" strokeWidth={2.5} />
-          </div>
-          <div>
-            <div className="text-lg font-bold text-slate-100">Flow Finance</div>
-            <div className="text-xs text-slate-400 font-medium">Admin Portal</div>
-          </div>
-        </div>
-
-        <nav className="flex-1 space-y-1.5 overflow-y-auto">
-          {navItems.map(tab => (
-            <button key={tab.id} onClick={() => handleNavClick(tab.id)}
-              className={`w-full p-3.5 flex items-center gap-3 rounded-xl text-[15px] font-semibold transition-all duration-200 text-left ${
-                activeTab === tab.id
-                  ? 'bg-blue-500/15 border border-blue-500/30 text-blue-400'
-                  : 'bg-transparent border border-transparent text-slate-400 hover:bg-blue-500/10'
-              }`}>
-              <tab.icon size={20} />
-              <span className="flex-1">{tab.label}</span>
-              {tab.badge > 0 && (
-                <span aria-label={`${tab.badge} pending`} className="min-w-[22px] px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-900 text-xs font-bold text-center">
-                  {tab.badge > 99 ? '99+' : tab.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <div className="mt-4 pt-4 border-t border-white/5">
-          <div className="p-4 bg-slate-800/50 rounded-xl border border-white/5">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 bg-gradient-to-br from-violet-500 to-pink-500 rounded-lg flex items-center justify-center text-white font-bold shadow-sm">
-                {adminName.charAt(0).toUpperCase()}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-100 mb-0.5 truncate">{adminName}</div>
-                <div className="text-xs text-slate-400 capitalize flex items-center gap-1">
-                  {isSuper && <Crown size={12} className="text-amber-500" />}
-                  {roleLabel}
-                  {!writable && <span className="normal-case text-slate-500">· read-only</span>}
-                </div>
-              </div>
-            </div>
-            <button onClick={onLogout} className="w-full p-2.5 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-red-500/20 transition-colors">
-              <LogOut size={16} /> Sign Out
-            </button>
-          </div>
-        </div>
-      </div>
+      <PhoneTopBar title={pageTitle} onOpenMenu={() => setMenuOpen(true)} onOpenSearch={() => setSearchOpen(true)} />
+      <PhoneMenu open={menuOpen} onClose={closeMenu} {...navProps} />
+      <Sidebar {...navProps} />
+      <SearchPalette open={searchOpen} token={token} pages={pages} onClose={closeSearch} onOpenPage={handleNavClick} onOpenUser={openUser} />
 
       {/* Main Content */}
-      <div className="md:ml-[280px] p-4 md:p-10 transition-all duration-300">
-        <ErrorBoundary resetKey={activeTab}>
+      <div className="md:ml-[248px] min-w-0 px-4 py-4 md:px-10 md:py-8">
+        <div className="max-w-[1240px]">
+        <ErrorBoundary resetKey={activeTab} onGoHome={() => setActiveTab('overview')}>
 
         {tabError && (
-          <div className="mb-6 p-4 bg-red-500/5 border border-red-500/20 rounded-2xl flex flex-col md:flex-row md:items-center gap-3">
-            <AlertCircle size={20} className="text-red-400 flex-shrink-0" />
-            <div className="flex-1 text-sm text-red-300">{tabError}</div>
-            <button onClick={reload} className="px-4 py-2 bg-red-500/15 border border-red-500/30 rounded-lg text-red-300 text-sm font-semibold hover:bg-red-500/25 transition-colors flex items-center gap-2 self-start md:self-auto">
-              <RefreshCw size={14} /> Retry
-            </button>
-          </div>
+          <div className="mb-6"><ErrorState title={tabError} onRetry={reload} /></div>
         )}
 
         {/* Overview Tab */}
@@ -640,6 +563,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated }) =>
         {/* Broadcast Tab */}
         {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}
         </ErrorBoundary>
+        </div>
       </div>
 
       {/* User Detail Window */}
@@ -663,6 +587,8 @@ export default function AdminApp() {
   // Token whose validity has been confirmed with GET /api/admin/me this page load.
   const [verifiedToken, setVerifiedToken] = useState(null);
   const [notice, setNotice] = useState('');
+  // The one live theme subscription: "Match device" follows the computer on every screen, sign-in included.
+  const { choice: themeChoice, setChoice: setThemeChoice } = useTheme();
 
   // Any 401 from any request → session cleared (by the api helper) → back to login.
   useEffect(() => onUnauthorized(() => {
@@ -725,10 +651,15 @@ export default function AdminApp() {
 
   if (verifiedToken !== session.token) {
     return (
-      <div className="min-h-screen bg-[#0A0F1E] flex flex-col items-center justify-center gap-4 text-slate-400 font-sans">
-        <RefreshCw size={32} className="animate-spin text-blue-500" />
-        <div className="text-sm">Verifying session…</div>
-      </div>
+      <AuthPage footer={null}>
+        <div role="status" className="flex flex-col items-center gap-4 py-3">
+          <BrandMark size={56} />
+          <div className="w-40 h-1 rounded-sm bg-track overflow-hidden">
+            <div className="w-[45%] h-full rounded-sm bg-jade animate-pulse" />
+          </div>
+          <p className="m-0 text-sm font-semibold text-body">Checking your session…</p>
+        </div>
+      </AuthPage>
     );
   }
 
@@ -741,6 +672,8 @@ export default function AdminApp() {
           onLogout={handleLogout}
           onUpdateAdmin={handleUpdateAdmin}
           onTokenRotated={handleTokenRotated}
+          themeChoice={themeChoice}
+          onThemeChange={setThemeChoice}
         />
       </ConfirmProvider>
     </NoticeProvider>
