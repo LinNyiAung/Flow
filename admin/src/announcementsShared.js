@@ -35,13 +35,13 @@ const STYLE_WORD = { info: 'Info', warning: 'Warning' };
 
 /**
  * The grey line under an announcement's state label, in Yangon time:
- * "Info · All plans · until 17 Apr" (live), "Warning · All plans · from Today, 1:30 AM" (scheduled),
+ * "Info · All plans · from 2 Apr · until 17 Apr" (live), "Warning · All plans · from Today, 1:30 AM" (scheduled),
  * "Info · All plans · ended 17 Apr" (ended). A live one with no end says "no end".
  */
 export const announcementMeta = (a, status, now = new Date()) => {
   const parts = [STYLE_WORD[a.style] ?? String(a.style), plansText(a.plans)];
   if (status === 'scheduled') parts.push(`from ${fmtWhen(a.starts_at, now)}`);
   else if (status === 'ended') parts.push(`ended ${fmtRelativeDay(a.ends_at, now)}`);
-  else parts.push(a.ends_at ? `until ${fmtRelativeDay(a.ends_at, now)}` : 'no end');
+  else parts.push(`from ${fmtRelativeDay(a.starts_at, now)}`, a.ends_at ? `until ${fmtRelativeDay(a.ends_at, now)}` : 'no end');
   return parts.join(' \u00b7 ');
 };

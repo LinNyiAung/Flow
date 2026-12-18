@@ -129,6 +129,7 @@ const Tunables = ({ token, adminRole }) => {
       setShowServer(true);
       setConflict((c) => (c ? { ...c, reloaded: true } : c));
     }
+    return !failed;   // false: the server's values could not be read, so nothing changed
   };
 
   const reloadAll = async () => {
@@ -151,7 +152,8 @@ const Tunables = ({ token, adminRole }) => {
 
   const discard = async () => {
     // After a conflict the version is stale: refetch it before the edits go, so the next save is not refused again.
-    if (conflict && !conflict.reloaded) await reload();
+    // If that refetch fails, the edits and the conflict notice stay (the error shows) so nothing is thrown away half done.
+    if (conflict && !conflict.reloaded && !(await reload())) return;
     setConflict(null);
     setDrafts({});
     setServerErrors({});

@@ -78,7 +78,7 @@ function HistoryTable({ items }) {
     <DataTable minWidth={720} aria-label="Broadcast history">
       <thead>
         <tr>
-          <th scope="col">Sent</th>
+          <th scope="col">When</th>
           <th scope="col">Title</th>
           <th scope="col">To</th>
           <th scope="col">Kind</th>

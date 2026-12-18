@@ -31,10 +31,10 @@ describe('read-only summary words', () => {
 
 describe('announcementMeta', () => {
   it('live with an end date', () => {
-    expect(announcementMeta(ann({ ends_at: '2026-12-25T00:00:00Z' }), 'live', now)).toBe('Info \u00b7 All plans \u00b7 until 25 Dec');
+    expect(announcementMeta(ann({ ends_at: '2026-12-25T00:00:00Z' }), 'live', now)).toBe('Info \u00b7 All plans \u00b7 from 10 Dec \u00b7 until 25 Dec');
   });
   it('live with no end', () => {
-    expect(announcementMeta(ann(), 'live', now)).toBe('Info \u00b7 All plans \u00b7 no end');
+    expect(announcementMeta(ann(), 'live', now)).toBe('Info \u00b7 All plans \u00b7 from 10 Dec \u00b7 no end');
   });
   it('scheduled shows the start in Yangon time', () => {
     expect(announcementMeta(ann({ style: 'warning', plans: ['pro'], starts_at: '2026-12-20T19:00:00Z' }), 'scheduled', now))

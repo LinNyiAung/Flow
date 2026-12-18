@@ -109,7 +109,23 @@ export const PlanLimitPicker = ({ anchorRef, title, plan, lim, blockedModes = []
       )}
     >
       <div id={titleId} className="px-2 pt-1 text-xs font-bold text-muted">{title}</div>
-      <div role="radiogroup" aria-label={title} className="flex flex-col gap-0.5">
+      <div
+        role="radiogroup"
+        aria-label={title}
+        className="flex flex-col gap-0.5"
+        onKeyDown={(e) => {
+          // Up / Down (and Left / Right) move to the next choice that can be picked, and pick it, like a radio group.
+          const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+          if (!step) return;
+          const radios = [...e.currentTarget.querySelectorAll('[role="radio"]:not([disabled])')];
+          const at = radios.indexOf(document.activeElement);
+          if (at < 0) return;
+          e.preventDefault();
+          const next = radios[(at + step + radios.length) % radios.length];
+          next.focus();
+          next.click();
+        }}
+      >
         {OPTIONS.map((opt) => {
           const { mode, title: name, hint } = opt;
           const Icon = opt.icon;

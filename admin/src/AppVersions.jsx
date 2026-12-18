@@ -359,7 +359,7 @@ const AppVersionManagement = ({ token, adminRole }) => {
             label="Platform"
             value={platformFilter}
             onChange={setPlatformFilter}
-            options={[{ value: '', label: 'All' }, { value: 'android', label: 'Android' }, { value: 'ios', label: 'iOS' }]}
+            options={[{ value: '', label: 'All' }, { value: 'android', label: 'Android' }, { value: 'ios', label: 'iOS' }, { value: 'all', label: 'All platforms' }]}
           />
         )}
       >
