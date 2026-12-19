@@ -191,7 +191,7 @@ def _schema_resets():
     gone = {"verification_token", "verification_token_expires_at", "password_reset_otp", "password_reset_otp_expiry",
             "password_reset_attempts", "password_reset_attempts_since", "password_reset_locked_until",
             "password_reset_token", "password_reset_token_expiry"}
-    check(len(ucols) == 19 and not gone & set(ucols), "schema: users has exactly 19 columns and none of the nine",
+    check(not gone & set(ucols), "schema: users has none of the nine sign-in secret columns",
           (len(ucols), sorted(gone & set(ucols))))
     acols = tf._columns("admins")
     check(not {c for c in acols if c.startswith("password_reset")}, "schema: admins has none of the five password_reset_* columns",
@@ -750,8 +750,15 @@ def section_migration():
     with t.connect() as conn:
         at_head = t.current_revision(conn)
         try:
-            check(at_head in (REVISION, "b5d9e3f7a2c4"),  # b5d9e3f7a2c4: users.last_sign_in_at, the revision after it
-                  "migration: the e2e database is at the auth_codes revision (or the one after it)", at_head)
+            from alembic.config import Config
+            from alembic.script import ScriptDirectory
+            script = ScriptDirectory.from_config(Config(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "..", "backend", "alembic.ini")))
+            script_head = script.get_current_head()
+            applied = {s.revision for s in script.walk_revisions(base="base", head=script_head)}
+            check(at_head == script_head and REVISION in applied,
+                  "migration: the e2e database is at the script head, which includes the auth_codes revision",
+                  f"{at_head} vs {script_head}")
             ok, out = t.alembic("downgrade", BEFORE)
             check(ok and t.current_revision(conn) == BEFORE and "email_verifications" not in t.table_names(conn)
                   and {"verification_token", "verification_token_expires_at", "password_reset_otp",

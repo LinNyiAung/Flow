@@ -61,6 +61,7 @@ from sql import upgrade_requests as upgrade_requests_db
 from sqlalchemy.exc import IntegrityError
 from sql import admins as admins_db
 from sql import auth_codes as auth_codes_db
+from utils import ensure_utc_datetime
 from sql import devices as devices_db
 from sql import plan_periods as periods_db
 from sql import users as users_db
@@ -792,7 +793,7 @@ async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
 async def _sign_in_info(user: dict) -> SignInInfo:
     """The sign-in card: verification, the last app sign-in, and the reset-code lockout while it is running."""
     reset = await auth_codes_db.get_reset("user", user["_id"])
-    locked_until = reset.get("locked_until") if reset else None
+    locked_until = ensure_utc_datetime(reset.get("locked_until")) if reset and reset.get("locked_until") else None
     if locked_until is not None and locked_until <= datetime.now(UTC):
         locked_until = None
     return SignInInfo(is_verified=bool(user.get("is_verified", False)), verified_at=user.get("verified_at"),

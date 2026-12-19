@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import threading
@@ -368,7 +369,10 @@ async def login(user_credentials: UserLogin):
             detail="Please verify your email address before logging in. Check your inbox."
         )
 
-    await users_db.update_user(user["_id"], last_sign_in_at=datetime.now(UTC))
+    try:
+        await users_db.update_user(user["_id"], last_sign_in_at=datetime.now(UTC))
+    except Exception:  # a bookkeeping field: never block a correct sign-in
+        logging.getLogger(__name__).warning("Could not record the sign-in time for %s", user["_id"], exc_info=True)
     return Token(
         access_token=_issue_token(user),
         token_type="bearer",

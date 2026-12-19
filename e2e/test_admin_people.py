@@ -284,6 +284,19 @@ def section_signin():
         check(r.status_code == 403 and last_in(q["id"]) is None, "signin: an unverified person's login leaves it NULL",
               f"{r.status_code} {last_in(q['id'])}")
 
+        import test_api as tapi
+        tok = tapi.latest_verify_token(q["email"])
+        r = c.get("/api/auth/verify-email", params={"email": q["email"], "token": tok})
+        check(r.status_code == 200 and db.sql("SELECT is_verified FROM users WHERE id = %s", q["id"])[0]["is_verified"]
+              and last_in(q["id"]) is None, "signin: verifying the email does not count as a sign-in",
+              f"{r.status_code} {last_in(q['id'])}")
+        s = _person(c, made_users, "signin-susp")
+        before = last_in(s["id"])
+        r = c.post(f"/api/admin/users/{s['id']}/suspend", headers=ah, json={"reason": "test"})
+        r2 = c.post("/api/auth/login", json={"email": s["email"], "password": PW})
+        check(r.status_code == 200 and r2.status_code == 423 and last_in(s["id"]) == before,
+              "signin: a suspended person's login leaves it unchanged", f"{r.status_code} {r2.status_code}")
+
         stored_verified = db.sql("SELECT verified_at FROM users WHERE id = %s", p["id"])[0]["verified_at"]
         for who, h in (("moderator", mh), ("admin", ah)):
             r = c.get(f"/api/admin/users/{p['id']}", headers=h)
@@ -307,6 +320,9 @@ def section_signin():
 
         r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=mh)
         check(r.status_code == 403, "signin: a moderator cannot unlock", str(r.status_code))
+        row = db.sql("SELECT attempts, locked_until FROM password_resets WHERE user_id = %s", p["id"])[0]
+        check(row["locked_until"] is not None and row["attempts"] == 5,
+              "signin: after the moderator's 403 the lock is still there", str(row))
         r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=ah)
         check(r.status_code == 200 and r.json() == {"unlocked": True}, "signin: an admin unlocks",
               f"{r.status_code} {r.text[:200]}")
