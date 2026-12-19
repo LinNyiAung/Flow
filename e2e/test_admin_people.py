@@ -354,6 +354,93 @@ def section_signin():
         _cleanup(made_users, made_admins)
 
 
+# -------------------------------------------------------------------------------------------------------------- trial
+def _iso(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def section_trial():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        ah, a1 = _admin(c, "admin")
+        mh, a2 = _admin(c, "moderator")
+        made_admins.extend([a1, a2])
+        p = _person(c, made_users, "trial")
+        uid = p["id"]
+        tok = f"ap-tok-{uuid.uuid4().hex}"
+        _add_device(uid, tok)
+        set_plan_sql(uid, "plus", in_days(5), trial=True)
+        db.sql("UPDATE plan_periods SET reminder_soon_at = now(), reminder_last_at = now() "
+               "WHERE user_id = %s AND ended_at IS NULL", uid)
+        before = db.sql("SELECT id, ends_at FROM plan_periods WHERE user_id = %s AND ended_at IS NULL", uid)[0]
+        n_periods = db.sql("SELECT count(*) AS n FROM plan_periods WHERE user_id = %s", uid)[0]["n"]
+        pushes = _pushes_to(tok)
+
+        r = c.post(f"/api/admin/users/{uid}/trial-days", headers=ah, json={"days": 14, "reason": "  helped us test  "})
+        check(r.status_code == 200, "trial: an admin gives 14 more days", f"{r.status_code} {r.text[:200]}")
+        body = r.json() if r.status_code == 200 else {}
+        row = db.sql("SELECT id, source, ends_at, ended_at, reminder_soon_at, reminder_last_at FROM plan_periods "
+                     "WHERE user_id = %s AND ended_at IS NULL", uid)
+        row = row[0] if row else {}
+        check(row.get("id") == before["id"] and row.get("source") == "trial" and row.get("ended_at") is None
+              and abs((row["ends_at"] - before["ends_at"]).total_seconds() - 14 * 86400) < 1,
+              "trial: the same period ends 14 days later", str(row))
+        check(row.get("reminder_soon_at") is None and row.get("reminder_last_at") is None,
+              "trial: both reminder stamps are cleared", str(row))
+        check(db.sql("SELECT count(*) AS n FROM payments WHERE user_id = %s", uid)[0]["n"] == 0
+              and db.sql("SELECT count(*) AS n FROM plan_periods WHERE user_id = %s", uid)[0]["n"] == n_periods,
+              "trial: no payment and no new period")
+        check(body.get("devices") == 1 and "trial_ends_at" in body and "previous_ends_at" in body
+              and abs((_iso(body["trial_ends_at"]) - row["ends_at"]).total_seconds()) < 1
+              and abs((_iso(body["previous_ends_at"]) - before["ends_at"]).total_seconds()) < 1,
+              "trial: the answer has both dates and the device count", str(body))
+        d = c.get(f"/api/admin/users/{uid}", headers=ah).json()
+        check(d.get("trial_ends_at") and abs((_iso(d["trial_ends_at"]) - row["ends_at"]).total_seconds()) < 1
+              and d.get("effective_plan") == "plus", "trial: the detail shows the new end and Plus",
+              str({k: d.get(k) for k in ("trial_ends_at", "effective_plan")}))
+        check(_pushes_to(tok) == pushes + 1, "trial: one silent refresh went to the device",
+              f"{pushes} -> {_pushes_to(tok)}")
+        logs = _logs(uid, "user_trial_extended")
+        det = logs[0]["details"] if len(logs) == 1 else ""
+        check(len(logs) == 1 and before["ends_at"].astimezone(UTC).isoformat()[:19] in det
+              and row["ends_at"].astimezone(UTC).isoformat()[:19] in det and "helped us test" in det
+              and "+14 days" in det, "trial: logged once with both dates and the reason", str(logs))
+
+        r = c.post(f"/api/admin/users/{uid}/trial-days", headers=ah, json={"days": 7})
+        end2 = db.sql("SELECT ends_at FROM plan_periods WHERE user_id = %s AND ended_at IS NULL", uid)[0]["ends_at"]
+        check(r.status_code == 200 and abs((end2 - before["ends_at"]).total_seconds() - 21 * 86400) < 1,
+              "trial: two extensions add up (21 days)", f"{r.status_code}")
+
+        set_plan_sql(uid, "plus", in_days(-1), trial=True)
+        lapsed = db.sql("SELECT ends_at FROM plan_periods WHERE user_id = %s AND ended_at IS NULL", uid)[0]["ends_at"]
+        r = c.post(f"/api/admin/users/{uid}/trial-days", headers=ah, json={"days": 7})
+        same = db.sql("SELECT ends_at FROM plan_periods WHERE user_id = %s AND ended_at IS NULL", uid)[0]["ends_at"]
+        check(r.status_code == 409 and _detail(r).get("code") == "no_trial" and same == lapsed,
+              "trial: a trial past its end is no_trial and unchanged", f"{r.status_code} {r.text[:200]}")
+
+        set_plan_sql(uid, "free")
+        r = c.post(f"/api/admin/users/{uid}/trial-days", headers=ah, json={"days": 7})
+        check(r.status_code == 409 and _detail(r).get("code") == "no_trial", "trial: a free person is no_trial",
+              f"{r.status_code}")
+        set_plan_sql(uid, "plus", in_days(30))
+        r = c.post(f"/api/admin/users/{uid}/trial-days", headers=ah, json={"days": 7})
+        check(r.status_code == 409 and _detail(r).get("code") == "no_trial", "trial: an admin plan is no_trial",
+              f"{r.status_code}")
+
+        set_plan_sql(uid, "plus", in_days(5), trial=True)
+        for bad in ({"days": 0}, {"days": 91}, {"days": "x"}, {}, {"days": 5, "reason": "x" * 201}):
+            r = c.post(f"/api/admin/users/{uid}/trial-days", headers=ah, json=bad)
+            check(r.status_code == 422, f"trial: {str(bad)[:30]} is refused", str(r.status_code))
+        r = c.post(f"/api/admin/users/{uid}/trial-days", headers=mh, json={"days": 7})
+        check(r.status_code == 403, "trial: a moderator cannot", str(r.status_code))
+        r = c.post(f"/api/admin/users/{uuid.uuid4()}/trial-days", headers=ah, json={"days": 7})
+        check(r.status_code == 404, "trial: an unknown person is 404", str(r.status_code))
+    finally:
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -361,7 +448,8 @@ def section_clean():
     check(n == 0 and m == 0, "clean: no throwaway users or admins are left", f"users {n}, admins {m}")
 
 
-SECTIONS = {"mask": section_mask, "signin": section_signin, "clean": section_clean}
+SECTIONS = {"mask": section_mask, "signin": section_signin, "trial": section_trial,
+            "clean": section_clean}
 
 
 def main():

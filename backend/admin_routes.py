@@ -808,6 +808,35 @@ async def _suspension_info(user: dict) -> Optional[SuspensionInfo]:
                           by_email=by["email"] if by else None)
 
 
+async def push_plan_refresh(user_id: str, plan: str) -> int:
+    """Send the silent "subscription_updated" message to every signed-in device so the app refreshes at once. Returns
+    the number of devices reached. Never raises: the plan is already saved, a device read or clean-up that fails must
+    not fail the caller or skip its audit log. The blocking firebase call runs in a threadpool."""
+    sent = 0
+    try:
+        tokens = await devices_db.active_tokens(user_id, datetime.now(UTC))
+        if tokens:
+            result = await run_in_threadpool(
+                send_push,
+                tokens,
+                None,
+                None,
+                {
+                    "type": "subscription_updated",
+                    "subscription_type": plan,
+                },
+            )
+            sent = result.get("success", 0)
+            await devices_db.delete_tokens(result.get("unregistered") or [])
+            if sent > 0:
+                print(f"✅ Subscription refresh FCM sent to user {user_id}")
+            else:
+                print(f"⚠️  Could not send FCM refresh to user {user_id} (tokens may be stale)")
+    except Exception as e:
+        logger.warning(f"Could not send subscription refresh push to user {user_id}: {e}")
+    return sent
+
+
 async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
                      amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None) -> dict:
     """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
@@ -882,28 +911,7 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
     # Send a silent FCM data-only message to every signed-in device so the app refreshes instantly.
     # Blocking firebase call runs in a threadpool so the event loop isn't blocked.
     # The plan is already saved: a device read or clean-up that fails must not fail this call or skip the audit log.
-    fcm_sent = False
-    try:
-        tokens = await devices_db.active_tokens(user_id, datetime.now(UTC))
-        if tokens:
-            result = await run_in_threadpool(
-                send_push,
-                tokens,
-                None,
-                None,
-                {
-                    "type": "subscription_updated",
-                    "subscription_type": plan,
-                },
-            )
-            fcm_sent = result.get("success", 0) > 0  # at least one device got it
-            await devices_db.delete_tokens(result.get("unregistered") or [])
-            if fcm_sent:
-                print(f"✅ Subscription refresh FCM sent to user {user_id}")
-            else:
-                print(f"⚠️  Could not send FCM refresh to user {user_id} (tokens may be stale)")
-    except Exception as e:
-        logger.warning(f"Could not send subscription refresh push to user {user_id}: {e}")
+    fcm_sent = await push_plan_refresh(user_id, plan) > 0  # at least one device got it
     # ────────────────────────────────────────────────────────────────────────────
 
     await log_admin_action(

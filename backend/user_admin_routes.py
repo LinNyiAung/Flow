@@ -10,14 +10,14 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, status
 from sqlalchemy.exc import IntegrityError
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 import auth_routes
 import currency_list
 from account_guard import is_suspended
 from admin_models import UserDetailResponse
-from admin_routes import build_user_detail
+from admin_routes import build_user_detail, push_plan_refresh
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from firebase_service import send_push
 from email_service import send_email_changed_email
@@ -25,6 +25,7 @@ from models import CurrencyCode, NormalizedEmail
 from sql import auth_codes as auth_codes_db
 from sql import devices as devices_db
 from sql import notifications as notifications_db
+from sql import plan_periods as periods_db
 from sql import users as users_db
 from sql.db import transaction
 
@@ -36,6 +37,8 @@ MAX_REASON = 500
 MAX_TITLE = 100  # the Broadcast form's limits
 MAX_MESSAGE = 500
 MAX_NAME = 100  # the app's own limit (models.ProfileUpdate)
+MAX_TRIAL_DAYS = 90
+MAX_TRIAL_REASON = 200
 
 
 def _conflict(code: str, message: str) -> HTTPException:
@@ -98,6 +101,17 @@ class MessageBody(BaseModel):
         if not 1 <= len(v) <= limit:
             raise ValueError(f"must be 1 to {limit} characters")
         return v
+
+
+class TrialDaysBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: int = Field(ge=1, le=MAX_TRIAL_DAYS)
+    reason: Optional[str] = Field(default=None, max_length=MAX_TRIAL_REASON)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v: Optional[str]) -> Optional[str]:
+        return (v.strip() or None) if v is not None else None
 
 
 async def _person(user_id: str) -> dict:
@@ -218,6 +232,23 @@ async def unlock_reset_codes(user_id: str = Path(...), current_admin: dict = Dep
     auth_routes.forget_reset_requests(user["email"])
     await _log(current_admin, "user_reset_codes_unlocked", user)
     return {"unlocked": True}
+
+
+@admin_router.post("/{user_id}/trial-days")
+async def give_trial_days(body: TrialDaysBody, user_id: str = Path(...),
+                          current_admin: dict = Depends(require_admin_or_super)):
+    """Give a person on a running trial more days. No payment, no new plan period; the plan history stays as it is."""
+    user = await _person(user_id)
+    result = await periods_db.extend_trial(user_id, body.days, datetime.now(UTC))
+    if result is None:
+        raise _conflict("no_trial", "This person is not on a running trial.")
+    old_end, new_end = result
+    devices = await push_plan_refresh(user_id, user.get("subscription_type") or "plus")
+    details = f"{old_end.astimezone(UTC).isoformat()} -> {new_end.astimezone(UTC).isoformat()} (+{body.days} days)"
+    if body.reason:
+        details += f"; {body.reason}"
+    await _log(current_admin, "user_trial_extended", user, details)
+    return {"trial_ends_at": new_end, "previous_ends_at": old_end, "devices": devices}
 
 
 @admin_router.put("/{user_id}/email")
