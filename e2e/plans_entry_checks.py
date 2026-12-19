@@ -392,6 +392,12 @@ async def run(t):
             from sql import budgets as budgets_db  # the parent as the daily job reads it: with its status worked out
             parent = await budgets_db.get_budget(parent_id, db.budgets.find_one({"_id": parent_id})["book_id"])
             child_id = await bs.auto_create_next_budget(parent)
+            if child_id is None:
+                # The stub runs the real scheduler: once the book's local 00:30 has passed, its 15-minute tick can claim
+                # this parent between the insert above and this call (the claim works: one run does the work). Then
+                # the child, the AI call and the notification are the server's own run of the same code: use them.
+                other = db.budgets.find_one({"parent_budget_id": parent_id})
+                child_id = other["_id"] if other else None
             calls = ai_calls_since(before)
             child = db.budgets.find_one({"_id": child_id}) if child_id else None
             alloc = next((x["allocated_amount"] for x in (child or {}).get("category_budgets", [])
