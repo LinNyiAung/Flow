@@ -24,6 +24,10 @@ export const REFUSAL_TEXT = {
   tag_not_found: 'That tag no longer exists.',
   tag_exists: 'A tag with that name already exists.',
   not_author: 'Only the person who wrote it can do that.',
+  // Deleting, Recently deleted, Restore and Remove for good now
+  already_deleted: 'They were already deleted.',
+  not_deleted: 'They are not in Recently deleted any more.',
+  confirm_mismatch: 'That is not their email.',
 };
 
 /** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */

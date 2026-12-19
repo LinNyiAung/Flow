@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Search, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, RotateCcw, Search, Users } from 'lucide-react';
 import { getTags } from './api';
 import { planLabel, PLAN_TONE } from './planLabels';
 import { fmtCount, fmtUsd } from './numbers';
@@ -110,7 +110,7 @@ export default function UsersList({
   token, loading, tabError, users, hasMore, loadingMore, onLoadMore, pageSize,
   searchQuery, onSearchQuery, onSearchNow, appliedSearch,
   plan, status, tag, sort, onFilters, writable,
-  total, filtered, onReload, onClearFilters, onOpenUser,
+  total, filtered, onReload, onClearFilters, onOpenUser, onOpenDeleted,
 }) {
   const notify = useNotify();
   const count = usersCountLine({ shown: users.length, total, filtered, sort });
@@ -177,12 +177,19 @@ export default function UsersList({
           description={`Find a person to see their plan, usage and devices${writable ? ', or to change their plan, suspend them or send them a message.' : '.'}`}
           actions={(
             <>
+              {onOpenDeleted && <Button icon={RotateCcw} onClick={onOpenDeleted}>Recently deleted</Button>}
               {writable && <Button icon={Download} onClick={() => setExporting(true)}>Download CSV</Button>}
               <ReloadButton onClick={onReload} loading={loading} />
             </>
           )}
         />
       </div>
+      {/* Phones have no page header here: the link to Recently deleted (super admins) sits above the list. */}
+      {onOpenDeleted && (
+        <div className="md:hidden">
+          <Button size="sm" icon={RotateCcw} onClick={onOpenDeleted}>Recently deleted</Button>
+        </div>
+      )}
 
       <Card padded={false}>
         <div className="p-4 flex flex-col gap-3 border-b border-line">

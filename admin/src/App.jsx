@@ -37,6 +37,7 @@ const PlansSettings = lazy(() => import('./PlansSettings'));
 const Money = lazy(() => import('./Money'));
 const Admins = lazy(() => import('./Admins'));
 const AdminLogs = lazy(() => import('./AdminLogs'));
+const RecentlyDeleted = lazy(() => import('./RecentlyDeleted'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -156,6 +157,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [searchQuery, setSearchQuery] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '', tag: '' });
   const [selectedUser, setSelectedUser] = useState(null);
+  const [usersView, setUsersView] = useState('list');     // inside the Users tab: 'list' or 'deleted' (Recently deleted, super admin)
   const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
   const [menuOpen, setMenuOpen] = useState(false);       // the phone menu
   const [searchOpen, setSearchOpen] = useState(false);    // Ctrl K search
@@ -336,6 +338,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     }
     setActiveTab(tabId);
     setSelectedUser(null);
+    setUsersView('list');
     setMenuOpen(false);
   };
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -368,9 +371,14 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     else if (scrollBack.current === null) scrollBack.current = window.scrollY;
     window.scrollTo(0, 0);
     setSelectedUser(user);
+    setUsersView('list');
     setActiveTab(from);
     setMenuOpen(false);
   };
+
+  // Users › Recently deleted (super admin): back to the list reloads it, so a restored person is on it again.
+  const openDeleted = () => { window.scrollTo(0, 0); scrollBack.current = null; setUsersView('deleted'); };
+  const closeDeleted = () => { window.scrollTo(0, 0); setUsersView('list'); reload(); };
 
   // The list row has no detail fields (devices, budgets...): show it at once, then fill in the detail.
   const openUser = async (user) => {
@@ -495,8 +503,14 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onRefresh={() => refreshUser(selectedUser.id)}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
-        {activeTab === 'users' && !selectedUser && (
+        {activeTab === 'users' && !selectedUser && isSuper && usersView === 'deleted' && (
+          <Suspense fallback={<PageLoading />}>
+            <RecentlyDeleted token={token} onBack={closeDeleted} />
+          </Suspense>
+        )}
+        {activeTab === 'users' && !selectedUser && !(isSuper && usersView === 'deleted') && (
           <UsersList
+            onOpenDeleted={isSuper ? openDeleted : undefined}
             loading={usersLoading} tabError={tabError}
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
             searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}

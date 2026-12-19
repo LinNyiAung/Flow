@@ -534,7 +534,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                 <div className="flex flex-wrap items-center gap-3 min-w-0">
                   <div className="flex flex-col gap-0.5 min-w-0 flex-1 basis-[180px]">
                     <span className="font-semibold text-ink text-sm">Delete account</span>
-                    <span className="text-xs text-muted">Their books, entries and chats are deleted. This can&apos;t be undone.</span>
+                    <span className="text-xs text-muted">Hidden for 30 days, then removed for good. You can restore it from Recently deleted until then.</span>
                   </div>
                   <Button size="sm" variant="danger" icon={Trash2} onClick={actions.openDelete}>Delete</Button>
                 </div>

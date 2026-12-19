@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Ban, Mail, Send, Trash2 } from 'lucide-react';
 import {
-  apiRequest, suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
+  deleteUser, suspendUser, unsuspendUser, signOutUser, updateUserProfile, changeUserEmail,
   sendUserResetCode, messageUser, getCurrencies, errorMessage, ApiError,
 } from './api';
 import { useConfirm, useNotify } from './ui';
 import ActionModal from './ActionModal';
+import { useDiscardClose } from './useDiscardClose';
+import { deletedToast, REASON_MAX, sameEmail } from './deletedShared';
+import { actionErrorMessage } from './refusals';
 import { fmtWhen } from './yangonTime';
 import { Segmented, TextArea, TextField } from './kit';
 
@@ -20,9 +23,6 @@ const RESET_REASONS = {
   locked: 'the account is locked after wrong codes',
   suspended: 'the account is suspended',
 };
-
-
-const deleteUser = (token, userId) => apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, { token, method: 'DELETE' });
 
 /**
  * Everything an admin can do to one person except the plan: suspend/unsuspend, sign out, reset code, message, edit
@@ -46,6 +46,7 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
   const [msgBody, setMsgBody] = useState('');
   const [msgType, setMsgType] = useState('system_broadcast');
   const [typedEmail, setTypedEmail] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -194,10 +195,19 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
     after: () => setNewEmail(''),
   });
 
+  // The delete pop-up has a reason and a typed email: closing it with either filled in asks first.
+  const deleteDirty = active === 'delete' && (deleteReason.trim() !== '' || typedEmail.trim() !== '');
+  const requestCloseDelete = useDiscardClose(deleteDirty, close, 'You have typed a reason or an email, and nobody is deleted yet.');
+
   const doDelete = async () => {
-    await deleteUser(token, user.id);
+    let result;
+    try {
+      result = await deleteUser(token, user.id, deleteReason);
+    } catch (err) {
+      throw new Error(actionErrorMessage(err, 'Failed to delete user')); // a known refusal in plain English
+    }
     close();
-    notify('success', `${user.email} deleted.`);
+    notify('success', deletedToast(user.email, result?.removed_on));
     onDeleted();
   };
 
@@ -239,8 +249,14 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
 
       {active === 'delete' && (
         <ActionModal title={`Delete ${firstName}?`} confirmLabel="Delete account" tone="danger" icon={Trash2}
-          errorText="Failed to delete user" canConfirm={typedEmail.trim().toLowerCase() === String(user.email).toLowerCase()} onConfirm={doDelete} onClose={close}>
-          <p className="m-0 break-words">Delete {who}? Their books, entries and chats are deleted. This can&apos;t be undone.</p>
+          errorText="Failed to delete user" canConfirm={sameEmail(typedEmail, user.email)} onConfirm={doDelete} onClose={requestCloseDelete}>
+          <p className="m-0 break-words">
+            They are signed out on every phone and hidden right away. For 30 days you can restore their account from
+            Users &rsaquo; Recently deleted; after that their books, entries and goals are removed for good. Their family
+            keeps them as a member until then.
+          </p>
+          <TextArea label="Reason (optional)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
+            maxLength={REASON_MAX} rows={2} hint={`${deleteReason.length} of ${REASON_MAX} characters. Only admins see it.`} />
           <TextField label="Type their email to confirm" value={typedEmail} onChange={(e) => setTypedEmail(e.target.value)}
             autoFocus autoComplete="off" hint={user.email} />
         </ActionModal>
@@ -253,7 +269,7 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
     openSuspend: () => { setReason(''); setActive('suspend'); },
     openMessage: () => setActive('message'),
     openEmail: () => setActive('email'),
-    openDelete: () => { setTypedEmail(''); setActive('delete'); },
+    openDelete: () => { setTypedEmail(''); setDeleteReason(''); setActive('delete'); },
     doUnsuspend,
     doSignOut,
     doResetCode,

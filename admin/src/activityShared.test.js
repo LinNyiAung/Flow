@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { actionName, actionTone, groupByDay } from './activityShared';
+import { actionName, actionTone, actorText, groupByDay, isSystemActor } from './activityShared';
 
 // 18 Dec 2026, 12:00 in Yangon (UTC+6:30) is 05:30 UTC.
 const NOW = new Date('2026-12-18T05:30:00Z');
@@ -46,12 +46,29 @@ describe('groupByDay', () => {
   });
 });
 
+describe('the system actor', () => {
+  it('is the purge: no admin id and the address system', () => {
+    expect(isSystemActor({ admin_id: null, admin_email: 'system' })).toBe(true);
+    expect(isSystemActor({ admin_id: null, admin_email: ' System ' })).toBe(true);
+    expect(isSystemActor({ admin_id: 'a1', admin_email: 'system' })).toBe(false);
+    expect(isSystemActor({ admin_id: null, admin_email: 'x@y.com' })).toBe(false);
+    expect(isSystemActor(null)).toBe(false);
+  });
+  it('is shown as System, other rows keep their address', () => {
+    expect(actorText({ admin_id: null, admin_email: 'system' })).toBe('System');
+    expect(actorText({ admin_id: 'a1', admin_email: 'su@x.com' })).toBe('su@x.com');
+    expect(actorText({})).toBe('');
+  });
+});
+
 describe('actionTone', () => {
   it('marks removals and refusals red', () => {
     expect(actionTone('deleted_user')).toBe('red');
     expect(actionTone('admin_login_failed')).toBe('red');
     expect(actionTone('user_note_deleted')).toBe('red');
     expect(actionTone('tag_deleted')).toBe('red');
+    expect(actionTone('user_removed_for_good')).toBe('red');
+    expect(actionTone('user_restored')).toBe('jade');
     expect(actionTone('plans_update')).toBe('jade');
     expect(actionTone(undefined)).toBe('jade');
   });

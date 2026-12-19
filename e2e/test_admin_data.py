@@ -849,6 +849,15 @@ def section_purge():
               and logs[0]["target_user_email"] == old["email"],
               "purge: one log row, admin system with no admin id, naming the person", str(logs))
         check(_backend_async(purge) == 0, "purge: nothing is due the second time (0)")
+        r = c.get("/api/admin/logs/filters", headers=sh)
+        emails = r.json().get("admin_emails", []) if r.status_code == 200 else []
+        check(r.status_code == 200 and "system" in emails and len(set(emails)) == len(emails),
+              "purge: the Activity log's admin dropdown lists \"system\" once (the purge's rows can be filtered)",
+              r.text[:200])
+        r = c.get("/api/admin/logs?limit=100&admin_email=system", headers=sh)
+        rows = r.json() if r.status_code == 200 else []
+        check(any(x["target_user_email"] == old["email"] and x["admin_id"] is None for x in rows),
+              "purge: filtering the log by \"system\" lists the purge's row", r.text[:200])
 
         # ---- a row that goes away between the list and the removal is skipped; one failure doesn't stop the rest
         ghost, real = _person(c, made_users, "ghost"), _person(c, made_users, "real")

@@ -398,6 +398,27 @@ export const deleteTag = (token, id) => apiRequest(`/api/admin/tags/${enc(id)}`,
 /** Replaces the person's tags. Resolves to { tags: [{ id, name, tone }] }. */
 export const setUserTags = (token, id, tagIds) => apiRequest(userPath(id, 'tags'), { token, method: 'PUT', body: { tag_ids: tagIds } });
 
+// ─── Deleting a person: a 30-day hold, then removed for good (super admin only) ────────────────────────────
+/**
+ * Holds the account for 30 days (hidden everywhere, signed out, nothing else touched). `reason` (optional, at most 200
+ * characters) goes in the JSON body, never the URL. Resolves to { deleted: true, removed_on } (an ISO instant);
+ * 404 detail {code: 'not_found'}; 409 detail {code: 'already_deleted'}; 422 for a reason that is too long.
+ */
+export const deleteUser = (token, id, reason) => {
+  const text = typeof reason === 'string' ? reason.trim() : '';
+  return apiRequest(`/api/admin/users/${enc(id)}`, text ? { token, method: 'DELETE', body: { reason: text } } : { token, method: 'DELETE' });
+};
+
+/** The held accounts, newest deletion first. Resolves to { items: [{ id, name, email, plan, deleted_at, removed_on, days_left, deleted_by: { id, name, email } | null, reason }] }. */
+export const getDeletedUsers = (token, signal) => apiRequest('/api/admin/deleted-users', { token, signal });
+
+/** Resolves to { restored: true }; 404 detail {code: 'not_found'}; 409 detail {code: 'not_deleted'}. */
+export const restoreUser = (token, id) => apiRequest(`/api/admin/deleted-users/${enc(id)}/restore`, { token, method: 'POST' });
+
+/** Removes a held account for good, now. Resolves to { removed: true }; 404 not_found; 409 detail {code: 'not_deleted' | 'confirm_mismatch'}. */
+export const removeUserNow = (token, id, confirmEmail) =>
+  apiRequest(`/api/admin/deleted-users/${enc(id)}/remove`, { token, method: 'POST', body: { confirm_email: confirmEmail } });
+
 // ─── Several people at once (write roles) ─────────────────────────────────────
 /**
  * One action on up to 100 ticked people. body: { user_ids, action: 'message' | 'give_plan' | 'extend_plan' | 'add_tag' |

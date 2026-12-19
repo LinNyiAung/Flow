@@ -31,7 +31,7 @@ const ACTION_NAMES = {
   created_app_version: 'App version published',
   deleted_admin: 'Admin deleted',
   deleted_app_version: 'App version deleted',
-  deleted_user: 'User deleted',
+  deleted_user: 'User deleted (held 30 days)',
   estimates_repriced: 'Estimates re-priced',
   exchange_rate_set: 'Dollar rate set',
   feedback_deleted: 'Feedback deleted',
@@ -57,7 +57,9 @@ const ACTION_NAMES = {
   user_note_edited: 'Note changed',
   user_plan_refresh_sent: 'Plan refresh sent',
   user_profile_updated: 'User profile changed',
+  user_removed_for_good: 'User removed for good',
   user_reset_code_sent: 'Reset code sent',
+  user_restored: 'User restored',
   user_reset_codes_unlocked: 'Sign-in codes unlocked',
   user_signed_out: 'User signed out',
   user_stuck_report_released: 'Stuck report released',
@@ -76,6 +78,12 @@ const plainWords = (code) => {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
 };
 
+/** A row written by the panel's own hourly job (the purge of held accounts): no admin id, the address "system". */
+export const isSystemActor = (log) => !!log && !log.admin_id && String(log.admin_email || '').trim().toLowerCase() === 'system';
+
+/** Who did it: "System" for the job's rows, else the admin's (or failed sign-in) address. */
+export const actorText = (log) => (isSystemActor(log) ? 'System' : String(log?.admin_email ?? ''));
+
 /** The name shown for an action code. */
 export const actionName = (code) => ACTION_NAMES[code] || plainWords(code);
 
@@ -83,7 +91,7 @@ export const actionName = (code) => ACTION_NAMES[code] || plainWords(code);
 const RED_ACTIONS = new Set([
   'admin_locked_out', 'admin_login_failed', 'deleted_admin', 'deleted_app_version', 'deleted_user', 'feedback_deleted',
   'announcement_delete', 'bill_removed', 'payment_removed', 'user_suspended',
-  'tag_deleted', 'user_note_deleted',
+  'tag_deleted', 'user_note_deleted', 'user_removed_for_good',
 ]);
 
 /** The pill colour (a Badge tone) for an action code. */
