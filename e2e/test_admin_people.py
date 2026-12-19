@@ -1044,6 +1044,33 @@ def section_bulk():
                   and local is not None and local.date() == today + timedelta(days=30) and local.hour == 23,
                   "bulk: plus until the end of that Yangon day, one payment of 0 Ks", f"{plan} {pay}")
 
+            check(len(_logs(who["id"], "updated_user_subscription")) == 1
+                  and db.sql("SELECT count(*) AS n FROM plan_periods WHERE user_id = %s AND source = 'admin' "
+                             "AND ended_at IS NULL", who["id"])[0]["n"] == 1,
+                  "bulk: give_plan logs updated_user_subscription and opens one admin plan period")
+
+        # give_plan never lowers or shortens a paid plan (the one-click grant's rule); the others still get it.
+        far = datetime.now(UTC).year + 2
+        g_pro, g_life, g_long, g_free, g_short = (_person(c, made_users, f"bulkg{i}") for i in range(5))
+        set_plan_sql(g_pro["id"], "pro", datetime(far, 6, 1, tzinfo=UTC))
+        set_plan_sql(g_life["id"], "plus", None)
+        set_plan_sql(g_long["id"], "plus", datetime(far, 6, 1, tzinfo=UTC))
+        set_plan_sql(g_short["id"], "plus", in_days(5))
+        before = {w["id"]: _plan_now(w["id"]) for w in (g_pro, g_life, g_long)}
+        ids = [g_pro["id"], g_life["id"], g_long["id"], g_free["id"], g_short["id"]]
+        r = _bulk(c, ah, ids, "give_plan", plan="plus", until=(today + timedelta(days=30)).isoformat())
+        body = r.json() if r.status_code == 200 else {}
+        failed = {x["id"]: x["reason"] for x in body.get("failed", [])}
+        check(r.status_code == 200 and body.get("done") == [g_free["id"], g_short["id"]]
+              and failed == {g_pro["id"]: "would_downgrade", g_life["id"]: "would_downgrade",
+                             g_long["id"]: "would_downgrade"},
+              "bulk: give_plan skips a higher, lifetime or longer plan with would_downgrade, others done",
+              f"{r.status_code} {r.text[:400]}")
+        check(all(_plan_now(k) == v for k, v in before.items()), "bulk: the refused people's plans are unchanged")
+        check(_plan_now(g_short["id"]).get("subscription_expires_at") > in_days(20)
+              and _plan_now(g_free["id"]).get("subscription_type") == "plus",
+              "bulk: a shorter plan and a free person are given the gift")
+
         # extend_plan: paid people only.
         year = datetime.now(UTC).year + 1
         e1 = datetime(year, 3, 15, 10, 0, tzinfo=UTC)
@@ -1071,6 +1098,22 @@ def section_bulk():
         check(len(pay) == 1 and pay[0]["amount_mmk"] == 0 and _plan_now(c1["id"]).get("subscription_type") == "pro",
               "bulk: extending is a 0 Ks gift on the same plan", str(pay))
         check(_plan_now(t["id"]) == trial_before, "bulk: the trial is untouched")
+        check(len(_logs(c1["id"], "updated_user_subscription")) == 1
+              and db.sql("SELECT count(*) AS n FROM plan_periods WHERE user_id = %s", c1["id"])[0]["n"] == 2,
+              "bulk: extending logs updated_user_subscription and writes a plan period")
+        # Months are Yangon calendar months at the same Yangon time of day.
+        y3 = _person(c, made_users, "bulky")
+        yz = ZoneInfo("Asia/Yangon")
+        set_plan_sql(y3["id"], "plus", datetime(year, 3, 1, 2, 0, tzinfo=yz).astimezone(UTC))
+        r = _bulk(c, ah, [y3["id"]], "extend_plan", months=1)
+        got = _plan_now(y3["id"]).get("subscription_expires_at")
+        check(r.status_code == 200 and got == datetime(year, 4, 1, 2, 0, tzinfo=yz).astimezone(UTC),
+              "bulk: one month from Yangon 1 March 02:00 is Yangon 1 April 02:00", f"{r.text[:200]} {got}")
+        r = c.post("/api/admin/users/bulk", headers=ah, json={"user_ids": [""], "action": "add_tag", "tag_id": "vip"})
+        check(r.status_code == 422, "bulk: an empty id is 422", str(r.status_code))
+        r = c.post("/api/admin/users/bulk", headers=ah, json={"user_ids": ["x" * 65], "action": "add_tag",
+                                                              "tag_id": "vip"})
+        check(r.status_code == 422, "bulk: a 65 character id is 422", str(r.status_code))
 
         # tags
         r = _bulk(c, ah, [a["id"], b["id"]], "add_tag", tag_id="vip")
@@ -1164,6 +1207,42 @@ def section_csv():
         rows_s = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"), newline="")))
         check(len(rows_s) == 2 and rows_s[1][col["Email"]] == people[1]["email"], "csv: the status filter narrows",
               str(len(rows_s)))
+
+        check(r.headers.get("cache-control") == "no-store" and "x-truncated" not in r.headers,
+              "csv: no-store, and no truncation marker for a small export", str(dict(r.headers)))
+
+        # Formula starts over HTTP (every one), plan cells, sort.
+        frm = [_person(c, made_users, f"frm{i}") for i in range(8)]
+        for p, n in zip(frm, ["+95 9", "-x", "@x", "\tx", "\rx", "Life", "Paid", "Trial"]):
+            db.sql("UPDATE users SET name = %s WHERE id = %s", n, p["id"])
+        paid_end = datetime(datetime.now(UTC).year + 1, 6, 1, 10, 0, tzinfo=UTC)
+        set_plan_sql(frm[5]["id"], "plus", None)
+        set_plan_sql(frm[6]["id"], "pro", paid_end)
+        trial_end = in_days(5)
+        set_plan_sql(frm[7]["id"], "plus", trial_end, trial=True)
+        r = c.get("/api/admin/users/export.csv", headers=ah, params={"search": PREFIX + "frm", "sort": "oldest"})
+        exports += 1
+        got = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"), newline="")))[1:]
+        check([row[col["Name"]] for row in got] == ["'+95 9", "'-x", "'@x", "'\tx", "'\rx", "Life", "Paid", "Trial"],
+              "csv: + - @ tab and CR starts are guarded over HTTP, oldest first", repr([row[0] for row in got]))
+        r2 = c.get("/api/admin/users/export.csv", headers=ah, params={"search": PREFIX + "frm", "sort": "newest"})
+        exports += 1
+        newest = [row[col["Email"]] for row in list(csv.reader(io.StringIO(r2.content.decode("utf-8-sig"),
+                                                                          newline="")))[1:]]
+        check(newest == [row[col["Email"]] for row in reversed(got)], "csv: newest first is the reverse of oldest",
+              str(newest))
+        life, paid, trial = got[5], got[6], got[7]
+        yz = ZoneInfo("Asia/Yangon")
+        check((life[col["Plan"]], life[col["Plan ends"]], life[col["Trial ends"]]) == ("Plus", "No end date", ""),
+              "csv: a lifetime plan says No end date", str(life))
+        check((paid[col["Plan"]], paid[col["Plan ends"]], paid[col["Trial ends"]])
+              == ("Pro", paid_end.astimezone(yz).strftime("%Y-%m-%d %H:%M"), ""), "csv: a paid plan has its end",
+              str(paid))
+        check(trial[col["Plan"]] == "Plus" and trial[col["Plan ends"]] == ""
+              and trial[col["Trial ends"]] == trial_end.astimezone(yz).strftime("%Y-%m-%d %H:%M"),
+              "csv: a trial has Trial ends and no Plan ends", str(trial))
+        check(life[col["Transactions"]] == "0" and life[col["Last active"]] == "",
+              "csv: no entries means 0 transactions and an empty Last active", str(life))
 
         for params, want in (({"search": PREFIX + "csv"}, 4), ({"search": PREFIX + "csv", "tag": "vip"}, 1),
                              ({"search": PREFIX + "csv", "status": "suspended"}, 1),

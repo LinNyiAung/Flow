@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, UTC
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Callable, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status, Depends, Query, Path
 from pydantic import BaseModel
@@ -687,24 +687,33 @@ async def delete_admin(
 
 # ==================== USER MANAGEMENT ====================
 
+def users_filters(
+    search: Optional[str] = Query(None),
+    subscription_type: Optional[SubscriptionType] = Query(None),
+    status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status"),
+    tag: Optional[str] = Query(None),
+) -> Dict[str, Optional[str]]:
+    """The filters of the users list, as a dependency: the list, the matching-people count and the CSV download all
+    read them through this one, so a new filter is added once."""
+    return {"search": search, "subscription_type": subscription_type.value if subscription_type else None,
+            "status": status_filter, "tag": tag}
+
+
 @router.get("/users", response_model=List[UserListResponse])
 async def get_all_users(
     current_admin: dict = Depends(require_moderator_or_above),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    search: Optional[str] = Query(None),
-    subscription_type: Optional[SubscriptionType] = Query(None),
     sort: Literal["newest", "oldest", "last_active", "ai_cost"] = Query("newest"),
-    status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status"),
-    tag: Optional[str] = Query(None)
+    f: Dict[str, Optional[str]] = Depends(users_filters),
 ):
     """Get all users with pagination, filters and a sort. The counts, last activity, devices and AI cost come with the
     rows (one query), whatever the page size."""
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
-    users = await users_db.admin_list(search, subscription_type.value if subscription_type else None, skip, limit, now,
-                                      sort, status_filter, exact_email=current_admin.get("role") == "moderator",
-                                      tag=tag)
+    users = await users_db.admin_list(f["search"], f["subscription_type"], skip, limit, now,
+                                      sort, f["status"], exact_email=current_admin.get("role") == "moderator",
+                                      tag=f["tag"])
     tags_by_user = await tags_db.tags_for_users([u["_id"] for u in users])  # one query for the page
 
     user_list = []
@@ -863,7 +872,8 @@ async def push_plan_refresh(user_id: str, plan: str) -> int:
 
 
 async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
-                     amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None) -> dict:
+                     amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None,
+                     guard: Optional[Callable[[dict], None]] = None) -> dict:
     """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
     the user and refresh their devices, and log it. Shared by the plan editor and the one-click grant of an upgrade
     request (which passes `upgrade_request_id`: the new plan period links to it). The result has "fcm_refresh_sent" and
@@ -887,6 +897,8 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
         async with transaction():
             await users_db.lock_user(user_id)
             before = await users_db.get_user(user_id) or user
+            if guard is not None:
+                guard(before)  # may raise (an HTTPException): the person's plan as it is under the lock, nothing changed
             # A pending upgrade request for this plan (or a lower one) is answered by this change. That includes a
             # renewal request (the plan the user already has): setting that plan with a new end date answers it.
             # Re-saving the plan and end date the user already had changes nothing for them, so it writes nothing and

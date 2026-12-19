@@ -96,6 +96,16 @@ class EmailBody(BaseModel):
     email: NormalizedEmail
 
 
+def clean_message_text(v: str, field: str) -> str:
+    """A message title or body, trimmed, 1 to its limit characters (ValueError otherwise). Shared by the single and the
+    bulk message."""
+    v = v.strip()
+    limit = MAX_TITLE if field == "title" else MAX_MESSAGE
+    if not 1 <= len(v) <= limit:
+        raise ValueError(f"must be 1 to {limit} characters")
+    return v
+
+
 class MessageBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str
@@ -105,11 +115,7 @@ class MessageBody(BaseModel):
     @field_validator("title", "message")
     @classmethod
     def _not_blank(cls, v: str, info) -> str:
-        v = v.strip()
-        limit = MAX_TITLE if info.field_name == "title" else MAX_MESSAGE
-        if not 1 <= len(v) <= limit:
-            raise ValueError(f"must be 1 to {limit} characters")
-        return v
+        return clean_message_text(v, info.field_name)
 
 
 class TrialDaysBody(BaseModel):
