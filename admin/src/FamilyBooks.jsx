@@ -3,9 +3,9 @@ import { ChevronRight, Search, UsersRound } from 'lucide-react';
 import { getFamilyBookStats, getFamilyBooks } from './api';
 import { actionErrorMessage } from './refusals';
 import { PLAN_TONE, planLabel } from './planLabels';
-import { averageText, membersText } from './familyBooksShared';
+import { averageText, membersText, mergePage } from './familyBooksShared';
 import { fmtCount } from './numbers';
-import { fmtDay } from './yangonTime';
+import { fmtRelativeDay } from './yangonTime';
 import FamilyBookDetail from './FamilyBookDetail';
 import {
   Badge, Button, Card, DataTable, EmptyState, ErrorState, PageHeader, ReloadButton, Segmented, Skeleton, StatCard, cx, inputClass,
@@ -47,7 +47,7 @@ function PlanBadge({ plan }) {
 }
 
 function LastEntry({ at }) {
-  return at ? fmtDay(at) : <span className="text-muted">&mdash;</span>;
+  return at ? fmtRelativeDay(at) : <span className="text-muted">&mdash;</span>;
 }
 
 /**
@@ -110,16 +110,14 @@ const FamilyBooks = ({ token, familyId, onOpenFamily, onCloseFamily, onOpenUser,
   const failed = list.error && !loading;
 
   const loadMore = async () => {
-    if (loadingMore || !items) return;
+    if (loadingMore || loading || !items) return;
+    const keyAtStart = list.key;
     setLoadingMore(true);
     setMoreError('');
     try {
       const r = await getFamilyBooks(token, { plan, search, limit: PAGE_SIZE, skip: items.length });
       const more = Array.isArray(r?.items) ? r.items : [];
-      setList((l) => {
-        const seen = new Set((l.items || []).map((x) => x.id));
-        return { ...l, items: [...(l.items || []), ...more.filter((x) => !seen.has(x.id))], hasMore: more.length >= PAGE_SIZE };
-      });
+      setList((l) => mergePage(l, keyAtStart, more, PAGE_SIZE)); // a page for an older query is dropped
     } catch (err) {
       setMoreError(actionErrorMessage(err, 'Failed to load more'));
     } finally {
@@ -133,7 +131,7 @@ const FamilyBooks = ({ token, familyId, onOpenFamily, onCloseFamily, onOpenUser,
 
   return (
     <>
-      {familyId && <FamilyBookDetail key={familyId} token={token} familyId={familyId} onBack={onCloseFamily} onOpenUser={onOpenUser} />}
+      {familyId && <FamilyBookDetail key={familyId} token={token} familyId={familyId} onBack={onCloseFamily} onOpenUser={onOpenUser} refreshSignal={refreshSignal} />}
       <div className={cx('animate-slideIn flex flex-col gap-6', familyId && 'hidden')}>
         <PageHeader
           group="People"
@@ -235,7 +233,7 @@ const FamilyBooks = ({ token, familyId, onOpenFamily, onCloseFamily, onOpenUser,
                       <MembersCell row={row} />
                       <span className="text-muted">
                         {fmtCount(row.entries)} {row.entries === 1 ? 'entry' : 'entries'}
-                        {row.last_entry_at ? ` · last ${fmtDay(row.last_entry_at)}` : ''}
+                        {row.last_entry_at ? ` · last ${fmtRelativeDay(row.last_entry_at)}` : ''}
                       </span>
                     </div>
                     <div>
@@ -248,7 +246,7 @@ const FamilyBooks = ({ token, familyId, onOpenFamily, onCloseFamily, onOpenUser,
               {(list.hasMore || moreError) && (
                 <div className="p-4 pt-1 flex flex-col items-center gap-2 border-t border-line">
                   {moreError && <div role="alert" className="text-[13px] text-red break-words">{moreError}</div>}
-                  <Button size="sm" busy={loadingMore} onClick={loadMore}>Load more</Button>
+                  <Button size="sm" busy={loadingMore} disabled={loading} onClick={loadMore}>Load more</Button>
                 </div>
               )}
             </>

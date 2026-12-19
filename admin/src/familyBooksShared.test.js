@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { membersText, roleLine, roleBadgeText, deletionsText, inviteStatusText, averageText, roleWord } from './familyBooksShared';
+import { mergePage, familyRefText, membersText, roleLine, roleBadgeText, deletionsText, inviteStatusText, averageText, roleWord } from './familyBooksShared';
 
 describe('membersText', () => {
   it('writes members, placeholders and read-only', () => {
@@ -32,7 +32,7 @@ describe('roleBadgeText and roleWord', () => {
     expect(roleBadgeText({ kind: 'account', role: 'owner', status: 'active' })).toBe('Owner');
     expect(roleBadgeText({ kind: 'account', role: 'admin', status: 'active' })).toBe('Admin');
     expect(roleBadgeText({ kind: 'account', role: 'member', status: 'active' })).toBe('Member');
-    expect(roleBadgeText({ kind: 'placeholder', status: 'active' })).toBe('');
+    expect(roleBadgeText({ kind: 'placeholder', status: 'active' })).toBe('Placeholder');
     expect(roleBadgeText({ kind: 'account', status: 'former' })).toBe('');
     expect(roleWord('owner')).toBe('Owner');
     expect(roleWord('whatever')).toBe('Member');
@@ -57,6 +57,28 @@ describe('inviteStatusText', () => {
     expect(inviteStatusText({ status: 'accepted' })).toBe('Accepted');
     expect(inviteStatusText({ status: 'declined' })).toBe('Declined');
     expect(inviteStatusText({ status: 'cancelled' })).toBe('Cancelled');
+  });
+});
+
+describe('mergePage', () => {
+  const prev = { key: 'a', items: [{ id: '1' }, { id: '2' }], hasMore: true };
+  it('adds a page for the same query and drops duplicates', () => {
+    const next = mergePage(prev, 'a', [{ id: '2' }, { id: '3' }], 2);
+    expect(next.items.map((x) => x.id)).toEqual(['1', '2', '3']);
+    expect(next.hasMore).toBe(true);
+    expect(mergePage(prev, 'a', [{ id: '3' }], 2).hasMore).toBe(false);
+  });
+  it('drops a late page when the query changed', () => {
+    const changed = { key: 'b', items: [{ id: '9' }], hasMore: false };
+    expect(mergePage(changed, 'a', [{ id: '3' }], 2)).toBe(changed);
+  });
+});
+
+describe('familyRefText', () => {
+  it('says members and placeholders', () => {
+    expect(familyRefText({ members: 3, placeholders: 0 })).toBe('3 members');
+    expect(familyRefText({ members: 1, placeholders: 1 })).toBe('1 member, 1 placeholder');
+    expect(familyRefText({ members: 4, placeholders: 2 })).toBe('4 members, 2 placeholders');
   });
 });
 

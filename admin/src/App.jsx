@@ -514,7 +514,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {activeTab === 'family-books' && (
           <div className={selectedUser ? 'hidden' : undefined}>
             <Suspense fallback={<PageLoading />}>
-              <FamilyBooks token={token} familyId={familyId} onOpenFamily={setFamilyId} onCloseFamily={() => { window.scrollTo(0, 0); setFamilyId(null); }}
+              <FamilyBooks token={token} familyId={familyId} onOpenFamily={(id) => { window.scrollTo(0, 0); setFamilyId(id); }} onCloseFamily={() => { window.scrollTo(0, 0); setFamilyId(null); }}
                 onOpenUser={(id) => openUserById(id, 'family-books')} refreshSignal={refreshKey} />
             </Suspense>
           </div>
@@ -524,7 +524,6 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
-            onOpenFamily={openFamily}
             onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}

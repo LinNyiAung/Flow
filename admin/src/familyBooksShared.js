@@ -23,12 +23,27 @@ export const roleLine = (member) => {
   return 'Member';
 };
 
-/** The short role badge for a member, or '' for a placeholder or a former member. */
+/** The short badge for a member: Owner, Admin, Member or Placeholder; '' for a former member. */
 export const roleBadgeText = (member) => {
-  if (member?.status === 'former' || member?.kind === 'placeholder') return '';
+  if (member?.status === 'former') return '';
+  if (member?.kind === 'placeholder') return 'Placeholder';
   if (member?.role === 'owner') return 'Owner';
   if (member?.role === 'admin') return 'Admin';
   return 'Member';
+};
+
+/** The list after a "Load more" page arrives: `prev` unchanged when the query changed meanwhile (`keyAtStart` is no longer the list's key), else the new rows added (duplicates dropped) and `hasMore` set from the page size. */
+export const mergePage = (prev, keyAtStart, more, pageSize) => {
+  if (prev.key !== keyAtStart) return prev;
+  const seen = new Set((prev.items || []).map((x) => x.id));
+  return { ...prev, items: [...(prev.items || []), ...more.filter((x) => !seen.has(x.id))], hasMore: more.length >= pageSize };
+};
+
+/** A person's family line: "3 members", "4 members, 1 placeholder". */
+export const familyRefText = (f) => {
+  const members = Number(f?.members) || 0;
+  const placeholders = Number(f?.placeholders) || 0;
+  return `${plural(members, 'member', 'members')}${placeholders > 0 ? `, ${plural(placeholders, 'placeholder', 'placeholders')}` : ''}`;
 };
 
 const KINDS = [['entry', 'entry', 'entries'], ['move', 'move', 'moves'], ['goal', 'goal', 'goals'], ['budget', 'budget', 'budgets']];

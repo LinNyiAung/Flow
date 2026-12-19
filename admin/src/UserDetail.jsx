@@ -10,7 +10,7 @@ import {
   Badge, Button, Card, DataTable, ErrorState, IconButton, SelectField, Segmented, Skeleton, TextField, cx,
 } from './kit';
 import { fmtCount } from './numbers';
-import { membersText, roleWord } from './familyBooksShared';
+import { familyRefText, roleWord } from './familyBooksShared';
 import { personInitials, tagTone, trialRunning } from './people';
 import { fmtDay, fmtLongDay, fmtRelativeDay, fmtTime, fmtWhen } from './yangonTime';
 import {
@@ -315,7 +315,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
               </div>
               {user.family && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted min-w-0">
-                  <span className="break-words min-w-0">{user.family.name} &middot; {roleWord(user.family.role)} &middot; {membersText(user.family)}</span>
+                  <span className="break-words min-w-0">{user.family.name} &middot; {roleWord(user.family.role)} &middot; {familyRefText(user.family)}</span>
                   {onOpenFamily && (
                     <button type="button" onClick={() => onOpenFamily(user.family.id)}
                       className="bg-transparent border-0 p-0 text-[13px] font-bold text-jade cursor-pointer hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade rounded">

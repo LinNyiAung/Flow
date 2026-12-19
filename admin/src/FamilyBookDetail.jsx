@@ -35,7 +35,7 @@ function MemberRow({ m }) {
         <span className="font-bold text-ink text-sm break-words">{m.display_name || 'Unnamed'}</span>
         <span className="text-xs text-muted break-words">{roleLine(m)}</span>
       </div>
-      {badge && <Badge tone={m.role === 'owner' ? 'jade' : m.role === 'admin' ? 'blue' : 'grey'}>{badge}</Badge>}
+      {badge && <Badge tone={m.kind === 'placeholder' ? 'gold' : m.role === 'owner' ? 'jade' : m.role === 'admin' ? 'blue' : 'grey'}>{badge}</Badge>}
     </li>
   );
 }
@@ -45,11 +45,12 @@ function MemberRow({ m }) {
  * only (never a title, an amount or a snapshot). `onOpenUser(id)` opens the owner's page; a held (deleted) owner has no
  * page, so a grey "Deleted" badge is shown instead.
  */
-const FamilyBookDetail = ({ token, familyId, onBack, onOpenUser }) => {
-  const [refreshKey, setRefreshKey] = useState(0);
+const FamilyBookDetail = ({ token, familyId, onBack, onOpenUser, refreshSignal = 0 }) => {
+  const [reloads, setReloads] = useState(0);
+  const refreshKey = `${refreshSignal}|${reloads}`;
   const [state, setState] = useState({ key: null, data: null, error: null, gone: false });
   const [currencyName, setCurrencyName] = useState(null);
-  const reload = useCallback(() => setRefreshKey((k) => k + 1), []);
+  const reload = useCallback(() => setReloads((k) => k + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -147,7 +148,7 @@ const FamilyBookDetail = ({ token, familyId, onBack, onOpenUser }) => {
         <div className="flex-[2_1_480px] min-w-0 flex flex-col gap-4">
           <Card
             title="Members"
-            subtitle={`The plan allows ${limits.max_members} members and ${limits.max_placeholders} placeholders.`}
+            subtitle={family.read_only ? undefined : `The plan allows ${limits.max_members} ${limits.max_members === 1 ? 'member' : 'members'} and ${limits.max_placeholders} ${limits.max_placeholders === 1 ? 'placeholder' : 'placeholders'}.`}
             actions={ownerAction}
           >
             {ordered.length === 0 ? (
