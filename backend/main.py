@@ -96,6 +96,7 @@ from category_admin_routes import router as category_admin_router
 from money_routes import router as money_router
 from broadcast_routes import router as broadcast_router
 from currency_routes import public_router as currency_public_router
+from currency_admin_routes import router as currency_admin_router
 from app_control_routes import admin_router as app_control_admin_router, public_router as app_control_public_router
 from plans import periods, quota
 from plans import store as plan_store
@@ -130,6 +131,7 @@ app.include_router(plans_router)
 app.include_router(app_control_admin_router)
 app.include_router(app_control_public_router)
 app.include_router(currency_public_router)
+app.include_router(currency_admin_router)
 app.include_router(text_admin_router)
 app.include_router(persona_admin_router)
 app.include_router(tunables_admin_router)
