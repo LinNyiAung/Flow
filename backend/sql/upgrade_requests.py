@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from sql import users as users_db
 from sql.db import fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import row_to_doc, rows_to_docs
 from sql.tables import upgrade_requests, user_plan_now, users
@@ -45,20 +46,24 @@ async def get(request_id: str) -> Optional[Dict[str, Any]]:
 
 async def list_with_users(status: str, skip: int, limit: int) -> List[Dict[str, Any]]:
     """Requests in `status`, newest first (pending: oldest first, the order to work through them), each with the
-    requesting user's name, email and plan fields (from user_plan_now)."""
+    requesting user's name, email and plan fields (from user_plan_now). A held account's requests are left out (they
+    come back with a restore)."""
     order = _ur.created_at.asc() if status == "pending" else func.coalesce(_ur.handled_at, _ur.created_at).desc()
     stmt = (select(upgrade_requests, users.c.name.label("user_name"), users.c.email.label("user_email"),
                    user_plan_now.c.subscription_type, user_plan_now.c.subscription_expires_at,
                    user_plan_now.c.trial_ends_at)
             .select_from(upgrade_requests.join(users, users.c.id == _ur.user_id)
                          .join(user_plan_now, user_plan_now.c.user_id == users.c.id))
-            .where(_ur.status == status)
+            .where(_ur.status == status, users_db.not_deleted())
             .order_by(order, _ur.id).offset(skip).limit(limit))
     return rows_to_docs(await fetch_all(stmt))
 
 
 async def count_pending() -> int:
-    return await fetch_value(select(func.count()).select_from(upgrade_requests).where(_ur.status == "pending")) or 0
+    """Pending requests, a held account's left out (as list_with_users)."""
+    stmt = (select(func.count()).select_from(upgrade_requests.join(users, users.c.id == _ur.user_id))
+            .where(_ur.status == "pending", users_db.not_deleted()))
+    return await fetch_value(stmt) or 0
 
 
 async def mark(request_id: str, status: str, admin_id: str, now: datetime) -> Optional[Dict[str, Any]]:

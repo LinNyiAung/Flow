@@ -65,13 +65,22 @@ users = Table(
     Column("suspended_at", TS),  # set while an admin has the account suspended; NULL otherwise
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)
+    # An admin's delete holds the account for 30 days (account_hold): hidden everywhere (sql.users.not_deleted),
+    # nothing removed, then removed for good. NULL: not held.
+    Column("deleted_at", TS),
+    Column("deleted_by", Text),  # the admin id who deleted (no foreign key: admins can be deleted)
+    Column("deleted_reason", Text),  # why (at most 200 characters), shown to super admins only
     Column("created_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("language IN ('en','my')", name="language"),
     CheckConstraint("password_version >= 0", name="password_version"),
     CheckConstraint("char_length(suspended_reason) <= 500", name="suspended_reason_len"),
+    CheckConstraint("char_length(deleted_reason) <= 200", name="deleted_reason_len"),
+    CheckConstraint("deleted_at IS NOT NULL OR (deleted_by IS NULL AND deleted_reason IS NULL)",
+                    name="deleted_fields"),
 )
 Index("uq_users_lower_email", func.lower(users.c.email), unique=True)
 Index("ix_users_created_at", users.c.created_at)
+Index("ix_users_deleted_at", users.c.deleted_at, postgresql_where=users.c.deleted_at.isnot(None))
 
 # One row per device a person is signed in on (its push token). A token belongs to exactly one account.
 user_devices = Table(

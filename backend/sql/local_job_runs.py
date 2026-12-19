@@ -11,6 +11,7 @@ from typing import List, Optional, Set, Tuple
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from sql import users as users_db
 from sql.db import execute, fetch_all
 from sql.tables import books, family_members as fm, local_job_runs as r, users
 
@@ -62,18 +63,21 @@ async def forget_before(first: date) -> int:
 
 
 async def person_subjects() -> List[Tuple[str, Optional[str]]]:
-    """(person id, saved zone name or None) of every person with a personal book."""
+    """(person id, saved zone name or None) of every person with a personal book; never a held account."""
     rows = await fetch_all(select(users.c.id, users.c.timezone)
                            .select_from(users.join(books, books.c.person_id == users.c.id))
+                           .where(users_db.not_deleted())
                            .order_by(users.c.created_at, users.c.id))
     return [(row["id"], row["timezone"]) for row in rows]
 
 
 async def book_subjects() -> List[Tuple[str, Optional[str]]]:
     """(book id, zone name of the book or None) of every personal book (its person's zone) and every family book with
-    an active owner (the owner's zone, user_zones.book_zone). A family book without an active owner is left out."""
+    an active owner (the owner's zone, user_zones.book_zone). A family book without an active owner is left out. A
+    held account's personal book is left out; a family book is kept even when its owner is held (the family is not
+    deleted: its jobs run)."""
     personal = (select(books.c.id, users.c.timezone).select_from(books.join(users, users.c.id == books.c.person_id))
-                .where(books.c.kind == "personal"))
+                .where(books.c.kind == "personal", users_db.not_deleted()))
     family = (select(books.c.id, users.c.timezone)
               .select_from(books.join(fm, and_(fm.c.family_id == books.c.family_id, fm.c.role == "owner",
                                                fm.c.status == "active"))

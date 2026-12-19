@@ -1,19 +1,25 @@
 """Admin redesign Step 2, Round B: deleting and data (docs/superpowers/specs/2026-12-19-admin-step2-round-b-design.md).
 
 Sections (named on the command line, all by default):
+  hold -- a held (deleted) account is hidden everywhere: app sign-in, token, reset code, register, the admin lists,
+    counts, CSV, bulk, stats, upgrade requests, broadcast reach and the jobs; its family stays; nothing of it is gone.
   currency -- the currencies editor: list, add, edit, switch on and off, order; who may; the word rules and the
     sign-up currency; two admins at once.
   clean -- no throwaway users, admins or test currencies are left; keep this section last.
 """
+import asyncio
+import json
 import os
 import sys
 import threading
+import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from plan_fixture import in_days, set_plan_sql  # noqa: E402
 
 if stubenv.BACKEND not in sys.path:
     sys.path.insert(0, stubenv.BACKEND)
@@ -21,6 +27,7 @@ if stubenv.BACKEND not in sys.path:
 db = __import__("pgcompat").get_db()
 failures = 0
 BASE = "http://127.0.0.1:8765"
+OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl")
 PREFIX = "ad-"
 PW = "secret123"
 TEST_CODES = ("xta", "xtb")
@@ -31,6 +38,17 @@ def check(ok, name, detail=""):
     if not ok:
         failures += 1
     print(("[PASS] " if ok else "[BUG] ") + name + (f" -- {detail}" if detail and not ok else ""), flush=True)
+
+
+def _backend_async(coro_fn):
+    """Run backend async code in-process (its DB engine binds to the loop: one asyncio.run per call, a fresh engine)."""
+    async def go():
+        from sql import db as sqldb
+        try:
+            return await coro_fn()
+        finally:
+            await sqldb.dispose_engine()
+    return asyncio.run(go())
 
 
 def _admin(c, role):
@@ -44,15 +62,61 @@ def _admin(c, role):
     return {"Authorization": "Bearer " + r.json().get("access_token", "")}, aid
 
 
-def _person(c, made, label):
-    """A verified person (id, email, h: the auth header), its id added to `made`."""
+def _person(c, made, label, verified=True):
+    """A person with a password (id, email, h: the auth header when verified), its id added to `made`."""
     email = f"{PREFIX}{label}-{uuid.uuid4().hex[:8]}@example.com"
     c.post("/api/auth/register", json={"name": label, "email": email, "password": PW})
     uid = db.users.find_one({"email": email})["_id"]
     made.append(uid)
-    db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
-    token = c.post("/api/auth/login", json={"email": email, "password": PW}).json().get("access_token")
+    token = None
+    if verified:
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+        token = c.post("/api/auth/login", json={"email": email, "password": PW}).json().get("access_token")
     return {"id": uid, "email": email, "h": {"Authorization": f"Bearer {token}"}}
+
+
+def _add_device(uid, token):
+    db.sql("INSERT INTO user_devices (id, user_id, token, session_expires_at) "
+           "VALUES (%s, %s, %s, now() + interval '30 days')", str(uuid.uuid4()), uid, token)
+
+
+def _hold_sql(uid, days_ago=0, admin_id=None, reason=None):
+    """Hold the account by SQL (deleted `days_ago` days ago), as an admin's delete does."""
+    db.sql("UPDATE users SET deleted_at = now() - %s * interval '1 day', deleted_by = %s, deleted_reason = %s "
+           "WHERE id = %s", days_ago, admin_id, reason, uid)
+
+
+def _unhold_sql(uid):
+    db.sql("UPDATE users SET deleted_at = NULL, deleted_by = NULL, deleted_reason = NULL WHERE id = %s", uid)
+
+
+_BOOK_TABLES = ("transactions", "budgets", "goals", "accounts", "repeats")
+_USER_TABLES = ("plan_periods", "admin_user_notes", "user_tags", "family_members")
+
+
+def _counts(uid):
+    """The person's rows that a hold must keep: their personal book's data and their own rows."""
+    out = {}
+    for t in _BOOK_TABLES:
+        out[t] = db.sql(f"SELECT count(*) AS n FROM {t} WHERE book_id IN (SELECT id FROM books WHERE person_id = %s)",
+                        uid)[0]["n"]
+    for t in _USER_TABLES:
+        out[t] = db.sql(f"SELECT count(*) AS n FROM {t} WHERE user_id = %s", uid)[0]["n"]
+    out["books"] = db.sql("SELECT count(*) AS n FROM books WHERE person_id = %s", uid)[0]["n"]
+    out["users"] = db.sql("SELECT count(*) AS n FROM users WHERE id = %s", uid)[0]["n"]
+    return out
+
+
+def _reset_mails(email):
+    """How many password-reset-code mails the stub's SMTP outbox holds for `email`."""
+    n = 0
+    if os.path.exists(OUTBOX):
+        for line in open(OUTBOX, encoding="utf-8"):
+            rec = json.loads(line)
+            if (rec.get("kind") == "smtp" and f"To: {email} " in " ".join(rec.get("args", []))
+                    and "Password Reset Code" in " ".join(rec.get("args", []))):
+                n += 1
+    return n
 
 
 def _cleanup(made_users, made_admins):
@@ -82,6 +146,209 @@ def _detail(r):
 def _logs(admin_id, action):
     return db.sql("SELECT details, target_user_id FROM admin_action_logs WHERE admin_id = %s AND action = %s",
                   admin_id, action)
+
+
+# ----------------------------------------------------------------------------------------------------------- hold
+def section_hold():
+    import csv
+    import io
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins, families = [], [], []
+    try:
+        ah, a_id = _admin(c, "admin")
+        sh, s_id = _admin(c, "super_admin")
+        mh, m_id = _admin(c, "moderator")
+        made_admins += [a_id, s_id, m_id]
+        p = _person(c, made_users, "held")
+        q = _person(c, made_users, "kin")
+        uid = p["id"]
+        hexpart = p["email"].rsplit("-", 1)[1].split("@")[0]
+        book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+
+        # ---- the person: a device, an entry, a pending upgrade request, Plus ending in 2 days, a note, a tag
+        _add_device(uid, f"ad-tok-{uuid.uuid4().hex[:12]}")
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 12.5, 'usd', now(), %s)", str(uuid.uuid4()), book,
+               db.category_id("outflow", "Food & Daily Living", "Groceries"), db.account_id(book, "usd"))
+        r = c.post("/api/plan/upgrade-request", headers=p["h"], json={"plan": "pro"})
+        check(r.status_code == 200, "hold: the person asks for an upgrade", f"{r.status_code} {r.text[:200]}")
+        set_plan_sql(uid, "plus", in_days(2))
+        r = c.post(f"/api/admin/users/{uid}/notes", headers=ah, json={"body": "held person note"})
+        check(r.status_code == 201, "hold: an admin adds a note", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": ["vip"]})
+        check(r.status_code == 200, "hold: an admin tags the person", f"{r.status_code} {r.text[:200]}")
+
+        # ---- their family (they own it, Plus) with a second account member
+        r = c.post("/api/family", headers=p["h"], json={"name": f"Held fam {hexpart}"})
+        fam_id = ((r.json() if r.status_code == 200 else {}).get("family") or {}).get("id")
+        if fam_id:
+            families.append(fam_id)
+        c.post("/api/family/invites", headers=p["h"], json={"email": q["email"]})
+        inv = next(iter(c.get("/api/family/invites/mine", headers=q["h"]).json().get("invites", [])), None)
+        if inv:
+            c.post(f"/api/family/invites/{inv['id']}/accept", headers=q["h"])
+        fam_book = (db.sql("SELECT id FROM books WHERE family_id = %s", fam_id) or [{}])[0].get("id") if fam_id else None
+
+        def members():
+            return db.sql("SELECT id, user_id, role, status, kind FROM family_members WHERE family_id = %s ORDER BY id",
+                          fam_id) if fam_id else []
+        fam_before = members()
+        check(fam_book is not None and len([m for m in fam_before if m["status"] == "active" and m["user_id"]]) == 2,
+              "hold: the person owns a family with a second account member", str(fam_before))
+        counts_before = _counts(uid)
+        check(all(counts_before[k] >= 1 for k in ("transactions", "accounts", "plan_periods", "admin_user_notes",
+                                                  "user_tags", "family_members", "books")),
+              "hold: the person has rows in every place counted", str(counts_before))
+
+        async def jobs():
+            from sql import local_job_runs as runs, plan_periods as pp
+            now = datetime.now(UTC)
+            return {"persons": [s for s, _ in await runs.person_subjects()],
+                    "books": [s for s, _ in await runs.book_subjects()],
+                    "soon": [r["_id"] for r in await pp.ending_soon(now, now + timedelta(days=3), trial=False)],
+                    "due": [r["_id"] for r in await pp.due_to_expire(now + timedelta(days=3))]}
+
+        def places():
+            """Where the person shows: True / False per place, and the totals that count them."""
+            out = {}
+            r = c.get("/api/admin/users", headers=ah, params={"search": hexpart})
+            out["admin search"] = r.status_code == 200 and uid in [u["id"] for u in r.json()]
+            r = c.get("/api/admin/users", headers=mh, params={"search": p["email"]})
+            out["moderator whole-email search"] = r.status_code == 200 and uid in [u["id"] for u in r.json()]
+            r = c.get("/api/admin/users/count", headers=ah, params={"search": hexpart})
+            out["count"] = r.json().get("count") if r.status_code == 200 else None
+            r = c.get("/api/admin/users/export.csv", headers=ah, params={"search": hexpart})
+            rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"), newline=""))) if r.status_code == 200 else []
+            out["csv"] = any(p["email"] in row for row in rows[1:])
+            for role, h in (("moderator", mh), ("admin", ah), ("super_admin", sh)):
+                out[f"detail {role}"] = c.get(f"/api/admin/users/{uid}", headers=h).status_code
+            out["notes"] = c.get(f"/api/admin/users/{uid}/notes", headers=ah).status_code
+            r = c.get("/api/admin/stats/users", headers=ah)
+            out["stats total"] = r.json().get("total_users") if r.status_code == 200 else None
+            r = c.get("/api/admin/upgrade-requests", headers=ah, params={"limit": 200})
+            out["upgrade requests"] = r.status_code == 200 and uid in [x["user_id"] for x in r.json()]
+            r = c.get("/api/admin/stats/system", headers=ah)
+            out["pending count"] = r.json().get("pending_upgrade_requests") if r.status_code == 200 else None
+            r = c.get("/api/admin/broadcast-stats", headers=ah)
+            out["broadcast reach"] = r.json().get("total_users") if r.status_code == 200 else None
+            out["token"] = c.get("/api/auth/me", headers=p["h"]).status_code
+            r = c.get("/api/admin/tags", headers=ah)
+            out["vip count"] = next((t["count"] for t in r.json().get("items", []) if t["id"] == "vip"), None) \
+                if r.status_code == 200 else None
+            j = _backend_async(jobs)
+            out["person subject"] = uid in j["persons"]
+            out["personal book subject"] = book in j["books"]
+            out["family book subject"] = fam_book in j["books"]
+            out["plan ending soon"] = uid in j["soon"]
+            out["plan due to expire"] = uid in j["due"]
+            return out
+
+        before = places()
+        shown = {"admin search": True, "moderator whole-email search": True, "csv": True, "detail moderator": 200,
+                 "detail admin": 200, "detail super_admin": 200, "notes": 200, "upgrade requests": True, "token": 200,
+                 "person subject": True, "personal book subject": True, "family book subject": True,
+                 "plan ending soon": True, "plan due to expire": True}
+        wrong = {k: before[k] for k, v in shown.items() if before[k] != v}
+        check(not wrong and before["count"] == 1, "hold: before the hold the person shows everywhere",
+              f"{wrong} count {before['count']}")
+
+        # ---- held
+        _hold_sql(uid, admin_id=s_id, reason="test hold")
+        after = places()
+        hidden = {"admin search": False, "moderator whole-email search": False, "csv": False, "detail moderator": 404,
+                  "detail admin": 404, "detail super_admin": 404, "notes": 404, "upgrade requests": False,
+                  "token": 401, "person subject": False, "personal book subject": False, "plan ending soon": False,
+                  "plan due to expire": False}
+        for k, v in hidden.items():
+            check(after[k] == v, f"hold: held, {k} -> {v}", f"got {after[k]}")
+        for k in ("count", "stats total", "pending count", "broadcast reach", "vip count"):
+            ok = before[k] is not None and after[k] is not None and before[k] - after[k] == 1
+            check(ok, f"hold: held, {k} is one less", f"{before[k]} -> {after[k]}")
+        check(after["family book subject"] is True, "hold: held, their family's book still runs its jobs")
+        check(members() == fam_before, "hold: held, the family's members are unchanged", f"{fam_before} -> {members()}")
+
+        # the app
+        ghost = f"{PREFIX}nobody-{uuid.uuid4().hex[:8]}@example.com"
+        r_held = c.post("/api/auth/login", json={"email": p["email"], "password": PW})
+        r_none = c.post("/api/auth/login", json={"email": ghost, "password": PW})
+        check(r_held.status_code == r_none.status_code == 401 and r_held.json() == r_none.json(),
+              "hold: held, sign-in with the right password answers as for an unknown email",
+              f"{r_held.status_code} {r_held.text[:100]} / {r_none.status_code} {r_none.text[:100]}")
+        r = c.post("/api/auth/register", json={"name": "again", "email": p["email"], "password": PW})
+        check(r.status_code == 400 and r.json().get("detail") == "Email already registered"
+              and db.sql("SELECT count(*) AS n FROM users WHERE lower(email) = %s", p["email"])[0]["n"] == 1,
+              "hold: held, registering the email is 400 Email already registered", f"{r.status_code} {r.text[:200]}")
+        mails = _reset_mails(p["email"])
+        r_held = c.post("/api/auth/forgot-password/request-otp", json={"email": p["email"]})
+        r_none = c.post("/api/auth/forgot-password/request-otp", json={"email": ghost})
+        time.sleep(2)
+        check(r_held.status_code == r_none.status_code == 200 and r_held.json() == r_none.json(),
+              "hold: held, a reset-code request answers as for an unknown email",
+              f"{r_held.status_code} {r_held.text[:100]} / {r_none.status_code} {r_none.text[:100]}")
+        check(_reset_mails(p["email"]) == mails, "hold: held, no reset-code mail is sent to them",
+              f"{mails} -> {_reset_mails(p['email'])}")
+        r = c.post("/api/admin/users/bulk", headers=ah, json={
+            "user_ids": [uid], "action": "message", "title": "Hi", "message": "x",
+            "notification_type": "admin_announcement"})
+        failed = {f["id"]: f.get("reason") for f in (r.json().get("failed", []) if r.status_code == 200 else [])}
+        check(r.status_code == 200 and r.json().get("done") == [] and failed.get(uid) == "not_found",
+              "hold: held, a bulk message reports not_found", f"{r.status_code} {r.text[:200]}")
+        async def notify():
+            import notification_service
+            return await notification_service.create_notification(uid, "admin_announcement", "ad-held-notice", "x")
+        got = _backend_async(notify)
+        n = db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND title = 'ad-held-notice'", uid)[0]["n"]
+        check(got is None and n == 0, "hold: held, a notice to them is dropped (not stored, not pushed)", f"{got} {n}")
+        check(_counts(uid) == counts_before, "hold: held, nothing of the person is gone",
+              f"{counts_before} -> {_counts(uid)}")
+
+        # ---- the checks of the columns
+        for sql, why in (("UPDATE users SET deleted_at = NULL, deleted_reason = NULL, deleted_by = %s WHERE id = %s",
+                          "deleted_by without deleted_at"),
+                         ("UPDATE users SET deleted_at = NULL, deleted_by = NULL, deleted_reason = %s WHERE id = %s",
+                          "a reason without deleted_at")):
+            try:
+                db.sql(sql, "x", uid)
+                refused = False
+            except Exception:  # noqa: BLE001
+                refused = True
+            check(refused, f"hold: ck_users_deleted_fields refuses {why}")
+        try:
+            db.sql("UPDATE users SET deleted_reason = %s WHERE id = %s", "r" * 201, uid)
+            refused = False
+        except Exception:  # noqa: BLE001
+            refused = True
+        check(refused, "hold: ck_users_deleted_reason_len refuses a 201-character reason")
+        db.sql("UPDATE users SET deleted_reason = %s WHERE id = %s", "r" * 200, uid)
+        check(db.sql("SELECT char_length(deleted_reason) AS n FROM users WHERE id = %s", uid)[0]["n"] == 200,
+              "hold: a 200-character reason is kept")
+
+        # ---- cleared: everything shows them again, nothing changed
+        _unhold_sql(uid)
+        again = places()
+        wrong = {k: again[k] for k, v in shown.items() if again[k] != v}
+        check(not wrong, "hold: cleared, the person shows everywhere again", str(wrong))
+        for k in ("count", "stats total", "pending count", "broadcast reach", "vip count"):
+            check(again[k] == before[k], f"hold: cleared, {k} is as before", f"{before[k]} -> {again[k]}")
+        check(_counts(uid) == counts_before, "hold: cleared, the counts equal the counts before",
+              f"{counts_before} -> {_counts(uid)}")
+        r = c.post("/api/auth/login", json={"email": p["email"], "password": PW})
+        tok = r.json().get("access_token") if r.status_code == 200 else None
+        check(tok is not None and c.get("/api/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200,
+              "hold: cleared, sign-in works and gives a working token", f"{r.status_code} {r.text[:200]}")
+        r = c.post("/api/admin/users/bulk", headers=ah, json={
+            "user_ids": [uid], "action": "message", "title": "Hi", "message": "x",
+            "notification_type": "admin_announcement"})
+        check(r.status_code == 200 and r.json().get("done") == [uid], "hold: cleared, a bulk message reaches them",
+              f"{r.status_code} {r.text[:200]}")
+    finally:
+        for f in families:
+            db.sql("DELETE FROM families WHERE id = %s", f)
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+            db.sql("DELETE FROM upgrade_requests WHERE user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
 
 
 # ------------------------------------------------------------------------------------------------------- currency
@@ -307,7 +574,7 @@ def section_clean():
           f"users {n}, admins {m}, currencies {k}")
 
 
-SECTIONS = {"currency": section_currency, "clean": section_clean}
+SECTIONS = {"hold": section_hold, "currency": section_currency, "clean": section_clean}
 
 
 def main():

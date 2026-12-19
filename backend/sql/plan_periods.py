@@ -134,10 +134,12 @@ async def expire_if_unchanged(period_id: str, ends_at: datetime) -> bool:
 
 
 def _job_rows(*conditions) -> Any:
+    """The plan jobs' open periods. A held account's are left out: no expiry run or reminder while held (its plan
+    still ends on its date: effective_plan reads ends_at; after a restore the next run closes an expired period)."""
     return (select(users.c.id.label("_id"), pp.c.id.label("period_id"), pp.c.plan, pp.c.source, pp.c.ends_at,
                    users.c.language, users.c.timezone)
             .select_from(pp.join(users, users.c.id == pp.c.user_id))
-            .where(pp.c.ended_at.is_(None), *conditions).order_by(pp.c.ends_at, pp.c.id))
+            .where(pp.c.ended_at.is_(None), users_db.not_deleted(), *conditions).order_by(pp.c.ends_at, pp.c.id))
 
 
 async def due_to_expire(now: datetime) -> List[Dict[str, Any]]:

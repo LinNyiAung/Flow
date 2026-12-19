@@ -73,7 +73,7 @@ for (suite, st), n in sorted(printed.items()):
     print(f"  {suite:24} {st:5} {n}")
 # Suites that only print; the others also record every check in api_results.json,
 # so counting their printed lines too would double-count.
-PRINT_ONLY = {"test_jobs2", "test_regressions2", "test_regressions3", "test_backend_r4", "test_round5", "test_plan_expiry", "test_money_lock", "test_app_download", "test_ai_providers", "test_books", "test_family", "test_plans", "test_goals_summary", "test_budget_categories", "test_devices", "test_goal_history", "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_broadcasts", "test_ko_toe_pwar", "test_category_editor", "test_category_ids", "test_accounts", "test_budget_figures", "test_repeats", "test_entry_races", "test_auth_codes", "test_verify_page", "test_admin_people"}
+PRINT_ONLY = {"test_jobs2", "test_regressions2", "test_regressions3", "test_backend_r4", "test_round5", "test_plan_expiry", "test_money_lock", "test_app_download", "test_ai_providers", "test_books", "test_family", "test_plans", "test_goals_summary", "test_budget_categories", "test_devices", "test_goal_history", "test_calendar_dates", "test_ai_correctness", "test_app_control", "test_texts", "test_tunables", "test_user_admin", "test_admin_accounts", "test_broadcasts", "test_ko_toe_pwar", "test_category_editor", "test_category_ids", "test_accounts", "test_budget_figures", "test_repeats", "test_entry_races", "test_auth_codes", "test_verify_page", "test_admin_people", "test_admin_data"}
 total = Counter(r[2] for r in rows)
 for (suite, st), n in printed.items():
     if suite in PRINT_ONLY:

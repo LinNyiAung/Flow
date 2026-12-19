@@ -3,11 +3,11 @@ one."""
 import uuid
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import delete as sa_delete, func, insert as sa_insert, select, update as sa_update
+from sqlalchemy import and_, delete as sa_delete, func, insert as sa_insert, select, update as sa_update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
-from sql.tables import admin_tags as tags, user_tags
+from sql.tables import admin_tags as tags, user_tags, users
 
 
 def _public(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -15,9 +15,12 @@ def _public(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def list_with_counts() -> List[Dict[str, Any]]:
-    """Every tag with `count` (people who have it), by lower(name)."""
-    n = func.count(user_tags.c.user_id)
-    stmt = (select(tags, n.label("count")).select_from(tags.outerjoin(user_tags, user_tags.c.tag_id == tags.c.id))
+    """Every tag with `count` (people who have it, a held account not counted: the Users list hides it), by
+    lower(name)."""
+    n = func.count(users.c.id)
+    stmt = (select(tags, n.label("count"))
+            .select_from(tags.outerjoin(user_tags, user_tags.c.tag_id == tags.c.id)
+                         .outerjoin(users, and_(users.c.id == user_tags.c.user_id, users.c.deleted_at.is_(None))))
             .group_by(tags.c.id).order_by(func.lower(tags.c.name), tags.c.id))
     return await fetch_all(stmt)
 

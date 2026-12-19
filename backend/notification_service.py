@@ -504,11 +504,12 @@ async def create_notification(
     if set(links) - set(notifications_db.LINKS) or subject not in ([], [NOTIFICATION_LINKS.get(notification_type)]):
         raise ValueError(f"A {notification_type} notice can't link {sorted(links)}")
 
-    # One read for both checks: a suspended person gets no notice at all (stored or pushed; their devices are also
-    # gone), whatever their preferences say. Data jobs keep running; only what would tell the person is dropped here.
-    prefs, suspended = await prefs_db.get_with_suspension(user_id)
-    if suspended:
-        print(f"Skipping notification {notification_type} for user {user_id} (suspended)")
+    # One read for both checks: a suspended person, or an account held after an admin's delete, gets no notice at all
+    # (stored or pushed; their devices are also gone), whatever their preferences say. Data jobs keep running; only
+    # what would tell the person is dropped here.
+    prefs, blocked = await prefs_db.get_with_suspension(user_id)
+    if blocked:
+        print(f"Skipping notification {notification_type} for user {user_id} (suspended or deleted)")
         return None
     if not _preferences_from(prefs).get(notification_type, True):
         print(f"Skipping notification {notification_type} for user {user_id} (disabled in preferences)")
