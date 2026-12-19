@@ -209,6 +209,17 @@ async def send_reset_code(background_tasks: BackgroundTasks, user_id: str = Path
     return {"sent": True}
 
 
+@admin_router.post("/{user_id}/unlock-reset-codes")
+async def unlock_reset_codes(user_id: str = Path(...), current_admin: dict = Depends(require_admin_or_super)):
+    """End a reset-code lockout (too many wrong codes) and let a new code go out at once."""
+    user = await _person(user_id)
+    if not await auth_codes_db.unlock_resets(user_id, datetime.now(UTC)):
+        raise _conflict("not_locked", "This person's reset codes are not locked.")
+    auth_routes.forget_reset_requests(user["email"])
+    await _log(current_admin, "user_reset_codes_unlocked", user)
+    return {"unlocked": True}
+
+
 @admin_router.put("/{user_id}/email")
 async def change_user_email(body: EmailBody, background_tasks: BackgroundTasks, user_id: str = Path(...),
                             current_admin: dict = Depends(require_super_admin)):

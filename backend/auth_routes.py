@@ -114,6 +114,11 @@ class _SlidingWindowRateLimiter:
     def allow(self, key: str) -> bool:
         return self.check(key) is None
 
+    def forget(self, key: str) -> None:
+        """Drop everything remembered about the key (its next hit is allowed)."""
+        with self._lock:
+            self._hits.pop(key, None)
+
     def _purge(self, now: float) -> None:
         stale = [k for k, v in self._hits.items() if not v or now - v[-1] >= self._max_window]
         for k in stale:
@@ -127,6 +132,11 @@ _verification_email_limiter = _SlidingWindowRateLimiter([(1, 60), (5, 3600)])
 
 def _normalize_email(email: Optional[str]) -> str:
     return (email or "").strip().lower()
+
+
+def forget_reset_requests(email: str) -> None:
+    """Forget the reset-code requests counted for this address (the admin unlock: a new code may go out at once)."""
+    _otp_request_limiter.forget(_normalize_email(email))
 
 
 async def find_user_by_email(email: Optional[str]) -> Optional[dict]:
@@ -358,6 +368,7 @@ async def login(user_credentials: UserLogin):
             detail="Please verify your email address before logging in. Check your inbox."
         )
 
+    await users_db.update_user(user["_id"], last_sign_in_at=datetime.now(UTC))
     return Token(
         access_token=_issue_token(user),
         token_type="bearer",

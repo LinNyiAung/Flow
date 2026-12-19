@@ -29,6 +29,7 @@ from admin_utils import (
 import admin_reset
 from account_guard import is_suspended
 from admin_models import (
+    SignInInfo,
     SuspensionInfo,
     AdminActionLog,
     AdminCreate,
@@ -59,6 +60,7 @@ from sql import plans as plans_db
 from sql import upgrade_requests as upgrade_requests_db
 from sqlalchemy.exc import IntegrityError
 from sql import admins as admins_db
+from sql import auth_codes as auth_codes_db
 from sql import devices as devices_db
 from sql import plan_periods as periods_db
 from sql import users as users_db
@@ -782,8 +784,19 @@ async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
         last_active=last_active,
         device_count=len(devices),
         devices=devices,
-        suspension=await _suspension_info(user)
+        suspension=await _suspension_info(user),
+        sign_in=await _sign_in_info(user)
     )
+
+
+async def _sign_in_info(user: dict) -> SignInInfo:
+    """The sign-in card: verification, the last app sign-in, and the reset-code lockout while it is running."""
+    reset = await auth_codes_db.get_reset("user", user["_id"])
+    locked_until = reset.get("locked_until") if reset else None
+    if locked_until is not None and locked_until <= datetime.now(UTC):
+        locked_until = None
+    return SignInInfo(is_verified=bool(user.get("is_verified", False)), verified_at=user.get("verified_at"),
+                      last_sign_in_at=user.get("last_sign_in_at"), reset_locked_until=locked_until)
 
 
 async def _suspension_info(user: dict) -> Optional[SuspensionInfo]:

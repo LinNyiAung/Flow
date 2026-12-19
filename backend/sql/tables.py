@@ -61,6 +61,7 @@ users = Table(
     Column("is_verified", Boolean, nullable=False, server_default=text("false")),
     Column("verified_at", TS),
     Column("verified_via", Text),
+    Column("last_sign_in_at", TS),  # the last successful app sign-in (email and password); NULL until one is recorded
     Column("suspended_at", TS),  # set while an admin has the account suspended; NULL otherwise
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)

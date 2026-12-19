@@ -101,6 +101,13 @@ class SuspensionInfo(BaseModel):
     by_email: Optional[str] = None  # None when the admin who suspended is gone
 
 
+class SignInInfo(BaseModel):
+    is_verified: bool
+    verified_at: Optional[datetime] = None
+    last_sign_in_at: Optional[datetime] = None
+    reset_locked_until: Optional[datetime] = None  # while wrong reset codes have locked the person out
+
+
 class UserDetailResponse(BaseModel):
     id: str
     name: str
@@ -120,6 +127,7 @@ class UserDetailResponse(BaseModel):
     device_count: int = 0
     devices: List[DeviceInfo] = []
     suspension: Optional[SuspensionInfo] = None
+    sign_in: Optional[SignInInfo] = None
 
 
 class UpdateUserSubscriptionRequest(BaseModel):

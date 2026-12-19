@@ -3,6 +3,7 @@
 Sections (named on the command line, all by default):
   mask -- a moderator never gets a full email: masked text everywhere, and the users search only finds an email
     when the search text is the whole address.
+  signin -- the sign-in card: last sign-in time, reset-code lockout, and the admin unlock.
   clean -- no throwaway users, admins or families are left; keep this section last.
 """
 import asyncio
@@ -257,6 +258,86 @@ def section_mask():
         _cleanup(made_users, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------- signin
+def section_signin():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        ah, a1 = _admin(c, "admin")
+        mh, a2 = _admin(c, "moderator")
+        made_admins.extend([a1, a2])
+        p = _person(c, made_users, "signin")
+        now = datetime.now(UTC)
+
+        def last_in(uid):
+            return db.sql("SELECT last_sign_in_at AS t FROM users WHERE id = %s", uid)[0]["t"]
+
+        t = last_in(p["id"])
+        check(t is not None and abs((now - t).total_seconds()) < 60, "signin: a sign-in records the time", str(t))
+        c.post("/api/auth/login", json={"email": p["email"], "password": "wrong-password"})
+        check(last_in(p["id"]) == t, "signin: a wrong password leaves it unchanged")
+        c.post("/api/auth/renew-session", headers=p["h"])
+        check(last_in(p["id"]) == t, "signin: renewing the session leaves it unchanged")
+        q = _person(c, made_users, "signin-unv", verified=False)
+        r = c.post("/api/auth/login", json={"email": q["email"], "password": PW})
+        check(r.status_code == 403 and last_in(q["id"]) is None, "signin: an unverified person's login leaves it NULL",
+              f"{r.status_code} {last_in(q['id'])}")
+
+        stored_verified = db.sql("SELECT verified_at FROM users WHERE id = %s", p["id"])[0]["verified_at"]
+        for who, h in (("moderator", mh), ("admin", ah)):
+            r = c.get(f"/api/admin/users/{p['id']}", headers=h)
+            si = r.json().get("sign_in") if r.status_code == 200 else None
+            iso = lambda d: d.astimezone(UTC) if d else None
+            ok = (si is not None and si["is_verified"] is True and si["reset_locked_until"] is None
+                  and si["last_sign_in_at"] is not None
+                  and iso(datetime.fromisoformat(si["last_sign_in_at"].replace("Z", "+00:00"))) == iso(last_in(p["id"]))
+                  and (stored_verified is None) == (si["verified_at"] is None))
+            check(ok, f"signin: a {who} sees the sign-in card", str(si))
+
+        r = c.post(f"/api/admin/users/{p['id']}/reset-code", headers=ah)
+        check(r.status_code == 200, "signin: an admin sends a reset code", f"{r.status_code} {r.text[:200]}")
+        db.sql("UPDATE password_resets SET locked_until = now() + interval '30 minutes', attempts = 5, "
+               "attempts_since = now() WHERE user_id = %s", p["id"])
+        locked = db.sql("SELECT locked_until FROM password_resets WHERE user_id = %s", p["id"])[0]["locked_until"]
+        si = c.get(f"/api/admin/users/{p['id']}", headers=ah).json().get("sign_in") or {}
+        got = si.get("reset_locked_until")
+        check(got is not None and datetime.fromisoformat(got.replace("Z", "+00:00")).astimezone(UTC)
+              == locked.astimezone(UTC), "signin: the detail shows the lock time", str(si))
+
+        r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=mh)
+        check(r.status_code == 403, "signin: a moderator cannot unlock", str(r.status_code))
+        r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=ah)
+        check(r.status_code == 200 and r.json() == {"unlocked": True}, "signin: an admin unlocks",
+              f"{r.status_code} {r.text[:200]}")
+        row = db.sql("SELECT locked_until, attempts, attempts_since FROM password_resets WHERE user_id = %s",
+                     p["id"])[0]
+        check(row["locked_until"] is None and row["attempts_since"] is None and row["attempts"] == 0,
+              "signin: the lock, attempts and window are cleared", str(row))
+        check(len(_logs(p["id"], "user_reset_codes_unlocked")) == 1, "signin: the unlock is logged once")
+        r = c.post(f"/api/admin/users/{p['id']}/reset-code", headers=ah)
+        check(r.status_code == 200, "signin: a new code can be sent right after (limiter forgotten)",
+              f"{r.status_code} {r.text[:200]}")
+
+        r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "not_locked", "signin: a second unlock is not_locked",
+              f"{r.status_code} {r.text[:200]}")
+        db.sql("UPDATE password_resets SET locked_until = now() - interval '1 minute' WHERE user_id = %s", p["id"])
+        si = c.get(f"/api/admin/users/{p['id']}", headers=ah).json().get("sign_in") or {}
+        check(si.get("reset_locked_until") is None, "signin: a lock in the past shows as none", str(si))
+        r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "not_locked", "signin: a past lock is not_locked",
+              f"{r.status_code}")
+        db.sql("DELETE FROM password_resets WHERE user_id = %s", p["id"])
+        r = c.post(f"/api/admin/users/{p['id']}/unlock-reset-codes", headers=ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "not_locked", "signin: no row is not_locked",
+              f"{r.status_code}")
+        r = c.post(f"/api/admin/users/{uuid.uuid4()}/unlock-reset-codes", headers=ah)
+        check(r.status_code == 404, "signin: an unknown person is 404", str(r.status_code))
+    finally:
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -264,7 +345,7 @@ def section_clean():
     check(n == 0 and m == 0, "clean: no throwaway users or admins are left", f"users {n}, admins {m}")
 
 
-SECTIONS = {"mask": section_mask, "clean": section_clean}
+SECTIONS = {"mask": section_mask, "signin": section_signin, "clean": section_clean}
 
 
 def main():
