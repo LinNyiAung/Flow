@@ -1,23 +1,19 @@
-import { useState, useEffect } from 'react';
-import { ArrowUpCircle, Check, ChevronRight, CheckCircle, ExternalLink, Mail, RefreshCw } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { ArrowUpCircle, Check, ChevronRight, CheckCircle, ExternalLink, Mail } from 'lucide-react';
 import {
   getUpgradeRequests, markUpgradeRequestDone, dismissUpgradeRequest, grantUpgradeRequest,
   errorMessage, canWrite, ApiError, parseLocalDate, toLocalDateInput, parseAmount, paymentNote,
 } from './api';
 import { AmountReceivedField, useConfirm, useNotify } from './ui';
 import { PLAN_TONE, planLabel } from './planLabels';
-import ActionModal from './ActionModal';
 import {
-  Badge, Button, Card, EmptyState, ErrorState, IconButton, PageHeader, Segmented, Skeleton, TextField,
+  Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, Segmented, Skeleton, TextField, cx,
 } from './kit';
+import { fmtAgo, fmtDay } from './yangonTime';
+import { personInitials } from './people';
+import { GRANT_CHIPS, addMonths, fmtInputDay, grantBase, quotedNote } from './upgradeShared';
 
 const PAGE_SIZE = 50;
-
-const STATUSES = [
-  { value: 'pending', label: 'Pending' },
-  { value: 'done', label: 'Done' },
-  { value: 'dismissed', label: 'Dismissed' },
-];
 
 const STATUS_TONE = { pending: 'gold', done: 'jade', dismissed: 'grey' };
 
@@ -26,14 +22,6 @@ const viberLink = (number) => `viber://chat?number=${encodeURIComponent(number)}
 
 // The price the user picked in the app; nothing when the plan had no price.
 const BILLING_LABELS = { month: 'Monthly', year: 'Yearly' };
-
-const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
-
-const initials = (name) => {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
-};
 
 const PlanBadge = ({ plan }) => <Badge tone={PLAN_TONE[plan] ?? 'blue'}>{planLabel(plan)}</Badge>;
 
@@ -60,14 +48,20 @@ function RequestsSkeleton() {
 }
 
 // One request (UpgradeRequests, PhoneUpgrade): who, from which plan to which, the note, how to reach them, the buttons.
-function RequestCard({ item, status, writable, busy, grantBusy, onOpenUser, onGrant, onHandle }) {
+function RequestCard({
+  item, status, writable, first, busy, grant, grantBusy, token,
+  onOpenUser, onGrant, onGrantChange, onGrantCancel, onGrantConfirm, onHandle,
+}) {
   const pendingItem = writable && item.status === 'pending';
   return (
-    <article className="bg-card border border-line rounded-2xl shadow-card p-4 md:px-5 md:py-[18px] flex flex-col gap-3.5 min-w-0">
+    <article data-request-id={item.id} className={cx(
+      'bg-card rounded-2xl shadow-card p-4 md:px-5 md:py-[18px] flex flex-col gap-3.5 min-w-0',
+      first && status === 'pending' ? 'border-[1.5px] border-jade' : 'border border-line',
+    )}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="flex items-center gap-2.5 flex-1 basis-[240px] min-w-0">
           <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">
-            {initials(item.name || item.email)}
+            {personInitials(item.name, item.email)}
           </span>
           <div className="flex flex-col gap-px min-w-0">
             <span className="font-bold text-ink flex flex-wrap items-center gap-x-1.5 min-w-0">
@@ -85,7 +79,7 @@ function RequestCard({ item, status, writable, busy, grantBusy, onOpenUser, onGr
         <div className="flex flex-wrap items-center gap-2">
           <PlanBadge plan={item.current_plan} />
           {item.is_trial && (
-            <span className="text-xs text-muted">{item.trial_ends_at ? `On trial until ${fmtDate(item.trial_ends_at)}` : 'On trial'}</span>
+            <span className="text-xs text-muted">{item.trial_ends_at ? `On trial until ${fmtDay(item.trial_ends_at)}` : 'On trial'}</span>
           )}
           <ChevronRight size={16} aria-hidden="true" className="flex-shrink-0 text-muted" />
           <PlanBadge plan={item.requested_plan} />
@@ -96,53 +90,115 @@ function RequestCard({ item, status, writable, busy, grantBusy, onOpenUser, onGr
 
         <div className="text-[13px] text-muted md:text-right md:min-w-[110px]">
           {status === 'pending' ? (
-            fmtDate(item.created_at)
+            fmtAgo(item.created_at)
           ) : (
             <>
               <Badge tone={STATUS_TONE[item.status] ?? 'gold'} className="capitalize">{item.status}</Badge>
-              <div className="mt-1">{fmtDate(item.handled_at)}</div>
-              <div className="text-xs">requested {fmtDate(item.created_at)}</div>
+              <div className="mt-1">{fmtAgo(item.handled_at)}</div>
+              <div className="text-xs">requested {fmtAgo(item.created_at)}</div>
             </>
           )}
         </div>
       </div>
 
-      <div className="text-sm text-body leading-normal px-3.5 py-2.5 rounded-xl bg-page border border-line-soft whitespace-pre-wrap break-words">
-        {item.note || <span className="text-muted">No note</span>}
-      </div>
+      {quotedNote(item.note) && (
+        <div className="text-sm text-body leading-normal px-3.5 py-2.5 rounded-xl bg-page border border-line-soft whitespace-pre-wrap break-words">
+          {quotedNote(item.note)}
+        </div>
+      )}
+
+      {grant && (
+        <GrantPanel
+          item={item} grant={grant} busy={grantBusy} token={token}
+          onChange={onGrantChange} onCancel={onGrantCancel} onConfirm={onGrantConfirm}
+        />
+      )}
 
       <div className="flex flex-wrap items-center gap-2 min-w-0">
         <div className="flex-1 basis-[220px] min-w-0 text-[13px]">
           {item.viber_number ? (
-            <>
-              <div className="text-xs text-muted mb-0.5">Contact on Viber</div>
-              <a href={viberLink(item.viber_number)} className="inline-flex items-center gap-1.5 font-bold break-all">
-                <ExternalLink size={14} aria-hidden="true" className="flex-shrink-0" />{item.viber_number}
-              </a>
-            </>
+            <a href={viberLink(item.viber_number)} className="inline-flex items-center gap-1.5 font-bold break-all">
+              <ExternalLink size={14} aria-hidden="true" className="flex-shrink-0" />Viber {item.viber_number}
+            </a>
           ) : (
-            <>
-              <div className="text-xs text-muted mb-0.5">No Viber number: email them</div>
-              <a href={`mailto:${encodeURIComponent(item.email)}`} className="inline-flex items-center gap-1.5 font-bold break-all">
-                <Mail size={14} aria-hidden="true" className="flex-shrink-0" />{item.email}
-              </a>
-            </>
+            <a href={`mailto:${encodeURIComponent(item.email)}`} title={item.email} className="inline-flex items-center gap-1.5 font-bold break-all">
+              <Mail size={14} aria-hidden="true" className="flex-shrink-0" />No Viber number: email them
+            </a>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => onOpenUser && onOpenUser(item.user_id)}>Open user</Button>
           {pendingItem && (
             <>
-              <Button size="sm" onClick={() => onHandle(item, 'dismiss')} disabled={busy}>Dismiss</Button>
-              <Button size="sm" icon={Check} onClick={() => onHandle(item, 'done')} disabled={busy}>Mark done</Button>
-              <Button variant="primary" size="sm" onClick={() => onGrant(item)} disabled={busy || grantBusy}>
-                Grant {planLabel(item.requested_plan)} for 1 {item.billing === 'year' ? 'year' : 'month'}
+              <Button size="sm" onClick={() => onHandle(item, 'dismiss')} disabled={busy || !!grant}>Dismiss</Button>
+              <Button size="sm" icon={Check} onClick={() => onHandle(item, 'done')} disabled={busy || !!grant}>Mark done</Button>
+              <Button variant="primary" size="sm" data-grant-button onClick={() => onGrant(item)} disabled={busy || !!grant}>
+                Grant {planLabel(item.requested_plan)}
               </Button>
             </>
           )}
         </div>
       </div>
     </article>
+  );
+}
+
+// The inline Grant form inside a card (design: "Grant Pro to Thura"). Typing problems and failed requests show here,
+// with what was typed kept.
+function GrantPanel({ item, grant, busy, token, onChange, onCancel, onConfirm }) {
+  const plan = planLabel(item.requested_plan);
+  const who = item.name || item.email;
+  const [opened] = useState(() => Date.now());   // when the form opened: a date counts as future against this
+  const firstField = useRef(null);
+  useEffect(() => { firstField.current?.focus(); }, []);   // the Grant button that opened the form is disabled, so focus moves here
+  const base = grantBase(item, new Date(opened));
+  const endDate = parseLocalDate(grant.date, true);
+  const endIso = endDate && endDate.getTime() > opened ? endDate.toISOString() : null;   // the amount hint asks about this date
+  const ends = fmtInputDay(grant.date);
+  return (
+    <div className="flex flex-col gap-3.5 p-4 rounded-xl bg-jade-container">
+      <div className="text-sm font-bold text-ink">Grant {plan} to {item.name ? item.name.split(' ')[0] : item.email}</div>
+      <div className="flex flex-wrap items-start gap-4 min-w-0">
+        <div className="w-full sm:w-[200px] min-w-0">
+          <TextField
+            ref={firstField} id={`grant-until-${item.id}`} label="Plan ends on" type="date" value={grant.date} min={toLocalDateInput(new Date())}
+            hint="The end of that day, your time" disabled={busy}
+            onChange={(e) => onChange({ ...grant, date: e.target.value })}
+          />
+        </div>
+        <div className="w-full sm:w-[220px] min-w-0">
+          <AmountReceivedField
+            id={`grant-amount-${item.id}`} token={token} userId={item.user_id} plan={item.requested_plan}
+            expiresAt={endIso} value={grant.amount} disabled={busy}
+            onChange={(text) => onChange({ ...grant, amount: text })}
+          />
+        </div>
+        <div role="group" aria-label="Quick plan length" className="flex flex-wrap gap-1.5 sm:pt-[22px]">
+          {GRANT_CHIPS.map((chip) => (
+            <button
+              key={chip.months} type="button" disabled={busy}
+              onClick={() => onChange({ ...grant, date: toLocalDateInput(addMonths(base, chip.months)) })}
+              className={cx(
+                'h-8 px-3 rounded-lg text-[13px] font-semibold border border-outline bg-card text-ink cursor-pointer hover:bg-hover',
+                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade disabled:opacity-60 disabled:cursor-not-allowed',
+              )}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="m-0 text-[13px] font-medium leading-normal text-body break-words">
+        {who}{item.name ? ` (${item.email})` : ''} gets {plan}{item.is_renewal ? ' (renewal)' : ''}{ends ? ` until ${ends}` : ''} and the request is marked done.
+      </p>
+      {grant.error && <p role="alert" className="m-0 text-sm text-red break-words">{grant.error}</p>}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>Cancel</Button>
+        <Button variant="primary" size="sm" onClick={onConfirm} busy={busy} disabled={busy}>
+          {ends ? `Grant ${plan} until ${ends}` : `Grant ${plan}`}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -154,13 +210,19 @@ function RequestCard({ item, status, writable, busy, grantBusy, onOpenUser, onGr
  * (the sidebar count changes). refreshSignal: the dashboard's refresh counter. The list reloads whenever it changes,
  * because a plan change or a user delete from the user's page can answer or remove a request.
  */
-const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged, refreshSignal = 0 }) => {
+const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged, pendingCount = null, refreshSignal = 0 }) => {
   const [status, setStatus] = useState('pending');
   const [refreshKey, setRefreshKey] = useState(0);
   const [list, setList] = useState({ key: null, items: [], hasMore: false, exhausted: false, error: null });
   const [loadingMore, setLoadingMore] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', amount: text of the Amount received box }
+  const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', amount: text of the Amount received box, error, busy }
+
+  const statuses = [
+    { value: 'pending', label: 'Pending', count: Number.isFinite(pendingCount) ? pendingCount : undefined },
+    { value: 'done', label: 'Done' },
+    { value: 'dismissed', label: 'Dismissed' },
+  ];
 
   const notify = useNotify();
   const askConfirm = useConfirm();
@@ -185,6 +247,30 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
   }, [token, status, queryKey]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
+  const reloadFromHeader = () => {
+    refresh();
+    if (onChanged) onChanged();   // the menu's count follows the list
+  };
+
+  // Where keyboard focus goes once the Grant form has closed: back to that card's Grant button, or after a grant to the
+  // next card's first action (the page title when no card is left). Set by the closing handlers, used after the render.
+  const rootRef = useRef(null);
+  const focusAfter = useRef(null);   // { grantFor: id } | { nextTo: id }
+  useEffect(() => {
+    const target = focusAfter.current;
+    if (!target || grant || !rootRef.current) return;
+    focusAfter.current = null;
+    const root = rootRef.current;
+    const cards = [...root.querySelectorAll('[data-request-id]')];
+    if (target.grantFor !== undefined) {
+      const card = cards.find((c) => c.dataset.requestId === String(target.grantFor));
+      card?.querySelector('[data-grant-button]')?.focus();
+    } else {
+      const next = cards.find((c) => c.dataset.requestId === String(target.nextTo));
+      const action = next?.querySelector('button:not([disabled]), a[href]');
+      (action || root.querySelector('h1'))?.focus();
+    }
+  });
 
   const loadMore = async () => {
     const keyAtStart = queryKey;
@@ -211,6 +297,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
 
   // A handled request leaves the Pending list; in the other lists it is updated in place from the response.
   const applyHandled = (id, response) => {
+    setGrant((g) => (g && g.item.id === id ? null : g));
     setList((prev) => {
       if (status === 'pending' || !response || typeof response !== 'object') {
         return { ...prev, items: prev.items.filter((r) => r.id !== id) };
@@ -267,22 +354,26 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
 
   const openGrant = (item) => {
     const until = item.grant_until ? new Date(item.grant_until) : null;
-    setGrant({ item, date: until ? toLocalDateInput(until) : '', amount: '' });
+    setGrant({ item, date: until ? toLocalDateInput(until) : '', amount: '', error: null, busy: false });
   };
 
-  // Runs inside the Grant pop-up: a problem with what was typed, or a failed request, throws and shows in the pop-up
-  // with the typed text kept. A request that was handled or removed meanwhile refreshes the list and closes it.
+  // Runs from the inline Grant form: a problem with what was typed, or a failed request, shows in the form with the
+  // typed text kept. A request that was handled or removed meanwhile refreshes the list and closes the form.
   const confirmGrant = async () => {
     const { item, date, amount } = grant;
+    const fail = (text) => setGrant((g) => (g && g.item.id === item.id ? { ...g, error: text, busy: false } : g));
     const received = parseAmount(amount);
-    if (received.problem) throw new Error(received.problem);
+    if (received.problem) { fail(received.problem); return; }
     const end = parseLocalDate(date, true); // end of that local day
-    if (!end) throw new Error('Pick an end date.');
-    if (end.getTime() <= Date.now()) throw new Error('The end date must be in the future.');
+    if (!end) { fail('Pick an end date.'); return; }
+    if (end.getTime() <= Date.now()) { fail('The end date must be in the future.'); return; }
+    setGrant((g) => (g ? { ...g, error: null, busy: true } : g));
     try {
       const response = await grantUpgradeRequest(token, item.id, end.toISOString(), received.value);
+      const at = list.items.findIndex((r) => r.id === item.id);
+      focusAfter.current = { nextTo: at >= 0 ? list.items[at + 1]?.id : undefined };
       applyHandled(item.id, response);
-      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtDate(end.toISOString())}${paymentNote(response?.payment, received.value !== null)}.`);
+      notify('success', `Granted ${planLabel(item.requested_plan)} to ${item.name || item.email} until ${fmtInputDay(date)}${paymentNote(response?.payment, received.value !== null)}.`);
       setGrant(null);
     } catch (err) {
       // 409 (already handled, would downgrade, no end date): the message says what to do. 404: gone.
@@ -291,7 +382,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
         notify('error', errorMessage(err, 'Failed to grant the plan'));
         setGrant(null);
       } else {
-        throw err;
+        fail(errorMessage(err, 'Failed to grant the plan'));
       }
     } finally {
       if (onChanged) onChanged();
@@ -299,23 +390,26 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
   };
 
   const items = list.items;
-  // The end date the grant will use is the one in the pop-up (it is always sent), so the amount hint asks about it.
-  const grantEndDate = grant ? parseLocalDate(grant.date, true) : null;
-  const grantEnd = grantEndDate && grantEndDate.getTime() > Date.now() ? grantEndDate.toISOString() : null;
+  // A form only shows for a request still in the list: after a reload without it, no button stays disabled.
+  const openGrantState = grant && items.some((r) => r.id === grant.item.id) ? grant : null;
+  const changeStatus = (next) => { setGrant(null); setStatus(next); };
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="hidden md:block">
-        <PageHeader
-          group="People"
-          title="Upgrade requests"
-          description={`Users asking for Plus or Pro. Grant the requested plan in one click, or set their plan from the user panel and the request is marked done by itself${writable ? '' : ' (read-only)'}.`}
-        />
-      </div>
+    <div ref={rootRef} className="flex flex-col gap-6">
+      <PageHeader
+        group="People"
+        title="Upgrade requests"
+        description={writable
+          ? 'People asking for Plus or Pro from the app. Grant the plan in one step, or change it on their page and the request closes by itself.'
+          : 'People asking for Plus or Pro from the app.'}
+        actions={<ReloadButton onClick={reloadFromHeader} loading={loading} />}
+      />
 
-      <div className="flex flex-wrap items-center gap-3 min-w-0">
-        <Segmented label="Status" options={STATUSES} value={status} onChange={setStatus} />
-        <IconButton label="Reload" icon={RefreshCw} onClick={refresh} className={loading ? '[&>svg]:animate-spin' : ''} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+        <Segmented label="Status" options={statuses} value={status} onChange={changeStatus} />
+        {status === 'pending' && (
+          <p className="m-0 ml-auto text-[13px] font-medium leading-normal text-muted">Oldest first, so nobody waits too long.</p>
+        )}
       </div>
 
       {loading ? (
@@ -334,7 +428,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
                 No one is waiting for a plan. New requests show here, and the number next to Upgrade requests in the menu tells you when one comes in.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button onClick={() => setStatus('done')}>See done requests</Button>
+                <Button onClick={() => changeStatus('done')}>See done requests</Button>
                 {onOpenUsers && <Button variant="ghost" onClick={onOpenUsers}>Open users</Button>}
               </div>
             </div>
@@ -345,16 +439,22 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
       ) : (
         <>
           <div className="flex flex-col gap-3 min-w-0">
-            {items.map((item) => (
+            {items.map((item, index) => (
               <RequestCard
                 key={item.id}
                 item={item}
                 status={status}
                 writable={writable}
+                first={index === 0}
                 busy={busyId === item.id}
-                grantBusy={!!grant}
+                token={token}
+                grant={openGrantState && openGrantState.item.id === item.id ? openGrantState : null}
+                grantBusy={!!openGrantState?.busy}
                 onOpenUser={onOpenUser}
                 onGrant={openGrant}
+                onGrantChange={setGrant}
+                onGrantCancel={() => { focusAfter.current = { grantFor: item.id }; setGrant(null); }}
+                onGrantConfirm={confirmGrant}
                 onHandle={handle}
               />
             ))}
@@ -368,30 +468,6 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
             <div className="text-center text-sm text-muted">No more.</div>
           )}
         </>
-      )}
-
-      {grant && (
-        <ActionModal
-          title={`Grant ${planLabel(grant.item.requested_plan)}?`}
-          confirmLabel="Grant"
-          errorText="Failed to grant the plan"
-          onConfirm={confirmGrant}
-          onClose={() => setGrant(null)}
-        >
-          <p className="m-0 break-words">
-            {grant.item.name || 'This person'} ({grant.item.email}) gets {planLabel(grant.item.requested_plan)}
-            {grant.item.is_renewal ? ' (renewal)' : ''} and the request is marked done.
-          </p>
-          <TextField
-            id="grant-until" label="Plan ends at the end of" type="date" value={grant.date} min={toLocalDateInput(new Date())}
-            onChange={(e) => setGrant({ ...grant, date: e.target.value })}
-          />
-          <AmountReceivedField
-            id="grant-amount" token={token} userId={grant.item.user_id} plan={grant.item.requested_plan}
-            expiresAt={grantEnd} value={grant.amount}
-            onChange={(text) => setGrant({ ...grant, amount: text })}
-          />
-        </ActionModal>
       )}
     </div>
   );

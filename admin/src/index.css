@@ -31,6 +31,8 @@
   --red-line: 232 180 175;        /* #E8B4AF  danger outline border */
   --toast: 31 42 37;              /* #1F2A25  toasts are dark in both modes */
   --on-toast: 237 243 240;        /* #EDF3F0 */
+  --toast-accent: 127 217 190;    /* #7FD9BE  buttons and the dot on a dark bar */
+  --on-toast-accent: 5 38 30;     /* #05261E  text on that button */
   --chart-1: 11 122 92;           /* #0B7A5C */
   --chart-2: 183 121 26;          /* #B7791A */
   --chart-3: 61 111 180;          /* #3D6FB4 */
@@ -65,6 +67,8 @@
   --red-line: 107 42 37;          /* #6B2A25 */
   --toast: 31 42 37;              /* #1F2A25 */
   --on-toast: 237 243 240;        /* #EDF3F0 */
+  --toast-accent: 127 217 190;    /* #7FD9BE  buttons and the dot on a dark bar */
+  --on-toast-accent: 5 38 30;     /* #05261E  text on that button */
   --chart-1: 79 183 154;          /* #4FB79A */
   --chart-2: 242 182 90;          /* #F2B65A */
   --chart-3: 138 180 240;         /* #8AB4F0 */

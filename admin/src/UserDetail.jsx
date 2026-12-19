@@ -1,30 +1,27 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronRight, KeyRound, LogOut, RefreshCw, Save, Send, Ban, CheckCircle, Mail, Trash2 } from 'lucide-react';
+import { ChevronRight, KeyRound, LogOut, RefreshCw, Save, Send, Ban, CheckCircle, Mail, Smartphone, Trash2 } from 'lucide-react';
 import useUserActions from './UserActions';
 import {
   apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserPlanHistory, getUserUsage, resetUserUsage, parseAmount, paymentNote,
 } from './api';
-import { PLANS, PLAN_TONE, planLabel, featureLabel } from './planLabels';
+import { PLAN_TONE, planLabel, featureLabel } from './planLabels';
 import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui';
 import {
   Badge, Button, Card, DataTable, ErrorState, SelectField, Segmented, Skeleton, TextField, cx,
 } from './kit';
+import { fmtCount, fmtUsd } from './numbers';
+import { personInitials } from './people';
+import { fmtDay, fmtLongDay, fmtRelativeDay, fmtTime, fmtWhen } from './yangonTime';
+import {
+  activeText, currencyLabel, joinedParts, languageName, nextMonthFirst, periodLength, planSubtitle, utcMonthName,
+} from './usersHelpers';
 
 const enc = encodeURIComponent;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const PLAN_DURATIONS = [{ label: '1 Month', days: 30 }, { label: '3 Months', days: 90 }, { label: '6 Months', days: 180 }, { label: '1 Year', days: 365 }];
+const PICKABLE_PLANS = ['plus', 'pro'];   // the "Give a plan" picker; moving someone to Free is its own button
+const PLAN_DURATIONS = [{ label: '1 month', days: 30 }, { label: '3 months', days: 90 }, { label: '6 months', days: 180 }, { label: '1 year', days: 365 }];
 
-const fmtNum = (v) => (Number(v) || 0).toLocaleString();
-const fmtUsd = (v) => `$${(Number(v) || 0).toFixed(4)}`;
-const fmtDay = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-const fmtUs = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
-
-const initials = (name) => {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase();
-};
+const fmtNum = fmtCount;
 
 const updateUserSubscription = (token, userId, data) =>
   apiRequest(`/api/admin/users/${enc(userId)}/subscription`, { token, method: 'PUT', body: data });
@@ -100,7 +97,8 @@ const UsageCard = ({ token, user, writable }) => {
 
   return (
     <Card
-      title="AI usage"
+      title="AI usage this month"
+      subtitle={usage ? `${utcMonthName()}, counted in UTC. Limits come from the ${planLabel(usage.plan)} plan.${usage.plan !== user.subscription_type ? ` (${planLabel(user.subscription_type)} has ended.)` : ''}` : `${utcMonthName()}, counted in UTC.`}
       actions={writable && usage && (
         <Button size="sm" icon={RefreshCw} onClick={() => setConfirming(true)} disabled={resetting}>Reset usage</Button>
       )}
@@ -117,19 +115,11 @@ const UsageCard = ({ token, user, writable }) => {
 
       {usage && (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted">Plan now</span>
-            <Badge tone={PLAN_TONE[usage.plan] ?? 'blue'}>{planLabel(usage.plan)}</Badge>
-            {usage.plan !== user.subscription_type && (
-              <span className="text-xs text-muted">({planLabel(user.subscription_type)} has ended)</span>
-            )}
-            {usage.cost_cap_reached && <Badge tone="red">Cost cap reached</Badge>}
-          </div>
-
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 rounded-xl bg-jade-container text-jade-deep">
-            <span className="text-sm font-semibold">AI spend this month</span>
+            <span className="text-sm font-semibold">AI spend</span>
             <span className="text-[22px] font-extrabold tabular-nums">{fmtUsd(usage.month_spend_usd)}</span>
-            <span className="text-[13px]">of a {fmtUsd(usage.cost_cap_usd)} cap</span>
+            <span className="text-[13px]">of the {fmtUsd(usage.cost_cap_usd)} monthly cap</span>
+            {usage.cost_cap_reached && <Badge tone="red">Cost cap reached</Badge>}
             <div className="flex-1 basis-[160px] h-1.5 rounded-[3px] bg-jade/20">
               <div className="h-full rounded-[3px] bg-jade" style={{ width: `${cap > 0 ? Math.min(100, (spend / cap) * 100) : 0}%` }} />
             </div>
@@ -144,12 +134,13 @@ const UsageCard = ({ token, user, writable }) => {
                   <div className="flex justify-between gap-2 text-sm">
                     <span className="font-semibold text-ink truncate">{featureLabel(feature)}</span>
                     {counted ? (
-                      <span className="text-body tabular-nums whitespace-nowrap"><b className={atLimit ? 'text-gold' : 'text-ink'}>{fmtNum(u.used)}</b> of {fmtNum(u.limit)} this {u.period}</span>
+                      <span className="text-body tabular-nums whitespace-nowrap" title={`Per ${u.period}`}><b className={atLimit ? 'text-gold' : 'text-ink'}>{fmtNum(u.used)}</b> of {fmtNum(u.limit)}</span>
                     ) : (
                       <span className={cx('whitespace-nowrap', u.mode === 'locked' ? 'text-muted' : 'text-body')}>{u.mode === 'included' ? 'Included' : 'Locked'}</span>
                     )}
                   </div>
                   {counted && <Bar pct={u.limit > 0 ? (u.used / u.limit) * 100 : 100} warn={atLimit} label={`${featureLabel(feature)}: ${fmtNum(u.used)} of ${fmtNum(u.limit)}`} />}
+                  {atLimit && u.period === 'month' && <div className="text-xs text-gold">Limit reached, resets {nextMonthFirst()}</div>}
                 </div>
               );
             })}
@@ -181,12 +172,17 @@ const END_LABEL = { expired: 'Expired', replaced: 'Replaced', ended_by_admin: 'E
 /** "name", else the e-mail, else "a removed admin" (the admin has been deleted). */
 const adminName = (a) => a.name || a.email || 'a removed admin';
 
+// One history row: When (start), Length, By (who gave it), Note (how it began) and, under the note, how it ended.
 const historyLine = (p) => {
-  const from = fmtDay(new Date(p.starts_at));
-  const to = p.ended_at ? fmtDay(new Date(p.ended_at)) : p.ends_at ? fmtDay(new Date(p.ends_at)) : 'lifetime';
-  const start = START_LABEL[p.source] || p.source;
+  const note = START_LABEL[p.source] || p.source;
   const end = p.current ? 'Current' : (END_LABEL[p.end_reason] || p.end_reason);
-  return { dates: `${from} to ${to}`, start, end };
+  return {
+    when: fmtDay(p.starts_at),
+    length: periodLength(p.starts_at, p.ended_at || p.ends_at),
+    by: p.granted_by ? adminName(p.granted_by) : '—',
+    note,
+    end: `${end}${p.ended_by ? ` by ${adminName(p.ended_by)}` : ''}`,
+  };
 };
 
 const PlanHistory = ({ token, user }) => {
@@ -223,13 +219,14 @@ const PlanHistory = ({ token, user }) => {
       {items && items.length === 0 && <div className="text-sm text-muted">No paid plans yet.</div>}
 
       {items && items.length > 0 && (
-        <DataTable minWidth={520} aria-label="Plan history">
+        <DataTable minWidth={560} aria-label="Plan history">
           <thead>
             <tr>
+              <th scope="col">When</th>
               <th scope="col">Plan</th>
-              <th scope="col">Dates</th>
-              <th scope="col">Started</th>
-              <th scope="col">Ended</th>
+              <th scope="col">Length</th>
+              <th scope="col">By</th>
+              <th scope="col">Note</th>
             </tr>
           </thead>
           <tbody>
@@ -237,10 +234,14 @@ const PlanHistory = ({ token, user }) => {
               const line = historyLine(p);
               return (
                 <tr key={p.id}>
+                  <td className="whitespace-nowrap">{line.when}</td>
                   <td><Badge tone={PLAN_TONE[p.plan] ?? 'blue'}>{planLabel(p.plan)}</Badge></td>
-                  <td className="whitespace-nowrap">{line.dates}</td>
-                  <td>{line.start}{p.granted_by ? ` by ${adminName(p.granted_by)}` : ''}</td>
-                  <td>{line.end}{p.ended_by ? ` by ${adminName(p.ended_by)}` : ''}</td>
+                  <td className="whitespace-nowrap">{line.length}</td>
+                  <td>{line.by}</td>
+                  <td>
+                    {line.note}
+                    <div className="text-xs text-muted">{line.end}</div>
+                  </td>
                 </tr>
               );
             })}
@@ -319,7 +320,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
       setSaving(false);
       return;
     }
-    notify('success', plan === 'free' ? `${user.name || user.email}: Free.` : `${user.name || user.email}: ${planLabel(plan)} until ${fmtDay(new Date(expiresAt))}${paymentNote(response?.payment, amount.value !== null)}.`);
+    notify('success', plan === 'free' ? `${user.name || user.email}: Free.` : `${user.name || user.email}: ${planLabel(plan)} until ${fmtDay(expiresAt)}${paymentNote(response?.payment, amount.value !== null)}.`);
     onListChanged();
     onClose();
   };
@@ -343,30 +344,36 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
 
   const effective = user.effective_plan ?? user.subscription_type;
   const expired = user.subscription_type !== 'free' && effective === 'free';
-  const planSubtitle = user.subscription_type === 'free'
-    ? 'Free user'
-    : [
-      user.subscription_expires_at && `Expires ${fmtUs(user.subscription_expires_at)}`,
-      user.subscription_expires_at && (expired
-        ? 'Now on the Free plan'
-        : `${Math.max(0, Math.ceil((new Date(user.subscription_expires_at) - new Date()) / DAY_MS))} days remaining`),
-    ].filter(Boolean).join(' · ');
+  const subtitle = planSubtitle(user, planLabel);
 
-  const joinedAt = user.created_at ? new Date(user.created_at) : null;
+  const joined = joinedParts(user.created_at);
+  const budgets = detailLoaded ? fmtNum(user.total_budgets) : '—';   // only the person's own detail has the budget count
   const stats = [
     { label: 'Transactions', value: fmtNum(user.total_transactions) },
+    { label: 'Budgets', value: budgets },
     { label: 'Goals', value: fmtNum(user.total_goals) },
-    { label: 'Currency', value: String(user.default_currency || '—').toUpperCase() },
     { label: 'Devices', value: fmtNum(user.device_count) },
-    {
-      label: 'Joined',
-      value: joinedAt ? joinedAt.toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : '—',
-      note: joinedAt ? String(joinedAt.getFullYear()) : null,
-    },
+    // The later of their last entry and their last chat, so it is named "Last active".
+    { label: 'Last active', value: fmtRelativeDay(user.last_active), note: user.last_active ? fmtTime(user.last_active) : null },
+    { label: 'Joined', value: joined.value, note: joined.note },
   ];
 
   const canAct = writable && detailLoaded;
   const devices = user.devices || [];
+  const active = activeText(user.last_active);
+  const currencyName = (() => {
+    const c = profile.currencyOptions.find((o) => o.code === (user.default_currency || 'usd'));
+    return c ? currencyLabel(c) : String(user.default_currency || '—').toUpperCase();
+  })();
+  const accountRows = [
+    ['Transactions', fmtNum(user.total_transactions)],
+    ['Budgets', budgets],
+    ['Goals', fmtNum(user.total_goals)],
+    ['Last active', fmtWhen(user.last_active)],
+    ['Currency', currencyName],
+    ['Joined', fmtDay(user.created_at)],
+    ['Account', suspension || (!detailLoaded && user.suspended) ? 'Suspended' : 'Not suspended'],
+  ];
 
   return (
     <div className="flex flex-col gap-6">
@@ -383,13 +390,20 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <span aria-hidden="true" className="flex-shrink-0 w-16 h-16 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[21px] font-extrabold">
-              {initials(user.name)}
+              {personInitials(user.name, user.email)}
             </span>
             <div className="flex flex-col gap-1.5 min-w-0">
               <h1 className="m-0 text-[22px] md:text-[28px] leading-tight font-extrabold tracking-[-0.4px] text-ink break-words">{user.name}</h1>
               <div className="flex flex-wrap items-center gap-2 text-sm text-muted min-w-0">
                 <span className="break-all">{user.email}</span>
                 <Badge tone={PLAN_TONE[effective] ?? 'blue'}>{planLabel(effective)}</Badge>
+                {user.language && <Badge tone="grey">{languageName(user.language)}</Badge>}
+                {active && (
+                  <Badge tone={active === 'Active today' ? 'jade' : 'grey'}>
+                    {active === 'Active today' && <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-jade" />}
+                    {active}
+                  </Badge>
+                )}
                 {(suspension || (!detailLoaded && user.suspended)) && <Badge tone="red">Suspended</Badge>}
               </div>
             </div>
@@ -410,9 +424,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
             <div className="text-xs">{fmtWhen(suspension.at)}{suspension.by_email ? ` by ${suspension.by_email}` : ''}</div>
           </div>
         ) : (
-          detailLoaded
-            ? <div className="text-[13px] text-muted">Not suspended.</div>
-            : user.suspended && <div className="text-[13px] text-red">Suspended (loading details…)</div>
+          !detailLoaded && user.suspended && <div className="text-[13px] text-red">Suspended (loading details…)</div>
         )}
         {canAct && suspension && (
           <div className="text-xs text-muted flex flex-col gap-0.5">
@@ -422,51 +434,44 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
         )}
       </div>
 
-      <Card>
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(110px,1fr))]">
-          {stats.map((s) => (
-            <div key={s.label} className="flex flex-col gap-1 min-w-0">
-              <div className="text-[13px] font-semibold text-body">{s.label}</div>
-              <div className="text-[28px] leading-tight font-extrabold tracking-[-0.5px] text-ink tabular-nums break-words">{s.value}</div>
-              {s.note && <div className="text-[13px] font-medium text-muted">{s.note}</div>}
-            </div>
-          ))}
-        </div>
-      </Card>
+      {writable && (
+        <Card>
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(110px,1fr))]">
+            {stats.map((s) => (
+              <div key={s.label} className="flex flex-col gap-1 min-w-0">
+                <div className="text-[13px] font-semibold text-body">{s.label}</div>
+                <div className="text-[28px] leading-tight font-extrabold tracking-[-0.5px] text-ink tabular-nums break-words">{s.value}</div>
+                {s.note && <div className="text-[13px] font-medium text-muted">{s.note}</div>}
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <div className="flex flex-wrap gap-4 items-start">
         <div className="flex-[2_1_520px] min-w-0 flex flex-col gap-4">
           <Card
             title="Plan"
+            subtitle={subtitle}
             actions={<Badge tone={PLAN_TONE[effective] ?? 'blue'}>{user.subscription_type === 'free' ? 'Free user' : `${planLabel(user.subscription_type)} ${expired ? 'Expired' : 'Active'}`}</Badge>}
           >
-            {planSubtitle && <p className="m-0 -mt-2 text-[13px] text-muted">{planSubtitle}</p>}
-
             {writable && (
               <div className="flex flex-col gap-3 p-4 rounded-xl bg-page border border-line-soft">
-                <div className="text-[13px] font-bold text-body">Subscription management</div>
+                <div className="text-[13px] font-bold text-body">Give a plan</div>
                 <Segmented
                   label="Plan"
-                  options={PLANS.map((plan) => ({ value: plan, label: `${planLabel(plan)}${user.subscription_type === plan ? ' (current)' : ''}` }))}
+                  options={PICKABLE_PLANS.map((plan) => ({ value: plan, label: planLabel(plan) }))}
                   value={planPick}
                   onChange={pickPlan}
                 />
 
-                {planPick === 'free' ? (
-                  <div>
-                    <Button variant="danger" onClick={downgrade} disabled={user.subscription_type === 'free' || saving}>
-                      {user.subscription_type === 'free' ? 'Already on Free' : 'Downgrade to Free'}
-                    </Button>
-                  </div>
-                ) : (
                   <>
                     <AmountReceivedField id={`amount-received-${user.id}`} token={token} userId={user.id} plan={planPick}
                       expiresAt={previewEnd} value={amountText} onChange={setAmountText} disabled={saving}
                       idleHint="Empty = the list price for the time you add." />
 
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-bold text-body">{sameAsCurrent ? `Extend ${planLabel(planPick)} period` : `Set to ${planLabel(planPick)} for`}</span>
-                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Length">
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label={sameAsCurrent ? `Extend ${planLabel(planPick)} by` : `Set to ${planLabel(planPick)} for`}>
                         {PLAN_DURATIONS.map((d) => {
                           const on = durationPick === d.days;
                           return (
@@ -476,7 +481,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                                 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade',
                                 on ? 'bg-jade-fill border-jade-fill text-on-jade' : 'bg-card border-outline text-ink hover:bg-hover',
                               )}>
-                              {sameAsCurrent ? '+' : ''}{d.label}
+                              {d.label}
                             </button>
                           );
                         })}
@@ -496,18 +501,20 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                     <div className="flex flex-wrap items-center gap-3">
                       <p className="m-0 text-[13px] text-muted font-medium leading-normal min-w-0 break-words">
                         {applyEnd && (
-                          <>New end date: <b className="text-ink">{fmtDay(new Date(applyEnd))}</b>{presetEnd?.onTop ? ' (added on top of the current plan)' : ''}</>
+                          <>New end date: <b className="text-ink">{fmtLongDay(applyEnd)}</b>{presetEnd?.onTop ? ' (added on top of the current plan)' : ''}</>
                         )}
                       </p>
                       <span className="flex-1" />
+                      {user.subscription_type !== 'free' && (
+                        <Button size="sm" onClick={downgrade} disabled={saving} className="!text-red !border-red-line">Downgrade to Free</Button>
+                      )}
                       <Button variant="primary" onClick={applyPlan} busy={saving} disabled={!applyEnd || !!amount.problem}>
                         {preset
-                          ? (sameAsCurrent ? `Extend ${planLabel(planPick)} by ${preset.label.toLowerCase()}` : `Give ${planLabel(planPick)} for ${preset.label.toLowerCase()}`)
+                          ? (presetEnd?.onTop ? `Extend ${planLabel(planPick)} by ${preset.label}` : `Give ${planLabel(planPick)} for ${preset.label}`)
                           : (sameAsCurrent ? 'Update expiry date' : `Upgrade to ${planLabel(planPick)}`)}
                       </Button>
                     </div>
                   </>
-                )}
               </div>
             )}
 
@@ -518,20 +525,35 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
         </div>
 
         <div className="flex-[1_1_300px] min-w-0 flex flex-col gap-4">
-          <Card
-            title="Devices"
-            actions={canAct && <Button size="sm" icon={LogOut} onClick={actions.doSignOut}>Sign out everywhere</Button>}
-          >
-            <p className="m-0 -mt-2 text-[13px] text-muted">{fmtNum(user.device_count)} {user.device_count === 1 ? 'device' : 'devices'}</p>
+          {!writable && (
+            <Card title="Account">
+              <dl className="m-0 flex flex-col">
+                {accountRows.map(([label, value]) => (
+                  <div key={label} className="flex items-center justify-between gap-3 py-2.5 border-b border-line-soft last:border-b-0 text-sm">
+                    <dt className="text-muted">{label}</dt>
+                    <dd className="m-0 font-semibold text-ink text-right break-words min-w-0">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Card>
+          )}
+
+          <Card title="Devices" subtitle={`${fmtNum(user.device_count)} signed in`}>
             {devices.length > 0 && (
-              <ul className="list-none m-0 p-0 flex flex-col -mt-2">
+              <ul className="list-none m-0 p-0 flex flex-col">
                 {devices.map((dev, i) => (
-                  <li key={i} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-2.5 border-b border-line-soft last:border-b-0 text-[13px]">
-                    <span className="font-semibold text-ink">Added {fmtUs(dev.created_at)}</span>
-                    <span className="text-muted">Last seen {fmtUs(dev.last_seen_at)}</span>
+                  <li key={i} className="flex items-center gap-3 py-2.5 border-b border-line-soft last:border-b-0 text-[13px]">
+                    <Smartphone size={18} aria-hidden="true" className="flex-shrink-0 text-muted" />
+                    <span className="flex-1 min-w-0 font-semibold text-ink">Added {fmtDay(dev.created_at)}</span>
+                    <span className="text-muted whitespace-nowrap" title="Last seen">{fmtRelativeDay(dev.last_seen_at)}</span>
                   </li>
                 ))}
               </ul>
+            )}
+            {canAct && (
+              <div>
+                <Button size="sm" icon={LogOut} onClick={actions.doSignOut}>Sign out everywhere</Button>
+              </div>
             )}
           </Card>
 
@@ -539,20 +561,17 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
             <Card title="Account details">
               <TextField label="Name" value={profile.name} onChange={(e) => profile.setName(e.target.value)} maxLength={100}
                 error={profile.nameInvalid ? 'A name needs at least 2 characters.' : undefined} />
-              <SelectField label="Default currency" value={profile.currency} onChange={(e) => profile.setCurrency(e.target.value)}>
-                {profile.currencyOptions.map((c) => (
-                  <option key={c.code} value={c.code}>{c.name ? `${c.code.toUpperCase()} — ${c.name}` : c.code.toUpperCase()}</option>
-                ))}
-              </SelectField>
               {isSuper && (
-                <div className="flex flex-col gap-1.5 min-w-0">
-                  <span className="text-xs font-bold text-body">Sign-in email</span>
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="text-sm text-ink break-all min-w-0 flex-1 basis-[160px]">{user.email}</span>
-                    <Button size="sm" icon={Mail} onClick={actions.openEmail}>Correct sign-in email</Button>
-                  </div>
+                <div className="flex flex-wrap items-end gap-2 min-w-0">
+                  <TextField label="Sign-in email" value={user.email} readOnly className="flex-1 basis-[200px]" />
+                  <Button size="sm" icon={Mail} onClick={actions.openEmail} className="mb-1">Correct sign-in email</Button>
                 </div>
               )}
+              <SelectField label="Default currency" value={profile.currency} onChange={(e) => profile.setCurrency(e.target.value)}>
+                {profile.currencyOptions.map((c) => (
+                  <option key={c.code} value={c.code}>{currencyLabel(c)}</option>
+                ))}
+              </SelectField>
               <div className="flex justify-end">
                 <Button variant="primary" size="sm" icon={Save} onClick={profile.save} disabled={!profile.changed || profile.nameInvalid}>Save changes</Button>
               </div>
@@ -579,7 +598,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
               {isSuper && (
                 <div className="flex flex-wrap items-center gap-3 min-w-0">
                   <div className="flex flex-col gap-0.5 min-w-0 flex-1 basis-[180px]">
-                    <span className="font-semibold text-ink text-sm">Delete user account</span>
+                    <span className="font-semibold text-ink text-sm">Delete account</span>
                     <span className="text-xs text-muted">Their books, entries and chats are deleted. This can&apos;t be undone.</span>
                   </div>
                   <Button size="sm" variant="danger" icon={Trash2} onClick={actions.openDelete}>Delete</Button>

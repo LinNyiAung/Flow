@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Square, Trash2 } from 'lucide-react';
 import { getBills, addBill, changeBillPrice, stopBill, removeBill, fmtKs } from './api';
 import { useConfirm, useNotify } from './ui';
-import { currentMonth, fmtUsd, monthText, moneyError } from './moneyFormat';
+import { useDiscardClose } from './useDiscardClose';
+import { currentMonth, monthText, moneyError } from './moneyFormat';
+import { fmtUsd } from './numbers';
 import { MonthSelect, LoadError, Spinner } from './MoneyParts';
-import { Badge, Button, Card, DataTable, EmptyState, Modal, SelectField, TextField, cx } from './kit';
+import { ActionMenu, Badge, Button, Card, DataTable, EmptyState, Modal, SelectField, TextField, cx } from './kit';
 
 const MAX_NAME = 60;
 
@@ -17,22 +19,23 @@ function parseBillAmount(text) {
   return { value: n, problem: null };
 }
 
-const priceText = (b) =>
-  `${b.currency === 'usd' ? fmtUsd(b.amount) : fmtKs(b.amount)} a ${b.every}`;
+const priceText = (b) => (b.currency === 'usd' ? fmtUsd(b.amount) : fmtKs(b.amount));
+const everyText = (b) => (b.every === 'year' ? 'Year' : 'Month');
 
 /** amount, $ or Ks, monthly or yearly: shared by the add form and "Change price". */
-function PriceFields({ idPrefix, amount, currency, every, onChange, touched }) {
+function PriceFields({ idPrefix, amount, currency, every, onChange, touched, disabled }) {
   const parsed = parseBillAmount(amount);
   return (
     <>
       <TextField label="Amount" id={`${idPrefix}-amount`} type="text" inputMode="decimal" maxLength={12} value={amount}
+        suffix={currency === 'usd' ? 'USD' : 'Ks'} disabled={disabled}
         error={touched ? parsed.problem : null}
         onChange={(e) => onChange({ amount: e.target.value.replace(/[^\d.]/g, '') })} />
-      <SelectField label="Currency" id={`${idPrefix}-currency`} value={currency} onChange={(e) => onChange({ currency: e.target.value })}>
+      <SelectField label="Currency" id={`${idPrefix}-currency`} value={currency} disabled={disabled} onChange={(e) => onChange({ currency: e.target.value })}>
         <option value="usd">$ (US dollars)</option>
         <option value="mmk">Ks (kyat)</option>
       </SelectField>
-      <SelectField label="Paid" id={`${idPrefix}-every`} value={every} onChange={(e) => onChange({ every: e.target.value })}>
+      <SelectField label="Paid" id={`${idPrefix}-every`} value={every} disabled={disabled} onChange={(e) => onChange({ every: e.target.value })}>
         <option value="month">Monthly</option>
         <option value="year">Yearly</option>
       </SelectField>
@@ -40,15 +43,19 @@ function PriceFields({ idPrefix, amount, currency, every, onChange, touched }) {
   );
 }
 
-function AddBill({ token, onDone }) {
+const emptyBill = () => ({ name: '', amount: '', currency: 'usd', every: 'month', from: currentMonth() });
+
+function AddBillModal({ token, onClose, onDone }) {
   const notify = useNotify();
-  const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ name: '', amount: '', currency: 'usd', every: 'month', from: currentMonth() });
+  const [start] = useState(emptyBill);
+  const [f, setF] = useState(start);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const name = f.name.trim();
   const nameProblem = name.length < 1 || name.length > MAX_NAME ? `The name must be 1 to ${MAX_NAME} characters.` : null;
   const amount = parseBillAmount(f.amount);
+  const dirty = JSON.stringify(f) !== JSON.stringify(start);
+  const requestClose = useDiscardClose(dirty, onClose, 'You have typed a bill that is not added yet.');
 
   const submit = async (e) => {
     e.preventDefault();
@@ -58,44 +65,119 @@ function AddBill({ token, onDone }) {
     try {
       await addBill(token, { name, amount: amount.value, currency: f.currency, every: f.every, from_month: f.from });
       notify('success', 'Bill added.');
-      setF({ name: '', amount: '', currency: 'usd', every: 'month', from: currentMonth() });
-      setTouched(false);
-      setOpen(false);
       onDone();
+      onClose();
     } catch (err) {
       notify('error', moneyError(err, 'Could not add the bill.'));
-    } finally {
       setBusy(false);
     }
   };
 
   return (
-    <>
-      <Button variant="primary" size="sm" icon={Plus} onClick={() => setOpen(true)}>Add a bill</Button>
-      {open && (
-        <Modal
-          title="Add a bill"
-          size="sm"
-          closeOnBackdrop={false}
-          onClose={() => { if (!busy) setOpen(false); }}
-          footer={(
-            <>
-              <Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
-              <Button type="submit" form="bill-add-form" variant="primary" icon={Plus} busy={busy}>Add bill</Button>
-            </>
-          )}
-        >
-          <form id="bill-add-form" onSubmit={submit} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <p className="sm:col-span-2 m-0 text-[13px] text-muted">A running cost, like hosting or a phone number. It counts toward costs from the month you pick.</p>
-            <TextField className="sm:col-span-2" label="Name" id="bill-name" type="text" maxLength={MAX_NAME} value={f.name}
-              error={touched ? nameProblem : null} autoFocus onChange={(e) => setF({ ...f, name: e.target.value })} />
-            <PriceFields idPrefix="bill-new" amount={f.amount} currency={f.currency} every={f.every} touched={touched}
-              onChange={(patch) => setF({ ...f, ...patch })} />
-            <MonthSelect label="From month" id="bill-from" value={f.from} onChange={(from) => setF({ ...f, from })} />
-          </form>
-        </Modal>
+    <Modal
+      title="Add a bill"
+      size="sm"
+      onClose={() => { if (!busy) requestClose(); }}
+      footer={(
+        <>
+          <Button onClick={requestClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" form="bill-add-form" variant="primary" icon={Plus} busy={busy}>Add bill</Button>
+        </>
       )}
-    </>
+    >
+      <form id="bill-add-form" onSubmit={submit} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <p className="sm:col-span-2 m-0 text-[13px] text-muted">A running cost, like hosting or a phone number. It counts toward costs from the month you pick.</p>
+        <TextField className="sm:col-span-2" label="Name" id="bill-name" type="text" maxLength={MAX_NAME} value={f.name}
+          error={touched ? nameProblem : null} autoFocus disabled={busy} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <PriceFields idPrefix="bill-new" amount={f.amount} currency={f.currency} every={f.every} touched={touched} disabled={busy}
+          onChange={(patch) => setF({ ...f, ...patch })} />
+        <MonthSelect label="From month" id="bill-from" value={f.from} disabled={busy} onChange={(from) => setF({ ...f, from })} />
+      </form>
+    </Modal>
+  );
+}
+
+function ChangePriceModal({ b, token, onClose, onDone }) {
+  const notify = useNotify();
+  const [start] = useState(() => ({ amount: String(b.amount), currency: b.currency, every: b.every }));
+  const [f, setF] = useState(start);
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const amount = parseBillAmount(f.amount);
+  const dirty = JSON.stringify(f) !== JSON.stringify(start);
+  const requestClose = useDiscardClose(dirty, onClose, `You have changed the price of ${b.name} but not saved it.`);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setTouched(true);
+    if (amount.problem) return;
+    setBusy(true);
+    try {
+      await changeBillPrice(token, b.id, { amount: amount.value, currency: f.currency, every: f.every });
+      notify('success', 'Price changed from this month.');
+      onDone();
+      onClose();
+    } catch (err) {
+      notify('error', moneyError(err, 'Could not change the price.'));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Change the price of ${b.name}`}
+      size="sm"
+      onClose={() => { if (!busy) requestClose(); }}
+      footer={(
+        <>
+          <Button onClick={requestClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" form={`bill-${b.id}-change`} variant="primary" busy={busy}>Change price</Button>
+        </>
+      )}
+    >
+      <form id={`bill-${b.id}-change`} onSubmit={submit} noValidate className="grid grid-cols-1 gap-3">
+        <PriceFields idPrefix={`bill-${b.id}`} amount={f.amount} currency={f.currency} every={f.every} touched={touched} disabled={busy}
+          onChange={(patch) => setF({ ...f, ...patch })} />
+        <p className="m-0 text-[13px] text-muted">From this month; earlier months keep the old price, so past profit does not change.</p>
+      </form>
+    </Modal>
+  );
+}
+
+function StopModal({ b, token, thisMonth, onClose, onDone }) {
+  const notify = useNotify();
+  const [start] = useState(() => (thisMonth < b.from_month ? b.from_month : thisMonth));
+  const [last, setLast] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const requestClose = useDiscardClose(last !== start, onClose, `You have picked a last month for ${b.name} but not stopped it.`);
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await stopBill(token, b.id, last);
+      notify('success', 'Bill stopped.');
+      onDone();
+      onClose();
+    } catch (err) {
+      notify('error', moneyError(err, 'Could not stop the bill.'));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Stop ${b.name}`}
+      size="sm"
+      onClose={() => { if (!busy) requestClose(); }}
+      footer={(
+        <>
+          <Button onClick={requestClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" busy={busy} onClick={submit}>Stop bill</Button>
+        </>
+      )}
+    >
+      <MonthSelect label="Last month paid" id={`bill-${b.id}-last`} value={last} min={b.from_month} forward={3} disabled={busy} onChange={setLast} />
+    </Modal>
   );
 }
 
@@ -103,33 +185,7 @@ function BillRow({ b, token, thisMonth, onDone }) {
   const confirm = useConfirm();
   const notify = useNotify();
   const [panel, setPanel] = useState(null);   // null | 'change' | 'stop'
-  const [f, setF] = useState({ amount: '', currency: b.currency, every: b.every });
-  const [last, setLast] = useState(thisMonth < b.from_month ? b.from_month : thisMonth);
-  const [touched, setTouched] = useState(false);
-  const [busy, setBusy] = useState(false);
   const ended = b.to_month && b.to_month < thisMonth;
-  const amount = parseBillAmount(f.amount);
-
-  const open = (which) => {
-    setPanel(which);
-    setTouched(false);
-    setF({ amount: String(b.amount), currency: b.currency, every: b.every });
-  };
-
-  const run = async (fn, okText, failText) => {
-    setBusy(true);
-    try { await fn(); notify('success', okText); setPanel(null); onDone(); }
-    catch (err) { notify('error', moneyError(err, failText)); }
-    finally { setBusy(false); }
-  };
-
-  const change = (e) => {
-    e.preventDefault();
-    setTouched(true);
-    if (amount.problem) return;
-    run(() => changeBillPrice(token, b.id, { amount: amount.value, currency: f.currency, every: f.every }),
-      'Price changed from this month.', 'Could not change the price.');
-  };
 
   const remove = async () => {
     const ok = await confirm({
@@ -142,12 +198,16 @@ function BillRow({ b, token, thisMonth, onDone }) {
     if (ok) { notify('success', 'Bill removed.'); onDone(); }
   };
 
-  const closePanel = () => { if (!busy) setPanel(null); };
+  const items = [
+    !ended && { key: 'change', label: 'Change price', icon: Pencil, onSelect: () => setPanel('change') },
+    !b.to_month && { key: 'stop', label: 'Stop bill', icon: Square, onSelect: () => setPanel('stop') },
+    { key: 'remove', label: 'Remove bill', icon: Trash2, danger: true, onSelect: remove },
+  ].filter(Boolean);
 
   return (
     <tr>
       <td>
-        <div className={cx('font-bold break-words min-w-[10rem] flex flex-wrap items-center gap-2', ended ? 'text-muted' : 'text-ink')}>
+        <div className={cx('font-bold break-words min-w-[8rem] flex flex-wrap items-center gap-2', ended ? 'text-muted' : 'text-ink')}>
           {b.name}
           {ended && <Badge tone="grey">Ended</Badge>}
         </div>
@@ -156,58 +216,24 @@ function BillRow({ b, token, thisMonth, onDone }) {
         </div>
       </td>
       <td className="whitespace-nowrap">{priceText(b)}</td>
+      <td className="whitespace-nowrap">{everyText(b)}</td>
       <td>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {!ended && <Button size="sm" onClick={() => open('change')}>Change price</Button>}
-          {!b.to_month && <Button size="sm" onClick={() => setPanel('stop')}>Stop</Button>}
-          <Button size="sm" variant="danger" icon={Trash2} onClick={remove}>Remove</Button>
+        <div className="flex justify-end">
+          <ActionMenu label={`More for ${b.name}`} items={items} />
         </div>
-        {panel === 'change' && (
-          <Modal
-            title={`Change the price of ${b.name}`}
-            size="sm"
-            closeOnBackdrop={false}
-            onClose={closePanel}
-            footer={(
-              <>
-                <Button onClick={closePanel} disabled={busy}>Cancel</Button>
-                <Button type="submit" form={`bill-${b.id}-change`} variant="primary" busy={busy}>Change price</Button>
-              </>
-            )}
-          >
-            <form id={`bill-${b.id}-change`} onSubmit={change} noValidate className="grid grid-cols-1 gap-3">
-              <PriceFields idPrefix={`bill-${b.id}`} amount={f.amount} currency={f.currency} every={f.every} touched={touched}
-                onChange={(patch) => setF({ ...f, ...patch })} />
-              <p className="m-0 text-[13px] text-muted">From this month; earlier months keep the old price.</p>
-            </form>
-          </Modal>
-        )}
-        {panel === 'stop' && (
-          <Modal
-            title={`Stop ${b.name}`}
-            size="sm"
-            closeOnBackdrop={false}
-            onClose={closePanel}
-            footer={(
-              <>
-                <Button onClick={closePanel} disabled={busy}>Cancel</Button>
-                <Button variant="primary" busy={busy} onClick={() => run(() => stopBill(token, b.id, last), 'Bill stopped.', 'Could not stop the bill.')}>Stop bill</Button>
-              </>
-            )}
-          >
-            <MonthSelect label="Last month paid" id={`bill-${b.id}-last`} value={last} min={b.from_month} forward={3} onChange={setLast} />
-          </Modal>
-        )}
+        {panel === 'change' && <ChangePriceModal b={b} token={token} onClose={() => setPanel(null)} onDone={onDone} />}
+        {panel === 'stop' && <StopModal b={b} token={token} thisMonth={thisMonth} onClose={() => setPanel(null)} onDone={onDone} />}
       </td>
     </tr>
   );
 }
 
-export default function MoneyBills({ token, onChanged }) {
+export default function MoneyBills({ token, onChanged, refresh = 0 }) {
   const [bills, setBills] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [adding, setAdding] = useState(false);
   const thisMonth = currentMonth();
 
   useEffect(() => {
@@ -220,7 +246,7 @@ export default function MoneyBills({ token, onChanged }) {
         setLoaded(true);
       });
     return () => controller.abort();
-  }, [token, attempt]);
+  }, [token, attempt, refresh]);
 
   const done = useCallback(() => { setAttempt((n) => n + 1); onChanged(); }, [onChanged]);
   const live = (b) => !b.to_month || b.to_month >= thisMonth;
@@ -229,10 +255,12 @@ export default function MoneyBills({ token, onChanged }) {
   return (
     <Card
       title="Bills"
+      subtitle="Running costs paid every month or year"
       aria-label="Bills"
       padded={false}
-      actions={loaded && !error ? <AddBill token={token} onDone={done} /> : null}
+      actions={loaded && !error ? <Button variant="primary" size="sm" icon={Plus} onClick={() => setAdding(true)}>Add bill</Button> : null}
     >
+      {adding && <AddBillModal token={token} onClose={() => setAdding(false)} onDone={done} />}
       {(error || !loaded || bills.length === 0) && (
         <div className="px-5 pb-5 flex flex-col gap-3">
           {error && <LoadError message={error} onRetry={() => { setLoaded(false); setAttempt((n) => n + 1); }} />}
@@ -241,11 +269,12 @@ export default function MoneyBills({ token, onChanged }) {
         </div>
       )}
       {sorted.length > 0 && (
-        <DataTable minWidth={560} aria-label="Bills">
+        <DataTable minWidth={420} aria-label="Bills">
           <thead>
             <tr>
               <th scope="col">Bill</th>
               <th scope="col">Price</th>
+              <th scope="col">Every</th>
               <th scope="col" className="!text-right">Actions</th>
             </tr>
           </thead>

@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Send, Lock, AlertCircle } from 'lucide-react';
+import { Send, Info } from 'lucide-react';
 import { apiRequest, errorMessage, scheduleBroadcast } from './api';
 import { useConfirm, useNotify } from './ui';
 import { localInputToIso } from './appControlShared';
-import { Button, Card, ErrorState, PageHeader, SelectField, Segmented, StatCard, TextArea, TextField, cx, hintClass, labelClass } from './kit';
-import { fmtYangonDateTime } from './yangonTime';
-import { BROADCAST_TARGETS, BROADCAST_TYPES, fmtNum } from './broadcastShared';
+import { Button, Card, ErrorState, PageHeader, ReloadButton, SelectField, Segmented, TextArea, TextField, cx, labelClass } from './kit';
+import { fmtTime, fmtYangonDay, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
+import { fmtCount } from './numbers';
+import { BROADCAST_TARGETS, BROADCAST_TYPES } from './broadcastShared';
 import BroadcastHistory from './BroadcastHistory';
 
 const getBroadcastStats = (token) => apiRequest('/api/admin/broadcast-stats', { token });
@@ -14,17 +15,10 @@ const sendBroadcast = (token, data) =>
 
 const MIN_AHEAD_MS = 60 * 1000;
 const MAX_AHEAD_MS = 90 * 24 * 60 * 60 * 1000;
+const TITLE_MAX = 100;
+const MESSAGE_MAX = 500;
 
 const EMPTY_BROADCAST_FORM = { title: '', message: '', target_users: 'all', notification_type: 'system_broadcast' };
-
-const STAT_CARDS = [
-  { label: 'Total Users', key: 'total_users', pushKey: 'users_with_push_enabled' },
-  { label: 'Free Users', key: 'free_users', pushKey: 'free_with_push' },
-  { label: 'Plus Users', key: 'plus_users', pushKey: 'plus_with_push' },
-  { label: 'Pro Users', key: 'pro_users', pushKey: 'pro_with_push' },
-  { label: 'Paid Users', key: 'paid_users', pushKey: 'paid_with_push' },
-];
-
 
 /** The first reason the form can't be sent yet, or null when it can. */
 const formProblem = (form) => {
@@ -44,18 +38,45 @@ const whenProblem = (text) => {
   return null;
 };
 
-/** A neutral phone-notification look. Title and message are plain text, never HTML. */
-const NotificationPreview = ({ title, message }) => (
-  <div className="mt-4 w-full max-w-full min-w-0 overflow-hidden rounded-2xl bg-track text-ink p-3">
-    <div className="flex items-center gap-2 mb-1.5 min-w-0">
-      <div className="w-5 h-5 rounded-md bg-jade-fill flex-shrink-0" />
-      <span className="text-xs font-bold text-body">Toe Pwar</span>
-      <span className="text-xs text-muted">&middot; now</span>
-    </div>
-    <div className="text-sm font-bold truncate min-w-0">{title}</div>
-    <div className="text-sm text-body line-clamp-3 whitespace-pre-line break-words">{message}</div>
-  </div>
-);
+/** "6:00" for the phone's clock: the Yangon time without AM / PM. */
+const clockText = (value) => fmtTime(value).replace(/ ?[AP]M$/, '');
+
+/** How the notification shows on a phone (Preview card). Title and message are plain text, never HTML. */
+function PreviewCard({ title, message, later, sendAtIso, reach }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+  const shown = later ? (sendAtIso ? new Date(sendAtIso) : null) : now;   // scheduled: its time, or none until one is picked
+  return (
+    <Card title="Preview" subtitle="How it shows on a phone">
+      <div className="flex flex-col gap-4 rounded-[20px] bg-track p-4 min-w-0">
+        {shown && (
+          <div className="text-center">
+            <div className="text-[44px] leading-none font-extrabold tracking-[-1px] text-ink tabular-nums">{clockText(shown)}</div>
+            <div className="mt-1.5 text-[13px] font-semibold text-body">{fmtYangonDay(shown)}</div>
+          </div>
+        )}
+        <div className="flex items-start gap-2.5 rounded-2xl bg-card border border-line p-3 min-w-0">
+          <span aria-hidden="true" className="mt-0.5 w-7 h-7 rounded-lg bg-jade-fill flex-shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="font-bold text-body">Toe Pwar</span>
+              {!later && <span className="text-muted">now</span>}
+            </div>
+            <div className={cx('text-sm font-bold break-words', title ? 'text-ink' : 'text-muted')}>{title || 'Your title'}</div>
+            <div className={cx('text-sm whitespace-pre-line break-words line-clamp-4', message ? 'text-body' : 'text-muted')}>{message || 'Your message'}</div>
+          </div>
+        </div>
+      </div>
+      <div className="flex items-start gap-2.5 text-[13px] leading-normal text-body">
+        <Info size={16} aria-hidden="true" className="mt-0.5 flex-shrink-0 text-muted" />
+        <div className="min-w-0 break-words">{reach}</div>
+      </div>
+    </Card>
+  );
+}
 
 const Broadcast = ({ token, writable }) => {
   const [refreshKey, setRefreshKey] = useState(0);
@@ -97,60 +118,56 @@ const Broadcast = ({ token, writable }) => {
 
   const problem = formProblem(form);
   const target = BROADCAST_TARGETS.find((t) => t.value === form.target_users);
+  const later = when === 'later';
+  const sendAtIso = later ? localInputToIso(sendAt) : null;
+  const sendAtValid = later && !!sendAtIso && !whenProblem(sendAt);
 
   const handleSend = async () => {
-    const later = when === 'later';
     if (problem || (later && whenProblem(sendAt))) { setTouched(true); setTried(true); return; }
     if (!target) return;
     const title = form.title.trim();
     const message = form.message.trim();
-    const sendAtIso = later ? localInputToIso(sendAt) : null;
-    const whenText = later ? fmtYangonDateTime(sendAtIso) : '';
+    const whenText = later ? fmtYangonSchedule(sendAtIso) : '';
 
     // Count the audience afresh, so the confirm shows today's reach, not the page's age.
     let fresh = null;
     setPreparing(true);
     try { fresh = await getBroadcastStats(token); } catch { fresh = null; } finally { setPreparing(false); }
 
-    const audience = target.sentence.replace(/^all /, '');
-    const reach = fresh && later ? (
-      <p>
-        It goes to whoever is in {target.sentence} then. Right now that&apos;s <strong>{fmtNum(fresh[target.statKey])}</strong> people
-        ({fmtNum(fresh[target.pushKey])} with a device for a push).
-      </p>
-    ) : fresh ? (
-      <p>
-        Send to <strong>{fmtNum(fresh[target.statKey])}</strong> {audience}?{' '}
-        {fmtNum(fresh[target.pushKey])} of them have a device for a push; everyone sees it in the app.
+    const people = fresh ? <b>{fmtCount(fresh[target.statKey])} people</b> : <b>{target.sentence}</b>;
+    const quoted = <b>{'\u201C'}{title}{'\u201D'}</b>;
+    const body = later ? (
+      <p className="m-0">
+        {quoted} goes to about {people} on <b>{fmtYangonWeekdayDay(sendAtIso)} at {fmtTime(sendAtIso)}, Yangon time</b>.
+        You can cancel it until then. Who is in the group is worked out when it goes out. People who turned this notification type off will not receive it.
       </p>
     ) : (
-      <p>Couldn&apos;t load how many people this reaches.</p>
+      <p className="m-0">
+        {quoted} goes to about {people} right now
+        {fresh ? ` (${fmtCount(fresh[target.pushKey])} have a device for a push; everyone sees it in the app)` : ''}.
+        People who turned this notification type off will not receive it. It can&apos;t be taken back once it is sent.
+      </p>
     );
 
     let result = null;
     const done = await askConfirm({
-      title: later ? `Schedule for ${whenText} (Yangon)?` : `Send to ${target.label}?`,
-      message: (
-        <div>
-          {reach}
-          <NotificationPreview title={title} message={message} />
-        </div>
-      ),
+      title: later ? `Schedule this for ${target.who}?` : `Send this to ${target.who}?`,
+      message: body,
       confirmLabel: later ? 'Schedule' : 'Send',
       tone: 'warning',
       errorText: later ? 'Failed to schedule the broadcast' : 'Failed to send the broadcast',
       run: async () => {
         setSending(true);
         try {
-          const body = {
+          const payload = {
             title,
             message,
             target_users: form.target_users,
             notification_type: form.notification_type || EMPTY_BROADCAST_FORM.notification_type,
           };
           result = later
-            ? await scheduleBroadcast(token, { ...body, send_at: sendAtIso })
-            : await sendBroadcast(token, body);
+            ? await scheduleBroadcast(token, { ...payload, send_at: sendAtIso })
+            : await sendBroadcast(token, payload);
         } finally {
           setSending(false);
         }
@@ -159,7 +176,7 @@ const Broadcast = ({ token, writable }) => {
     if (done && result) {
       notify('success', later
         ? `Scheduled for ${whenText} (Yangon).`
-        : `Sent to ${fmtNum(result.total_users)} people: ${fmtNum(result.notifications_sent)} in-app notices, ${fmtNum(result.fcm_sent)} pushes (${fmtNum(result.fcm_failed)} failed).`);
+        : `Sent to ${fmtCount(result.total_users)} people: ${fmtCount(result.notifications_sent)} in-app notices, ${fmtCount(result.fcm_sent)} pushes (${fmtCount(result.fcm_failed)} failed).`);
       setForm(EMPTY_BROADCAST_FORM);
       setWhen('now');
       setSendAt('');
@@ -178,92 +195,112 @@ const Broadcast = ({ token, writable }) => {
   );
   const whenError = (sendAt || tried) ? whenProblem(sendAt) : null;
 
+  // "That is 6:00 PM in Yangon." once there is a time; the day is added when Yangon is on another date.
+  let yangonNote = '';
+  if (sendAtIso) {
+    const yangonDay = fmtYangonWeekdayDay(sendAtIso);
+    const sameDay = Number(yangonDay.split(' ')[1]) === new Date(sendAt).getDate();
+    yangonNote = ` That is ${sameDay ? '' : `${yangonDay}, `}${fmtTime(sendAtIso)} in Yangon.`;
+  }
+
+  const reach = (
+    <>
+      {stats && target ? (
+        <>Reaches about <b>{fmtCount(stats[target.statKey])} people</b> ({fmtCount(stats[target.pushKey])} with a device for a push). </>
+      ) : null}
+      Users who have disabled this notification type will not receive it.
+    </>
+  );
+
   return (
     <div className="animate-slideIn flex flex-col gap-6 max-w-[1240px]">
       <PageHeader
         group="Messaging"
         title="Broadcast"
-        description="Send notifications to all users or specific groups"
+        description={writable
+          ? 'Send a push notification to everyone or to one plan, now or at a set time.'
+          : 'Who a broadcast can reach, and the notifications sent or scheduled.'}
+        actions={<ReloadButton onClick={reload} loading={loading} />}
       />
 
       {statsState.error && !loading && (
-        <ErrorState title="Couldn't load this" text={statsState.error} onRetry={reload} />
+        <ErrorState title={'Couldn\u2019t load this'} text={statsState.error} onRetry={reload} />
       )}
 
-      {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
-          {STAT_CARDS.map((stat) => (
-            <StatCard key={stat.label} label={stat.label} value={fmtNum(stats[stat.key])} note={`${fmtNum(stats[stat.pushKey])} with push`} />
-          ))}
-        </div>
+      {!writable && (
+        <Card title="Audiences" subtitle="Who a broadcast can reach today.">
+          <ul className="m-0 p-0 list-none flex flex-col divide-y divide-line">
+            {BROADCAST_TARGETS.map((option) => (
+              <li key={option.value} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2 first:pt-0 last:pb-0">
+                <span className="text-sm font-bold text-ink break-words">{option.label}</span>
+                <span className="text-[13px] font-semibold text-body tabular-nums">
+                  {stats ? `${fmtCount(stats[option.statKey])} people \u00B7 ${fmtCount(stats[option.pushKey])} with push` : '\u2013'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
 
-      {!writable ? (
-        <div className="flex items-start gap-3 px-4 py-3.5 rounded-[14px] bg-blue-container text-blue text-sm font-medium leading-normal">
-          <Lock size={18} aria-hidden="true" className="mt-0.5 flex-shrink-0" />
-          <div className="min-w-0 break-words">Sending broadcast notifications requires the Admin or Super Admin role. Moderators have read-only access.</div>
-        </div>
-      ) : (
-        <Card title="Send Broadcast Notification">
-          <div className="flex flex-col gap-5">
-            <fieldset className="border-0 m-0 p-0 min-w-0 flex flex-col gap-2">
-              <legend className={cx(labelClass, 'mb-2 p-0')}>Target Users</legend>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
-                {BROADCAST_TARGETS.map((option) => (
-                  <button key={option.value} type="button" aria-pressed={form.target_users === option.value}
-                    onClick={() => setForm({ ...form, target_users: option.value })}
-                    className={choice(form.target_users === option.value)}>
-                    <span className={cx('text-sm font-bold break-words', form.target_users === option.value ? 'text-jade' : 'text-ink')}>{option.label}</span>
-                    <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtNum(stats[option.statKey])} users` : '\u2013'}</span>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
+      {writable && (
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
+          <Card title="New notification" subtitle="Goes to the people in the group you pick who have notifications on.">
+            <div className="flex flex-col gap-5">
+              <fieldset className="border-0 m-0 p-0 min-w-0 flex flex-col gap-2">
+                <legend className={cx(labelClass, 'mb-2 p-0')}>Send to</legend>
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
+                  {BROADCAST_TARGETS.map((option) => (
+                    <button key={option.value} type="button" aria-pressed={form.target_users === option.value}
+                      onClick={() => setForm({ ...form, target_users: option.value })}
+                      className={choice(form.target_users === option.value)}>
+                      <span className={cx('text-sm font-bold break-words', form.target_users === option.value ? 'text-jade' : 'text-ink')}>{option.label}</span>
+                      <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtCount(stats[option.statKey])} people` : '\u2013'}</span>
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
 
-            <div className="flex flex-col gap-1.5">
-              <span className={labelClass}>When</span>
-              <div>
-                <Segmented label="When" value={when} onChange={setWhen}
-                  options={[{ value: 'now', label: 'Send now' }, { value: 'later', label: 'Send later' }]} />
+              <div className="flex flex-wrap items-start gap-x-5 gap-y-4">
+                <SelectField label="Kind" className="w-full sm:w-[240px]" value={form.notification_type}
+                  onChange={(e) => setForm({ ...form, notification_type: e.target.value })}>
+                  {BROADCAST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </SelectField>
+                <div className="flex flex-col gap-1.5">
+                  <span className={labelClass}>When</span>
+                  <div>
+                    <Segmented label="When" value={when} onChange={setWhen}
+                      options={[{ value: 'now', label: 'Send now' }, { value: 'later', label: 'Send later' }]} />
+                  </div>
+                </div>
               </div>
-              {when === 'later' && (
-                <div className="mt-1.5 max-w-[360px] flex flex-col gap-1.5">
-                  <TextField type="datetime-local" aria-label="Send at" value={sendAt} onChange={(e) => setSendAt(e.target.value)} error={whenError || undefined} />
-                  <div className={hintClass}>Your browser&apos;s time zone. The confirm shows the Yangon time.</div>
+
+              {later && (
+                <div className="max-w-[360px]">
+                  <TextField label="Send at" type="datetime-local" value={sendAt} onChange={(e) => setSendAt(e.target.value)}
+                    error={whenError || undefined} hint={`Your browser\u2019s time.${yangonNote}`} />
                 </div>
               )}
-            </div>
 
-            <SelectField label="Notification Type" className="max-w-[360px]" value={form.notification_type}
-              onChange={(e) => setForm({ ...form, notification_type: e.target.value })}>
-              {BROADCAST_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </SelectField>
+              <TextField label="Title" value={form.title} onChange={(e) => editForm({ title: e.target.value })}
+                maxLength={TITLE_MAX} hint={`${form.title.length} of ${TITLE_MAX} characters`} />
 
-            <TextField label="Title" value={form.title} onChange={(e) => editForm({ title: e.target.value })}
-              placeholder="Enter notification title..." maxLength={100} hint={`${form.title.length}/100 characters`} />
+              <TextArea label="Message" value={form.message} onChange={(e) => editForm({ message: e.target.value })}
+                rows={6} maxLength={MESSAGE_MAX} hint={`${form.message.length} of ${MESSAGE_MAX} characters`} />
 
-            <TextArea label="Message" value={form.message} onChange={(e) => editForm({ message: e.target.value })}
-              placeholder="Enter notification message..." rows={6} maxLength={500} hint={`${form.message.length}/500 characters`} />
+              {touched && problem && <p role="alert" className="m-0 text-sm text-red">{problem}</p>}
 
-            {touched && problem && <p role="alert" className="m-0 text-sm text-red">{problem}</p>}
-
-            <div className="flex flex-wrap justify-end">
-              <Button variant="primary" onClick={handleSend} disabled={cannotSend} busy={sending || preparing} className="w-full sm:w-auto">
-                {sending ? (when === 'later' ? 'Scheduling...' : 'Sending...')
-                  : preparing ? 'Checking\u2026'
-                    : <><Send size={16} aria-hidden="true" />{when === 'later' ? 'Schedule Broadcast' : 'Send Broadcast Notification'}</>}
-              </Button>
-            </div>
-
-            <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-gold-container text-gold text-[13px] font-medium leading-normal">
-              <AlertCircle size={18} aria-hidden="true" className="mt-0.5 flex-shrink-0" />
-              <div className="min-w-0 break-words">
-                <strong>Note:</strong> {when === 'later' ? "When it's due, this goes to" : 'This will send notifications to'} {target?.sentence ?? 'the selected users'}.
-                Users who have disabled this notification type will not receive it.
+              <div className="flex flex-wrap justify-end">
+                <Button variant="primary" onClick={handleSend} disabled={cannotSend} busy={sending || preparing} className="w-full sm:w-auto">
+                  {sending ? (later ? 'Scheduling...' : 'Sending...')
+                    : preparing ? 'Checking\u2026'
+                      : <><Send size={16} aria-hidden="true" />{later ? (sendAtValid ? `Schedule for ${fmtTime(sendAtIso)}` : 'Schedule') : 'Send now'}</>}
+                </Button>
               </div>
             </div>
-          </div>
-        </Card>
+          </Card>
+
+          <PreviewCard title={form.title.trim()} message={form.message.trim()} later={later} sendAtIso={sendAtValid ? sendAtIso : null} reach={reach} />
+        </div>
       )}
 
       <BroadcastHistory token={token} writable={writable} refreshKey={refreshKey} onChanged={reload} />

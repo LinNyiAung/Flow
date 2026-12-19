@@ -14,6 +14,28 @@ const limitText = (lim) => {
 };
 
 /**
+ * The words for the "N unsaved changes" bar: up to three names like "Pro chat" or "Plus yearly price", then
+ * "and N more". Contact and owner edits read "Contact: English". Empty for no changes.
+ */
+export const changesSummary = (changes) => {
+  if (changes.length === 0) return '';
+  const names = changes.map((c) => {
+    const label = c.label.replace(/ \(MMK\)$/, '');
+    return PLANS.map(planLabel).includes(c.group) ? `${c.group} ${label.charAt(0).toLowerCase()}${label.slice(1)}` : `${c.group}: ${label}`;
+  });
+  const shown = names.slice(0, 3).join(', ');
+  const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
+  return `${changes.length} unsaved ${changes.length === 1 ? 'change' : 'changes'}: ${shown}${more}`;
+};
+
+/** The line under a plan's name in the Limits header: "Free", "5,000 Ks a month", or "No price set". */
+export const planPriceLine = (plan, monthly) => {
+  if (plan === 'free') return 'Free';
+  if (!/^\d+$/.test(monthly ?? '') || Number(monthly) < 1) return 'No price set';
+  return `${Number(monthly).toLocaleString('en-US')} Ks a month`;
+};
+
+/**
  * What differs between two drafts, field by field, as the form holds them (so "5000" vs "5000" is no change; an empty
  * price or contact shows as "—"). Plans first (limits, cost cap, prices, family limits), then contact text, then owner.
  */

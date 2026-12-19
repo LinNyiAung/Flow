@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { NAV_GROUPS, NAV_FOOTER, navFor, allPages } from './nav';
+import { NAV_GROUPS, NAV_FOOTER, navFor, allPages, roleText } from './nav';
+
+describe('roleText', () => {
+  it('uses the design words', () => {
+    expect(roleText('super_admin')).toBe('Super admin');
+    expect(roleText('admin')).toBe('Admin');
+    expect(roleText('moderator')).toBe('Moderator · view only');
+    expect(roleText(undefined)).toBe('');
+  });
+});
 
 const TAB_IDS = [
   'overview', 'users', 'upgrade-requests', 'feedback', 'broadcast', 'app-control', 'app-versions', 'plans',

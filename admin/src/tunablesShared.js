@@ -21,8 +21,35 @@ export const toDraft = (s, value) => {
   return String(value);
 };
 
-const toNumber = (text) => {
-  const t = String(text).trim();
+// "150,000" -> "150000": commas are removed only where they sit like thousands separators.
+const stripGrouping = (text) => (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, '') : text);
+
+/** A plain number text as it reads with thousands separators ("150000" -> "150,000"); anything else comes back as is. */
+export const groupDigits = (text) => {
+  const t = String(text ?? '');
+  const m = /^(\d+)(\.\d*)?$/.exec(t);
+  if (!m) return t;
+  return `${Number(m[1]).toLocaleString('en-US')}${m[2] || ''}`;
+};
+
+/** "09:00" -> "9:00 AM", "21:15" -> "9:15 PM" (anything unreadable comes back as is). */
+export const fmtClock = (hhmm) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm ?? ''));
+  if (!m) return String(hhmm ?? '');
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
+};
+
+/** The word drawn inside a box: "days", "x" for a multiplier, or the currency ("Ks", "USD", "THB"). */
+export const unitSuffix = (s, code) => {
+  if (s.kind === 'days') return 'days';
+  if (s.kind === 'number') return '×';
+  if (s.kind === 'amounts' && code) return code === 'mmk' ? 'Ks' : code.toUpperCase();
+  return null;
+};
+
+const toNumber = (raw) => {
+  const t = stripGrouping(String(raw).trim());
   if (!t) return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
@@ -66,9 +93,11 @@ const num = (n) => Number(n).toLocaleString('en-US');
 export const formatValue = (s, value) => {
   if (s.kind === 'day_list') return value.join(', ');
   if (s.kind === 'amounts') {
-    return currenciesOf(s).filter(({ code }) => code in value).map(({ code }) => `${code.toUpperCase()} ${num(value[code])}`).join(' / ');
+    return currenciesOf(s).filter(({ code }) => code in value).map(({ code }) => `${unitSuffix(s, code)} ${num(value[code])}`).join(' / ');
   }
   if (s.kind === 'days') return `${value} ${value === 1 ? 'day' : 'days'}`;
+  if (s.kind === 'number') return `${value}×`;
+  if (s.kind === 'time') return fmtClock(value);
   return String(value);
 };
 
@@ -80,9 +109,9 @@ export const allowedText = (s) => {
   if (s.kind === 'amounts') {
     const capped = currenciesOf(s).filter((c) => c.max != null);
     if (capped.length === 0) return 'Above 0';
-    return `Above 0, at most ${currenciesOf(s).map((c) => `${c.code.toUpperCase()} ${c.max == null ? 'no cap' : num(c.max)}`).join(' / ')}`;
+    return `Above 0, at most ${currenciesOf(s).map((c) => `${unitSuffix(s, c.code)} ${c.max == null ? 'no cap' : num(c.max)}`).join(' / ')}`;
   }
-  return `${s.min} to ${s.max}, in 15-minute steps`;
+  return `${fmtClock(s.min)} to ${fmtClock(s.max)}, in 15-minute steps`;
 };
 
 /** "HH:MM" steps of 15 minutes from min to max inclusive. */

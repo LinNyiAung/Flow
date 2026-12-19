@@ -3,7 +3,6 @@
 
 export const PLANS = ['free', 'plus', 'pro'];
 export const MODES = ['locked', 'included', 'counted'];
-export const PERIODS = ['week', 'month'];
 
 export const PLAN_LABELS = { free: 'Free', plus: 'Plus', pro: 'Pro' };
 

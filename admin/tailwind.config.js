@@ -38,6 +38,8 @@ export default {
         'red-line': token('red-line'),
         toast: token('toast'),
         'on-toast': token('on-toast'),
+        'toast-accent': token('toast-accent'),
+        'on-toast-accent': token('on-toast-accent'),
         'chart-1': token('chart-1'),
         'chart-2': token('chart-2'),
         'chart-3': token('chart-3'),

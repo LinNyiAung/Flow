@@ -3,14 +3,14 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Info, X } from 'lucide-react';
 import { errorMessage, fmtKs, getPaymentPreview, parseAmount } from './api';
 import { Button } from './kit/Button';
-import { inputClass, labelClass } from './kit/fieldStyles';
+import { TextField } from './kit/TextField';
 
 const NOTICE_SECONDS = 5;   // success and info notices fade after this; errors stay until closed
 const MAX_NOTICES = 4;      // the oldest goes first
 
 // ─── Confirm dialog (in-page, replaces the browser's confirm box) ────────────────────────
 // Always rendered in a portal: the modals around it are animated, which would otherwise anchor it to them.
-export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone = 'danger', busy = false, onConfirm, onCancel }) => {
+export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'danger', busy = false, onConfirm, onCancel }) => {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && !busy) onCancel();
@@ -18,6 +18,26 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [busy, onCancel]);
+
+  // Whatever had focus when the box opened gets it back when the box closes (read at first render, before autoFocus moves it).
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => () => {
+    // A click on a pop-up's dark backdrop leaves focus on the page body: then focus goes to the pop-up behind instead.
+    const back = opener && opener !== document.body && opener.isConnected ? opener : [...document.querySelectorAll('[role="dialog"]')].pop();
+    if (back && typeof back.focus === 'function') back.focus();
+  }, [opener]);
+
+  // Tab stays on the box's own buttons.
+  const keepTabInside = (e) => {
+    if (e.key !== 'Tab') return;
+    const buttons = [...e.currentTarget.querySelectorAll('button:not([disabled])')];
+    if (!buttons.length) { e.preventDefault(); return; }
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const here = document.activeElement;
+    if (e.shiftKey && (here === first || !buttons.includes(here))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (here === last || !buttons.includes(here))) { e.preventDefault(); first.focus(); }
+  };
 
   const titleId = useId();
   const messageId = useId();
@@ -32,6 +52,7 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
         aria-describedby={messageId}
         className="bg-card text-ink border border-line rounded-[20px] p-6 max-w-[440px] w-full box-border max-h-[calc(100dvh-2rem)] flex flex-col gap-[18px] shadow-[0_24px_60px_rgba(16,24,21,0.25)] animate-slideIn"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={keepTabInside}
       >
         <div className="flex items-start gap-3.5 flex-1 min-h-0 overflow-y-auto">
           <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${danger ? 'bg-red-container text-red' : 'bg-gold-container text-gold'}`}>
@@ -43,7 +64,7 @@ export const ConfirmDialog = ({ title, message, confirmLabel = 'Confirm', tone =
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2 flex-shrink-0">
-          <Button onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button onClick={onCancel} disabled={busy}>{cancelLabel}</Button>
           <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} busy={busy} autoFocus>
             {confirmLabel}
           </Button>
@@ -171,6 +192,7 @@ export const ConfirmProvider = ({ children }) => {
           title={dialog.options.title}
           message={dialog.options.message}
           confirmLabel={dialog.options.confirmLabel}
+          cancelLabel={dialog.options.cancelLabel}
           tone={dialog.options.tone}
           busy={dialog.busy}
           onConfirm={onConfirm}
@@ -245,11 +267,9 @@ export const AmountReceivedField = ({ token, userId, plan, expiresAt, value, onC
   const hintId = `${id}-hint`;
   return (
     <div className="flex flex-col gap-1.5">
-      <label className={labelClass} htmlFor={id}>Amount received (Ks)</label>
-      <input id={id} type="text" inputMode="numeric" autoComplete="off" placeholder="Optional" value={value} disabled={disabled}
+      <TextField id={id} label="Amount received" suffix="Ks" inputMode="numeric" autoComplete="off" placeholder="Optional" value={value} disabled={disabled}
         onChange={(e) => onChange(e.target.value)} onBlur={() => setTouched(true)}
-        aria-invalid={problem ? 'true' : undefined} aria-describedby={hint ? hintId : undefined}
-        className={inputClass} />
+        aria-invalid={problem ? 'true' : undefined} aria-describedby={hint ? hintId : undefined} />
       {hint && <div id={hintId} role={problem ? 'alert' : undefined} className={`text-xs break-words ${tone}`}>{hint}</div>}
     </div>
   );

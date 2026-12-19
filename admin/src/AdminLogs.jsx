@@ -1,12 +1,25 @@
 import { useState, useEffect, useRef } from 'react';
-import { Activity, RefreshCw, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { Activity, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { getAdminLogs, getAdminLogFilters, errorMessage } from './api';
-import { Badge, Button, Card, EmptyState, ErrorState, IconButton, PageHeader, SelectField, Skeleton, cx, inputClass } from './kit';
+import { fmtClockSeconds, fmtTime } from './yangonTime';
+import { actionName, actionTone, groupByDay } from './activityShared';
+import { emailInitials } from './people';
+import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, SelectField, Skeleton, cx, inputClass } from './kit';
 
 const PAGE_SIZE = 50;
 
-const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' }) : '');
-const actionLabel = (a) => String(a || '').replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+/** Newer / Page n / Older. */
+function Pager({ page, setPage, loading, rows }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Button size="sm" icon={ChevronLeft} onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0 || loading}>Newer</Button>
+      <span className="text-xs text-muted whitespace-nowrap">Page {page + 1}</span>
+      <Button size="sm" onClick={() => setPage((p) => p + 1)} disabled={loading || rows.length < PAGE_SIZE}>
+        Older <ChevronRight size={16} aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
 
 /**
  * The audit trail of admin actions (super admin only; the parent mounts it only for them). Owns its filters
@@ -74,13 +87,15 @@ const AdminLogs = ({ token }) => {
   const changeFilter = (setter) => (e) => { setter(e.target.value); setPage(0); };
   const rows = data.rows;
   const filtered = !!(action || adminEmail || userEmail);
+  const groups = groupByDay(rows);
 
   return (
     <div className="animate-slideIn flex flex-col gap-6">
       <PageHeader
         group="Owner"
         title="Activity log"
-        description="Audit trail of all admin actions, newest first. Times are in your local time."
+        description="What admins do in this panel, newest first. Times are in Yangon time."
+        actions={<ReloadButton onClick={() => setReloadKey((k) => k + 1)} loading={loading} />}
       />
 
       {filtersError && <ErrorState title="Couldn't load the filter choices." onRetry={() => setFiltersKey((k) => k + 1)} />}
@@ -89,7 +104,7 @@ const AdminLogs = ({ token }) => {
         <div className="p-4 flex flex-wrap items-end gap-2.5 border-b border-line">
           <SelectField label="Action" value={action} onChange={changeFilter(setAction)} className="flex-1 basis-[160px]">
             <option value="">All actions</option>
-            {filters.actions.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
+            {filters.actions.map((a) => <option key={a} value={a}>{actionName(a)}</option>)}
           </SelectField>
           <SelectField label="Admin" value={adminEmail} onChange={changeFilter(setAdminEmail)} className="flex-1 basis-[160px]">
             <option value="">All admins</option>
@@ -101,14 +116,14 @@ const AdminLogs = ({ token }) => {
               aria-label="Person's email" placeholder="Search a person's email"
               className={cx(inputClass, '!rounded-full !pl-[38px]')} />
           </div>
-          <IconButton label="Reload" icon={RefreshCw} onClick={() => setReloadKey((k) => k + 1)} className={loading ? '[&>svg]:animate-spin' : ''} />
+          <div className="ml-auto"><Pager page={page} setPage={setPage} loading={loading} rows={rows} /></div>
         </div>
 
         {loading ? (
           <div aria-busy="true" aria-label="Loading activity" className="flex flex-col">
             {Array.from({ length: 6 }, (_, i) => (
               <div key={i} className="flex items-center gap-3 px-5 py-4 border-b border-line-soft last:border-b-0">
-                <Skeleton className="w-9 h-9 !rounded-full flex-shrink-0" />
+                <Skeleton className="w-8 h-8 !rounded-full flex-shrink-0" />
                 <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                   <Skeleton className="h-3 w-2/5 max-w-[220px]" />
                   <Skeleton className="h-3 w-3/5 max-w-[320px]" />
@@ -121,37 +136,37 @@ const AdminLogs = ({ token }) => {
         ) : rows.length === 0 ? (
           <div className="p-4"><EmptyState icon={Activity} title={filtered ? 'No activity matches these filters' : 'No activity logs found'} /></div>
         ) : (
-          <ul className="list-none m-0 p-0">
-            {rows.map((log) => (
-              <li key={log.id} className="px-5 py-4 border-b border-line-soft last:border-b-0 flex flex-col gap-2 min-w-0">
-                <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-2">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span aria-hidden="true" className="w-9 h-9 flex-shrink-0 rounded-full bg-jade-container text-jade inline-flex items-center justify-center">
-                      <Activity size={17} />
-                    </span>
-                    <div className="min-w-0 flex flex-col gap-0.5">
-                      <div className="text-[15px] font-bold text-ink break-words">{actionLabel(log.action)}</div>
-                      <div className="text-[13px] text-muted break-all">
-                        by {log.admin_email}
-                        {!log.admin_id && <Badge tone="gold" className="ml-2">not an admin</Badge>}
+          <div className="px-5 pb-2">
+            {groups.map((g) => (
+              <section key={g.key} aria-label={g.heading}>
+                <h3 className="m-0 pt-[18px] pb-1 text-xs font-extrabold tracking-[0.06em] uppercase text-jade">{g.heading}</h3>
+                <ul className="list-none m-0 p-0">
+                  {g.rows.map((log) => (
+                    <li key={log.id} className="grid grid-cols-[32px_minmax(0,1fr)] sm:grid-cols-[76px_32px_minmax(0,1fr)] gap-x-3 py-3.5 border-b border-line-soft last:border-b-0 items-start">
+                      <span title={fmtClockSeconds(log.timestamp)} className="hidden sm:block pt-1.5 text-[13px] font-semibold text-muted tabular-nums">{fmtTime(log.timestamp)}</span>
+                      <span aria-hidden="true" className="w-8 h-8 rounded-full bg-line-soft text-body inline-flex items-center justify-center text-[11px] font-extrabold">
+                        {emailInitials(log.admin_email)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <b className="text-sm text-ink break-all">{log.admin_email}</b>
+                          <Badge tone={actionTone(log.action)}>{actionName(log.action)}</Badge>
+                          {!log.admin_id && <Badge tone="gold">not an admin</Badge>}
+                          <span title={fmtClockSeconds(log.timestamp)} className="sm:hidden text-xs font-semibold text-muted tabular-nums">{fmtTime(log.timestamp)}</span>
+                        </div>
+                        {log.target_user_email && <div className="mt-1 text-sm text-body break-all">on {log.target_user_email}</div>}
+                        {log.details && <div className="mt-1 text-[13px] leading-normal text-muted break-words">{log.details}</div>}
                       </div>
-                      {log.target_user_email && <div className="text-[13px] text-body break-all">on {log.target_user_email}</div>}
-                    </div>
-                  </div>
-                  <div className="text-[13px] text-muted pl-12 md:pl-0 flex-shrink-0">{fmtWhen(log.timestamp)}</div>
-                </div>
-                {log.details && <div className="p-3 bg-page border border-line-soft rounded-lg text-[13px] text-body font-mono ml-0 md:ml-12 break-words">{log.details}</div>}
-              </li>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )}
 
-        <div className="flex items-center justify-between gap-3 p-3.5 border-t border-line">
-          <Button size="sm" icon={ChevronLeft} onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0 || loading}>Newer</Button>
-          <span className="text-xs text-muted">Page {page + 1}</span>
-          <Button size="sm" onClick={() => setPage((p) => p + 1)} disabled={loading || rows.length < PAGE_SIZE}>
-            Older <ChevronRight size={16} aria-hidden="true" />
-          </Button>
+        <div className="flex items-center justify-end gap-3 p-3.5 border-t border-line">
+          <Pager page={page} setPage={setPage} loading={loading} rows={rows} />
         </div>
       </Card>
     </div>
