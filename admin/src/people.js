@@ -20,3 +20,51 @@ export const emailInitials = (email) =>
 
 /** A person's letters from their name, or from their email when they have no name. */
 export const personInitials = (name, email) => (String(name ?? '').trim() ? initials(name) : emailInitials(email));
+
+// ─── Tags ─────────────────────────────────────────────────────────────────────
+export const TAG_TONES = ['jade', 'gold', 'blue', 'red', 'grey'];
+
+/** The Badge tone for a tag's tone; anything unknown is grey. */
+export const tagTone = (tone) => (TAG_TONES.includes(tone) ? tone : 'grey');
+
+/** "1 person", "12,480 people". */
+export const peopleCount = (n) => {
+  const count = Number(n) || 0;
+  return count === 1 ? '1 person' : `${count.toLocaleString('en-US')} people`;
+};
+
+// ─── Trial days and "Fix it" ──────────────────────────────────────────────────
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const STUCK_AFTER_MINUTES = 5;   // the server releases a report only after this long
+
+/** The trial end when `days` are added to `iso` (the server adds whole days to the old end). */
+export const trialEndAfter = (iso, days) => new Date(new Date(iso).getTime() + Number(days) * DAY_MS);
+
+/** Whole minutes from `iso` to `now` (0 when it is in the future or not a date). */
+export const minutesSince = (iso, now = Date.now()) => {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return 0;
+  return Math.max(0, Math.floor((now - t) / MINUTE_MS));
+};
+
+/** True when the person's oldest pending report has waited long enough for "Release it" to work. */
+export const canReleaseStuck = (fix, now = Date.now()) =>
+  !!fix?.stuck_report_since && minutesSince(fix.stuck_report_since, now) >= STUCK_AFTER_MINUTES;
+
+/** True unless the once-a-day limit on "Write it again" is still running. */
+export const canRegenerate = (fix, now = Date.now()) => {
+  const after = fix?.insight_regenerate_after;
+  if (!after) return true;
+  const t = new Date(after).getTime();
+  return !Number.isFinite(t) || t <= now;
+};
+
+/** True while `iso` (a trial's end) is still ahead. */
+export const trialRunning = (iso, now = Date.now()) => {
+  const t = iso ? new Date(iso).getTime() : NaN;
+  return Number.isFinite(t) && t > now;
+};
+
+/** "1 minute", "6 minutes". */
+export const minutesText = (n) => `${n} ${n === 1 ? 'minute' : 'minutes'}`;

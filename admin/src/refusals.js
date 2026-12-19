@@ -1,0 +1,44 @@
+// Plain-English refusals for the actions on a person (and the bulk actions). The server's own text for each 409 `code`
+// (single actions) or failed-row `reason` (bulk actions). The panel shows these so the words stay the same wherever a
+// refusal appears. Kept apart from people.js: only the pop-ups and cards that act on a person need it.
+
+export const REFUSAL_TEXT = {
+  // Fix it
+  plan_locked: 'Their plan has no weekly insights.',
+  cost_cap: 'They have reached their monthly AI cost cap.',
+  too_soon: 'Their insight was already rewritten in the last 24 hours.',
+  no_book: 'They have no book to write an insight for.',
+  user_suspended: 'They are suspended. Unsuspend them first.',
+  reports_paused: 'Reports are paused in App control.',
+  still_running: 'The report is still being written. Try again in a few minutes.',
+  nothing_stuck: 'No report of theirs has been waiting for 5 minutes.',
+  // Sign-in and trial
+  not_locked: 'Their reset codes are not locked.',
+  no_trial: 'They are not on a running trial.',
+  // Bulk plan changes
+  would_downgrade: 'They already have a higher plan or a longer one, so the gift would not help.',
+  changed: 'Their plan changed while this was running. Try again.',
+  not_paid: 'Only people on a paid plan can be extended.',
+  lifetime: 'Their plan has no end date.',
+  not_found: 'Person not found.',
+  tag_not_found: 'That tag no longer exists.',
+  tag_exists: 'A tag with that name already exists.',
+  not_author: 'Only the person who wrote it can do that.',
+};
+
+/** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */
+export const refusalText = (code, fallback = 'Something went wrong') => REFUSAL_TEXT[code] || fallback;
+
+/**
+ * What to show for a failed action: a known 409 `detail.code` becomes plain English (`too_soon` adds when it can be
+ * done again); anything else keeps the error's own message. `when` formats a time (`fmtWhen` in the panel).
+ */
+export const actionErrorMessage = (err, fallback = 'Something went wrong', when = (v) => String(v)) => {
+  const detail = err && typeof err === 'object' ? err.detail : null;
+  const code = detail && typeof detail === 'object' ? detail.code : null;
+  if (code && REFUSAL_TEXT[code]) {
+    const text = REFUSAL_TEXT[code];
+    return code === 'too_soon' && detail.retry_at ? `${text} Try again after ${when(detail.retry_at)}.` : text;
+  }
+  return (err && err.message) || fallback;
+};

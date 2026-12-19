@@ -352,7 +352,46 @@ export const sendUserResetCode = (token, id) => apiRequest(userPath(id, 'reset-c
 /** body: { title, message, notification_type: 'system_broadcast' | 'admin_announcement' }. Resolves to { devices }. */
 export const messageUser = (token, id, body) => apiRequest(userPath(id, 'message'), { token, method: 'POST', body });
 
-// ─── Admin accounts (super admin) ─────────────────────────────────────────────
+// ─── Sign-in, trial days, "Fix it", notes and tags on a person (write roles; moderators may read notes and tags) ─────
+const postUser = (token, id, tail) => apiRequest(userPath(id, tail), { token, method: 'POST' });
+
+/** Resolves to { unlocked: true }; 409 detail {code: 'not_locked'}. */
+export const unlockResetCodes = (token, id) => postUser(token, id, 'unlock-reset-codes');
+
+/** days 1-90, reason optional (goes to the Activity log). Resolves to { trial_ends_at, previous_ends_at, devices }; 409 detail {code: 'no_trial'}. */
+export const giveTrialDays = (token, id, days, reason) =>
+  apiRequest(userPath(id, 'trial-days'), { token, method: 'POST', body: reason ? { days, reason } : { days } });
+
+/** Resolves to { released: n }; 409 detail {code: 'nothing_stuck' | 'still_running'}. */
+export const releaseStuckReport = (token, id) => postUser(token, id, 'fix/release-stuck-report');
+
+/** 202 { queued: true, retry_at }; 409 detail {code: 'plan_locked' | 'cost_cap' | 'too_soon' (+ retry_at) | 'no_book' | 'user_suspended' | 'reports_paused'}. */
+export const regenerateInsight = (token, id) => postUser(token, id, 'fix/regenerate-insight');
+
+/** Resolves to { devices: n }. */
+export const refreshPlan = (token, id) => postUser(token, id, 'fix/refresh-plan');
+
+/** Newest first. Resolves to { items: [{ id, user_id, admin_id, admin_name, admin_email, body, created_at, edited_at, mine }] }. */
+export const getNotes = (token, id) => apiRequest(userPath(id, 'notes'), { token });
+export const addNote = (token, id, body) => apiRequest(userPath(id, 'notes'), { token, method: 'POST', body: { body } });
+/** Author only (403 detail {code: 'not_author'}). */
+export const editNote = (token, noteId, body) =>
+  apiRequest(`/api/admin/notes/${enc(noteId)}`, { token, method: 'PATCH', body: { body } });
+/** The author or any super admin. Resolves to { deleted: true }. */
+export const deleteNote = (token, noteId) => apiRequest(`/api/admin/notes/${enc(noteId)}`, { token, method: 'DELETE' });
+
+/** Resolves to { items: [{ id, name, tone, created_at, count }] } (count = people with the tag). */
+export const getTags = (token) => apiRequest('/api/admin/tags', { token });
+/** tone: 'jade' | 'gold' | 'blue' | 'red' | 'grey'. 409 detail {code: 'tag_exists'}. */
+export const createTag = (token, { name, tone }) => apiRequest('/api/admin/tags', { token, method: 'POST', body: { name, tone } });
+/** body: { name?, tone? }. */
+export const updateTag = (token, id, body) => apiRequest(`/api/admin/tags/${enc(id)}`, { token, method: 'PATCH', body });
+/** Resolves to { removed_from: n }. */
+export const deleteTag = (token, id) => apiRequest(`/api/admin/tags/${enc(id)}`, { token, method: 'DELETE' });
+/** Replaces the person's tags. Resolves to { tags: [{ id, name, tone }] }. */
+export const setUserTags = (token, id, tagIds) => apiRequest(userPath(id, 'tags'), { token, method: 'PUT', body: { tag_ids: tagIds } });
+
+// ─── Admin accounts (super admin)─────────────────────────────────────────────
 /** role: 'super_admin' | 'admin' | 'moderator'. Resolves to the updated admin; 400 own_role, 409 last_super_admin. */
 export const changeAdminRole = (token, adminId, role) =>
   apiRequest(`/api/admin/admins/${enc(adminId)}/role`, { token, method: 'PUT', body: { role } });
