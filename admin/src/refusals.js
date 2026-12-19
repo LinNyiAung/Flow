@@ -28,6 +28,16 @@ export const REFUSAL_TEXT = {
   already_deleted: 'They were already deleted.',
   not_deleted: 'They are not in Recently deleted any more.',
   confirm_mismatch: 'That is not their email.',
+  // Currencies
+  currency_exists: 'A currency with that code already exists.',
+  alias_taken: 'Another currency already uses that word.',
+  last_active: 'At least one currency must stay on.',
+  signup_currency: 'New accounts start in this currency, so it stays on.',
+  currency_not_found: 'That currency no longer exists.',
+  bad_aliases: 'Words: at most 20, each at most 20 characters.',
+  no_changes: 'Nothing was changed.',
+  bad_value: 'That field can\'t be empty.',
+  bad_order: 'The list changed while you were ordering it. Reload and try again.',
 };
 
 /** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */

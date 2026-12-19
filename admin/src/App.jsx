@@ -38,6 +38,7 @@ const Money = lazy(() => import('./Money'));
 const Admins = lazy(() => import('./Admins'));
 const AdminLogs = lazy(() => import('./AdminLogs'));
 const RecentlyDeleted = lazy(() => import('./RecentlyDeleted'));
+const Currencies = lazy(() => import('./Currencies'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -471,6 +472,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
         {/* Plans Tab */}
         {activeTab === 'plans' && <Suspense fallback={<PageLoading />}><PlansSettings token={token} adminRole={admin.role} /></Suspense>}
+        {activeTab === 'currencies' && <Suspense fallback={<PageLoading />}><Currencies token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} />}
         {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} />}
         {activeTab === 'categories' && <Categories token={token} adminRole={admin.role} />}

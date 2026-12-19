@@ -505,6 +505,27 @@ export const updateCategory = (token, id, body) =>
 export const reorderCategories = (token, body) =>
   apiRequest('/api/admin/categories/order', { token, method: 'PUT', body });
 
+// ─── Currencies ───────────────────────────────────────────────────────────────
+/** Every currency, switched-off ones too, in display order: { items: [{ code, symbol, name, name_my, decimals, position, active, aliases, signup_default }] }. Moderators can read. */
+export const getAdminCurrencies = (token) => apiRequest('/api/admin/currencies', { token });
+
+/**
+ * body: { code (3 letters), symbol, name, name_my?, decimals (0-4), aliases?, active? }. Resolves to the currency (201).
+ * 409 detail {code: 'currency_exists'} or {code: 'alias_taken', alias, currency}; 422 detail {code: 'bad_aliases'} or a list.
+ */
+export const addCurrency = (token, body) => apiRequest('/api/admin/currencies', { token, method: 'POST', body });
+
+/**
+ * body: any of { symbol, name, name_my ('' clears it), aliases, active }; the code and decimals are refused (422).
+ * Resolves to the currency. 404 currency_not_found; 409 alias_taken, last_active, signup_currency; 422 no_changes, bad_value, bad_aliases.
+ */
+export const updateCurrency = (token, code, body) =>
+  apiRequest(`/api/admin/currencies/${enc(code)}`, { token, method: 'PATCH', body });
+
+/** codes: every code once, in the new order. Resolves to { items } as getAdminCurrencies. 422 detail {code: 'bad_order'}. */
+export const reorderCurrencies = (token, codes) =>
+  apiRequest('/api/admin/currencies/order', { token, method: 'PUT', body: { codes } });
+
 // ─── People search ────────────────────────────────────────────────────────────
 /**
  * Up to `limit` people whose name or email fits `query`: the same request, with the same parameter names, as the
