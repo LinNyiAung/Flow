@@ -129,11 +129,17 @@ def _as_utc(when: datetime) -> datetime:
 def _gift_guard(plan: str, new_end: datetime):
     """For give_plan, run under the person's row lock: the one-click grant's rule, and a plan that would run shorter is
     refused too. A paid plan (not a trial) that ranks higher, has no end date, or runs past the gift's end would be
-    lowered or cut by it."""
+    lowered or cut by it. So is a trial that ends after the gift does."""
     def check(user: dict) -> None:
         now = datetime.now(UTC)
         have = effective_plan(user, now)
-        if have == "free" or is_trial(user, now):
+        if have == "free":
+            return
+        if is_trial(user, now):
+            trial_end = user.get("trial_ends_at")
+            if trial_end is not None and _as_utc(trial_end) > new_end:
+                raise _refuse("would_downgrade", "This person's trial runs longer than the gift, so the gift would "
+                                                 "cut it short. Change it on their page if you mean to.")
             return
         ends = user.get("subscription_expires_at")
         if PLAN_RANK[have] > PLAN_RANK[plan] or ends is None or _as_utc(ends) > new_end:

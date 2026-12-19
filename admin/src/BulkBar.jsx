@@ -158,7 +158,7 @@ const PlanDialog = ({ ids, ...rest }) => {
             error={until !== '' && !validUntil ? 'Pick a day after today.' : undefined}
             hint="It runs to the end of that day, Yangon time." />
           <p className="m-0 text-[13px] text-muted leading-normal">
-            People already on a higher paid plan, a paid plan with no end date, or a paid plan that runs past this gift's end are skipped and listed. Trials and Free people get the gift.
+            People already on a higher paid plan, a paid plan with no end date, or a paid plan that runs past this gift's end are skipped and listed. Free people, and trials that end sooner, get the gift.
           </p>
         </>
       ) : (

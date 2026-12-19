@@ -191,8 +191,8 @@ export default function UsersList({
               <Search size={17} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
               <input
                 type="search"
-                aria-label="Search by name or email"
-                placeholder="Search by name or email"
+                aria-label={writable ? 'Search by name or email' : 'Search by name or full email'}
+                placeholder={writable ? 'Search by name or email' : 'Search by name or full email'}
                 value={searchQuery}
                 onChange={(e) => onSearchQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') onSearchNow(); }}

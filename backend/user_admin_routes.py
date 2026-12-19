@@ -24,6 +24,7 @@ from admin_routes import REGENERATE_EVERY, build_user_detail, push_plan_refresh
 from plans import quota
 from plans import store as plan_store
 from plans.access import effective_plan
+from plans.catalog import PAID_PLANS
 from sql import admins as admins_db
 from sql import books as books_db
 from user_zones import book_zone
@@ -308,8 +309,9 @@ async def regenerate_insight(background_tasks: BackgroundTasks, user_id: str = P
     book_id = await books_db.personal_book_id(user_id)
     if not book_id:
         raise _conflict("no_book", "This person has no book to write an insight for.")
-    # Only the allowance is waived: the plan lock and the monthly AI cost cap hold as they do for the app and the job.
-    if plan_store.limits(effective_plan(user))["insight_weekly"].mode == "locked":
+    # Only the allowance is waived: a paid plan (as the app and the weekly job require), the plan lock and the monthly
+    # AI cost cap hold as they do for the app and the job.
+    if effective_plan(user) not in PAID_PLANS or plan_store.limits(effective_plan(user))["insight_weekly"].mode == "locked":
         raise _conflict("plan_locked", "This person's plan has no weekly insights.")
     if await quota.over_cost_cap(user):
         raise _conflict("cost_cap", "This person has reached their monthly AI cost cap.")

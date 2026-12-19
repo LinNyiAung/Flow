@@ -3,7 +3,7 @@ super admin deletes. The logs say a note was added, edited or deleted, never wha
 See docs/superpowers/specs/2026-12-19-admin-step2-round-a-design.md (section 5).
 """
 from datetime import UTC, datetime
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -54,9 +54,12 @@ async def _note(note_id: str) -> dict:
     return row
 
 
-def _log(admin: dict, action: str, user_id: str, note_id: str):
-    return log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action=action,
-                            target_user_id=user_id, target_user_email=None, details=f"note {note_id}")
+async def _log(admin: dict, action: str, user_id: str, note_id: str, user: Optional[dict] = None):
+    # The person's real address, so the Activity log can show and find whose note it was (super admins only read it).
+    person = user if user is not None else await users_db.get_user(user_id)
+    await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action=action,
+                           target_user_id=user_id, target_user_email=person["email"] if person else None,
+                           details=f"note {note_id}")
 
 
 @router.get("/users/{user_id}/notes")
@@ -67,10 +70,10 @@ async def list_notes(user_id: str, admin: dict = Depends(require_moderator_or_ab
 
 @router.post("/users/{user_id}/notes", status_code=status.HTTP_201_CREATED)
 async def add_note(user_id: str, body: NoteBody, admin: dict = Depends(require_admin_or_super)):
-    await _user(user_id)
+    person = await _user(user_id)
     row = await notes_db.insert({"user_id": user_id, "admin_id": admin["_id"], "admin_email": admin["email"],
                                  "body": body.body})
-    await _log(admin, "user_note_added", user_id, row["id"])
+    await _log(admin, "user_note_added", user_id, row["id"], person)
     return _out(row, admin)
 
 

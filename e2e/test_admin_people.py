@@ -106,8 +106,8 @@ def _pushes_to(token):
 
 
 def _logs(uid, action):
-    return db.sql("SELECT admin_email, details FROM admin_action_logs WHERE target_user_id = %s AND action = %s",
-                  uid, action)
+    return db.sql("SELECT admin_email, target_user_email, details FROM admin_action_logs "
+                  "WHERE target_user_id = %s AND action = %s", uid, action)
 
 
 # --------------------------------------------------------------------------------------------------------------- mask
@@ -798,6 +798,10 @@ def section_notes():
 
         for action, n in (("user_note_added", 3), ("user_note_edited", 1), ("user_note_deleted", 2)):
             check(len(_logs(uid, action)) == n, f"notes: {action} is logged {n} time(s)", str(len(_logs(uid, action))))
+        named = [x["target_user_email"] for a in ("user_note_added", "user_note_edited", "user_note_deleted")
+                 for x in _logs(uid, a)]
+        check(len(named) == 6 and all(e == p["email"] for e in named),
+              "notes: every note log row names the person (their real email)", str(named))
         texts = ("hello", "changed", my, "x" * 50)
         leaked = [x["details"] for a in ("user_note_added", "user_note_edited", "user_note_deleted")
                   for x in _logs(uid, a) if any(t in (x["details"] or "") for t in texts)]
@@ -954,6 +958,8 @@ def section_tags():
         check(len(ch) == 3 and any("added: Beta, VIP" in x["details"] for x in ch)
               and any("removed: Beta, VIP" in x["details"] for x in ch), "tags: user_tags_changed is logged "
               "with added and removed names", str([x["details"] for x in ch]))
+        check(all(x["target_user_email"] == p["email"] for x in ch),
+              "tags: user_tags_changed rows name the person (their real email)", str([x["target_user_email"] for x in ch]))
         n_before = len(ch)
         c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": []})
         check(len(_logs(uid, "user_tags_changed")) == n_before, "tags: nothing changed means no log row")
@@ -1071,6 +1077,22 @@ def section_bulk():
               and _plan_now(g_free["id"]).get("subscription_type") == "plus",
               "bulk: a shorter plan and a free person are given the gift")
 
+        # a trial that ends after the gift is kept; one that ends sooner takes the gift
+        g_tlong, g_tshort = _person(c, made_users, "bulkgtl"), _person(c, made_users, "bulkgts")
+        set_plan_sql(g_tlong["id"], "plus", in_days(60), trial=True)
+        set_plan_sql(g_tshort["id"], "plus", in_days(5), trial=True)
+        trial_kept = _plan_now(g_tlong["id"])
+        r = _bulk(c, ah, [g_tlong["id"], g_tshort["id"]], "give_plan", plan="plus",
+                  until=(today + timedelta(days=30)).isoformat())
+        body = r.json() if r.status_code == 200 else {}
+        failed = {x["id"]: x["reason"] for x in body.get("failed", [])}
+        check(r.status_code == 200 and body.get("done") == [g_tshort["id"]]
+              and failed == {g_tlong["id"]: "would_downgrade"},
+              "bulk: give_plan skips a trial that ends after the gift (would_downgrade), a sooner trial is done",
+              f"{r.status_code} {r.text[:400]}")
+        check(_plan_now(g_tlong["id"]) == trial_kept and _plan_now(g_tshort["id"]).get("subscription_expires_at")
+              > in_days(20), "bulk: the longer trial is unchanged and the shorter one now runs to the gift's end")
+
         # extend_plan: paid people only.
         year = datetime.now(UTC).year + 1
         e1 = datetime(year, 3, 15, 10, 0, tzinfo=UTC)
@@ -1139,6 +1161,8 @@ def section_bulk():
         check(r.status_code == 200 and r.json().get("done") == [a["id"], b["id"]] and has == {a["id"], b["id"]},
               "bulk: add_tag tags both", f"{r.status_code} {r.text[:200]}")
         check(all(len(_logs(w["id"], "user_tag_added")) == 1 for w in (a, b)), "bulk: user_tag_added is logged")
+        check(all(_logs(w["id"], "user_tag_added")[0]["target_user_email"] == w["email"] for w in (a, b)),
+              "bulk: user_tag_added names the person (their real email)")
         r = _bulk(c, ah, [a["id"], b["id"]], "add_tag", tag_id="vip")
         check(r.status_code == 200 and r.json().get("done") == [a["id"], b["id"]]
               and all(len(_logs(w["id"], "user_tag_added")) == 1 for w in (a, b)),
@@ -1148,6 +1172,8 @@ def section_bulk():
                       [a["id"], b["id"]])[0]["n"]
         check(r.status_code == 200 and left == 0 and all(len(_logs(w["id"], "user_tag_removed")) == 1 for w in (a, b)),
               "bulk: remove_tag takes it off, logged", f"{r.status_code} {left}")
+        check(all(_logs(w["id"], "user_tag_removed")[0]["target_user_email"] == w["email"] for w in (a, b)),
+              "bulk: user_tag_removed names the person (their real email)")
         r = _bulk(c, ah, [a["id"], b["id"]], "add_tag", tag_id="nope")
         left = db.sql("SELECT count(*) AS n FROM user_tags WHERE user_id = ANY(%s)", [a["id"], b["id"]])[0]["n"]
         check(r.status_code == 404 and _detail(r).get("code") == "tag_not_found" and left == 0,

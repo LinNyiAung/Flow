@@ -79,7 +79,8 @@ def _not_found() -> HTTPException:
 
 async def _log(admin: dict, action: str, details: str, user: Optional[dict] = None):
     await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action=action,
-                           target_user_id=user["_id"] if user else None, target_user_email=None, details=details)
+                           target_user_id=user["_id"] if user else None,
+                           target_user_email=user["email"] if user else None, details=details)
 
 
 async def add_user_tag(admin: dict, user: dict, tag: dict) -> bool:

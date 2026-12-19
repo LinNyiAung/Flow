@@ -712,7 +712,7 @@ async def get_all_users(
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
     users = await users_db.admin_list(f["search"], f["subscription_type"], skip, limit, now,
-                                      sort, f["status"], exact_email=current_admin.get("role") == "moderator",
+                                      sort, f["status"], exact_email=current_admin.get("role") not in ("admin", "super_admin"),
                                       tag=f["tag"])
     tags_by_user = await tags_db.tags_for_users([u["_id"] for u in users])  # one query for the page
 
