@@ -562,6 +562,7 @@ def section_fix():
         # --- write the weekly insight again
         q = _person(c, made_users, "fix-ins")
         qid, qbook = q["id"], _book_of(q["id"])
+        set_plan_sql(qid, "plus", in_days(30))
         regen = lambda h, u=qid: c.post(f"/api/admin/users/{u}/fix/regenerate-insight", headers=h)
         acc = c.post("/api/accounts", headers=q["h"], json={"name": "A1", "kind": "cash", "currency": "usd",
                                                             "opening_balance": 0}).json()["id"]
@@ -573,7 +574,8 @@ def section_fix():
         spent = lambda: db.sql("SELECT coalesce(sum(used), 0) AS n FROM usage_counters WHERE user_id = %s "
                                "AND feature = 'insight_weekly'", qid)[0]["n"]
         used0 = spent()
-        n_before = db.sql("SELECT count(*) AS n FROM insights WHERE book_id = %s AND insight_type = 'weekly'", qbook)[0]["n"]
+        ai_rows = lambda: db.sql("SELECT count(*) AS n FROM ai_usage WHERE user_id = %s", qid)[0]["n"]
+        ai0 = ai_rows()
         r = regen(ah)
         check(r.status_code == 202 and r.json().get("queued") is True and r.json().get("retry_at"),
               "fix: an admin starts the weekly insight again (202)", f"{r.status_code} {r.text[:200]}")
@@ -588,6 +590,7 @@ def section_fix():
         check(row is not None, "fix: a new real weekly insight is written within 30 seconds",
               str(db.sql("SELECT count(*) AS n FROM insights WHERE book_id = %s", qbook)))
         check(spent() == used0, "fix: the person's weekly allowance is not used", f"{used0} -> {spent()}")
+        check(ai_rows() > ai0, "fix: the AI cost is recorded on the person", f"{ai0} -> {ai_rows()}")
         logs = db.sql("SELECT timestamp FROM admin_action_logs WHERE target_user_id = %s AND action = %s", qid,
                       "user_insight_regenerated")
         check(len(logs) == 1, "fix: the rewrite is logged once", str(logs))
@@ -606,6 +609,7 @@ def section_fix():
 
         # Review focus 2: two at once
         z = _person(c, made_users, "fix-race")
+        set_plan_sql(z["id"], "plus", in_days(30))
         codes = []
 
         def press():
@@ -617,6 +621,53 @@ def section_fix():
         time.sleep(1)
         check(sorted(codes) == [202, 409], "fix: two rewrites at once give one 202 and one 409", str(codes))
         check(len(_logs(z["id"], "user_insight_regenerated")) == 1, "fix: ... and one log row")
+
+        # the plan lock and the cost cap hold; no book
+        fr = _person(c, made_users, "fix-free")
+        r = c.post(f"/api/admin/users/{fr['id']}/fix/regenerate-insight", headers=ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "plan_locked"
+              and not _logs(fr["id"], "user_insight_regenerated"),
+              "fix: a Free person is plan_locked and nothing is logged", f"{r.status_code} {r.text[:200]}")
+        cp = _person(c, made_users, "fix-cap")
+        set_plan_sql(cp["id"], "plus", in_days(30))
+        db.sql("INSERT INTO ai_usage (id, user_id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
+               "VALUES (%s, %s, 'chat', 'gemini', 'm', 100000, now())", f"ap-ai-{uuid.uuid4().hex[:10]}", cp["id"])
+        r = c.post(f"/api/admin/users/{cp['id']}/fix/regenerate-insight", headers=ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "cost_cap" and not _logs(cp["id"], "user_insight_regenerated"),
+              "fix: a person at the monthly cost cap is cost_cap and nothing is logged", f"{r.status_code} {r.text[:200]}")
+        nb = _person(c, made_users, "fix-nobook")
+        set_plan_sql(nb["id"], "plus", in_days(30))
+        try:
+            db.sql("DELETE FROM books WHERE person_id = %s", nb["id"])
+            r = c.post(f"/api/admin/users/{nb['id']}/fix/regenerate-insight", headers=ah)
+            check(r.status_code == 409 and _detail(r).get("code") == "no_book" and not _logs(nb["id"], "user_insight_regenerated"),
+                  "fix: a person with no book is no_book and nothing is logged", f"{r.status_code} {r.text[:200]}")
+        except Exception as e:  # noqa: BLE001
+            check(False, "fix: no_book setup", repr(e))
+
+        # a report whose job is still alive here is never released (in-process: the stub's own task set is not reachable)
+        sr = _person(c, made_users, "fix-running")
+        sbook = _book_of(sr["id"])
+        rid = _pending_report(sbook, 10)
+
+        async def running_case():
+            import custom_insights_service as cis
+            task = asyncio.get_running_loop().create_task(asyncio.sleep(30))
+            task.set_name(f"custom-insight-{rid}")
+            cis._running_reports.add(task)
+            try:
+                try:
+                    await cis.release_stuck_for(sr["id"], datetime.now(UTC))
+                    return "released"
+                except cis.ReportStillRunning:
+                    return "still_running"
+            finally:
+                cis._running_reports.discard(task)
+                task.cancel()
+        res = _backend_async(running_case)
+        st = db.sql("SELECT status FROM custom_insights WHERE id = %s", rid)[0]["status"]
+        check(res == "still_running" and st == "pending", "fix: a report whose job is alive is still_running, untouched",
+              f"{res} {st}")
 
         # suspended / reports paused
         s = _person(c, made_users, "fix-susp")

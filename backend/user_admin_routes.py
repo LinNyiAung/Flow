@@ -21,6 +21,8 @@ import insights_service
 from account_guard import is_suspended
 from admin_models import UserDetailResponse
 from admin_routes import REGENERATE_EVERY, build_user_detail, push_plan_refresh
+from plans import quota
+from plans import store as plan_store
 from plans.access import effective_plan
 from sql import admins as admins_db
 from sql import books as books_db
@@ -263,7 +265,10 @@ async def release_stuck_report(user_id: str = Path(...), current_admin: dict = D
     """Let go of the person's custom report that has been pending for 5 minutes or more: it ends as failed, the use is
     given back and the person gets the "not created" notice. The AI work is never run again."""
     user = await _person(user_id)
-    released = await custom_insights_service.release_stuck_for(user_id, datetime.now(UTC))
+    try:
+        released = await custom_insights_service.release_stuck_for(user_id, datetime.now(UTC))
+    except custom_insights_service.ReportStillRunning:
+        raise _conflict("still_running", "The report is still being written. Try again in a few minutes.")
     if not released:
         raise _conflict("nothing_stuck", "No report of this person has been waiting for 5 minutes.")
     await _log(current_admin, "user_stuck_report_released", user, f"{released} report(s)")
@@ -290,6 +295,11 @@ async def regenerate_insight(background_tasks: BackgroundTasks, user_id: str = P
     book_id = await books_db.personal_book_id(user_id)
     if not book_id:
         raise _conflict("no_book", "This person has no book to write an insight for.")
+    # Only the allowance is waived: the plan lock and the monthly AI cost cap hold as they do for the app and the job.
+    if plan_store.limits(effective_plan(user))["insight_weekly"].mode == "locked":
+        raise _conflict("plan_locked", "This person's plan has no weekly insights.")
+    if await quota.over_cost_cap(user):
+        raise _conflict("cost_cap", "This person has reached their monthly AI cost cap.")
     now = datetime.now(UTC)
     # The check and the log row commit together under the person's row lock: a second request waits here and then finds
     # the first one's row.
