@@ -142,16 +142,17 @@ def _gift_guard(plan: str, new_end: datetime):
     return check
 
 
-def _extend_guard(read_end: datetime):
-    """For extend_plan, run under the person's row lock: still a paid, non-trial plan with the end that was read."""
+def _extend_guard(read_plan: str, read_end: datetime):
+    """For extend_plan, run under the person's row lock: still a paid, non-trial plan, the plan and end that were read."""
     def check(user: dict) -> None:
         now = datetime.now(UTC)
-        if effective_plan(user, now) == "free" or is_trial(user, now):
+        have = effective_plan(user, now)
+        if have == "free" or is_trial(user, now):
             raise _refuse("not_paid", "Only people on a paid plan can be extended.")
         ends = user.get("subscription_expires_at")
         if ends is None:
             raise _refuse("lifetime", "This plan has no end date.")
-        if _as_utc(ends) != read_end:
+        if have != read_plan or _as_utc(ends) != read_end:
             raise _refuse("changed", "This person's plan changed while the extension was running. Try again.")
     return check
 
@@ -193,7 +194,7 @@ async def _act(admin: dict, user: dict, body: BulkBody, tag: Optional[dict]) -> 
         if ends is None:
             raise _refuse("lifetime", "This plan has no end date.")
         ends = _as_utc(ends)
-        await _plan_action(admin, user, plan, _add_months(ends, body.months), _extend_guard(ends))
+        await _plan_action(admin, user, plan, _add_months(ends, body.months), _extend_guard(plan, ends))
     elif body.action == "add_tag":
         await admin_tags_routes.add_user_tag(admin, user, tag)
     else:

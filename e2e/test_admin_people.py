@@ -1109,6 +1109,23 @@ def section_bulk():
         got = _plan_now(y3["id"]).get("subscription_expires_at")
         check(r.status_code == 200 and got == datetime(year, 4, 1, 2, 0, tzinfo=yz).astimezone(UTC),
               "bulk: one month from Yangon 1 March 02:00 is Yangon 1 April 02:00", f"{r.text[:200]} {got}")
+        # The extension guard (it runs under the row lock) refuses a plan or end that changed since it was read.
+        from fastapi import HTTPException
+        import users_bulk_routes
+        end = datetime(year, 8, 1, 10, 0, tzinfo=UTC)
+        guard = users_bulk_routes._extend_guard("plus", end)
+        for label, doc, want in (("the same plan and end", {"subscription_type": "plus",
+                                                            "subscription_expires_at": end}, None),
+                                 ("another plan", {"subscription_type": "pro", "subscription_expires_at": end},
+                                  "changed"),
+                                 ("another end", {"subscription_type": "plus",
+                                                  "subscription_expires_at": end + timedelta(days=30)}, "changed")):
+            try:
+                guard(doc)
+                code = None
+            except HTTPException as e:
+                code = e.detail.get("code")
+            check(code == want, f"bulk: the extension guard with {label} gives {want}", str(code))
         r = c.post("/api/admin/users/bulk", headers=ah, json={"user_ids": [""], "action": "add_tag", "tag_id": "vip"})
         check(r.status_code == 422, "bulk: an empty id is 422", str(r.status_code))
         r = c.post("/api/admin/users/bulk", headers=ah, json={"user_ids": ["x" * 65], "action": "add_tag",
