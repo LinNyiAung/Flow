@@ -1478,14 +1478,21 @@ def section_families():
         check((r.json().get("deletions") or {}).get("by_member", [{}])[0].get("display_name") == owner_c["email"],
               "families: an admin sees the full name there")
         # the list row: a blank-named owner's name is their e-mail, so it is masked for a moderator
+        # (the list reads users.name, so give the owner an e-mail-like name: the "@" masking applies)
+        owner_c_name = f"ad-ownername-{tag}@example.com"
+        db.sql("UPDATE users SET name = %s WHERE id = %s", owner_c_name, owner_c["id"])
         l_mod = rows(mh, search=f"ad-fam-c-{tag}")
         lo_mod = (l_mod[0].get("owner") if l_mod else None) or {}
         l_adm = rows(ah, search=f"ad-fam-c-{tag}")
         lo_adm = (l_adm[0].get("owner") if l_adm else None) or {}
-        check(lo_adm.get("name") == owner_c["email"] and "\u2022" in (lo_mod.get("name") or "")
-              and lo_mod.get("name") != owner_c["email"] and owner_c["email"] not in json.dumps(l_mod),
-              "families: a blank-named owner's name in the list is masked for a moderator, in full for an admin",
+        check(lo_adm.get("name") == owner_c_name and "\u2022" in (lo_mod.get("name") or "")
+              and lo_mod.get("name") != owner_c_name and owner_c_name not in json.dumps(l_mod),
+              "families: an e-mail-like owner name in the list is masked for a moderator, in full for an admin",
               (lo_mod, lo_adm))
+        check(lo_adm.get("email") == owner_c["email"] and "\u2022" in (lo_mod.get("email") or "")
+              and owner_c["email"] not in json.dumps(l_mod),
+              "families: the owner's e-mail in the list is masked for a moderator, in full for an admin",
+              (lo_mod.get("email"), lo_adm.get("email")))
         # an invite linked to a placeholder named like an e-mail: linked_to is masked for a moderator
         link_mid = str(uuid.uuid4())
         db.sql("INSERT INTO family_members (id, family_id, display_name, kind, role, status) "

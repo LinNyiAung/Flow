@@ -130,7 +130,7 @@ owner accepts keeping the data (Ruling Needed 1).
   `HOLD_DAYS = 30`; an account is **removed for good** at `deleted_at + 30 days` (within the hour).
 - Admin "Delete account" (`DELETE /api/admin/users/{id}`, still super admin only) becomes: in one transaction, lock the
   user row, re-read it, set the three columns, end every session (`password_version + 1`) and forget their devices
-  (`sign_out_everywhere`). Body (optional) `{reason}`. Answer `{deleted: true, removed_on}`. Logged `deleted_user` with
+  (`sign_out_everywhere`). Body (optional) `{reason}`. Answer `{deleted: true, removed_on}`. Logged `user_held` with
   "Hidden for 30 days; removed for good on <date>" and the reason. **Ruling:** the reason goes in the JSON body, never
   the URL (it may name another email).
 - Nothing else is touched: books, entries, plan periods, notes, tags, family membership all stay.
