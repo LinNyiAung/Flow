@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, RotateCcw, Trash2, Users } from 'lucide-react';
-import { ApiError, getDeletedUsers, removeUserNow, restoreUser } from './api';
+import { getDeletedUsers, removeUserNow, restoreUser } from './api';
 import { useConfirm, useNotify } from './ui';
 import ActionModal from './ActionModal';
 import { useDiscardClose } from './useDiscardClose';
@@ -8,7 +8,7 @@ import { actionErrorMessage } from './refusals';
 import { personInitials } from './people';
 import { planLabel, PLAN_TONE } from './planLabels';
 import {
-  HOLD_DAYS, daysLeftText, daysTone, deletedByText, removalLine, sameEmail, utcDay,
+  HOLD_DAYS, daysLeftText, daysTone, deletedByText, removalLine, sameEmail, stateMovedOn, yangonDay,
 } from './deletedShared';
 import {
   ActionMenu, Badge, Button, Card, DataTable, EmptyState, ErrorState, NoteBar, PageHeader, ReloadButton, Skeleton, TextField, cx,
@@ -40,12 +40,12 @@ function PlanBadge({ plan }) {
   return <Badge tone={PLAN_TONE[plan] ?? 'blue'}>{planLabel(plan)}</Badge>;
 }
 
-// "29 days" (gold at 7 or fewer) with the day it ends on, which is the UTC day the Activity log names.
+// "29 days" (gold at 7 or fewer) with the day it ends on, which is the Yangon day the Activity log names.
 function DaysLeft({ item }) {
   return (
     <div className="flex flex-col gap-px">
       <span className={cx('font-bold', daysTone(item.days_left) === 'gold' ? 'text-gold' : 'text-ink')}>{daysLeftText(item.days_left)}</span>
-      <span className="text-xs text-muted whitespace-nowrap">{utcDay(item.removed_on)}</span>
+      <span className="text-xs text-muted whitespace-nowrap">{yangonDay(item.removed_on)}</span>
     </div>
   );
 }
@@ -54,7 +54,7 @@ function DeletedBy({ item }) {
   return (
     <div className="flex flex-col gap-px min-w-0">
       <span className="text-ink break-words">{deletedByText(item)}</span>
-      <span className="text-xs text-muted whitespace-nowrap">{utcDay(item.deleted_at)}</span>
+      <span className="text-xs text-muted whitespace-nowrap">{yangonDay(item.deleted_at)}</span>
     </div>
   );
 }
@@ -66,8 +66,8 @@ function RemoveDialog({ item, onClose, onRemove }) {
   return (
     <ActionModal title={`Remove ${shownName(item)} for good?`} confirmLabel="Remove for good" tone="danger" icon={Trash2}
       errorText="Failed to remove this person" canConfirm={sameEmail(typed, item.email)}
-      onConfirm={() => onRemove(item)} onClose={requestClose}>
-      <p className="m-0 break-words">Their account, books, entries and goals are deleted now. This can&apos;t be undone.</p>
+      onConfirm={() => onRemove(item, typed)} onClose={requestClose}>
+      <p className="m-0 break-words">Their account and their own book, with its entries and goals, are deleted now. Entries they added to a family book stay in that family. This can&apos;t be undone.</p>
       <TextField label="Type their email to confirm" value={typed} onChange={(e) => setTyped(e.target.value)}
         autoFocus autoComplete="off" hint={item.email} />
     </ActionModal>
@@ -101,9 +101,6 @@ export default function RecentlyDeleted({ token, onBack }) {
     return () => { cancelled = true; };
   }, [token, refreshKey]);
 
-  // The person is no longer held (restored or removed by someone else), or gone: show the list as it is now.
-  const stateMovedOn = (err) => err instanceof ApiError && (err.status === 404 || err.status === 409) && err.detail?.code !== 'confirm_mismatch';
-
   const doRestore = async (item) => {
     const done = await askConfirm({
       title: `Restore ${shownName(item)}?`,
@@ -125,9 +122,10 @@ export default function RecentlyDeleted({ token, onBack }) {
     reload();
   };
 
-  const doRemove = async (item) => {
+  // `typed` is what the admin typed: the server checks it against the person's email (the real gate).
+  const doRemove = async (item, typed) => {
     try {
-      await removeUserNow(token, item.id, item.email);
+      await removeUserNow(token, item.id, typed);
     } catch (err) {
       if (stateMovedOn(err)) { // nothing left to remove: close the pop-up and show why
         setRemoving(null);
@@ -206,7 +204,7 @@ export default function RecentlyDeleted({ token, onBack }) {
                         <td className="max-w-[240px] break-words">{item.reason || ''}</td>
                         <td>
                           <div className="flex items-center justify-end gap-2">
-                            <Button size="sm" icon={RotateCcw} onClick={() => doRestore(item)}>Restore</Button>
+                            <Button size="sm" icon={RotateCcw} aria-label={`Restore ${shownName(item)}`} onClick={() => doRestore(item)}>Restore</Button>
                             {menu(item)}
                           </div>
                         </td>
@@ -229,11 +227,11 @@ export default function RecentlyDeleted({ token, onBack }) {
                       <span className="text-xs text-muted">{removalLine(item.removed_on)}</span>
                     </div>
                     <div className="text-xs text-muted break-words">
-                      Deleted by {deletedByText(item)} on {utcDay(item.deleted_at)}
+                      Deleted by {deletedByText(item)} on {yangonDay(item.deleted_at)}
                       {item.reason ? <span className="block mt-1 text-body">{item.reason}</span> : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" icon={RotateCcw} onClick={() => doRestore(item)}>Restore</Button>
+                      <Button size="sm" icon={RotateCcw} aria-label={`Restore ${shownName(item)}`} onClick={() => doRestore(item)}>Restore</Button>
                       {menu(item)}
                     </div>
                   </li>
@@ -247,7 +245,6 @@ export default function RecentlyDeleted({ token, onBack }) {
       <div className="flex flex-col gap-2.5">
         <NoteBar>Restoring signs nothing back in by itself; they sign in again as usual.</NoteBar>
         <NoteBar>People who delete their own account in the app are removed at once and are not listed here.</NoteBar>
-        <p className="m-0 text-xs text-muted">Dates are on the UTC calendar, the same as in the Activity log.</p>
       </div>
 
       {removing && <RemoveDialog item={removing} onClose={() => setRemoving(null)} onRemove={doRemove} />}

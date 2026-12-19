@@ -63,7 +63,7 @@ async def restore_deleted_user(user_id: str = Path(...), current_admin: dict = D
     user = await account_hold.restore(user_id)
     await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"], action="user_restored",
                            target_user_id=user_id, target_user_email=user["email"],
-                           details=f"held since {user['deleted_at'].astimezone(UTC).date().isoformat()}")
+                           details=f"held since {account_hold.yangon_day(user['deleted_at'])} (Yangon)")
     return {"restored": True}
 
 

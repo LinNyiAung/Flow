@@ -1160,7 +1160,7 @@ async def delete_user(
     reason = body.reason if body is not None else None
     removal = await account_hold.hold_account(current_admin, user_id, reason)
 
-    details = f"Hidden for {account_hold.HOLD_DAYS} days; removed for good on {removal.astimezone(UTC).date().isoformat()}"
+    details = f"Hidden for {account_hold.HOLD_DAYS} days; removed for good on {account_hold.yangon_day(removal)} (Yangon)"
     if reason:
         details += f"; reason: {reason}"
     await log_admin_action(

@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +41,11 @@ OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl"
 PREFIX = "ad-"
 PW = "secret123"
 TEST_CODES = ("xta", "xtb")
+
+
+def _yangon_day(when):
+    """The Yangon calendar day (UTC+6:30, no daylight saving) of an instant, as the panel and the log name it."""
+    return when.astimezone(timezone(timedelta(hours=6, minutes=30))).date().isoformat()
 
 
 def check(ok, name, detail=""):
@@ -533,7 +538,7 @@ def section_restore():
         check(_counts(uid) == counts_before, "restore: nothing of the person is gone", f"{counts_before} -> {_counts(uid)}")
         logs = _target_logs("deleted_user", uid)
         check(len(logs) == 1 and logs[0]["admin_id"] == s_id and logs[0]["target_user_email"] == p["email"]
-              and "Hidden for 30 days; removed for good on " in (logs[0]["details"] or "")
+              and f"Hidden for 30 days; removed for good on {_yangon_day(removed_on)} (Yangon)" in (logs[0]["details"] or "")
               and (logs[0]["details"] or "").endswith("; reason: Spam sign-ups"),
               "restore: one deleted_user log with the email, the removal date and the reason", str(logs))
         r = delete(sh, uid)
@@ -569,6 +574,7 @@ def section_restore():
               and (it.get("deleted_by") or {}).get("name") == "ad super_admin" and it.get("deleted_at")
               and it.get("removed_on"),
               "restore: the list shows the person, their plan, who deleted, why and 30 days left", str(it))
+        held_at = datetime.fromisoformat(it["deleted_at"]) if it.get("deleted_at") else datetime.now(UTC)
         it4 = items.get(p4["id"], {})
         check(it4.get("days_left") == 1 and it4.get("deleted_by") is None and it4.get("reason") == "old",
               "restore: held 29 days is 1 day left; a deleting admin who is gone is null", str(it4))
@@ -598,7 +604,8 @@ def section_restore():
               f"{counts_before} -> {_counts(uid)}")
         logs = _target_logs("user_restored", uid)
         check(len(logs) == 1 and logs[0]["admin_id"] == s_id and logs[0]["target_user_email"] == p["email"]
-              and (logs[0]["details"] or "").startswith("held since "), "restore: one user_restored log", str(logs))
+              and logs[0]["details"] == f"held since {_yangon_day(held_at)} (Yangon)",
+              "restore: one user_restored log naming the Yangon day of the hold", str(logs))
         r = c.post(f"/api/admin/deleted-users/{uid}/restore", headers=sh)
         check(r.status_code == 409 and _code(r) == "not_deleted", "restore: restoring again is 409 not_deleted",
               f"{r.status_code} {r.text[:150]}")

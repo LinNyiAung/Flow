@@ -432,7 +432,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         <div className="max-w-[1240px]">
         {/* Moderators: one blue note above every page (Settings is theirs to change, so it has none). */}
         {!writable && activeTab !== 'settings' && <NoteBar className="mb-6" />}
-        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}`} onGoHome={() => handleNavClick('overview')}>
+        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}|${usersView}`} onGoHome={() => handleNavClick('overview')}>
 
         {tabError && !selectedUser && (
           <div className="mb-6"><ErrorState title={tabError} onRetry={reload} /></div>

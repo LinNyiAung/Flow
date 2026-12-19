@@ -252,8 +252,9 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
           errorText="Failed to delete user" canConfirm={sameEmail(typedEmail, user.email)} onConfirm={doDelete} onClose={requestCloseDelete}>
           <p className="m-0 break-words">
             They are signed out on every phone and hidden right away. For 30 days you can restore their account from
-            Users &rsaquo; Recently deleted; after that their books, entries and goals are removed for good. Their family
-            keeps them as a member until then.
+            Users &rsaquo; Recently deleted. After that their own book, with its entries and goals, is removed for good.
+            Entries they added to a family book stay in that family, shown as a former member. Their family keeps them
+            as a member until then.
           </p>
           <TextArea label="Reason (optional)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
             maxLength={REASON_MAX} rows={2} hint={`${deleteReason.length} of ${REASON_MAX} characters. Only admins see it.`} />

@@ -14,6 +14,7 @@ import logging
 import math
 from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 
@@ -21,10 +22,17 @@ from admin_utils import log_admin_action
 from families import service as families_service
 from sql import users as users_db
 from sql.db import transaction
+from tz_utils import DEFAULT_APP_TIMEZONE
 
 logger = logging.getLogger(__name__)
 
 HOLD_DAYS = 30
+
+
+def yangon_day(when: datetime) -> str:
+    """The Yangon calendar day (YYYY-MM-DD) of an instant: the day the panel shows and the Activity log names. The
+    instants themselves (deleted_at, removal_at, removed_on) stay UTC."""
+    return when.astimezone(ZoneInfo(DEFAULT_APP_TIMEZONE)).date().isoformat()
 
 
 def removal_at(deleted_at: datetime) -> datetime:
