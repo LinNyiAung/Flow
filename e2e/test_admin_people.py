@@ -4,12 +4,14 @@ Sections (named on the command line, all by default):
   mask -- a moderator never gets a full email: masked text everywhere, and the users search only finds an email
     when the search text is the whole address.
   signin -- the sign-in card: last sign-in time, reset-code lockout, and the admin unlock.
+  fix -- the "Fix it" tools: release a stuck report, write the weekly insight again, send a plan refresh.
   clean -- no throwaway users, admins or families are left; keep this section last.
 """
 import asyncio
 import json
 import os
 import sys
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -441,6 +443,235 @@ def section_trial():
         _cleanup(made_users, made_admins)
 
 
+# ---------------------------------------------------------------------------------------------------------------- fix
+def _book_of(uid):
+    return db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+
+
+def _pending_report(book, minutes_old, counted_for=None, family=False):
+    """A pending custom report `minutes_old` minutes old holding one counted use of `counted_for` (a counter row with
+    used = 3 is made for them). Returns its id."""
+    rid = str(uuid.uuid4())
+    key = ["insight_custom", "month", "2026-12-01"] + ([counted_for] if family else [])
+    db.sql("INSERT INTO custom_insights (id, book_id, start_date, end_date, status, counter_keys, created_at) "
+           "VALUES (%s, %s, '2026-12-01', '2026-12-07', 'pending', %s::jsonb, now() - %s * interval '1 minute')",
+           rid, book, json.dumps([key]), minutes_old)
+    return rid
+
+
+def _used(uid):
+    rows = db.sql("SELECT used FROM usage_counters WHERE user_id = %s AND feature = 'insight_custom' "
+                  "AND period_start = '2026-12-01'", uid)
+    return rows[0]["used"] if rows else None
+
+
+def _set_used(uid, n):
+    db.sql("INSERT INTO usage_counters (user_id, feature, period, period_start, used) "
+           "VALUES (%s, 'insight_custom', 'month', '2026-12-01', %s) "
+           "ON CONFLICT (user_id, feature, period, period_start) DO UPDATE SET used = EXCLUDED.used", uid, n)
+
+
+def _push_types(token):
+    """The "type" of every message sent to the device, oldest first."""
+    out = []
+    if os.path.exists(OUTBOX):
+        for line in open(OUTBOX, encoding="utf-8"):
+            if '"fcm_send"' in line:
+                rec = json.loads(line)
+                if rec.get("token") == token:
+                    out.append((rec.get("data") or {}).get("type"))
+    return out
+
+
+def section_fix():
+    import threading
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins, families = [], [], []
+    try:
+        ah, a1 = _admin(c, "admin")
+        mh, a2 = _admin(c, "moderator")
+        made_admins.extend([a1, a2])
+        p = _person(c, made_users, "fix")
+        uid, book = p["id"], _book_of(p["id"])
+        rel = lambda h, u=uid: c.post(f"/api/admin/users/{u}/fix/release-stuck-report", headers=h)
+
+        # --- release a stuck report
+        r = rel(ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "nothing_stuck", "fix: no pending report is nothing_stuck",
+              f"{r.status_code} {r.text[:200]}")
+        young = _pending_report(book, 2)
+        r = rel(ah)
+        st = db.sql("SELECT status FROM custom_insights WHERE id = %s", young)[0]["status"]
+        check(r.status_code == 409 and _detail(r).get("code") == "nothing_stuck" and st == "pending",
+              "fix: a report 2 minutes old is nothing_stuck and stays pending", f"{r.status_code} {st}")
+        d = c.get(f"/api/admin/users/{uid}", headers=ah).json()
+        created = db.sql("SELECT created_at FROM custom_insights WHERE id = %s", young)[0]["created_at"]
+        since = (d.get("fix") or {}).get("stuck_report_since")
+        check(since is not None and abs((_iso(since) - created).total_seconds()) < 1,
+              "fix: the detail shows when the pending report began", str(d.get("fix")))
+        db.sql("DELETE FROM custom_insights WHERE id = %s", young)
+
+        old = _pending_report(book, 10)
+        _set_used(uid, 3)
+        notes = db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND type = 'custom_insight_failed'",
+                       uid)[0]["n"]
+        r = rel(ah)
+        row = db.sql("SELECT status, completed_at FROM custom_insights WHERE id = %s", old)[0]
+        check(r.status_code == 200 and r.json() == {"released": 1} and row["status"] == "failed"
+              and row["completed_at"] is not None, "fix: a report 10 minutes old is released (failed, completed)",
+              f"{r.status_code} {r.text[:200]} {row}")
+        check(_used(uid) == 2, "fix: its counted use is given back", str(_used(uid)))
+        n2 = db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND type = 'custom_insight_failed'",
+                    uid)[0]["n"]
+        check(n2 == notes + 1, "fix: the person gets a 'not created' notice", f"{notes} -> {n2}")
+        logs = _logs(uid, "user_stuck_report_released")
+        check(len(logs) == 1 and logs[0]["details"] == "1 report(s)", "fix: the release is logged once", str(logs))
+        r = rel(ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "nothing_stuck", "fix: releasing again is nothing_stuck",
+              f"{r.status_code}")
+        check(c.get(f"/api/admin/users/{uid}", headers=ah).json().get("fix", {}).get("stuck_report_since") is None,
+              "fix: the detail shows nothing stuck afterwards")
+
+        # --- a family book's report: only the ones the person asked for
+        set_plan_sql(uid, "pro", in_days(30))
+        r = c.post("/api/family", headers=p["h"], json={"name": f"Fix fam {uuid.uuid4().hex[:6]}"})
+        fam = ((r.json() if r.status_code == 200 else {}).get("family") or {}).get("id")
+        check(fam is not None, "fix: the person creates a family", f"{r.status_code} {r.text[:200]}")
+        if fam:
+            families.append(fam)
+            fbook = db.sql("SELECT id FROM books WHERE family_id = %s", fam)[0]["id"]
+            other = _person(c, made_users, "fix-other")
+            theirs = _pending_report(fbook, 10, counted_for=other["id"], family=True)
+            r = rel(ah)
+            st = db.sql("SELECT status FROM custom_insights WHERE id = %s", theirs)[0]["status"]
+            check(r.status_code == 409 and st == "pending", "fix: another member's family report is left alone",
+                  f"{r.status_code} {st}")
+            db.sql("DELETE FROM custom_insights WHERE id = %s", theirs)
+            mine = _pending_report(fbook, 10, counted_for=uid, family=True)
+            _set_used(uid, 3)
+            r = rel(ah)
+            st = db.sql("SELECT status FROM custom_insights WHERE id = %s", mine)[0]["status"]
+            check(r.status_code == 200 and r.json() == {"released": 1} and st == "failed" and _used(uid) == 2,
+                  "fix: a family report the person asked for is released and given back",
+                  f"{r.status_code} {r.text[:100]} {st} {_used(uid)}")
+        check(rel(mh).status_code == 403, "fix: a moderator cannot release")
+        check(c.post(f"/api/admin/users/{uuid.uuid4()}/fix/release-stuck-report", headers=ah).status_code == 404,
+              "fix: releasing for an unknown person is 404")
+
+        # --- write the weekly insight again
+        q = _person(c, made_users, "fix-ins")
+        qid, qbook = q["id"], _book_of(q["id"])
+        regen = lambda h, u=qid: c.post(f"/api/admin/users/{u}/fix/regenerate-insight", headers=h)
+        acc = c.post("/api/accounts", headers=q["h"], json={"name": "A1", "kind": "cash", "currency": "usd",
+                                                            "opening_balance": 0}).json()["id"]
+        today = datetime.now(UTC).date()
+        wed = today - timedelta(days=today.weekday()) - timedelta(days=7) + timedelta(days=2)
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', (SELECT id FROM categories LIMIT 1), 12, 'usd', %s, %s)",
+               str(uuid.uuid4()), qbook, datetime(wed.year, wed.month, wed.day, 12, 0), acc)
+        spent = lambda: db.sql("SELECT coalesce(sum(used), 0) AS n FROM usage_counters WHERE user_id = %s "
+                               "AND feature = 'insight_weekly'", qid)[0]["n"]
+        used0 = spent()
+        n_before = db.sql("SELECT count(*) AS n FROM insights WHERE book_id = %s AND insight_type = 'weekly'", qbook)[0]["n"]
+        r = regen(ah)
+        check(r.status_code == 202 and r.json().get("queued") is True and r.json().get("retry_at"),
+              "fix: an admin starts the weekly insight again (202)", f"{r.status_code} {r.text[:200]}")
+        row = None
+        for _ in range(60):
+            rows = db.sql("SELECT generated_at, is_placeholder FROM insights WHERE book_id = %s AND insight_type = 'weekly' "
+                          "AND NOT is_placeholder ORDER BY generated_at DESC", qbook)
+            if rows:
+                row = rows[0]
+                break
+            time.sleep(0.5)
+        check(row is not None, "fix: a new real weekly insight is written within 30 seconds",
+              str(db.sql("SELECT count(*) AS n FROM insights WHERE book_id = %s", qbook)))
+        check(spent() == used0, "fix: the person's weekly allowance is not used", f"{used0} -> {spent()}")
+        logs = db.sql("SELECT timestamp FROM admin_action_logs WHERE target_user_id = %s AND action = %s", qid,
+                      "user_insight_regenerated")
+        check(len(logs) == 1, "fix: the rewrite is logged once", str(logs))
+        d = c.get(f"/api/admin/users/{qid}", headers=ah).json().get("fix") or {}
+        check(row is not None and d.get("weekly_insight_at") and abs((_iso(d["weekly_insight_at"]) - row["generated_at"]).total_seconds()) < 1
+              and logs and d.get("insight_regenerate_after")
+              and abs((_iso(d["insight_regenerate_after"]) - logs[0]["timestamp"]).total_seconds() - 86400) < 1,
+              "fix: the detail shows the insight time and the 24 hour limit", str(d))
+        r = regen(ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "too_soon"
+              and _detail(r).get("retry_at") and abs((_iso(_detail(r)["retry_at"]) - _iso(d["insight_regenerate_after"])).total_seconds()) < 1,
+              "fix: a second rewrite is too_soon with the same retry time", f"{r.status_code} {r.text[:200]}")
+        check(regen(mh).status_code == 403, "fix: a moderator cannot rewrite")
+        check(c.post(f"/api/admin/users/{uuid.uuid4()}/fix/regenerate-insight", headers=ah).status_code == 404,
+              "fix: rewriting for an unknown person is 404")
+
+        # Review focus 2: two at once
+        z = _person(c, made_users, "fix-race")
+        codes = []
+
+        def press():
+            with httpx.Client(base_url=BASE, timeout=60) as cc:
+                codes.append(cc.post(f"/api/admin/users/{z['id']}/fix/regenerate-insight", headers=ah).status_code)
+        ts = [threading.Thread(target=press) for _ in range(2)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        time.sleep(1)
+        check(sorted(codes) == [202, 409], "fix: two rewrites at once give one 202 and one 409", str(codes))
+        check(len(_logs(z["id"], "user_insight_regenerated")) == 1, "fix: ... and one log row")
+
+        # suspended / reports paused
+        s = _person(c, made_users, "fix-susp")
+        c.post(f"/api/admin/users/{s['id']}/suspend", headers=ah, json={"reason": "test"})
+        r = c.post(f"/api/admin/users/{s['id']}/fix/regenerate-insight", headers=ah)
+        check(r.status_code == 409 and _detail(r).get("code") == "user_suspended",
+              "fix: a suspended person is user_suspended", f"{r.status_code} {r.text[:200]}")
+        check(not _logs(s["id"], "user_insight_regenerated"), "fix: ... and nothing is logged")
+        r = c.get("/api/admin/app-control", headers=ah)
+        saved = r.json()["settings"] if r.status_code == 200 else None
+        if saved is not None:
+            try:
+                body = json.loads(json.dumps(saved))
+                body["switches"]["reports"]["paused"] = True
+                r = c.put("/api/admin/app-control", headers=ah, json=body)
+                w = _person(c, made_users, "fix-paused")
+                r2 = c.post(f"/api/admin/users/{w['id']}/fix/regenerate-insight", headers=ah)
+                check(r.status_code == 200 and r2.status_code == 409 and _detail(r2).get("code") == "reports_paused",
+                      "fix: paused reports are reports_paused", f"{r.status_code} {r2.status_code} {r2.text[:200]}")
+            finally:
+                c.put("/api/admin/app-control", headers=ah, json=saved)
+        else:
+            check(False, "fix: read app control", str(r.status_code))
+
+        # --- refresh the plan
+        t1, t2 = f"ap-tok-{uuid.uuid4().hex}", f"ap-tok-{uuid.uuid4().hex}"
+        f = _person(c, made_users, "fix-refresh")
+        fid = f["id"]
+        refresh = lambda h, u=fid: c.post(f"/api/admin/users/{u}/fix/refresh-plan", headers=h)
+        r = refresh(ah)
+        check(r.status_code == 200 and r.json() == {"devices": 0}, "fix: a person with no device gets {devices: 0}",
+              f"{r.status_code} {r.text[:200]}")
+        check(len(_logs(fid, "user_plan_refresh_sent")) == 1, "fix: ... and it is logged")
+        _add_device(fid, t1)
+        _add_device(fid, t2)
+        b1, b2 = len(_push_types(t1)), len(_push_types(t2))
+        r = refresh(ah)
+        check(r.status_code == 200 and r.json() == {"devices": 2}, "fix: two devices give {devices: 2}",
+              f"{r.status_code} {r.text[:200]}")
+        check(_push_types(t1)[b1:] == ["subscription_updated"] and _push_types(t2)[b2:] == ["subscription_updated"],
+              "fix: each device got one silent subscription_updated", f"{_push_types(t1)[b1:]} {_push_types(t2)[b2:]}")
+        logs = _logs(fid, "user_plan_refresh_sent")
+        check(sorted(x["details"] for x in logs) == ["0 devices", "2 devices"], "fix: the refresh is logged", str(logs))
+        check(refresh(mh).status_code == 403, "fix: a moderator cannot refresh")
+        check(c.post(f"/api/admin/users/{uuid.uuid4()}/fix/refresh-plan", headers=ah).status_code == 404,
+              "fix: refreshing an unknown person is 404")
+    finally:
+        for fam in families:
+            db.sql("DELETE FROM families WHERE id = %s", fam)
+        if made_users:
+            db.sql("DELETE FROM ai_usage WHERE user_id = ANY(%s)", made_users)
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -448,7 +679,7 @@ def section_clean():
     check(n == 0 and m == 0, "clean: no throwaway users or admins are left", f"users {n}, admins {m}")
 
 
-SECTIONS = {"mask": section_mask, "signin": section_signin, "trial": section_trial,
+SECTIONS = {"mask": section_mask, "signin": section_signin, "trial": section_trial, "fix": section_fix,
             "clean": section_clean}
 
 

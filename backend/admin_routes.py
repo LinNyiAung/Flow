@@ -28,7 +28,9 @@ from admin_utils import (
 )
 import admin_reset
 from account_guard import is_suspended
+import custom_insights_service
 from admin_models import (
+    FixInfo,
     SignInInfo,
     SuspensionInfo,
     AdminActionLog,
@@ -80,6 +82,7 @@ from sql import transactions as transactions_db
 from sql import trends as trends_db
 from sql import budgets as budgets_db
 from sql import books as books_db
+from sql import insights as insights_db
 from sql.db import transaction
 from families import service as families_service
 from ai_usage_models import AIUsageResponse, UserAIUsageStats, AIUsageStatsResponse, AIFeatureType, AIProviderType
@@ -786,8 +789,24 @@ async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
         device_count=len(devices),
         devices=devices,
         suspension=await _suspension_info(user),
-        sign_in=await _sign_in_info(user)
+        sign_in=await _sign_in_info(user),
+        fix=await _fix_info(user_id, book_id)
     )
+
+
+REGENERATE_EVERY = timedelta(hours=24)  # one "write this week's insight again" per person per day
+
+
+async def _fix_info(user_id: str, book_id: Optional[str]) -> FixInfo:
+    """The "Fix it" card: the oldest pending report, the latest real weekly insight, and when the next rewrite is allowed."""
+    pending = await custom_insights_service.person_pending(user_id)
+    latest = await insights_db.latest(book_id, "weekly", real_only=True) if book_id else None
+    last = await admins_db.last_action_at("user_insight_regenerated", user_id)
+    after = ensure_utc_datetime(last) + REGENERATE_EVERY if last else None
+    if after is not None and after <= datetime.now(UTC):
+        after = None
+    return FixInfo(stuck_report_since=pending[0]["created_at"] if pending else None,
+                   weekly_insight_at=latest["generated_at"] if latest else None, insight_regenerate_after=after)
 
 
 async def _sign_in_info(user: dict) -> SignInInfo:

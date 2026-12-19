@@ -110,6 +110,12 @@ async def log_action(admin_id: Optional[str], admin_email: str, action: str, tar
     ))
 
 
+async def last_action_at(action: str, target_user_id: str) -> Optional[datetime]:
+    """When the newest log row of this action about this person was written, or None."""
+    return await fetch_value(select(func.max(admin_action_logs.c.timestamp)).where(
+        admin_action_logs.c.action == action, admin_action_logs.c.target_user_id == target_user_id))
+
+
 async def list_logs(skip: int, limit: int, admin_email: Optional[str] = None, action: Optional[str] = None,
                     user_email: Optional[str] = None) -> List[Dict[str, Any]]:
     """Newest first. admin_email and action are exact (the e-mail ignoring case); user_email is a case-insensitive

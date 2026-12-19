@@ -13,11 +13,18 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
+import app_control
 import auth_routes
 import currency_list
+import custom_insights_service
+import insights_service
 from account_guard import is_suspended
 from admin_models import UserDetailResponse
-from admin_routes import build_user_detail, push_plan_refresh
+from admin_routes import REGENERATE_EVERY, build_user_detail, push_plan_refresh
+from plans.access import effective_plan
+from sql import admins as admins_db
+from sql import books as books_db
+from user_zones import book_zone
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from firebase_service import send_push
 from email_service import send_email_changed_email
@@ -249,6 +256,64 @@ async def give_trial_days(body: TrialDaysBody, user_id: str = Path(...),
         details += f"; {body.reason}"
     await _log(current_admin, "user_trial_extended", user, details)
     return {"trial_ends_at": new_end, "previous_ends_at": old_end, "devices": devices}
+
+
+@admin_router.post("/{user_id}/fix/release-stuck-report")
+async def release_stuck_report(user_id: str = Path(...), current_admin: dict = Depends(require_admin_or_super)):
+    """Let go of the person's custom report that has been pending for 5 minutes or more: it ends as failed, the use is
+    given back and the person gets the "not created" notice. The AI work is never run again."""
+    user = await _person(user_id)
+    released = await custom_insights_service.release_stuck_for(user_id, datetime.now(UTC))
+    if not released:
+        raise _conflict("nothing_stuck", "No report of this person has been waiting for 5 minutes.")
+    await _log(current_admin, "user_stuck_report_released", user, f"{released} report(s)")
+    return {"released": released}
+
+
+async def _write_weekly_insight(book_id: str, user_id: str) -> None:
+    """The background run of "write this week's insight again": errors are logged, never raised."""
+    try:
+        await insights_service.generate_weekly_insight(book_id, tz=await book_zone(book_id))
+    except Exception:  # noqa: BLE001
+        logger.exception("Admin insight rewrite for %s failed", user_id)
+
+
+@admin_router.post("/{user_id}/fix/regenerate-insight", status_code=status.HTTP_202_ACCEPTED)
+async def regenerate_insight(background_tasks: BackgroundTasks, user_id: str = Path(...),
+                             current_admin: dict = Depends(require_admin_or_super)):
+    """Write the person's weekly insight again (AI spend is theirs; no allowance is used). Once per person per 24 hours."""
+    user = await _person(user_id)
+    if is_suspended(user):
+        raise _conflict("user_suspended", "This person is suspended. Unsuspend them first.")
+    if app_control.is_paused("reports"):
+        raise _conflict("reports_paused", "Reports are paused in App control.")
+    book_id = await books_db.personal_book_id(user_id)
+    if not book_id:
+        raise _conflict("no_book", "This person has no book to write an insight for.")
+    now = datetime.now(UTC)
+    # The check and the log row commit together under the person's row lock: a second request waits here and then finds
+    # the first one's row.
+    async with transaction():
+        await users_db.lock_user(user_id)
+        last = await admins_db.last_action_at("user_insight_regenerated", user_id)
+        if last is not None and last + REGENERATE_EVERY > now:
+            retry_at = last + REGENERATE_EVERY
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "code": "too_soon", "message": "This person's insight was already rewritten in the last 24 hours.",
+                "retry_at": retry_at.isoformat()})
+        await _log(current_admin, "user_insight_regenerated", user)
+        last = await admins_db.last_action_at("user_insight_regenerated", user_id)
+    background_tasks.add_task(_write_weekly_insight, book_id, user_id)
+    return {"queued": True, "retry_at": (last + REGENERATE_EVERY).isoformat()}
+
+
+@admin_router.post("/{user_id}/fix/refresh-plan")
+async def refresh_plan(user_id: str = Path(...), current_admin: dict = Depends(require_admin_or_super)):
+    """Send the silent "subscription_updated" message to the person's devices so the app re-reads their plan."""
+    user = await _person(user_id)
+    devices = await push_plan_refresh(user_id, effective_plan(user))
+    await _log(current_admin, "user_plan_refresh_sent", user, f"{devices} devices")
+    return {"devices": devices}
 
 
 @admin_router.put("/{user_id}/email")

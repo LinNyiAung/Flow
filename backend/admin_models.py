@@ -108,6 +108,13 @@ class SignInInfo(BaseModel):
     reset_locked_until: Optional[datetime] = None  # while wrong reset codes have locked the person out
 
 
+class FixInfo(BaseModel):
+    """What the "Fix it" tools need to show: whether a report is stuck and when the weekly insight can be rewritten."""
+    stuck_report_since: Optional[datetime] = None  # created_at of the person's oldest pending custom report (any age)
+    weekly_insight_at: Optional[datetime] = None  # when their latest real weekly insight was made
+    insight_regenerate_after: Optional[datetime] = None  # while the 24 hour limit holds: when it lifts
+
+
 class UserDetailResponse(BaseModel):
     id: str
     name: str
@@ -128,6 +135,7 @@ class UserDetailResponse(BaseModel):
     devices: List[DeviceInfo] = []
     suspension: Optional[SuspensionInfo] = None
     sign_in: Optional[SignInInfo] = None
+    fix: Optional[FixInfo] = None
 
 
 class UpdateUserSubscriptionRequest(BaseModel):
