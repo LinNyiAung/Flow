@@ -749,6 +749,27 @@ admin_user_notes = Table(
 )
 Index("ix_admin_user_notes_user_id_created_at", admin_user_notes.c.user_id, admin_user_notes.c.created_at.desc())
 
+# Labels admins put on people (Tester, VIP, ...). Three are seeded by the migration with fixed ids.
+admin_tags = Table(
+    "admin_tags", metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("tone", Text, nullable=False),  # jade | gold | blue | red | grey
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 24", name="name_len"),
+    CheckConstraint("tone IN ('jade','gold','blue','red','grey')", name="tone"),
+)
+Index("uq_admin_tags_lower_name", func.lower(admin_tags.c.name), unique=True)
+
+# Which person has which label; the adder stays null when that admin is deleted.
+user_tags = Table(
+    "user_tags", metadata,
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", Text, ForeignKey("admin_tags.id", ondelete="CASCADE"), primary_key=True, index=True),
+    Column("added_by_admin_id", Text, ForeignKey("admins.id", ondelete="SET NULL")),
+    Column("added_at", TS, nullable=False, server_default=func.now()),
+)
+
 # A verification link out (sign-up or "resend"): the sha256 of the token the e-mail carries, never the token itself.
 # Deleted when the link is used; working state, not a log.
 email_verifications = Table(

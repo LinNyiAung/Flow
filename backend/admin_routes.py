@@ -67,6 +67,7 @@ from utils import ensure_utc_datetime
 from sql import devices as devices_db
 from sql import plan_periods as periods_db
 from sql import users as users_db
+from sql import admin_tags as tags_db
 from sql import money as money_db
 from sql import broadcasts as broadcasts_db
 import broadcast_service
@@ -694,14 +695,17 @@ async def get_all_users(
     search: Optional[str] = Query(None),
     subscription_type: Optional[SubscriptionType] = Query(None),
     sort: Literal["newest", "oldest", "last_active", "ai_cost"] = Query("newest"),
-    status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status")
+    status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status"),
+    tag: Optional[str] = Query(None)
 ):
     """Get all users with pagination, filters and a sort. The counts, last activity, devices and AI cost come with the
     rows (one query), whatever the page size."""
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
     users = await users_db.admin_list(search, subscription_type.value if subscription_type else None, skip, limit, now,
-                                      sort, status_filter, exact_email=current_admin.get("role") == "moderator")
+                                      sort, status_filter, exact_email=current_admin.get("role") == "moderator",
+                                      tag=tag)
+    tags_by_user = await tags_db.tags_for_users([u["_id"] for u in users])  # one query for the page
 
     user_list = []
     for user in users:
@@ -720,7 +724,8 @@ async def get_all_users(
             last_active=user["last_active"],
             device_count=user["device_count"],
             ai_cost_month=round(float(user["ai_cost_month"] or 0), 4),
-            suspended=is_suspended(user)
+            suspended=is_suspended(user),
+            tags=tags_by_user.get(user["_id"], [])
         ))
 
     return user_list
@@ -790,7 +795,8 @@ async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
         devices=devices,
         suspension=await _suspension_info(user),
         sign_in=await _sign_in_info(user),
-        fix=await _fix_info(user_id, book_id)
+        fix=await _fix_info(user_id, book_id),
+        tags=(await tags_db.tags_for_users([user_id])).get(user_id, [])
     )
 
 

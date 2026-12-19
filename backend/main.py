@@ -90,6 +90,7 @@ from persona_admin_routes import router as persona_admin_router
 from tunables_routes import admin_router as tunables_admin_router
 from user_admin_routes import admin_router as user_admin_router
 from admin_notes_routes import router as admin_notes_router
+from admin_tags_routes import router as admin_tags_router
 from category_admin_routes import router as category_admin_router
 from money_routes import router as money_router
 from broadcast_routes import router as broadcast_router
@@ -132,6 +133,7 @@ app.include_router(persona_admin_router)
 app.include_router(tunables_admin_router)
 app.include_router(user_admin_router)
 app.include_router(admin_notes_router)
+app.include_router(admin_tags_router)
 app.include_router(category_admin_router)
 app.include_router(money_router)
 app.include_router(broadcast_router)

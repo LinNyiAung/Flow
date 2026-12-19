@@ -1136,7 +1136,7 @@ def section_list():
                 for limit in (2, 6):
                     seen.clear()
                     got = await admin_routes.get_all_users(current_admin={}, skip=0, limit=limit, search=search,
-                                                           subscription_type=None, sort="newest", status_filter=None)
+                                                           subscription_type=None, sort="newest", status_filter=None, tag=None)
                     out[limit] = (len(seen), len(got))
                 return out
             finally:

@@ -59,6 +59,12 @@ class AdminUpdate(BaseModel):
     email: Optional[EmailStr] = None
 
 
+class TagRef(BaseModel):
+    id: str
+    name: str
+    tone: str
+
+
 class UserListResponse(BaseModel):
     id: str
     name: str
@@ -75,6 +81,7 @@ class UserListResponse(BaseModel):
     language: str = "en"
     ai_cost_month: float = 0.0  # estimated AI spend (USD) since the start of the current UTC month
     suspended: bool = False
+    tags: List[TagRef] = []
 
 
 class DeviceInfo(BaseModel):
@@ -136,6 +143,7 @@ class UserDetailResponse(BaseModel):
     suspension: Optional[SuspensionInfo] = None
     sign_in: Optional[SignInInfo] = None
     fix: Optional[FixInfo] = None
+    tags: List[TagRef] = []
 
 
 class UpdateUserSubscriptionRequest(BaseModel):

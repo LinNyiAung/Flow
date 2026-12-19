@@ -9,7 +9,7 @@ from plans.catalog import PAID_PLANS
 from sql import devices as devices_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now, users
+from sql.tables import ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now, user_tags, users
 
 _COLUMNS = {c.name for c in users.columns}
 
@@ -121,7 +121,7 @@ ADMIN_SORTS = ("newest", "oldest", "last_active", "ai_cost")
 
 
 def _admin_conditions(search: Optional[str], subscription_type: Optional[str], status: Optional[str],
-                      now: datetime, exact_email: bool = False) -> list:
+                      now: datetime, exact_email: bool = False, tag: Optional[str] = None) -> list:
     """The WHERE clauses of the admin users list. `search` is a literal, case-insensitive substring of the name and,
     unless `exact_email`, of the e-mail; with `exact_email` (moderators) an e-mail matches only when it equals the
     whole search text, so the list can't be used to probe addresses."""
@@ -135,19 +135,23 @@ def _admin_conditions(search: Optional[str], subscription_type: Optional[str], s
         conditions.append(or_(func.strpos(func.lower(users.c.name), needle) > 0, by_email))
     if subscription_type:
         conditions.append(effectively_free(now) if subscription_type == "free" else active_plan(subscription_type, now))
+    if tag:
+        conditions.append(exists(select(user_tags.c.user_id).where(user_tags.c.user_id == users.c.id,
+                                                                    user_tags.c.tag_id == tag)))
     return conditions
 
 
 async def admin_list(search: Optional[str], subscription_type: Optional[str], skip: int, limit: int,
                      now: Optional[datetime] = None, sort: str = "newest",
-                     status: Optional[str] = None, *, exact_email: bool = False) -> List[Dict[str, Any]]:
+                     status: Optional[str] = None, *, exact_email: bool = False,
+                     tag: Optional[str] = None) -> List[Dict[str, Any]]:
     """Users for the admin list, one query: each row is the user plus total_transactions and total_goals (their
     personal book's), last_active (the later of their latest entry in it and their latest chat activity; None when
     neither), device_count and ai_cost_month (estimated AI spend since the start of the current UTC month, 0 when
     none), so the caller makes no per-user query.
 
     `subscription_type` filters by the plan a user has at `now` (an expired Plus is free); `status` is "active" or
-    "suspended"; `exact_email`: see _admin_conditions. `sort`: newest (default), oldest, last_active (never-active last) or ai_cost (highest first); ties go
+    "suspended"; `exact_email`: see _admin_conditions; `tag`: only people with the tag of that id. `sort`: newest (default), oldest, last_active (never-active last) or ai_cost (highest first); ties go
     newest first, then by id."""
     now = now or datetime.now(timezone.utc)
     utc_now = now.astimezone(timezone.utc)
@@ -169,7 +173,7 @@ async def admin_list(search: Optional[str], subscription_type: Optional[str], sk
     stmt = (select(*_DOC_COLUMNS, tx_count.label("total_transactions"), goal_count.label("total_goals"),
                    last_active.label("last_active"), devices.label("device_count"), ai_cost.label("ai_cost_month"))
             .select_from(_WITH_PLAN))
-    conditions = _admin_conditions(search, subscription_type, status, now, exact_email)
+    conditions = _admin_conditions(search, subscription_type, status, now, exact_email, tag)
     if conditions:
         stmt = stmt.where(*conditions)
     lead = {"newest": [], "oldest": [users.c.created_at.asc()],

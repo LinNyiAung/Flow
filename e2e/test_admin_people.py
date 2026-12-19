@@ -6,6 +6,7 @@ Sections (named on the command line, all by default):
   signin -- the sign-in card: last sign-in time, reset-code lockout, and the admin unlock.
   fix -- the "Fix it" tools: release a stuck report, write the weekly insight again, send a plan refresh.
   notes -- private notes on a person: who reads, adds, edits and deletes, and what the logs hold.
+  tags -- tags on people: the tag list and its management, a person's tags, the list filter and the logs.
   clean -- no throwaway users, admins or families are left; keep this section last.
 """
 import asyncio
@@ -822,6 +823,148 @@ def section_notes():
         _cleanup(made_users, made_admins)
 
 
+# --------------------------------------------------------------------------------------------------------------- tags
+def _tag_logs(action, like):
+    return db.sql("SELECT admin_email, details FROM admin_action_logs WHERE action = %s AND details LIKE %s",
+                  action, like)
+
+
+def section_tags():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    beta_id = None
+    try:
+        db.sql("DELETE FROM admin_tags WHERE lower(name) = 'beta'")
+        ah, a_id = _admin(c, "admin")
+        mh, m_id = _admin(c, "moderator")
+        made_admins += [a_id, m_id]
+        a_email = db.sql("SELECT email FROM admins WHERE id = %s", a_id)[0]["email"]
+        p = _person(c, made_users, "tagged")
+        q = _person(c, made_users, "plain")
+        uid = p["id"]
+
+        r = c.get("/api/admin/tags", headers=ah)
+        items = {i["name"]: i for i in r.json().get("items", [])} if r.status_code == 200 else {}
+        check(r.status_code == 200 and items.get("Tester", {}).get("tone") == "blue"
+              and items.get("VIP", {}).get("tone") == "gold" and items.get("Shop owner", {}).get("tone") == "jade",
+              "tags: the three seeds are listed with their tones", f"{r.status_code} {r.text[:200]}")
+        check({"id", "name", "tone", "count", "created_at"} <= set(items.get("VIP", {})),
+              "tags: a listed tag has id, name, tone, count, created_at", str(items.get("VIP")))
+
+        r = c.post("/api/admin/tags", headers=ah, json={"name": " Beta ", "tone": "red"})
+        beta = r.json() if r.status_code == 201 else {}
+        beta_id = beta.get("id")
+        check(r.status_code == 201 and beta.get("name") == "Beta" and beta.get("tone") == "red" and beta_id,
+              "tags: creating trims the name", f"{r.status_code} {r.text[:200]}")
+        r = c.post("/api/admin/tags", headers=ah, json={"name": "beta", "tone": "blue"})
+        check(r.status_code == 409 and _detail(r).get("code") == "tag_exists",
+              "tags: a name taken in another case is 409 tag_exists", f"{r.status_code} {r.text[:200]}")
+        for name, tone in (("", "red"), ("   ", "red"), ("x" * 25, "red"), ("Ok", "pink")):
+            r = c.post("/api/admin/tags", headers=ah, json={"name": name, "tone": tone})
+            check(r.status_code == 422, f"tags: name {name[:5]!r} len {len(name)} tone {tone} is 422",
+                  str(r.status_code))
+        check(c.post("/api/admin/tags", headers=ah, json={"name": "x" * 24, "tone": "grey"}).status_code == 201,
+              "tags: a 24 character name is accepted")
+        db.sql("DELETE FROM admin_tags WHERE name = %s", "x" * 24)
+
+        check(c.get("/api/admin/tags", headers=mh).status_code == 200, "tags: a moderator reads the tags")
+        check(c.post("/api/admin/tags", headers=mh, json={"name": "Mod", "tone": "red"}).status_code == 403,
+              "tags: a moderator cannot create")
+        check(c.patch(f"/api/admin/tags/{beta_id}", headers=mh, json={"tone": "blue"}).status_code == 403,
+              "tags: a moderator cannot edit")
+        check(c.delete(f"/api/admin/tags/{beta_id}", headers=mh).status_code == 403,
+              "tags: a moderator cannot delete")
+        check(c.put(f"/api/admin/users/{uid}/tags", headers=mh, json={"tag_ids": []}).status_code == 403,
+              "tags: a moderator cannot set a person's tags")
+
+        r = c.patch(f"/api/admin/tags/{beta_id}", headers=ah, json={"name": "vip"})
+        check(r.status_code == 409 and _detail(r).get("code") == "tag_exists",
+              "tags: renaming onto another tag's name is 409", f"{r.status_code} {r.text[:200]}")
+        r = c.patch(f"/api/admin/tags/{beta_id}", headers=ah, json={"tone": "grey"})
+        check(r.status_code == 200 and r.json().get("tone") == "grey" and r.json().get("name") == "Beta",
+              "tags: recolouring works", f"{r.status_code} {r.text[:200]}")
+        check(c.patch(f"/api/admin/tags/{beta_id}", headers=ah, json={}).status_code == 422,
+              "tags: a patch with nothing in it is 422")
+        check(c.patch("/api/admin/tags/nope", headers=ah, json={"tone": "red"}).status_code == 404,
+              "tags: patching an unknown tag is 404")
+        r = c.patch(f"/api/admin/tags/{beta_id}", headers=ah, json={"name": "BETA"})
+        check(r.status_code == 200 and r.json().get("name") == "BETA",
+              "tags: changing only the case of its own name is allowed", f"{r.status_code} {r.text[:200]}")
+        c.patch(f"/api/admin/tags/{beta_id}", headers=ah, json={"name": "Beta", "tone": "red"})
+
+        r = c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": [beta_id, "vip", "vip"]})
+        names = [t["name"] for t in r.json().get("tags", [])] if r.status_code == 200 else []
+        check(r.status_code == 200 and names == ["Beta", "VIP"],
+              "tags: setting tags ignores duplicates and lists by name", f"{r.status_code} {r.text[:200]}")
+        r = c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": ["vip", "nope"]})
+        check(r.status_code == 404 and _detail(r).get("code") == "tag_not_found",
+              "tags: an unknown tag id is 404 tag_not_found", f"{r.status_code} {r.text[:200]}")
+        have = db.sql("SELECT tag_id FROM user_tags WHERE user_id = %s ORDER BY tag_id", uid)
+        check([h["tag_id"] for h in have] == sorted([beta_id, "vip"]),
+              "tags: nothing changed after the refused set", str(have))
+        check(c.put("/api/admin/users/nobody/tags", headers=ah, json={"tag_ids": []}).status_code == 404,
+              "tags: an unknown person is 404")
+        check(c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": ["x"] * 51}).status_code == 422,
+              "tags: more than 50 ids is 422")
+
+        r = c.get("/api/admin/users", headers=ah, params={"search": PREFIX + "tagged"})
+        rows = r.json() if r.status_code == 200 else []
+        row = next((x for x in rows if x["id"] == uid), {})
+        check([t["name"] for t in row.get("tags", [])] == ["Beta", "VIP"]
+              and set(row["tags"][0]) == {"id", "name", "tone"}, "tags: a list row carries its tags", str(row.get("tags")))
+        r = c.get("/api/admin/users", headers=ah, params={"search": PREFIX, "tag": beta_id})
+        ids = [x["id"] for x in r.json()] if r.status_code == 200 else []
+        check(ids == [uid], "tags: ?tag filters to the tagged person", str(ids))
+        r = c.get("/api/admin/users", headers=ah, params={"search": PREFIX, "tag": "nope"})
+        check(r.status_code == 200 and r.json() == [], "tags: an unknown tag filter gives []", r.text[:200])
+        r = c.get("/api/admin/users", headers=mh, params={"search": "tagged"})  # a moderator's search is by name
+        check(r.status_code == 200 and any(x["id"] == uid and len(x["tags"]) == 2 for x in r.json()),
+              "tags: a moderator sees the tags in the list", r.text[:200])
+        r = c.get(f"/api/admin/users/{uid}", headers=ah)
+        check([t["name"] for t in r.json().get("tags", [])] == ["Beta", "VIP"], "tags: the detail carries the tags",
+              r.text[:200])
+        q_row = next((x for x in c.get("/api/admin/users", headers=ah, params={"search": PREFIX + "plain"}).json()
+                      if x["id"] == q["id"]), {})
+        check(q_row.get("tags") == [], "tags: an untagged person has an empty list", str(q_row.get("tags")))
+
+        r = c.get("/api/admin/tags", headers=ah)
+        count = {i["id"]: i["count"] for i in r.json().get("items", [])}
+        check(count.get(beta_id) == 1, "tags: the count for Beta is 1", str(count))
+
+        r = c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": []})
+        check(r.status_code == 200 and r.json().get("tags") == [], "tags: an empty set clears", r.text[:200])
+        c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": [beta_id]})
+        r = c.delete(f"/api/admin/tags/{beta_id}", headers=ah)
+        check(r.status_code == 200 and r.json() == {"removed_from": 1}, "tags: deleting says who lost it",
+              f"{r.status_code} {r.text[:200]}")
+        left = db.sql("SELECT count(*) AS n FROM user_tags WHERE tag_id = %s", beta_id)[0]["n"]
+        check(left == 0, "tags: the person no longer has the deleted tag", str(left))
+        check(c.delete(f"/api/admin/tags/{beta_id}", headers=ah).status_code == 404,
+              "tags: deleting it again is 404")
+        beta_id = None
+
+        check(len(_tag_logs("tag_created", "Beta%")) >= 1, "tags: tag_created is logged")
+        check(len(_tag_logs("tag_updated", "%")) >= 1, "tags: tag_updated is logged")
+        dl = [x for x in _tag_logs("tag_deleted", "Beta, on 1 people%") if x["admin_email"] == a_email]
+        check(len(dl) == 1 and dl[0]["admin_email"] == a_email, "tags: tag_deleted logs name and count", str(dl))
+        ch = _logs(uid, "user_tags_changed")
+        check(len(ch) == 3 and any("added: Beta, VIP" in x["details"] for x in ch)
+              and any("removed: Beta, VIP" in x["details"] for x in ch), "tags: user_tags_changed is logged "
+              "with added and removed names", str([x["details"] for x in ch]))
+        n_before = len(ch)
+        c.put(f"/api/admin/users/{uid}/tags", headers=ah, json={"tag_ids": []})
+        check(len(_logs(uid, "user_tags_changed")) == n_before, "tags: nothing changed means no log row")
+    finally:
+        if beta_id:
+            db.sql("DELETE FROM admin_tags WHERE id = %s", beta_id)
+        db.sql("DELETE FROM admin_tags WHERE lower(name) = 'beta'")
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+        db.sql("DELETE FROM admin_action_logs WHERE action LIKE %s AND details LIKE %s", "tag_%", "Beta%")
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -830,7 +973,7 @@ def section_clean():
 
 
 SECTIONS = {"mask": section_mask, "signin": section_signin, "trial": section_trial, "fix": section_fix,
-            "notes": section_notes, "clean": section_clean}
+            "notes": section_notes, "tags": section_tags, "clean": section_clean}
 
 
 def main():
