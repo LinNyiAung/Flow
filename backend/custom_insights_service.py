@@ -33,6 +33,7 @@ from plans import quota
 from sql import books as books_db
 from sql import budgets as budgets_db
 from sql import custom_insights as ci
+from sql import families as families_db
 from sql import goals as goals_db
 from sql import plans as plans_db
 from sql.db import transaction
@@ -481,6 +482,52 @@ async def fail_stuck_reports(now: datetime | None = None) -> int:
             await _notify(row)
         except Exception:  # noqa: BLE001
             logger.exception("Custom insight sweeper: the notice for %s failed", row["_id"])
+    return len(rows)
+
+
+RELEASE_AFTER = timedelta(minutes=5)  # an admin may release a person's report once it has been pending this long
+
+
+class ReportStillRunning(Exception):
+    """Every old pending report of the person still has its generation task running in this process."""
+
+
+async def person_pending(user_id: str) -> list[dict]:
+    """The pending reports of one person, oldest first: those of their personal book, and those of their active family's
+    book that they asked for (a family book's report counts for the person who asked: see _family_asker)."""
+    book_ids = []
+    personal = await books_db.personal_book_id(user_id)
+    if personal:
+        book_ids.append(personal)
+    member = await families_db.active_membership(user_id)
+    family_book = await books_db.family_book_id(member["family_id"]) if member else None
+    if family_book:
+        book_ids.append(family_book)
+    rows = await ci.pending_in(book_ids)
+    return [r for r in rows if r["book_id"] == personal or _family_asker(r) == user_id]
+
+
+async def release_stuck_for(user_id: str, now: datetime) -> int:
+    """An admin lets go of a person's reports that have been pending for RELEASE_AFTER: each becomes failed, its use is
+    given back and the "not created" notice sent, exactly as fail_stuck_reports does for the ones it finds. The work is
+    never run again. Returns how many."""
+    old = [r["_id"] for r in await person_pending(user_id) if as_utc(r["created_at"]) < now - RELEASE_AFTER]
+    # Never one whose job is still alive in this process: its answer would be paid for and then thrown away.
+    live = {t.get_name() for t in _running_reports if not t.done()}
+    ids = [i for i in old if f"custom-insight-{i}" not in live]
+    if not ids:
+        if old:
+            raise ReportStillRunning()
+        return 0
+    async with transaction():
+        rows = await ci.fail_pending(ids, now)
+        for row in rows:
+            await _give_back(row)
+    for row in rows:
+        try:
+            await _notify(row)
+        except Exception:  # noqa: BLE001
+            logger.exception("Release: the notice for %s failed", row["_id"])
     return len(rows)
 
 

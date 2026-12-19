@@ -7,8 +7,8 @@ Closing rule, for every writer: a current period whose ends_at has passed closes
 admin; any other closes at `now` with the writer's reason and admin. Only the expiry job sends the expiry notice.
 """
 import uuid
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import Text, and_, case, insert, literal, null, select, update
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +25,22 @@ async def current(user_id: str, *, lock: bool = False) -> Optional[Dict[str, Any
     """The open period (FOR UPDATE when `lock`), or None."""
     stmt = select(pp).where(pp.c.user_id == user_id, pp.c.ended_at.is_(None))
     return await fetch_one(stmt.with_for_update() if lock else stmt)
+
+
+async def extend_trial(user_id: str, days: int, now: datetime) -> Optional[Tuple[datetime, datetime]]:
+    """Give a running trial `days` more days: (old end, new end), or None unless the open period is a trial that has not
+    ended. The same row is moved (no payment, no new period) under the person's row lock. Both reminder stamps are cleared
+    so the trial reminders (de-duplicated by those columns) can go out again for the new end."""
+    async with transaction():
+        await users_db.lock_user(user_id)
+        period = await current(user_id, lock=True)
+        if not period or period["source"] != "trial" or period["ends_at"] is None or period["ends_at"] <= now:
+            return None
+        old_end = period["ends_at"]
+        new_end = old_end + timedelta(days=days)
+        await execute(update(pp).where(pp.c.id == period["id"])
+                      .values(ends_at=new_end, reminder_soon_at=None, reminder_last_at=None))
+        return old_end, new_end
 
 
 async def history(user_id: str) -> List[Dict[str, Any]]:

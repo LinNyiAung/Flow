@@ -9,6 +9,19 @@ describe('actionName', () => {
     expect(actionName('plans_update')).toBe('Plans changed');
     expect(actionName('user_suspended')).toBe('User suspended');
   });
+  it('names the people actions of Step 2 round A', () => {
+    const codes = [
+      'tag_created', 'tag_deleted', 'tag_updated', 'user_insight_regenerated', 'user_note_added', 'user_note_deleted',
+      'user_note_edited', 'user_plan_refresh_sent', 'user_reset_codes_unlocked', 'user_stuck_report_released',
+      'user_tag_added', 'user_tag_removed', 'user_tags_changed', 'user_trial_extended', 'users_exported',
+    ];
+    for (const code of codes) {
+      const name = actionName(code);
+      expect(name).not.toBe('');
+      expect(name).not.toContain('_');
+    }
+    expect(actionName('users_exported')).toBe('People list downloaded');
+  });
   it('falls back to plain words', () => {
     expect(actionName('something_new_happened')).toBe('Something new happened');
     expect(actionName('')).toBe('');
@@ -37,6 +50,8 @@ describe('actionTone', () => {
   it('marks removals and refusals red', () => {
     expect(actionTone('deleted_user')).toBe('red');
     expect(actionTone('admin_login_failed')).toBe('red');
+    expect(actionTone('user_note_deleted')).toBe('red');
+    expect(actionTone('tag_deleted')).toBe('red');
     expect(actionTone('plans_update')).toBe('jade');
     expect(actionTone(undefined)).toBe('jade');
   });

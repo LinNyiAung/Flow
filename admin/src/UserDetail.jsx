@@ -1,20 +1,28 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronRight, KeyRound, LogOut, RefreshCw, Save, Send, Ban, CheckCircle, Mail, Smartphone, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo } from 'react';
+import { CalendarPlus, ChevronRight, Copy, KeyRound, LogOut, RefreshCw, Save, Send, Ban, CheckCircle, Mail, Smartphone, Trash2 } from 'lucide-react';
 import useUserActions from './UserActions';
 import {
-  apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserPlanHistory, getUserUsage, resetUserUsage, parseAmount, paymentNote,
+  apiRequest, errorMessage, canWrite, isSuperAdmin, parseLocalDate, toLocalDateInput, getUserPlanHistory, parseAmount, paymentNote,
 } from './api';
-import { PLAN_TONE, planLabel, featureLabel } from './planLabels';
+import { PLAN_TONE, planLabel } from './planLabels';
 import { AmountReceivedField, ConfirmDialog, useConfirm, useNotify } from './ui';
 import {
-  Badge, Button, Card, DataTable, ErrorState, SelectField, Segmented, Skeleton, TextField, cx,
+  Badge, Button, Card, DataTable, ErrorState, IconButton, SelectField, Segmented, Skeleton, TextField, cx,
 } from './kit';
-import { fmtCount, fmtUsd } from './numbers';
-import { personInitials } from './people';
+import { fmtCount } from './numbers';
+import { personInitials, tagTone, trialRunning } from './people';
 import { fmtDay, fmtLongDay, fmtRelativeDay, fmtTime, fmtWhen } from './yangonTime';
 import {
-  activeText, currencyLabel, joinedParts, languageName, nextMonthFirst, periodLength, planSubtitle, utcMonthName,
+  activeText, currencyLabel, joinedParts, languageName, periodLength, planSubtitle,
 } from './usersHelpers';
+
+// The pop-ups and the three new cards load when first needed, so the main bundle stays under 500 kB.
+const UsageCard = lazy(() => import('./UsageCard'));
+const UserFixCard = lazy(() => import('./UserFixCard'));
+const UserNotesCard = lazy(() => import('./UserNotesCard'));
+const UserSignInCard = lazy(() => import('./UserSignInCard'));
+const TagPicker = lazy(() => import('./TagPicker'));
+const TrialDaysDialog = lazy(() => import('./TrialDaysDialog'));
 
 const enc = encodeURIComponent;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -48,122 +56,6 @@ const planExpiry = (user, plan, days) => {
 
 const initialDate = (user, plan) =>
   (user.subscription_type === plan && user.subscription_expires_at ? toLocalDateInput(new Date(user.subscription_expires_at)) : '');
-
-const Bar = ({ pct, label, warn }) => (
-  <div role="img" aria-label={label} className="h-1.5 rounded-[3px] bg-track overflow-hidden">
-    <div className={cx('h-full rounded-[3px]', warn ? 'bg-gold' : 'bg-chart-1')} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
-  </div>
-);
-
-// ─── AI usage ─────────────────────────────────────────────────────────────────
-const UsageCard = ({ token, user, writable }) => {
-  const [usage, setUsage] = useState(null);
-  const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [confirming, setConfirming] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [resetError, setResetError] = useState(null);
-
-  const load = useCallback(async () => {
-    try {
-      setUsage(await getUserUsage(token, user.id));
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err, 'Failed to load usage'));
-    } finally {
-      setLoading(false);
-    }
-  }, [token, user.id]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const doReset = async () => {
-    setResetting(true);
-    setResetError(null);
-    try {
-      await resetUserUsage(token, user.id);
-      setConfirming(false);
-      await load();
-    } catch (err) {
-      setConfirming(false);
-      setResetError(errorMessage(err, 'Failed to reset usage'));
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  const cap = Number(usage?.cost_cap_usd) || 0;
-  const spend = Number(usage?.month_spend_usd) || 0;
-
-  return (
-    <Card
-      title="AI usage this month"
-      subtitle={usage ? `${utcMonthName()}, counted in UTC. Limits come from the ${planLabel(usage.plan)} plan.${usage.plan !== user.subscription_type ? ` (${planLabel(user.subscription_type)} has ended.)` : ''}` : `${utcMonthName()}, counted in UTC.`}
-      actions={writable && usage && (
-        <Button size="sm" icon={RefreshCw} onClick={() => setConfirming(true)} disabled={resetting}>Reset usage</Button>
-      )}
-    >
-      {loading && !usage && (
-        <div aria-busy="true" aria-label="Loading usage" className="flex flex-col gap-3">
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-3 w-2/3" />
-          <Skeleton className="h-3 w-1/2" />
-        </div>
-      )}
-
-      {error && <ErrorState title={error} onRetry={() => { setLoading(true); load(); }} />}
-
-      {usage && (
-        <>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 rounded-xl bg-jade-container text-jade-deep">
-            <span className="text-sm font-semibold">AI spend</span>
-            <span className="text-[22px] font-extrabold tabular-nums">{fmtUsd(usage.month_spend_usd)}</span>
-            <span className="text-[13px]">of the {fmtUsd(usage.cost_cap_usd)} monthly cap</span>
-            {usage.cost_cap_reached && <Badge tone="red">Cost cap reached</Badge>}
-            <div className="flex-1 basis-[160px] h-1.5 rounded-[3px] bg-jade/20">
-              <div className="h-full rounded-[3px] bg-jade" style={{ width: `${cap > 0 ? Math.min(100, (spend / cap) * 100) : 0}%` }} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-[18px] gap-y-4">
-            {Object.entries(usage.features).map(([feature, u]) => {
-              const counted = u.mode === 'counted';
-              const atLimit = counted && u.used >= u.limit;
-              return (
-                <div key={feature} className="flex flex-col gap-1.5 min-w-0">
-                  <div className="flex justify-between gap-2 text-sm">
-                    <span className="font-semibold text-ink truncate">{featureLabel(feature)}</span>
-                    {counted ? (
-                      <span className="text-body tabular-nums whitespace-nowrap" title={`Per ${u.period}`}><b className={atLimit ? 'text-gold' : 'text-ink'}>{fmtNum(u.used)}</b> of {fmtNum(u.limit)}</span>
-                    ) : (
-                      <span className={cx('whitespace-nowrap', u.mode === 'locked' ? 'text-muted' : 'text-body')}>{u.mode === 'included' ? 'Included' : 'Locked'}</span>
-                    )}
-                  </div>
-                  {counted && <Bar pct={u.limit > 0 ? (u.used / u.limit) * 100 : 100} warn={atLimit} label={`${featureLabel(feature)}: ${fmtNum(u.used)} of ${fmtNum(u.limit)}`} />}
-                  {atLimit && u.period === 'month' && <div className="text-xs text-gold">Limit reached, resets {nextMonthFirst()}</div>}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {resetError && <div role="alert" className="text-xs text-red break-words">{resetError}</div>}
-
-      {confirming && (
-        <ConfirmDialog
-          title="Reset usage?"
-          message={`${user.name || user.email} gets a fresh allowance: this week's and this month's counts go back to 0 and the cost cap restarts. The usage history for cost reports is kept.`}
-          confirmLabel="Reset usage"
-          tone="warning"
-          busy={resetting}
-          onConfirm={doReset}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
-    </Card>
-  );
-};
 
 // ─── Plan history ─────────────────────────────────────────────────────────────
 const START_LABEL = { trial: 'Trial', admin: 'Set by admin', request: 'Upgrade request', migrated: 'Before history' };
@@ -277,6 +169,19 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
   const [saving, setSaving] = useState(false);
   const [amountText, setAmountText] = useState(''); // "Amount received (Ks)": empty = let the server price it
   const amount = parseAmount(amountText);
+  const [tagging, setTagging] = useState(false);       // the tag picker is open
+  const [trialDialog, setTrialDialog] = useState(false); // the "Give more trial days" pop-up is open
+  const tags = user.tags || [];
+  const onTrial = trialRunning(user.trial_ends_at);
+
+  const copyEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(user.email);
+      notify('success', 'Email copied.');
+    } catch {
+      notify('error', 'Could not copy the email. Select it and copy it by hand.');
+    }
+  };
 
   const pickPlan = (plan) => {
     setPlanPick(plan);
@@ -396,6 +301,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
               <h1 className="m-0 text-[22px] md:text-[28px] leading-tight font-extrabold tracking-[-0.4px] text-ink break-words">{user.name}</h1>
               <div className="flex flex-wrap items-center gap-2 text-sm text-muted min-w-0">
                 <span className="break-all">{user.email}</span>
+                {writable && <IconButton label="Copy email" icon={Copy} size="sm" onClick={copyEmail} />}
                 <Badge tone={PLAN_TONE[effective] ?? 'blue'}>{planLabel(effective)}</Badge>
                 {user.language && <Badge tone="grey">{languageName(user.language)}</Badge>}
                 {active && (
@@ -406,6 +312,17 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                 )}
                 {(suspension || (!detailLoaded && user.suspended)) && <Badge tone="red">Suspended</Badge>}
               </div>
+              {(tags.length > 0 || canAct) && (
+                <div className="flex flex-wrap items-center gap-2 min-w-0" aria-label="Tags">
+                  {tags.map((t) => <Badge key={t.id} tone={tagTone(t.tone)}>{t.name}</Badge>)}
+                  {canAct && (
+                    <button type="button" onClick={() => setTagging(true)}
+                      className="h-[22px] px-2 rounded-lg border border-dashed border-outline bg-transparent text-xs font-bold text-muted cursor-pointer hover:bg-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade">
+                      + Add tag
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -453,7 +370,14 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
           <Card
             title="Plan"
             subtitle={subtitle}
-            actions={<Badge tone={PLAN_TONE[effective] ?? 'blue'}>{user.subscription_type === 'free' ? 'Free user' : `${planLabel(user.subscription_type)} ${expired ? 'Expired' : 'Active'}`}</Badge>}
+            actions={(
+              <>
+                {canAct && onTrial && (
+                  <Button size="sm" icon={CalendarPlus} onClick={() => setTrialDialog(true)}>Give more trial days</Button>
+                )}
+                <Badge tone={PLAN_TONE[effective] ?? 'blue'}>{user.subscription_type === 'free' ? 'Free user' : `${planLabel(user.subscription_type)} ${expired ? 'Expired' : 'Active'}`}</Badge>
+              </>
+            )}
           >
             {writable && (
               <div className="flex flex-col gap-3 p-4 rounded-xl bg-page border border-line-soft">
@@ -521,7 +445,13 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
             <PlanHistory key={`history-${user.id}`} token={token} user={user} />
           </Card>
 
-          <UsageCard key={`usage-${user.id}`} token={token} user={user} writable={writable} />
+          <Suspense fallback={<Card title="AI usage this month"><Skeleton className="h-12 w-full" /></Card>}>
+            <UsageCard key={`usage-${user.id}`} token={token} user={user} writable={writable} />
+          </Suspense>
+
+          <Suspense fallback={null}>
+            <UserNotesCard key={`notes-${user.id}`} token={token} user={user} writable={writable} isSuper={isSuper} />
+          </Suspense>
         </div>
 
         <div className="flex-[1_1_300px] min-w-0 flex flex-col gap-4">
@@ -537,6 +467,11 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
               </dl>
             </Card>
           )}
+
+          <Suspense fallback={null}>
+            <UserSignInCard token={token} user={user} writable={writable} onRefresh={onRefresh} />
+            {canAct && <UserFixCard token={token} user={user} onRefresh={onRefresh} />}
+          </Suspense>
 
           <Card title="Devices" subtitle={`${fmtNum(user.device_count)} signed in`}>
             {devices.length > 0 && (
@@ -610,6 +545,11 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
       </div>
 
       {actions.modals}
+
+      <Suspense fallback={null}>
+        {tagging && <TagPicker token={token} user={user} onClose={() => setTagging(false)} onSaved={onRefresh} />}
+        {trialDialog && <TrialDaysDialog token={token} user={user} onClose={() => setTrialDialog(false)} onDone={onRefresh} />}
+      </Suspense>
     </div>
   );
 };

@@ -61,6 +61,7 @@ users = Table(
     Column("is_verified", Boolean, nullable=False, server_default=text("false")),
     Column("verified_at", TS),
     Column("verified_via", Text),
+    Column("last_sign_in_at", TS),  # the last successful app sign-in (email and password); NULL until one is recorded
     Column("suspended_at", TS),  # set while an admin has the account suspended; NULL otherwise
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)
@@ -733,6 +734,41 @@ admins = Table(
     CheckConstraint("role IN ('super_admin','admin','moderator')", name="role"),
 )
 Index("uq_admins_lower_email", func.lower(admins.c.email), unique=True)
+
+# A private note an admin keeps about a person. Goes with the person; stays when its author is deleted.
+admin_user_notes = Table(
+    "admin_user_notes", metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("admin_id", Text, ForeignKey("admins.id", ondelete="SET NULL"), index=True),
+    Column("admin_email", Text, nullable=False),  # the author's email as it was when written
+    Column("body", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("edited_at", TS),
+    CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="body_len"),
+)
+Index("ix_admin_user_notes_user_id_created_at", admin_user_notes.c.user_id, admin_user_notes.c.created_at.desc())
+
+# Labels admins put on people (Tester, VIP, ...). Three are seeded by the migration with fixed ids.
+admin_tags = Table(
+    "admin_tags", metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("tone", Text, nullable=False),  # jade | gold | blue | red | grey
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 24", name="name_len"),
+    CheckConstraint("tone IN ('jade','gold','blue','red','grey')", name="tone"),
+)
+Index("uq_admin_tags_lower_name", func.lower(admin_tags.c.name), unique=True)
+
+# Which person has which label; the adder stays null when that admin is deleted.
+user_tags = Table(
+    "user_tags", metadata,
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", Text, ForeignKey("admin_tags.id", ondelete="CASCADE"), primary_key=True, index=True),
+    Column("added_by_admin_id", Text, ForeignKey("admins.id", ondelete="SET NULL")),
+    Column("added_at", TS, nullable=False, server_default=func.now()),
+)
 
 # A verification link out (sign-up or "resend"): the sha256 of the token the e-mail carries, never the token itself.
 # Deleted when the link is used; working state, not a log.

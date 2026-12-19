@@ -8,7 +8,7 @@ Every function returns documents in the shape of sql.docs.row_to_doc: `_id` for 
 `figures` a dict (or None), `counter_keys` a list of [feature, period, "YYYY-MM-DD"] lists.
 """
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import delete, func, null, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -111,6 +111,27 @@ async def fail_stuck(before: datetime, now: datetime) -> List[Dict[str, Any]]:
     """Every report still pending that was created before `before` -> failed (completed_at = now), in one UPDATE.
     Returns the rows it moved, so each is given back / notified once."""
     stmt = (update(custom_insights).where(_c.status == "pending", _c.created_at < before)
+            .values(status="failed", completed_at=now).returning(*custom_insights.c))
+    async with transaction():
+        rows = await fetch_all(stmt)
+    return [row_to_doc(r) for r in rows]
+
+
+async def pending_in(book_ids: Sequence[str]) -> List[Dict[str, Any]]:
+    """The pending reports of these books, oldest first."""
+    if not book_ids:
+        return []
+    stmt = (select(custom_insights).where(_c.status == "pending", _c.book_id.in_(list(book_ids)))
+            .order_by(_c.created_at, _c.id))
+    return [row_to_doc(r) for r in await fetch_all(stmt)]
+
+
+async def fail_pending(report_ids: Sequence[str], now: datetime) -> List[Dict[str, Any]]:
+    """These reports, the ones still pending -> failed (completed_at = now), in one UPDATE. Returns the rows it moved
+    (a report that left pending meanwhile is not touched), so each is given back / notified once."""
+    if not report_ids:
+        return []
+    stmt = (update(custom_insights).where(_c.id.in_(list(report_ids)), _c.status == "pending")
             .values(status="failed", completed_at=now).returning(*custom_insights.c))
     async with transaction():
         rows = await fetch_all(stmt)

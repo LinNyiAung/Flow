@@ -579,8 +579,9 @@ def get_db() -> CompatDB:
 def reset_postgres() -> None:
     """Empty every application table (keeps the schema and alembic_version).
 
-    plan_limits and plan_settings are kept: the migration seeds them with the plan defaults and nothing else does.
+    plan_limits, plan_settings and admin_tags are kept: the migration seeds them and nothing else does.
     """
+    keep = ("plan_limits", "plan_settings", "admin_tags")
     with psycopg.connect(PG_DSN, autocommit=True) as conn:
-        names = ", ".join(t.name for t in T.metadata.sorted_tables if t.name not in ("plan_limits", "plan_settings"))
+        names = ", ".join(t.name for t in T.metadata.sorted_tables if t.name not in keep)
         conn.execute(f"TRUNCATE {names} CASCADE")

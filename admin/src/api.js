@@ -1,3 +1,5 @@
+import { csvFallbackName, filenameFromDisposition } from './people';
+
 // Shared API helper for the admin panel.
 // All requests go through `apiRequest` so that error handling and
 // session expiry (401) behave the same everywhere.
@@ -100,7 +102,7 @@ export function errorMessage(err, fallback = 'Something went wrong') {
  *   - params: object of query params; null/undefined/'' values are skipped
  *   - auth: when false, a 401 is NOT treated as session expiry (used for login)
  */
-export async function apiRequest(path, { token, method = 'GET', body, params, auth = true, signal } = {}) {
+function buildUrl(path, params) {
   let url = `${API_BASE_URL}${path}`;
   if (params) {
     const qs = new URLSearchParams();
@@ -110,6 +112,11 @@ export async function apiRequest(path, { token, method = 'GET', body, params, au
     const s = qs.toString();
     if (s) url += `?${s}`;
   }
+  return url;
+}
+
+export async function apiRequest(path, { token, method = 'GET', body, params, auth = true, signal } = {}) {
+  const url = buildUrl(path, params);
 
   const headers = {};
   if (auth && token) headers.Authorization = `Bearer ${token}`;
@@ -352,7 +359,80 @@ export const sendUserResetCode = (token, id) => apiRequest(userPath(id, 'reset-c
 /** body: { title, message, notification_type: 'system_broadcast' | 'admin_announcement' }. Resolves to { devices }. */
 export const messageUser = (token, id, body) => apiRequest(userPath(id, 'message'), { token, method: 'POST', body });
 
-// ─── Admin accounts (super admin) ─────────────────────────────────────────────
+// ─── Sign-in, trial days, "Fix it", notes and tags on a person (write roles; moderators may read notes and tags) ─────
+const postUser = (token, id, tail) => apiRequest(userPath(id, tail), { token, method: 'POST' });
+
+/** Resolves to { unlocked: true }; 409 detail {code: 'not_locked'}. */
+export const unlockResetCodes = (token, id) => postUser(token, id, 'unlock-reset-codes');
+
+/** days 1-90, reason optional (goes to the Activity log). Resolves to { trial_ends_at, previous_ends_at, devices }; 409 detail {code: 'no_trial'}. */
+export const giveTrialDays = (token, id, days, reason) =>
+  apiRequest(userPath(id, 'trial-days'), { token, method: 'POST', body: reason ? { days, reason } : { days } });
+
+/** Resolves to { released: n }; 409 detail {code: 'nothing_stuck' | 'still_running'}. */
+export const releaseStuckReport = (token, id) => postUser(token, id, 'fix/release-stuck-report');
+
+/** 202 { queued: true, retry_at }; 409 detail {code: 'plan_locked' | 'cost_cap' | 'too_soon' (+ retry_at) | 'no_book' | 'user_suspended' | 'reports_paused'}. */
+export const regenerateInsight = (token, id) => postUser(token, id, 'fix/regenerate-insight');
+
+/** Resolves to { devices: n }. */
+export const refreshPlan = (token, id) => postUser(token, id, 'fix/refresh-plan');
+
+/** Newest first. Resolves to { items: [{ id, user_id, admin_id, admin_name, admin_email, body, created_at, edited_at, mine }] }. */
+export const getNotes = (token, id) => apiRequest(userPath(id, 'notes'), { token });
+export const addNote = (token, id, body) => apiRequest(userPath(id, 'notes'), { token, method: 'POST', body: { body } });
+/** Author only (403 detail {code: 'not_author'}). */
+export const editNote = (token, noteId, body) =>
+  apiRequest(`/api/admin/notes/${enc(noteId)}`, { token, method: 'PATCH', body: { body } });
+/** The author or any super admin. Resolves to { deleted: true }. */
+export const deleteNote = (token, noteId) => apiRequest(`/api/admin/notes/${enc(noteId)}`, { token, method: 'DELETE' });
+
+/** Resolves to { items: [{ id, name, tone, created_at, count }] } (count = people with the tag). */
+export const getTags = (token) => apiRequest('/api/admin/tags', { token });
+/** tone: 'jade' | 'gold' | 'blue' | 'red' | 'grey'. 409 detail {code: 'tag_exists'}. */
+export const createTag = (token, { name, tone }) => apiRequest('/api/admin/tags', { token, method: 'POST', body: { name, tone } });
+/** body: { name?, tone? }. */
+export const updateTag = (token, id, body) => apiRequest(`/api/admin/tags/${enc(id)}`, { token, method: 'PATCH', body });
+/** Resolves to { removed_from: n }. */
+export const deleteTag = (token, id) => apiRequest(`/api/admin/tags/${enc(id)}`, { token, method: 'DELETE' });
+/** Replaces the person's tags. Resolves to { tags: [{ id, name, tone }] }. */
+export const setUserTags = (token, id, tagIds) => apiRequest(userPath(id, 'tags'), { token, method: 'PUT', body: { tag_ids: tagIds } });
+
+// ─── Several people at once (write roles) ─────────────────────────────────────
+/**
+ * One action on up to 100 ticked people. body: { user_ids, action: 'message' | 'give_plan' | 'extend_plan' | 'add_tag' |
+ * 'remove_tag', ...fields of that action }. Resolves to { done: [ids], failed: [{ id, reason, message }] }; a person
+ * failing does not stop the rest. 404 detail {code: 'tag_not_found'} before anyone is touched; 422 for a bad body.
+ */
+export const bulkUsers = (token, body) => apiRequest('/api/admin/users/bulk', { token, method: 'POST', body });
+
+/** How many people match the list's filters (search, subscription_type, status, tag). Resolves to { count }. */
+export const countUsers = (token, params, signal) => apiRequest('/api/admin/users/count', { token, params, signal });
+
+/**
+ * The CSV of the people the list shows (params: the list's filters and `sort`). A direct fetch, not apiRequest: the
+ * body is read as a blob so the file keeps its byte order mark. Resolves to { blob, filename, truncated } where
+ * `truncated` is true when more than 10,000 people matched (the server sends `X-Truncated: 1`).
+ */
+export async function downloadUsersCsv(token, params) {
+  const res = await fetch(buildUrl('/api/admin/users/export.csv', params), { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) {
+    let detail = null;
+    try { detail = (await res.json())?.detail ?? null; } catch { /* not JSON */ }
+    if (res.status === 401) {
+      notifyUnauthorized();
+      throw new ApiError('Your session has ended. Please sign in again.', 401, detail);
+    }
+    throw new ApiError(formatErrorDetail(detail, `Request failed (${res.status})`), res.status, detail);
+  }
+  return {
+    blob: await res.blob(),
+    filename: filenameFromDisposition(res.headers.get('Content-Disposition'), csvFallbackName()),
+    truncated: res.headers.get('X-Truncated') === '1',
+  };
+}
+
+// ─── Admin accounts (super admin)─────────────────────────────────────────────
 /** role: 'super_admin' | 'admin' | 'moderator'. Resolves to the updated admin; 400 own_role, 409 last_super_admin. */
 export const changeAdminRole = (token, adminId, role) =>
   apiRequest(`/api/admin/admins/${enc(adminId)}/role`, { token, method: 'PUT', body: { role } });

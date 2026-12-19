@@ -497,7 +497,10 @@ async def run(t):
 
         # ---- admin list
         row = listed(MOD, uid)
-        check(row is not None and set(row) == ADMIN_ROW_KEYS and row["name"] == "free" and row["email"] == f"t8r-free-{tag}@example.com"
+        from admin_utils import mask_email  # a moderator gets the masked address (Step 2, Round A)
+        check(row is not None and set(row) == ADMIN_ROW_KEYS and row["name"] == "free"
+              and row["email"] == mask_email(f"t8r-free-{tag}@example.com")
+              and listed(AD, uid)["email"] == f"t8r-free-{tag}@example.com"
               and row["current_plan"] == "free" and row["requested_plan"] == "plus" and row["status"] == "pending"
               and row["handled_at"] is None and row["note"] is None and row["viber_number"] is None,
               "admin_requests_list: the moderator sees the pending request with user, current plan, requested plan, note", row)
@@ -521,7 +524,7 @@ async def run(t):
         check(len(page) == 1, "admin_requests_list: limit pages the list", page)
         ask(h, "plus", viber_number="09 123 456 789")
         row = listed(MOD, uid)
-        check(row is not None and row["viber_number"] == "+959123456789" and row["email"] == f"t8r-free-{tag}@example.com",
+        check(row is not None and row["viber_number"] == "+959123456789" and row["email"] == mask_email(f"t8r-free-{tag}@example.com"),
               "admin_requests_list: a row carries the user's Viber number (the owner contacts them there) next to the email", row)
         check(listed(AD, uid)["viber_number"] == "+959123456789" and listed(SUP, uid)["viber_number"] == "+959123456789",
               "admin_requests_list: admins see the number too")
@@ -641,6 +644,7 @@ async def run(t):
 
         # ---- admin users list shows the effective plan (item 7)
         def user_row(h, uid_, **params):
+            # Searched by a piece of the email, which only an admin may do (a moderator needs the whole address).
             r = c.get("/api/admin/users", headers=h, params={"search": f"-{tag}@", "limit": 100, **params})
             return next((x for x in (r.json() if r.status_code == 200 else []) if x["id"] == uid_), None)
 
@@ -651,24 +655,24 @@ async def run(t):
             set_plan_sql(exp_uid, "plus", datetime.now(UTC) - timedelta(days=1))
 
         expired_plus()
-        expired = user_row(MOD, exp_uid)
+        expired = user_row(AD, exp_uid)
         check(expired is not None and expired["subscription_type"] == "plus" and expired["effective_plan"] == "free",
               "admin_users_effective_plan: an expired Plus lists effective_plan 'free' and keeps the stored 'plus'", expired)
-        live = user_row(MOD, plus_uid)
+        live = user_row(AD, plus_uid)
         check(live is not None and live["subscription_type"] == "plus" and live["effective_plan"] == "plus",
               "admin_users_effective_plan: a live Plus lists 'plus' for both", live)
-        lifetime = user_row(MOD, pro_uid)
+        lifetime = user_row(AD, pro_uid)
         check(lifetime is not None and lifetime["effective_plan"] == "pro" and lifetime["subscription_expires_at"] is None,
               "admin_users_effective_plan: a lifetime Pro lists 'pro'", lifetime)
-        fresh = user_row(MOD, other_uid)
+        fresh = user_row(AD, other_uid)
         check(fresh is not None and fresh["effective_plan"] == "free" and fresh["subscription_type"] == "free",
               "admin_users_effective_plan: a Free user lists 'free'", fresh)
         expired_plus()
-        check(user_row(MOD, exp_uid, subscription_type="free") is not None
-              and user_row(MOD, exp_uid, subscription_type="plus") is None,
+        check(user_row(AD, exp_uid, subscription_type="free") is not None
+              and user_row(AD, exp_uid, subscription_type="plus") is None,
               "admin_users_effective_plan: the plan filter uses the plan now (expired Plus is under Free, not Plus)")
-        check(user_row(MOD, plus_uid, subscription_type="plus") is not None and user_row(MOD, plus_uid, subscription_type="free") is None
-              and user_row(MOD, pro_uid, subscription_type="pro") is not None and user_row(MOD, pro_uid, subscription_type="plus") is None,
+        check(user_row(AD, plus_uid, subscription_type="plus") is not None and user_row(AD, plus_uid, subscription_type="free") is None
+              and user_row(AD, pro_uid, subscription_type="pro") is not None and user_row(AD, pro_uid, subscription_type="plus") is None,
               "admin_users_effective_plan: the plan filter finds live Plus and Pro")
         expired_plus()
         detail = c.get(f"/api/admin/users/{exp_uid}", headers=MOD).json()

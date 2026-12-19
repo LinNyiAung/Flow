@@ -1,7 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
-import AISettings from './AISettings';
-import PlansSettings from './PlansSettings';
 import AppControl from './AppControl';
 import Texts from './Texts';
 import Categories from './Categories';
@@ -34,6 +32,8 @@ import { SearchPalette } from './shell/SearchPalette';
 
 // Pages only some admins open are loaded when first visited, so the main bundle stays smaller.
 const AIUsageStats = lazy(() => import('./AIUsageStats'));
+const AISettings = lazy(() => import('./AISettings'));
+const PlansSettings = lazy(() => import('./PlansSettings'));
 const Money = lazy(() => import('./Money'));
 const Admins = lazy(() => import('./Admins'));
 const AdminLogs = lazy(() => import('./AdminLogs'));
@@ -154,7 +154,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
   // The search box text (a draft: it reaches the query after a short pause) vs. the filters actually applied.
   const [searchQuery, setSearchQuery] = useState('');
-  const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
+  const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '', tag: '' });
   const [selectedUser, setSelectedUser] = useState(null);
   const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
   const [menuOpen, setMenuOpen] = useState(false);       // the phone menu
@@ -166,7 +166,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const isSuper = isSuperAdmin(admin.role);
   const writable = canWrite(admin.role);
 
-  const loadKey = `${activeTab}|${userFilters.search}|${userFilters.subscription_type}|${userFilters.sort}|${userFilters.status}|${refreshKey}`;
+  const loadKey = `${activeTab}|${userFilters.search}|${userFilters.subscription_type}|${userFilters.sort}|${userFilters.status}|${userFilters.tag}|${refreshKey}`;
   const tabLoadsData = DASHBOARD_DATA_TABS.includes(activeTab);
   const loading = tabLoadsData && tabStatus.key !== loadKey;
   const tabError = tabLoadsData && tabStatus.key === loadKey ? tabStatus.error : null;
@@ -186,13 +186,14 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         }
         case 'users': {
           // With no filter on, the count line says "of N people": keep N fresh. A failure leaves the last N (or none).
-          const unfiltered = !userFilters.search && !userFilters.subscription_type && !userFilters.status;
+          const unfiltered = !userFilters.search && !userFilters.subscription_type && !userFilters.status && !userFilters.tag;
           const [data, freshStats] = await Promise.all([
             api.getUsers(token, {
               search: userFilters.search,
               subscription_type: userFilters.subscription_type,
               sort: userFilters.sort,
               status: userFilters.status,
+              tag: userFilters.tag,
               skip: 0,
               limit: USERS_PAGE_SIZE,
             }),
@@ -222,7 +223,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
       });
 
     return () => { cancelled = true; };
-  }, [token, activeTab, userFilters.search, userFilters.subscription_type, userFilters.sort, userFilters.status, isSuper, loadKey]);
+  }, [token, activeTab, userFilters.search, userFilters.subscription_type, userFilters.sort, userFilters.status, userFilters.tag, isSuper, loadKey]);
 
   const reload = () => setRefreshKey((k) => k + 1);
 
@@ -298,7 +299,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
   const handleClearFilters = () => {
     setSearchQuery('');
-    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '' }));
+    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '', tag: '' }));
   };
 
   const loadMoreUsers = async () => {
@@ -310,6 +311,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         subscription_type: userFilters.subscription_type,
         sort: userFilters.sort,
         status: userFilters.status,
+        tag: userFilters.tag,
         skip: usersState.items.length,
         limit: USERS_PAGE_SIZE,
       });
@@ -457,10 +459,10 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* AI Providers Tab */}
-        {activeTab === 'ai' && <AISettings token={token} adminRole={admin.role} />}
+        {activeTab === 'ai' && <Suspense fallback={<PageLoading />}><AISettings token={token} adminRole={admin.role} /></Suspense>}
 
         {/* Plans Tab */}
-        {activeTab === 'plans' && <PlansSettings token={token} adminRole={admin.role} />}
+        {activeTab === 'plans' && <Suspense fallback={<PageLoading />}><PlansSettings token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} />}
         {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} />}
         {activeTab === 'categories' && <Categories token={token} adminRole={admin.role} />}
@@ -498,10 +500,11 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             loading={usersLoading} tabError={tabError}
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
             searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}
-            plan={userFilters.subscription_type} status={userFilters.status} sort={userFilters.sort} onFilters={handleFilters}
+            plan={userFilters.subscription_type} status={userFilters.status} tag={userFilters.tag} sort={userFilters.sort} onFilters={handleFilters}
+            token={token} appliedSearch={userFilters.search}
             writable={writable}
             total={stats?.total_users ?? null}
-            filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status)}
+            filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status || userFilters.tag)}
             onReload={reload} onClearFilters={handleClearFilters} onOpenUser={openUser} />
         )}
 

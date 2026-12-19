@@ -59,6 +59,12 @@ class AdminUpdate(BaseModel):
     email: Optional[EmailStr] = None
 
 
+class TagRef(BaseModel):
+    id: str
+    name: str
+    tone: str
+
+
 class UserListResponse(BaseModel):
     id: str
     name: str
@@ -75,6 +81,7 @@ class UserListResponse(BaseModel):
     language: str = "en"
     ai_cost_month: float = 0.0  # estimated AI spend (USD) since the start of the current UTC month
     suspended: bool = False
+    tags: List[TagRef] = []
 
 
 class DeviceInfo(BaseModel):
@@ -101,6 +108,20 @@ class SuspensionInfo(BaseModel):
     by_email: Optional[str] = None  # None when the admin who suspended is gone
 
 
+class SignInInfo(BaseModel):
+    is_verified: bool
+    verified_at: Optional[datetime] = None
+    last_sign_in_at: Optional[datetime] = None
+    reset_locked_until: Optional[datetime] = None  # while wrong reset codes have locked the person out
+
+
+class FixInfo(BaseModel):
+    """What the "Fix it" tools need to show: whether a report is stuck and when the weekly insight can be rewritten."""
+    stuck_report_since: Optional[datetime] = None  # created_at of the person's oldest pending custom report (any age)
+    weekly_insight_at: Optional[datetime] = None  # when their latest real weekly insight was made
+    insight_regenerate_after: Optional[datetime] = None  # while the 24 hour limit holds: when it lifts
+
+
 class UserDetailResponse(BaseModel):
     id: str
     name: str
@@ -120,6 +141,9 @@ class UserDetailResponse(BaseModel):
     device_count: int = 0
     devices: List[DeviceInfo] = []
     suspension: Optional[SuspensionInfo] = None
+    sign_in: Optional[SignInInfo] = None
+    fix: Optional[FixInfo] = None
+    tags: List[TagRef] = []
 
 
 class UpdateUserSubscriptionRequest(BaseModel):

@@ -115,6 +115,15 @@ async def lock_resets(who: Who, owner_id: str, until: datetime) -> None:
                   .values(locked_until=until, otp_hash=None, otp_expires_at=None))
 
 
+async def unlock_resets(user_id: str, now: datetime) -> bool:
+    """Admin unlock: end a running lockout and clear the attempt count and window. True when a lockout was running."""
+    return await write_returning(
+        update(password_resets)
+        .where(password_resets.c.user_id == user_id, password_resets.c.locked_until > now)
+        .values(locked_until=None, attempts=0, attempts_since=None)
+        .returning(password_resets.c.id)) is not None
+
+
 async def store_reset_token(user_id: str, token_hash: str, expires_at: datetime) -> None:
     """The person's code was right: keep the reset token, drop the code, the attempt count and window, the lockout.
     Raises IntegrityError when the person no longer exists."""

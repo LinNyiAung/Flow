@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, UTC
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Callable, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status, Depends, Query, Path
 from pydantic import BaseModel
@@ -16,6 +16,7 @@ from admin_utils import (
     ADMIN_TOKEN_TTL,
     admin_token_claims,
     create_admin_access_token,
+    email_for,
     initial_admin_password_version,
     get_current_admin,
     get_password_hash,
@@ -27,7 +28,10 @@ from admin_utils import (
 )
 import admin_reset
 from account_guard import is_suspended
+import custom_insights_service
 from admin_models import (
+    FixInfo,
+    SignInInfo,
     SuspensionInfo,
     AdminActionLog,
     AdminCreate,
@@ -58,9 +62,12 @@ from sql import plans as plans_db
 from sql import upgrade_requests as upgrade_requests_db
 from sqlalchemy.exc import IntegrityError
 from sql import admins as admins_db
+from sql import auth_codes as auth_codes_db
+from utils import ensure_utc_datetime
 from sql import devices as devices_db
 from sql import plan_periods as periods_db
 from sql import users as users_db
+from sql import admin_tags as tags_db
 from sql import money as money_db
 from sql import broadcasts as broadcasts_db
 import broadcast_service
@@ -76,6 +83,7 @@ from sql import transactions as transactions_db
 from sql import trends as trends_db
 from sql import budgets as budgets_db
 from sql import books as books_db
+from sql import insights as insights_db
 from sql.db import transaction
 from families import service as families_service
 from ai_usage_models import AIUsageResponse, UserAIUsageStats, AIUsageStatsResponse, AIFeatureType, AIProviderType
@@ -679,29 +687,41 @@ async def delete_admin(
 
 # ==================== USER MANAGEMENT ====================
 
+def users_filters(
+    search: Optional[str] = Query(None),
+    subscription_type: Optional[SubscriptionType] = Query(None),
+    status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status"),
+    tag: Optional[str] = Query(None),
+) -> Dict[str, Optional[str]]:
+    """The filters of the users list, as a dependency: the list, the matching-people count and the CSV download all
+    read them through this one, so a new filter is added once."""
+    return {"search": search, "subscription_type": subscription_type.value if subscription_type else None,
+            "status": status_filter, "tag": tag}
+
+
 @router.get("/users", response_model=List[UserListResponse])
 async def get_all_users(
     current_admin: dict = Depends(require_moderator_or_above),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    search: Optional[str] = Query(None),
-    subscription_type: Optional[SubscriptionType] = Query(None),
     sort: Literal["newest", "oldest", "last_active", "ai_cost"] = Query("newest"),
-    status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status")
+    f: Dict[str, Optional[str]] = Depends(users_filters),
 ):
     """Get all users with pagination, filters and a sort. The counts, last activity, devices and AI cost come with the
     rows (one query), whatever the page size."""
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
-    users = await users_db.admin_list(search, subscription_type.value if subscription_type else None, skip, limit, now,
-                                      sort, status_filter)
+    users = await users_db.admin_list(f["search"], f["subscription_type"], skip, limit, now,
+                                      sort, f["status"], exact_email=current_admin.get("role") not in ("admin", "super_admin"),
+                                      tag=f["tag"])
+    tags_by_user = await tags_db.tags_for_users([u["_id"] for u in users])  # one query for the page
 
     user_list = []
     for user in users:
         user_list.append(UserListResponse(
             id=user["_id"],
             name=user["name"],
-            email=user["email"],
+            email=email_for(current_admin.get("role"), user["email"]),
             subscription_type=SubscriptionType(user.get("subscription_type", "free")),
             effective_plan=SubscriptionType(effective_plan(user, now)),
             subscription_expires_at=user.get("subscription_expires_at"),
@@ -713,7 +733,8 @@ async def get_all_users(
             last_active=user["last_active"],
             device_count=user["device_count"],
             ai_cost_month=round(float(user["ai_cost_month"] or 0), 4),
-            suspended=is_suspended(user)
+            suspended=is_suspended(user),
+            tags=tags_by_user.get(user["_id"], [])
         ))
 
     return user_list
@@ -732,11 +753,12 @@ async def get_user_detail(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
-    return await build_user_detail(user)
+    return await build_user_detail(user, role=current_admin.get("role"))
 
 
-async def build_user_detail(user: dict) -> UserDetailResponse:
-    """The detail view of a person (also what the admin actions on a person answer with)."""
+async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
+    """The detail view of a person (also what the admin actions on a person answer with); the e-mail is shown as
+    `role` may see it."""
     user_id = user["_id"]
     # Book counts are the person's personal book (a None id would count every book); chat sessions are the person's.
     book_id = await books_db.personal_book_id(user_id)
@@ -765,7 +787,7 @@ async def build_user_detail(user: dict) -> UserDetailResponse:
     return UserDetailResponse(
         id=user["_id"],
         name=user["name"],
-        email=user["email"],
+        email=email_for(role, user["email"]),
         subscription_type=SubscriptionType(user.get("subscription_type", "free")),
         effective_plan=SubscriptionType(effective_plan(user)),
         subscription_expires_at=user.get("subscription_expires_at"),
@@ -780,8 +802,36 @@ async def build_user_detail(user: dict) -> UserDetailResponse:
         last_active=last_active,
         device_count=len(devices),
         devices=devices,
-        suspension=await _suspension_info(user)
+        suspension=await _suspension_info(user),
+        sign_in=await _sign_in_info(user),
+        fix=await _fix_info(user_id, book_id),
+        tags=(await tags_db.tags_for_users([user_id])).get(user_id, [])
     )
+
+
+REGENERATE_EVERY = timedelta(hours=24)  # one "write this week's insight again" per person per day
+
+
+async def _fix_info(user_id: str, book_id: Optional[str]) -> FixInfo:
+    """The "Fix it" card: the oldest pending report, the latest real weekly insight, and when the next rewrite is allowed."""
+    pending = await custom_insights_service.person_pending(user_id)
+    latest = await insights_db.latest(book_id, "weekly", real_only=True) if book_id else None
+    last = await admins_db.last_action_at("user_insight_regenerated", user_id)
+    after = ensure_utc_datetime(last) + REGENERATE_EVERY if last else None
+    if after is not None and after <= datetime.now(UTC):
+        after = None
+    return FixInfo(stuck_report_since=pending[0]["created_at"] if pending else None,
+                   weekly_insight_at=latest["generated_at"] if latest else None, insight_regenerate_after=after)
+
+
+async def _sign_in_info(user: dict) -> SignInInfo:
+    """The sign-in card: verification, the last app sign-in, and the reset-code lockout while it is running."""
+    reset = await auth_codes_db.get_reset("user", user["_id"])
+    locked_until = ensure_utc_datetime(reset.get("locked_until")) if reset and reset.get("locked_until") else None
+    if locked_until is not None and locked_until <= datetime.now(UTC):
+        locked_until = None
+    return SignInInfo(is_verified=bool(user.get("is_verified", False)), verified_at=user.get("verified_at"),
+                      last_sign_in_at=user.get("last_sign_in_at"), reset_locked_until=locked_until)
 
 
 async def _suspension_info(user: dict) -> Optional[SuspensionInfo]:
@@ -792,8 +842,38 @@ async def _suspension_info(user: dict) -> Optional[SuspensionInfo]:
                           by_email=by["email"] if by else None)
 
 
+async def push_plan_refresh(user_id: str, plan: str) -> int:
+    """Send the silent "subscription_updated" message to every signed-in device so the app refreshes at once. Returns
+    the number of devices reached. Never raises: the plan is already saved, a device read or clean-up that fails must
+    not fail the caller or skip its audit log. The blocking firebase call runs in a threadpool."""
+    sent = 0
+    try:
+        tokens = await devices_db.active_tokens(user_id, datetime.now(UTC))
+        if tokens:
+            result = await run_in_threadpool(
+                send_push,
+                tokens,
+                None,
+                None,
+                {
+                    "type": "subscription_updated",
+                    "subscription_type": plan,
+                },
+            )
+            sent = result.get("success", 0)
+            await devices_db.delete_tokens(result.get("unregistered") or [])
+            if sent > 0:
+                print(f"✅ Subscription refresh FCM sent to user {user_id}")
+            else:
+                print(f"⚠️  Could not send FCM refresh to user {user_id} (tokens may be stale)")
+    except Exception as e:
+        logger.warning(f"Could not send subscription refresh push to user {user_id}: {e}")
+    return sent
+
+
 async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
-                     amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None) -> dict:
+                     amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None,
+                     guard: Optional[Callable[[dict], None]] = None) -> dict:
     """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
     the user and refresh their devices, and log it. Shared by the plan editor and the one-click grant of an upgrade
     request (which passes `upgrade_request_id`: the new plan period links to it). The result has "fcm_refresh_sent" and
@@ -817,6 +897,8 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
         async with transaction():
             await users_db.lock_user(user_id)
             before = await users_db.get_user(user_id) or user
+            if guard is not None:
+                guard(before)  # may raise (an HTTPException): the person's plan as it is under the lock, nothing changed
             # A pending upgrade request for this plan (or a lower one) is answered by this change. That includes a
             # renewal request (the plan the user already has): setting that plan with a new end date answers it.
             # Re-saving the plan and end date the user already had changes nothing for them, so it writes nothing and
@@ -866,28 +948,7 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
     # Send a silent FCM data-only message to every signed-in device so the app refreshes instantly.
     # Blocking firebase call runs in a threadpool so the event loop isn't blocked.
     # The plan is already saved: a device read or clean-up that fails must not fail this call or skip the audit log.
-    fcm_sent = False
-    try:
-        tokens = await devices_db.active_tokens(user_id, datetime.now(UTC))
-        if tokens:
-            result = await run_in_threadpool(
-                send_push,
-                tokens,
-                None,
-                None,
-                {
-                    "type": "subscription_updated",
-                    "subscription_type": plan,
-                },
-            )
-            fcm_sent = result.get("success", 0) > 0  # at least one device got it
-            await devices_db.delete_tokens(result.get("unregistered") or [])
-            if fcm_sent:
-                print(f"✅ Subscription refresh FCM sent to user {user_id}")
-            else:
-                print(f"⚠️  Could not send FCM refresh to user {user_id} (tokens may be stale)")
-    except Exception as e:
-        logger.warning(f"Could not send subscription refresh push to user {user_id}: {e}")
+    fcm_sent = await push_plan_refresh(user_id, plan) > 0  # at least one device got it
     # ────────────────────────────────────────────────────────────────────────────
 
     await log_admin_action(
@@ -1343,7 +1404,9 @@ async def get_users_ai_usage(
 ):
     """Get AI usage statistics per user (optionally within [start_date, end_date])"""
     try:
-        results = await ai_usage_db.per_user_stats(start_date, end_date, sort_by, skip, limit)
+        role = current_admin.get("role")
+        results = await ai_usage_db.per_user_stats(start_date, end_date, sort_by, skip, limit,
+                                                   email_view=lambda e: email_for(role, e))
 
         user_stats = [
             UserAIUsageStats(
@@ -1582,7 +1645,7 @@ async def get_all_feedback(
             id=fb["_id"],
             user_id=fb["user_id"],
             user_name=fb.get("user_name", "Unknown"),
-            user_email=fb.get("user_email", "Unknown"),
+            user_email=email_for(current_admin.get("role"), fb["user_email"]) if fb.get("user_email") else "Unknown",
             category=fb["category"],
             message=fb["message"],
             rating=fb.get("rating"),

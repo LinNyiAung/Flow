@@ -46,13 +46,28 @@ const ACTION_NAMES = {
   updated_user_subscription: 'Plan changed',
   upgrade_request_done: 'Upgrade request marked done',
   upgrade_request_granted: 'Upgrade granted',
+  tag_created: 'Tag added',
+  tag_deleted: 'Tag deleted',
+  tag_updated: 'Tag changed',
   user_email_changed: 'Email changed',
+  user_insight_regenerated: 'Weekly insight rewritten',
   user_message_sent: 'Message sent',
+  user_note_added: 'Note added',
+  user_note_deleted: 'Note deleted',
+  user_note_edited: 'Note changed',
+  user_plan_refresh_sent: 'Plan refresh sent',
   user_profile_updated: 'User profile changed',
   user_reset_code_sent: 'Reset code sent',
+  user_reset_codes_unlocked: 'Sign-in codes unlocked',
   user_signed_out: 'User signed out',
+  user_stuck_report_released: 'Stuck report released',
   user_suspended: 'User suspended',
+  user_tag_added: 'Tag put on a person',
+  user_tag_removed: 'Tag taken off a person',
+  user_tags_changed: "Person's tags changed",
+  user_trial_extended: 'Trial extended',
   user_unsuspended: 'User unsuspended',
+  users_exported: 'People list downloaded',
 };
 
 /** "plan_given" -> "Plan given" (the code in plain words, first letter big). */
@@ -68,6 +83,7 @@ export const actionName = (code) => ACTION_NAMES[code] || plainWords(code);
 const RED_ACTIONS = new Set([
   'admin_locked_out', 'admin_login_failed', 'deleted_admin', 'deleted_app_version', 'deleted_user', 'feedback_deleted',
   'announcement_delete', 'bill_removed', 'payment_removed', 'user_suspended',
+  'tag_deleted', 'user_note_deleted',
 ]);
 
 /** The pill colour (a Badge tone) for an action code. */

@@ -162,6 +162,25 @@ def require_moderator_or_above(admin: dict = Depends(get_current_admin)):
     return admin
 
 
+MASK = "\u2022\u2022\u2022"
+
+
+def mask_email(email: Optional[str]) -> Optional[str]:
+    """`<first two characters of the local part>•••@<domain>` (one character when the local part has 1-2 characters);
+    text without an "@" becomes just the dots; None and "" stay as they are."""
+    if not email:
+        return email
+    local, at, domain = email.rpartition("@")
+    if not at:
+        return MASK
+    return local[: 1 if len(local) <= 2 else 2] + MASK + "@" + domain
+
+
+def email_for(role: str, email: Optional[str]) -> Optional[str]:
+    """A person's e-mail as this admin role may see it: in full for admin and super_admin, masked for any other role."""
+    return email if role in ("admin", "super_admin") else mask_email(email)
+
+
 async def log_admin_action(
     admin_id: Optional[str],
     admin_email: str,
