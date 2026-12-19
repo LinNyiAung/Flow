@@ -6,7 +6,7 @@ with their account (ON DELETE CASCADE); a deleted family's rows stay with both N
 the admin totals keep their cost and the per-user report shows it as one "No owner" row (the admin's Try it spend has no owner either).
 """
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import and_, case, distinct, func, insert, or_, select
 
@@ -107,13 +107,15 @@ async def overall_stats(start: Optional[datetime], end: Optional[datetime]) -> D
     return out
 
 
-async def _labels(user_ids: Sequence[str], book_ids: Sequence[str]) -> Dict[tuple, tuple]:
+async def _labels(user_ids: Sequence[str], book_ids: Sequence[str],
+                  email_view: Callable[[str], str] = lambda e: e) -> Dict[tuple, tuple]:
     """(user_id, book_id) report key -> (user_name, user_email). A person: their name and e-mail. A family book:
-    "Family · <family name>" and "Family book · owner <the active owner's e-mail>" (never a reserved address)."""
+    "Family · <family name>" and "Family book · owner <the active owner's e-mail>" (never a reserved address).
+    Every e-mail goes through `email_view` (identity by default; moderators get it masked)."""
     out: Dict[tuple, tuple] = {}
     if user_ids:
         for r in await fetch_all(select(users.c.id, users.c.name, users.c.email).where(users.c.id.in_(list(user_ids)))):
-            out[(r["id"], None)] = (r["name"], r["email"])
+            out[(r["id"], None)] = (r["name"], email_view(r["email"]))
     if book_ids:
         owner = users.alias("owner_user")
         owner_email = (select(owner.c.email)
@@ -131,15 +133,16 @@ async def _labels(user_ids: Sequence[str], book_ids: Sequence[str]) -> Dict[tupl
         for r in rows:
             if r["kind"] == "family":
                 out[(None, r["id"])] = (f"Family · {r['family_name']}" if r["family_name"] else "Family",
-                                        f"Family book · owner {r['owner_email']}" if r["owner_email"]
+                                        f"Family book · owner {email_view(r['owner_email'])}" if r["owner_email"]
                                         else "Family book · no owner")
             else:  # not written by the app (a personal book's spend is its person's), but labelled sensibly
-                out[(None, r["id"])] = (r["person_name"] or "Personal book", r["person_email"] or "")
+                out[(None, r["id"])] = (r["person_name"] or "Personal book", email_view(r["person_email"]) if r["person_email"] else "")
     return out
 
 
 async def per_user_stats(start: Optional[datetime], end: Optional[datetime], sort_by: str,
-                         skip: int, limit: int) -> List[Dict[str, Any]]:
+                         skip: int, limit: int, *,
+                         email_view: Callable[[str], str] = lambda e: e) -> List[Dict[str, Any]]:
     """One row per spender, ordered by sort_by desc: a person (user_id set, book_id None), a family book's own spend
     (book_id set, user_id None, labelled as its family) and, when there is any, one row for every deleted family's
     spend (both None, user_name "No owner (deleted family or admin Try it)"). Each row has user_name and user_email (see _labels)."""
@@ -166,7 +169,7 @@ async def per_user_stats(start: Optional[datetime], end: Optional[datetime], sor
         return rows
     page_users = [r["user_id"] for r in rows if r["user_id"]]
     page_books = [r["book_id"] for r in rows if r["book_id"]]
-    labels = await _labels(page_users, page_books)
+    labels = await _labels(page_users, page_books, email_view)
     for r in rows:
         key = (r["user_id"], r["book_id"])
         if key == (None, None):

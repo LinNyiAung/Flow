@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 import app_control
 import tunables
 import utils
-from admin_utils import log_admin_action, require_admin_or_super, require_moderator_or_above
+from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
 from notification_service import translate
 from plans.access import effective_plan
 from sql import app_control as app_control_db
@@ -69,7 +69,10 @@ def _changes(before: dict, after: dict) -> str:
 
 @admin_router.get("")
 async def get_app_control(current_admin: dict = Depends(require_moderator_or_above)):
-    return {"settings": app_control.snapshot(),
+    settings = app_control.snapshot()  # a copy: masking it never touches the stored settings
+    role = current_admin.get("role")
+    settings["maintenance"]["testers"] = [email_for(role, e) for e in settings["maintenance"]["testers"]]
+    return {"settings": settings,
             "switches": [{"key": k, "name_en": translate(f"app_switch_{k}", "en")} for k in app_control.SWITCHES]}
 
 

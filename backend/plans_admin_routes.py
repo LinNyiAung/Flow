@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from admin_routes import apply_plan, payment_summary
-from admin_utils import log_admin_action, require_admin_or_super, require_moderator_or_above
+from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
 from plans import store
 from plans.access import effective_plan, is_trial
 from plans.catalog import FEATURES, PLAN_RANK, PLANS, Limit
@@ -203,7 +203,7 @@ def grant_until(user: dict, plan: str, billing: Optional[str], now: datetime) ->
     return base + timedelta(days=365 if billing == "year" else 30)
 
 
-def _request_row(row: dict) -> dict:
+def _request_row(row: dict, role: str = "super_admin") -> dict:
     plan = effective_plan({"subscription_type": row["subscription_type"],
                            "subscription_expires_at": row["subscription_expires_at"]})
     on_trial = plan != "free" and is_trial({"trial_ends_at": row["trial_ends_at"]})
@@ -215,7 +215,7 @@ def _request_row(row: dict) -> dict:
         "id": row["_id"],
         "user_id": row["user_id"],
         "name": row["user_name"],
-        "email": row["user_email"],
+        "email": email_for(role, row["user_email"]),
         "current_plan": plan,
         "is_trial": on_trial,
         # When the trial ends, for "On trial until {date}" in the admin panel; null when the user is not on a trial.
@@ -251,7 +251,7 @@ async def list_upgrade_requests(
 ):
     """Requests in one status (default pending), each with the user's name, email and current effective plan."""
     rows = await requests_db.list_with_users(status_filter, skip, limit)
-    return [_request_row(r) for r in rows]
+    return [_request_row(r, current_admin.get("role")) for r in rows]
 
 
 async def _handle(request_id: str, new_status: str, action: str, current_admin: dict) -> dict:

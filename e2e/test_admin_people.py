@@ -1,0 +1,282 @@
+"""Admin redesign Step 2, Round A: a person (docs/superpowers/specs/2026-12-19-admin-step2-round-a-design.md).
+
+Sections (named on the command line, all by default):
+  mask -- a moderator never gets a full email: masked text everywhere, and the users search only finds an email
+    when the search text is the whole address.
+  clean -- no throwaway users, admins or families are left; keep this section last.
+"""
+import asyncio
+import json
+import os
+import sys
+import uuid
+from datetime import UTC, datetime, timedelta
+
+os.environ.setdefault("E2E_FAKE_AI", "1")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stubenv  # noqa: E402,F401
+from plan_fixture import in_days, plan_fields, set_plan_sql  # noqa: E402
+
+db = __import__("pgcompat").get_db()
+failures = 0
+BASE = "http://127.0.0.1:8765"
+OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl")
+PREFIX = "ap-"
+PW = "secret123"
+
+
+def check(ok, name, detail=""):
+    global failures
+    if not ok:
+        failures += 1
+    print(("[PASS] " if ok else "[BUG] ") + name + (f" -- {detail}" if detail and not ok else ""), flush=True)
+
+
+def _backend_async(coro_fn):
+    """Run backend async code in-process (its DB engine binds to the loop: one asyncio.run per call, a fresh engine)."""
+    async def go():
+        from sql import db as sqldb
+        try:
+            return await coro_fn()
+        finally:
+            await sqldb.dispose_engine()
+    return asyncio.run(go())
+
+
+def _admin(c, role):
+    import admin_utils
+    email, pw = f"{PREFIX}{role}-{uuid.uuid4().hex[:8]}@example.com", "ap-admin-pass-1"
+    aid = str(uuid.uuid4())
+    db.admins.insert_one({"_id": aid, "name": f"ap {role}", "email": email,
+                          "password": admin_utils.get_password_hash(pw), "role": role,
+                          "created_at": datetime.now(UTC), "last_login": None})
+    r = c.post("/api/admin/login", json={"email": email, "password": pw})
+    return {"Authorization": "Bearer " + r.json().get("access_token", "")}, aid
+
+
+def _person(c, made, label, verified=True):
+    """A person with a password (id, email, h: the auth header when verified), its id added to `made`."""
+    email = f"{PREFIX}{label}-{uuid.uuid4().hex[:8]}@example.com"
+    c.post("/api/auth/register", json={"name": label, "email": email, "password": PW})
+    uid = db.users.find_one({"email": email})["_id"]
+    made.append(uid)
+    token = None
+    if verified:
+        db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
+        token = c.post("/api/auth/login", json={"email": email, "password": PW}).json().get("access_token")
+    return {"id": uid, "email": email, "h": {"Authorization": f"Bearer {token}"}}
+
+
+def _cleanup(made_users, made_admins):
+    if made_users:
+        db.sql("DELETE FROM users WHERE id = ANY(%s)", made_users)
+    if made_admins:
+        db.sql("DELETE FROM admins WHERE id = ANY(%s)", made_admins)
+        db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", made_admins)
+
+
+def _detail(r):
+    try:
+        d = r.json().get("detail")
+    except Exception:
+        return None
+    return d if isinstance(d, dict) else {"raw": d}
+
+
+def _add_device(uid, token):
+    db.sql("INSERT INTO user_devices (id, user_id, token, session_expires_at) "
+           "VALUES (%s, %s, %s, now() + interval '30 days')", str(uuid.uuid4()), uid, token)
+
+
+def _pushes_to(token):
+    if not os.path.exists(OUTBOX):
+        return 0
+    n = 0
+    for line in open(OUTBOX, encoding="utf-8"):
+        if '"fcm_send"' in line and json.loads(line).get("token") == token:
+            n += 1
+    return n
+
+
+def _logs(uid, action):
+    return db.sql("SELECT admin_email, details FROM admin_action_logs WHERE target_user_id = %s AND action = %s",
+                  uid, action)
+
+
+# --------------------------------------------------------------------------------------------------------------- mask
+def section_mask():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins, fb_ids, families = [], [], [], []
+    saved_settings = None
+    ah = None
+    try:
+        from admin_utils import MASK, email_for, mask_email
+        check(MASK == "\u2022\u2022\u2022", "mask: MASK is three bullets")
+        pure = {"maung@gmail.com": "ma\u2022\u2022\u2022@gmail.com", "ab@x.com": "a\u2022\u2022\u2022@x.com",
+                "a@x.com": "a\u2022\u2022\u2022@x.com", "Ma.Ung+x@Gmail.COM": "Ma\u2022\u2022\u2022@Gmail.COM",
+                "no-at-sign": "\u2022\u2022\u2022", "": "", None: None}
+        for given, want in pure.items():
+            got = mask_email(given)
+            check(got == want, f"mask: mask_email({given!r}) is {want!r}", repr(got))
+        e = "maung@gmail.com"
+        check(email_for("moderator", e) == mask_email(e) and email_for("admin", e) == e
+              and email_for("super_admin", e) == e and email_for("weird", e) == mask_email(e),
+              "mask: email_for is full for admin and super admin and masked for any other role")
+
+        ah, admin_id = _admin(c, "admin")
+        mh, mod_id = _admin(c, "moderator")
+        made_admins += [admin_id, mod_id]
+        tag = uuid.uuid4().hex[:6]
+        name = f"mk{tag}"
+        p = _person(c, made_users, name)
+        hexpart = p["email"].rsplit("-", 1)[1].split("@")[0]
+
+        def users(h, search):
+            r = c.get("/api/admin/users", headers=h, params={"search": search})
+            return [u["email"] for u in r.json()] if r.status_code == 200 else None
+
+        r = c.get("/api/admin/users", headers=mh, params={"search": name})
+        rows = r.json() if r.status_code == 200 else []
+        check([u["email"] for u in rows] == [mask_email(p["email"])] and p["email"] not in r.text,
+              "mask: a moderator's users list shows the masked email only", f"{r.status_code} {r.text[:200]}")
+        check(users(ah, name) == [p["email"]], "mask: an admin's users list shows the full email")
+
+        check(users(mh, hexpart) == [], "mask: a moderator searching a piece of the email finds nobody",
+              str(users(mh, hexpart)))
+        check(users(ah, hexpart) == [p["email"]], "mask: an admin searching a piece of the email finds the person")
+        check(users(mh, "  " + p["email"].upper() + "  ") == [mask_email(p["email"])],
+              "mask: a moderator searching the whole email (upper case, spaces) finds the person, masked",
+              str(users(mh, "  " + p["email"].upper() + "  ")))
+        check(users(mh, p["email"][:-1]) == [], "mask: the email minus its last character finds nobody (moderator)")
+
+        # Review focus 1: a stored mixed-case address
+        mixed = f"{PREFIX}Ma.Ung+{hexpart}@Gmail.COM"
+        db.sql("UPDATE users SET email = %s WHERE id = %s", mixed, p["id"])
+        want = mask_email(mixed)
+        check(want == "ap\u2022\u2022\u2022@Gmail.COM", "mask: the mixed-case address masks to its first two characters",
+              want)
+        got = users(mh, "  " + mixed.lower() + "  ")
+        check(got == [want], "mask: a moderator searching a mixed-case address with spaces finds it, masked", str(got))
+        got = users(mh, "  " + mixed.upper() + "  ")
+        check(got == [want], "mask: ... in upper case too", str(got))
+        check(users(mh, mixed[:-1]) == [], "mask: the mixed-case address minus one character finds nobody")
+        check(users(ah, mixed[:-1]) == [mixed], "mask: an admin finds it with a piece of it")
+        db.sql("UPDATE users SET email = %s WHERE id = %s", p["email"], p["id"])
+
+        # detail
+        r = c.get(f"/api/admin/users/{p['id']}", headers=mh)
+        check(r.status_code == 200 and r.json()["email"] == mask_email(p["email"]) and p["email"] not in r.text,
+              "mask: a moderator's user detail shows the masked email", f"{r.status_code} {r.text[:200]}")
+        r = c.get(f"/api/admin/users/{p['id']}", headers=ah)
+        check(r.status_code == 200 and r.json()["email"] == p["email"], "mask: an admin's user detail shows the full email")
+
+        # upgrade request
+        r = c.post("/api/plan/upgrade-request", headers=p["h"], json={"plan": "plus"})
+        check(r.status_code == 200, "mask: the person asks for an upgrade", f"{r.status_code} {r.text[:200]}")
+        r = c.get("/api/admin/upgrade-requests", headers=mh)
+        mine = [x for x in (r.json() if r.status_code == 200 else []) if x["user_id"] == p["id"]]
+        check(len(mine) == 1 and mine[0]["email"] == mask_email(p["email"]) and p["email"] not in r.text,
+              "mask: a moderator's upgrade requests carry the masked email", f"{r.status_code} {mine}")
+        r = c.get("/api/admin/upgrade-requests", headers=ah)
+        mine = [x for x in (r.json() if r.status_code == 200 else []) if x["user_id"] == p["id"]]
+        check(len(mine) == 1 and mine[0]["email"] == p["email"], "mask: an admin's upgrade requests carry the full email")
+
+        # feedback
+        fid = str(uuid.uuid4())
+        fb_ids.append(fid)
+        db.sql("INSERT INTO feedback (id, user_id, user_email, user_name, category, message, status) "
+               "VALUES (%s, %s, %s, %s, 'general', 'hello there', 'pending')", fid, p["id"], p["email"], name)
+        r = c.get("/api/admin/feedback", headers=mh, params={"limit": 100})
+        mine = [x for x in (r.json() if r.status_code == 200 else []) if x["id"] == fid]
+        check(len(mine) == 1 and mine[0]["user_email"] == mask_email(p["email"]),
+              "mask: a moderator's feedback list carries the masked email", f"{r.status_code} {mine}")
+        r = c.get("/api/admin/feedback", headers=ah, params={"limit": 100})
+        mine = [x for x in (r.json() if r.status_code == 200 else []) if x["id"] == fid]
+        check(len(mine) == 1 and mine[0]["user_email"] == p["email"], "mask: an admin's feedback list carries the full email")
+
+        # AI usage: a person and a family book they own
+        db.sql("INSERT INTO ai_usage (id, user_id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
+               "VALUES (%s, %s, 'chat', 'gemini', 'm', 1, now())", f"ap-ai-{uuid.uuid4().hex[:10]}", p["id"])
+        set_plan_sql(p["id"], "pro", in_days(30))
+        r = c.post("/api/family", headers=p["h"], json={"name": f"Mask fam {tag}"})
+        fid_family = ((r.json() if r.status_code == 200 else {}).get("family") or {}).get("id")
+        book = (db.sql("SELECT id FROM books WHERE family_id = %s", fid_family) or [{}])[0].get("id") if fid_family else None
+        check(book is not None, "mask: the person creates a family", f"{r.status_code} {r.text[:200]}")
+        if fid_family:
+            families.append(fid_family)
+        if book:
+            db.sql("INSERT INTO ai_usage (id, book_id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
+                   "VALUES (%s, %s, 'weekly_insight', 'gemini', 'm', 1, now())", f"ap-ai-{uuid.uuid4().hex[:10]}", book)
+
+        def usage(h):
+            r = c.get("/api/admin/ai-usage/users", headers=h, params={"limit": 100})
+            return r.json() if r.status_code == 200 else []
+        rows = usage(mh)
+        person_rows = [x for x in rows if x["user_id"] == p["id"]]
+        book_rows = [x for x in rows if x["book_id"] == book] if book else []
+        check(len(person_rows) == 1 and person_rows[0]["user_email"] == mask_email(p["email"]),
+              "mask: a moderator's AI usage row for the person carries the masked email", str(person_rows))
+        check(len(book_rows) == 1 and book_rows[0]["user_email"] == "Family book \u00b7 owner " + mask_email(p["email"]),
+              "mask: ... and the family book's label carries the masked owner email", str(book_rows))
+        rows = usage(ah)
+        person_rows = [x for x in rows if x["user_id"] == p["id"]]
+        book_rows = [x for x in rows if x["book_id"] == book] if book else []
+        check(len(person_rows) == 1 and person_rows[0]["user_email"] == p["email"]
+              and len(book_rows) == 1 and book_rows[0]["user_email"] == "Family book \u00b7 owner " + p["email"],
+              "mask: an admin sees both full", f"{person_rows} {book_rows}")
+
+        # app control testers
+        r = c.get("/api/admin/app-control", headers=ah)
+        saved_settings = r.json()["settings"] if r.status_code == 200 else None
+        if saved_settings is not None:
+            body = json.loads(json.dumps(saved_settings))
+            body["maintenance"]["testers"] = [p["email"]]
+            r = c.put("/api/admin/app-control", headers=ah, json=body)
+            check(r.status_code == 200, "mask: an admin sets a tester", f"{r.status_code} {r.text[:200]}")
+            r = c.get("/api/admin/app-control", headers=mh)
+            testers = r.json()["settings"]["maintenance"]["testers"] if r.status_code == 200 else None
+            check(testers == [mask_email(p["email"])], "mask: a moderator sees the testers masked", str(testers))
+            r = c.get("/api/admin/app-control", headers=ah)
+            testers = r.json()["settings"]["maintenance"]["testers"] if r.status_code == 200 else None
+            check(testers == [p["email"]], "mask: an admin sees the testers in full", str(testers))
+            r = c.get("/api/admin/app-control", headers=mh)
+            again = c.get("/api/admin/app-control", headers=ah).json()["settings"]["maintenance"]["testers"]
+            check(again == [p["email"]], "mask: masking a moderator's copy does not change the stored settings",
+                  str(again))
+    finally:
+        if saved_settings is not None and ah is not None:
+            c.put("/api/admin/app-control", headers=ah, json=saved_settings)
+        if fb_ids:
+            db.sql("DELETE FROM feedback WHERE id = ANY(%s)", fb_ids)
+        for f in families:
+            db.sql("DELETE FROM ai_usage WHERE book_id IN (SELECT id FROM books WHERE family_id = %s)", f)
+            db.sql("DELETE FROM families WHERE id = %s", f)
+        if made_users:
+            db.sql("DELETE FROM ai_usage WHERE user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
+# -------------------------------------------------------------------------------------------------------------- clean
+def section_clean():
+    n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
+    m = db.sql("SELECT count(*) AS n FROM admins WHERE email LIKE %s", PREFIX + "%")[0]["n"]
+    check(n == 0 and m == 0, "clean: no throwaway users or admins are left", f"users {n}, admins {m}")
+
+
+SECTIONS = {"mask": section_mask, "clean": section_clean}
+
+
+def main():
+    wanted = sys.argv[1:] or list(SECTIONS)
+    unknown = [w for w in wanted if w not in SECTIONS]
+    if unknown:
+        print(f"unknown section(s) {unknown}; choose from {list(SECTIONS)}")
+        sys.exit(2)
+    for name in wanted:
+        SECTIONS[name]()
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

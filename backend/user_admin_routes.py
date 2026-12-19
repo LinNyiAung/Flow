@@ -158,7 +158,7 @@ async def update_user_profile(body: ProfileBody, user_id: str = Path(...),
             changes.append(f"default_currency: {old} -> {body.default_currency}")
     if changes:
         await _log(current_admin, "user_profile_updated", user, "; ".join(changes))
-    return await build_user_detail(await users_db.get_user(user_id))
+    return await build_user_detail(await users_db.get_user(user_id), role=current_admin["role"])
 
 
 @admin_router.post("/{user_id}/message")

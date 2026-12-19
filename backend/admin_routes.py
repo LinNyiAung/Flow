@@ -16,6 +16,7 @@ from admin_utils import (
     ADMIN_TOKEN_TTL,
     admin_token_claims,
     create_admin_access_token,
+    email_for,
     initial_admin_password_version,
     get_current_admin,
     get_password_hash,
@@ -694,14 +695,14 @@ async def get_all_users(
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
     users = await users_db.admin_list(search, subscription_type.value if subscription_type else None, skip, limit, now,
-                                      sort, status_filter)
+                                      sort, status_filter, exact_email=current_admin.get("role") == "moderator")
 
     user_list = []
     for user in users:
         user_list.append(UserListResponse(
             id=user["_id"],
             name=user["name"],
-            email=user["email"],
+            email=email_for(current_admin.get("role"), user["email"]),
             subscription_type=SubscriptionType(user.get("subscription_type", "free")),
             effective_plan=SubscriptionType(effective_plan(user, now)),
             subscription_expires_at=user.get("subscription_expires_at"),
@@ -732,11 +733,12 @@ async def get_user_detail(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
-    return await build_user_detail(user)
+    return await build_user_detail(user, role=current_admin.get("role"))
 
 
-async def build_user_detail(user: dict) -> UserDetailResponse:
-    """The detail view of a person (also what the admin actions on a person answer with)."""
+async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
+    """The detail view of a person (also what the admin actions on a person answer with); the e-mail is shown as
+    `role` may see it."""
     user_id = user["_id"]
     # Book counts are the person's personal book (a None id would count every book); chat sessions are the person's.
     book_id = await books_db.personal_book_id(user_id)
@@ -765,7 +767,7 @@ async def build_user_detail(user: dict) -> UserDetailResponse:
     return UserDetailResponse(
         id=user["_id"],
         name=user["name"],
-        email=user["email"],
+        email=email_for(role, user["email"]),
         subscription_type=SubscriptionType(user.get("subscription_type", "free")),
         effective_plan=SubscriptionType(effective_plan(user)),
         subscription_expires_at=user.get("subscription_expires_at"),
@@ -1343,7 +1345,9 @@ async def get_users_ai_usage(
 ):
     """Get AI usage statistics per user (optionally within [start_date, end_date])"""
     try:
-        results = await ai_usage_db.per_user_stats(start_date, end_date, sort_by, skip, limit)
+        role = current_admin.get("role")
+        results = await ai_usage_db.per_user_stats(start_date, end_date, sort_by, skip, limit,
+                                                   email_view=lambda e: email_for(role, e))
 
         user_stats = [
             UserAIUsageStats(
@@ -1582,7 +1586,7 @@ async def get_all_feedback(
             id=fb["_id"],
             user_id=fb["user_id"],
             user_name=fb.get("user_name", "Unknown"),
-            user_email=fb.get("user_email", "Unknown"),
+            user_email=email_for(current_admin.get("role"), fb["user_email"]) if fb.get("user_email") else "Unknown",
             category=fb["category"],
             message=fb["message"],
             rating=fb.get("rating"),
