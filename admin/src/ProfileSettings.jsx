@@ -1,9 +1,12 @@
-import { useState } from 'react';
-import { apiRequest, errorMessage } from './api';
+import { lazy, Suspense, useState } from 'react';
+import { apiRequest, canWrite, errorMessage } from './api';
 import { useNotify } from './ui';
 import { roleLabel } from './adminsShared';
 import { personInitials } from './people';
-import { Button, Card, PageHeader, TextField } from './kit';
+import { Button, Card, PageHeader, Skeleton, TextField } from './kit';
+
+// Loaded when Settings opens for a write role: keeps the main bundle small.
+const TagsSettings = lazy(() => import('./TagsSettings'));
 
 const updateProfile = (token, data) => apiRequest('/api/admin/me', { token, method: 'PUT', body: data });
 const changePassword = (token, data) => apiRequest('/api/admin/change-password', { token, method: 'PUT', body: data });
@@ -92,6 +95,21 @@ const ProfileSettings = ({ token, admin, onUpdateAdmin, onTokenRotated, onLogout
             </div>
           </form>
         </Card>
+
+        {canWrite(admin.role) && (
+          <Suspense
+            fallback={(
+              <Card title="Tags" subtitle="Labels for people. Only admins see them.">
+                <div aria-busy="true" aria-label="Loading tags" className="flex flex-col gap-3">
+                  <Skeleton className="h-5 w-1/3" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              </Card>
+            )}
+          >
+            <TagsSettings token={token} />
+          </Suspense>
+        )}
       </div>
     </div>
   );

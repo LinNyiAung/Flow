@@ -120,10 +120,15 @@ function RequestCard({
             <a href={viberLink(item.viber_number)} className="inline-flex items-center gap-1.5 font-bold break-all">
               <ExternalLink size={14} aria-hidden="true" className="flex-shrink-0" />Viber {item.viber_number}
             </a>
-          ) : (
+          ) : writable ? (
             <a href={`mailto:${encodeURIComponent(item.email)}`} title={item.email} className="inline-flex items-center gap-1.5 font-bold break-all">
               <Mail size={14} aria-hidden="true" className="flex-shrink-0" />No Viber number: email them
             </a>
+          ) : (
+            // A moderator only has the masked email, so there is nothing to write to.
+            <span className="inline-flex items-center gap-1.5 font-bold text-muted break-all">
+              <Mail size={14} aria-hidden="true" className="flex-shrink-0" />No Viber number given
+            </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">

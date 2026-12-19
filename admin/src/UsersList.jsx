@@ -1,12 +1,54 @@
-import { ChevronDown, ChevronRight, Search, Users } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Download, Search, Users } from 'lucide-react';
+import { getTags } from './api';
 import { planLabel, PLAN_TONE } from './planLabels';
 import { fmtCount, fmtUsd } from './numbers';
 import { fmtDay, fmtRelativeDay } from './yangonTime';
-import { personInitials } from './people';
+import { MAX_BULK, personInitials, tagTone } from './people';
+import { useNotify } from './ui';
 import { activeText, aiCostHeading, planEndedNote, plural, usersCountLine } from './usersHelpers';
 import {
-  Badge, Button, Card, DataTable, EmptyState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, cx, inputClass, selectClass,
+  Badge, Button, Card, DataTable, EmptyState, IconButton, PageHeader, ReloadButton, Segmented, Skeleton, Spinner, cx, inputClass, selectClass,
 } from './kit';
+
+// The bulk bar and the export pop-up are only needed once a write role ticks people or presses Download CSV.
+const BulkBar = lazy(() => import('./BulkBar'));
+const ExportDialog = lazy(() => import('./ExportDialog'));
+
+const checkboxClass = 'w-[18px] h-[18px] m-0 flex-shrink-0 accent-jade cursor-pointer';
+
+function BulkBarLoading() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Loading bulk actions"
+      className="fixed z-30 left-3 right-3 bottom-3 rounded-2xl border border-line bg-jade-container px-4 py-3 md:static md:z-auto md:rounded-none md:border-0 md:border-b"
+    >
+      <Skeleton className="h-8 w-48" />
+    </div>
+  );
+}
+
+function ExportLoading() {
+  return (
+    <div role="status" aria-busy="true" aria-label="Loading" className="fixed inset-0 z-[70] flex items-center justify-center bg-[rgba(16,24,21,0.45)]">
+      <span className="rounded-2xl bg-card border border-line p-5 text-jade"><Spinner size={24} /></span>
+    </div>
+  );
+}
+
+// A person's tags as small chips (empty list renders nothing).
+function TagChips({ tags }) {
+  if (!tags || tags.length === 0) return null;
+  return (
+    <>
+      {tags.map((t) => (
+        <Badge key={t.id} tone={tagTone(t.tone)} className="max-w-[140px]"><span className="truncate">{t.name}</span></Badge>
+      ))}
+    </>
+  );
+}
 
 const PLAN_OPTIONS = [
   { value: '', label: 'All plans' },
@@ -65,12 +107,60 @@ const linkFocus = 'focus-visible:outline focus-visible:outline-2 focus-visible:o
 // The Users tab. The Dashboard owns the data and the filters (its loader keys on them); this component only draws
 // them and reports changes. Filters apply at once; the search box is applied by the Dashboard after a short pause.
 export default function UsersList({
-  loading, tabError, users, hasMore, loadingMore, onLoadMore, pageSize,
-  searchQuery, onSearchQuery, onSearchNow,
-  plan, status, sort, onFilters, writable,
+  token, loading, tabError, users, hasMore, loadingMore, onLoadMore, pageSize,
+  searchQuery, onSearchQuery, onSearchNow, appliedSearch,
+  plan, status, tag, sort, onFilters, writable,
   total, filtered, onReload, onClearFilters, onOpenUser,
 }) {
+  const notify = useNotify();
   const count = usersCountLine({ shown: users.length, total, filtered, sort });
+
+  // The tag list (for the Tag filter, the export pop-up and the bulk Tag pop-up). A failure leaves only "Any tag".
+  const [tags, setTags] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    getTags(token).then((data) => { if (!cancelled) setTags(data?.items ?? []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [token]);
+
+  // Ticked people (write roles). The ticks belong to the list they were made on: they are dropped when the search or
+  // a filter changes, and only people still on screen count (a reload can drop rows).
+  const listKey = `${appliedSearch}|${plan}|${status}|${tag}|${sort}`;
+  const [ticks, setTicks] = useState({ key: listKey, ids: [] });
+  const onScreen = useMemo(() => new Set(users.map((u) => u.id)), [users]);
+  const selectedIds = useMemo(
+    () => (writable && ticks.key === listKey ? ticks.ids.filter((id) => onScreen.has(id)) : []),
+    [writable, ticks, listKey, onScreen],
+  );
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const names = useMemo(() => Object.fromEntries(users.map((u) => [u.id, u.name || u.email || u.id])), [users]);
+  const capped = selectedIds.length >= MAX_BULK;
+  const allTicked = users.length > 0 && users.every((u) => selectedSet.has(u.id));
+  const headerBox = useRef(null);
+  useEffect(() => {
+    if (headerBox.current) headerBox.current.indeterminate = selectedIds.length > 0 && !allTicked && !capped;
+  }, [selectedIds.length, allTicked, capped]);
+
+  const tooMany = () => notify('info', `You can tick at most ${MAX_BULK} people for one action.`);
+  const setIds = (next) => setTicks({ key: listKey, ids: next });
+  const toggleOne = (id) => {
+    if (selectedSet.has(id)) { setIds(selectedIds.filter((x) => x !== id)); return; }
+    if (capped) { tooMany(); return; }
+    setIds([...selectedIds, id]);
+  };
+  const toggleAll = () => {
+    if (allTicked || capped) { setIds([]); return; }
+    const next = [...selectedIds, ...users.map((u) => u.id).filter((id) => !selectedSet.has(id))];
+    if (next.length > MAX_BULK) tooMany();
+    setIds(next.slice(0, MAX_BULK));
+  };
+  const finished = ({ done }) => {
+    const gone = new Set(done);
+    setIds(selectedIds.filter((id) => !gone.has(id)));
+    onReload();
+  };
+
+  const [exporting, setExporting] = useState(false);
   // The chips are plan only: "All plans" never reads as on while a status filter is (then no chip is on).
   const chipValue = plan === '' && status !== '' ? null : plan;
   const suspendedOn = status === 'suspended';
@@ -85,7 +175,12 @@ export default function UsersList({
           group="People"
           title="Users"
           description={`Find a person to see their plan, usage and devices${writable ? ', or to change their plan, suspend them or send them a message.' : '.'}`}
-          actions={<ReloadButton onClick={onReload} loading={loading} />}
+          actions={(
+            <>
+              {writable && <Button icon={Download} onClick={() => setExporting(true)}>Download CSV</Button>}
+              <ReloadButton onClick={onReload} loading={loading} />
+            </>
+          )}
         />
       </div>
 
@@ -125,6 +220,10 @@ export default function UsersList({
                 <option value="active">Not suspended</option>
                 <option value="suspended">Suspended</option>
               </FilterSelect>
+              <FilterSelect label="Tag" value={tag} onChange={(e) => onFilters({ tag: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[150px]">
+                <option value="">Any tag</option>
+                {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </FilterSelect>
               <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[190px]">
                 <option value="newest">Newest joined</option>
                 <option value="oldest">Oldest joined</option>
@@ -152,10 +251,19 @@ export default function UsersList({
                     Clear filters
                   </button>
                 )}
+                {writable && (
+                  <Button variant="ghost" size="sm" icon={Download} onClick={() => setExporting(true)} className="ml-auto">Download CSV</Button>
+                )}
               </div>
             </>
           )}
         </div>
+
+        {writable && selectedIds.length > 0 && (
+          <Suspense fallback={<BulkBarLoading />}>
+            <BulkBar token={token} ids={selectedIds} names={names} tags={tags} onClear={() => setIds([])} onFinished={finished} />
+          </Suspense>
+        )}
 
         {firstLoad ? (
           <UsersSkeleton />
@@ -173,6 +281,18 @@ export default function UsersList({
               <DataTable className="min-w-[680px] xl:min-w-[1060px]" aria-label="Users">
                 <thead>
                   <tr>
+                    {writable && (
+                      <th scope="col" className="!w-10 !text-center">
+                        <input
+                          ref={headerBox}
+                          type="checkbox"
+                          aria-label="Select everyone on screen"
+                          checked={allTicked || capped}
+                          onChange={toggleAll}
+                          className={checkboxClass}
+                        />
+                      </th>
+                    )}
                     {['Person', 'Plan', 'Activity', 'Last active'].map((h) => (
                       <th key={h} scope="col">{h}</th>
                     ))}
@@ -188,6 +308,17 @@ export default function UsersList({
                     const label = user.name || user.email || 'user';
                     return (
                       <tr key={user.id}>
+                        {writable && (
+                          <td className="!text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${label}`}
+                              checked={selectedSet.has(user.id)}
+                              onChange={() => toggleOne(user.id)}
+                              className={checkboxClass}
+                            />
+                          </td>
+                        )}
                         <td>
                           <div className="flex items-center gap-2.5 min-w-0">
                             <Avatar name={user.name} email={user.email} />
@@ -198,6 +329,9 @@ export default function UsersList({
                                 </button>
                                 {user.suspended && <Badge tone="red">Suspended</Badge>}
                               </span>
+                              {user.tags?.length > 0 && (
+                                <span className="flex flex-wrap items-center gap-1 my-0.5"><TagChips tags={user.tags} /></span>
+                              )}
                               <span className="text-xs text-muted truncate max-w-[190px] xl:max-w-[260px]">{user.email}</span>
                             </div>
                           </div>
@@ -227,17 +361,26 @@ export default function UsersList({
             </div>
 
             {/* Phones: one card per person (PhoneUsers). */}
-            <ul className="md:hidden list-none m-0 p-3 flex flex-col gap-2.5">
+            <ul className={cx('md:hidden list-none m-0 p-3 flex flex-col gap-2.5', selectedIds.length > 0 && 'pb-24')}>
               {users.map((user) => {
                 const ended = planEndedNote(user, planLabel);
                 const active = activeText(user.last_active) || 'Never active';
                 return (
-                  <li key={user.id}>
+                  <li key={user.id} className="flex items-start gap-2.5">
+                    {writable && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${user.name || user.email || 'user'}`}
+                        checked={selectedSet.has(user.id)}
+                        onChange={() => toggleOne(user.id)}
+                        className={cx(checkboxClass, 'mt-4')}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpenUser(user)}
                       aria-label={`Open ${user.name || user.email || 'user'}`}
-                      className="w-full flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line text-left cursor-pointer min-w-0 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
+                      className="flex-1 flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line text-left cursor-pointer min-w-0 hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Avatar name={user.name} email={user.email} />
@@ -250,6 +393,7 @@ export default function UsersList({
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
                         <PlanBadge user={user} />
                         {user.suspended && <Badge tone="red">Suspended</Badge>}
+                        <TagChips tags={user.tags} />
                         {ended && <span className="text-xs">{ended}</span>}
                         <span className="ml-auto text-right">{active} · AI {fmtUsd(user.ai_cost_month)}</span>
                       </span>
@@ -267,6 +411,18 @@ export default function UsersList({
           </div>
         )}
       </Card>
+
+      {writable && exporting && (
+        <Suspense fallback={<ExportLoading />}>
+          <ExportDialog
+            token={token}
+            filters={{ search: appliedSearch, subscription_type: plan, status, tag }}
+            sort={sort}
+            tags={tags}
+            onClose={() => setExporting(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
