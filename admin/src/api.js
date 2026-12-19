@@ -132,7 +132,7 @@ export async function apiRequest(path, { token, method = 'GET', body, params, au
     const detail = data && typeof data === 'object' ? data.detail : data;
     if (res.status === 401 && auth) {
       notifyUnauthorized();
-      throw new ApiError('Your session has expired. Please sign in again.', 401, detail);
+      throw new ApiError('Your session has ended. Please sign in again.', 401, detail);
     }
     throw new ApiError(formatErrorDetail(detail, `Request failed (${res.status})`), res.status, detail);
   }
@@ -297,6 +297,9 @@ export const stopBill = (token, id, toMonth) =>
 
 export const removeBill = (token, id) => apiRequest(`${MONEY}/bills/${enc(id)}`, { token, method: 'DELETE' });
 
+/** Every rate ever set: [{id, mmk_per_usd, from_month 'YYYY-MM'}]. */
+export const getMoneyRates = (token, signal) => apiRequest(`${MONEY}/rates`, { token, signal });
+
 /** Kyat per $1, from a month ('YYYY-MM'). */
 export const setRate = (token, mmkPerUsd, fromMonth) =>
   apiRequest(`${MONEY}/rates`, { token, method: 'POST', body: { mmk_per_usd: mmkPerUsd, from_month: fromMonth } });
@@ -309,6 +312,10 @@ export const setRate = (token, mmkPerUsd, fromMonth) =>
  */
 export const getTrends = (token, days, signal) =>
   apiRequest('/api/admin/stats/trends', { token, params: { days }, signal });
+
+/** AI usage totals from `start` (an ISO time) on; readable by moderators. Resolves to { total_cost_usd, total_users, ... }. */
+export const getAiUsageStats = (token, start, signal) =>
+  apiRequest('/api/admin/ai-usage/stats', { token, params: { start_date: start }, signal });
 
 // ─── Activity logs (super admin) ──────────────────────────────────────────────
 export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });

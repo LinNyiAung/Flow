@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, User } from 'lucide-react';
 import { searchUsers } from '../api';
-import { matchPages, shortcutLabel } from '../search';
+import { matchPages, shortcutLabel, personSubtitle } from '../search';
 import { planLabel } from '../planLabels';
 import { Badge, cx } from '../kit';
 
@@ -127,13 +127,13 @@ const PaletteBody = ({ token, pages, onClose, onOpenPage, onOpenUser }) => {
           {...common}
           icon={User}
           title={u.name || u.email}
-          subtitle={[u.email, u.suspended ? 'suspended' : ''].filter(Boolean).join(' · ')}
+          subtitle={personSubtitle(u)}
           badge={<Badge tone={PLAN_TONE[plan] || 'grey'}>{planLabel(plan)}</Badge>}
         />
       );
     }
     const p = entry.page;
-    return <Row key={entry.key} {...common} icon={p.icon} title={p.label} subtitle={p.group || undefined} />;
+    return <Row key={entry.key} {...common} icon={p.icon} title={p.label} subtitle={p.group || p.alias || undefined} />;
   };
 
   return (

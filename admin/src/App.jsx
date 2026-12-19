@@ -1,6 +1,5 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
-import AIUsageStats from './AIUsageStats';
 import AISettings from './AISettings';
 import PlansSettings from './PlansSettings';
 import AppControl from './AppControl';
@@ -10,13 +9,10 @@ import KoToePwar from './KoToePwar';
 import Tunables from './Tunables';
 import Overview from './Overview';
 import UsersList from './UsersList';
-import Money from './Money';
 import UpgradeRequests from './UpgradeRequests';
-import AdminLogs from './AdminLogs';
 import FeedbackManagement from './FeedbackManagement';
 import UserDetail from './UserDetail';
 import AppVersions from './AppVersions';
-import Admins from './Admins';
 import ForgotPassword from './ForgotPassword';
 import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
@@ -26,7 +22,7 @@ import {
   apiRequest, errorMessage, onUnauthorized, loadStoredSession, storeSession, clearSession,
   canWrite, isSuperAdmin,
 } from './api';
-import { Button, ErrorState, TextField } from './kit';
+import { Button, ErrorState, NoteBar, Skeleton, TextField } from './kit';
 import { navFor, allPages } from './nav';
 import { shortcutLabel } from './search';
 import { useTheme } from './theme';
@@ -35,6 +31,19 @@ import { BrandMark } from './shell/BrandMark';
 import { Sidebar } from './shell/Sidebar';
 import { PhoneTopBar, PhoneMenu } from './shell/PhoneTopBar';
 import { SearchPalette } from './shell/SearchPalette';
+
+// Pages only some admins open are loaded when first visited, so the main bundle stays smaller.
+const AIUsageStats = lazy(() => import('./AIUsageStats'));
+const Money = lazy(() => import('./Money'));
+const Admins = lazy(() => import('./Admins'));
+const AdminLogs = lazy(() => import('./AdminLogs'));
+
+const PageLoading = () => (
+  <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
+    <Skeleton className="h-8 w-40" />
+    <Skeleton className="h-64 w-full" />
+  </div>
+);
 
 const enc = encodeURIComponent;
 const USERS_PAGE_SIZE = 50;
@@ -49,6 +58,7 @@ const api = {
   getUser: (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}`, { token }),
   getUserStats: (token) => apiRequest('/api/admin/stats/users', { token }),
   getSystemStats: (token) => apiRequest('/api/admin/stats/system', { token }),
+  getFeedbackStats: (token) => apiRequest('/api/admin/feedback/stats', { token }),
 };
 
 
@@ -142,11 +152,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [systemStats, setSystemStats] = useState(null);
   const [usersState, setUsersState] = useState({ key: null, items: [], hasMore: false });
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
-  // Draft inputs vs. filters actually applied to the users query.
+  // The search box text (a draft: it reaches the query after a short pause) vs. the filters actually applied.
   const [searchQuery, setSearchQuery] = useState('');
-  const [subscriptionFilter, setSubscriptionFilter] = useState('');
-  const [sortDraft, setSortDraft] = useState('newest');
-  const [statusDraft, setStatusDraft] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '' });
   const [selectedUser, setSelectedUser] = useState(null);
   const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
@@ -154,6 +161,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [searchOpen, setSearchOpen] = useState(false);    // Ctrl K search
   const notify = useNotify();
   const [pendingRequests, setPendingRequests] = useState(0);  // count shown on the Upgrade Requests sidebar item
+  const [pendingFeedback, setPendingFeedback] = useState(0);  // feedback waiting for review (Feedback sidebar item)
 
   const isSuper = isSuperAdmin(admin.role);
   const writable = canWrite(admin.role);
@@ -177,16 +185,24 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
           return () => { setStats(userStats); setSystemStats(sysStats); };
         }
         case 'users': {
-          const data = await api.getUsers(token, {
-            search: userFilters.search,
-            subscription_type: userFilters.subscription_type,
-            sort: userFilters.sort,
-            status: userFilters.status,
-            skip: 0,
-            limit: USERS_PAGE_SIZE,
-          });
+          // With no filter on, the count line says "of N people": keep N fresh. A failure leaves the last N (or none).
+          const unfiltered = !userFilters.search && !userFilters.subscription_type && !userFilters.status;
+          const [data, freshStats] = await Promise.all([
+            api.getUsers(token, {
+              search: userFilters.search,
+              subscription_type: userFilters.subscription_type,
+              sort: userFilters.sort,
+              status: userFilters.status,
+              skip: 0,
+              limit: USERS_PAGE_SIZE,
+            }),
+            unfiltered ? api.getUserStats(token).catch(() => null) : null,
+          ]);
           const items = Array.isArray(data) ? data : [];
-          return () => setUsersState({ key, items, hasMore: items.length === USERS_PAGE_SIZE });
+          return () => {
+            if (freshStats) setStats(freshStats);
+            setUsersState({ key, items, hasMore: items.length === USERS_PAGE_SIZE });
+          };
         }
         default:
           return null;
@@ -253,29 +269,36 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         if (!cancelled && Number.isFinite(data?.pending_upgrade_requests)) setPendingRequests(data.pending_upgrade_requests);
       })
       .catch(() => {});
+    // Feedback waiting for review (the Feedback sidebar badge); same rule: a failure keeps the last count.
+    api.getFeedbackStats(token)
+      .then((data) => {
+        if (!cancelled && Number.isFinite(data?.pending)) setPendingFeedback(data.pending);
+      })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [token, activeTab, refreshKey, badgeKey]);
 
-  const handleSearch = () => {
-    setUserFilters({ search: searchQuery.trim(), subscription_type: subscriptionFilter, sort: sortDraft, status: statusDraft });
-    reload(); // also re-fetch when the filters didn't change
+  // Search as you type: the text reaches the query 300 ms after the last key, so a request never goes out on every key.
+  // Clearing the box is a change like any other (the list reloads without the search).
+  useEffect(() => {
+    const typed = searchQuery.trim();
+    if (typed === userFilters.search) return undefined;
+    const timer = setTimeout(() => setUserFilters((f) => (f.search === typed ? f : { ...f, search: typed })), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, userFilters.search]);
+
+  // Enter does not wait for the pause.
+  const handleSearchNow = () => {
+    const typed = searchQuery.trim();
+    setUserFilters((f) => (f.search === typed ? f : { ...f, search: typed }));
   };
 
-  // A plan pill applies at once: the same request as pressing Search with that plan chosen.
-  const handlePlanFilter = (plan) => {
-    setSubscriptionFilter(plan);
-    setUserFilters({ search: searchQuery.trim(), subscription_type: plan, sort: sortDraft, status: statusDraft });
-    reload();
-  };
+  // Plan, status and sort apply at once. `patch` holds only what changed.
+  const handleFilters = (patch) => setUserFilters((f) => ({ ...f, ...patch }));
 
-  const handleResetUsers = () => {
-    // All updates batch into one render → exactly one fetch with cleared filters.
+  const handleClearFilters = () => {
     setSearchQuery('');
-    setSubscriptionFilter('');
-    setSortDraft('newest');
-    setStatusDraft('');
-    setUserFilters({ search: '', subscription_type: '', sort: 'newest', status: '' });
-    reload();
+    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '' }));
   };
 
   const loadMoreUsers = async () => {
@@ -321,8 +344,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') {
         e.preventDefault();
-        // Not while a pop-up or confirm box is open (the search itself is the one dialog that may be).
-        const blocked = document.querySelector('[aria-modal="true"]:not([aria-label="Search"])');
+        // Not while a pop-up, confirm box, action menu or limit picker is open (the search itself is the one dialog that may be).
+        const blocked = document.querySelector('[aria-modal="true"]:not([aria-label="Search"]), [role="menu"], [data-popover]');
         if (blocked) return;
         setSearchOpen((open) => !open);
       }
@@ -331,15 +354,16 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // A person opens as a page in the Users tab, wherever the click came from (the list, Ctrl K, an upgrade request).
-  // `from` is the tab the person was opened from; it stays the active tab (so the sidebar keeps showing it), the
+  // A person opens as a page over the tab they were opened from (the Users list, Upgrade requests, AI usage, or Ctrl K,
+  // which opens it over the Users list). `from` stays the active tab (so the sidebar keeps showing it), the
   // breadcrumb names it, and closing the person returns to it as it was.
   // The page scrolls the whole window: remember where the list was, show the person from the top, and put the list
   // back where it was when the person closes.
   const showUser = (user, from = 'users') => {
     // Remember the place only when the person opens over that same list (not from Ctrl K on another page, whose
     // scroll would mean nothing on the list).
-    if (scrollBack.current === null && activeTab === from) scrollBack.current = window.scrollY;
+    if (activeTab !== from) scrollBack.current = null;   // a place saved on another tab means nothing on this one
+    else if (scrollBack.current === null) scrollBack.current = window.scrollY;
     window.scrollTo(0, 0);
     setSelectedUser(user);
     setActiveTab(from);
@@ -364,16 +388,16 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     setUsersState((prev) => ({ ...prev, items: prev.items.map((u) => (u.id === userId ? { ...u, ...merged } : u)) }));
   };
 
-  // Open a user's detail panel from elsewhere (the upgrade requests list) by id.
-  const openUserById = async (userId) => {
-    try { showUser(await api.getUser(token, userId), 'upgrade-requests'); }
+  // Open a user's detail panel from elsewhere (the upgrade requests list, AI usage) by id; `from` is the page to return to.
+  const openUserById = async (userId, from = 'upgrade-requests') => {
+    try { showUser(await api.getUser(token, userId), from); }
     catch (error) { notify('error', errorMessage(error, 'Failed to load the user')); }
   };
 
   const groups = useMemo(() => navFor(admin.role), [admin.role]);
   const pages = useMemo(() => allPages(admin.role), [admin.role]);
   const pageTitle = pages.find((p) => p.id === activeTab)?.label ?? '';
-  const badges = { 'upgrade-requests': pendingRequests };
+  const badges = { 'upgrade-requests': pendingRequests, feedback: pendingFeedback };
 
   const users = usersState.items;
   const usersLoading = activeTab === 'users' && loading;
@@ -396,6 +420,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
       {/* Main Content */}
       <div className="md:ml-[248px] min-w-0 px-4 py-4 md:px-10 md:py-8">
         <div className="max-w-[1240px]">
+        {/* Moderators: one blue note above every page (Settings is theirs to change, so it has none). */}
+        {!writable && activeTab !== 'settings' && <NoteBar className="mb-6" />}
         <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}`} onGoHome={() => handleNavClick('overview')}>
 
         {tabError && !selectedUser && (
@@ -414,7 +440,21 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* AI Usage Tab */}
-        {activeTab === 'ai-usage' && <AIUsageStats token={token} />}
+        {/* It stays mounted (hidden) while a person opened from it is shown, so its dates, sort and loaded rows are kept. */}
+        {activeTab === 'ai-usage' && (
+          <div className={selectedUser ? 'hidden' : undefined}>
+            <Suspense fallback={<PageLoading />}>
+              <AIUsageStats token={token} onOpenUser={(id) => openUserById(id, 'ai-usage')} refreshSignal={refreshKey} />
+            </Suspense>
+          </div>
+        )}
+        {activeTab === 'ai-usage' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role} backLabel="AI usage & costs"
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
+        )}
 
         {/* AI Providers Tab */}
         {activeTab === 'ai' && <AISettings token={token} adminRole={admin.role} />}
@@ -431,7 +471,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* It stays mounted (hidden) while a person opened from it is shown, so its filter and loaded rows are kept. */}
         {activeTab === 'upgrade-requests' && (
           <div className={selectedUser ? 'hidden' : undefined}>
-            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} refreshSignal={refreshKey} />
+            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} pendingCount={pendingRequests} refreshSignal={refreshKey} />
           </div>
         )}
         {activeTab === 'upgrade-requests' && selectedUser && (
@@ -443,7 +483,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Feedback Tab */}
-        {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} />}
+        {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} onChanged={() => setBadgeKey((k) => k + 1)} />}
 
         {/* Users Tab */}
         {activeTab === 'users' && selectedUser && (
@@ -455,19 +495,21 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
         {activeTab === 'users' && !selectedUser && (
           <UsersList
-            writable={writable} loading={usersLoading} tabError={tabError}
-            users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers}
-            searchQuery={searchQuery} onSearchQuery={setSearchQuery}
-            subscriptionFilter={subscriptionFilter} onSubscriptionFilter={handlePlanFilter}
-            sortDraft={sortDraft} onSortDraft={setSortDraft} statusDraft={statusDraft} onStatusDraft={setStatusDraft}
-            onSearch={handleSearch} onReset={handleResetUsers} onOpenUser={openUser} />
+            loading={usersLoading} tabError={tabError}
+            users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
+            searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}
+            plan={userFilters.subscription_type} status={userFilters.status} sort={userFilters.sort} onFilters={handleFilters}
+            writable={writable}
+            total={stats?.total_users ?? null}
+            filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status)}
+            onReload={reload} onClearFilters={handleClearFilters} onOpenUser={openUser} />
         )}
 
         {/* Money Tab */}
-        {activeTab === 'money' && isSuper && <Money token={token} />}
+        {activeTab === 'money' && isSuper && <Suspense fallback={<PageLoading />}><Money token={token} /></Suspense>}
 
         {/* Admins Tab */}
-        {activeTab === 'admins' && isSuper && <Admins token={token} currentAdmin={admin} />}
+        {activeTab === 'admins' && isSuper && <Suspense fallback={<PageLoading />}><Admins token={token} currentAdmin={admin} /></Suspense>}
 
         {/* Settings Tab */}
         {activeTab === 'settings' && (
@@ -475,7 +517,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Logs Tab */}
-        {activeTab === 'logs' && isSuper && <AdminLogs token={token} />}
+        {activeTab === 'logs' && isSuper && <Suspense fallback={<PageLoading />}><AdminLogs token={token} /></Suspense>}
 
         {/* Broadcast Tab */}
         {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}
@@ -502,7 +544,7 @@ export default function AdminApp() {
   useEffect(() => onUnauthorized(() => {
     setSession({ token: null, admin: null });
     setVerifiedToken(null);
-    setNotice('Your session has expired. Please sign in again.');
+    setNotice('Your session has ended. Please sign in again.');
   }), []);
 
   // Validate a stored token on load and refresh the cached admin profile/role.

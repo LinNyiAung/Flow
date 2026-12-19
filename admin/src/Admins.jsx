@@ -1,9 +1,14 @@
-import { useState, useEffect } from 'react';
-import { Shield, Crown, Trash2, KeyRound, Users } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { ChevronDown, Trash2, Users, UserPlus } from 'lucide-react';
 import { apiRequest, errorMessage, changeAdminRole, sendAdminResetCode, ApiError } from './api';
 import { useConfirm, useNotify } from './ui';
+import { fmtDay, fmtWhen } from './yangonTime';
 import {
-  Badge, Button, Card, DataTable, EmptyState, ErrorState, Modal, PageHeader, Skeleton, TextField, cx, errorClass, labelClass, selectClass,
+  ROLE_LABELS, ROLE_RANK, ROLE_TONE, adminCountText, createFormProblem, roleLabel,
+} from './adminsShared';
+import { personInitials } from './people';
+import {
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, PageHeader, ReloadButton, SelectField, Skeleton, TextField, cx, errorClass, selectClass,
 } from './kit';
 
 const enc = encodeURIComponent;
@@ -13,47 +18,45 @@ const getAdmins = (token) => apiRequest('/api/admin/admins', { token });
 const createAdmin = (token, data) => apiRequest('/api/admin/admins', { token, method: 'POST', body: data });
 const deleteAdmin = (token, adminId) => apiRequest(`/api/admin/admins/${enc(adminId)}`, { token, method: 'DELETE' });
 
-const ROLE_LABELS = { super_admin: 'Super admin', admin: 'Admin', moderator: 'Moderator' };
-const ROLE_RANK = { super_admin: 3, admin: 2, moderator: 1 };
-const ROLE_TONE = { super_admin: 'gold', admin: 'jade', moderator: 'blue' };
-const roleLabel = (role) => ROLE_LABELS[role] || String(role || '');
 const RESET_REASONS = {
   recent: 'a code was sent a moment ago',
   hourly_limit: 'too many codes were sent in the last hour',
   locked: 'the account is locked after wrong codes',
 };
-const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
-const fmtLastLogin = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never');
-const fmtCreated = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
-const CREATE_ROLES = [
-  { value: 'moderator', label: 'Moderator', desc: 'Read-only access' },
-  { value: 'admin', label: 'Admin', desc: 'Full access' },
-  { value: 'super_admin', label: 'Super Admin', desc: 'All privileges' },
-];
+const lastSignIn = (iso) => (iso ? fmtWhen(iso) : 'Never');
 
-/** The first reason the create-admin form can't be sent yet, or null when it can. */
-const createFormProblem = (form) => {
-  if (!form.name.trim() || !form.email.trim() || !form.password.trim()) return 'Please fill in all fields';
-  if (form.password.length < 8) return 'Password must be at least 8 characters';
-  return null;
-};
-
-function Avatar({ name }) {
+function Avatar({ name, email }) {
   return (
-    <span aria-hidden="true" className="flex-shrink-0 w-9 h-9 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-xs font-extrabold">
-      {(name || '?').charAt(0).toUpperCase()}
+    <span aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-jade-container text-jade inline-flex items-center justify-center text-[11px] font-extrabold">
+      {personInitials(name, email)}
     </span>
+  );
+}
+
+/** Name (with a "You" pill for your own row) over the email. */
+function AdminCell({ adm, own }) {
+  return (
+    <div className="flex items-center gap-2.5 min-w-0">
+      <Avatar name={adm.name} email={adm.email} />
+      <div className="flex flex-col gap-px min-w-0">
+        <span className="font-bold text-ink flex flex-wrap items-center gap-1.5 min-w-0 break-words">
+          {adm.name}
+          {own && <Badge tone="grey">You</Badge>}
+        </span>
+        <span className="text-xs text-muted break-all">{adm.email}</span>
+      </div>
+    </div>
   );
 }
 
 const Admins = ({ token, currentAdmin }) => {
   const [refreshKey, setRefreshKey] = useState(0);
   const [list, setList] = useState({ key: null, items: [], error: null });
-  const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState(EMPTY_ADMIN_FORM);
   const [touched, setTouched] = useState(false); // the admin has typed in the form
   const [creating, setCreating] = useState(false);
+  const formRef = useRef(null);
   const askConfirm = useConfirm();
   const notify = useNotify();
 
@@ -69,17 +72,18 @@ const Admins = ({ token, currentAdmin }) => {
       .catch((err) => {
         if (cancelled) return;
         console.error('Error loading data:', err);
-        setList({ key: refreshKey, items: [], error: errorMessage(err, 'Failed to load data') });
+        // A failed reload keeps the people already on screen, so a role change in flight is not hidden.
+        setList((l) => ({ key: refreshKey, items: l.items, error: errorMessage(err, 'Failed to load data') }));
       });
     return () => { cancelled = true; };
   }, [token, refreshKey]);
 
   const reload = () => setRefreshKey((k) => k + 1);
 
-  const openCreate = () => {
-    setForm(EMPTY_ADMIN_FORM);
-    setTouched(false);
-    setShowCreate(true);
+  // The header's "Add admin" takes you to the form below.
+  const goToForm = () => {
+    formRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    document.getElementById('admin-add-name')?.focus({ preventScroll: true });
   };
 
   const editForm = (patch) => {
@@ -89,13 +93,16 @@ const Admins = ({ token, currentAdmin }) => {
 
   const problem = createFormProblem(form);
 
-  const handleCreate = async () => {
+  const handleCreate = async (e) => {
+    e.preventDefault();
     if (problem) { setTouched(true); return; }
     setCreating(true);
+    const sent = form;
     try {
-      await createAdmin(token, form);
-      notify('success', `Admin ${form.email} created.`);
-      setShowCreate(false);
+      await createAdmin(token, sent);
+      notify('success', `Admin ${sent.email} created.`);
+      setForm(EMPTY_ADMIN_FORM);
+      setTouched(false);
       reload();
     } catch (err) {
       notify('error', errorMessage(err, 'Failed to create admin'));
@@ -106,9 +113,9 @@ const Admins = ({ token, currentAdmin }) => {
 
   const handleDelete = async (adm) => {
     const done = await askConfirm({
-      title: `Delete admin ${adm.email}?`,
-      message: 'They can no longer sign in to the panel.',
-      confirmLabel: 'Delete',
+      title: `Remove ${adm.name} as an admin?`,
+      message: `${adm.email} can no longer sign in to this panel. Their past actions stay in the Activity log.`,
+      confirmLabel: 'Remove admin',
       tone: 'danger',
       errorText: 'Failed to delete admin',
       run: async () => {
@@ -164,34 +171,45 @@ const Admins = ({ token, currentAdmin }) => {
   const roleCell = (adm, own) => (own ? (
     <Badge tone={ROLE_TONE[adm.role] || 'grey'}>{roleLabel(adm.role)}</Badge>
   ) : (
-    <select value={adm.role} onChange={(e) => handleRoleChange(adm, e.target.value)} aria-label={`Role of ${adm.email}`}
-      className={cx(selectClass, '!h-8 !w-auto !text-[13px] !font-semibold cursor-pointer')}>
-      {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>
+    <div className="relative inline-block">
+      <label htmlFor={`role-${adm.id}`} className="sr-only">Role for {adm.name}</label>
+      <select id={`role-${adm.id}`} value={adm.role} onChange={(e) => handleRoleChange(adm, e.target.value)}
+        className={cx(selectClass, '!h-8 !w-auto !text-[13px] !font-semibold cursor-pointer')}>
+        {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+    </div>
   ));
 
   const actionCell = (adm, own) => (!own ? (
     <>
-      <Button size="sm" icon={KeyRound} onClick={() => handleSendCode(adm)}>Send reset code</Button>
-      <Button size="sm" variant="danger" icon={Trash2} onClick={() => handleDelete(adm)}>Delete</Button>
+      <Button size="sm" onClick={() => handleSendCode(adm)}>Send reset code</Button>
+      <IconButton size="sm" icon={Trash2} label={`Delete ${adm.name}`} onClick={() => handleDelete(adm)} className="!text-red" />
     </>
   ) : (
-    <span className="text-[13px] text-muted font-medium">Current User</span>
+    <span className="text-[13px] text-muted font-medium">Your account</span>
   ));
 
+  const shown = !(list.error && !loading && admins.length === 0);
+
   return (
-    <>
-      <div className="animate-slideIn flex flex-col gap-6">
-        <PageHeader
-          group="Owner"
-          title="Admins"
-          description="Manage administrator accounts and permissions"
-          actions={<Button variant="primary" icon={Shield} onClick={openCreate}>Create New Admin</Button>}
-        />
+    <div className="animate-slideIn flex flex-col gap-6">
+      <PageHeader
+        group="Owner"
+        title="Admins"
+        description="Who can use this panel and what they are allowed to change."
+        actions={(
+          <>
+            <Button variant="primary" icon={UserPlus} onClick={goToForm}>Add admin</Button>
+            <ReloadButton onClick={reload} loading={loading} />
+          </>
+        )}
+      />
 
-        {list.error && !loading && <ErrorState title={list.error} onRetry={reload} />}
+      {list.error && !loading && <ErrorState title={list.error} onRetry={reload} />}
 
-        <Card padded={false} className={list.error && !loading && admins.length === 0 ? 'hidden' : undefined}>
+      {shown && (
+        <Card title="Admins" subtitle={adminCountText(admins.length) || undefined} padded={false}>
           {loading && admins.length === 0 ? (
             <div aria-busy="true" aria-label="Loading admins" className="flex flex-col gap-3 p-5">
               <Skeleton className="h-4 w-1/3" />
@@ -199,19 +217,18 @@ const Admins = ({ token, currentAdmin }) => {
               <Skeleton className="h-4 w-1/2" />
             </div>
           ) : admins.length === 0 ? (
-            !list.error && <div className="p-4"><EmptyState icon={Users} title="No admins found" /></div>
+            <div className="p-4 pt-0"><EmptyState icon={Users} title="No admins found" /></div>
           ) : (
             <>
-              <div className="hidden md:block">
-                <DataTable minWidth={900} aria-label="Admins">
+              <div className="hidden md:block border-t border-line">
+                <DataTable minWidth={860} aria-label="Admins">
                   <thead>
                     <tr>
                       <th scope="col">Admin</th>
-                      <th scope="col">Email</th>
                       <th scope="col">Role</th>
-                      <th scope="col">Last Login</th>
-                      <th scope="col">Created</th>
-                      <th scope="col" className="!text-right">Actions</th>
+                      <th scope="col">Last sign-in</th>
+                      <th scope="col">Added</th>
+                      <th scope="col" className="!text-right"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -219,19 +236,10 @@ const Admins = ({ token, currentAdmin }) => {
                       const own = adm.id === currentAdmin.id;
                       return (
                         <tr key={adm.id}>
-                          <td>
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <Avatar name={adm.name} />
-                              <span className="font-bold text-ink flex items-center gap-1.5 min-w-0 break-words">
-                                {adm.name}
-                                {adm.role === 'super_admin' && <Crown size={15} aria-label="Super admin" className="text-gold flex-shrink-0" />}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="break-all">{adm.email}</td>
+                          <td><AdminCell adm={adm} own={own} /></td>
                           <td>{roleCell(adm, own)}</td>
-                          <td className="whitespace-nowrap">{fmtLastLogin(adm.last_login)}</td>
-                          <td className="whitespace-nowrap">{fmtCreated(adm.created_at)}</td>
+                          <td className="whitespace-nowrap">{lastSignIn(adm.last_login)}</td>
+                          <td className="whitespace-nowrap">{fmtDay(adm.created_at)}</td>
                           <td><div className="flex items-center justify-end gap-2">{actionCell(adm, own)}</div></td>
                         </tr>
                       );
@@ -241,25 +249,18 @@ const Admins = ({ token, currentAdmin }) => {
               </div>
 
               {/* Phones: one card per admin (PhoneAdmins). */}
-              <ul className="md:hidden list-none m-0 p-3 flex flex-col gap-2.5">
+              <ul className="md:hidden list-none m-0 p-3 flex flex-col gap-2.5 border-t border-line">
                 {admins.map((adm) => {
                   const own = adm.id === currentAdmin.id;
                   return (
                     <li key={adm.id} className="flex flex-col gap-3 p-3.5 rounded-[14px] bg-card border border-line min-w-0">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar name={adm.name} />
-                        <div className="flex flex-col gap-px min-w-0 flex-1">
-                          <span className="font-bold text-ink flex items-center gap-1.5 min-w-0 break-words">
-                            {adm.name}
-                            {adm.role === 'super_admin' && <Crown size={15} aria-label="Super admin" className="text-gold flex-shrink-0" />}
-                          </span>
-                          <span className="text-xs text-muted break-all">{adm.email}</span>
-                        </div>
+                      <div className="flex items-start justify-between gap-2.5 min-w-0">
+                        <AdminCell adm={adm} own={own} />
                         {roleCell(adm, own)}
                       </div>
                       <div className="text-xs text-muted flex flex-wrap gap-x-3 gap-y-1">
-                        <span>Last login {fmtLastLogin(adm.last_login)}</span>
-                        <span>Created {fmtCreated(adm.created_at)}</span>
+                        <span>Last sign-in {lastSignIn(adm.last_login)}</span>
+                        <span>Added {fmtDay(adm.created_at)}</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">{actionCell(adm, own)}</div>
                     </li>
@@ -269,48 +270,51 @@ const Admins = ({ token, currentAdmin }) => {
             </>
           )}
         </Card>
-      </div>
+      )}
 
-      {showCreate && (
-        <Modal
-          title="Create New Admin"
-          size="sm"
-          closeOnBackdrop={false}
-          onClose={() => { if (!creating) setShowCreate(false); }}
-          footer={(
-            <>
-              <Button onClick={() => setShowCreate(false)} disabled={creating}>Cancel</Button>
-              <Button variant="primary" icon={Shield} onClick={handleCreate} busy={creating} disabled={!!problem}>
-                {creating ? 'Creating...' : 'Create Admin'}
-              </Button>
-            </>
-          )}
-        >
-          {[{ label: 'Full Name', field: 'name', type: 'text', placeholder: 'Enter admin name...' },
-            { label: 'Email Address', field: 'email', type: 'email', placeholder: 'Enter admin email...' },
-            { label: 'Password', field: 'password', type: 'password', placeholder: 'Minimum 8 characters...' }].map(({ label, field, type, placeholder }) => (
-            <TextField key={field} label={label} type={type} value={form[field]} placeholder={placeholder}
-              onChange={(e) => editForm({ [field]: e.target.value })} />
-          ))}
-          <div className="flex flex-col gap-1.5">
-            <span className={labelClass}>Role</span>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {CREATE_ROLES.map((role) => (
-                <button key={role.value} type="button" onClick={() => editForm({ role: role.value })} aria-pressed={form.role === role.value}
-                  className={cx(
-                    'p-3 rounded-xl border text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade',
-                    form.role === role.value ? 'border-jade bg-jade-container text-jade' : 'border-outline bg-card text-body hover:bg-hover',
-                  )}>
-                  <div className="text-sm font-bold mb-0.5">{role.label}</div>
-                  <div className="text-xs opacity-80">{role.desc}</div>
-                </button>
+      <div className="flex flex-wrap items-start gap-4">
+        <div className="flex-[2_1_520px] min-w-0">
+          <Card title="Add an admin" subtitle="They can change the password after they sign in." id="add-admin">
+            <form ref={formRef} onSubmit={handleCreate} noValidate className="flex flex-col gap-4">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-4">
+                <TextField id="admin-add-name" label="Full name" type="text" placeholder="Phyo Wai" value={form.name} disabled={creating}
+                  autoComplete="off" onChange={(e) => editForm({ name: e.target.value })} />
+                <TextField label="Email" type="email" placeholder="name@pahtama.com" value={form.email} disabled={creating}
+                  autoComplete="off" onChange={(e) => editForm({ email: e.target.value })} />
+                <TextField label="Temporary password" type="password" placeholder="At least 8 characters" value={form.password} disabled={creating}
+                  autoComplete="new-password" onChange={(e) => editForm({ password: e.target.value })} />
+                <SelectField label="Role" value={form.role} disabled={creating} onChange={(e) => editForm({ role: e.target.value })}>
+                  {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </SelectField>
+              </div>
+              {touched && problem && <p role="alert" className={`m-0 ${errorClass}`}>{problem}</p>}
+              <div>
+                <Button type="submit" variant="primary" icon={UserPlus} busy={creating} disabled={!!problem}>
+                  {creating ? 'Adding...' : 'Add admin'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+        <div className="flex-[1_1_300px] min-w-0">
+          <Card title="What each role can do">
+            <div className="flex flex-col gap-3 min-w-0">
+              {[
+                ['moderator', 'Sees everything except the Owner pages. Cannot change anything except their own account.'],
+                ['admin', 'Can change users, plans, texts and app settings.'],
+                ['super_admin', 'Everything, plus Money, Admins and the Activity log.'],
+              ].map(([role, text]) => (
+                <div key={role} className="flex gap-2.5 items-start">
+                  <Badge tone={ROLE_TONE[role]} className="flex-shrink-0">{roleLabel(role)}</Badge>
+                  <span className="text-[13px] leading-[1.45] text-body">{text}</span>
+                </div>
               ))}
             </div>
-          </div>
-          {touched && problem && <p role="alert" className={`m-0 ${errorClass}`}>{problem}</p>}
-        </Modal>
-      )}
-    </>
+            <p className="m-0 text-[13px] font-medium leading-normal text-muted">Change someone&rsquo;s role from the Role box in the list above.</p>
+          </Card>
+        </div>
+      </div>
+    </div>
   );
 };
 

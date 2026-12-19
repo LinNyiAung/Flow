@@ -1,0 +1,43 @@
+import { describe, it, expect } from 'vitest';
+import { actionName, actionTone, groupByDay } from './activityShared';
+
+// 18 Dec 2026, 12:00 in Yangon (UTC+6:30) is 05:30 UTC.
+const NOW = new Date('2026-12-18T05:30:00Z');
+
+describe('actionName', () => {
+  it('uses the log names', () => {
+    expect(actionName('plans_update')).toBe('Plans changed');
+    expect(actionName('user_suspended')).toBe('User suspended');
+  });
+  it('falls back to plain words', () => {
+    expect(actionName('something_new_happened')).toBe('Something new happened');
+    expect(actionName('')).toBe('');
+    expect(actionName(null)).toBe('');
+  });
+});
+
+describe('groupByDay', () => {
+  it('groups runs of one day and keeps the order', () => {
+    const rows = [
+      { id: 1, timestamp: '2026-12-18T05:00:00Z' },
+      { id: 2, timestamp: '2026-12-18T01:00:00Z' },
+      { id: 3, timestamp: '2026-12-17T05:00:00Z' },
+    ];
+    const g = groupByDay(rows, NOW);
+    expect(g.map((x) => x.heading)).toEqual(['Today, 18 December', 'Yesterday, 17 December']);
+    expect(g[0].rows.map((r) => r.id)).toEqual([1, 2]);
+  });
+  it('copes with nothing', () => {
+    expect(groupByDay([], NOW)).toEqual([]);
+    expect(groupByDay(undefined, NOW)).toEqual([]);
+  });
+});
+
+describe('actionTone', () => {
+  it('marks removals and refusals red', () => {
+    expect(actionTone('deleted_user')).toBe('red');
+    expect(actionTone('admin_login_failed')).toBe('red');
+    expect(actionTone('plans_update')).toBe('jade');
+    expect(actionTone(undefined)).toBe('jade');
+  });
+});

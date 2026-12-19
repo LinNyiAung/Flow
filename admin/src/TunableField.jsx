@@ -1,75 +1,89 @@
+import { useState } from 'react';
 import { AlertCircle, AlertTriangle, RotateCcw } from 'lucide-react';
-import { Badge, Button, inputClass } from './kit';
-import { currenciesOf, allowedText, formatValue, timeOptions } from './tunablesShared';
+import { Badge, Button, SelectField, TextField } from './kit';
+import { currenciesOf, allowedText, formatValue, timeOptions, fmtClock, groupDigits, unitSuffix } from './tunablesShared';
 
-/** One setting: label, note, input by kind, default / allowed text, and "Use default". */
-const TunableField = ({ setting: s, draft, onChange, disabled, error, serverNow, changed, canReset, onUseDefault }) => {
+// An amount box shows its number with thousands separators ("150,000") until it is focused, then the plain text.
+const AmountBox = ({ id, code, label, value, disabled, invalid, onChange, suffix }) => {
+  const [focused, setFocused] = useState(false);
+  return (
+    <TextField id={id} label={code.toUpperCase()} aria-label={label} suffix={suffix} inputMode="decimal"
+      value={focused ? value : groupDigits(value)} disabled={disabled} aria-invalid={invalid}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      onChange={(e) => onChange(e.target.value)} />
+  );
+};
+
+/** One setting: label, note, "Default / Allowed" line on the left; the box (with its unit inside) and "Use default" on the right. */
+const TunableField = ({ setting: s, draft, onChange, disabled, readOnly, error, serverNow, changed, canReset, onUseDefault }) => {
   const id = `tunable-${s.key}`;
   const invalid = !!error;
 
   let input;
   if (s.kind === 'amounts') {
     input = (
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(136px,1fr))] gap-3 flex-1 min-w-0">
         {currenciesOf(s).map(({ code: c }) => (
-          <div key={c} className="min-w-0">
-            <label htmlFor={`${id}-${c}`} className="block text-[11px] font-bold text-body mb-1">{c.toUpperCase()}</label>
-            <input id={`${id}-${c}`} type="number" inputMode="decimal" min={0} step="any" value={draft[c] ?? ''} disabled={disabled}
-              aria-invalid={invalid} onChange={(e) => onChange({ ...draft, [c]: e.target.value })} className={inputClass} />
-          </div>
+          <AmountBox key={c} id={`${id}-${c}`} code={c} label={`${s.label}, ${c.toUpperCase()}`} value={draft[c] ?? ''}
+            disabled={disabled} invalid={invalid} suffix={unitSuffix(s, c)} onChange={(v) => onChange({ ...draft, [c]: v })} />
         ))}
       </div>
     );
   } else if (s.kind === 'time') {
-    input = (
-      <select id={id} value={draft} disabled={disabled} aria-invalid={invalid}
-        onChange={(e) => onChange(e.target.value)} className={`${inputClass} md:max-w-[12rem]`}>
-        {timeOptions(s).map((t) => <option key={t} value={t}>{t}</option>)}
-      </select>
+    input = readOnly ? (
+      <span className="text-sm font-semibold text-ink">{fmtClock(draft)}</span>
+    ) : (
+      <SelectField id={id} aria-label={s.label} value={draft} disabled={disabled} aria-invalid={invalid}
+        onChange={(e) => onChange(e.target.value)} className="flex-1">
+        {timeOptions(s).map((t) => <option key={t} value={t}>{fmtClock(t)}</option>)}
+      </SelectField>
     );
   } else if (s.kind === 'day_list') {
     input = (
-      <input id={id} type="text" inputMode="numeric" placeholder="14, 7, 3, 1" value={draft} disabled={disabled}
-        aria-invalid={invalid} onChange={(e) => onChange(e.target.value)} className={`${inputClass} md:max-w-xs`} />
+      <TextField id={id} aria-label={s.label} inputMode="numeric" placeholder="14, 7, 3, 1" value={draft} disabled={disabled}
+        aria-invalid={invalid} onChange={(e) => onChange(e.target.value)} className="flex-1" />
     );
   } else {
     input = (
-      <input id={id} type="number" inputMode="decimal" min={s.min} max={s.max} step={s.kind === 'number' ? 0.1 : 1}
-        value={draft} disabled={disabled} aria-invalid={invalid}
-        onChange={(e) => onChange(e.target.value)} className={`${inputClass} md:max-w-[12rem]`} />
+      <TextField id={id} aria-label={s.label} inputMode="decimal" value={draft} disabled={disabled} suffix={unitSuffix(s)}
+        aria-invalid={invalid} onChange={(e) => onChange(e.target.value)} className="flex-1" />
     );
   }
 
   return (
-    <div className="p-5 border-b border-line-soft last:border-b-0">
-      <div className="flex items-center gap-2 mb-1 flex-wrap">
-        <label htmlFor={s.kind === 'amounts' ? `${id}-${currenciesOf(s)[0]?.code}` : id} className="text-sm font-extrabold text-ink">{s.label}</label>
-        {changed && <Badge tone="gold">Changed</Badge>}
+    <div className="flex flex-wrap items-start gap-x-6 gap-y-3 p-5 border-b border-line-soft last:border-b-0">
+      <div className="flex-[1_1_300px] min-w-0 flex flex-col gap-1">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-bold text-ink">{s.label}</span>
+          {changed && <Badge tone="gold">Changed</Badge>}
+        </div>
+        {s.note && <span className="text-[13px] leading-normal text-muted">{s.note}</span>}
+        <span className="text-xs text-muted">
+          Default: <b className="font-bold text-body">{formatValue(s, s.default)}</b> · Allowed: {allowedText(s)}
+        </span>
       </div>
-      {s.note && <div className="text-xs text-muted mb-3">{s.note}</div>}
-      {!s.note && <div className="mb-2" />}
-      {input}
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
-        <span><b className="font-bold text-body">Default: </b>{formatValue(s, s.default)}</span>
-        <span><b className="font-bold text-body">Allowed: </b>{allowedText(s)}</span>
-        {canReset && (
-          <Button size="sm" variant="ghost" icon={RotateCcw} onClick={onUseDefault}>
-            Use default
-          </Button>
+      <div className="flex-[1_1_300px] max-w-[440px] min-w-0 flex flex-col gap-2">
+        <div className="flex flex-wrap items-end gap-2">
+          {input}
+          {canReset && (
+            <Button size="sm" variant="ghost" icon={RotateCcw} onClick={onUseDefault} disabled={disabled}>
+              Use default
+            </Button>
+          )}
+        </div>
+        {serverNow && (
+          <div className="flex items-start gap-1.5 text-xs text-gold">
+            <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
+            <span className="min-w-0 break-words">On the server now: {serverNow}</span>
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="flex items-start gap-1.5 text-xs text-red">
+            <AlertCircle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
+            <span className="min-w-0 break-words">{error}</span>
+          </div>
         )}
       </div>
-      {serverNow && (
-        <div className="mt-2 flex items-start gap-1.5 text-xs text-gold">
-          <AlertTriangle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
-          <span className="min-w-0 break-words">On the server now: {serverNow}</span>
-        </div>
-      )}
-      {error && (
-        <div role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-red">
-          <AlertCircle size={14} aria-hidden="true" className="flex-shrink-0 mt-px" />
-          <span className="min-w-0 break-words">{error}</span>
-        </div>
-      )}
     </div>
   );
 };
