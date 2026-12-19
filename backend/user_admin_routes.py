@@ -188,26 +188,33 @@ async def update_user_profile(body: ProfileBody, user_id: str = Path(...),
 async def message_user(body: MessageBody, user_id: str = Path(...),
                        current_admin: dict = Depends(require_admin_or_super)):
     user = await _person(user_id)
+    sent = await send_person_message(current_admin, user, body.title, body.message, body.notification_type)
+    return {"devices": sent}
+
+
+async def send_person_message(admin: dict, user: dict, title: str, message: str, notification_type: str) -> int:
+    """Store a notice for the person, push it to their devices and log it; the number of devices reached. 409
+    `user_suspended` for a suspended person. Used by the single message route and the bulk action."""
     if is_suspended(user):
         raise _conflict("user_suspended", "This person is suspended. Unsuspend them first.")
+    user_id = user["_id"]
     now = datetime.now(UTC)
     await notifications_db.insert_many([{
-        "_id": str(uuid.uuid4()), "user_id": user_id, "type": body.notification_type, "title": body.title,
-        "message": body.message, "currency": None, "created_at": now, "is_read": False,
+        "_id": str(uuid.uuid4()), "user_id": user_id, "type": notification_type, "title": title,
+        "message": message, "currency": None, "created_at": now, "is_read": False,
     }])
     # The notification is stored: a push that fails must not make this a 500 (the admin would send it twice).
     sent = 0
     try:
         tokens = await devices_db.active_tokens(user_id, now)
         if tokens:
-            result = await run_in_threadpool(send_push, tokens, body.title, body.message,
-                                             {"type": body.notification_type})
+            result = await run_in_threadpool(send_push, tokens, title, message, {"type": notification_type})
             sent = result.get("success", 0)
             await devices_db.delete_tokens(result.get("unregistered") or [])
     except Exception as e:
         logger.warning(f"Could not push the admin message: {e}")
-    await _log(current_admin, "user_message_sent", user, body.title)
-    return {"devices": sent}
+    await _log(admin, "user_message_sent", user, title)
+    return sent
 
 
 _NOT_SENT = {

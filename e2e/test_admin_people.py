@@ -7,6 +7,8 @@ Sections (named on the command line, all by default):
   fix -- the "Fix it" tools: release a stuck report, write the weekly insight again, send a plan refresh.
   notes -- private notes on a person: who reads, adds, edits and deletes, and what the logs hold.
   tags -- tags on people: the tag list and its management, a person's tags, the list filter and the logs.
+  bulk -- one action on several ticked people: messages, plan gifts, extensions and tags; who fails and why.
+  csv -- the users list as a CSV file and the matching-people count, with the list's own filters.
   clean -- no throwaway users, admins or families are left; keep this section last.
 """
 import asyncio
@@ -965,6 +967,226 @@ def section_tags():
         _cleanup(made_users, made_admins)
 
 
+# -------------------------------------------------------------------------------------------------------------- bulk
+def _plan_now(uid):
+    r = db.sql("SELECT subscription_type, subscription_expires_at FROM user_plan_now WHERE user_id = %s", uid)
+    return r[0] if r else {}
+
+
+def _bulk(c, h, ids, action, **extra):
+    return c.post("/api/admin/users/bulk", headers=h, json={"user_ids": ids, "action": action, **extra})
+
+
+def section_bulk():
+    import calendar
+    import httpx
+    from zoneinfo import ZoneInfo
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        ah, a_id = _admin(c, "admin")
+        mh, m_id = _admin(c, "moderator")
+        made_admins += [a_id, m_id]
+        a_email = db.sql("SELECT email FROM admins WHERE id = %s", a_id)[0]["email"]
+        a = _person(c, made_users, "bulka")
+        b = _person(c, made_users, "bulkb")
+        s = _person(c, made_users, "bulks")
+        db.sql("UPDATE users SET suspended_at = now() WHERE id = %s", s["id"])
+        today = datetime.now(ZoneInfo("Asia/Yangon")).date()
+        msg = {"title": "Hello", "message": "A note", "notification_type": "admin_announcement"}
+
+        r = _bulk(c, ah, [], "message", **msg)
+        check(r.status_code == 422, "bulk: no ids is 422", str(r.status_code))
+        r = _bulk(c, ah, [f"x{i}" for i in range(101)], "message", **msg)
+        check(r.status_code == 422, "bulk: 101 ids is 422", str(r.status_code))
+        r = _bulk(c, ah, [a["id"]], "explode")
+        check(r.status_code == 422, "bulk: an unknown action is 422", str(r.status_code))
+        r = _bulk(c, ah, [a["id"]], "message", message="x", notification_type="admin_announcement")
+        check(r.status_code == 422, "bulk: a message without a title is 422", str(r.status_code))
+        r = _bulk(c, ah, [a["id"]], "give_plan", plan="plus", until=today.isoformat())
+        check(r.status_code == 422, "bulk: give_plan until today is 422", str(r.status_code))
+        r = _bulk(c, ah, [a["id"]], "extend_plan", months=13)
+        check(r.status_code == 422, "bulk: 13 months is 422", str(r.status_code))
+        r = c.post("/api/admin/users/bulk", headers=ah, json={"user_ids": [a["id"]], "action": "add_tag",
+                                                              "tag_id": "vip", "sneaky": 1})
+        check(r.status_code == 422, "bulk: an extra field is 422", str(r.status_code))
+        r = _bulk(c, mh, [a["id"]], "message", **msg)
+        check(r.status_code == 403, "bulk: a moderator is refused", str(r.status_code))
+
+        # Review Focus 4: a repeated id, a suspended person, an unknown id.
+        r = _bulk(c, ah, [a["id"], b["id"], a["id"], s["id"], "nope"], "message", **msg)
+        body = r.json() if r.status_code == 200 else {}
+        failed = {f["id"]: f for f in body.get("failed", [])}
+        check(r.status_code == 200 and body.get("done") == [a["id"], b["id"]], "bulk: message done for a and b once",
+              f"{r.status_code} {r.text[:300]}")
+        check(failed.get(s["id"], {}).get("reason") == "user_suspended"
+              and failed.get("nope", {}).get("reason") == "not_found" and len(failed) == 2
+              and all(f.get("message") for f in failed.values()),
+              "bulk: the suspended and the unknown id fail with their reasons", str(body.get("failed")))
+        for who in (a, b):
+            n = db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND title = 'Hello'",
+                       who["id"])[0]["n"]
+            check(n == 1 and len(_logs(who["id"], "user_message_sent")) == 1,
+                  "bulk: one notification and one log each", f"{n} {_logs(who['id'], 'user_message_sent')}")
+        check(db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s", s["id"])[0]["n"] == 0,
+              "bulk: the suspended person got nothing")
+
+        # give_plan: a gift, 0 Ks.
+        r = _bulk(c, ah, [a["id"], b["id"]], "give_plan", plan="plus", until=(today + timedelta(days=30)).isoformat())
+        check(r.status_code == 200 and r.json().get("done") == [a["id"], b["id"]] and not r.json().get("failed"),
+              "bulk: give_plan done for both", f"{r.status_code} {r.text[:300]}")
+        for who in (a, b):
+            plan = _plan_now(who["id"])
+            pay = db.sql("SELECT amount_mmk FROM payments WHERE user_id = %s", who["id"])
+            ends = plan.get("subscription_expires_at")
+            local = ends.astimezone(ZoneInfo("Asia/Yangon")) if ends else None
+            check(plan.get("subscription_type") == "plus" and len(pay) == 1 and pay[0]["amount_mmk"] == 0
+                  and local is not None and local.date() == today + timedelta(days=30) and local.hour == 23,
+                  "bulk: plus until the end of that Yangon day, one payment of 0 Ks", f"{plan} {pay}")
+
+        # extend_plan: paid people only.
+        year = datetime.now(UTC).year + 1
+        e1 = datetime(year, 3, 15, 10, 0, tzinfo=UTC)
+        e2 = datetime(year, 12, 31, 10, 0, tzinfo=UTC)
+        c1, c2 = _person(c, made_users, "bulkc1"), _person(c, made_users, "bulkc2")
+        t, f, life = (_person(c, made_users, "bulkt"), _person(c, made_users, "bulkf"), _person(c, made_users, "bulkl"))
+        set_plan_sql(c1["id"], "pro", e1)
+        set_plan_sql(c2["id"], "plus", e2)
+        set_plan_sql(t["id"], "plus", in_days(5), trial=True)
+        set_plan_sql(life["id"], "plus", None)
+        trial_before = _plan_now(t["id"])
+        r = _bulk(c, ah, [c1["id"], c2["id"], t["id"], f["id"], life["id"]], "extend_plan", months=2)
+        body = r.json() if r.status_code == 200 else {}
+        failed = {x["id"]: x["reason"] for x in body.get("failed", [])}
+        check(r.status_code == 200 and body.get("done") == [c1["id"], c2["id"]]
+              and failed == {t["id"]: "not_paid", f["id"]: "not_paid", life["id"]: "lifetime"},
+              "bulk: extend_plan done for paid, not_paid for trial and free, lifetime for no end",
+              f"{r.status_code} {r.text[:400]}")
+        end1 = _plan_now(c1["id"]).get("subscription_expires_at")
+        end2 = _plan_now(c2["id"]).get("subscription_expires_at")
+        last = calendar.monthrange(year + 1, 2)[1]
+        check(end1 == datetime(year, 5, 15, 10, 0, tzinfo=UTC), "bulk: a mid-month end moves 2 months", str(end1))
+        check(end2 == datetime(year + 1, 2, last, 10, 0, tzinfo=UTC), "bulk: a month-end day is clamped", str(end2))
+        pay = db.sql("SELECT amount_mmk FROM payments WHERE user_id = %s", c1["id"])
+        check(len(pay) == 1 and pay[0]["amount_mmk"] == 0 and _plan_now(c1["id"]).get("subscription_type") == "pro",
+              "bulk: extending is a 0 Ks gift on the same plan", str(pay))
+        check(_plan_now(t["id"]) == trial_before, "bulk: the trial is untouched")
+
+        # tags
+        r = _bulk(c, ah, [a["id"], b["id"]], "add_tag", tag_id="vip")
+        has = {x["user_id"] for x in db.sql("SELECT user_id FROM user_tags WHERE tag_id = 'vip' AND user_id = ANY(%s)",
+                                            [a["id"], b["id"]])}
+        check(r.status_code == 200 and r.json().get("done") == [a["id"], b["id"]] and has == {a["id"], b["id"]},
+              "bulk: add_tag tags both", f"{r.status_code} {r.text[:200]}")
+        check(all(len(_logs(w["id"], "user_tag_added")) == 1 for w in (a, b)), "bulk: user_tag_added is logged")
+        r = _bulk(c, ah, [a["id"], b["id"]], "add_tag", tag_id="vip")
+        check(r.status_code == 200 and r.json().get("done") == [a["id"], b["id"]]
+              and all(len(_logs(w["id"], "user_tag_added")) == 1 for w in (a, b)),
+              "bulk: tagging again is done with no new log row", f"{r.status_code} {r.text[:200]}")
+        r = _bulk(c, ah, [a["id"], b["id"]], "remove_tag", tag_id="vip")
+        left = db.sql("SELECT count(*) AS n FROM user_tags WHERE tag_id = 'vip' AND user_id = ANY(%s)",
+                      [a["id"], b["id"]])[0]["n"]
+        check(r.status_code == 200 and left == 0 and all(len(_logs(w["id"], "user_tag_removed")) == 1 for w in (a, b)),
+              "bulk: remove_tag takes it off, logged", f"{r.status_code} {left}")
+        r = _bulk(c, ah, [a["id"], b["id"]], "add_tag", tag_id="nope")
+        left = db.sql("SELECT count(*) AS n FROM user_tags WHERE user_id = ANY(%s)", [a["id"], b["id"]])[0]["n"]
+        check(r.status_code == 404 and _detail(r).get("code") == "tag_not_found" and left == 0,
+              "bulk: an unknown tag is 404 and nobody changes", f"{r.status_code} {r.text[:200]} {left}")
+        check(a_email != "", "bulk: admin present")
+    finally:
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+            db.sql("DELETE FROM notifications WHERE user_id = ANY(%s)", made_users)
+            db.sql("DELETE FROM payments WHERE user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
+# ---------------------------------------------------------------------------------------------------------------- csv
+def section_csv():
+    import csv
+    import io
+    import httpx
+    from zoneinfo import ZoneInfo
+    import users_csv
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        for raw in ("=1+1", "+95 9", "-x", "@x", "\tx", "\rx"):
+            check(users_csv.safe_cell(raw) == "'" + raw, f"csv: safe_cell prefixes {raw!r}")
+        check(users_csv.safe_cell("a-b") == "a-b" and users_csv.safe_cell("Ko Ko") == "Ko Ko",
+              "csv: safe_cell leaves plain text alone")
+        check(users_csv.MAX_EXPORT_ROWS == 10000, "csv: the limit is 10,000 rows")
+
+        ah, a_id = _admin(c, "admin")
+        mh, m_id = _admin(c, "moderator")
+        made_admins += [a_id, m_id]
+        names = ["=1+1", 'Ko, "Ko"\nline two', "မောင်မောင်", "Plain Person"]
+        people = [_person(c, made_users, f"csv{i}") for i in range(4)]
+        for p, n in zip(people, names):
+            db.sql("UPDATE users SET name = %s WHERE id = %s", n, p["id"])
+        c.put(f"/api/admin/users/{people[0]['id']}/tags", headers=ah, json={"tag_ids": ["vip", "tester"]})
+        db.sql("UPDATE users SET suspended_at = now() WHERE id = %s", people[1]["id"])
+        today = datetime.now(ZoneInfo("Asia/Yangon")).date().isoformat()
+        exports = 0
+
+        r = c.get("/api/admin/users/export.csv", headers=ah, params={"search": PREFIX + "csv"})
+        exports += 1
+        cd = r.headers.get("content-disposition", "")
+        check(r.status_code == 200 and r.headers.get("content-type", "").startswith("text/csv")
+              and f'filename="toe-pwar-users-{today}.csv"' in cd, "csv: 200, text/csv, dated file name",
+              f"{r.status_code} {r.headers} {r.text[:100]}")
+        check(r.content.startswith(b"\xef\xbb\xbf"), "csv: starts with the byte-order mark")
+        rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"), newline="")))
+        check(rows and rows[0] == users_csv.COLUMNS, "csv: the header row is the columns", str(rows[:1]))
+        col = {n: i for i, n in enumerate(users_csv.COLUMNS)}
+        by_email = {row[col["Email"]]: row for row in rows[1:]}
+        check(len(rows) == 5 and set(by_email) == {p["email"] for p in people},
+              "csv: one row per person, full emails for an admin", f"{len(rows)} {list(by_email)}")
+        cells = [by_email.get(p["email"], [""] * 12)[col["Name"]] for p in people]
+        check(cells == ["'=1+1", 'Ko, "Ko"\nline two', "မောင်မောင်", "Plain Person"],
+              "csv: formula guarded, comma/quote/line break kept in one cell, Myanmar intact", repr(cells))
+        row0 = by_email.get(people[0]["email"], [""] * 12)
+        created = db.sql("SELECT created_at FROM users WHERE id = %s", people[0]["id"])[0]["created_at"]
+        check(row0[col["Joined"]] == created.astimezone(ZoneInfo("Asia/Yangon")).strftime("%Y-%m-%d %H:%M"),
+              "csv: Joined is Yangon time", row0[col["Joined"]])
+        check(row0[col["Tags"]] == "Tester; VIP" and row0[col["Plan"]] == "Free" and row0[col["Suspended"]] == "No"
+              and row0[col["Language"]] == "English" and row0[col["Currency"]] == row0[col["Currency"]].upper(),
+              "csv: tags joined, plan, language, currency, not suspended", str(row0))
+        check(by_email[people[1]["email"]][col["Suspended"]] == "Yes", "csv: a suspended person says Yes")
+
+        r = c.get("/api/admin/users/export.csv", headers=ah, params={"search": PREFIX + "csv", "tag": "vip"})
+        exports += 1
+        rows_tag = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"), newline="")))
+        check(len(rows_tag) == 2 and rows_tag[1][col["Email"]] == people[0]["email"], "csv: the tag filter narrows",
+              str(len(rows_tag)))
+        r = c.get("/api/admin/users/export.csv", headers=ah, params={"search": PREFIX + "csv", "status": "suspended"})
+        exports += 1
+        rows_s = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"), newline="")))
+        check(len(rows_s) == 2 and rows_s[1][col["Email"]] == people[1]["email"], "csv: the status filter narrows",
+              str(len(rows_s)))
+
+        for params, want in (({"search": PREFIX + "csv"}, 4), ({"search": PREFIX + "csv", "tag": "vip"}, 1),
+                             ({"search": PREFIX + "csv", "status": "suspended"}, 1),
+                             ({"search": PREFIX + "csv", "status": "active"}, 3),
+                             ({"search": PREFIX + "csv", "subscription_type": "plus"}, 0)):
+            r = c.get("/api/admin/users/count", headers=ah, params=params)
+            lst = c.get("/api/admin/users", headers=ah, params={**params, "limit": 100}).json()
+            check(r.status_code == 200 and r.json() == {"count": want} and len(lst) == want,
+                  f"csv: count {params} is {want} and matches the list", f"{r.status_code} {r.text[:100]} {len(lst)}")
+
+        for path in ("/api/admin/users/export.csv", "/api/admin/users/count"):
+            check(c.get(path, headers=mh).status_code == 403, f"csv: a moderator is refused {path}")
+
+        logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'users_exported'", a_id)
+        check(len(logs) == exports and any(x["details"].startswith("4 rows; search=" + PREFIX + "csv") for x in logs)
+              and any("tag=VIP" in x["details"] for x in logs),
+              "csv: each export is logged with its row count and filters", str([x["details"] for x in logs]))
+    finally:
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -973,7 +1195,8 @@ def section_clean():
 
 
 SECTIONS = {"mask": section_mask, "signin": section_signin, "trial": section_trial, "fix": section_fix,
-            "notes": section_notes, "tags": section_tags, "clean": section_clean}
+            "notes": section_notes, "tags": section_tags, "bulk": section_bulk, "csv": section_csv,
+            "clean": section_clean}
 
 
 def main():

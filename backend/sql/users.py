@@ -182,6 +182,18 @@ async def admin_list(search: Optional[str], subscription_type: Optional[str], sk
     return rows_to_docs(await fetch_all(stmt))
 
 
+async def admin_count(search: Optional[str], subscription_type: Optional[str], status: Optional[str],
+                      tag: Optional[str], now: Optional[datetime] = None) -> int:
+    """How many people admin_list would return without its page limit, with the same filters (the same
+    _admin_conditions). Substring e-mail search: only for the roles that may export."""
+    now = now or datetime.now(timezone.utc)
+    stmt = select(func.count()).select_from(_WITH_PLAN)
+    conditions = _admin_conditions(search, subscription_type, status, now, False, tag)
+    if conditions:
+        stmt = stmt.where(*conditions)
+    return int(await fetch_value(stmt) or 0)
+
+
 # ------------------------------------------------------------------ writes
 async def insert_user(doc: Dict[str, Any]) -> None:
     """Raises sqlalchemy.exc.IntegrityError if the e-mail is taken (case-insensitively)."""
