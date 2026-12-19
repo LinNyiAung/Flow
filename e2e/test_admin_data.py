@@ -9,6 +9,8 @@ Sections (named on the command line, all by default):
     removal. Then the Task 1 review's gaps: a held member inherits a family only when nobody else can, is never
     handed one and is not invited twice; a held person's request and notes can't be handled by id; a plan or trial
     change racing a hold writes nothing.
+  purge -- the hourly removal for good of accounts held 30 days (purge_due, logged as "system"): who is removed, a
+    missing id or one failure skipped, families at removal, the re-check under the lock, purge racing a restore.
   currency -- the currencies editor: list, add, edit, switch on and off, order; who may; the word rules and the
     sign-up currency; two admins at once.
   clean -- no throwaway users, admins or test currencies are left; keep this section last.
@@ -802,6 +804,181 @@ def periods_end(uid):
     return [r["ends_at"] for r in db.sql("SELECT ends_at FROM plan_periods WHERE user_id = %s ORDER BY id", uid)]
 
 
+# --------------------------------------------------------------------------------------------------------- purge
+def _add_outflow(uid, amount=7):
+    book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+    db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+           "VALUES (%s, %s, 'outflow', %s, %s, 'usd', now(), %s)", str(uuid.uuid4()), book,
+           db.category_id("outflow", "Food & Daily Living", "Groceries"), amount, db.account_id(book, "usd"))
+    return book
+
+
+def section_purge():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        sh, s_id = _admin(c, "super_admin")
+        made_admins.append(s_id)
+
+        async def purge():
+            import account_hold
+            return await account_hold.purge_due()
+
+        # ---- who is removed
+        old, young, free, gone_book = (_person(c, made_users, n) for n in ("old", "young", "free", "x"))
+        for p in (old, young, free):
+            _add_outflow(p["id"])
+        old_book = db.sql("SELECT id FROM books WHERE person_id = %s", old["id"])[0]["id"]
+        _hold_sql(old["id"], 31, s_id, "old")
+        _hold_sql(young["id"], 29, s_id, "young")
+        _hold_sql(gone_book["id"], 31, s_id)
+        young_counts, free_counts = _counts(young["id"]), _counts(free["id"])
+        n = _backend_async(purge)
+        check(n == 2, "purge: returns how many it removed (the two held 31 days)", str(n))
+        check(not db.sql("SELECT 1 FROM users WHERE id = %s", old["id"])
+              and not db.sql("SELECT 1 FROM books WHERE id = %s", old_book)
+              and not db.sql("SELECT 1 FROM transactions WHERE book_id = %s", old_book),
+              "purge: the account held 31 days is removed with its book and entries")
+        check(_counts(young["id"]) == young_counts, "purge: an account held 29 days is untouched")
+        check(_counts(free["id"]) == free_counts, "purge: an account that is not held is untouched")
+        logs = _target_logs("user_removed_for_good", old["id"])
+        check(len(logs) == 1 and logs[0]["admin_id"] is None and logs[0]["admin_email"] == "system"
+              and logs[0]["target_user_email"] == old["email"],
+              "purge: one log row, admin system with no admin id, naming the person", str(logs))
+        check(_backend_async(purge) == 0, "purge: nothing is due the second time (0)")
+
+        # ---- a row that goes away between the list and the removal is skipped; one failure doesn't stop the rest
+        ghost, real = _person(c, made_users, "ghost"), _person(c, made_users, "real")
+        _hold_sql(real["id"], 40, s_id)
+
+        async def with_ghost():
+            import account_hold
+            from sql import users as udb
+            orig = udb.due_for_removal
+
+            async def listed(cutoff):
+                return ["ad-no-such-id"] + await orig(cutoff)
+            udb.due_for_removal = listed
+            try:
+                return await account_hold.purge_due()
+            finally:
+                udb.due_for_removal = orig
+        n = _backend_async(with_ghost)
+        check(n == 1 and not db.sql("SELECT 1 FROM users WHERE id = %s", real["id"]),
+              "purge: an id with no row is skipped and the next one is removed", str(n))
+
+        async def with_failure():
+            import account_hold
+            from families import service as fs
+            orig = fs.before_account_delete
+
+            async def boom(uid):
+                if uid == f1["id"]:
+                    raise RuntimeError("boom")
+                return await orig(uid)
+            fs.before_account_delete = boom
+            try:
+                return await account_hold.purge_due()
+            finally:
+                fs.before_account_delete = orig
+        f1, f2 = _person(c, made_users, "f1"), _person(c, made_users, "f2")
+        _hold_sql(f1["id"], 40, s_id)
+        _hold_sql(f2["id"], 39, s_id)
+        n = _backend_async(with_failure)
+        left = [r["id"] for r in db.sql("SELECT id FROM users WHERE id = ANY(%s)", [f1["id"], f2["id"]])]
+        check(n == 1 and left == [f1["id"]],
+              "purge: one account that fails is skipped (still held, no log) and the next one is removed",
+              f"{n} {left}")
+        check(not _target_logs("user_removed_for_good", f1["id"]), "purge: no log row for the one that failed")
+        db.sql("DELETE FROM users WHERE id = %s", f1["id"])
+
+        # ---- families at removal
+        owner, mem = _person(c, made_users, "own"), _person(c, made_users, "mem")
+        solo_owner, outsider = _person(c, made_users, "solo"), _person(c, made_users, "out")
+        set_plan_sql(owner["id"], "plus", in_days(40))
+        set_plan_sql(solo_owner["id"], "plus", in_days(40))
+        fid1, _m = _family(c, solo_owner, "ad solo family", [])
+        fid2, mids = _family(c, owner, "ad other family", [mem])
+        _hold_sql(solo_owner["id"], 31, s_id)
+        _hold_sql(mem["id"], 31, s_id)
+        n = _backend_async(purge)
+        check(n == 2 and not db.sql("SELECT 1 FROM families WHERE id = %s", fid1),
+              "purge: a held owner alone in a Plus family: the family is gone with them", f"{n} {fid1}")
+        mrow = db.sql("SELECT status, user_id FROM family_members WHERE id = %s", mids[mem["id"]])
+        check(db.sql("SELECT 1 FROM families WHERE id = %s", fid2) and mrow
+              and mrow[0]["status"] == "former" and mrow[0]["user_id"] is None,
+              "purge: a held member of another family becomes a former member (user_id NULL)", str(mrow))
+
+        # ---- the re-check under the lock
+        late = _person(c, made_users, "late")
+        _hold_sql(late["id"], 1, s_id)
+        late_counts = _counts(late["id"])
+
+        async def early():
+            import account_hold
+            return await account_hold.remove_for_good(late["id"],
+                                                      due_before=datetime.now(UTC) - timedelta(days=30))
+        check(_backend_async(early) is None and _counts(late["id"]) == late_counts,
+              "purge: remove_for_good with a cutoff before the hold removes nothing (None)")
+
+        # ---- a remove that loses to a restore removes nothing (deterministic: restore, then the purge's remove)
+        async def stale_remove():
+            import account_hold
+            await account_hold.restore(late["id"])
+            return await account_hold.remove_for_good(late["id"], due_before=datetime.now(UTC))
+        check(_backend_async(stale_remove) is None and _counts(late["id"]) == late_counts
+              and db.sql("SELECT deleted_at FROM users WHERE id = %s", late["id"])[0]["deleted_at"] is None,
+              "purge: a remove that reaches the lock after a restore removes nothing")
+
+        # ---- purge and restore at the same moment (Review Focus 2)
+        outcomes = []
+        for i in range(4):
+            r = _person(c, made_users, f"race{i}")
+            _add_outflow(r["id"])
+            _hold_sql(r["id"], 31, s_id)
+            before = _counts(r["id"])
+            res = {}
+
+            def do_purge():
+                res["purge"] = _backend_async(purge)
+
+            def do_restore():
+                time.sleep(0.05 * i)
+                res["restore"] = c.post(f"/api/admin/deleted-users/{r['id']}/restore", headers=sh).status_code
+            ts = [threading.Thread(target=do_purge), threading.Thread(target=do_restore)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            now = _counts(r["id"])
+            held = (db.sql("SELECT deleted_at FROM users WHERE id = %s", r["id"]) or [{"deleted_at": 1}])[0]["deleted_at"]
+            if res.get("restore") == 200:
+                ok = now == before and held is None
+            else:
+                ok = res.get("restore") == 404 and now["users"] == 0 and now["transactions"] == 0
+            outcomes.append((res, ok))
+        check(all(ok for _r, ok in outcomes),
+              "purge: purge and restore at the same moment: restored whole, or removed (restore 404); never both, no 500",
+              str(outcomes))
+
+        # ---- the job is registered
+        async def jobs():
+            import scheduler
+            s = scheduler.start_scheduler()
+            try:
+                j = s.get_job("purge_held_accounts")
+                return j and (j.name, str(j.trigger), j.misfire_grace_time, j.coalesce)
+            finally:
+                s.shutdown(wait=False)
+        got = _backend_async(jobs)
+        check(bool(got) and got[0] == "Remove accounts held for 30 days" and "minute='50'" in got[1]
+              and got[2] == 3600 and got[3] is True,
+              "purge: the scheduler registers purge_held_accounts hourly at minute 50", str(got))
+    finally:
+        _cleanup(made_users, made_admins)
+
+
 # ------------------------------------------------------------------------------------------------------- currency
 def section_currency():
     import httpx
@@ -1025,7 +1202,7 @@ def section_clean():
           f"users {n}, admins {m}, currencies {k}")
 
 
-SECTIONS = {"hold": section_hold, "restore": section_restore, "currency": section_currency, "clean": section_clean}
+SECTIONS = {"hold": section_hold, "restore": section_restore, "purge": section_purge, "currency": section_currency, "clean": section_clean}
 
 
 def main():

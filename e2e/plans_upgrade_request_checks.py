@@ -639,8 +639,20 @@ async def run(t):
               "admin_requests_stats: the count drops when a request is handled")
 
         # ---- deleting a user removes its requests
-        check(rows(d_uid) and c.delete(f"/api/admin/users/{d_uid}", headers=SUP).status_code == 200 and not rows(d_uid),
-              "admin_requests_cascade: deleting a user through the admin API deletes its requests")
+        # An admin's delete holds the account (Round B): the request is hidden at once and removed with the person,
+        # here through Recently deleted's "Remove for good now".
+        h_uid, h_h = pending_for("cascade")
+        ask(h_h, "plus")
+        h_email = db.users.find_one({"_id": h_uid})["email"]
+        count_before = pending_count()
+        check(rows(h_uid) and listed(MOD, h_uid) is not None, "admin_requests_cascade: the request is listed before the delete")
+        check(c.delete(f"/api/admin/users/{h_uid}", headers=SUP).status_code == 200
+              and rows(h_uid) and listed(MOD, h_uid) is None
+              and c.get("/api/admin/stats/system", headers=MOD).json().get("pending_upgrade_requests") == count_before - 1,
+              "admin_requests_cascade: after an admin's delete the request is hidden from the list and the count, but kept")
+        check(c.post(f"/api/admin/deleted-users/{h_uid}/remove", headers=SUP, json={"confirm_email": h_email}).status_code == 200
+              and not rows(h_uid),
+              "admin_requests_cascade: removing the held person for good deletes its requests")
 
         # ---- admin users list shows the effective plan (item 7)
         def user_row(h, uid_, **params):

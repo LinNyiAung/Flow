@@ -3,6 +3,7 @@ from datetime import timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler  # [CHANGED]
 from apscheduler.triggers.cron import CronTrigger
+from account_hold import purge_due
 from broadcast_service import run_due_broadcasts
 from custom_insights_service import fail_stuck_reports
 from local_jobs import DAILY_JOBS, INSIGHT_JOBS, run_due_local_jobs
@@ -134,6 +135,20 @@ def start_scheduler():
         replace_existing=True,
         coalesce=True,
         misfire_grace_time=60,
+        max_instances=1,
+    )
+
+    # Remove for good the accounts an admin deleted 30 or more days ago (account_hold), hourly. Each account is locked
+    # and re-checked in its own transaction (still held and due), so overlapping runs, a restore or a "Remove now"
+    # at the same moment never remove one twice or remove a restored account.
+    scheduler.add_job(
+        purge_due,
+        trigger=CronTrigger(timezone=app_tz, minute=50),
+        id="purge_held_accounts",
+        name="Remove accounts held for 30 days",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        coalesce=True,
         max_instances=1,
     )
 

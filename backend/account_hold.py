@@ -10,15 +10,19 @@ immediate and permanent (auth_routes.delete_account).
 
 Errors are HTTPException with {"detail": {"code", "message"}}: 404 not_found, 409 already_deleted or not_deleted.
 """
+import logging
 import math
 from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
 
+from admin_utils import log_admin_action
 from families import service as families_service
 from sql import users as users_db
 from sql.db import transaction
+
+logger = logging.getLogger(__name__)
 
 HOLD_DAYS = 30
 
@@ -111,3 +115,25 @@ async def remove_for_good(user_id: str, *, due_before: Optional[datetime] = None
             raise RuntimeError(f"held account {user_id} could not be deleted")
     await families_service.announce_new_owner(handover)
     return {"id": user_id, "email": user["email"], "deleted_at": deleted_at}
+
+
+async def purge_due(now: Optional[datetime] = None) -> int:
+    """The hourly job: remove for good every account held HOLD_DAYS or more. Each account is its own transaction
+    (remove_for_good locks the row and re-checks it is still held and due, so a restore, a "Remove now" or a person's
+    own delete racing it wins cleanly: the row is skipped). Each removal is logged with admin_id NULL and admin_email
+    "system". An error on one account is logged and the next continues. Returns how many were removed."""
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=HOLD_DAYS)
+    removed = 0
+    for user_id in await users_db.due_for_removal(cutoff):
+        try:
+            gone = await remove_for_good(user_id, due_before=cutoff)
+            if gone is None:
+                continue
+            removed += 1
+            await log_admin_action(admin_id=None, admin_email="system", action="user_removed_for_good",
+                                   target_user_id=user_id, target_user_email=gone["email"],
+                                   details="30 days after it was deleted")
+        except Exception:  # noqa: BLE001 - one account must not stop the others
+            logger.exception("Could not remove held account %s", user_id)
+    return removed
