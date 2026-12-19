@@ -1350,6 +1350,46 @@ def section_families():
         check(after["members"] - before["members"] == 3 and after["placeholders"] - before["placeholders"] == 1,
               "families: stats count active account members and placeholders", (before, after))
         check(c.get(base + "/stats", headers=mh).json() == after, "families: a moderator sees the same stats")
+        check(rows(ah, search=f"%{tag}") == [] and rows(ah, search=f"ad-fam-_-{tag}") == []
+              and rows(ah, search="\\") == [] and len(rows(ah, search=f"ad-fam-a-{tag}")) == 1,
+              "families: % and _ in a search are matched literally (not as wildcards)")
+
+        # ---- a member whose profile name is blank is shown by their e-mail: masked for a moderator
+        owner_c = _person(c, made_users, f"ownerc{tag}")
+        db.sql("UPDATE users SET name = '' WHERE id = %s", owner_c["id"])
+        set_plan_sql(owner_c["id"], "plus")
+        fid_c, _ = _family(c, owner_c, f"ad-fam-c-{tag}", [])
+        families.append(fid_c)
+        inv_email = f"ad-inv-{uuid.uuid4().hex[:8]}@example.com"
+        r = c.post("/api/family/invites", headers=owner_c["h"], json={"email": inv_email})
+        check(bool(fid_c) and r.status_code in (200, 201), "families: C's blank-named owner sends an invite",
+              (fid_c, r.status_code, r.text[:150]))
+        dc_admin = c.get(f"{base}/{fid_c}", headers=ah).json()
+        dc_mod = c.get(f"{base}/{fid_c}", headers=mh).json()
+        check([m["display_name"] for m in dc_admin.get("members") or []] == [owner_c["email"]]
+              and [i["invited_by"] for i in dc_admin.get("invites") or []] == [owner_c["email"]],
+              "families: an admin sees the blank-named member's e-mail as their name",
+              ([m["display_name"] for m in dc_admin.get("members") or []]))
+        mod_names = [m["display_name"] for m in dc_mod.get("members") or []] + \
+                    [i["invited_by"] for i in dc_mod.get("invites") or []]
+        check(len(mod_names) == 2 and all("\u2022" in n and n != owner_c["email"] for n in mod_names)
+              and owner_c["email"] not in c.get(f"{base}/{fid_c}", headers=mh).text,
+              "families: a moderator sees that name masked (members and invited by)", mod_names)
+        db.sql("INSERT INTO family_members (id, family_id, display_name, kind, role, status) "
+               "VALUES (%s, %s, %s, 'placeholder', NULL, 'active')", str(uuid.uuid4()), fid_c, owner_c["email"])
+        check(owner_c["email"] not in c.get(f"{base}/{fid_c}", headers=mh).text,
+              "families: nor does the e-mail show anywhere else in the detail for a moderator")
+        mid_c = db.sql("SELECT id FROM family_members WHERE family_id = %s AND role = 'owner'", fid_c)[0]["id"]
+        book_c = db.sql("SELECT id FROM books WHERE family_id = %s", fid_c)[0]["id"]
+        db.sql("INSERT INTO book_deletions (id, book_id, item_type, item_id, deleted_by_member_id, title, snapshot) "
+               "VALUES (%s, %s, 'entry', 'x', %s, 'ad-t', '{}'::jsonb)", str(uuid.uuid4()), book_c, mid_c)
+        dc_mod = c.get(f"{base}/{fid_c}", headers=mh)
+        bm_c = (dc_mod.json().get("deletions") or {}).get("by_member") or []
+        check(len(bm_c) == 1 and "\u2022" in bm_c[0]["display_name"] and owner_c["email"] not in dc_mod.text,
+              "families: and in the deletions by member", bm_c)
+        r = c.get(f"{base}/{fid_c}", headers=ah)
+        check((r.json().get("deletions") or {}).get("by_member", [{}])[0].get("display_name") == owner_c["email"],
+              "families: an admin sees the full name there")
 
         # ---- the detail
         d = c.get(f"{base}/{fid}", headers=ah).json()
@@ -1357,6 +1397,9 @@ def section_families():
         check(fam.get("id") == fid and fam.get("name") == f"ad-fam-a-{tag}" and fam.get("plan") == "plus"
               and fam.get("read_only") is False and fam.get("over_limit") is False and fam.get("currency"),
               "families: detail family head", fam)
+        check(d.get("owner") == {"user_id": owner["id"], "held": False} and
+              (c.get(f"{base}/{fid}", headers=mh).json().get("owner") or {}).get("user_id") == owner["id"],
+              "families: detail names the owner and says they are not held", d.get("owner"))
         lim = d.get("limits") or {}
         check(lim.get("max_members", 0) > 0 and lim.get("max_placeholders", 0) > 0, "families: detail limits", lim)
         members = d.get("members") or []
@@ -1400,10 +1443,13 @@ def section_families():
         for role in ("admin", "moderator", "super_admin"):
             h = roles[role]
             text = _all_text(c.get(base, headers=h, params={"search": tag}), c.get(base + "/stats", headers=h),
-                             c.get(f"{base}/{fid}", headers=h), c.get(f"{base}/{fid_b}", headers=h))
+                             c.get(f"{base}/{fid}", headers=h), c.get(f"{base}/{fid_b}", headers=h),
+                             c.get(f"/api/admin/users/{owner['id']}", headers=h))
             check("ad-secret-" not in text and "ad-goal-" not in text and not re.search(r"\b12345\b", text)
                   and secret not in text and goal_name not in text,
                   f"families: no deleted item's text or amount in any response ({role})")
+            check("ad-keep" not in text and not re.search(r"\b777\b", text),
+                  f"families: nor a kept entry's text or amount, nor the person's page ({role})")
             check(not any(f'"{k}"' in text for k in ("title", "snapshot", "description", "amount", "item_id")),
                   f"families: no item field names in any response ({role})")
 
@@ -1424,12 +1470,19 @@ def section_families():
         ho = (h_rows[0].get("owner") if h_rows else None) or {}
         check(len(h_rows) == 1 and ho.get("held") is True, "families: a held owner's family is still listed, owner flagged held",
               h_rows)
-        check(c.get(f"{base}/{fid}", headers=ah).status_code == 200, "families: and its detail still opens")
+        m_held = rows(mh, search=f"ad-fam-a-{tag}")
+        mho = (m_held[0].get("owner") if m_held else None) or {}
+        check(mho.get("held") is True and mho.get("email") != owner["email"] and "\u2022" in (mho.get("email") or ""),
+              "families: a moderator still gets a held owner's e-mail masked", mho)
+        rd = c.get(f"{base}/{fid}", headers=ah)
+        check(rd.status_code == 200 and (rd.json().get("owner") or {}) == {"user_id": owner["id"], "held": True},
+              "families: and its detail opens, saying the owner is held", rd.text[:200])
         _unhold_sql(owner["id"])
 
-        # ---- over the plan's limit
-        plans = c.get("/api/admin/plans", headers=ah).json()
-        max_members = ((plans.get("plans") or {}).get("plus") or {}).get("family_max_members") or 6
+        # ---- over the plan's limit (members, then placeholders), the limits read from the detail
+        lims = c.get(f"{base}/{fid}", headers=ah).json().get("limits") or {}
+        max_members, max_ph = lims.get("max_members", 0), lims.get("max_placeholders", 0)
+        check(max_members >= 2 and max_ph >= 1, "families: the plan's limits are read from the detail", lims)
         need = max_members - 2 + 1
         for i in range(need):
             extra = _person(c, made_users, f"extra{i}{tag}", verified=False)
@@ -1441,6 +1494,15 @@ def section_families():
               "families: more members than the plan allows -> over_limit in the list", (a.get("members"), max_members))
         check((c.get(f"{base}/{fid}", headers=mh).json().get("family") or {}).get("over_limit") is True,
               "families: and in the detail")
+        db.sql("DELETE FROM family_members WHERE family_id = %s AND display_name LIKE 'extra%%'", fid)
+        a = (rows(ah, search=f"ad-fam-a-{tag}") or [{}])[0]
+        check(a.get("members") == 2 and a.get("over_limit") is False, "families: back within the limit", a.get("over_limit"))
+        for i in range(max_ph):  # A has 1 placeholder: this makes max_ph + 1
+            db.sql("INSERT INTO family_members (id, family_id, display_name, kind, role, status) "
+                   "VALUES (%s, %s, %s, 'placeholder', NULL, 'active')", str(uuid.uuid4()), fid, f"ph{i}")
+        a = (rows(ah, search=f"ad-fam-a-{tag}") or [{}])[0]
+        check(a.get("placeholders") == max_ph + 1 and a.get("over_limit") is True,
+              "families: more placeholders than the plan allows -> over_limit too", (a.get("placeholders"), max_ph))
     finally:
         if books:
             db.sql("DELETE FROM ai_usage WHERE book_id = ANY(%s)", books)

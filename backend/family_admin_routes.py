@@ -120,8 +120,14 @@ class InviteRow(BaseModel):
     linked_to: Optional[str] = None
 
 
+class OwnerLink(BaseModel):
+    user_id: str
+    held: bool
+
+
 class FamilyDetail(BaseModel):
     family: FamilyHead
+    owner: Optional[OwnerLink] = None
     limits: Limits
     members: List[MemberRow]
     deletions: Deletions
@@ -132,6 +138,14 @@ class FamilyDetail(BaseModel):
 def _not_found():
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                          detail={"code": "family_not_found", "message": "Family book not found."})
+
+
+def _name_for(role: str, name: Optional[str]) -> Optional[str]:
+    """A person's name as this role may see it. A member's name falls back to their e-mail when their profile name is
+    blank, so any name containing "@" gets the e-mail masking (none for admin and super_admin)."""
+    if name and "@" in name:
+        return email_for(role, name)
+    return name
 
 
 def _owner_plan(row: Dict[str, Any], now: datetime) -> str:
@@ -172,7 +186,7 @@ async def list_families(
         owner_plan = _owner_plan(row, now)
         owner = None
         if row["owner_user_id"] is not None:
-            owner = OwnerRef(user_id=row["owner_user_id"], name=row["owner_name"] or "",
+            owner = OwnerRef(user_id=row["owner_user_id"], name=_name_for(role, row["owner_name"] or "") or "",
                              email=email_for(role, row["owner_email"]), held=row["owner_deleted_at"] is not None)
         items.append(FamilyRow(
             id=row["id"], name=row["name"], created_at=row["created_at"], owner=owner, plan=owner_plan,
@@ -201,15 +215,19 @@ async def family_detail(family_id: str = Path(..., max_length=100), admin: dict 
         shown = "expired" if inv["status"] == "pending" and inv["expires_at"] <= now else inv["status"]
         invites.append(InviteRow(id=inv["id"], email=email_for(role, inv["email"]), status=shown,
                                  created_at=inv["created_at"], expires_at=inv["expires_at"],
-                                 invited_by=inv["invited_by"], linked_to=inv["linked_to"]))
+                                 invited_by=_name_for(role, inv["invited_by"]),
+                                 linked_to=_name_for(role, inv["linked_to"])))
     return FamilyDetail(
         family=FamilyHead(id=row["id"], name=row["name"], created_at=row["created_at"],
                           currency=await families_service.family_currency(family_id), plan=plan,
                           read_only=plan not in PAID_PLANS,
                           over_limit=_over_limit(plan, row["members"], row["placeholders"])),
         limits=Limits(max_members=limits[0], max_placeholders=limits[1]),
-        members=[MemberRow(**m) for m in row["member_rows"]],
+        owner=(OwnerLink(user_id=row["owner_user_id"], held=row["owner_deleted_at"] is not None)
+               if row["owner_user_id"] is not None else None),
+        members=[MemberRow(**{**m, "display_name": _name_for(role, m["display_name"])}) for m in row["member_rows"]],
         deletions=Deletions(days=DELETION_DAYS, total=counts["total"], by_type=DeletedByType(**counts["by_type"]),
-                            by_member=[DeletedByMember(**m) for m in counts["by_member"]]),
+                            by_member=[DeletedByMember(**{**m, "display_name": _name_for(role, m["display_name"])})
+                                       for m in counts["by_member"]]),
         invites=invites,
         ai_cost_month=round(cost, 4))
