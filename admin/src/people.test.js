@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
 import {
-  canRegenerate, canReleaseStuck, emailInitials, initials, minutesSince, minutesText, peopleCount,
-  personInitials, tagTone, trialEndAfter, trialRunning,
+  EXPORT_COLUMNS, bulkResultText, canRegenerate, canReleaseStuck, csvFallbackName, emailInitials, exportFilterLines,
+  filenameFromDisposition, groupFailures, initials, listFilterParams, minutesSince, minutesText, peopleCount,
+  personInitials, selectedText, tagTone, tagsById, toPeople, trialEndAfter, trialRunning, yangonTomorrow,
 } from './people';
 import { actionErrorMessage, refusalText } from './refusals';
 
@@ -128,4 +129,89 @@ describe('personInitials', () => {
     expect(personInitials(null, 'lin@x.com')).toBe('LI');
     expect(personInitials('  ', null)).toBe('?');
   });
+});
+
+describe('selectedText and toPeople', () => {
+  it('counts the ticked people', () => {
+    expect(selectedText(3)).toBe('3 selected');
+    expect(toPeople('Send to', 1)).toBe('Send to 1 person');
+    expect(toPeople('Send to', 12)).toBe('Send to 12 people');
+  });
+});
+
+describe('bulkResultText', () => {
+  it('says how many were done and how many were not', () => {
+    expect(bulkResultText({ done: [1, 2], failed: [] })).toBe('Done for 2 people.');
+    expect(bulkResultText({ done: [1], failed: [{}, {}] })).toBe('Done for 1 person. 2 not changed.');
+    expect(bulkResultText({ done: [], failed: [{}] })).toBe('Nothing changed.');
+    expect(bulkResultText({ done: [], failed: [] })).toBe('Nothing changed.');
+  });
+});
+
+describe('groupFailures', () => {
+  const failed = [
+    { id: 'a', reason: 'would_downgrade', message: 'server text' },
+    { id: 'b', reason: 'user_suspended', message: 'suspended' },
+    { id: 'c', reason: 'would_downgrade', message: 'server text' },
+    { id: 'd', reason: 'odd_code', message: 'Odd thing happened' },
+  ];
+  it('groups by reason in first-seen order and names people from the list', () => {
+    const text = (code, fallback) => (code === 'would_downgrade' ? 'Higher plan' : fallback);
+    const groups = groupFailures(failed, { a: 'Ko Ko', c: 'Su Su' }, text);
+    expect(groups.map((g) => g.reason)).toEqual(['would_downgrade', 'user_suspended', 'odd_code']);
+    expect(groups[0]).toEqual({ reason: 'would_downgrade', text: 'Higher plan', people: ['Ko Ko', 'Su Su'] });
+    expect(groups[1].people).toEqual(['b']);       // not on screen: the id
+    expect(groups[2].text).toBe('Odd thing happened');
+  });
+  it('gives [] for nothing', () => expect(groupFailures([])).toEqual([]));
+});
+
+describe('listFilterParams', () => {
+  it('keeps only the four list filters and drops empty ones', () => {
+    expect(listFilterParams({ search: ' ko ', subscription_type: 'plus', status: '', tag: 'vip', sort: 'oldest' }))
+      .toEqual({ search: 'ko', subscription_type: 'plus', tag: 'vip' });
+    expect(listFilterParams({})).toEqual({});
+    expect(listFilterParams()).toEqual({});
+  });
+});
+
+describe('filenameFromDisposition', () => {
+  it('reads the file name or falls back', () => {
+    expect(filenameFromDisposition('attachment; filename="toe-pwar-users-2026-12-19.csv"', 'x.csv'))
+      .toBe('toe-pwar-users-2026-12-19.csv');
+    expect(filenameFromDisposition('attachment; filename=plain.csv', 'x.csv')).toBe('plain.csv');
+    expect(filenameFromDisposition(null, 'x.csv')).toBe('x.csv');
+    expect(filenameFromDisposition('attachment', 'x.csv')).toBe('x.csv');
+    expect(filenameFromDisposition('attachment; filename="../evil.csv"', 'x.csv')).toBe('x.csv');
+  });
+});
+
+describe('Yangon dates', () => {
+  it('names the CSV by the Yangon date', () => {
+    // 18:00 UTC on 19 Dec is 00:30 on 20 Dec in Yangon.
+    expect(csvFallbackName(Date.UTC(2026, 11, 19, 18, 0))).toBe('toe-pwar-users-2026-12-20.csv');
+    expect(csvFallbackName(Date.UTC(2026, 11, 19, 10, 0))).toBe('toe-pwar-users-2026-12-19.csv');
+  });
+  it('gives the next Yangon day for a bulk gift', () => {
+    expect(yangonTomorrow(Date.UTC(2026, 11, 19, 10, 0))).toBe('2026-12-20');
+    expect(yangonTomorrow(Date.UTC(2026, 11, 19, 18, 0))).toBe('2026-12-21');
+  });
+});
+
+describe('exportFilterLines', () => {
+  it('lists what the list is filtered by', () => {
+    expect(exportFilterLines({ search: 'ko', subscription_type: 'plus', status: 'suspended', tag: 'vip' }, { vip: { name: 'VIP' } }))
+      .toEqual(['Search: "ko"', 'Plan: Plus', 'Suspended only', 'Tag: VIP']);
+  });
+  it('is empty with no filters', () => {
+    expect(exportFilterLines({ search: '', subscription_type: '', status: '', tag: '' })).toEqual([]);
+  });
+  it('falls back to the tag id when the tag is not known', () => {
+    expect(exportFilterLines({ tag: 'gone' }, {})).toEqual(['Tag: gone']);
+  });
+});
+
+describe('tagsById and EXPORT_COLUMNS', () => {
+  it('indexes tags by id', () => expect(tagsById([{ id: 'a', name: 'A' }])).toEqual({ a: { id: 'a', name: 'A' } }));
+  it('lists the twelve CSV columns', () => expect(EXPORT_COLUMNS).toHaveLength(12));
 });
