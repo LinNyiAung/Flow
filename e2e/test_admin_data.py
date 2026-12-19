@@ -13,7 +13,9 @@ Sections (named on the command line, all by default):
     missing id or one failure skipped, families at removal, the re-check under the lock, purge racing a restore.
   currency -- the currencies editor: list, add, edit, switch on and off, order; who may; the word rules and the
     sign-up currency; two admins at once.
-  clean -- no throwaway users, admins or test currencies are left; keep this section last.
+  families -- Family books for every role, read-only: list, stats, detail, search by names only, masked e-mails for
+    a moderator, deleted items as counts and never their text or amount, the family on a person's page.
+  clean -- no throwaway users, admins, test currencies or families are left; keep this section last.
 """
 import asyncio
 import json
@@ -1193,16 +1195,266 @@ def section_currency():
         _cleanup([], made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------ families
+def _fam_h(p):
+    return {**p["h"], "X-Book": "family"}
+
+
+def _all_text(*responses):
+    return " ".join(r.text for r in responses)
+
+
+def section_families():
+    """Family books: read-only for every role, deleted items as counts only, the family on a person's page."""
+    import httpx
+    import re
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins, families, books = [], [], [], []
+    tag = uuid.uuid4().hex[:8]
+    secret, goal_name = f"ad-secret-{uuid.uuid4().hex[:8]}", f"ad-goal-{uuid.uuid4().hex[:8]}"
+    try:
+        ah, a_id = _admin(c, "admin")
+        mh, m_id = _admin(c, "moderator")
+        sh, s_id = _admin(c, "super_admin")
+        made_admins += [a_id, m_id, s_id]
+        roles = {"admin": ah, "moderator": mh, "super_admin": sh}
+        base = "/api/admin/family-books"
+
+        # ---- who may: every role reads; a stranger and an app user don't; nothing writes
+        calls = [base, base + "/stats", base + "/no-such-family"]
+        for role, h in roles.items():
+            got = [c.get(p, headers=h).status_code for p in calls]
+            check(got == [200, 200, 404], f"families: {role} reads the list and the stats (and a missing id is 404)", got)
+        check(all(c.get(p).status_code == 401 for p in calls), "families: no sign-in -> 401 on every route")
+        stranger = _person(c, made_users, f"stranger{tag}")
+        got = [c.get(p, headers=stranger["h"]).status_code for p in calls]
+        check(all(s in (401, 403) for s in got), "families: an app user's token is refused", got)
+        r = c.get(base + "/no-such-family", headers=ah)
+        check(_code(r) == "family_not_found", "families: unknown id -> 404 family_not_found", r.text[:200])
+        got = [c.request(m, p, headers=sh).status_code
+               for m, p in (("POST", base), ("PATCH", base + "/x"), ("DELETE", base + "/x"), ("PUT", base + "/x"),
+                            ("POST", base + "/stats"))]
+        check(all(s == 405 for s in got), "families: no write method exists, even for a super admin", got)
+
+        before = c.get(base + "/stats", headers=ah).json()
+
+        # ---- two families, as the app makes them
+        owner = _person(c, made_users, f"ownera{tag}")
+        set_plan_sql(owner["id"], "plus")
+        adm = _person(c, made_users, f"adminmem{tag}")
+        fid, mids = _family(c, owner, f"ad-fam-a-{tag}", [adm])
+        families.append(fid)
+        check(bool(fid) and all(mids.values()), "families: setup, A's family with its admin member", (fid, mids))
+        if not (fid and all(mids.values())):
+            return
+        book_a = db.sql("SELECT id FROM books WHERE family_id = %s", fid)[0]["id"]
+        books.append(book_a)
+        r = c.patch(f"/api/family/members/{mids[adm['id']]}", headers=owner["h"], json={"role": "admin"})
+        check(r.status_code == 200, "families: the member becomes a family admin", r.text[:200])
+        r = c.post("/api/family/placeholders", headers=owner["h"], json={"display_name": "Kid"})
+        check(r.status_code == 200, "families: a placeholder is added", r.text[:200])
+        out_email, old_email = f"ad-out-{uuid.uuid4().hex[:8]}@example.com", f"ad-old-{uuid.uuid4().hex[:8]}@example.com"
+        r1 = c.post("/api/family/invites", headers=owner["h"], json={"email": out_email})
+        r2 = c.post("/api/family/invites", headers=owner["h"], json={"email": old_email})
+        check(r1.status_code in (200, 201) and r2.status_code in (200, 201), "families: two invites are sent",
+              (r1.status_code, r2.status_code, r2.text[:200]))
+        db.sql("UPDATE family_invites SET expires_at = now() - interval '2 days' WHERE family_id = %s AND email = %s",
+               fid, old_email)
+
+        day = datetime.now(UTC).replace(microsecond=0, tzinfo=None).isoformat()
+        entry = {"type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "date": day,
+                 "currency": "mmk"}
+        r = c.post("/api/transactions", headers=_fam_h(adm), json={**entry, "amount": 12345, "description": secret})
+        eid = r.json().get("id") if r.status_code == 200 else None
+        check(eid is not None, "families: the admin member adds a family entry", f"{r.status_code} {r.text[:200]}")
+        r = c.post("/api/goals", headers=_fam_h(adm), json={"name": goal_name, "target_amount": 500000,
+                                                              "goal_type": "savings", "currency": "mmk",
+                                                              "initial_contribution": 0})
+        gid = r.json().get("id") if r.status_code == 200 else None
+        check(gid is not None, "families: the admin member adds a family goal", f"{r.status_code} {r.text[:200]}")
+        r1 = c.delete(f"/api/transactions/{eid}", headers=_fam_h(adm))
+        r2 = c.delete(f"/api/goals/{gid}", headers=_fam_h(adm))
+        check(r1.status_code == 200 and r2.status_code == 200, "families: both are deleted",
+              (r1.status_code, r1.text[:150], r2.status_code, r2.text[:150]))
+        n = db.sql("SELECT count(*) AS n FROM book_deletions WHERE book_id = %s", book_a)[0]["n"]
+        check(n == 2, "families: two book_deletions rows exist", n)
+
+        # B: made on Plus, then the owner's plan ends: read-only, no entries
+        owner_b = _person(c, made_users, f"ownerb{tag}")
+        set_plan_sql(owner_b["id"], "plus")
+        fid_b, _ = _family(c, owner_b, f"ad-fam-b-{tag}", [])
+        families.append(fid_b)
+        set_plan_sql(owner_b["id"], "free")
+
+        def rows(h, **params):
+            r = c.get(base, headers=h, params=params)
+            return r.json().get("items", []) if r.status_code == 200 else []
+
+        # ---- the list
+        a_rows = rows(ah, search=f"ad-fam-a-{tag}")
+        a = a_rows[0] if len(a_rows) == 1 else {}
+        check(len(a_rows) == 1 and a.get("id") == fid, "families: search by the family name finds family A only",
+              [x.get("name") for x in a_rows])
+        o = a.get("owner") or {}
+        check(o.get("user_id") == owner["id"] and o.get("name") == f"ownera{tag}" and o.get("email") == owner["email"]
+              and o.get("held") is False, "families: the owner's id, name and full e-mail show for an admin", o)
+        check(a.get("plan") == "plus" and a.get("read_only") is False and a.get("over_limit") is False
+              and a.get("members") == 2 and a.get("placeholders") == 1,
+              "families: plan plus, writable, 2 members, 1 placeholder", {k: a.get(k) for k in ("plan", "read_only", "over_limit", "members", "placeholders")})
+        check(a.get("entries") == 0 and a.get("last_entry_at") is None,
+              "families: the deleted entry is not counted and leaves no last-entry date", (a.get("entries"), a.get("last_entry_at")))
+        r = c.post("/api/transactions", headers=_fam_h(adm), json={**entry, "amount": 777, "description": "ad-keep"})
+        check(r.status_code == 200, "families: a kept family entry is added", r.text[:200])
+        a = (rows(ah, search=f"ad-fam-a-{tag}") or [{}])[0]
+        check(a.get("entries") == 1 and a.get("last_entry_at") is not None,
+              "families: one entry counted and the newest entry's time shows", (a.get("entries"), a.get("last_entry_at")))
+        m_rows = rows(mh, search=f"ad-fam-a-{tag}")
+        mo = (m_rows[0].get("owner") if m_rows else None) or {}
+        check(mo.get("email") not in (None, owner["email"]) and "\u2022" in (mo.get("email") or ""),
+              "families: a moderator sees the owner's e-mail masked", mo.get("email"))
+        free_rows = rows(ah, plan="free", search=tag)
+        check([x["id"] for x in free_rows] == [fid_b] and free_rows[0].get("read_only") is True
+              and free_rows[0].get("plan") == "free", "families: plan=free finds B only and it is read-only",
+              [(x["name"], x["plan"]) for x in free_rows])
+        check([x["id"] for x in rows(ah, plan="plus", search=tag)] == [fid], "families: plan=plus finds A only")
+        check(rows(ah, plan="pro", search=tag) == [], "families: plan=pro finds none of them")
+        by_owner = rows(ah, search=f"ownera{tag}")
+        check([x["id"] for x in by_owner] == [fid], "families: search by the owner's name finds A",
+              [x["name"] for x in by_owner])
+        mail_part = owner["email"].split("-")[-1].split("@")[0]
+        check(rows(ah, search=mail_part) == [] and rows(mh, search=mail_part) == [] and
+              rows(ah, search=owner["email"]) == [] and rows(mh, search=owner["email"]) == [],
+              "families: search by the owner's e-mail finds nothing, for admin and moderator")
+        page = rows(ah, search=tag, skip=1, limit=1)
+        check(len(page) == 1 and rows(ah, search=tag, limit=1)[0]["id"] != page[0]["id"],
+              "families: skip and limit page the list")
+        check(c.get(base, headers=ah, params={"plan": "gold"}).status_code == 422 and
+              c.get(base, headers=ah, params={"limit": 101}).status_code == 422 and
+              c.get(base, headers=ah, params={"skip": -1}).status_code == 422,
+              "families: a bad plan, limit or skip is 422")
+
+        # ---- the stats
+        after = c.get(base + "/stats", headers=ah).json()
+        check(after["families"] - before["families"] == 2 and after["deleted_30d"] - before["deleted_30d"] == 2
+              and after["read_only"] - before["read_only"] == 1,
+              "families: stats +2 families, +2 deleted in 30 days, +1 read-only", (before, after))
+        check(after["members"] - before["members"] == 3 and after["placeholders"] - before["placeholders"] == 1,
+              "families: stats count active account members and placeholders", (before, after))
+        check(c.get(base + "/stats", headers=mh).json() == after, "families: a moderator sees the same stats")
+
+        # ---- the detail
+        d = c.get(f"{base}/{fid}", headers=ah).json()
+        fam = d.get("family") or {}
+        check(fam.get("id") == fid and fam.get("name") == f"ad-fam-a-{tag}" and fam.get("plan") == "plus"
+              and fam.get("read_only") is False and fam.get("over_limit") is False and fam.get("currency"),
+              "families: detail family head", fam)
+        lim = d.get("limits") or {}
+        check(lim.get("max_members", 0) > 0 and lim.get("max_placeholders", 0) > 0, "families: detail limits", lim)
+        members = d.get("members") or []
+        got = sorted((m["kind"], m["role"], m["status"]) for m in members)
+        check(got == [("account", "admin", "active"), ("account", "owner", "active"), ("placeholder", None, "active")],
+              "families: members with kinds, roles and statuses", got)
+        dele = d.get("deletions") or {}
+        check(dele.get("days") == 30 and dele.get("total") == 2
+              and dele.get("by_type") == {"entry": 1, "move": 0, "goal": 1, "budget": 0}, "families: deletions by kind",
+              dele)
+        bm = dele.get("by_member") or []
+        check(len(bm) == 1 and bm[0].get("display_name") == f"adminmem{tag}" and bm[0].get("count") == 2
+              and bm[0].get("member_id") == mids[adm["id"]], "families: deletions by the member who deleted", bm)
+        invites = {i["email"]: i for i in d.get("invites") or []}
+        check(invites.get(out_email, {}).get("status") == "pending" and invites.get(old_email, {}).get("status") == "expired"
+              and sorted(i["status"] for i in invites.values()) == ["accepted", "expired", "pending"],
+              "families: invites pending, expired (computed) and accepted", {k: v["status"] for k, v in invites.items()})
+        check(invites.get(out_email, {}).get("invited_by") == f"ownera{tag}", "families: the invite shows who sent it",
+              invites.get(out_email))
+        row = db.sql("SELECT status FROM family_invites WHERE family_id = %s AND email = %s", fid, old_email)
+        check(row and row[0]["status"] == "pending", "families: reading wrote nothing (the overdue invite is still pending)", row)
+        dm = c.get(f"{base}/{fid}", headers=mh).json()
+        shown = [i["email"] for i in dm.get("invites") or []]
+        check(len(shown) == 3 and out_email not in shown and old_email not in shown and all("\u2022" in e for e in shown),
+              "families: a moderator sees invite e-mails masked", shown)
+        check(d.get("ai_cost_month") == 0, "families: no AI cost yet", d.get("ai_cost_month"))
+        for cost in (0.25, 0.1):
+            db.sql("INSERT INTO ai_usage (id, book_id, feature_type, provider, model_name, estimated_cost_usd) "
+                   "VALUES (%s, %s, 'insight', 'openai', 'ad-model', %s)", str(uuid.uuid4()), book_a, cost)
+        d2 = c.get(f"{base}/{fid}", headers=ah).json()
+        check(abs(d2.get("ai_cost_month", -1) - 0.35) < 1e-9, "families: this month's AI cost of the book", d2.get("ai_cost_month"))
+        db.sql("INSERT INTO ai_usage (id, book_id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
+               "VALUES (%s, %s, 'insight', 'openai', 'ad-model', 5, now() - interval '70 days')", str(uuid.uuid4()), book_a)
+        d3 = c.get(f"{base}/{fid}", headers=ah).json()
+        check(abs(d3.get("ai_cost_month", -1) - 0.35) < 1e-9, "families: an older month's AI cost is not counted", d3.get("ai_cost_month"))
+        db_b = c.get(f"{base}/{fid_b}", headers=ah).json()
+        check((db_b.get("family") or {}).get("read_only") is True and (db_b.get("deletions") or {}).get("total") == 0
+              and (db_b.get("deletions") or {}).get("by_member") == [], "families: B is read-only with no deletions", db_b.get("family"))
+
+        # ---- nothing secret leaks (Review Focus 5)
+        for role in ("admin", "moderator", "super_admin"):
+            h = roles[role]
+            text = _all_text(c.get(base, headers=h, params={"search": tag}), c.get(base + "/stats", headers=h),
+                             c.get(f"{base}/{fid}", headers=h), c.get(f"{base}/{fid_b}", headers=h))
+            check("ad-secret-" not in text and "ad-goal-" not in text and not re.search(r"\b12345\b", text)
+                  and secret not in text and goal_name not in text,
+                  f"families: no deleted item's text or amount in any response ({role})")
+            check(not any(f'"{k}"' in text for k in ("title", "snapshot", "description", "amount", "item_id")),
+                  f"families: no item field names in any response ({role})")
+
+        # ---- the family on a person's page
+        r = c.get(f"/api/admin/users/{owner['id']}", headers=ah)
+        check((r.json() or {}).get("family") == {"id": fid, "name": f"ad-fam-a-{tag}", "role": "owner", "members": 2,
+                                                  "placeholders": 1}, "families: the owner's page names the family", r.json().get("family"))
+        r = c.get(f"/api/admin/users/{adm['id']}", headers=mh)
+        check((r.json().get("family") or {}).get("role") == "admin", "families: the member's page shows their role",
+              r.json().get("family"))
+        r = c.get(f"/api/admin/users/{stranger['id']}", headers=ah)
+        check(r.status_code == 200 and r.json().get("family") is None, "families: a person in no family has family null",
+              r.text[:200])
+
+        # ---- a held owner: the family stays listed, flagged
+        _hold_sql(owner["id"], 0, s_id)
+        h_rows = rows(ah, search=f"ad-fam-a-{tag}")
+        ho = (h_rows[0].get("owner") if h_rows else None) or {}
+        check(len(h_rows) == 1 and ho.get("held") is True, "families: a held owner's family is still listed, owner flagged held",
+              h_rows)
+        check(c.get(f"{base}/{fid}", headers=ah).status_code == 200, "families: and its detail still opens")
+        _unhold_sql(owner["id"])
+
+        # ---- over the plan's limit
+        plans = c.get("/api/admin/plans", headers=ah).json()
+        max_members = ((plans.get("plans") or {}).get("plus") or {}).get("family_max_members") or 6
+        need = max_members - 2 + 1
+        for i in range(need):
+            extra = _person(c, made_users, f"extra{i}{tag}", verified=False)
+            db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role, status) "
+                   "VALUES (%s, %s, %s, %s, 'account', 'member', 'active')", str(uuid.uuid4()), fid, extra["id"],
+                   f"extra{i}")
+        a = (rows(ah, search=f"ad-fam-a-{tag}") or [{}])[0]
+        check(a.get("members") == max_members + 1 and a.get("over_limit") is True,
+              "families: more members than the plan allows -> over_limit in the list", (a.get("members"), max_members))
+        check((c.get(f"{base}/{fid}", headers=mh).json().get("family") or {}).get("over_limit") is True,
+              "families: and in the detail")
+    finally:
+        if books:
+            db.sql("DELETE FROM ai_usage WHERE book_id = ANY(%s)", books)
+        if families:
+            db.sql("DELETE FROM families WHERE id = ANY(%s)", families)
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
     m = db.sql("SELECT count(*) AS n FROM admins WHERE email LIKE %s", PREFIX + "%")[0]["n"]
     k = db.sql("SELECT count(*) AS n FROM currencies WHERE code = ANY(%s)", list(TEST_CODES))[0]["n"]
-    check(n == 0 and m == 0 and k == 0, "clean: no throwaway users, admins or test currencies are left",
-          f"users {n}, admins {m}, currencies {k}")
+    fam = db.sql("SELECT count(*) AS n FROM families WHERE name LIKE %s", PREFIX + "fam-%")[0]["n"]
+    check(n == 0 and m == 0 and k == 0 and fam == 0,
+          "clean: no throwaway users, admins, test currencies or families are left",
+          f"users {n}, admins {m}, currencies {k}, families {fam}")
 
 
-SECTIONS = {"hold": section_hold, "restore": section_restore, "purge": section_purge, "currency": section_currency, "clean": section_clean}
+SECTIONS = {"hold": section_hold, "restore": section_restore, "purge": section_purge, "currency": section_currency,
+            "families": section_families, "clean": section_clean}
 
 
 def main():

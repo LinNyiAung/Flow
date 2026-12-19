@@ -50,6 +50,7 @@ from admin_models import (
     SystemStatsResponse,
     UpdateUserSubscriptionRequest,
     UserDetailResponse,
+    FamilyRef,
     UserListResponse,
     UserStatsResponse
 )
@@ -84,6 +85,7 @@ from sql import transactions as transactions_db
 from sql import trends as trends_db
 from sql import budgets as budgets_db
 from sql import books as books_db
+from sql import families as families_db
 from sql import insights as insights_db
 from sql.db import transaction
 from ai_usage_models import AIUsageResponse, UserAIUsageStats, AIUsageStatsResponse, AIFeatureType, AIProviderType
@@ -805,8 +807,22 @@ async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
         suspension=await _suspension_info(user),
         sign_in=await _sign_in_info(user),
         fix=await _fix_info(user_id, book_id),
-        tags=(await tags_db.tags_for_users([user_id])).get(user_id, [])
+        tags=(await tags_db.tags_for_users([user_id])).get(user_id, []),
+        family=await _family_ref(user_id)
     )
+
+
+async def _family_ref(user_id: str) -> Optional[FamilyRef]:
+    """The person's active family with its member and placeholder counts, or None (in no family)."""
+    me = await families_db.active_membership(user_id)
+    if me is None:
+        return None
+    family = await families_db.get_family(me["family_id"])
+    if family is None:
+        return None
+    return FamilyRef(id=family["id"], name=family["name"], role=me["role"] or "member",
+                     members=await families_db.count_active(family["id"], "account"),
+                     placeholders=await families_db.count_active(family["id"], "placeholder"))
 
 
 REGENERATE_EVERY = timedelta(hours=24)  # one "write this week's insight again" per person per day
