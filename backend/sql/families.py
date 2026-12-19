@@ -95,8 +95,8 @@ async def list_members(family_id: str) -> List[Dict[str, Any]]:
 
 async def heir_candidates(family_id: str) -> List[Dict[str, Any]]:
     """The active account members whose account is not held by an admin's delete (users.deleted_at NULL; see
-    account_hold), oldest first (joined_at, then id): who may be made the owner. A held member stays a member but
-    can't act, so is never handed a family."""
+    account_hold), oldest first (joined_at, then id): who is preferred as the new owner. A held member stays a member
+    but can't act, so takes over only when nobody else can (families.service.before_account_delete)."""
     stmt = (select(fm).select_from(fm.join(users, users.c.id == fm.c.user_id))
             .where(fm.c.family_id == family_id, fm.c.kind == "account", fm.c.status == "active",
                    users.c.deleted_at.is_(None))

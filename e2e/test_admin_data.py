@@ -6,8 +6,9 @@ Sections (named on the command line, all by default):
     Also verify-otp, reset-password and resend-verification answer as for an unknown email (with positive controls).
   restore -- a super admin's delete holds the account (reason, sessions ended, devices forgotten); Recently deleted;
     Restore (two at once: one wins); Remove for good now (typed email); a held owner's family passes to its admin at
-    removal. Then the Task 1 review's gaps: a held member never inherits or is handed a family and is not invited
-    twice; a held person's request and notes can't be handled by id; a plan or trial change racing a hold writes nothing.
+    removal. Then the Task 1 review's gaps: a held member inherits a family only when nobody else can, is never
+    handed one and is not invited twice; a held person's request and notes can't be handled by id; a plan or trial
+    change racing a hold writes nothing.
   currency -- the currencies editor: list, add, edit, switch on and off, order; who may; the word rules and the
     sign-up currency; two admins at once.
   clean -- no throwaway users, admins or test currencies are left; keep this section last.
@@ -679,7 +680,8 @@ def section_restore():
 
 
 def _section_hold_gaps(c, ah, sh, a_id, made_users, families):
-    """The Task 1 review's items: a held member never inherits or is handed a family (I1, M4), is never invited twice
+    """The Task 1 review's items: a held member inherits a family only when nobody else can and is never handed one
+    (I1, M4), is never invited twice
     (M2); a held person's request and notes can't be handled by id (M1); a plan or trial change racing a hold
     writes nothing (M3)."""
     def self_delete(u):
@@ -711,18 +713,25 @@ def _section_hold_gaps(c, ah, sh, a_id, made_users, families):
     check(brow.get("role") == "admin" and brow.get("status") == "active",
           "gaps: the held admin stays an active admin of the family", str(brow))
 
-    # I1: the only other account member is held -> as with nobody left, the family goes with the owner's account
+    # I1: the only other account member is held -> the family is kept, the held member is its owner; after a restore
+    # they own it and can act
     o2 = _person(c, made_users, "io2")
     b2 = _person(c, made_users, "ib2")
     set_plan_sql(o2["id"], "plus", in_days(40))
     fid2, mids2 = _family(c, o2, f"Heir fam2 {uuid.uuid4().hex[:6]}", [b2])
     families.append(fid2)
-    _hold_sql(b2["id"])
+    _hold_sql(b2["id"], admin_id=None)
     r = self_delete(o2)
-    check(r.status_code == 200 and not db.sql("SELECT 1 FROM families WHERE id = %s", fid2)
-          and _held_row(b2["id"]) is not None,
-          "gaps: a self-deleting owner whose only other member is held: the family goes, the held account stays (I1)",
-          f"{r.status_code} {r.text[:150]}")
+    check(r.status_code == 200 and db.sql("SELECT 1 FROM families WHERE id = %s", fid2)
+          and _owners(fid2) == [mids2[b2["id"]]] and _held_row(b2["id"])["deleted_at"] is not None,
+          "gaps: a self-deleting owner whose only other member is held: the family stays, the held member owns it (I1)",
+          f"{r.status_code} {r.text[:150]} {_owners(fid2)}")
+    r = c.post(f"/api/admin/deleted-users/{b2['id']}/restore", headers=sh)
+    v = c.get("/api/family", headers=b2["h"])
+    me = (v.json().get("me") or {}) if v.status_code == 200 else {}
+    check(r.status_code == 200 and v.status_code == 200 and me.get("role") == "owner"
+          and me.get("member_id") == mids2[b2["id"]],
+          "gaps: after a restore the held heir is the family's owner (I1)", f"{r.status_code} {v.status_code} {me}")
 
     # M1: a held person's upgrade request and notes can't be handled by id
     q = _person(c, made_users, "im1")

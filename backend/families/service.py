@@ -379,9 +379,10 @@ async def before_account_delete(user_id: str) -> Optional[Dict[str, Any]]:
       row then nulls the member's user_id (FK ON DELETE SET NULL), so entries keep showing their name.
     - The owner: the longest-standing active admin (joined_at, then id), else the longest-standing active account
       member, becomes the owner. The old owner is demoted, made former, then the heir promoted, in that order (one
-      active owner per family). The heir's plan doesn't matter: on Free the family is simply read-only. A member whose
-      account is held by an admin's delete (account_hold) is never the heir. With no other active account member who
-      is not held (placeholders and former members don't count), the family is deleted with its book.
+      active owner per family). The heir's plan doesn't matter: on Free the family is simply read-only. Members whose
+      account is held by an admin's delete (account_hold) come last: one is the heir only when every other active
+      account member is held. With no other active account member at all (placeholders and former members don't
+      count), the family is deleted with its book.
 
     Locks the user row first (no create or join can point a new member row at it until the account is gone), then
     the family row, and re-reads the member rows under the lock. Returns the handover to announce once committed
@@ -403,9 +404,13 @@ async def before_account_delete(user_id: str) -> Optional[Dict[str, Any]]:
         if not await fdb.set_former(me["id"], now):
             raise RuntimeError(f"member {me['id']} could not be made former")
         return None
-    # Oldest first; never a member whose account is held by an admin's delete (they can't act as the owner). With
-    # only held members left, the family goes as with nobody left.
+    # Oldest first. A member whose account is held by an admin's delete can't act, so one who is not held comes first;
+    # with only held members left, a held member still takes over (the hold stays reversible: restored, they own
+    # it; removed for good, this runs again for them). Only with nobody left does the family go.
     others = [m for m in await fdb.heir_candidates(family["id"]) if m["id"] != me["id"]]
+    if not others:
+        others = [m for m in await fdb.list_members(family["id"])
+                  if m["id"] != me["id"] and m["kind"] == "account" and m["status"] == "active" and m["user_id"]]
     if not others:
         await fdb.delete_family(family["id"])  # cascades to its book and all its data
         logger.info("Family %s deleted with its last account member's account", family["id"])
