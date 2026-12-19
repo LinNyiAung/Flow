@@ -735,6 +735,20 @@ admins = Table(
 )
 Index("uq_admins_lower_email", func.lower(admins.c.email), unique=True)
 
+# A private note an admin keeps about a person. Goes with the person; stays when its author is deleted.
+admin_user_notes = Table(
+    "admin_user_notes", metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("admin_id", Text, ForeignKey("admins.id", ondelete="SET NULL"), index=True),
+    Column("admin_email", Text, nullable=False),  # the author's email as it was when written
+    Column("body", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("edited_at", TS),
+    CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="body_len"),
+)
+Index("ix_admin_user_notes_user_id_created_at", admin_user_notes.c.user_id, admin_user_notes.c.created_at.desc())
+
 # A verification link out (sign-up or "resend"): the sha256 of the token the e-mail carries, never the token itself.
 # Deleted when the link is used; working state, not a log.
 email_verifications = Table(

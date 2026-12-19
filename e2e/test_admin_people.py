@@ -5,6 +5,7 @@ Sections (named on the command line, all by default):
     when the search text is the whole address.
   signin -- the sign-in card: last sign-in time, reset-code lockout, and the admin unlock.
   fix -- the "Fix it" tools: release a stuck report, write the weekly insight again, send a plan refresh.
+  notes -- private notes on a person: who reads, adds, edits and deletes, and what the logs hold.
   clean -- no throwaway users, admins or families are left; keep this section last.
 """
 import asyncio
@@ -723,6 +724,104 @@ def section_fix():
         _cleanup(made_users, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------- notes
+def section_notes():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        ah, a_id = _admin(c, "admin")
+        oh, o_id = _admin(c, "admin")
+        sh, s_id = _admin(c, "super_admin")
+        mh, m_id = _admin(c, "moderator")
+        made_admins += [a_id, o_id, s_id, m_id]
+        p = _person(c, made_users, "notes")
+        uid = p["id"]
+        url = f"/api/admin/users/{uid}/notes"
+        a_email = db.sql("SELECT email FROM admins WHERE id = %s", a_id)[0]["email"]
+
+        r = c.post(url, headers=ah, json={"body": "  hello  "})
+        n1 = r.json() if r.status_code == 201 else {}
+        check(r.status_code == 201 and n1.get("body") == "hello" and n1.get("admin_email") == a_email
+              and n1.get("mine") is True and n1.get("edited_at") is None and n1.get("user_id") == uid,
+              "notes: adding trims the text and records the author", f"{r.status_code} {r.text[:200]}")
+        for bad in ("", "   ", "x" * 2001):
+            r = c.post(url, headers=ah, json={"body": bad})
+            check(r.status_code == 422, f"notes: a body of {len(bad)} characters is 422", str(r.status_code))
+        r = c.post(url, headers=ah, json={"body": "x" * 2000})
+        check(r.status_code == 201, "notes: exactly 2000 characters is accepted", str(r.status_code))
+        r = c.post(url, headers=ah, json={"body": "hi", "extra": 1})
+        check(r.status_code == 422, "notes: an unknown field is 422", str(r.status_code))
+        my = "\u1019\u103e\u1010\u103a\u1005\u102f \u1041"
+        r = c.post(url, headers=ah, json={"body": my})
+        n2 = r.json() if r.status_code == 201 else {}
+        got = [x["body"] for x in c.get(url, headers=ah).json().get("items", [])]
+        check(r.status_code == 201 and my in got, "notes: Myanmar text reads back equal", str(got)[:200])
+        check(got[0] == my and got[-1] == "hello", "notes: the list is newest first", str([g[:10] for g in got]))
+
+        r = c.get(url, headers=mh)
+        items = r.json().get("items", []) if r.status_code == 200 else []
+        check(r.status_code == 200 and len(items) == 3 and all(i["mine"] is False for i in items),
+              "notes: a moderator reads the notes, none of them mine", f"{r.status_code} {r.text[:200]}")
+        check(c.post(url, headers=mh, json={"body": "no"}).status_code == 403, "notes: a moderator cannot add")
+
+        r = c.patch(f"/api/admin/notes/{n1['id']}", headers=ah, json={"body": " changed "})
+        check(r.status_code == 200 and r.json().get("body") == "changed" and r.json().get("edited_at"),
+              "notes: the author edits and edited_at is set", f"{r.status_code} {r.text[:200]}")
+        check(c.patch(f"/api/admin/notes/{n1['id']}", headers=ah, json={"body": " "}).status_code == 422,
+              "notes: an empty edit is 422")
+        r = c.patch(f"/api/admin/notes/{n1['id']}", headers=oh, json={"body": "mine now"})
+        check(r.status_code == 403 and _detail(r).get("code") == "not_author",
+              "notes: another admin cannot edit", f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/admin/notes/{n1['id']}", headers=oh)
+        check(r.status_code == 403 and _detail(r).get("code") == "not_author",
+              "notes: another admin cannot delete", f"{r.status_code} {r.text[:200]}")
+        check(c.patch(f"/api/admin/notes/{n1['id']}", headers=sh, json={"body": "x"}).status_code == 403,
+              "notes: a super admin cannot edit someone else's note")
+        check(c.delete(f"/api/admin/notes/{n1['id']}", headers=mh).status_code == 403,
+              "notes: a moderator cannot delete")
+        r = c.delete(f"/api/admin/notes/{n1['id']}", headers=sh)
+        check(r.status_code == 200 and r.json() == {"deleted": True}, "notes: a super admin deletes another's note",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.delete(f"/api/admin/notes/{n2['id']}", headers=ah)
+        check(r.status_code == 200, "notes: the author deletes their own", str(r.status_code))
+        ghost = str(uuid.uuid4())
+        check(c.patch(f"/api/admin/notes/{ghost}", headers=ah, json={"body": "x"}).status_code == 404
+              and c.delete(f"/api/admin/notes/{ghost}", headers=ah).status_code == 404,
+              "notes: an unknown note is 404 for PATCH and DELETE")
+        check(c.get(f"/api/admin/users/{ghost}/notes", headers=ah).status_code == 404
+              and c.post(f"/api/admin/users/{ghost}/notes", headers=ah, json={"body": "x"}).status_code == 404,
+              "notes: an unknown person is 404 for GET and POST")
+
+        for action, n in (("user_note_added", 3), ("user_note_edited", 1), ("user_note_deleted", 2)):
+            check(len(_logs(uid, action)) == n, f"notes: {action} is logged {n} time(s)", str(len(_logs(uid, action))))
+        texts = ("hello", "changed", my, "x" * 50)
+        leaked = [x["details"] for a in ("user_note_added", "user_note_edited", "user_note_deleted")
+                  for x in _logs(uid, a) if any(t in (x["details"] or "") for t in texts)]
+        check(not leaked, "notes: no log line holds a note's text", str(leaked))
+
+        # the author is deleted: the note stays, the name goes, the email snapshot stays
+        r = c.post(url, headers=oh, json={"body": "from the other admin"})
+        n3 = r.json()["id"]
+        o_email = db.sql("SELECT email FROM admins WHERE id = %s", o_id)[0]["email"]
+        db.sql("DELETE FROM admins WHERE id = %s", o_id)
+        made_admins.remove(o_id)
+        got = [i for i in c.get(url, headers=ah).json().get("items", []) if i["id"] == n3]
+        check(len(got) == 1 and got[0]["admin_id"] is None and got[0]["admin_name"] is None
+              and got[0]["admin_email"] == o_email and got[0]["mine"] is False,
+              "notes: deleting the author keeps the note with admin_id and admin_name null", str(got))
+
+        # the person is deleted: their notes go
+        db.sql("DELETE FROM users WHERE id = %s", uid)
+        made_users.remove(uid)
+        left = db.sql("SELECT count(*) AS n FROM admin_user_notes WHERE user_id = %s", uid)[0]["n"]
+        check(left == 0, "notes: deleting the person removes their notes", str(left))
+    finally:
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
 # -------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -731,7 +830,7 @@ def section_clean():
 
 
 SECTIONS = {"mask": section_mask, "signin": section_signin, "trial": section_trial, "fix": section_fix,
-            "clean": section_clean}
+            "notes": section_notes, "clean": section_clean}
 
 
 def main():
