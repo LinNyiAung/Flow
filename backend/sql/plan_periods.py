@@ -30,9 +30,11 @@ async def current(user_id: str, *, lock: bool = False) -> Optional[Dict[str, Any
 async def extend_trial(user_id: str, days: int, now: datetime) -> Optional[Tuple[datetime, datetime]]:
     """Give a running trial `days` more days: (old end, new end), or None unless the open period is a trial that has not
     ended. The same row is moved (no payment, no new period) under the person's row lock. Both reminder stamps are cleared
-    so the trial reminders (de-duplicated by those columns) can go out again for the new end."""
+    so the trial reminders (de-duplicated by those columns) can go out again for the new end. LookupError when, under
+    the lock, the person is gone or held by an admin's delete (account_hold): nothing is moved."""
     async with transaction():
-        await users_db.lock_user(user_id)
+        if not await users_db.lock_user(user_id) or await users_db.get_user(user_id) is None:
+            raise LookupError(user_id)
         period = await current(user_id, lock=True)
         if not period or period["source"] != "trial" or period["ends_at"] is None or period["ends_at"] <= now:
             return None

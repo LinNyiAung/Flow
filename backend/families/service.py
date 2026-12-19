@@ -358,6 +358,8 @@ async def transfer_ownership(user: Mapping[str, Any], member_id: str) -> Dict[st
                 _fail(user, "not_found")
             if target["id"] == me["id"] or target["kind"] != "account" or target["status"] != "active":
                 _fail(user, "not_allowed")
+            if not target["user_id"] or await users_db.get_user(target["user_id"]) is None:
+                _fail(user, "not_allowed")  # held by an admin's delete (account_hold): they can't act as the owner
             # Demote first: one active owner per family (unique index).
             if not await fdb.demote_owner(me["id"]) or not await fdb.make_owner(target["id"]):
                 _fail(user, "not_allowed")
@@ -377,8 +379,9 @@ async def before_account_delete(user_id: str) -> Optional[Dict[str, Any]]:
       row then nulls the member's user_id (FK ON DELETE SET NULL), so entries keep showing their name.
     - The owner: the longest-standing active admin (joined_at, then id), else the longest-standing active account
       member, becomes the owner. The old owner is demoted, made former, then the heir promoted, in that order (one
-      active owner per family). The heir's plan doesn't matter: on Free the family is simply read-only. With no other
-      active account member (placeholders and former members don't count), the family is deleted with its book.
+      active owner per family). The heir's plan doesn't matter: on Free the family is simply read-only. A member whose
+      account is held by an admin's delete (account_hold) is never the heir. With no other active account member who
+      is not held (placeholders and former members don't count), the family is deleted with its book.
 
     Locks the user row first (no create or join can point a new member row at it until the account is gone), then
     the family row, and re-reads the member rows under the lock. Returns the handover to announce once committed
@@ -400,8 +403,9 @@ async def before_account_delete(user_id: str) -> Optional[Dict[str, Any]]:
         if not await fdb.set_former(me["id"], now):
             raise RuntimeError(f"member {me['id']} could not be made former")
         return None
-    others = [m for m in await fdb.list_members(family["id"])  # oldest first
-              if m["id"] != me["id"] and m["kind"] == "account" and m["status"] == "active" and m["user_id"]]
+    # Oldest first; never a member whose account is held by an admin's delete (they can't act as the owner). With
+    # only held members left, the family goes as with nobody left.
+    others = [m for m in await fdb.heir_candidates(family["id"]) if m["id"] != me["id"]]
     if not others:
         await fdb.delete_family(family["id"])  # cascades to its book and all its data
         logger.info("Family %s deleted with its last account member's account", family["id"])
@@ -455,6 +459,8 @@ async def create_invite(user: Mapping[str, Any], email: str, link_member_id: Opt
             theirs = await fdb.active_membership(invitee["_id"])
             if theirs and theirs["family_id"] == family["id"]:
                 _fail(user, "already_in_family")
+        elif await fdb.has_active_member_email(family["id"], email):
+            _fail(user, "already_in_family")  # a member held by an admin's delete (hidden from get_user_by_email)
         existing = await fdb.pending_invite_for(family["id"], email)
         if existing:
             await fdb.set_invite_status(existing["id"], "cancelled")

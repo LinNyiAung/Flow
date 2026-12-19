@@ -3,6 +3,11 @@
 Sections (named on the command line, all by default):
   hold -- a held (deleted) account is hidden everywhere: app sign-in, token, reset code, register, the admin lists,
     counts, CSV, bulk, stats, upgrade requests, broadcast reach and the jobs; its family stays; nothing of it is gone.
+    Also verify-otp, reset-password and resend-verification answer as for an unknown email (with positive controls).
+  restore -- a super admin's delete holds the account (reason, sessions ended, devices forgotten); Recently deleted;
+    Restore (two at once: one wins); Remove for good now (typed email); a held owner's family passes to its admin at
+    removal. Then the Task 1 review's gaps: a held member never inherits or is handed a family and is not invited
+    twice; a held person's request and notes can't be handled by id; a plan or trial change racing a hold writes nothing.
   currency -- the currencies editor: list, add, edit, switch on and off, order; who may; the word rules and the
     sign-up currency; two admins at once.
   clean -- no throwaway users, admins or test currencies are left; keep this section last.
@@ -115,6 +120,17 @@ def _reset_mails(email):
             rec = json.loads(line)
             if (rec.get("kind") == "smtp" and f"To: {email} " in " ".join(rec.get("args", []))
                     and "Password Reset Code" in " ".join(rec.get("args", []))):
+                n += 1
+    return n
+
+
+def _mails_to(email):
+    """How many mails of any kind the stub's SMTP outbox holds for `email`."""
+    n = 0
+    if os.path.exists(OUTBOX):
+        for line in open(OUTBOX, encoding="utf-8"):
+            rec = json.loads(line)
+            if rec.get("kind") == "smtp" and f"To: {email} " in " ".join(rec.get("args", [])):
                 n += 1
     return n
 
@@ -288,6 +304,71 @@ def section_hold():
               f"{r_held.status_code} {r_held.text[:100]} / {r_none.status_code} {r_none.text[:100]}")
         check(_reset_mails(p["email"]) == mails, "hold: held, no reset-code mail is sent to them",
               f"{mails} -> {_reset_mails(p['email'])}")
+        # positive control: the same outbox check sees a code mail to a person who is not held
+        kin_mails = _reset_mails(q["email"])
+        c.post("/api/auth/forgot-password/request-otp", json={"email": q["email"]})
+        time.sleep(2)
+        check(_reset_mails(q["email"]) == kin_mails + 1, "hold: (control) a person not held gets the reset-code mail",
+              f"{kin_mails} -> {_reset_mails(q['email'])}")
+
+        # a reset code and a reset token stored for the held person are useless while held
+        tok = uuid.uuid4().hex
+
+        async def store_codes():
+            import hashlib
+            from sql import auth_codes
+            now_ = datetime.now(UTC)
+            await auth_codes.store_reset_token(uid, hashlib.sha256(tok.encode()).hexdigest(),
+                                               now_ + timedelta(minutes=10))
+            await auth_codes.store_code("user", uid, "0" * 64, now_ + timedelta(minutes=10), now_)
+        _backend_async(store_codes)
+
+        def reset_row():
+            return (db.sql("SELECT attempts, token_hash IS NOT NULL AS has_token FROM password_resets "
+                           "WHERE user_id = %s", uid) or [{}])[0]
+        r_held = c.post("/api/auth/forgot-password/verify-otp", json={"email": p["email"], "otp": "123456"})
+        r_none = c.post("/api/auth/forgot-password/verify-otp", json={"email": ghost, "otp": "123456"})
+        check(r_held.status_code == r_none.status_code == 400 and r_held.json() == r_none.json()
+              and reset_row().get("attempts") == 0,
+              "hold: held, verify-otp answers as for an unknown email and counts no attempt",
+              f"{r_held.status_code} {r_held.text[:100]} / {r_none.status_code} {r_none.text[:100]} {reset_row()}")
+        pw_before = db.sql("SELECT password FROM users WHERE id = %s", uid)[0]["password"]
+        body_ = {"reset_token": tok, "new_password": PW, "confirm_password": PW}
+        r_held = c.post("/api/auth/forgot-password/reset-password", json={"email": p["email"], **body_})
+        r_none = c.post("/api/auth/forgot-password/reset-password", json={"email": ghost, **body_})
+        check(r_held.status_code == r_none.status_code == 400 and r_held.json() == r_none.json()
+              and db.sql("SELECT password FROM users WHERE id = %s", uid)[0]["password"] == pw_before
+              and reset_row().get("has_token") is True,
+              "hold: held, reset-password with a stored token answers as for an unknown email and changes nothing",
+              f"{r_held.status_code} {r_held.text[:100]} / {r_none.status_code} {r_none.text[:100]}")
+
+        # resend-verification: an unverified held person gets nothing; an unverified person not held does
+        u = _person(c, made_users, "unv", verified=False)
+        v = _person(c, made_users, "unv2", verified=False)
+        time.sleep(2)
+        u_mails, v_mails = _mails_to(u["email"]), _mails_to(v["email"])
+        _hold_sql(u["id"])
+        r_held = c.post("/api/auth/resend-verification", json={"email": u["email"]})
+        r_none = c.post("/api/auth/resend-verification", json={"email": ghost})
+        r_v = c.post("/api/auth/resend-verification", json={"email": v["email"]})
+        time.sleep(2)
+        check(r_held.status_code == r_none.status_code == 200 and r_held.json() == r_none.json()
+              and _mails_to(u["email"]) == u_mails,
+              "hold: held, resend-verification answers as for an unknown email and sends nothing",
+              f"{r_held.status_code} {r_held.text[:100]} / {r_none.text[:100]} mails {u_mails} -> {_mails_to(u['email'])}")
+        check(r_v.status_code == 200 and _mails_to(v["email"]) == v_mails + 1,
+              "hold: (control) an unverified person not held gets the verification mail",
+              f"{v_mails} -> {_mails_to(v['email'])}")
+        db.sql("DELETE FROM users WHERE id = ANY(%s)", [u["id"], v["id"]])  # the totals below compare with before
+
+        async def opt_in():
+            from sql import users as udb
+            return await udb.get_user(uid), await udb.get_user(uid, include_deleted=True), \
+                await udb.get_user_by_email(p["email"], include_deleted=True)
+        hidden_doc, seen_doc, seen_by_email = _backend_async(opt_in)
+        check(hidden_doc is None and seen_doc and seen_doc["_id"] == uid and seen_doc.get("deleted_at") is not None
+              and seen_by_email and seen_by_email["_id"] == uid,
+              "hold: held, get_user hides the row and include_deleted=True returns it (by id and by email)")
         r = c.post("/api/admin/users/bulk", headers=ah, json={
             "user_ids": [uid], "action": "message", "title": "Hi", "message": "x",
             "notification_type": "admin_announcement"})
@@ -342,6 +423,13 @@ def section_hold():
             "notification_type": "admin_announcement"})
         check(r.status_code == 200 and r.json().get("done") == [uid], "hold: cleared, a bulk message reaches them",
               f"{r.status_code} {r.text[:200]}")
+        # positive controls: the stored code and token were kept and now reach the account
+        r = c.post("/api/auth/forgot-password/verify-otp", json={"email": p["email"], "otp": "123456"})
+        check(r.status_code == 400 and reset_row().get("attempts") == 1,
+              "hold: (control) cleared, a wrong code now counts one attempt", f"{r.status_code} {reset_row()}")
+        r = c.post("/api/auth/forgot-password/reset-password", json={"email": p["email"], **body_})
+        check(r.status_code == 200, "hold: (control) cleared, the stored reset token now works",
+              f"{r.status_code} {r.text[:200]}")
     finally:
         for f in families:
             db.sql("DELETE FROM families WHERE id = %s", f)
@@ -349,6 +437,360 @@ def section_hold():
             db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
             db.sql("DELETE FROM upgrade_requests WHERE user_id = ANY(%s)", made_users)
         _cleanup(made_users, made_admins)
+
+
+# -------------------------------------------------------------------------------------------------------- restore
+def _target_logs(action, uid):
+    return db.sql("SELECT admin_id, admin_email, target_user_email, details FROM admin_action_logs "
+                  "WHERE action = %s AND target_user_id = %s", action, uid)
+
+
+def _held_row(uid):
+    return (db.sql("SELECT deleted_at, deleted_by, deleted_reason, password_version FROM users WHERE id = %s", uid)
+            or [None])[0]
+
+
+def _family(c, owner, name, joiners):
+    """`owner` (on Plus) makes a family; each joiner is invited and accepts, in order. -> (family id, {person id:
+    member id})."""
+    r = c.post("/api/family", headers=owner["h"], json={"name": name})
+    j = r.json() if r.status_code == 200 else {}
+    fid = (j.get("family") or {}).get("id")
+    mids = {owner["id"]: (j.get("me") or {}).get("member_id")}
+    for p in joiners:
+        c.post("/api/family/invites", headers=owner["h"], json={"email": p["email"]})
+        inv = next(iter(c.get("/api/family/invites/mine", headers=p["h"]).json().get("invites", [])), None)
+        if inv:
+            c.post(f"/api/family/invites/{inv['id']}/accept", headers=p["h"])
+        mids[p["id"]] = (c.get("/api/family", headers=p["h"]).json().get("me") or {}).get("member_id")
+    return fid, mids
+
+
+def _owners(fid):
+    return [m["id"] for m in db.sql("SELECT id FROM family_members WHERE family_id = %s AND role = 'owner' "
+                                    "AND status = 'active'", fid)]
+
+
+def _notices(uid, kind):
+    return db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s AND type = %s", uid, kind)[0]["n"]
+
+
+def section_restore():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins, families = [], [], []
+    try:
+        ah, a_id = _admin(c, "admin")
+        sh, s_id = _admin(c, "super_admin")
+        mh, m_id = _admin(c, "moderator")
+        made_admins += [a_id, s_id, m_id]
+
+        def delete(h, uid, body=None):
+            return c.request("DELETE", f"/api/admin/users/{uid}", headers=h, **({"json": body} if body is not None else {}))
+
+        def deleted_list(h=sh):
+            r = c.get("/api/admin/deleted-users", headers=h)
+            return r, ({i["id"]: i for i in r.json().get("items", [])} if r.status_code == 200 else {})
+
+        # ---- the delete holds the account
+        p = _person(c, made_users, "del")
+        uid = p["id"]
+        hexpart = p["email"].rsplit("-", 1)[1].split("@")[0]
+        book = db.sql("SELECT id FROM books WHERE person_id = %s", uid)[0]["id"]
+        set_plan_sql(uid, "plus", in_days(40))
+        _add_device(uid, f"ad-tok-{uuid.uuid4().hex[:12]}")
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 7, 'usd', now(), %s)", str(uuid.uuid4()), book,
+               db.category_id("outflow", "Food & Daily Living", "Groceries"), db.account_id(book, "usd"))
+        c.post(f"/api/admin/users/{uid}/notes", headers=ah, json={"body": "restore note"})
+        counts_before = _counts(uid)
+        pv = _held_row(uid)["password_version"]
+        for role, h in (("moderator", mh), ("admin", ah)):
+            r = delete(h, uid, {"reason": "x"})
+            check(r.status_code == 403, f"restore: a {role} can't delete a person", f"{r.status_code} {r.text[:150]}")
+        check(_held_row(uid)["deleted_at"] is None, "restore: the refused deletes held nothing")
+        t0 = datetime.now(UTC)
+        r = delete(sh, uid, {"reason": "  Spam sign-ups  "})
+        j = r.json() if r.status_code == 200 else {}
+        try:
+            removed_on = datetime.fromisoformat(j.get("removed_on"))
+        except Exception:  # noqa: BLE001
+            removed_on = None
+        check(r.status_code == 200 and j.get("deleted") is True and removed_on is not None
+              and abs((removed_on - (t0 + timedelta(days=30))).total_seconds()) <= 60,
+              "restore: a super admin's delete answers deleted and removed_on in 30 days", f"{r.status_code} {r.text[:200]}")
+        row = _held_row(uid)
+        check(row is not None and row["deleted_at"] is not None and row["deleted_by"] == s_id
+              and row["deleted_reason"] == "Spam sign-ups" and row["password_version"] == pv + 1,
+              "restore: the row stays, held by the super admin with the trimmed reason, every session ended", str(row))
+        check(not db.sql("SELECT 1 FROM user_devices WHERE user_id = %s", uid), "restore: their devices are forgotten")
+        check(c.get("/api/auth/me", headers=p["h"]).status_code == 401, "restore: their token stops working")
+        check(_counts(uid) == counts_before, "restore: nothing of the person is gone", f"{counts_before} -> {_counts(uid)}")
+        logs = _target_logs("deleted_user", uid)
+        check(len(logs) == 1 and logs[0]["admin_id"] == s_id and logs[0]["target_user_email"] == p["email"]
+              and "Hidden for 30 days; removed for good on " in (logs[0]["details"] or "")
+              and (logs[0]["details"] or "").endswith("; reason: Spam sign-ups"),
+              "restore: one deleted_user log with the email, the removal date and the reason", str(logs))
+        r = delete(sh, uid)
+        check(r.status_code == 404, "restore: deleting a held person again is 404", f"{r.status_code} {r.text[:150]}")
+
+        p2 = _person(c, made_users, "del2")
+        r = delete(sh, p2["id"])
+        check(r.status_code == 200 and _held_row(p2["id"])["deleted_at"] is not None
+              and _held_row(p2["id"])["deleted_reason"] is None,
+              "restore: a delete without a body holds the account with no reason", f"{r.status_code} {r.text[:150]}")
+        p3 = _person(c, made_users, "del3")
+        for bad, what in (({"reason": "r" * 201}, "a 201-character reason"), ({"reason": "x", "extra": 1}, "an extra field")):
+            r = delete(sh, p3["id"], bad)
+            check(r.status_code == 422 and _held_row(p3["id"])["deleted_at"] is None,
+                  f"restore: a delete with {what} is 422 and holds nothing", f"{r.status_code} {r.text[:150]}")
+        r = delete(sh, p3["id"], {"reason": "   "})
+        check(r.status_code == 200 and _held_row(p3["id"])["deleted_reason"] is None,
+              "restore: a blank reason is no reason", f"{r.status_code} {_held_row(p3['id'])}")
+
+        # ---- Recently deleted
+        x_h, x_id = _admin(c, "super_admin")
+        p4 = _person(c, made_users, "del4")
+        _hold_sql(p4["id"], days_ago=29, admin_id=x_id, reason="old")
+        db.sql("DELETE FROM admins WHERE id = %s", x_id)
+        for role, h in (("moderator", mh), ("admin", ah)):
+            r, _ = deleted_list(h)
+            check(r.status_code == 403, f"restore: a {role} can't read Recently deleted", str(r.status_code))
+        r, items = deleted_list()
+        it = items.get(uid, {})
+        check(r.status_code == 200 and it.get("days_left") == 30 and it.get("email") == p["email"]
+              and it.get("name") == "del" and it.get("plan") == "plus" and it.get("reason") == "Spam sign-ups"
+              and (it.get("deleted_by") or {}).get("id") == s_id
+              and (it.get("deleted_by") or {}).get("name") == "ad super_admin" and it.get("deleted_at")
+              and it.get("removed_on"),
+              "restore: the list shows the person, their plan, who deleted, why and 30 days left", str(it))
+        it4 = items.get(p4["id"], {})
+        check(it4.get("days_left") == 1 and it4.get("deleted_by") is None and it4.get("reason") == "old",
+              "restore: held 29 days is 1 day left; a deleting admin who is gone is null", str(it4))
+        order = [i for i in items if i in (uid, p4["id"])]
+        check(order == [uid, p4["id"]], "restore: newest deletion first", str(order))
+        check(c.get("/api/admin/deleted-users").status_code in (401, 403), "restore: the list needs a sign-in")
+
+        # ---- restore
+        for role, h in (("moderator", mh), ("admin", ah)):
+            r = c.post(f"/api/admin/deleted-users/{uid}/restore", headers=h)
+            check(r.status_code == 403, f"restore: a {role} can't restore", str(r.status_code))
+        r = c.post(f"/api/admin/deleted-users/{uid}/restore", headers=sh)
+        check(r.status_code == 200 and r.json().get("restored") is True, "restore: a super admin restores",
+              f"{r.status_code} {r.text[:150]}")
+        row = _held_row(uid)
+        check(row["deleted_at"] is None and row["deleted_by"] is None and row["deleted_reason"] is None,
+              "restore: the three columns are cleared", str(row))
+        check(c.get(f"/api/admin/users/{uid}", headers=ah).status_code == 200, "restore: their page opens again")
+        r = c.get("/api/admin/users", headers=ah, params={"search": hexpart})
+        check(r.status_code == 200 and uid in [u["id"] for u in r.json()], "restore: listed in Users again")
+        check(uid not in deleted_list()[1], "restore: no longer in Recently deleted")
+        r = c.post("/api/auth/login", json={"email": p["email"], "password": PW})
+        tok = r.json().get("access_token") if r.status_code == 200 else None
+        check(tok is not None and c.get("/api/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200,
+              "restore: they sign in again and the token works", f"{r.status_code} {r.text[:150]}")
+        check(_counts(uid) == counts_before, "restore: the counts equal the counts before",
+              f"{counts_before} -> {_counts(uid)}")
+        logs = _target_logs("user_restored", uid)
+        check(len(logs) == 1 and logs[0]["admin_id"] == s_id and logs[0]["target_user_email"] == p["email"]
+              and (logs[0]["details"] or "").startswith("held since "), "restore: one user_restored log", str(logs))
+        r = c.post(f"/api/admin/deleted-users/{uid}/restore", headers=sh)
+        check(r.status_code == 409 and _code(r) == "not_deleted", "restore: restoring again is 409 not_deleted",
+              f"{r.status_code} {r.text[:150]}")
+        r = c.post(f"/api/admin/deleted-users/{uuid.uuid4()}/restore", headers=sh)
+        check(r.status_code == 404 and _code(r) == "not_found", "restore: an unknown id is 404 not_found",
+              f"{r.status_code} {r.text[:150]}")
+
+        # ---- two super admins press Restore at once
+        p5 = _person(c, made_users, "del5")
+        delete(sh, p5["id"])
+        results = []
+        gate = threading.Barrier(2)
+
+        def press():
+            cl = httpx.Client(base_url=BASE, timeout=60)
+            gate.wait()
+            results.append(cl.post(f"/api/admin/deleted-users/{p5['id']}/restore", headers=sh))
+        ts = [threading.Thread(target=press) for _ in range(2)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        got = sorted(r_.status_code for r_ in results)
+        check(got == [200, 409] and len(_target_logs("user_restored", p5["id"])) == 1,
+              "restore: two restores at once give one 200, one 409 and one log row", str(got))
+
+        # ---- remove for good now
+        p6 = _person(c, made_users, "del6")
+        book6 = db.sql("SELECT id FROM books WHERE person_id = %s", p6["id"])[0]["id"]
+        delete(sh, p6["id"])
+        for role, h in (("moderator", mh), ("admin", ah)):
+            r = c.post(f"/api/admin/deleted-users/{p6['id']}/remove", headers=h, json={"confirm_email": p6["email"]})
+            check(r.status_code == 403, f"restore: a {role} can't remove for good", str(r.status_code))
+        r = c.post(f"/api/admin/deleted-users/{p6['id']}/remove", headers=sh, json={"confirm_email": "wrong@example.com"})
+        check(r.status_code == 409 and _code(r) == "confirm_mismatch" and _held_row(p6["id"]) is not None,
+              "restore: a wrong email is 409 confirm_mismatch and removes nothing", f"{r.status_code} {r.text[:150]}")
+        r = c.post(f"/api/admin/deleted-users/{p6['id']}/remove", headers=sh, json={"confirm_email": "x", "more": 1})
+        check(r.status_code == 422, "restore: remove with an extra field is 422", str(r.status_code))
+        r = c.post(f"/api/admin/deleted-users/{p6['id']}/remove", headers=sh,
+                   json={"confirm_email": f"  {p6['email'].upper()} "})
+        check(r.status_code == 200 and r.json().get("removed") is True and _held_row(p6["id"]) is None
+              and not db.sql("SELECT 1 FROM books WHERE id = %s", book6),
+              "restore: the email (any case, spaces) removes the person and their book for good",
+              f"{r.status_code} {r.text[:150]}")
+        logs = _target_logs("user_removed_for_good", p6["id"])
+        check(len(logs) == 1 and logs[0]["admin_id"] == s_id and logs[0]["target_user_email"] == p6["email"]
+              and (logs[0]["details"] or "").startswith("removed now, ") and "days early" in (logs[0]["details"] or ""),
+              "restore: one user_removed_for_good log", str(logs))
+        r = c.post(f"/api/admin/deleted-users/{p6['id']}/remove", headers=sh, json={"confirm_email": p6["email"]})
+        check(r.status_code == 404 and _code(r) == "not_found", "restore: removing a removed person is 404",
+              f"{r.status_code} {r.text[:150]}")
+        r = c.post(f"/api/admin/deleted-users/{p2['id']}/restore", headers=sh)
+        r = c.post(f"/api/admin/deleted-users/{p2['id']}/remove", headers=sh, json={"confirm_email": p2["email"]})
+        check(r.status_code == 409 and _code(r) == "not_deleted" and _held_row(p2["id"]) is not None,
+              "restore: removing a person who is not held is 409 not_deleted", f"{r.status_code} {r.text[:150]}")
+
+        # ---- a held family owner removed for good: the admin member takes over and is told
+        o = _person(c, made_users, "fo")
+        fa = _person(c, made_users, "fa")
+        fm_ = _person(c, made_users, "fm")
+        set_plan_sql(o["id"], "plus", in_days(40))
+        fid, mids = _family(c, o, f"Del fam {uuid.uuid4().hex[:6]}", [fm_, fa])
+        families.append(fid)
+        c.patch(f"/api/family/members/{mids[fa['id']]}", headers=o["h"], json={"role": "admin"})
+        delete(sh, o["id"])
+        check(_owners(fid) == [mids[o["id"]]], "restore: a held owner stays the family's owner", str(_owners(fid)))
+        r = c.post(f"/api/admin/deleted-users/{o['id']}/remove", headers=sh, json={"confirm_email": o["email"]})
+        check(r.status_code == 200 and _owners(fid) == [mids[fa["id"]]] and _notices(fa["id"], "family_owner") == 1
+              and _notices(fm_["id"], "family_owner") == 0,
+              "restore: removing a held owner hands the family to the admin member, who is told",
+              f"{r.status_code} {_owners(fid)} {mids}")
+
+        _section_hold_gaps(c, ah, sh, a_id, made_users, families)
+    finally:
+        for f in families:
+            if f:
+                db.sql("DELETE FROM families WHERE id = %s", f)
+        if made_users:
+            db.sql("DELETE FROM admin_action_logs WHERE target_user_id = ANY(%s)", made_users)
+            db.sql("DELETE FROM upgrade_requests WHERE user_id = ANY(%s)", made_users)
+            db.sql("DELETE FROM payments WHERE user_id = ANY(%s)", made_users)
+        _cleanup(made_users, made_admins)
+
+
+def _section_hold_gaps(c, ah, sh, a_id, made_users, families):
+    """The Task 1 review's items: a held member never inherits or is handed a family (I1, M4), is never invited twice
+    (M2); a held person's request and notes can't be handled by id (M1); a plan or trial change racing a hold
+    writes nothing (M3)."""
+    def self_delete(u):
+        return c.request("DELETE", "/api/auth/delete-account", headers=u["h"], json={"password": PW})
+
+    # I1 + M4 + M2: owner O, admin B (held), member C
+    o = _person(c, made_users, "io")
+    b = _person(c, made_users, "ib")
+    cc = _person(c, made_users, "ic")
+    set_plan_sql(o["id"], "plus", in_days(40))
+    fid, mids = _family(c, o, f"Heir fam {uuid.uuid4().hex[:6]}", [b, cc])
+    families.append(fid)
+    c.patch(f"/api/family/members/{mids[b['id']]}", headers=o["h"], json={"role": "admin"})
+    check(fid and all(mids.values()), "gaps: a family with an admin and a member", str(mids))
+    _hold_sql(b["id"])
+    r = c.post("/api/family/transfer-ownership", headers=o["h"], json={"member_id": mids[b["id"]]})
+    check(r.status_code == 403 and _code(r) == "not_allowed" and _owners(fid) == [mids[o["id"]]],
+          "gaps: ownership can't be handed to a held member (M4)", f"{r.status_code} {r.text[:150]}")
+    r = c.post("/api/family/invites", headers=o["h"], json={"email": b["email"]})
+    pend = db.sql("SELECT 1 FROM family_invites WHERE family_id = %s AND lower(email) = %s AND status = 'pending'",
+                  fid, b["email"].lower())
+    check(r.status_code == 409 and _code(r) == "already_in_family" and not pend,
+          "gaps: inviting a held member's email is 409 already_in_family (M2)", f"{r.status_code} {r.text[:150]}")
+    r = self_delete(o)
+    check(r.status_code == 200 and _owners(fid) == [mids[cc["id"]]] and _notices(cc["id"], "family_owner") == 1,
+          "gaps: a self-deleting owner whose only admin is held hands over to the member, not the held admin (I1)",
+          f"{r.status_code} {_owners(fid)} {mids}")
+    brow = (db.sql("SELECT role, status FROM family_members WHERE id = %s", mids[b["id"]]) or [{}])[0]
+    check(brow.get("role") == "admin" and brow.get("status") == "active",
+          "gaps: the held admin stays an active admin of the family", str(brow))
+
+    # I1: the only other account member is held -> as with nobody left, the family goes with the owner's account
+    o2 = _person(c, made_users, "io2")
+    b2 = _person(c, made_users, "ib2")
+    set_plan_sql(o2["id"], "plus", in_days(40))
+    fid2, mids2 = _family(c, o2, f"Heir fam2 {uuid.uuid4().hex[:6]}", [b2])
+    families.append(fid2)
+    _hold_sql(b2["id"])
+    r = self_delete(o2)
+    check(r.status_code == 200 and not db.sql("SELECT 1 FROM families WHERE id = %s", fid2)
+          and _held_row(b2["id"]) is not None,
+          "gaps: a self-deleting owner whose only other member is held: the family goes, the held account stays (I1)",
+          f"{r.status_code} {r.text[:150]}")
+
+    # M1: a held person's upgrade request and notes can't be handled by id
+    q = _person(c, made_users, "im1")
+    r = c.post("/api/plan/upgrade-request", headers=q["h"], json={"plan": "pro"})
+    req = (db.sql("SELECT id FROM upgrade_requests WHERE user_id = %s AND status = 'pending'", q["id"]) or [{}])[0].get("id")
+    r = c.post(f"/api/admin/users/{q['id']}/notes", headers=sh, json={"body": "gap note"})
+    note = r.json().get("id") if r.status_code == 201 else None
+    check(req and note, "gaps: a person with a pending request and a note", f"{req} {note}")
+    _hold_sql(q["id"])
+    for verb in ("done", "dismiss"):
+        r = c.post(f"/api/admin/upgrade-requests/{req}/{verb}", headers=ah)
+        check(r.status_code == 404, f"gaps: {verb} on a held person's request is 404 (M1)", f"{r.status_code} {r.text[:150]}")
+    check(db.sql("SELECT status FROM upgrade_requests WHERE id = %s", req)[0]["status"] == "pending"
+          and not _target_logs("upgrade_request_dismissed", q["id"]) and not _target_logs("upgrade_request_done", q["id"]),
+          "gaps: the held person's request stays pending, nothing logged")
+    r = c.patch(f"/api/admin/notes/{note}", headers=sh, json={"body": "changed"})
+    check(r.status_code == 404, "gaps: editing a held person's note is 404 (M1)", f"{r.status_code} {r.text[:150]}")
+    r = c.delete(f"/api/admin/notes/{note}", headers=sh)
+    check(r.status_code == 404, "gaps: deleting a held person's note is 404 (M1)", f"{r.status_code} {r.text[:150]}")
+    check(db.sql("SELECT body FROM admin_user_notes WHERE id = %s", note) == [{"body": "gap note"}],
+          "gaps: the held person's note is unchanged")
+    _unhold_sql(q["id"])
+    r = c.post(f"/api/admin/upgrade-requests/{req}/dismiss", headers=ah)
+    check(r.status_code == 200, "gaps: (control) cleared, the request can be dismissed", f"{r.status_code} {r.text[:150]}")
+    r = c.patch(f"/api/admin/notes/{note}", headers=sh, json={"body": "changed"})
+    check(r.status_code == 200, "gaps: (control) cleared, the author edits the note", f"{r.status_code} {r.text[:150]}")
+
+    # M3: a plan change or more trial days racing a hold writes nothing
+    w = _person(c, made_users, "im3")
+    set_plan_sql(w["id"], "plus", in_days(5), trial=True)
+    t = _person(c, made_users, "im3t")
+    set_plan_sql(t["id"], "plus", in_days(5), trial=True)
+
+    def money_rows(uid):
+        return (len(db.sql("SELECT 1 FROM plan_periods WHERE user_id = %s", uid)),
+                len(db.sql("SELECT 1 FROM payments WHERE user_id = %s", uid)))
+
+    async def race():
+        import admin_routes
+        from fastapi import HTTPException
+        from sql import plan_periods as ppdb, users as udb
+        out = {}
+        stale = await udb.get_user(w["id"])  # read before the hold commits
+        _hold_sql(w["id"])
+        try:
+            await admin_routes.apply_plan({"_id": a_id, "email": "ad-race@example.com"}, stale, "pro",
+                                          datetime.now(UTC) + timedelta(days=30), 0)
+            out["plan"] = "applied"
+        except HTTPException as e:
+            out["plan"] = e.status_code
+        _hold_sql(t["id"])
+        try:
+            out["trial"] = await ppdb.extend_trial(t["id"], 3, datetime.now(UTC))
+        except LookupError:
+            out["trial"] = "refused"
+        return out
+    before_w, before_t = money_rows(w["id"]), periods_end(t["id"])
+    got = _backend_async(race)
+    check(got.get("plan") == 404 and money_rows(w["id"]) == before_w,
+          "gaps: a plan change that reaches the lock after a hold is 404 and writes no plan or payment (M3)",
+          f"{got} {before_w} -> {money_rows(w['id'])}")
+    check(got.get("trial") == "refused" and periods_end(t["id"]) == before_t,
+          "gaps: more trial days that reach the lock after a hold are refused and move nothing (M3)",
+          f"{got} {before_t} -> {periods_end(t['id'])}")
+
+
+def periods_end(uid):
+    return [r["ends_at"] for r in db.sql("SELECT ends_at FROM plan_periods WHERE user_id = %s ORDER BY id", uid)]
 
 
 # ------------------------------------------------------------------------------------------------------- currency
@@ -574,7 +1016,7 @@ def section_clean():
           f"users {n}, admins {m}, currencies {k}")
 
 
-SECTIONS = {"hold": section_hold, "currency": section_currency, "clean": section_clean}
+SECTIONS = {"hold": section_hold, "restore": section_restore, "currency": section_currency, "clean": section_clean}
 
 
 def main():

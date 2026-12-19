@@ -9,7 +9,8 @@ from plans.catalog import PAID_PLANS
 from sql import devices as devices_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now, user_tags, users
+from sql.tables import (admins, ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now,
+                        user_tags, users)
 
 _COLUMNS = {c.name for c in users.columns}
 
@@ -264,6 +265,37 @@ async def unsuspend(user_id: str) -> bool:
     """Lift the suspension; False when the account is not suspended."""
     return await update_user(user_id, users.c.suspended_at.isnot(None), suspended_at=None, suspended_reason=None,
                              suspended_by=None) > 0
+
+
+# ------------------------------------------------------------------ the hold (an admin's delete; see account_hold)
+async def hold(user_id: str, admin_id: str, reason: Optional[str], now: datetime) -> bool:
+    """Hold the account (one conditional UPDATE): deleted_at = now, by `admin_id`, with the reason. False when it is
+    already held or does not exist."""
+    return await update_user(user_id, users.c.deleted_at.is_(None), deleted_at=now, deleted_by=admin_id,
+                             deleted_reason=reason) > 0
+
+
+async def release(user_id: str) -> bool:
+    """End the hold (clears the three columns); False when the account is not held."""
+    return await update_user(user_id, users.c.deleted_at.is_not(None), deleted_at=None, deleted_by=None,
+                             deleted_reason=None) > 0
+
+
+async def held_list(limit: int = 500) -> List[Dict[str, Any]]:
+    """Held accounts, newest deletion first: each a user document (plan fields included) plus `deleted_by_name` and
+    `deleted_by_email` of the admin who deleted (None when that admin is gone)."""
+    stmt = (select(*_DOC_COLUMNS, admins.c.name.label("deleted_by_name"), admins.c.email.label("deleted_by_email"))
+            .select_from(_WITH_PLAN.outerjoin(admins, admins.c.id == users.c.deleted_by))
+            .where(users.c.deleted_at.is_not(None))
+            .order_by(users.c.deleted_at.desc(), users.c.id).limit(limit))
+    return rows_to_docs(await fetch_all(stmt))
+
+
+async def due_for_removal(cutoff: datetime) -> List[str]:
+    """Ids of the accounts held since `cutoff` or earlier, oldest hold first."""
+    stmt = (select(users.c.id).where(users.c.deleted_at.is_not(None), users.c.deleted_at <= cutoff)
+            .order_by(users.c.deleted_at, users.c.id))
+    return [r["id"] for r in await fetch_all(stmt)]
 
 
 async def sign_out_everywhere(user_id: str) -> None:
