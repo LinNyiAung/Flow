@@ -1166,7 +1166,7 @@ async def delete_user(
     await log_admin_action(
         admin_id=current_admin["_id"],
         admin_email=current_admin["email"],
-        action="deleted_user",
+        action="user_held",  # not "deleted_user": older rows with that name were permanent deletes
         target_user_id=user_id,
         target_user_email=user["email"],
         details=details,

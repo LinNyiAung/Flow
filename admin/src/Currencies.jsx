@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Coins, Pencil, Plus } from 'lucide-react';
 import { canWrite, getAdminCurrencies, reorderCurrencies, updateCurrency } from './api';
 import { useConfirm, useNotify } from './ui';
-import { actionErrorMessage } from './refusals';
+import { actionErrorMessage, refusalText } from './refusals';
 import CurrencyDialog from './CurrencyDialog';
 import { currencyErrorText, moveCode } from './currenciesShared';
 import {
@@ -47,9 +47,10 @@ function NameCell({ item }) {
 
 function OnControl({ item, writable, busy, onToggle }) {
   if (!writable) return <Badge tone={item.active ? 'jade' : 'grey'}>{item.active ? 'On' : 'Off'}</Badge>;
+  const locked = item.active && item.signup_default;
   return (
     <Switch checked={item.active} onChange={() => onToggle(item)} label={`${item.name} is ${item.active ? 'on' : 'off'}`}
-      disabled={busy || (item.active && item.signup_default)} />
+      disabled={busy || locked} title={locked ? refusalText('signup_currency') : undefined} />
   );
 }
 

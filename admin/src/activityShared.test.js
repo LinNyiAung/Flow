@@ -22,6 +22,10 @@ describe('actionName', () => {
     }
     expect(actionName('users_exported')).toBe('People list downloaded');
   });
+  it('keeps old delete rows as plain deletes and names the hold on its own', () => {
+    expect(actionName('deleted_user')).toBe('User deleted');
+    expect(actionName('user_held')).toBe('User deleted (held 30 days)');
+  });
   it('falls back to plain words', () => {
     expect(actionName('something_new_happened')).toBe('Something new happened');
     expect(actionName('')).toBe('');
@@ -64,6 +68,7 @@ describe('the system actor', () => {
 describe('actionTone', () => {
   it('marks removals and refusals red', () => {
     expect(actionTone('deleted_user')).toBe('red');
+    expect(actionTone('user_held')).toBe('red');
     expect(actionTone('admin_login_failed')).toBe('red');
     expect(actionTone('user_note_deleted')).toBe('red');
     expect(actionTone('tag_deleted')).toBe('red');

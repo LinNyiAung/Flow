@@ -46,6 +46,9 @@ function PlanBadge({ plan }) {
   return <Badge tone={PLAN_TONE[plan] ?? 'blue'}>{planLabel(plan)}</Badge>;
 }
 
+/** "last entry today" reads better than "last entry Today"; other days ("16 Dec") stay as they are. */
+const lowerDay = (text) => (/^(Today|Yesterday)$/.test(text) ? text.toLowerCase() : text);
+
 function LastEntry({ at }) {
   return at ? fmtRelativeDay(at) : <span className="text-muted">&mdash;</span>;
 }
@@ -233,7 +236,7 @@ const FamilyBooks = ({ token, familyId, onOpenFamily, onCloseFamily, onOpenUser,
                       <MembersCell row={row} />
                       <span className="text-muted">
                         {fmtCount(row.entries)} {row.entries === 1 ? 'entry' : 'entries'}
-                        {row.last_entry_at ? ` · last ${fmtRelativeDay(row.last_entry_at)}` : ''}
+                        {row.last_entry_at ? ` · last entry ${lowerDay(fmtRelativeDay(row.last_entry_at))}` : ''}
                       </span>
                     </div>
                     <div>

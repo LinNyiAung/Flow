@@ -536,11 +536,11 @@ def section_restore():
         check(not db.sql("SELECT 1 FROM user_devices WHERE user_id = %s", uid), "restore: their devices are forgotten")
         check(c.get("/api/auth/me", headers=p["h"]).status_code == 401, "restore: their token stops working")
         check(_counts(uid) == counts_before, "restore: nothing of the person is gone", f"{counts_before} -> {_counts(uid)}")
-        logs = _target_logs("deleted_user", uid)
+        logs = _target_logs("user_held", uid)
         check(len(logs) == 1 and logs[0]["admin_id"] == s_id and logs[0]["target_user_email"] == p["email"]
               and f"Hidden for 30 days; removed for good on {_yangon_day(removed_on)} (Yangon)" in (logs[0]["details"] or "")
               and (logs[0]["details"] or "").endswith("; reason: Spam sign-ups"),
-              "restore: one deleted_user log with the email, the removal date and the reason", str(logs))
+              "restore: one user_held log with the email, the removal date and the reason", str(logs))
         r = delete(sh, uid)
         check(r.status_code == 404, "restore: deleting a held person again is 404", f"{r.status_code} {r.text[:150]}")
 
@@ -661,6 +661,44 @@ def section_restore():
         r = c.post(f"/api/admin/deleted-users/{p2['id']}/remove", headers=sh, json={"confirm_email": p2["email"]})
         check(r.status_code == 409 and _code(r) == "not_deleted" and _held_row(p2["id"]) is not None,
               "restore: removing a person who is not held is 409 not_deleted", f"{r.status_code} {r.text[:150]}")
+
+        # ---- "Remove now" and "Restore" pressed at the same moment: exactly one wins, and only the winner is logged
+        race_ok, race_seen = [], []
+        for i in range(4):
+            pr = _person(c, made_users, f"rr{i}")
+            delete(sh, pr["id"])
+            out = {}
+            gate = threading.Barrier(2)
+
+            def do_remove():
+                cl = httpx.Client(base_url=BASE, timeout=60)
+                gate.wait()
+                out["remove"] = cl.post(f"/api/admin/deleted-users/{pr['id']}/remove", headers=sh,
+                                        json={"confirm_email": pr["email"]})
+
+            def do_restore():
+                cl = httpx.Client(base_url=BASE, timeout=60)
+                gate.wait()
+                time.sleep(0.02 * i)
+                out["restore"] = cl.post(f"/api/admin/deleted-users/{pr['id']}/restore", headers=sh)
+            ts = [threading.Thread(target=do_remove), threading.Thread(target=do_restore)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            rm, rs = out["remove"], out["restore"]
+            n_rm, n_rs = len(_target_logs("user_removed_for_good", pr["id"])), len(_target_logs("user_restored", pr["id"]))
+            gone = _held_row(pr["id"]) is None and not db.sql("SELECT 1 FROM users WHERE id = %s", pr["id"])
+            if rm.status_code == 200:
+                ok = rs.status_code == 404 and _code(rs) == "not_found" and gone and (n_rm, n_rs) == (1, 0)
+            else:
+                ok = (rs.status_code == 200 and rm.status_code == 409 and _code(rm) == "not_deleted" and not gone
+                      and (n_rm, n_rs) == (0, 1))
+            race_ok.append(ok)
+            race_seen.append((rm.status_code, rs.status_code, n_rm, n_rs))
+        check(all(race_ok),
+              "restore: remove now and restore at once: (200 remove + 404 restore) or (200 restore + 409 not_deleted), "
+              "one log row for the winner and none for the loser", str(race_seen))
 
         # ---- a held family owner removed for good: the admin member takes over and is told
         o = _person(c, made_users, "fo")
@@ -822,11 +860,21 @@ def _add_outflow(uid, amount=7):
     return book
 
 
+def _past_stub_purge():
+    """The stub runs the real purge hourly at minute 50 Yangon time (minute 20 UTC). Wait out that moment, so a check
+    that leaves a held row for the test's own purge is not emptied by the stub's. (The checks also assert by row id,
+    never by the global count, so a stale held row from another run can't change them.)"""
+    now = datetime.now(UTC)
+    if (now.minute == 19 and now.second >= 30) or now.minute == 20:
+        time.sleep((now.replace(minute=21, second=0, microsecond=0) - now).total_seconds())
+
+
 def section_purge():
     import httpx
     c = httpx.Client(base_url=BASE, timeout=60)
     made_users, made_admins = [], []
     try:
+        _past_stub_purge()
         sh, s_id = _admin(c, "super_admin")
         made_admins.append(s_id)
 
@@ -844,7 +892,9 @@ def section_purge():
         _hold_sql(gone_book["id"], 31, s_id)
         young_counts, free_counts = _counts(young["id"]), _counts(free["id"])
         n = _backend_async(purge)
-        check(n == 2, "purge: returns how many it removed (the two held 31 days)", str(n))
+        check(isinstance(n, int), "purge: it answers a count (not asserted exactly: the stub's own run or an old held row may share it)", str(n))
+        check(not db.sql("SELECT 1 FROM users WHERE id = ANY(%s)", [old["id"], gone_book["id"]]),
+              "purge: both accounts held 31 days are removed (checked by id)")
         check(not db.sql("SELECT 1 FROM users WHERE id = %s", old["id"])
               and not db.sql("SELECT 1 FROM books WHERE id = %s", old_book)
               and not db.sql("SELECT 1 FROM transactions WHERE book_id = %s", old_book),
@@ -855,7 +905,10 @@ def section_purge():
         check(len(logs) == 1 and logs[0]["admin_id"] is None and logs[0]["admin_email"] == "system"
               and logs[0]["target_user_email"] == old["email"],
               "purge: one log row, admin system with no admin id, naming the person", str(logs))
-        check(_backend_async(purge) == 0, "purge: nothing is due the second time (0)")
+        _backend_async(purge)
+        check(len(_target_logs("user_removed_for_good", old["id"])) == 1
+              and _counts(young["id"]) == young_counts,
+              "purge: a second run removes nothing more of the same people (still one log row, the young one untouched)")
         r = c.get("/api/admin/logs/filters", headers=sh)
         emails = r.json().get("admin_emails", []) if r.status_code == 200 else []
         check(r.status_code == 200 and "system" in emails and len(set(emails)) == len(emails),
@@ -882,8 +935,9 @@ def section_purge():
                 return await account_hold.purge_due()
             finally:
                 udb.due_for_removal = orig
+        _past_stub_purge()
         n = _backend_async(with_ghost)
-        check(n == 1 and not db.sql("SELECT 1 FROM users WHERE id = %s", real["id"]),
+        check(not db.sql("SELECT 1 FROM users WHERE id = %s", real["id"]),
               "purge: an id with no row is skipped and the next one is removed", str(n))
 
         async def with_failure():
@@ -903,9 +957,10 @@ def section_purge():
         f1, f2 = _person(c, made_users, "f1"), _person(c, made_users, "f2")
         _hold_sql(f1["id"], 40, s_id)
         _hold_sql(f2["id"], 39, s_id)
+        _past_stub_purge()
         n = _backend_async(with_failure)
         left = [r["id"] for r in db.sql("SELECT id FROM users WHERE id = ANY(%s)", [f1["id"], f2["id"]])]
-        check(n == 1 and left == [f1["id"]],
+        check(left == [f1["id"]],
               "purge: one account that fails is skipped (still held, no log) and the next one is removed",
               f"{n} {left}")
         check(not _target_logs("user_removed_for_good", f1["id"]), "purge: no log row for the one that failed")
@@ -920,8 +975,10 @@ def section_purge():
         fid2, mids = _family(c, owner, "ad other family", [mem])
         _hold_sql(solo_owner["id"], 31, s_id)
         _hold_sql(mem["id"], 31, s_id)
+        _past_stub_purge()
         n = _backend_async(purge)
-        check(n == 2 and not db.sql("SELECT 1 FROM families WHERE id = %s", fid1),
+        check(not db.sql("SELECT 1 FROM users WHERE id = ANY(%s)", [solo_owner["id"], mem["id"]])
+              and not db.sql("SELECT 1 FROM families WHERE id = %s", fid1),
               "purge: a held owner alone in a Plus family: the family is gone with them", f"{n} {fid1}")
         mrow = db.sql("SELECT status, user_id FROM family_members WHERE id = %s", mids[mem["id"]])
         check(db.sql("SELECT 1 FROM families WHERE id = %s", fid2) and mrow
@@ -1088,9 +1145,20 @@ def section_currency():
         for bad in ({"decimals": 0}, {"code": "xtb"}, {}, {"symbol": ""}, {"symbol": None}):
             r = c.patch("/api/admin/currencies/xta", headers=ah, json=bad)
             check(r.status_code == 422, f"currency: PATCH {bad} is 422", f"{r.status_code} {r.text[:150]}")
+        for bad, want in (({}, "no_changes"), ({"symbol": None}, "bad_value"), ({"name": None}, "bad_value"),
+                          ({"active": None}, "bad_value")):
+            r = c.patch("/api/admin/currencies/xta", headers=ah, json=bad)
+            check(r.status_code == 422 and _code(r) == want, f"currency: PATCH {bad} is 422 {want}",
+                  f"{r.status_code} {r.text[:150]}")
         r = c.patch("/api/admin/currencies/xta", headers=ah, json={"symbol": "TT", "aliases": ["tdollar", "tdl"]})
         check(r.status_code == 200 and r.json().get("symbol") == "TT" and r.json().get("aliases") == ["tdollar", "tdl"],
               "currency: an admin changes the sign and the words", f"{r.status_code} {r.text[:150]}")
+        # a new currency's code may not be another currency's word (xta now holds the word "tdl")
+        r = c.post("/api/admin/currencies", headers=ah, json={**body, "code": "tdl"})
+        check(r.status_code == 409 and _code(r) == "alias_taken" and _detail(r).get("currency") == "xta"
+              and not db.sql("SELECT 1 FROM currencies WHERE code = 'tdl'"),
+              "currency: adding a code that is another currency's word is 409 alias_taken naming that currency",
+              f"{r.status_code} {r.text[:150]}")
         det = [x["details"] for x in _logs(admin_id, "currency_updated")]
         check(len(det) == 1 and "symbol T$ -> TT" in det[0] and "aliases tdollar -> tdollar, tdl" in det[0]
               and det[0].startswith("XTA:"), "currency: the log names both changes", str(det))
@@ -1115,6 +1183,18 @@ def section_currency():
         pub = c.get("/api/currencies").json().get("items", [])
         check(any(i["code"] == "xta" and i["active"] is False for i in pub),
               "currency: the public list shows it switched off at once")
+        # retired, not gone: a person whose default currency and an entry are in it still reads their profile and book
+        book = db.sql("SELECT id FROM books WHERE person_id = %s", p["id"])[0]["id"]
+        eid = str(uuid.uuid4())
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
+               "VALUES (%s, %s, 'outflow', %s, 9, 'xta', now(), %s)", eid, book,
+               db.category_id("outflow", "Food & Daily Living", "Groceries"), db.account_id(book, "xta"))
+        me = c.get("/api/auth/me", headers=p["h"])
+        listed = c.get("/api/transactions", headers=p["h"])
+        check(me.status_code == 200 and me.json().get("default_currency") == "xta"
+              and listed.status_code == 200 and any(t.get("id") == eid and t.get("currency") == "xta" for t in listed.json()),
+              "currency: a person with a switched-off default currency and an entry in it still reads profile and book",
+              f"{me.status_code} {listed.status_code} {listed.text[:150]}")
         check(len(_logs(admin_id, "currency_switched_off")) == 1 and _logs(admin_id, "currency_switched_off")[0]["details"] == "XTA"
               and _logs(admin_id, "currency_switched_off")[0]["target_user_id"] is None,
               "currency: switching off is logged without a person")
@@ -1397,6 +1477,25 @@ def section_families():
         r = c.get(f"{base}/{fid_c}", headers=ah)
         check((r.json().get("deletions") or {}).get("by_member", [{}])[0].get("display_name") == owner_c["email"],
               "families: an admin sees the full name there")
+        # the list row: a blank-named owner's name is their e-mail, so it is masked for a moderator
+        l_mod = rows(mh, search=f"ad-fam-c-{tag}")
+        lo_mod = (l_mod[0].get("owner") if l_mod else None) or {}
+        l_adm = rows(ah, search=f"ad-fam-c-{tag}")
+        lo_adm = (l_adm[0].get("owner") if l_adm else None) or {}
+        check(lo_adm.get("name") == owner_c["email"] and "\u2022" in (lo_mod.get("name") or "")
+              and lo_mod.get("name") != owner_c["email"] and owner_c["email"] not in json.dumps(l_mod),
+              "families: a blank-named owner's name in the list is masked for a moderator, in full for an admin",
+              (lo_mod, lo_adm))
+        # an invite linked to a placeholder named like an e-mail: linked_to is masked for a moderator
+        link_mid = str(uuid.uuid4())
+        db.sql("INSERT INTO family_members (id, family_id, display_name, kind, role, status) "
+               "VALUES (%s, %s, %s, 'placeholder', NULL, 'active')", link_mid, fid_c, f"ad-link-{tag}@example.com")
+        db.sql("UPDATE family_invites SET link_member_id = %s WHERE family_id = %s AND email = %s", link_mid, fid_c, inv_email)
+        inv_mod = (c.get(f"{base}/{fid_c}", headers=mh).json().get("invites") or [{}])[0]
+        inv_adm = (c.get(f"{base}/{fid_c}", headers=ah).json().get("invites") or [{}])[0]
+        check(inv_adm.get("linked_to") == f"ad-link-{tag}@example.com" and "\u2022" in (inv_mod.get("linked_to") or "")
+              and f"ad-link-{tag}@example.com" not in c.get(f"{base}/{fid_c}", headers=mh).text,
+              "families: an invite's linked_to is masked for a moderator, in full for an admin", (inv_mod, inv_adm))
 
         # ---- the detail
         d = c.get(f"{base}/{fid}", headers=ah).json()

@@ -36,7 +36,7 @@ const ACTION_NAMES = {
   created_app_version: 'App version published',
   deleted_admin: 'Admin deleted',
   deleted_app_version: 'App version deleted',
-  deleted_user: 'User deleted (held 30 days)',
+  deleted_user: 'User deleted',
   estimates_repriced: 'Estimates re-priced',
   exchange_rate_set: 'Dollar rate set',
   feedback_deleted: 'Feedback deleted',
@@ -55,6 +55,7 @@ const ACTION_NAMES = {
   tag_deleted: 'Tag deleted',
   tag_updated: 'Tag changed',
   user_email_changed: 'Email changed',
+  user_held: 'User deleted (held 30 days)',
   user_insight_regenerated: 'Weekly insight rewritten',
   user_message_sent: 'Message sent',
   user_note_added: 'Note added',
@@ -94,7 +95,7 @@ export const actionName = (code) => ACTION_NAMES[code] || plainWords(code);
 
 // Actions that remove something, refuse someone or lock them out get a red pill; the rest are green.
 const RED_ACTIONS = new Set([
-  'admin_locked_out', 'admin_login_failed', 'deleted_admin', 'deleted_app_version', 'deleted_user', 'feedback_deleted',
+  'admin_locked_out', 'admin_login_failed', 'deleted_admin', 'deleted_app_version', 'deleted_user', 'user_held', 'feedback_deleted',
   'announcement_delete', 'bill_removed', 'payment_removed', 'user_suspended',
   'tag_deleted', 'user_note_deleted', 'user_removed_for_good',
 ]);

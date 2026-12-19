@@ -8,6 +8,7 @@ same moment; the app picks it up when it next reads the list). Every write is wr
 person is the target). Errors are {"detail": {"code", ...}}: 404 currency_not_found, 409 currency_exists, alias_taken,
 last_active or signup_currency, 422 bad_aliases, no_changes or bad_order.
 """
+import logging
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -19,6 +20,7 @@ from admin_utils import log_admin_action, require_admin_or_super, require_modera
 from sql import currencies as currencies_db
 from sql.db import transaction
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/currencies", tags=["admin", "currencies"])
 
 MAX_WORDS = 20
@@ -118,7 +120,7 @@ class CurrencyUpdate(BaseModel):
 
 class CurrencyOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    codes: List[StrictStr]
+    codes: List[StrictStr] = Field(max_length=100)
 
 
 # ---- views and errors ----
@@ -165,6 +167,15 @@ async def _log(admin: dict, action: str, details: str) -> None:
     await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action=action, details=details)
 
 
+async def _reload() -> None:
+    """Reload the server's own list after a commit. The table is the truth: if the reload fails the change is still saved,
+    so log a warning and carry on (the next load or the 60 s refresh picks it up)."""
+    try:
+        await currency_list.load()
+    except Exception:
+        logger.warning("currency list reload failed after a saved change", exc_info=True)
+
+
 # ---- routes ----
 
 @router.get("")
@@ -178,14 +189,17 @@ async def create_currency(body: CurrencyCreate, current_admin: dict = Depends(re
         rows = await currencies_db.lock_all()
         if any(r["code"] == body.code for r in rows):
             raise _refuse(status.HTTP_409_CONFLICT, "currency_exists", f"{body.code.upper()} is already in the list.")
+        word_owner = alias_owner(body.code, rows, body.code)  # the new code may not be another currency's word
+        if word_owner:
+            raise _alias_taken(body.code, word_owner)
         aliases = _checked_aliases(body.aliases, body.code, rows)
         row = {"code": body.code, "symbol": body.symbol, "name": body.name, "name_my": body.name_my,
                "decimals": body.decimals, "position": max((int(r["position"]) for r in rows), default=0) + 1,
                "active": body.active, "aliases": aliases}
         await currencies_db.insert(row)
-    await currency_list.load()
     await _log(current_admin, "currency_created",
                f"{body.code.upper()}: {body.name}, {body.symbol}, {body.decimals} decimals")
+    await _reload()
     return _view(row)
 
 
@@ -237,11 +251,11 @@ async def update_currency(body: CurrencyUpdate, code: str = Path(...),
             after = await currencies_db.update(code, changes)
         else:
             after = before
-    await currency_list.load()  # also when nothing changed: the list is then re-read from the table
     if edits:
         await _log(current_admin, "currency_updated", f"{code.upper()}: {'; '.join(edits)}")
     if switched is not None:
         await _log(current_admin, "currency_switched_on" if switched else "currency_switched_off", code.upper())
+    await _reload()  # also when nothing changed: the list is then re-read from the table
     return _view(after)
 
 
@@ -258,8 +272,8 @@ async def reorder_currencies(body: CurrencyOrder, current_admin: dict = Depends(
         if changed:
             await currencies_db.set_order(codes)
         result = await currencies_db.all_rows()
-    await currency_list.load()
     if changed:
         await _log(current_admin, "currencies_reordered",
                    f"{', '.join(c.upper() for c in old)} -> {', '.join(c.upper() for c in codes)}")
+    await _reload()
     return {"items": [_view(r) for r in result]}

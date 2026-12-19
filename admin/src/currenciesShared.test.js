@@ -90,9 +90,15 @@ describe('currencyErrorText', () => {
       const err = Object.assign(new Error('x'), { status: 409, detail: { code } });
       expect(currencyErrorText(err, 'fb', actionErrorMessage)).toBe(text);
     });
-    ['bad_aliases', 'no_changes', 'bad_value', 'bad_order'].forEach((code) => {
+    const sentences = {
+      bad_aliases: 'Words: at most 20, each at most 20 characters.',
+      no_changes: 'Nothing was changed.',
+      bad_value: "That field can't be empty.",
+      bad_order: 'The list changed while you were ordering it. Reload and try again.',
+    };
+    Object.entries(sentences).forEach(([code, text]) => {
       const err = Object.assign(new Error('server words'), { status: 422, detail: { code } });
-      expect(currencyErrorText(err, 'fb', actionErrorMessage)).not.toBe('server words');
+      expect(currencyErrorText(err, 'fb', actionErrorMessage)).toBe(text);
     });
   });
   it('keeps the error text for an unknown code', () => {

@@ -396,8 +396,19 @@ async def run(t):
                 # The stub runs the real scheduler: once the book's local 00:30 has passed, its 15-minute tick can claim
                 # this parent between the insert above and this call (the claim works: one run does the work). Then
                 # the child, the AI call and the notification are the server's own run of the same code: use them.
-                other = db.budgets.find_one({"parent_budget_id": parent_id})
+                # The tick may have claimed the parent but not yet inserted the child (its AI call is still running):
+                # poll for the child for up to ~10 s before giving up.
+                other = None
+                for _ in range(20):
+                    other = db.budgets.find_one({"parent_budget_id": parent_id})
+                    if other:
+                        break
+                    time.sleep(0.5)
                 child_id = other["_id"] if other else None
+                for _ in range(20):  # and for the notification the same run sends after inserting the child
+                    if db.notifications.find_one({"user_id": uid, "type": "budget_auto_created"}):
+                        break
+                    time.sleep(0.5)
             calls = ai_calls_since(before)
             child = db.budgets.find_one({"_id": child_id}) if child_id else None
             alloc = next((x["allocated_amount"] for x in (child or {}).get("category_budgets", [])

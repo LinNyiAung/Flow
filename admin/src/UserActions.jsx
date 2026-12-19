@@ -253,8 +253,8 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
           <p className="m-0 break-words">
             They are signed out on every phone and hidden right away. For 30 days you can restore their account from
             Users &rsaquo; Recently deleted. After that their own book, with its entries and goals, is removed for good.
-            Entries they added to a family book stay in that family, shown as a former member. Their family keeps them
-            as a member until then.
+            Entries they added to a family book stay in that family, shown as a former member, unless they are its
+            last member: then that family book is removed too. Their family keeps them as a member until then.
           </p>
           <TextArea label="Reason (optional)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
             maxLength={REASON_MAX} rows={2} hint={`${deleteReason.length} of ${REASON_MAX} characters. Only admins see it.`} />

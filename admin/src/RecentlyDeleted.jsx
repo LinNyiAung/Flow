@@ -67,7 +67,7 @@ function RemoveDialog({ item, onClose, onRemove }) {
     <ActionModal title={`Remove ${shownName(item)} for good?`} confirmLabel="Remove for good" tone="danger" icon={Trash2}
       errorText="Failed to remove this person" canConfirm={sameEmail(typed, item.email)}
       onConfirm={() => onRemove(item, typed)} onClose={requestClose}>
-      <p className="m-0 break-words">Their account and their own book, with its entries and goals, are deleted now. Entries they added to a family book stay in that family. This can&apos;t be undone.</p>
+      <p className="m-0 break-words">Their account and their own book, with its entries and goals, are deleted now. Entries they added to a family book stay in that family, unless they are its last member, and then that family book is removed too. This can&apos;t be undone.</p>
       <TextField label="Type their email to confirm" value={typed} onChange={(e) => setTyped(e.target.value)}
         autoFocus autoComplete="off" hint={item.email} />
     </ActionModal>
@@ -223,7 +223,7 @@ export default function RecentlyDeleted({ token, onBack }) {
                       <PlanBadge plan={item.plan} />
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-                      <span className={cx('font-bold', daysTone(item.days_left) === 'gold' ? 'text-gold' : 'text-ink')}>{daysLeftText(item.days_left)} left</span>
+                      <span className={cx('font-bold', daysTone(item.days_left) === 'gold' ? 'text-gold' : 'text-ink')}>{daysLeftText(item.days_left) === 'Today' ? 'Removed today' : `${daysLeftText(item.days_left)} left`}</span>
                       <span className="text-xs text-muted">{removalLine(item.removed_on)}</span>
                     </div>
                     <div className="text-xs text-muted break-words">
