@@ -3,6 +3,8 @@
 // refusal appears. Kept apart from people.js: only the pop-ups and cards that act on a person need it.
 
 export const REFUSAL_TEXT = {
+  // Family books
+  family_not_found: 'That family book no longer exists.',
   // Fix it
   plan_locked: 'Their plan has no weekly insights.',
   cost_cap: 'They have reached their monthly AI cost cap.',

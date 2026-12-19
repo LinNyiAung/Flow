@@ -575,3 +575,23 @@ export const scheduleBroadcast = (token, body) =>
 
 export const cancelBroadcast = (token, id) =>
   apiRequest(`/api/admin/broadcasts/${enc(id)}/cancel`, { token, method: 'POST' });
+
+// ─── Family books (read-only for every role) ──────────────────────────────────
+/** { families, members, placeholders, average_size, read_only, deleted_30d }. */
+export const getFamilyBookStats = (token) => apiRequest('/api/admin/family-books/stats', { token });
+
+/**
+ * params: { plan ('free' | 'plus' | 'pro'), search (family or owner name, never an email), skip, limit (1-100) }.
+ * Resolves to { items: [{ id, name, created_at, owner: { user_id, name, email, held } | null, plan, read_only, over_limit,
+ * members, placeholders, entries, last_entry_at }] }, newest activity first.
+ */
+export const getFamilyBooks = (token, params = {}, signal) => apiRequest('/api/admin/family-books', { token, params, signal });
+
+/**
+ * One family: { family: { id, name, created_at, currency, plan, read_only, over_limit }, owner: { user_id, held } | null,
+ * limits: { max_members, max_placeholders }, members: [{ id, display_name, kind, role, status, joined_at, left_at, user_id }],
+ * deletions: { days, total, by_type: { entry, move, goal, budget }, by_member: [{ member_id, display_name, count }] },
+ * invites: [{ id, email, status, created_at, expires_at, invited_by, linked_to }], ai_cost_month }.
+ * Deleted items are counts only. 404 detail {code: 'family_not_found'}.
+ */
+export const getFamilyBook = (token, id) => apiRequest(`/api/admin/family-books/${enc(id)}`, { token });

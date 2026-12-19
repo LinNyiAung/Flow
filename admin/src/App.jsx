@@ -38,6 +38,7 @@ const Money = lazy(() => import('./Money'));
 const Admins = lazy(() => import('./Admins'));
 const AdminLogs = lazy(() => import('./AdminLogs'));
 const RecentlyDeleted = lazy(() => import('./RecentlyDeleted'));
+const FamilyBooks = lazy(() => import('./FamilyBooks'));
 const Currencies = lazy(() => import('./Currencies'));
 
 const PageLoading = () => (
@@ -158,6 +159,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [searchQuery, setSearchQuery] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '', tag: '' });
   const [selectedUser, setSelectedUser] = useState(null);
+  const [familyId, setFamilyId] = useState(null);         // inside the Family books tab: the open family, or null for the list
   const [usersView, setUsersView] = useState('list');     // inside the Users tab: 'list' or 'deleted' (Recently deleted, super admin)
   const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
   const [menuOpen, setMenuOpen] = useState(false);       // the phone menu
@@ -340,6 +342,17 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     setActiveTab(tabId);
     setSelectedUser(null);
     setUsersView('list');
+    setFamilyId(null);
+    setMenuOpen(false);
+  };
+  // A person's page links to their family: switch to Family books with that family open.
+  const openFamily = (id) => {
+    scrollBack.current = null;
+    window.scrollTo(0, 0);
+    setSelectedUser(null);
+    setUsersView('list');
+    setFamilyId(id);
+    setActiveTab('family-books');
     setMenuOpen(false);
   };
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -433,7 +446,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         <div className="max-w-[1240px]">
         {/* Moderators: one blue note above every page (Settings is theirs to change, so it has none). */}
         {!writable && activeTab !== 'settings' && <NoteBar className="mb-6" />}
-        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}|${usersView}`} onGoHome={() => handleNavClick('overview')}>
+        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}|${usersView}|${familyId ?? ''}`} onGoHome={() => handleNavClick('overview')}>
 
         {tabError && !selectedUser && (
           <div className="mb-6"><ErrorState title={tabError} onRetry={reload} /></div>
@@ -464,6 +477,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
 
@@ -491,6 +505,27 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
+        )}
+
+        {/* Family books Tab (read-only) */}
+        {/* It stays mounted (hidden) while the owner opened from it is shown, so its filter, search and loaded rows are kept. */}
+        {activeTab === 'family-books' && (
+          <div className={selectedUser ? 'hidden' : undefined}>
+            <Suspense fallback={<PageLoading />}>
+              <FamilyBooks token={token} familyId={familyId} onOpenFamily={setFamilyId} onCloseFamily={() => { window.scrollTo(0, 0); setFamilyId(null); }}
+                onOpenUser={(id) => openUserById(id, 'family-books')} refreshSignal={refreshKey} />
+            </Suspense>
+          </div>
+        )}
+        {activeTab === 'family-books' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role} backLabel="Family books"
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
+            onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
 
@@ -503,6 +538,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
         {activeTab === 'users' && !selectedUser && isSuper && usersView === 'deleted' && (
