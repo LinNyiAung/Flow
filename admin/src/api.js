@@ -311,6 +311,21 @@ export const getMoneyRates = (token, signal) => apiRequest(`${MONEY}/rates`, { t
 export const setRate = (token, mmkPerUsd, fromMonth) =>
   apiRequest(`${MONEY}/rates`, { token, method: 'POST', body: { mmk_per_usd: mmkPerUsd, from_month: fromMonth } });
 
+/**
+ * Profit per plan for a month ('YYYY-MM'; omitted = this month): { month, so_far, at, rate: { mmk_per_usd, from_month } | null,
+ * rows: [{ plan: free|trial|plus|pro, people, money_in_mmk, ai_cost_usd, ai_cost_mmk, bills_mmk, profit_mmk,
+ * ai_cost_per_person_usd, profit_per_person_mmk }], unlinked: { ai_cost_usd, ai_cost_mmk }, totals }. Every *_mmk cost and
+ * profit is null without a rate. Here bills_mmk is ALL the month's bills in kyat (dollar bills converted), not the
+ * Money summary's kyat-only bills. Super admin only.
+ */
+export const getPerPlan = (token, month, signal) => apiRequest(`${MONEY}/per-plan`, { token, params: { month }, signal });
+
+/** Every change to a month's rate, newest first: { items: [{ id, from_month, mmk_per_usd, previous_mmk_per_usd, admin_email, admin_name, changed_at, before_history }] }. */
+export const getRateChanges = (token, month, signal) => apiRequest(`${MONEY}/rates/changes`, { token, params: { month }, signal });
+
+/** The month's bookkeeping CSV ('YYYY-MM'; 422 month_in_future). Logged as `bookkeeping_exported`. Super admin only. */
+export const downloadBookkeeping = (token, month) => downloadCsv(token, `${MONEY}/bookkeeping.csv`, { month });
+
 // ─── Overview trends ──────────────────────────────────────────────────────────
 /**
  * days: 30 | 90. Resolves to { days, signups: [{date 'YYYY-MM-DD', count}], active: [{date, count}], signups_total,

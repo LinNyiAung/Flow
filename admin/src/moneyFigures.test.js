@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { axisTop, barPercent, barTitle, chartSubtitle, millionsText, monthName, monthShort, monthStartText, rateProblem, sumMonths, tickText } from './moneyFigures';
+import {
+  PLAN_ROW_LABELS, axisTop, barPercent, barTitle, bookkeepingMonths, changesText, chartSubtitle, defaultBookkeepingMonth, millionsText,
+  monthName, monthShort, monthStartText, perPersonUsd, perPlanNote, rateProblem, rateSetText, sumMonths, tickText,
+} from './moneyFigures';
 
 const month = (over = {}) => ({
   month: '2026-11', money_in_mmk: 1000, estimated_mmk: 100, ai_cost_usd: 1.1, bills_mmk: 50, bills_usd: 2.2, costs_mmk: 400, profit_mmk: 600, ...over,
@@ -116,5 +119,61 @@ describe('rateProblem', () => {
   it('refuses the rest', () => {
     for (const bad of ['', '0', '0.0', '1000000', '12.12345', 'abc', '-5', '.5']) expect(rateProblem(bad)).not.toBeNull();
     expect(rateProblem(undefined)).not.toBeNull();
+  });
+});
+
+describe('per plan', () => {
+  it('shows dollars per person to three decimals under $1', () => {
+    expect(perPersonUsd(0.004)).toBe('$0.004');
+    expect(perPersonUsd(0.2581)).toBe('$0.258');
+    expect(perPersonUsd(null)).toBe('\u2014');
+    expect(perPersonUsd(12.5)).toBe('$12.50');
+  });
+  it('names the plan rows', () => {
+    expect(PLAN_ROW_LABELS).toEqual({ free: 'Free', trial: 'Free trial', plus: 'Plus', pro: 'Pro' });
+  });
+  it('starts the note with what a free person costs', () => {
+    const data = { rate: { mmk_per_usd: 4450 }, rows: [{ plan: 'free', people: 10, ai_cost_mmk: 160 }] };
+    expect(perPlanNote(data).startsWith('Free people cost about 16 Ks each in AI this month.')).toBe(true);
+    expect(perPlanNote(data)).toContain('Bills are shared out by number of people.');
+  });
+  it('says the month when it is over', () => {
+    const data = { month: '2026-11', so_far: false, rate: { mmk_per_usd: 4450 }, rows: [{ plan: 'free', people: 10, ai_cost_mmk: 160 }] };
+    expect(perPlanNote(data)).toContain('in November.');
+  });
+  it('leaves the first sentence out without a rate or free people', () => {
+    expect(perPlanNote({ rate: null, rows: [{ plan: 'free', people: 10, ai_cost_mmk: null }] }).startsWith('Bills are shared out')).toBe(true);
+    expect(perPlanNote({ rate: { mmk_per_usd: 1 }, rows: [{ plan: 'free', people: 0, ai_cost_mmk: 0 }] }).startsWith('Bills are shared out')).toBe(true);
+  });
+});
+
+describe('rate history words', () => {
+  it('says who set a rate and when', () => {
+    expect(rateSetText({ set_at: '2026-12-01T03:00:00Z', set_by_name: 'Lin Nyi Aung', set_by: 'a@b.com' })).toBe('set 1 Dec by Lin Nyi Aung');
+    expect(rateSetText({ set_at: '2026-12-01T03:00:00Z', set_by_name: null, set_by: 'a@b.com' })).toBe('set 1 Dec by a@b.com');
+  });
+  it('counts changes only when there were several', () => {
+    expect(changesText(1)).toBe('');
+    expect(changesText(0)).toBe('');
+    expect(changesText(undefined)).toBe('');
+    expect(changesText(3)).toBe('Changed 3 times');
+  });
+});
+
+describe('bookkeeping months', () => {
+  const now = new Date('2026-12-20T05:00:00Z');
+  it('lists 24 months, this month first and marked so far', () => {
+    const list = bookkeepingMonths(now);
+    expect(list).toHaveLength(24);
+    expect(list[0]).toEqual({ value: '2026-12', label: 'December 2026 (so far)' });
+    expect(list[1]).toEqual({ value: '2026-11', label: 'November 2026' });
+  });
+  it('defaults to last month', () => {
+    expect(defaultBookkeepingMonth(now)).toBe('2026-11');
+    expect(defaultBookkeepingMonth(new Date('2027-01-05T05:00:00Z'))).toBe('2026-12');
+  });
+  it('uses the Yangon month at the edge', () => {
+    // 2026-11-30 18:00 UTC is already 1 Dec in Yangon
+    expect(bookkeepingMonths(new Date('2026-11-30T18:00:00Z'))[0].value).toBe('2026-12');
   });
 });
