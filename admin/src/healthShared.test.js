@@ -40,7 +40,9 @@ describe('tones', () => {
   });
   it('database: a version mismatch is a problem, a slow answer a watch', () => {
     expect(databaseTone({ migration_ok: true, ping_ms: 5 })).toBe('fine');
-    expect(databaseTone({ migration_ok: false, ping_ms: 5 })).toBe('problem');
+    expect(databaseTone({ migration_ok: false, migration_code: 'b2', migration_db: 'a1', ping_ms: 5 })).toBe('problem');
+    expect(databaseTone({ migration_ok: false, migration_code: null, migration_db: 'a1', ping_ms: 5 })).toBeNull();
+    expect(databaseTone({ migration_ok: false, migration_code: 'b2', migration_db: null, ping_ms: 5 })).toBeNull();
     expect(databaseTone({ migration_ok: true, ping_ms: 1500 })).toBe('watch');
     expect(databaseTone({ error: 'unavailable' })).toBeNull();
   });

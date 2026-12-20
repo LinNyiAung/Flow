@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   statusTone, statusText, durationText, nextRunText, healthyCount, problemBanner, dayText, failedTimesText,
-  notRunnableReason, triggerText, clockText,
+  notRunnableReason, triggerText, clockText, finishText,
 } from './jobsShared';
 
 describe('statusTone and statusText', () => {
@@ -100,6 +100,16 @@ describe('small texts', () => {
     expect(notRunnableReason({ id: 'purge_held_accounts', run_now: false })).toMatch(/for good/);
     expect(notRunnableReason({ id: 'local_insights_tick', run_now: false })).toMatch(/paid AI/);
     expect(notRunnableReason({ id: 'other', run_now: false })).toBe('Runs on its own');
+  });
+  it('tells how a Run now ended in plain sentences', () => {
+    expect(finishText('Plan expiry', { status: 'ok', summary: '2 moved to Free' })).toEqual({ kind: 'success', text: 'Plan expiry finished: 2 moved to Free' });
+    expect(finishText('Plan expiry', { status: 'failed', error: 'Boom' })).toEqual({ kind: 'error', text: 'Plan expiry failed: Boom' });
+    expect(finishText('Due broadcasts', { status: 'problem', summary: 'Sent 1, missed 2' }).text).toBe('Due broadcasts finished, but some of it failed: Sent 1, missed 2');
+    expect(finishText('Due broadcasts', { status: 'problem' }).text).toBe('Due broadcasts finished, but some of it failed');
+    expect(finishText('X', { status: 'skipped' }).text).toBe('X was skipped because it was still running from before');
+    expect(finishText('X', { status: 'missed' }).text).toBe('X could not start on time and was missed');
+    expect(finishText('X', { status: 'interrupted' }).text).toBe('X was cut short by a server restart');
+    expect(finishText('X', { status: 'ok' }).text).toBe('X finished: done');
   });
   it('shows a local job time on the 12-hour clock', () => {
     expect(clockText('09:00')).toBe('9:00 AM');

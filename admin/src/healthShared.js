@@ -41,7 +41,8 @@ export const memoryTone = (available, total) => {
 /** The database card: a version mismatch is a problem, a slow answer (1 s or more) is a watch. */
 export const databaseTone = (db) => {
   if (!db || db.error) return null;
-  if (db.migration_ok === false) return 'problem';
+  // A version that can't be read (no head in the code, or none in the database) is unknown, not a problem.
+  if (db.migration_ok === false) return db.migration_code && db.migration_db ? 'problem' : null;
   if (typeof db.ping_ms === 'number' && db.ping_ms >= 1000) return 'watch';
   return 'fine';
 };

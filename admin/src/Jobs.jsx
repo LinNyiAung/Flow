@@ -6,13 +6,14 @@ import { useConfirm, useNotify } from './ui';
 import { fmtWhen } from './yangonTime';
 import { uptimeText } from './healthShared';
 import {
-  clockText, dayText, durationText, failedTimesText, healthyCount, nextRunText, notRunnableReason, problemBanner,
-  statusText, statusTone, triggerText,
+  clockText, dayText, durationText, failedTimesText, finishText, healthyCount, nextRunText, notRunnableReason,
+  problemBanner, statusText, statusTone, triggerText,
 } from './jobsShared';
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, PageHeader, ReloadButton, Skeleton, StatCard } from './kit';
 
 const POLL_MS = 2000;            // after Run now, look again this often...
 const POLL_MAX_MS = 120000;      // ...for at most this long
+const REQUEST_MS = 10000;        // one look is cut off after this long
 const RUNS_SHOWN = 24;
 
 /** A run's result: its badge and, under it on a phone or beside it on a desktop, the summary or the error. */
@@ -137,6 +138,7 @@ const Jobs = ({ token }) => {
   const [state, setState] = useState({ key: null, data: null, error: null, at: null });
   const [selected, setSelected] = useState(null);    // the job id whose runs are open
   const [pending, setPending] = useState(null);      // { id, name, prevRunId } while a Run now is being watched
+  const [gaveUp, setGaveUp] = useState(false);       // the 2-minute watch ran out; Reload starts it afresh
   const runsRef = useRef(null);
 
   const loading = state.key !== reloadKey;
@@ -155,48 +157,70 @@ const Jobs = ({ token }) => {
     return () => ctl.abort();
   }, [token, reloadKey]);
 
-  // After Run now: look every 2 s (at most 2 minutes) until the manual run has finished, then say how it went.
+  // Watch while a Run now is waiting, or while any job shows as running (a reload, or coming back to the tab, in the
+  // middle of a run): look every 2 s, for at most 2 minutes, until the manual run has finished (then say how it went)
+  // or no job is running any more. Each request is cut off after 10 s so a hung one can't hold the buttons.
+  const anyRunning = jobs.some((j) => j.running);
+  const watching = !gaveUp && (pending !== null || anyRunning);
+  const pendingRef = useRef(pending);
+  useEffect(() => { pendingRef.current = pending; }, [pending]);
+  const pendingId = pending ? pending.id : null;
   useEffect(() => {
-    if (!pending) return undefined;
+    if (!watching) return undefined;
     let stopped = false;
     let inFlight = false;
+    let ctl = null;
     const deadline = Date.now() + POLL_MAX_MS;
     let timer = null;
-    const stop = () => { stopped = true; clearInterval(timer); setPending(null); };
+    const stop = () => { stopped = true; clearInterval(timer); if (ctl) ctl.abort(); };
     timer = setInterval(async () => {
-      if (stopped || inFlight) return;
-      inFlight = true;
-      try {
-        const fresh = await getJobs(token);
-        if (stopped) return;
-        setState((s) => ({ ...s, data: fresh, at: new Date() }));
-        const job = (fresh.jobs || []).find((j) => j.id === pending.id);
-        const run = job?.last_run;
-        if (run && run.trigger === 'manual' && run.id !== pending.prevRunId && run.status !== 'running' && !job.running) {
-          stop();
-          if (run.status === 'failed') notify('error', `${pending.name} failed: ${run.error || 'no reason was recorded'}`);
-          else if (run.status === 'ok') notify('success', `${pending.name} finished: ${run.summary || 'done'}`);
-          else notify('info', `${pending.name} ${statusText(run.status).toLowerCase()}${run.summary ? `: ${run.summary}` : ''}`);
-          return;
+      if (stopped) return;
+      if (!inFlight) {
+        inFlight = true;
+        ctl = new AbortController();
+        const cut = setTimeout(() => ctl.abort(), REQUEST_MS);
+        try {
+          const fresh = await getJobs(token, ctl.signal);
+          if (stopped) return;
+          setState((s) => ({ ...s, data: fresh, at: new Date() }));
+          const want = pendingRef.current;
+          if (want) {
+            const job = (fresh.jobs || []).find((j) => j.id === want.id);
+            const run = job?.last_run;
+            if (run && run.trigger === 'manual' && run.id !== want.prevRunId && run.status !== 'running' && !job.running) {
+              stop();
+              setPending(null);
+              const result = finishText(want.name, run);
+              notify(result.kind, result.text);
+              return;
+            }
+          }
+        } catch (err) {
+          if (!stopped) console.error(err);   // a missed poll is not the end: keep looking until the deadline
+        } finally {
+          clearTimeout(cut);
+          inFlight = false;
         }
-      } catch (err) {
-        console.error(err);   // a missed poll is not the end: keep looking until the deadline
-      } finally {
-        inFlight = false;
       }
       if (!stopped && Date.now() >= deadline) {
         stop();
-        notify('info', `${pending.name} is taking longer than 2 minutes. Reload in a moment to see how it went.`);
+        setGaveUp(true);
+        const want = pendingRef.current;
+        if (want) {
+          setPending(null);
+          notify('info', `${want.name} is taking longer than 2 minutes. Reload in a moment to see how it went.`);
+        }
       }
     }, POLL_MS);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [pending, token, notify]);
+    return () => stop();
+  }, [watching, pendingId, token, notify]);
 
-  const reload = () => setReloadKey((k) => k + 1);
+  const reload = () => { setGaveUp(false); setReloadKey((k) => k + 1); };
 
   const handleRun = async (job) => {
     if (pending) return;   // one Run now at a time
     const prevRunId = job.last_run?.id ?? null;
+    let refused = false;
     const done = await askConfirm({
       title: `Run ${job.name} now?`,
       message: 'It does what its next scheduled run would do.',
@@ -207,15 +231,17 @@ const Jobs = ({ token }) => {
         try {
           await runJobNow(token, job.id);
         } catch (err) {
+          refused = true;
           throw new Error(actionErrorMessage(err, 'Could not start the job'));
         }
       },
     });
     if (done) {
+      setGaveUp(false);
       setPending({ id: job.id, name: job.name, prevRunId });
       notify('info', `${job.name} is running. The result shows here when it finishes.`);
-    } else {
-      reload();   // a refusal (it was already running, say) may mean the page is out of date
+    } else if (refused) {
+      reload();   // a refusal (it was already running, say) means the page is out of date; cancelling changes nothing
     }
   };
 
@@ -232,6 +258,7 @@ const Jobs = ({ token }) => {
   const server = data?.server;
   const uptimeSeconds = server?.started_at && state.at ? (state.at.getTime() - new Date(server.started_at).getTime()) / 1000 : null;
   const firstLoad = loading && !data;
+  const failedFirst = !!state.error && !data;   // never loaded: show the error alone, not zeros that look healthy
 
   return (
     <div className="animate-slideIn flex flex-col gap-6">
@@ -244,6 +271,7 @@ const Jobs = ({ token }) => {
 
       {state.error && <ErrorState title={state.error} onRetry={reload} />}
 
+      {!failedFirst && (<>
       {banner && (
         <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3.5 rounded-[14px] bg-red-container text-red-deep">
           <AlertTriangle size={20} aria-hidden="true" className="flex-shrink-0 text-red" />
@@ -364,6 +392,7 @@ const Jobs = ({ token }) => {
           </DataTable>
         )}
       </Card>
+      </>)}
     </div>
   );
 };

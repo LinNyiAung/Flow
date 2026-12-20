@@ -84,5 +84,19 @@ export const clockText = (hhmm) => {
   return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
 };
 
+/** What to tell the admin when a Run now they started has ended: { kind: 'success' | 'error' | 'info', text }. */
+export const finishText = (name, run) => {
+  const detail = run?.summary ? `: ${run.summary}` : '';
+  switch (run?.status) {
+    case 'ok': return { kind: 'success', text: `${name} finished: ${run.summary || 'done'}` };
+    case 'failed': return { kind: 'error', text: `${name} failed: ${run.error || 'no reason was recorded'}` };
+    case 'problem': return { kind: 'info', text: `${name} finished, but some of it failed${detail}` };
+    case 'skipped': return { kind: 'info', text: `${name} was skipped because it was still running from before` };
+    case 'missed': return { kind: 'info', text: `${name} could not start on time and was missed` };
+    case 'interrupted': return { kind: 'info', text: `${name} was cut short by a server restart` };
+    default: return { kind: 'info', text: `${name} ended${detail}` };
+  }
+};
+
 /** How a run was started: "Run now" for a manual run, else "On schedule". */
 export const triggerText = (run) => (run?.trigger === 'manual' ? 'Run now' : 'On schedule');

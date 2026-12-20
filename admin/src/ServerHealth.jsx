@@ -54,6 +54,7 @@ const ServerHealth = ({ token, onNavigate }) => {
   const reload = () => setReloadKey((k) => k + 1);
   const h = state.data;
   const firstLoad = loading && !h;
+  const failedFirst = !!state.error && !h;   // never loaded: show the error alone
 
   const { server, database, disk, memory, load, scheduler } = h || {};
   const rows = h ? thingsRows(h) : [];
@@ -70,6 +71,7 @@ const ServerHealth = ({ token, onNavigate }) => {
 
       {state.error && <ErrorState title={state.error} onRetry={reload} />}
 
+      {!failedFirst && (<>
       {firstLoad ? (
         <LoadingCards />
       ) : h ? (
@@ -169,6 +171,7 @@ const ServerHealth = ({ token, onNavigate }) => {
           </DataTable>
         )}
       </Card>
+      </>)}
     </div>
   );
 };
