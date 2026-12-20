@@ -527,6 +527,26 @@ export const getFunnel = (token, month, signal) => apiRequest('/api/admin/growth
 /** The funnel as a CSV file (super admin only). Logged as `funnel_exported`. */
 export const downloadFunnelCsv = (token, month) => downloadCsv(token, '/api/admin/growth/funnel.csv', { month });
 
+/**
+ * Renewals and conversion for a month ('YYYY-MM'; omitted = the server's last full month): { month, grace_days,
+ * renewal: { due, renewed, waiting, lapsed, rate }, renewal_previous, trial_to_paid: { from, to, joined, trial, asked,
+ * paid, paid_after_asking, trials_running, rate, previous_rate }, trial_days, ending_7d: { count, monthly_mmk },
+ * back_on_free_30d, paid_over_time: { history_start, months: [{ month, plus, pro, so_far }] }, reminders: { month,
+ * ends_soon_days, rows: [{ kind, sent, renewed, lapsed }] } }. Moderators and up; monthly_mmk is null unless a super admin.
+ */
+export const getRenewals = (token, month, signal) => apiRequest('/api/admin/growth/renewals', { token, params: { month }, signal });
+
+/** Paid plans ending in the next `days` (7, 14 or 30) days: { items: [{ user_id, name, email, plan, ends_at, days_left, status, monthly_mmk }], total, monthly_mmk }. */
+export const getEnding = (token, days, skip, limit, signal) =>
+  apiRequest('/api/admin/growth/ending', { token, params: { days, skip, limit }, signal });
+
+/** People back on Free in the last `days` days: { items: [{ user_id, name, email, was_on, ended_at, paid_months }], total }. */
+export const getLapsed = (token, days, skip, limit, signal) =>
+  apiRequest('/api/admin/growth/lapsed', { token, params: { days, skip, limit }, signal });
+
+/** The ending (`list` 'ending', days 7/14/30) or lapsed (`list` 'lapsed') list as a CSV file (super admin only). Logged as `renewals_exported`. */
+export const downloadRenewalsCsv = (token, list, days) => downloadCsv(token, '/api/admin/growth/renewals.csv', { list, days });
+
 // ─── Admin accounts (super admin)─────────────────────────────────────────────
 /** role: 'super_admin' | 'admin' | 'moderator'. Resolves to the updated admin; 400 own_role, 409 last_super_admin. */
 export const changeAdminRole = (token, adminId, role) =>
