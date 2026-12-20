@@ -355,6 +355,28 @@ export const getMailSettings = (token, signal) => apiRequest('/api/admin/mail', 
 /** Sends one email to the signed-in admin. Resolves to { sent: true, to }; 429 detail {code: 'test_email_too_soon'}; 502 detail {code: 'mail_failed', error}. */
 export const sendTestEmail = (token) => apiRequest('/api/admin/mail/test', { token, method: 'POST' });
 
+// ─── Alerts & summary (super admin) ───────────────────────────────────────────
+/**
+ * { rules: [{ id, title, when, on, telegram, email, email_allowed }], summary: { on, time, telegram, email, include },
+ * include_options: [{ id, label, default }], channels: { telegram: { configured, chat, last_error, last_sent_at },
+ * email: { configured, alert_recipients, summary_recipients } }, me: { alert_email, summary_email },
+ * open_alerts: [event], recent: [event] }. An event is { id, rule, title, key, label, once, opened_at, last_sent_at,
+ * sent_count, value, resolved_at }.
+ */
+export const getAlerts = (token, signal) => apiRequest('/api/admin/alerts', { token, signal });
+
+/** body: { rules?: [{ id, on?, telegram?, email? }], summary?: { on?, time?, telegram?, email?, include? } }, only what changes. Resolves to the GET shape; 422 with the server's sentence. */
+export const saveAlerts = (token, body) => apiRequest('/api/admin/alerts', { token, method: 'PUT', body });
+
+/** body: { alert_email?, summary_email? } for the signed-in super admin only. Resolves to { alert_email, summary_email }. */
+export const saveMyAlertChoices = (token, body) => apiRequest('/api/admin/alerts/me', { token, method: 'PUT', body });
+
+/** Resolves to { telegram: 'sent' | 'off' | 'failed', telegram_error, email: { sent, failed } | null }; 429 detail {code: 'alert_test_too_soon'}. */
+export const sendTestAlert = (token) => apiRequest('/api/admin/alerts/test', { token, method: 'POST' });
+
+/** Today's daily summary as it would be sent: { day, subject, text, html }. Sends nothing. */
+export const getSummaryPreview = (token, signal) => apiRequest('/api/admin/alerts/summary-preview', { token, signal });
+
 // ─── Person actions (user detail modal) ───────────────────────────────────────
 const userPath = (id, tail) => `/api/admin/users/${enc(id)}/${tail}`;
 
