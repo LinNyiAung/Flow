@@ -4,7 +4,7 @@
 import { fmtUsd } from './numbers';
 import { fmtDayMonth } from './yangonTime';
 
-const MONTH_NAMES =['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const num = (v) => Number(v) || 0;
@@ -116,7 +116,7 @@ export function perPlanNote(data) {
   const name = monthName(data?.month);
   const when = data?.so_far === false && name ? `in ${name}` : 'this month';
   const parts = [];
-  if (data?.rate && free && num(free.people) > 0 && isNum(free.ai_cost_mmk)) {
+  if (data?.rate && free && num(free.people) > 0 && num(free.ai_cost_mmk) > 0) {
     const each = Math.round(free.ai_cost_mmk / free.people);
     parts.push(`Free people cost about ${each.toLocaleString('en-US')} Ks each in AI ${when}.`);
   }

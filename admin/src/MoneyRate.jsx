@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { getMoneyRates, getRateChanges, setRate } from './api';
 import { useNotify } from './ui';
 import { currentMonth, monthText, moneyError } from './moneyFormat';
@@ -19,7 +19,7 @@ const changeLine = (c) => {
 };
 
 /** The changes of one month's rate, newest first; loads when opened. */
-function RateChanges({ token, month, version, onLoaded }) {
+function RateChanges({ token, month, version }) {
   const [state, setState] = useState({ key: null, items: null, error: false });
   const [attempt, setAttempt] = useState(0);
   const key = `${month}|${version}|${attempt}`;
@@ -27,10 +27,10 @@ function RateChanges({ token, month, version, onLoaded }) {
   useEffect(() => {
     const controller = new AbortController();
     getRateChanges(token, month, controller.signal)
-      .then((res) => { setState({ key, items: res.items ?? [], error: false }); onLoaded(month, res.items ?? []); })
+      .then((res) => setState({ key, items: res.items ?? [], error: false }))
       .catch((err) => { if (!controller.signal.aborted && err?.name !== 'AbortError') setState({ key, items: null, error: true }); });
     return () => controller.abort();
-  }, [token, month, key, onLoaded]);
+  }, [token, month, key]);
 
   if (state.key !== key) return <p className="m-0 text-xs text-muted" aria-busy="true">Loading the changes&hellip;</p>;
   if (state.error) {
@@ -59,8 +59,6 @@ export default function MoneyRate({ token, rate, onDone, refresh = 0 }) {
   const [historyError, setHistoryError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [openMonth, setOpenMonth] = useState(null);   // the month whose changes are showing
-  const [earlier, setEarlier] = useState({});         // month -> its loaded changes include one from before the history began
-  const onLoaded = useCallback((m, items) => setEarlier((e) => ({ ...e, [m]: items.some((c) => c.before_history) })), []);
   const problem = rateProblem(text);
   const value = Number(text.trim());
 
@@ -93,7 +91,6 @@ export default function MoneyRate({ token, rate, onDone, refresh = 0 }) {
 
   const currentRow = rate && history ? history.find((r) => r.from_month === rate.from_month) : null;
   const setByText = currentRow?.set_by || currentRow?.set_by_name ? rateSetText(currentRow) : '';
-  const anyEarlier = Object.values(earlier).some(Boolean);
 
   return (
     <Card title="Dollar rate" subtitle="Used to turn USD costs into kyat" aria-label="Dollar rate">
@@ -150,7 +147,7 @@ export default function MoneyRate({ token, rate, onDone, refresh = 0 }) {
                 </tr>,
                 open && (
                   <tr key={`${r.id}-changes`}>
-                    <td colSpan={3}><RateChanges token={token} month={r.from_month} version={`${attempt}|${refresh}`} onLoaded={onLoaded} /></td>
+                    <td colSpan={3}><RateChanges token={token} month={r.from_month} version={`${attempt}|${refresh}`} /></td>
                   </tr>
                 ),
               ];
@@ -163,8 +160,8 @@ export default function MoneyRate({ token, rate, onDone, refresh = 0 }) {
           Each month&rsquo;s costs use the rate set for that month; months before the first rate use the first one.
         </p>
       )}
-      {anyEarlier && (
-        <p className="m-0 text-[13px] font-medium leading-normal text-muted">Earlier changes to a month are in the Activity log.</p>
+      {history && history.length > 0 && (
+        <p className="m-0 text-[13px] font-medium leading-normal text-muted">Rate changes made before this history began are in the Activity log.</p>
       )}
     </Card>
   );

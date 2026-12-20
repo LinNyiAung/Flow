@@ -62,15 +62,15 @@ export default function MoneyPerPlan({ token, refresh = 0 }) {
       )}
       {data && (
         <>
-          <DataTable minWidth={640} aria-label={`Money and AI cost per plan, ${name}`}>
+          <DataTable minWidth={540} className="[&_th]:!px-3 [&_td]:!px-3" aria-label={`Money and AI cost per plan, ${name}`}>
             <thead>
               <tr>
                 <th scope="col" className="!text-left">Plan</th>
                 <th scope="col" className="!text-right">People</th>
                 <th scope="col" className="!text-right">Money in</th>
                 <th scope="col" className="!text-right">AI cost</th>
-                <th scope="col" className="!text-right">AI cost per person</th>
-                <th scope="col" className="!text-right">Profit per person</th>
+                <th scope="col" className="!text-right">AI / person</th>
+                <th scope="col" className="!text-right">Profit / person</th>
               </tr>
             </thead>
             <tbody>

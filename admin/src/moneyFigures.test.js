@@ -141,6 +141,10 @@ describe('per plan', () => {
     const data = { month: '2026-11', so_far: false, rate: { mmk_per_usd: 4450 }, rows: [{ plan: 'free', people: 10, ai_cost_mmk: 160 }] };
     expect(perPlanNote(data)).toContain('in November.');
   });
+  it('leaves the first sentence out when free people cost nothing', () => {
+    const data = { rate: { mmk_per_usd: 4450 }, rows: [{ plan: 'free', people: 10, ai_cost_mmk: 0 }] };
+    expect(perPlanNote(data).startsWith('Bills are shared out')).toBe(true);
+  });
   it('leaves the first sentence out without a rate or free people', () => {
     expect(perPlanNote({ rate: null, rows: [{ plan: 'free', people: 10, ai_cost_mmk: null }] }).startsWith('Bills are shared out')).toBe(true);
     expect(perPlanNote({ rate: { mmk_per_usd: 1 }, rows: [{ plan: 'free', people: 0, ai_cost_mmk: 0 }] }).startsWith('Bills are shared out')).toBe(true);
