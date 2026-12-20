@@ -11,6 +11,14 @@ Sections (named on the command line, all by default):
     the median, a held person, a person from 3 days ago, the month query's refusals, the roles, funnel.csv and its log).
   weeks -- the weekly groups: growth.week_starts / week_share_ready / share in-process and sql.growth.week_groups on two
     back-dated people (shares per week, not final yet, a held person, an empty week).
+  renewals -- renewals and conversion (spec section 3) in 2003: May 2003's plans up for renewal P1-P8 (renewed in the
+    grace, 20 days late, replaced early by a paid plan, replaced 45 days early, taken away, a gift, lapsed, a trial),
+    the waiting count in-process, the reminder rows, trial to paid for March-May 2003 (T1-T5, a held person), the roles
+    and the kyat estimate (super admin only), month_in_future.
+  lists -- the ending and lapsed lists relative to now (L1-L4, Z1-Z3 by id): status, days left, masked emails and no
+    kyat for a moderator, the days checks, a held person, back_on_free_30d, a running trial, renewals.csv and its log.
+  paidtime -- paid people over time: sql.growth.paid_counts_at in-process on 2003 periods (a gift and a trial don't
+    count, a held person drops out) and the route's 12 months against history_start.
 
 Counts are never asserted globally: tests back-date their own rows into reserved past months (the funnel in 2002,
 renewals in 2003, money in 2004, rate changes in 2005), call the routes with month= there, and delete them in finally.
@@ -800,7 +808,498 @@ def section_weeks():
         _cleanup(made, [])
 
 
-SECTIONS = {"rates": section_rates, "funnel": section_funnel, "weeks": section_weeks}
+# ----------------------------------------------------------------------------------------------------------- renewals
+RENEWALS_URL = "/api/admin/growth/renewals"
+ENDING_URL = "/api/admin/growth/ending"
+LAPSED_URL = "/api/admin/growth/lapsed"
+RENEWALS_CSV_URL = "/api/admin/growth/renewals.csv"
+RENEWALS_KEYS = {"month", "grace_days", "renewal", "renewal_previous", "trial_to_paid", "trial_days", "ending_7d",
+                 "back_on_free_30d", "paid_over_time", "reminders"}
+
+
+def _upgrade_request(uid, plan, status, at=None):
+    """An upgrade_requests row of the person (`status` pending / done / dismissed). Returns its id."""
+    rid = str(uuid.uuid4())
+    db.sql("INSERT INTO upgrade_requests (id, user_id, plan, status, created_at) VALUES (%s, %s, %s, %s, %s)",
+           rid, uid, plan, status, at or datetime.now(UTC))
+    return rid
+
+
+def _closed(uid, plan, source, starts_at, ends_at, reason="expired", ended_at=None, **kw):
+    """A closed period: expired at its own end unless `ended_at` (with `reason`) says otherwise."""
+    return _period(uid, plan, source, starts_at, ends_at, ended_at=ended_at or ends_at, end_reason=reason, **kw)
+
+
+def _renewal_people(c, made):
+    """P1-P8 (back-dated to December 2002) with May 2003 ends. Every later or replacing period ends in August 2003."""
+    P = {}
+    for k in range(1, 9):
+        P[k] = _person(c, made, f"rp{k}")
+        _backdate_user(P[k]["id"], _yangon(2002, 12, 5))
+    y = _yangon
+    _closed(P[1]["id"], "plus", "admin", y(2003, 2, 10), y(2003, 5, 10), soon=y(2003, 5, 7))
+    _closed(P[1]["id"], "plus", "admin", y(2003, 5, 20), y(2003, 8, 20))            # 10 days late: renewed
+    _closed(P[2]["id"], "plus", "admin", y(2003, 2, 12), y(2003, 5, 12))
+    _closed(P[2]["id"], "plus", "admin", y(2003, 6, 1), y(2003, 8, 31))             # 20 days late: lapsed
+    _closed(P[3]["id"], "plus", "admin", y(2003, 2, 15), y(2003, 5, 15), "replaced", y(2003, 5, 1))
+    _closed(P[3]["id"], "pro", "admin", y(2003, 5, 1), y(2003, 8, 15), payment_amount=30000)  # renewed early
+    _closed(P[4]["id"], "plus", "admin", y(2003, 2, 25), y(2003, 5, 25), "replaced", y(2003, 4, 10))  # 45 days early
+    _closed(P[4]["id"], "pro", "admin", y(2003, 4, 10), y(2003, 8, 10))
+    _closed(P[5]["id"], "plus", "admin", y(2003, 2, 20), y(2003, 5, 20), "ended_by_admin", y(2003, 5, 1))
+    _closed(P[6]["id"], "plus", "admin", y(2003, 2, 18), y(2003, 5, 18), payment_amount=0)  # a gift
+    _closed(P[7]["id"], "plus", "admin", y(2003, 2, 28), y(2003, 5, 28), soon=y(2003, 5, 25), last=y(2003, 5, 27))
+    _closed(P[8]["id"], "plus", "trial", y(2003, 4, 20), y(2003, 5, 20))
+    return P
+
+
+def _trial_people(c, made):
+    """T1-T5, joined March-May 2003; all their periods end by the end of August 2003."""
+    y = _yangon
+    T = {}
+    for k, at in ((1, y(2003, 3, 10)), (2, y(2003, 4, 5)), (3, y(2003, 5, 2)), (4, y(2003, 5, 20)), (5, y(2003, 3, 25))):
+        T[k] = _person(c, made, f"rt{k}")
+        _backdate_user(T[k]["id"], at)
+    _closed(T[1]["id"], "plus", "trial", y(2003, 3, 10), y(2003, 4, 9))
+    _closed(T[1]["id"], "plus", "admin", y(2003, 4, 9), y(2003, 8, 9), payment_amount=20000)   # trial, then paid
+    _closed(T[2]["id"], "plus", "trial", y(2003, 4, 5), y(2003, 5, 5))
+    _upgrade_request(T[2]["id"], "plus", "dismissed", y(2003, 5, 4))                           # trial, asked, unpaid
+    _upgrade_request(T[3]["id"], "pro", "done", y(2003, 5, 2, 13))
+    _closed(T[3]["id"], "pro", "request", y(2003, 5, 3), y(2003, 8, 3), payment_amount=30000)  # asked and paid
+    _closed(T[5]["id"], "plus", "admin", y(2003, 3, 25), y(2003, 8, 25), payment_amount=0)     # a gift only
+    return T
+
+
+def _renewals_may(c, sh):
+    r = c.get(RENEWALS_URL, headers=sh, params={"month": "2003-05"})
+    body = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and set(body) == RENEWALS_KEYS, "renewals: GET /renewals?month=2003-05 answers with its keys",
+          f"{r.status_code} {r.text[:300]}")
+    check(body.get("month") == "2003-05" and body.get("grace_days") == 14, "renewals: the month is named; grace_days 14",
+          f"{body.get('month')} {body.get('grace_days')}")
+    check(body.get("renewal") == {"due": 4, "renewed": 2, "waiting": 0, "lapsed": 2, "rate": 0.5},
+          "renewals: May 2003 has 4 up for renewal (P1, P2, P3, P7; not the 45-days-early plan change, the plan taken "
+          "away, the gift or the trial), 2 renewed (10 days late, replaced early), 2 lapsed (20 days late, nothing)",
+          str(body.get("renewal")))
+    check(body.get("renewal_previous") == {"month": "2003-04", "due": 0, "renewed": 0, "waiting": 0, "lapsed": 0,
+                                           "rate": None},
+          "renewals: April 2003 is the month before, with nothing up for renewal and no rate", str(body.get("renewal_previous")))
+    rem = body.get("reminders", {})
+    check(rem.get("month") == "2003-05" and isinstance(rem.get("ends_soon_days"), int)
+          and rem.get("rows") == [{"kind": "soon", "sent": 2, "renewed": 1, "lapsed": 1},
+                                  {"kind": "last", "sent": 1, "renewed": 0, "lapsed": 1},
+                                  {"kind": "none", "sent": 2, "renewed": 1, "lapsed": 1}],
+          "renewals: reminders soon {2, 1 renewed, 1 lapsed}, last {1, 0, 1}, none {2, 1, 1}", str(rem))
+    ttp = body.get("trial_to_paid", {})
+    want = {"from": "2003-03-01", "to": "2003-05-31", "joined": 5, "trial": 2, "asked": 2, "paid": 2,
+            "paid_after_asking": 1, "trials_running": 0, "rate": 0.4, "previous_rate": 0.75}
+    check(ttp == want, "renewals: trial to paid for March-May 2003: 5 joined, 2 trials, 2 asked, 2 paid (not the gift), "
+                       "1 paid after asking, rate 0.4; the 3 months before (P1-P8) 6 of 8 paid", f"{ttp} want {want}")
+    check(isinstance(body.get("trial_days"), int) and isinstance(body.get("back_on_free_30d"), int),
+          "renewals: trial_days and back_on_free_30d are numbers", f"{body.get('trial_days')} {body.get('back_on_free_30d')}")
+
+
+def _renewals_waiting():
+    """In-process with `now` two days after P7's end: P7 is waiting (in the grace), P2's grace has run out."""
+    from month_query import month_bounds
+    from sql import growth as growth_db
+    start, end = month_bounds(date(2003, 5, 1))
+
+    async def go():
+        return (await growth_db.renewal_counts(start, end, _yangon(2003, 5, 30)),
+                await growth_db.reminder_counts(start, end, _yangon(2003, 5, 30)))
+    counts, rows = _backend_async(go)
+    check(counts == {"due": 4, "renewed": 2, "waiting": 1, "lapsed": 1, "rate": 0.6667},
+          "renewals: two days after P7's end, P7 is waiting and left out of the rate (2 of 3)", str(counts))
+    check({r["kind"]: (r["sent"], r["renewed"], r["lapsed"]) for r in rows} == {"soon": (2, 1, 0), "last": (1, 0, 0),
+                                                                              "none": (2, 1, 1)},
+          "renewals: ... and the reminder rows leave the waiting P7 out of renewed and lapsed", str(rows))
+
+
+def _renewals_held(c, sh, P, T):
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = ANY(%s)", [T[4]["id"], P[2]["id"]])
+    try:
+        body = c.get(RENEWALS_URL, headers=sh, params={"month": "2003-05"}).json()
+        check(body.get("trial_to_paid", {}).get("joined") == 4 and body["trial_to_paid"].get("rate") == 0.5,
+              "renewals: holding T4 leaves 4 joined (rate 0.5)", str(body.get("trial_to_paid")))
+        check(body.get("renewal") == {"due": 3, "renewed": 2, "waiting": 0, "lapsed": 1, "rate": 0.6667},
+              "renewals: holding P2 drops their plan from the renewals", str(body.get("renewal")))
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = ANY(%s)", [T[4]["id"], P[2]["id"]])
+
+
+def _renewals_roles(c, sh, mod_h, adm_h):
+    for name, h in (("moderator", mod_h), ("admin", adm_h), ("super admin", sh)):
+        r = c.get(RENEWALS_URL, headers=h, params={"month": "2003-05"})
+        body = r.json() if r.status_code == 200 else {}
+        e7 = body.get("ending_7d", {})
+        check(r.status_code == 200 and body.get("renewal", {}).get("due") == 4, f"renewals: a {name} reads /renewals",
+              f"{r.status_code} {r.text[:200]}")
+        if name == "super admin":
+            check(isinstance(e7.get("count"), int) and isinstance(e7.get("monthly_mmk"), int),
+                  "renewals: the super admin's ending_7d has a count and a kyat figure", str(e7))
+        else:
+            check(isinstance(e7.get("count"), int) and "monthly_mmk" in e7 and e7["monthly_mmk"] is None,
+                  f"renewals: the {name}'s ending_7d has a count and monthly_mmk null", str(e7))
+    r = c.get(RENEWALS_URL, headers=sh, params={"month": "2100-01"})
+    check(r.status_code == 422 and _refusal_code(r) == "month_in_future", "renewals: month=2100-01 is 422 month_in_future",
+          f"{r.status_code} {r.text[:200]}")
+    r = c.get(RENEWALS_URL, headers=sh, params={"month": "2003-13"})
+    check(r.status_code == 422 and _refusal_code(r) is None, "renewals: month=2003-13 is 422", str(r.status_code))
+    r = c.get(RENEWALS_URL, headers=sh)
+    check(r.status_code == 200 and r.json().get("month") == _yangon_last_month(),
+          "renewals: no month is the last full Yangon month", r.text[:120])
+    for url in (RENEWALS_URL, ENDING_URL, LAPSED_URL, RENEWALS_CSV_URL):
+        r = c.get(url)
+        check(r.status_code == 401, f"renewals: {url} unauthenticated is 401", str(r.status_code))
+
+
+def section_renewals():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins = [], []
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        P = _renewal_people(c, made)
+        T = _trial_people(c, made)
+        for step in (lambda: _renewals_may(c, sh), _renewals_waiting, lambda: _renewals_held(c, sh, P, T),
+                     lambda: _renewals_roles(c, sh, mod_h, adm_h)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "renewals: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made, made_admins)
+
+
+# -------------------------------------------------------------------------------------------------------------- lists
+def _items_by_user(body):
+    return {i["user_id"]: i for i in body.get("items", [])}
+
+
+def _yangon_days_left(ends_at):
+    return (ends_at.astimezone(YANGON).date() - datetime.now(UTC).astimezone(YANGON).date()).days
+
+
+def _list_people(c, made):
+    """L1-L4 on open periods ending soon (none is inside a reminder window the job could change a status in: L1's status
+    comes from its pending request, L3's last-day stamp outranks any 'soon' stamp the job adds, L2 ends 20 days out,
+    beyond the longest ends-soon setting of 14 days, and L4 is a gift, never listed). Z1-Z3 lapsed or not."""
+    now = datetime.now(UTC)
+    people = {}
+    for label in ("L1", "L2", "L3", "L4", "Z1", "Z2", "Z3"):
+        people[label] = _person(c, made, "r" + label.lower())
+    L1, L2, L3, L4 = (people[k] for k in ("L1", "L2", "L3", "L4"))
+    L1["ends"], L2["ends"], L3["ends"], L4["ends"] = (now + timedelta(days=3), now + timedelta(days=20),
+                                                      now + timedelta(days=5), now + timedelta(days=2))
+    _period(L1["id"], "plus", "admin", now - timedelta(days=27), L1["ends"], soon=now - timedelta(hours=1))
+    _upgrade_request(L1["id"], "pro", "pending")
+    _period(L2["id"], "pro", "admin", now - timedelta(days=10), L2["ends"])
+    _period(L3["id"], "plus", "request", now - timedelta(days=25), L3["ends"], last=now - timedelta(hours=1))
+    db.sql("UPDATE users SET name = %s WHERE id = %s", "=grw L3", L3["id"])   # a formula-looking name for the CSV
+    _period(L4["id"], "plus", "admin", now - timedelta(days=28), L4["ends"], payment_amount=0)
+    Z1, Z2, Z3 = (people[k] for k in ("Z1", "Z2", "Z3"))
+    Z1["ended"] = now - timedelta(days=5)
+    _closed(Z1["id"], "plus", "admin", now - timedelta(days=95), Z1["ended"])
+    _payment(Z1["id"], "plus", 3, 15000, now - timedelta(days=95))
+    _payment(Z1["id"], "plus", 6, 30000, now - timedelta(days=200))
+    _payment(Z1["id"], "plus", 12, 0, now - timedelta(days=400))          # a gift: not paid months
+    _closed(Z2["id"], "plus", "admin", now - timedelta(days=130), now - timedelta(days=40))
+    _closed(Z3["id"], "plus", "admin", now - timedelta(days=95), now - timedelta(days=5))
+    _period(Z3["id"], "plus", "admin", now - timedelta(days=1), now + timedelta(days=60))  # back on a plan now
+    return people
+
+
+def _lists_ending(c, sh, adm_h, mod_h, people):
+    L1, L2, L3, L4 = (people[k] for k in ("L1", "L2", "L3", "L4"))
+    prices = {r["plan"]: r["price_monthly_mmk"] for r in db.sql("SELECT plan, price_monthly_mmk FROM plan_settings")}
+    want_left = {k: {_yangon_days_left(people[k]["ends"])} for k in ("L1", "L3")}
+    r = c.get(ENDING_URL, headers=sh, params={"days": 7, "limit": 200})
+    body = r.json() if r.status_code == 200 else {}
+    for k in ("L1", "L3"):
+        want_left[k].add(_yangon_days_left(people[k]["ends"]))
+    items = _items_by_user(body)
+    check(r.status_code == 200 and set(body) == {"items", "total", "monthly_mmk"} and isinstance(body.get("total"), int),
+          "lists: GET /ending?days=7 as super answers items, total, monthly_mmk", f"{r.status_code} {r.text[:200]}")
+    i1, i3 = items.get(L1["id"], {}), items.get(L3["id"], {})
+    check(set(i1) == {"user_id", "name", "email", "plan", "ends_at", "days_left", "status", "monthly_mmk"},
+          "lists: an ending item has its keys", str(i1))
+    check(i1.get("status") == "asked_upgrade" and i1.get("days_left") in want_left["L1"] and i1.get("plan") == "plus"
+          and i1.get("email") == L1["email"],
+          "lists: L1 (Plus, 3 days, asked for Pro) is asked_upgrade with 3 days left and the full email",
+          f"{i1} want {want_left['L1']}")
+    check(i3.get("status") == "reminded_last" and i3.get("days_left") in want_left["L3"],
+          "lists: L3 (last-day stamp) is reminded_last", str(i3))
+    check(L2["id"] not in items and L4["id"] not in items, "lists: L2 (20 days) and L4 (a gift) are not in 7 days", "")
+    check(i1.get("monthly_mmk") == prices.get("plus") == LIST_PRICES["plus"] and isinstance(body.get("monthly_mmk"), int)
+          and body["monthly_mmk"] >= 2 * LIST_PRICES["plus"],
+          "lists: the super admin gets each plan's monthly price and a total in kyat (at least L1's and L3's)",
+          f"{i1.get('monthly_mmk')} {prices} {body.get('monthly_mmk')}")
+    ends = [i["ends_at"] for i in body.get("items", [])]
+    check(ends == sorted(ends) and body.get("total", 0) >= 2, "lists: soonest first", str(ends[:5]))
+    r = c.get(ENDING_URL, headers=sh, params={"days": 7, "limit": 1})
+    check(r.status_code == 200 and len(r.json().get("items", [])) == 1 and r.json().get("total") == body.get("total"),
+          "lists: limit 1 gives one item and the same total", r.text[:200])
+    r = c.get(ENDING_URL, headers=sh, params={"days": 30, "limit": 200})
+    items30 = _items_by_user(r.json() if r.status_code == 200 else {})
+    check(items30.get(L2["id"], {}).get("status") == "none" and items30.get(L2["id"], {}).get("plan") == "pro"
+          and L1["id"] in items30 and L4["id"] not in items30,
+          "lists: days=30 adds L2 (Pro, no reminder yet) and still not the gift", str(items30.get(L2["id"])))
+    check(items30.get(L2["id"], {}).get("monthly_mmk") == prices.get("pro") == LIST_PRICES["pro"],
+          "lists: L2's monthly price is Pro's",
+          f"{items30.get(L2['id'])} {prices}")
+    r = c.get(ENDING_URL, headers=mod_h, params={"days": 7, "limit": 200})
+    mbody = r.json() if r.status_code == 200 else {}
+    m1 = _items_by_user(mbody).get(L1["id"], {})
+    check(r.status_code == 200 and "•" in (m1.get("email") or "") and m1.get("email") != L1["email"]
+          and L1["email"] not in r.text,
+          "lists: a moderator gets L1's email masked", str(m1))
+    check(m1.get("monthly_mmk", 0) is None and mbody.get("monthly_mmk", 0) is None,
+          "lists: a moderator gets no kyat (item and total null)", f"{m1} {mbody.get('monthly_mmk')}")
+    r = c.get(ENDING_URL, headers=adm_h, params={"days": 7, "limit": 200})
+    abody = r.json() if r.status_code == 200 else {}
+    a1 = _items_by_user(abody).get(L1["id"], {})
+    check(a1.get("email") == L1["email"] and "monthly_mmk" in a1 and a1["monthly_mmk"] is None
+          and abody.get("monthly_mmk", 0) is None,
+          "lists: an admin gets the full email and no kyat", f"{a1} {abody.get('monthly_mmk')}")
+    for bad in ({"days": 10}, {"days": 0}, {"days": "x"}, {"days": 7, "limit": 0}, {"days": 7, "limit": 201},
+                {"days": 7, "skip": -1}):
+        r = c.get(ENDING_URL, headers=sh, params=bad)
+        check(r.status_code == 422, f"lists: /ending with {bad} is 422", str(r.status_code))
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", L1["id"])
+    try:
+        r = c.get(ENDING_URL, headers=sh, params={"days": 7, "limit": 200})
+        check(L1["id"] not in _items_by_user(r.json()), "lists: a held L1 is not in the ending list", "")
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", L1["id"])
+
+
+def _lists_lapsed(c, sh, mod_h, people):
+    Z1, Z2, Z3 = (people[k] for k in ("Z1", "Z2", "Z3"))
+    r = c.get(LAPSED_URL, headers=sh, params={"days": 30, "limit": 200})
+    body = r.json() if r.status_code == 200 else {}
+    items = _items_by_user(body)
+    z1 = items.get(Z1["id"], {})
+    check(r.status_code == 200 and set(body) == {"items", "total"} and isinstance(body.get("total"), int),
+          "lists: GET /lapsed?days=30 answers items and total", f"{r.status_code} {r.text[:200]}")
+    check(set(z1) == {"user_id", "name", "email", "was_on", "ended_at", "paid_months"}, "lists: a lapsed item has its keys",
+          str(z1))
+    ended = datetime.fromisoformat(z1["ended_at"]) if z1.get("ended_at") else None
+    check(z1.get("was_on") == "plus" and z1.get("paid_months") == 9 and z1.get("email") == Z1["email"]
+          and ended is not None and abs((ended - Z1["ended"]).total_seconds()) < 1,
+          "lists: Z1 (expired 5 days ago) is back on Free, was on Plus, paid 9 months (not the 0 Ks gift's 12)", str(z1))
+    check(Z2["id"] not in items and Z3["id"] not in items,
+          "lists: Z2 (ended 40 days ago) and Z3 (on a plan again) are not in the last 30 days", "")
+    ends = [i["ended_at"] for i in body.get("items", [])]
+    check(ends == sorted(ends, reverse=True), "lists: newest end first", str(ends[:5]))
+    r = c.get(LAPSED_URL, headers=sh, params={"days": 45, "limit": 200})
+    check(Z2["id"] in _items_by_user(r.json() if r.status_code == 200 else {}),
+          "lists: days=45 reaches Z2", r.text[:200])
+    r = c.get(LAPSED_URL, headers=mod_h, params={"days": 30, "limit": 200})
+    m1 = _items_by_user(r.json() if r.status_code == 200 else {}).get(Z1["id"], {})
+    check(r.status_code == 200 and "•" in (m1.get("email") or "") and Z1["email"] not in r.text,
+          "lists: a moderator gets Z1's email masked", str(m1))
+    for bad in ({"days": 0}, {"days": 91}, {"days": 30, "limit": 201}):
+        r = c.get(LAPSED_URL, headers=sh, params=bad)
+        check(r.status_code == 422, f"lists: /lapsed with {bad} is 422", str(r.status_code))
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", Z1["id"])
+    try:
+        r = c.get(LAPSED_URL, headers=sh, params={"days": 30, "limit": 200})
+        check(Z1["id"] not in _items_by_user(r.json()), "lists: a held Z1 is not in the lapsed list", "")
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", Z1["id"])
+    t1 = c.get(LAPSED_URL, headers=sh, params={"days": 30}).json().get("total")
+    back = c.get(RENEWALS_URL, headers=sh).json().get("back_on_free_30d")
+    t2 = c.get(LAPSED_URL, headers=sh, params={"days": 30}).json().get("total")
+    check(back in (t1, t2) and back >= 1, "lists: back_on_free_30d is the lapsed list's total for 30 days",
+          f"{t1} {back} {t2}")
+
+
+def _lists_trial_running(c, sh, made):
+    """A person who joined now on a trial running 20 more days: in this month's trial to paid as joined, trial and
+    trials_running (held / not held, so only this person is compared)."""
+    now = datetime.now(UTC)
+    p = _person(c, made, "rtr")
+    _period(p["id"], "plus", "trial", now - timedelta(minutes=5), now + timedelta(days=20))
+    month = f"{now.astimezone(YANGON).year:04d}-{now.astimezone(YANGON).month:02d}"
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", p["id"])
+    try:
+        without = c.get(RENEWALS_URL, headers=sh, params={"month": month}).json().get("trial_to_paid", {})
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", p["id"])
+    r = c.get(RENEWALS_URL, headers=sh, params={"month": month})
+    with_ = r.json().get("trial_to_paid", {}) if r.status_code == 200 else {}
+    diff = {k: with_.get(k, 0) - without.get(k, 0) for k in ("joined", "trial", "asked", "paid", "trials_running")}
+    check(diff == {"joined": 1, "trial": 1, "asked": 0, "paid": 0, "trials_running": 1},
+          "lists: a running trial counts in joined, trial and trials_running, not in paid", f"{diff} {with_}")
+
+
+def _lists_csv(c, sh, sid, adm_h, mod_h, people):
+    L1, Z1 = people["L1"], people["Z1"]
+    today = datetime.now(UTC).astimezone(YANGON).date().isoformat()
+    r = c.get(RENEWALS_CSV_URL, headers=sh, params={"list": "ending", "days": 30})
+    raw = r.content
+    check(r.status_code == 200 and r.headers.get("content-type", "").startswith("text/csv"),
+          "lists: renewals.csv?list=ending&days=30 is text/csv for a super admin", f"{r.status_code} {r.text[:200]}")
+    check(raw.startswith(b"\xef\xbb\xbf") and r.headers.get("cache-control") == "no-store"
+          and b"\n" not in raw.replace(b"\r\n", b""),
+          "lists: the file has a BOM, CRLF lines and is no-store", f"{raw[:40]!r} {r.headers.get('cache-control')}")
+    cd = r.headers.get("content-disposition", "")
+    check(cd.startswith("attachment") and f'filename="toe-pwar-renewals-ending-30-days-{today}.csv"' in cd,
+          "lists: the file is named toe-pwar-renewals-ending-30-days-<today>.csv", cd)
+    lines = raw.decode("utf-8-sig").split("\r\n")
+    check(lines[0] == "Name,Email,Plan,Ends,Days left,Status", "lists: the ending file's header", lines[0])
+    l1 = [ln for ln in lines if L1["email"] in ln]
+    check(len(l1) == 1 and ",Plus," in l1[0] and r.headers.get("x-truncated") is None,
+          "lists: L1's line has the full email and the plan", str(l1))
+    l3 = [ln for ln in lines if people["L3"]["email"] in ln]
+    check(len(l3) == 1 and l3[0].startswith("'=grw L3,"), "lists: a name that looks like a formula is guarded", str(l3))
+    r = c.get(RENEWALS_CSV_URL, headers=sh, params={"list": "lapsed", "days": 30})
+    lines = r.content.decode("utf-8-sig").split("\r\n") if r.status_code == 200 else []
+    z1 = [ln for ln in lines if Z1["email"] in ln]
+    check(r.status_code == 200 and lines and lines[0] == "Name,Email,Was on,Ended,Paid months"
+          and len(z1) == 1 and z1[0].endswith(",9") and ",Plus," in z1[0],
+          "lists: the lapsed file has its header and Z1's line with 9 paid months", f"{lines[:1]} {z1}")
+    check(f'filename="toe-pwar-renewals-lapsed-30-days-{today}.csv"' in r.headers.get("content-disposition", ""),
+          "lists: the lapsed file is named toe-pwar-renewals-lapsed-30-days-<today>.csv",
+          str(r.headers.get("content-disposition")))
+    for bad in ({"list": "ending", "days": 10}, {"list": "other", "days": 7}, {"list": "lapsed", "days": 91}):
+        r = c.get(RENEWALS_CSV_URL, headers=sh, params=bad)
+        check(r.status_code == 422, f"lists: renewals.csv with {bad} is 422", str(r.status_code))
+    for name, h in (("moderator", mod_h), ("admin", adm_h)):
+        r = c.get(RENEWALS_CSV_URL, headers=h, params={"list": "ending", "days": 7})
+        check(r.status_code == 403, f"lists: a {name} gets 403 on renewals.csv", str(r.status_code))
+    logs = [x["details"] for x in db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s "
+                                         "AND action = 'renewals_exported' ORDER BY timestamp", sid)]
+    check(len(logs) == 2 and logs[0].startswith("ending, 30 days, ") and logs[0].endswith(" rows")
+          and logs[1].startswith("lapsed, 30 days, "),
+          "lists: each download is logged once as renewals_exported ('ending, 30 days, N rows')", str(logs))
+
+
+LIST_PRICES = {"plus": 5000, "pro": 9000}  # monthly prices set for the lists section, the stored ones put back after
+
+
+def section_lists():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins = [], []
+    saved = db.sql("SELECT plan, price_monthly_mmk, price_yearly_mmk FROM plan_settings WHERE plan IN ('plus', 'pro')")
+    try:
+        for plan, price in LIST_PRICES.items():
+            db.sql("UPDATE plan_settings SET price_monthly_mmk = %s WHERE plan = %s", price, plan)
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        people = _list_people(c, made)
+        for step in (lambda: _lists_ending(c, sh, adm_h, mod_h, people), lambda: _lists_lapsed(c, sh, mod_h, people),
+                     lambda: _lists_trial_running(c, sh, made), lambda: _lists_csv(c, sh, sid, adm_h, mod_h, people)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "lists: a step runs", repr(e)[:300])
+    finally:
+        for row in saved:
+            db.sql("UPDATE plan_settings SET price_monthly_mmk = %s, price_yearly_mmk = %s WHERE plan = %s",
+                   row["price_monthly_mmk"], row["price_yearly_mmk"], row["plan"])
+        _cleanup(made, made_admins)
+
+
+# ----------------------------------------------------------------------------------------------------------- paidtime
+def _paidtime_counts(c, made):
+    from sql import growth as growth_db
+    instants = [_yangon(2003, 2, 1, 0, 0), _yangon(2003, 3, 1, 0, 0)]
+
+    def counts():
+        return _backend_async(lambda: growth_db.paid_counts_at(instants))
+    before = counts()
+    y = _yangon
+    people = [_person(c, made, f"pt{k}") for k in range(4)]
+    for p in people:
+        _backdate_user(p["id"], y(2002, 12, 5))
+    A, B, G, T = people
+    _closed(A["id"], "plus", "admin", y(2003, 1, 10), y(2003, 2, 20))           # Plus on 1 Feb, not on 1 Mar
+    _period(B["id"], "pro", "admin", y(2003, 1, 15), None)                      # lifetime Pro
+    _closed(G["id"], "plus", "admin", y(2003, 1, 12), y(2003, 4, 12), payment_amount=0)  # a gift: not counted
+    _closed(T["id"], "plus", "trial", y(2003, 1, 20), y(2003, 2, 19))           # a trial: not counted
+    after = counts()
+
+    def diff(a, b):
+        return [{k: x[k] - y_[k] for k in ("plus", "pro")} for x, y_ in zip(a, b)]
+    check(diff(after, before) == [{"plus": 1, "pro": 1}, {"plus": 0, "pro": 1}],
+          "paidtime: on 1 Feb 2003 one Plus and one Pro more; on 1 Mar only the Pro (gift and trial not counted)",
+          f"{before} -> {after}")
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", A["id"])
+    try:
+        held = counts()
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", A["id"])
+    check(diff(held, before) == [{"plus": 0, "pro": 1}, {"plus": 0, "pro": 1}],
+          "paidtime: a held person drops out", f"{before} -> {held}")
+    # Make the plan history look begun 150 days ago (unless something older is there), so the route has months on both
+    # sides of history_start.
+    db.sql("UPDATE plan_periods SET created_at = now() - interval '150 days' WHERE user_id = %s", B["id"])
+
+
+def _paidtime_route(c, sh):
+    r = c.get(RENEWALS_URL, headers=sh)
+    pot = (r.json() if r.status_code == 200 else {}).get("paid_over_time", {})
+    months = pot.get("months", [])
+    now_local = datetime.now(UTC).astimezone(YANGON)
+    cur = f"{now_local.year:04d}-{now_local.month:02d}"
+    check(r.status_code == 200 and len(months) == 12 and months[-1].get("month") == cur
+          and [m.get("so_far") for m in months] == [False] * 11 + [True],
+          "paidtime: 12 months ending with the current one, so_far only on the last", str(months[-2:]))
+    labels = [m.get("month") for m in months]
+    check(labels == sorted(labels) and len(set(labels)) == 12 and all(set(m) == {"month", "plus", "pro", "so_far"}
+                                                                      for m in months),
+          "paidtime: oldest first, one of each month, each {month, plus, pro, so_far}", str(labels))
+    hs = pot.get("history_start")
+    first = db.sql("SELECT min(created_at) AS t FROM plan_periods")[0]["t"]
+    want_hs = first.astimezone(YANGON).date().isoformat() if first else None
+    check(hs == want_hs, "paidtime: history_start is the Yangon day of the earliest plan_periods.created_at",
+          f"{hs} want {want_hs}")
+    bad = []
+    for m in months:
+        y_, mo = int(m["month"][:4]), int(m["month"][5:])
+        end = (date(y_ + 1, 1, 1) if mo == 12 else date(y_, mo + 1, 1)) if not m["so_far"] else now_local.date()
+        known = m["plus"] is not None and m["pro"] is not None
+        unknown = m["plus"] is None and m["pro"] is None
+        if hs is None and not unknown:
+            bad.append(m)
+        elif hs is not None and end < date.fromisoformat(hs) and not unknown:
+            bad.append(m)
+        elif hs is not None and end > date.fromisoformat(hs) and not known:
+            bad.append(m)
+    check(not bad, "paidtime: a month that ends before history_start has plus and pro null, a later one numbers", str(bad))
+    past = [m for m in months if not m["so_far"]]
+    ours = (datetime.now(UTC) - timedelta(days=150)).astimezone(YANGON).date().isoformat()
+    check(hs is not None and hs <= ours and (hs != ours or (any(m["plus"] is None for m in past)
+                                                            and any(m["plus"] is not None for m in past))),
+          "paidtime: with the history begun 150 days ago (the test's back-dated row), older months are null and later "
+          "ones counted", f"{hs} {ours} {months}")
+
+
+def section_paidtime():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins = [], []
+    try:
+        sh, sid = _admin(c, "super_admin")
+        made_admins.append(sid)
+        for step in (lambda: _paidtime_counts(c, made), lambda: _paidtime_route(c, sh)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "paidtime: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made, made_admins)
+
+
+SECTIONS = {"rates": section_rates, "funnel": section_funnel, "weeks": section_weeks, "renewals": section_renewals,
+            "lists": section_lists, "paidtime": section_paidtime}
 
 
 def main():

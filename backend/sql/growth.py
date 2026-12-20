@@ -1,20 +1,26 @@
-"""Growth counts for the admin panel: the sign-up funnel and the weekly groups (renewals and conversion are added by a
-later task). Every count is of current accounts (users_db.not_deleted(): held accounts are left out) and every day, week
-and month is Asia/Yangon.
+"""Growth counts for the admin panel: the sign-up funnel and the weekly groups; renewals, trial to paid, the ending and
+lapsed lists and paid people over time. Every count is of current accounts (users_db.not_deleted(): held accounts are
+left out) and every day, week and month is Asia/Yangon.
 
 Active is the Overview's definition (sql/trends.py): on a day the person added an entry to their personal book (by the
 entry's created_at) or sent Ko Toe Pwar a message (role 'user'). Here it is read for a cohort, with the instant of each
-event kept so a window counted from each person's own sign-up can be cut."""
-from datetime import date, datetime, timedelta
-from typing import Dict, List, Optional
+event kept so a window counted from each person's own sign-up can be cut.
 
-from sqlalchemy import distinct, func, select, union
+The plan definitions (spec section 1) live here once each: paid_period (R7), real_end, due_clause (R8)."""
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import and_, distinct, exists, func, not_, or_, select, union
 
 import growth
 from sql import users as users_db
 from sql.db import fetch_all, fetch_one
-from sql.tables import books, budgets, chat_messages, chat_sessions, goals, transactions, users
+from sql.tables import (books, budgets, chat_messages, chat_sessions, goals, payments, plan_periods, plan_settings,
+                        transactions, upgrade_requests, users)
 from sql.trends import day_of, start_instant
+
+_GRACE = timedelta(days=growth.GRACE_DAYS)
+_EARLY = timedelta(days=growth.EARLY_DAYS)
 
 
 def _cohort(start: datetime, end: datetime):
@@ -116,4 +122,183 @@ async def week_groups(starts: List[date], now: datetime) -> List[Dict]:
             shares = [growth.share(row[f"w{k}"], people) if growth.week_share_ready(monday, k, now) else None
                       for k in range(1, 5)]
         out.append({"week_start": monday.isoformat(), "people": people, "shares": shares})
+    return out
+
+
+# ------------------------------------------------------------------------------- the plan definitions (spec section 1)
+def paid_period(pp=plan_periods):
+    """A paid period (R7): not the free trial, and not a recorded gift (its payment_id points to a payment of 0 Ks).
+    A period with no payment row (migrated, lifetime, a change without an amount) counts as paid."""
+    gift = exists().where(payments.c.id == pp.c.payment_id, payments.c.amount_mmk == 0)
+    return and_(pp.c.source != "trial", not_(gift))
+
+
+def real_end(pp=plan_periods):
+    """A period's real end: the earlier of ended_at and ends_at (LEAST ignores NULL; NULL when both are: it is running
+    with no end)."""
+    return func.least(pp.c.ended_at, pp.c.ends_at)
+
+
+def _current_account(pp=plan_periods):
+    """The period's person is a current account (not held by an admin's delete)."""
+    return exists().where(users.c.id == pp.c.user_id, users_db.not_deleted())
+
+
+def due_clause(start: datetime, end: datetime, pp=plan_periods):
+    """Up for renewal in [start, end) (R8): a paid period whose ends_at falls in the range, unless an admin took it away
+    before its end or it was replaced more than growth.EARLY_DAYS before its end (a plan change), of a current account.
+    (end_reason is NULL on an open period: IS DISTINCT FROM keeps those.)"""
+    return and_(
+        paid_period(pp), pp.c.ends_at >= start, pp.c.ends_at < end,
+        or_(pp.c.end_reason.is_distinct_from("ended_by_admin"), pp.c.ended_at >= pp.c.ends_at),
+        or_(pp.c.end_reason.is_distinct_from("replaced"), pp.c.ended_at >= pp.c.ends_at - _EARLY),
+        _current_account(pp))
+
+
+def _due_flags(start: datetime, end: datetime, now: datetime):
+    """Subquery of the periods up for renewal in [start, end), each with: renewed (another paid period of the person
+    started after this one's start, from EARLY_DAYS before its ends_at to GRACE_DAYS after it), in_grace (now is before
+    ends_at + GRACE_DAYS) and its two reminder stamps as booleans."""
+    p, q = plan_periods.alias("p"), plan_periods.alias("q")
+    renewed = exists().where(q.c.user_id == p.c.user_id, q.c.id != p.c.id, paid_period(q),
+                             q.c.starts_at > p.c.starts_at, q.c.starts_at >= p.c.ends_at - _EARLY,
+                             q.c.starts_at <= p.c.ends_at + _GRACE)
+    return (select(p.c.id, renewed.label("renewed"), (p.c.ends_at > now - _GRACE).label("in_grace"),
+                   p.c.reminder_soon_at.is_not(None).label("stamp_soon"),
+                   p.c.reminder_last_at.is_not(None).label("stamp_last"))
+            .where(due_clause(start, end, p)).subquery("due"))
+
+
+def _waiting(d):
+    return and_(not_(d.c.renewed), d.c.in_grace)
+
+
+def _lapsed(d):
+    return and_(not_(d.c.renewed), not_(d.c.in_grace))
+
+
+async def renewal_counts(start: datetime, end: datetime, now: datetime) -> Dict[str, Any]:
+    """{due, renewed, waiting, lapsed, rate} for the periods up for renewal in [start, end). Waiting: not renewed and
+    still in the grace; lapsed: the rest. The rate leaves the waiting ones out."""
+    d = _due_flags(start, end, now)
+    row = await fetch_one(select(func.count().label("due"), func.count().filter(d.c.renewed).label("renewed"),
+                                 func.count().filter(_waiting(d)).label("waiting"),
+                                 func.count().filter(_lapsed(d)).label("lapsed")).select_from(d))
+    return {"due": row["due"], "renewed": row["renewed"], "waiting": row["waiting"], "lapsed": row["lapsed"],
+            "rate": growth.renewal_rate(row["renewed"], row["lapsed"])}
+
+
+async def reminder_counts(start: datetime, end: datetime, now: datetime) -> List[Dict[str, Any]]:
+    """[{kind, sent, renewed, lapsed}] for soon (an ends-soon stamp), last (a last-day stamp) and none (neither) over the
+    periods up for renewal in [start, end); a period can be in both soon and last. Waiting ones count in sent only."""
+    d = _due_flags(start, end, now)
+    groups = (("soon", d.c.stamp_soon), ("last", d.c.stamp_last),
+              ("none", and_(not_(d.c.stamp_soon), not_(d.c.stamp_last))))
+    cols = []
+    for kind, cond in groups:
+        cols += [func.count().filter(cond).label(f"{kind}_sent"),
+                 func.count().filter(and_(cond, d.c.renewed)).label(f"{kind}_renewed"),
+                 func.count().filter(and_(cond, _lapsed(d))).label(f"{kind}_lapsed")]
+    row = await fetch_one(select(*cols).select_from(d))
+    return [{"kind": kind, "sent": row[f"{kind}_sent"], "renewed": row[f"{kind}_renewed"],
+             "lapsed": row[f"{kind}_lapsed"]} for kind, _ in groups]
+
+
+async def trial_to_paid(start: datetime, end: datetime, now: datetime) -> Dict[str, int]:
+    """For the current accounts created in [start, end): joined; trial (has a trial period); asked (sent an upgrade
+    request, any status); paid (has a paid period started by now); paid_after_asking (paid and asked); trials_running
+    (their trial period is open and ends after now)."""
+    c = _cohort(start, end)
+    pp = plan_periods
+    trial = exists().where(pp.c.user_id == c.c.id, pp.c.source == "trial")
+    running = exists().where(pp.c.user_id == c.c.id, pp.c.source == "trial", pp.c.ended_at.is_(None), pp.c.ends_at > now)
+    asked = exists().where(upgrade_requests.c.user_id == c.c.id)
+    paid = exists().where(pp.c.user_id == c.c.id, paid_period(pp), pp.c.starts_at <= now)
+    f = (select(trial.label("trial"), running.label("running"), asked.label("asked"), paid.label("paid"))
+         .select_from(c).subquery("flags"))
+    row = await fetch_one(select(
+        func.count().label("joined"), func.count().filter(f.c.trial).label("trial"),
+        func.count().filter(f.c.asked).label("asked"), func.count().filter(f.c.paid).label("paid"),
+        func.count().filter(and_(f.c.paid, f.c.asked)).label("paid_after_asking"),
+        func.count().filter(f.c.running).label("trials_running")).select_from(f))
+    return {k: row[k] for k in ("joined", "trial", "asked", "paid", "paid_after_asking", "trials_running")}
+
+
+# -------------------------------------------------------------------------------------------- the ending and lapsed lists
+def _ending_where(now: datetime, until: datetime) -> list:
+    """Open paid periods of current accounts ending in (now, until]."""
+    pp = plan_periods
+    return [pp.c.ended_at.is_(None), pp.c.ends_at > now, pp.c.ends_at <= until, paid_period(pp), users_db.not_deleted()]
+
+
+def _ending_from():
+    return plan_periods.join(users, users.c.id == plan_periods.c.user_id)
+
+
+async def ending(now: datetime, until: datetime, skip: int, limit: int) -> Tuple[List[Dict[str, Any]], int]:
+    """The open paid periods of current accounts with ends_at in (now, until], soonest first, each {user_id, name,
+    email, plan, ends_at, reminder_soon_at, reminder_last_at, pending_plan (the plan of a pending upgrade request, at most
+    one per person), price_monthly_mmk (the plan's monthly price today, None when unset)}; and how many there are."""
+    pp, ur = plan_periods, upgrade_requests
+    where = _ending_where(now, until)
+    rows = await fetch_all(
+        select(pp.c.user_id, users.c.name, users.c.email, pp.c.plan, pp.c.ends_at, pp.c.reminder_soon_at,
+               pp.c.reminder_last_at, ur.c.plan.label("pending_plan"), plan_settings.c.price_monthly_mmk)
+        .select_from(_ending_from().outerjoin(ur, and_(ur.c.user_id == pp.c.user_id, ur.c.status == "pending"))
+                     .outerjoin(plan_settings, plan_settings.c.plan == pp.c.plan))
+        .where(*where).order_by(pp.c.ends_at, pp.c.id).offset(skip).limit(limit))
+    total = (await fetch_one(select(func.count().label("n")).select_from(_ending_from()).where(*where)))["n"]
+    return rows, total
+
+
+async def ending_monthly_mmk(now: datetime, until: datetime) -> int:
+    """The sum of each ending plan's monthly listed price today (R20; a plan with no price counts 0)."""
+    row = await fetch_one(
+        select(func.coalesce(func.sum(plan_settings.c.price_monthly_mmk), 0).label("mmk"))
+        .select_from(_ending_from().outerjoin(plan_settings, plan_settings.c.plan == plan_periods.c.plan))
+        .where(*_ending_where(now, until)))
+    return int(row["mmk"])
+
+
+async def lapsed(since: datetime, now: datetime, skip: int, limit: int) -> Tuple[List[Dict[str, Any]], int]:
+    """Back on Free: current accounts with no period (of any kind) covering now whose latest paid period (by start)
+    really ended in [since, now], newest end first, each {user_id, name, email, was_on (that period's plan), ended_at
+    (its real end), paid_months (the sum of their payments' months over 0 Ks; 0 when none)}; and how many there are."""
+    pp, cover = plan_periods, plan_periods.alias("cover")
+    latest = (select(pp.c.user_id, pp.c.plan, real_end(pp).label("ended_at"))
+              .where(paid_period(pp), pp.c.starts_at <= now)
+              .distinct(pp.c.user_id).order_by(pp.c.user_id, pp.c.starts_at.desc(), pp.c.id.desc()).subquery("latest"))
+    covering = exists().where(cover.c.user_id == latest.c.user_id, cover.c.starts_at <= now,
+                              or_(real_end(cover).is_(None), real_end(cover) > now))
+    paid_months = (select(func.coalesce(func.sum(payments.c.months), 0))
+                   .where(payments.c.user_id == latest.c.user_id, payments.c.amount_mmk > 0).scalar_subquery())
+    frm = latest.join(users, users.c.id == latest.c.user_id)
+    where = [users_db.not_deleted(), latest.c.ended_at >= since, latest.c.ended_at <= now, not_(covering)]
+    rows = await fetch_all(
+        select(latest.c.user_id, users.c.name, users.c.email, latest.c.plan.label("was_on"), latest.c.ended_at,
+               paid_months.label("paid_months"))
+        .select_from(frm).where(*where).order_by(latest.c.ended_at.desc(), latest.c.user_id).offset(skip).limit(limit))
+    total = (await fetch_one(select(func.count().label("n")).select_from(frm).where(*where)))["n"]
+    return [{**r, "paid_months": int(r["paid_months"])} for r in rows], total
+
+
+# ------------------------------------------------------------------------------------------------ paid people over time
+async def history_start() -> Optional[datetime]:
+    """When the plan history began: the earliest plan_periods.created_at (None when there is no period)."""
+    row = await fetch_one(select(func.min(plan_periods.c.created_at).label("t")))
+    return row["t"] if row else None
+
+
+async def paid_counts_at(instants: List[datetime]) -> List[Dict[str, int]]:
+    """For each instant t, the current accounts with a paid period covering it (started at or before t, real end NULL
+    or after t), by plan: [{plus, pro}]."""
+    pp = plan_periods
+    out = []
+    for t in instants:
+        row = await fetch_one(
+            select(func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "plus").label("plus"),
+                   func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "pro").label("pro"))
+            .where(paid_period(pp), _current_account(pp), pp.c.starts_at <= t,
+                   or_(real_end(pp).is_(None), real_end(pp) > t)))
+        out.append({"plus": row["plus"], "pro": row["pro"]})
     return out
