@@ -708,14 +708,27 @@ import smtplib
 
 
 class StubSMTP:
-    def __init__(self, *a, **k):
-        pass
+    """Records each message sent as an `smtp` outbox line: `args` (To, Subject and the body) plus how it was sent --
+    host, port, ssl, starttls, login_user, password_set and timeout. The password itself is never recorded."""
+    SSL = False
+
+    def __init__(self, host="", port=0, *a, **k):
+        self._host, self._port, self._timeout = host, port, k.get("timeout")
+        self._starttls, self._login_user, self._password_set = False, None, False
 
     def __enter__(self):
         return self
 
     def __exit__(self, *a):
         return False
+
+    def starttls(self, *a, **k):
+        self._starttls = True
+        return (220, b"ok")
+
+    def login(self, user, password, *a, **k):
+        self._login_user, self._password_set = user, bool(password)
+        return (235, b"ok")
 
     def __getattr__(self, name):
         def f(*a, **k):
@@ -727,13 +740,19 @@ class StubSMTP:
                         parts.append(f"To: {x['To']} Subject: {x['Subject']} " + (body.get_content() if body else ""))
                     else:
                         parts.append(str(x)[:20000])
-                record("smtp", method=name, args=parts)
+                record("smtp", method=name, args=parts, host=self._host, port=self._port, ssl=self.SSL,
+                       starttls=self._starttls, login_user=self._login_user, password_set=self._password_set,
+                       timeout=self._timeout)
             return (250, b"ok")
         return f
 
 
+class StubSMTP_SSL(StubSMTP):
+    SSL = True
+
+
 smtplib.SMTP = StubSMTP
-smtplib.SMTP_SSL = StubSMTP
+smtplib.SMTP_SSL = StubSMTP_SSL
 
 # ---- 4. Firebase messaging ----
 try:

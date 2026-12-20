@@ -1,13 +1,193 @@
+import copy
 import os
 import smtplib
+import threading
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from html import escape
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlencode
 
 from config import settings
 from notification_service import translate
 
 LANGS = ("en", "my")
+
+
+# ---- the mail server: settings from the environment, today's Gmail values as the fallback ----
+# docs/superpowers/specs/2026-12-20-admin-step2-round-c-design.md, section 6. Read at each send (a change on the
+# server needs a restart anyway; tests change them in-process). The password is only ever handed to smtplib's login:
+# never returned by public_mail_view, printed, recorded or stored.
+DEFAULT_HOST = "smtp.gmail.com"
+DEFAULT_PORT = 587
+SSL_PORT = 465
+SECURITIES = ("starttls", "ssl")
+SMTP_TIMEOUT = 20  # seconds (ruling R19): a hung mail server must not tie up a worker thread for ever
+
+
+def _env(name: str, strip: bool = True) -> Optional[str]:
+    """An environment value, None when unset or empty. The password is not stripped (a space may be part of it)."""
+    value = os.getenv(name)
+    if value is None:
+        return None
+    if strip:
+        value = " ".join(value.split())  # a header or host never holds a line break
+    return value or None
+
+
+def mail_settings() -> Dict[str, Any]:
+    """The mail server settings in use: {host, port, security, username, password, from_addr, warnings, fallback}.
+    Each `fallback` flag is true when that value is today's default (unset, or unusable and replaced). No unencrypted
+    option (ruling R20): an unknown SMTP_SECURITY or a bad SMTP_PORT falls back with a warning naming the setting
+    (never its value)."""
+    warnings: List[str] = []
+    host = _env("SMTP_HOST")
+    raw_port = _env("SMTP_PORT")
+    port, port_fallback = DEFAULT_PORT, True
+    if raw_port is not None:
+        try:
+            number = int(raw_port)
+        except ValueError:
+            warnings.append(f"SMTP_PORT isn't a number, so {DEFAULT_PORT} is used")
+        else:
+            if 1 <= number <= 65535:
+                port, port_fallback = number, False
+            else:
+                warnings.append(f"SMTP_PORT isn't between 1 and 65535, so {DEFAULT_PORT} is used")
+    port_default = "ssl" if port == SSL_PORT else "starttls"
+    raw_security = _env("SMTP_SECURITY")
+    security, security_fallback = port_default, True
+    if raw_security is not None:
+        if raw_security.lower() in SECURITIES:
+            security, security_fallback = raw_security.lower(), False
+        else:
+            shown = "SSL" if port_default == "ssl" else "STARTTLS"
+            warnings.append(f"SMTP_SECURITY isn't starttls or ssl, so {shown} is used")
+    username = _env("SMTP_USERNAME")
+    password = _env("SMTP_PASSWORD", strip=False)
+    from_addr = _env("EMAIL_FROM")
+    sender = _env("EMAIL_SENDER")
+    return {
+        "host": host or DEFAULT_HOST,
+        "port": port,
+        "security": security,
+        "username": username or sender,
+        "password": password if password is not None else _env("EMAIL_PASSWORD", strip=False),
+        "from_addr": from_addr or sender,
+        "warnings": warnings,
+        "fallback": {"host": host is None, "port": port_fallback, "security": security_fallback,
+                     "username": username is None, "password": password is None, "from": from_addr is None},
+    }
+
+
+def public_mail_view() -> Dict[str, Any]:
+    """The settings as the admin panel shows them: the password only as `password_set`."""
+    s = mail_settings()
+    return {
+        "configured": bool(s["host"] and s["from_addr"]),
+        "host": s["host"],
+        "port": s["port"],
+        "security": s["security"],
+        "username": s["username"],
+        "from": s["from_addr"],
+        "password_set": bool(s["password"]),
+        "warnings": list(s["warnings"]),
+        "using_fallback": dict(s["fallback"]),
+    }
+
+
+# ---- counters since the server started (in memory, thread-safe: the senders run in the thread pool) ----
+_stats_lock = threading.Lock()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _fresh_stats() -> Dict[str, Any]:
+    return {"since": _now_iso(), "sent": 0, "failed": 0, "by_kind": {}, "consecutive_failures": 0,
+            "last_success_at": None, "last_error": None}
+
+
+_stats: Dict[str, Any] = _fresh_stats()
+
+
+def error_text(exc: BaseException) -> str:
+    """An error as the panel may show it: its class, and its SMTP code when it has one. Never its message (a server's
+    answer could echo what it was sent)."""
+    code = getattr(exc, "smtp_code", None)
+    name = type(exc).__name__
+    return f"{name} ({code})" if isinstance(code, int) else name
+
+
+def _count(kind: str, exc: Optional[BaseException]) -> None:
+    with _stats_lock:
+        by_kind = _stats["by_kind"].setdefault(kind, {"sent": 0, "failed": 0})
+        if exc is None:
+            _stats["sent"] += 1
+            by_kind["sent"] += 1
+            _stats["consecutive_failures"] = 0
+            _stats["last_success_at"] = _now_iso()
+        else:
+            _stats["failed"] += 1
+            by_kind["failed"] += 1
+            _stats["consecutive_failures"] += 1
+            _stats["last_error"] = {"at": _now_iso(), "kind": kind, "error": error_text(exc)}
+
+
+def mail_stats() -> Dict[str, Any]:
+    """The counters since the server started: {since, sent, failed, by_kind: {kind: {sent, failed}},
+    consecutive_failures, last_success_at, last_error: {at, kind, error} | None}; times ISO UTC."""
+    with _stats_lock:
+        return copy.deepcopy(_stats)
+
+
+def _reset_stats_for_tests() -> None:
+    global _stats
+    with _stats_lock:
+        _stats = _fresh_stats()
+
+
+def _redacted(exc: BaseException) -> str:
+    """An exception's text for the server's own print, with the mail password cut out should it appear."""
+    text = str(exc)
+    password = mail_settings()["password"]
+    if password and len(password) >= 3:
+        text = text.replace(password, "***")
+    return text
+
+
+def _deliver(msg: EmailMessage, kind: str) -> None:
+    """Sends `msg` through the configured mail server and counts it under `kind`; any failure is counted and
+    re-raised. SSL for `ssl`, else STARTTLS; a login when a username is set; a 20 s timeout."""
+    s = mail_settings()
+    try:
+        if s["security"] == "ssl":
+            server = smtplib.SMTP_SSL(s["host"], s["port"], timeout=SMTP_TIMEOUT)
+        else:
+            server = smtplib.SMTP(s["host"], s["port"], timeout=SMTP_TIMEOUT)
+        with server:
+            if s["security"] != "ssl":
+                server.starttls()
+            if s["username"]:
+                server.login(s["username"], s["password"])
+            server.send_message(msg)
+    except Exception as e:
+        _count(kind, e)
+        raise
+    _count(kind, None)
+
+
+def send_plain_email(to: str, subject: str, text: str, html: Optional[str] = None, kind: str = "test") -> None:
+    """A plain email (the test email, alerts, the daily summary) from the configured From; raises on a failure."""
+    msg = EmailMessage()
+    msg['Subject'] = _one_line(subject)
+    msg['From'] = mail_settings()["from_addr"]
+    msg['To'] = to
+    msg.set_content(text)
+    if html:
+        msg.add_alternative(html, subtype='html')
+    _deliver(msg, kind)
 
 # ---- the look: the app's jade theme (frontend/lib/theme/app_theme.dart, landing/styles.css) ----
 # Email-safe markup only: tables, inline styles, PNG images with width/height, a solid-colour button. No flexbox, no
@@ -204,7 +384,7 @@ def build_verification_email(receiver_email: str, verification_token: str) -> Em
     """The verification email: English then Myanmar texts, one button labelled "EN / MY", the link also printed as text."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(" / ".join(translate("email_verify_subject", lang) for lang in LANGS))
-    msg['From'] = os.getenv("EMAIL_SENDER")
+    msg['From'] = mail_settings()["from_addr"]
     msg['To'] = receiver_email
 
     query = urlencode({"email": receiver_email, "token": verification_token}, quote_via=quote)
@@ -242,7 +422,7 @@ def build_reset_email(receiver_email: str, otp: str, lang: str) -> EmailMessage:
     """The password-reset email in the person's language, with the code in its fixed box."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(translate("email_reset_subject", lang))
-    msg['From'] = os.getenv("EMAIL_SENDER")
+    msg['From'] = mail_settings()["from_addr"]
     msg['To'] = receiver_email
 
     heading = translate("email_reset_heading", lang)
@@ -261,7 +441,7 @@ def build_email_changed_email(old_email: str, lang: str) -> EmailMessage:
     """Tells the old address that support changed the sign-in email. It never names the new address."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(translate("email_changed_subject", lang))
-    msg['From'] = os.getenv("EMAIL_SENDER")
+    msg['From'] = mail_settings()["from_addr"]
     msg['To'] = old_email
 
     heading = translate("email_changed_heading", lang)
@@ -279,46 +459,30 @@ def send_email_changed_email(old_email: str, lang: str = "en") -> None:
     """Sends the notice to the old address; a failure is logged, never raised (the change is already made)."""
     try:
         msg = build_email_changed_email(old_email, lang)
-        with smtplib.SMTP('smtp.gmail.com', 587) as server:
-            server.starttls()
-            server.login(os.getenv("EMAIL_SENDER"), os.getenv("EMAIL_PASSWORD"))
-            server.send_message(msg)
-            print(f"✅ Email-changed notice sent to {old_email}")
+        _deliver(msg, "email_changed")
+        print(f"✅ Email-changed notice sent to {old_email}")
     except Exception as e:
-        print(f"❌ Failed to send the email-changed notice: {e}")
+        print(f"❌ Failed to send the email-changed notice: {_redacted(e)}")
 
 
 def send_verification_email(receiver_email: str, verification_token: str):
-    """Sends a verification email using Gmail."""
-    sender_email = os.getenv("EMAIL_SENDER")
-    app_password = os.getenv("EMAIL_PASSWORD")
-
+    """Sends a verification email through the configured mail server; a failure is logged, never raised."""
     try:
         msg = build_verification_email(receiver_email, verification_token)
-        with smtplib.SMTP('smtp.gmail.com', 587) as server:
-            server.starttls()
-            server.login(sender_email, app_password)
-            server.send_message(msg)
-            print(f"✅ Verification email sent to {receiver_email}")
+        _deliver(msg, "verify")
+        print(f"✅ Verification email sent to {receiver_email}")
     except Exception as e:
-        print(f"❌ Failed to send email: {e}")
+        print(f"❌ Failed to send email: {_redacted(e)}")
 
 
-# ── NEW ────────────────────────────────────────────────────────────────────────
 def send_otp_email(receiver_email: str, otp: str, lang: str = "en"):
-    """Sends a 6-digit OTP for password reset via Gmail."""
-    sender_email = os.getenv("EMAIL_SENDER")
-    app_password = os.getenv("EMAIL_PASSWORD")
-
+    """Sends a 6-digit OTP for password reset through the configured mail server."""
     try:
         msg = build_reset_email(receiver_email, otp, lang)
-        with smtplib.SMTP('smtp.gmail.com', 587) as server:
-            server.starttls()
-            server.login(sender_email, app_password)
-            server.send_message(msg)
-            print(f"✅ OTP email sent to {receiver_email}")
+        _deliver(msg, "reset")
+        print(f"✅ OTP email sent to {receiver_email}")
     except Exception as e:
-        print(f"❌ Failed to send OTP email: {e}")
+        print(f"❌ Failed to send OTP email: {_redacted(e)}")
         raise  # re-raise so the caller can log it
 
 
@@ -334,7 +498,7 @@ def build_admin_reset_email(receiver_email: str, code: str) -> EmailMessage:
     """The admin-panel reset email: English only, same card and code box as build_reset_email."""
     msg = EmailMessage()
     msg['Subject'] = ADMIN_RESET_SUBJECT
-    msg['From'] = os.getenv("EMAIL_SENDER")
+    msg['From'] = mail_settings()["from_addr"]
     msg['To'] = receiver_email
 
     msg.set_content(f"{ADMIN_RESET_HEADING}\n\n{ADMIN_RESET_INTRO}\n\n    {code}\n\n{ADMIN_RESET_FOOTER}\n")
@@ -345,14 +509,11 @@ def build_admin_reset_email(receiver_email: str, code: str) -> EmailMessage:
 
 
 def send_admin_reset_email(receiver_email: str, code: str) -> None:
-    """Sends an admin's reset code via Gmail; a failure is logged and re-raised like send_otp_email."""
+    """Sends an admin's reset code; a failure is logged and re-raised like send_otp_email."""
     try:
         msg = build_admin_reset_email(receiver_email, code)
-        with smtplib.SMTP('smtp.gmail.com', 587) as server:
-            server.starttls()
-            server.login(os.getenv("EMAIL_SENDER"), os.getenv("EMAIL_PASSWORD"))
-            server.send_message(msg)
-            print(f"✅ Admin reset email sent to {receiver_email}")
+        _deliver(msg, "admin_reset")
+        print(f"✅ Admin reset email sent to {receiver_email}")
     except Exception as e:
-        print(f"❌ Failed to send the admin reset email: {e}")
+        print(f"❌ Failed to send the admin reset email: {_redacted(e)}")
         raise

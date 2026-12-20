@@ -9,6 +9,11 @@ Sections (named on the command line, all by default):
     counts, the server facts and the people's local jobs; a job's runs; Run now (202, recorded manual with the admin,
     logged, the schedule resumes; refused 409 for the purge and the insight tick, while running or already asked; 404
     for an unknown job; 503 with no scheduler). Run now is exercised live only on tidy_records and due_broadcasts.
+  mail -- mail sending from server settings (spec section 6): with nothing new set a reset code goes exactly as before
+    (smtp.gmail.com:587, STARTTLS, EMAIL_SENDER); the settings, their fallbacks and warnings, EMAIL_FROM on all four
+    emails, SSL on 465, the counters, and the password never in a view, a print or the outbox (in-process, the
+    environment changed and put back); the super-admin settings route and Send a test email (403 for other roles,
+    logged, 429 within a minute, 502 when the server refuses -- in-process).
   clean -- no throwaway users, admins, test job records or alert rows are left; keep this section last.
 
 Nothing here races the stub's own scheduler: the listener and the tick are driven in-process with test-only job ids
@@ -1097,6 +1102,370 @@ def section_jobs():
         _cleanup([], made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------ mail
+MAIL_URL = "/api/admin/mail"
+MAIL_ENV = ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM")
+MAIL_SECRET = "e2e-smtp-SECRET-pw"
+SMTP_META = ("host", "port", "ssl", "starttls", "login_user", "password_set")
+TEST_SUBJECT = "Test email from Toe Pwar"
+
+
+class _MailEnv:
+    """Sets (a value) or clears (None) environment variables for the block and puts every one back after it. The mail
+    settings not named are cleared too, so each block starts from today's defaults."""
+
+    def __init__(self, **values):
+        self.values = {name: None for name in MAIL_ENV}
+        self.values.update(values)
+        self.saved = {}
+
+    def __enter__(self):
+        for name, value in self.values.items():
+            self.saved[name] = os.environ.get(name)
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        return self
+
+    def __exit__(self, *a):
+        for name, value in self.saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        return False
+
+
+def _smtp_lines_to(email, since_line=0, subject=None):
+    """The outbox smtp records after `since_line` whose message goes to `email` (and has `subject` when given)."""
+    out = []
+    for rec in _outbox_lines("smtp", since_line):
+        body = " ".join(rec.get("args") or [])
+        if f"To: {email} " in body and (subject is None or f"Subject: {subject}" in body):
+            out.append(rec)
+    return out
+
+
+def _wait_smtp_to(email, since_line, subject=None, seconds=15):
+    end = time.monotonic() + seconds
+    while True:
+        lines = _smtp_lines_to(email, since_line, subject)
+        if lines or time.monotonic() > end:
+            return lines
+        time.sleep(0.3)
+
+
+def _mail_reset_end_to_end(c, made):
+    p = _person(c, made, "mail")
+    start = _outbox_len()
+    r = c.post("/api/auth/forgot-password/request-otp", json={"email": p["email"]})
+    lines = _wait_smtp_to(p["email"], start)
+    rec = lines[-1] if lines else {}
+    meta = {k: rec.get(k) for k in SMTP_META}
+    check(r.status_code == 200 and meta == {"host": "smtp.gmail.com", "port": 587, "ssl": False, "starttls": True,
+                                           "login_user": "e2e@localhost", "password_set": True},
+          "mail: with no new settings a reset code goes to smtp.gmail.com:587 by STARTTLS, logged in as EMAIL_SENDER",
+          str((r.status_code, meta)))
+    rest = json.dumps({k: v for k, v in rec.items() if k != "args"})
+    check(bool(rec) and '"stub"' not in rest and "password" not in {k for k in rec if k != "password_set"},
+          "mail: the outbox line records whether a password was given, never the password", rest[:300])
+    check(rec.get("timeout") == 20, "mail: the mail server connection has a 20 s timeout", str(rec.get("timeout")))
+
+
+def _mail_settings_in_process():
+    import email_service as es
+    with _MailEnv():
+        s = es.mail_settings()
+        fb = s.get("fallback") or {}
+        check(s.get("host") == "smtp.gmail.com" and s.get("port") == 587 and s.get("security") == "starttls"
+              and s.get("username") == "e2e@localhost" and s.get("password") == "stub"
+              and s.get("from_addr") == "e2e@localhost" and s.get("warnings") == [],
+              "mail: nothing set -> today's Gmail values (smtp.gmail.com, 587, STARTTLS, EMAIL_SENDER / EMAIL_PASSWORD)",
+              str({k: v for k, v in s.items() if k != "password"}))
+        check(set(fb) == {"host", "port", "security", "username", "password", "from"} and all(v is True for v in fb.values()),
+              "mail: nothing set -> every fallback flag is true", str(fb))
+        v = es.public_mail_view()
+        check(v.get("configured") is True and v.get("password_set") is True and v.get("using_fallback") == fb
+              and v.get("from") == "e2e@localhost" and "password" not in v,
+              "mail: the public view says configured, password set, every value a fallback, and has no password",
+              str(v))
+    with _MailEnv(SMTP_PORT="465"):
+        s = es.mail_settings()
+        check(s["port"] == 465 and s["security"] == "ssl" and s["fallback"]["port"] is False and s["warnings"] == [],
+              "mail: SMTP_PORT=465 -> SSL", str((s["port"], s["security"], s["fallback"], s["warnings"])))
+    with _MailEnv(SMTP_PORT="abc"):
+        s = es.mail_settings()
+        check(s["port"] == 587 and s["security"] == "starttls" and len(s["warnings"]) == 1
+              and "SMTP_PORT" in s["warnings"][0] and "abc" not in s["warnings"][0],
+              "mail: SMTP_PORT=abc -> 587 and one warning naming SMTP_PORT (not its value)", str(s["warnings"]))
+    with _MailEnv(SMTP_PORT="70000"):
+        s = es.mail_settings()
+        check(s["port"] == 587 and len(s["warnings"]) == 1 and "SMTP_PORT" in s["warnings"][0],
+              "mail: SMTP_PORT outside 1..65535 -> 587 and a warning", str((s["port"], s["warnings"])))
+    with _MailEnv(SMTP_SECURITY="none"):
+        s = es.mail_settings()
+        check(s["security"] == "starttls" and len(s["warnings"]) == 1 and "SMTP_SECURITY" in s["warnings"][0],
+              "mail: SMTP_SECURITY=none -> the port's default (STARTTLS) and a warning", str((s["security"], s["warnings"])))
+    with _MailEnv(SMTP_SECURITY="plain", SMTP_PORT="465"):
+        s = es.mail_settings()
+        check(s["security"] == "ssl" and len(s["warnings"]) == 1,
+              "mail: an unknown SMTP_SECURITY on port 465 -> SSL and a warning", str((s["security"], s["warnings"])))
+    with _MailEnv(SMTP_SECURITY="SSL", SMTP_PORT="2465"):
+        s = es.mail_settings()
+        check(s["security"] == "ssl" and s["port"] == 2465 and s["fallback"]["security"] is False and s["warnings"] == [],
+              "mail: SMTP_SECURITY is read without regard to case and wins over the port", str((s["security"], s["port"])))
+    with _MailEnv(SMTP_HOST="mail.example.test", SMTP_USERNAME="box@example.test"):
+        s = es.mail_settings()
+        check(s["host"] == "mail.example.test" and s["username"] == "box@example.test"
+              and s["fallback"]["host"] is False and s["fallback"]["username"] is False and s["fallback"]["from"] is True,
+              "mail: SMTP_HOST and SMTP_USERNAME are used when set", str((s["host"], s["username"], s["fallback"])))
+    sender = "Toe Pwar <no-reply@example.com>"
+    with _MailEnv(EMAIL_FROM=sender):
+        froms = [es.build_reset_email("a@example.com", "123456", "en")["From"],
+                 es.build_verification_email("a@example.com", "tok")["From"],
+                 es.build_email_changed_email("a@example.com", "en")["From"],
+                 es.build_admin_reset_email("a@example.com", "123456")["From"]]
+        check(all(f == sender for f in froms) and es.mail_settings()["fallback"]["from"] is False,
+              "mail: EMAIL_FROM is the From of all four emails", str(froms))
+    with _MailEnv():
+        f = es.build_reset_email("a@example.com", "123456", "en")["From"]
+        check(f == "e2e@localhost", "mail: without EMAIL_FROM the From stays EMAIL_SENDER", str(f))
+    with _MailEnv(SMTP_PASSWORD=MAIL_SECRET):
+        s = es.mail_settings()
+        v = es.public_mail_view()
+        check(s["password"] == MAIL_SECRET and "SECRET" not in json.dumps(v) and "SECRET" not in json.dumps(s["fallback"])
+              and v["password_set"] is True and v["using_fallback"]["password"] is False,
+              "mail: SMTP_PASSWORD is used but never shown: the view and the fallback flags hold no SECRET",
+              str(v.get("password_set")))
+    saved_sender, saved_pw = os.environ.get("EMAIL_SENDER"), os.environ.get("EMAIL_PASSWORD")
+    try:
+        os.environ.pop("EMAIL_SENDER", None)
+        os.environ.pop("EMAIL_PASSWORD", None)
+        with _MailEnv():
+            v = es.public_mail_view()
+            check(v["configured"] is False and v["password_set"] is False and v["username"] is None,
+                  "mail: with no sender and no From the view is not configured and no password is set", str(v))
+    finally:
+        os.environ["EMAIL_SENDER"], os.environ["EMAIL_PASSWORD"] = saved_sender, saved_pw
+
+
+def _plain(to, subject="ops mail check"):
+    from email.message import EmailMessage
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = subject, "e2e@localhost", to
+    msg.set_content("hello")
+    return msg
+
+
+def _mail_deliver_in_process():
+    import email_service as es
+    to = f"{PREFIX}deliver-{uuid.uuid4().hex[:8]}@example.com"
+    with _MailEnv(SMTP_PORT="465", SMTP_HOST="mail.example.test", SMTP_USERNAME="box@example.test",
+                  SMTP_PASSWORD=MAIL_SECRET):
+        start = _outbox_len()
+        es._deliver(_plain(to), "test")
+        lines = _smtp_lines_to(to, start)
+        rec = lines[-1] if lines else {}
+        check({k: rec.get(k) for k in SMTP_META} == {"host": "mail.example.test", "port": 465, "ssl": True,
+                                                    "starttls": False, "login_user": "box@example.test",
+                                                    "password_set": True},
+              "mail: _deliver on port 465 uses SSL without STARTTLS and logs in as SMTP_USERNAME",
+              str({k: rec.get(k) for k in SMTP_META}))
+        check(bool(rec) and "SECRET" not in json.dumps(rec), "mail: the password never reaches the outbox")
+    to2 = f"{PREFIX}plain-{uuid.uuid4().hex[:8]}@example.com"
+    with _MailEnv(EMAIL_FROM="Toe Pwar <no-reply@example.com>"):
+        start = _outbox_len()
+        es.send_plain_email(to2, "ops plain subject", "plain text body", "<p>html body</p>", kind="test")
+        lines = _smtp_lines_to(to2, start, "ops plain subject")
+        rec = lines[-1] if lines else {}
+        check(bool(rec) and rec.get("starttls") is True and "plain text body" in " ".join(rec.get("args") or []),
+              "mail: send_plain_email sends through _deliver", str(rec)[:300])
+
+
+class _FailingSMTP:
+    """An SMTP class whose login is refused (535), its message holding the password as a careless server might."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def starttls(self, *a, **k):
+        return (220, b"ok")
+
+    def login(self, *a, **k):
+        import smtplib
+        raise smtplib.SMTPAuthenticationError(535, f"bad credentials {MAIL_SECRET}".encode())
+
+    def send_message(self, *a, **k):
+        return {}
+
+
+def _mail_counters_in_process():
+    import contextlib
+    import io
+    import smtplib
+    import email_service as es
+    es._reset_stats_for_tests()
+    st = es.mail_stats()
+    check(st.get("sent") == 0 and st.get("failed") == 0 and st.get("by_kind") == {} and st.get("last_error") is None
+          and st.get("consecutive_failures") == 0 and st.get("last_success_at") is None and isinstance(st.get("since"), str),
+          "mail: the counters start at zero", str(st))
+    with _MailEnv(SMTP_PASSWORD=MAIL_SECRET):  # the failing server below echoes this password in its answer
+        es._deliver(_plain(f"{PREFIX}count@example.com"), "test")
+        st = es.mail_stats()
+        check(st["sent"] == 1 and st["by_kind"].get("test") == {"sent": 1, "failed": 0}
+              and isinstance(st["last_success_at"], str),
+              "mail: one send -> sent 1, by kind test", str(st))
+        real = smtplib.SMTP
+        smtplib.SMTP = _FailingSMTP
+        out = io.StringIO()
+        try:
+            raised = None
+            try:
+                es._deliver(_plain(f"{PREFIX}count@example.com"), "test")
+            except Exception as e:  # noqa: BLE001
+                raised = type(e).__name__
+            st = es.mail_stats()
+            err = st.get("last_error") or {}
+            check(raised == "SMTPAuthenticationError" and st["failed"] == 1 and st["consecutive_failures"] == 1
+                  and err.get("error") == "SMTPAuthenticationError (535)" and err.get("kind") == "test"
+                  and isinstance(err.get("at"), str),
+                  "mail: a refused login is re-raised and counted: failed 1, in a row 1, last error class and code only",
+                  str((raised, st)))
+            reset_raised = verify_raised = False
+            with contextlib.redirect_stdout(out):
+                try:
+                    es.send_otp_email(f"{PREFIX}count@example.com", "123456", "en")
+                except smtplib.SMTPAuthenticationError:
+                    reset_raised = True
+                try:
+                    es.send_verification_email(f"{PREFIX}count@example.com", "tok")
+                except Exception:  # noqa: BLE001
+                    verify_raised = True
+                try:
+                    es.send_email_changed_email(f"{PREFIX}count@example.com", "en")
+                except Exception:  # noqa: BLE001
+                    verify_raised = True
+            st = es.mail_stats()
+            check(reset_raised and not verify_raised and st["consecutive_failures"] == 4
+                  and st["by_kind"].get("reset") == {"sent": 0, "failed": 1}
+                  and st["by_kind"].get("verify") == {"sent": 0, "failed": 1}
+                  and st["by_kind"].get("email_changed") == {"sent": 0, "failed": 1},
+                  "mail: the senders keep their raise / no-raise and count by kind", str((reset_raised, verify_raised, st)))
+            check("SECRET" not in out.getvalue() and "SECRET" not in json.dumps(st) and "Failed" in out.getvalue(),
+                  "mail: a failure's print and the counters never hold the password", out.getvalue()[:300])
+        finally:
+            smtplib.SMTP = real
+        es._deliver(_plain(f"{PREFIX}count@example.com"), "test")
+        st = es.mail_stats()
+        check(st["consecutive_failures"] == 0 and st["sent"] == 2 and st["failed"] == 4
+              and (st.get("last_error") or {}).get("kind") == "email_changed",
+              "mail: a success clears the run of failures and keeps the last error", str(st))
+    es._reset_stats_for_tests()
+
+
+def _mail_routes(c, sh, sid, semail, mod_h, adm_h, sh2):
+    for role, h in (("moderator", mod_h), ("admin", adm_h)):
+        r1 = c.get(MAIL_URL, headers=h)
+        r2 = c.post(f"{MAIL_URL}/test", headers=h)
+        check(r1.status_code == 403 and r2.status_code == 403, f"mail: a {role} is refused 403 on the settings and the test",
+              str((r1.status_code, r2.status_code)))
+    r1, r2 = c.get(MAIL_URL), c.post(f"{MAIL_URL}/test")
+    check(r1.status_code in (401, 403) and r2.status_code in (401, 403), "mail: no token is refused",
+          str((r1.status_code, r2.status_code)))
+    r = c.get(MAIL_URL, headers=sh)
+    body = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and body.get("host") == "smtp.gmail.com" and body.get("port") == 587
+          and body.get("security") == "starttls" and body.get("password_set") is True and "password" not in body
+          and body.get("username") == "e2e@localhost" and body.get("from") == "e2e@localhost"
+          and body.get("configured") is True and body.get("warnings") == []
+          and all(v is True for v in (body.get("using_fallback") or {"x": False}).values()),
+          "mail: a super admin reads the settings (Gmail fallback, password only as password_set)", str(body)[:400])
+    stats = body.get("stats") or {}
+    check({"since", "sent", "failed", "by_kind", "consecutive_failures", "last_success_at", "last_error"} <= set(stats),
+          "mail: the settings carry the counters", str(stats)[:300])
+    check('"stub"' not in r.text, "mail: the answer holds no password value")
+    start = _outbox_len()
+    r = c.post(f"{MAIL_URL}/test", headers=sh)
+    check(r.status_code == 200 and r.json() == {"sent": True, "to": semail}, "mail: Send a test email answers sent, to me",
+          f"{r.status_code} {r.text[:200]}")
+    lines = _wait_smtp_to(semail, start, TEST_SUBJECT, seconds=5)
+    check(len(lines) == 1, "mail: one test email went to the caller's own address", str(len(lines)))
+    logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'mail_test_sent'", sid)
+    check([x["details"] for x in logs] == ["sent"], "mail: the test is logged mail_test_sent (sent)", str(logs))
+    r = c.post(f"{MAIL_URL}/test", headers=sh)
+    check(r.status_code == 429 and _code(r) == "too_soon", "mail: a second test within a minute is 429 too_soon",
+          f"{r.status_code} {r.text[:200]}")
+    check(len(_smtp_lines_to(semail, start, TEST_SUBJECT)) == 1, "mail: the refused test sent nothing")
+    r = c.post(f"{MAIL_URL}/test", headers=sh2)
+    check(r.status_code == 200, "mail: the minute is per admin: another super admin can send a test", str(r.status_code))
+    r = c.get(MAIL_URL, headers=sh)
+    test_counts = ((r.json().get("stats") or {}).get("by_kind") or {}).get("test") or {}
+    check(test_counts.get("sent", 0) >= 2, "mail: the server's counters count the test emails", str(test_counts))
+
+
+def _mail_route_failure_in_process(sid, semail):
+    import smtplib
+    from fastapi import HTTPException
+    import mail_routes
+    admin = {"_id": sid, "email": semail, "role": "super_admin"}
+    mail_routes._last_test.pop(sid, None)
+    real = smtplib.SMTP
+    smtplib.SMTP = _FailingSMTP
+    try:
+        async def go():
+            try:
+                await mail_routes.send_test_email(current_admin=admin)
+            except HTTPException as e:
+                return e
+            return None
+        with _MailEnv(SMTP_PASSWORD=MAIL_SECRET):
+            e = _backend_async(go)
+    finally:
+        smtplib.SMTP = real
+        mail_routes._last_test.pop(sid, None)
+    detail = getattr(e, "detail", None) or {}
+    check(e is not None and e.status_code == 502 and detail == {"code": "mail_failed", "error": "SMTPAuthenticationError (535)"}
+          if isinstance(detail, dict) else False,
+          "mail: a failed test email is 502 mail_failed with the class and code only", str((getattr(e, "status_code", None), detail)))
+    logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'mail_test_sent' "
+                  "ORDER BY timestamp", sid)
+    check(bool(logs) and logs[-1]["details"] == "failed: SMTPAuthenticationError" and "SECRET" not in json.dumps(logs),
+          "mail: a failed test is logged 'failed: <class>' without the password", str(logs))
+
+
+def section_mail():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins = [], []
+    try:
+        _mail_reset_end_to_end(c, made)
+        for fn in (_mail_settings_in_process, _mail_deliver_in_process, _mail_counters_in_process):
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                check(False, f"mail: {fn.__name__} runs", repr(e)[:300])
+        sh, sid = _admin(c, "super_admin")
+        sh2, sid2 = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, sid2, mid, aid]
+        semail = db.admins.find_one({"_id": sid})["email"]
+        _mail_routes(c, sh, sid, semail, mod_h, adm_h, sh2)
+        try:
+            _mail_route_failure_in_process(sid, semail)
+        except Exception as e:  # noqa: BLE001
+            check(False, "mail: the test route's failure runs in-process", repr(e)[:300])
+    finally:
+        _cleanup(made, made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -1112,7 +1481,7 @@ def section_clean():
           f"users {n}, admins {m}, job_runs {j}, alert_events {a}, local_job_runs {k}")
 
 
-SECTIONS = {"records": section_records, "jobs": section_jobs, "clean": section_clean}
+SECTIONS = {"records": section_records, "jobs": section_jobs, "mail": section_mail, "clean": section_clean}
 
 
 def main():
