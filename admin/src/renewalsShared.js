@@ -12,7 +12,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 
 const STATUS = {
-  asked_upgrade: { label: 'Asked to upgrade', tone: 'blue' },
+  asked_upgrade: { label: 'Asked for Pro', tone: 'blue' },
   asked_renew: { label: 'Asked to renew', tone: 'jade' },
   reminded_last: { label: 'Last-day reminder sent', tone: 'gold' },
   reminded: { label: 'Reminder sent', tone: 'gold' },
@@ -21,6 +21,12 @@ const STATUS = {
 
 /** The badge for an ending plan's status: { label, tone }. An unknown status reads as no reminder. */
 export const statusBadge = (status) => STATUS[status] || STATUS.none;
+
+/** The rows already shown plus a newly loaded page, leaving out any person already in the list (paging can repeat a row). */
+export const appendUnique = (items, more) => {
+  const seen = new Set((items || []).map((r) => r.user_id));
+  return [...(items || []), ...(more || []).filter((r) => !seen.has(r.user_id))];
+};
 
 /** "Today", "1 day", "3 days". */
 export const leftText = (days) => {

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countAxisTop, endingSubtitle, historyNote, lapsedSubtitle, leftText, paidBeforeText, paidChartMonths, periodText,
+  appendUnique, countAxisTop, endingSubtitle, historyNote, lapsedSubtitle, leftText, paidBeforeText, paidChartMonths, periodText,
   reminderRows, renewalStat, statusBadge, trialRows, trialStatSub,
 } from './renewalsShared';
 
 describe('statusBadge', () => {
   it('names each status and gives it a tone', () => {
-    expect(statusBadge('asked_upgrade')).toEqual({ label: 'Asked to upgrade', tone: 'blue' });
+    expect(statusBadge('asked_upgrade')).toEqual({ label: 'Asked for Pro', tone: 'blue' });
     expect(statusBadge('asked_renew')).toEqual({ label: 'Asked to renew', tone: 'jade' });
     expect(statusBadge('reminded_last')).toEqual({ label: 'Last-day reminder sent', tone: 'gold' });
     expect(statusBadge('reminded')).toEqual({ label: 'Reminder sent', tone: 'gold' });
@@ -14,6 +14,14 @@ describe('statusBadge', () => {
   });
   it('treats an unknown status as no reminder', () => {
     expect(statusBadge('whatever').tone).toBe('grey');
+  });
+});
+
+describe('appendUnique', () => {
+  it('skips a person already in the list', () => {
+    const out = appendUnique([{ user_id: 'a' }, { user_id: 'b' }], [{ user_id: 'b' }, { user_id: 'c' }]);
+    expect(out.map((r) => r.user_id)).toEqual(['a', 'b', 'c']);
+    expect(appendUnique(null, [{ user_id: 'x' }])).toHaveLength(1);
   });
 });
 

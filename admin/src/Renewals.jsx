@@ -181,7 +181,7 @@ const Renewals = ({ token, adminRole, onOpenUser, onNavigate }) => {
                     <tr key={row.kind}>
                       <td className={row.kind === 'none' ? 'text-muted' : 'font-bold text-ink'}>{row.label}</td>
                       <td>{row.when}</td>
-                      <td className="text-right tabular-nums">{count(row.sent)}{row.kind === 'none' ? ' plans' : ''}</td>
+                      <td className="text-right tabular-nums">{count(row.sent)}{row.kind === 'none' ? (row.sent === 1 ? ' plan' : ' plans') : ''}</td>
                       <td className="text-right tabular-nums">{count(row.renewed)}</td>
                       <td className="text-right tabular-nums font-bold text-ink">{row.rate}</td>
                     </tr>

@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarClock, ChevronRight, PartyPopper } from 'lucide-react';
 import { errorMessage, getEnding, getLapsed } from './api';
 import { actionErrorMessage } from './refusals';
 import { PLAN_TONE, planLabel } from './planLabels';
 import { fmtRelativeDay } from './yangonTime';
-import { endingSubtitle, lapsedSubtitle, leftText, paidBeforeText, statusBadge } from './renewalsShared';
+import { appendUnique, endingSubtitle, lapsedSubtitle, leftText, paidBeforeText, statusBadge } from './renewalsShared';
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, Segmented, Skeleton } from './kit';
 
 const PAGE_SIZE = 50;
@@ -19,11 +19,11 @@ const failText = (err, fallback) => actionErrorMessage(err, errorMessage(err, fa
 
 const PlanBadge = ({ plan }) => <Badge tone={PLAN_TONE[plan] ?? 'blue'}>{planLabel(plan)}</Badge>;
 
-/** A person's name over their email (masked by the server for moderators). */
+/** A person's name over their email (masked by the server for moderators); both stay on one line, the full text in `title`. */
 const PersonCell = ({ item }) => (
   <div className="flex flex-col gap-px min-w-0">
-    <span className="font-bold text-ink break-words">{item.name || 'Unnamed'}</span>
-    {item.email && <span className="text-xs text-muted break-all">{item.email}</span>}
+    <span className="font-bold text-ink truncate" title={item.name || 'Unnamed'}>{item.name || 'Unnamed'}</span>
+    {item.email && <span className="text-xs text-muted truncate" title={item.email}>{item.email}</span>}
   </div>
 );
 
@@ -47,23 +47,27 @@ const MoreFoot = ({ error, children }) => (
   </div>
 );
 
+// The "load more" state belongs to one list (its key): a different window or a reload starts clean.
+const NO_MORE = { key: null, busy: false, error: '' };
+
 /**
  * "Ending in the next <n> days": the 7 / 14 / 30 switch, the paid plans that end in that window with the person, plan,
  * end day, days left and status, and "Open" to the person's page. `days` and `onDays` belong to the page (the download
- * uses them). Kyat shows only when the server sent a number (super admins).
+ * uses them). Kyat shows only when the server sent a number (super admins). A table from 1024 px, cards below.
  */
 export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry }) => {
   const [state, setState] = useState({ key: null, items: null, total: 0, monthly: null, error: null });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState('');
+  const [more, setMore] = useState(NO_MORE);
+  const moreCtl = useRef(null);
   const key = `${days}|${reloadKey}`;
   const loading = state.key !== key;
+  const loadingMore = more.key === key && more.busy;
+  const moreError = more.key === key ? more.error : '';
 
   useEffect(() => {
     const ctl = new AbortController();
     getEnding(token, days, 0, PAGE_SIZE, ctl.signal)
       .then((r) => {
-        setMoreError('');
         setState({ key, items: Array.isArray(r?.items) ? r.items : [], total: Number(r?.total) || 0, monthly: r?.monthly_mmk ?? null, error: null });
       })
       .catch((err) => {
@@ -71,7 +75,10 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
         console.error(err);
         setState({ key, items: null, total: 0, monthly: null, error: failText(err, 'Failed to load the plans that are ending') });
       });
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      moreCtl.current?.abort(); // a "load more" still in flight belongs to the list that is going away
+    };
   }, [token, days, key]);
 
   const items = loading ? null : state.items;
@@ -80,17 +87,17 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
   const loadMore = async () => {
     if (loadingMore || !items) return;
     const keyAtStart = state.key;
-    setLoadingMore(true);
-    setMoreError('');
+    const ctl = new AbortController();
+    moreCtl.current = ctl;
+    setMore({ key: keyAtStart, busy: true, error: '' });
     try {
-      const r = await getEnding(token, days, items.length, PAGE_SIZE);
-      const more = Array.isArray(r?.items) ? r.items : [];
-      // A page that answers after the window or the reload changed belongs to an older list: drop it.
-      setState((s) => (s.key === keyAtStart ? { ...s, items: [...(s.items || []), ...more], total: Number(r?.total) || s.total } : s));
+      const r = await getEnding(token, days, items.length, PAGE_SIZE, ctl.signal);
+      const page = Array.isArray(r?.items) ? r.items : [];
+      setState((s) => (s.key === keyAtStart ? { ...s, items: appendUnique(s.items, page), total: Number(r?.total) || s.total } : s));
+      setMore({ key: keyAtStart, busy: false, error: '' });
     } catch (err) {
-      setMoreError(failText(err, 'Failed to load more'));
-    } finally {
-      setLoadingMore(false);
+      if (ctl.signal.aborted) return;
+      setMore({ key: keyAtStart, busy: false, error: failText(err, 'Failed to load more') });
     }
   };
 
@@ -108,16 +115,16 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
         <EmptyState icon={CalendarClock} title={`No paid plans end in the next ${days} days.`} />
       ) : (
         <>
-          <div className="hidden md:block -mx-5">
-            <DataTable minWidth={720} aria-label={`Paid plans ending in the next ${days} days`}>
+          <div className="hidden lg:block -mx-5">
+            <DataTable aria-label={`Paid plans ending in the next ${days} days`}>
               <thead>
                 <tr>
-                  <th scope="col">Person</th>
-                  <th scope="col">Plan</th>
-                  <th scope="col">Ends</th>
-                  <th scope="col">Left</th>
-                  <th scope="col">Status</th>
-                  <th scope="col" className="!text-right"><span className="sr-only">Open</span></th>
+                  <th scope="col" className="!px-3">Person</th>
+                  <th scope="col" className="!px-3">Plan</th>
+                  <th scope="col" className="!px-3">Ends</th>
+                  <th scope="col" className="!px-3">Left</th>
+                  <th scope="col" className="!px-3">Status</th>
+                  <th scope="col" className="!px-3 !text-right"><span className="sr-only">Open</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -125,12 +132,12 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
                   const badge = statusBadge(item.status);
                   return (
                     <tr key={item.user_id}>
-                      <td className="max-w-[260px]"><PersonCell item={item} /></td>
-                      <td><PlanBadge plan={item.plan} /></td>
-                      <td className="whitespace-nowrap">{fmtRelativeDay(item.ends_at)}</td>
-                      <td className="whitespace-nowrap">{leftText(item.days_left)}</td>
-                      <td><Badge tone={badge.tone}>{badge.label}</Badge></td>
-                      <td><div className="flex justify-end"><OpenButton item={item} onOpenUser={onOpenUser} /></div></td>
+                      <td className="!px-3"><div className="max-w-[190px]"><PersonCell item={item} /></div></td>
+                      <td className="!px-3"><PlanBadge plan={item.plan} /></td>
+                      <td className="!px-3 whitespace-nowrap">{fmtRelativeDay(item.ends_at)}</td>
+                      <td className="!px-3 whitespace-nowrap">{leftText(item.days_left)}</td>
+                      <td className="!px-3"><Badge tone={badge.tone}>{badge.label}</Badge></td>
+                      <td className="!px-3"><div className="flex justify-end"><OpenButton item={item} onOpenUser={onOpenUser} /></div></td>
                     </tr>
                   );
                 })}
@@ -138,7 +145,7 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
             </DataTable>
           </div>
 
-          <ul className="md:hidden list-none m-0 p-0 flex flex-col gap-2.5">
+          <ul className="lg:hidden list-none m-0 p-0 flex flex-col gap-2.5">
             {items.map((item) => {
               const badge = statusBadge(item.status);
               return (
@@ -171,23 +178,24 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
 };
 
 /**
- * "Didn't renew": the people back on Free in the last 30 days, newest first. It shows the first few; "See all <n>"
- * loads the rest in pages of 50.
+ * "Didn't renew": the people back on Free in the last 30 days, newest first, as cards at every width (it sits in a
+ * half-width column). It shows the first few; "See all <n>" loads the rest in pages of 50.
  */
 export const LapsedCard = ({ token, reloadKey, onOpenUser, onRetry }) => {
   const [state, setState] = useState({ key: null, items: null, total: 0, error: null });
-  const [expanded, setExpanded] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState('');
+  const [more, setMore] = useState(NO_MORE);
+  const [expandedKey, setExpandedKey] = useState(null);
+  const moreCtl = useRef(null);
   const key = String(reloadKey);
   const loading = state.key !== key;
+  const loadingMore = more.key === key && more.busy;
+  const moreError = more.key === key ? more.error : '';
+  const expanded = expandedKey === key;
 
   useEffect(() => {
     const ctl = new AbortController();
     getLapsed(token, 30, 0, PREVIEW_SIZE, ctl.signal)
       .then((r) => {
-        setMoreError('');
-        setExpanded(false);
         setState({ key, items: Array.isArray(r?.items) ? r.items : [], total: Number(r?.total) || 0, error: null });
       })
       .catch((err) => {
@@ -195,7 +203,10 @@ export const LapsedCard = ({ token, reloadKey, onOpenUser, onRetry }) => {
         console.error(err);
         setState({ key, items: null, total: 0, error: failText(err, 'Failed to load the people who did not renew') });
       });
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      moreCtl.current?.abort();
+    };
   }, [token, key]);
 
   const items = loading ? null : state.items;
@@ -204,17 +215,18 @@ export const LapsedCard = ({ token, reloadKey, onOpenUser, onRetry }) => {
   const loadMore = async () => {
     if (loadingMore || !items) return;
     const keyAtStart = state.key;
-    setLoadingMore(true);
-    setMoreError('');
+    const ctl = new AbortController();
+    moreCtl.current = ctl;
+    setMore({ key: keyAtStart, busy: true, error: '' });
     try {
-      const r = await getLapsed(token, 30, items.length, PAGE_SIZE);
-      const more = Array.isArray(r?.items) ? r.items : [];
-      setState((s) => (s.key === keyAtStart ? { ...s, items: [...(s.items || []), ...more], total: Number(r?.total) || s.total } : s));
-      setExpanded(true);
+      const r = await getLapsed(token, 30, items.length, PAGE_SIZE, ctl.signal);
+      const page = Array.isArray(r?.items) ? r.items : [];
+      setState((s) => (s.key === keyAtStart ? { ...s, items: appendUnique(s.items, page), total: Number(r?.total) || s.total } : s));
+      setExpandedKey(keyAtStart);
+      setMore({ key: keyAtStart, busy: false, error: '' });
     } catch (err) {
-      setMoreError(failText(err, 'Failed to load more'));
-    } finally {
-      setLoadingMore(false);
+      if (ctl.signal.aborted) return;
+      setMore({ key: keyAtStart, busy: false, error: failText(err, 'Failed to load more') });
     }
   };
 
@@ -228,32 +240,7 @@ export const LapsedCard = ({ token, reloadKey, onOpenUser, onRetry }) => {
         <EmptyState icon={PartyPopper} title="Nobody went back to Free in the last 30 days." />
       ) : (
         <>
-          <div className="hidden md:block -mx-5">
-            <DataTable minWidth={560} aria-label="People back on Free">
-              <thead>
-                <tr>
-                  <th scope="col">Person</th>
-                  <th scope="col">Was on</th>
-                  <th scope="col">Ended</th>
-                  <th scope="col">Paid before</th>
-                  <th scope="col" className="!text-right"><span className="sr-only">Open</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.user_id}>
-                    <td className="max-w-[220px]"><PersonCell item={item} /></td>
-                    <td><PlanBadge plan={item.was_on} /></td>
-                    <td className="whitespace-nowrap">{fmtRelativeDay(item.ended_at)}</td>
-                    <td className="whitespace-nowrap">{paidBeforeText(item.paid_months)}</td>
-                    <td><div className="flex justify-end"><OpenButton item={item} onOpenUser={onOpenUser} /></div></td>
-                  </tr>
-                ))}
-              </tbody>
-            </DataTable>
-          </div>
-
-          <ul className="md:hidden list-none m-0 p-0 flex flex-col gap-2.5">
+          <ul className="list-none m-0 p-0 flex flex-col gap-2.5">
             {items.map((item) => (
               <li key={item.user_id} className="flex flex-col gap-2.5 p-3.5 rounded-[14px] bg-card border border-line min-w-0">
                 <div className="flex items-start justify-between gap-2.5 min-w-0">

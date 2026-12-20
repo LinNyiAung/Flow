@@ -10,7 +10,7 @@ const barTitle = (m) => {
 };
 
 /**
- * Paid people at the end of each month, Plus (chart-1) under Pro (chart-2) in one stacked bar, with a 3-tick axis. A
+ * Paid people at the end of each month, Plus (chart-2, gold) under Pro (chart-1, jade), as in the plan badges in one stacked bar, with a 3-tick axis. A
  * month before the plan history began has no count and is drawn as a dashed outline. `months` is the output of
  * `paidChartMonths` (renewalsShared.js).
  */
@@ -20,8 +20,8 @@ const PaidChart = ({ months, ariaLabel }) => {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] font-semibold text-body mb-3">
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-chart-1" aria-hidden="true" />Plus</span>
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-chart-2" aria-hidden="true" />Pro</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-chart-2" aria-hidden="true" />Plus</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-chart-1" aria-hidden="true" />Pro</span>
       </div>
       <div role="group" aria-label={ariaLabel} className="flex gap-2">
         <div aria-hidden="true" className="flex flex-col justify-between text-[11px] font-semibold text-muted w-8 text-right flex-shrink-0" style={{ height: PLOT_HEIGHT }}>
@@ -43,8 +43,8 @@ const PaidChart = ({ months, ariaLabel }) => {
                     <span className="block w-[60%] max-w-[26px] h-full rounded-t-[4px] border border-dashed border-line" />
                   ) : (
                     <span className="w-[60%] max-w-[26px] flex flex-col-reverse justify-start" style={{ height: `${((num(m.plus) + num(m.pro)) / top) * 100}%`, minHeight: num(m.plus) + num(m.pro) > 0 ? 2 : 0 }}>
-                      <span className="block w-full bg-chart-1" style={{ flexGrow: num(m.plus), flexBasis: 0 }} />
-                      <span className="block w-full bg-chart-2 rounded-t-[4px]" style={{ flexGrow: num(m.pro), flexBasis: 0 }} />
+                      <span className="block w-full bg-chart-2" style={{ flexGrow: num(m.plus), flexBasis: 0 }} />
+                      <span className="block w-full bg-chart-1 rounded-t-[4px]" style={{ flexGrow: num(m.pro), flexBasis: 0 }} />
                     </span>
                   )}
                 </span>

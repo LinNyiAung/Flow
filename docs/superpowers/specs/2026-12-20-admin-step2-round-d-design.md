@@ -271,7 +271,7 @@ moderators.
   days' grace" when some wait), Trial to paid (% , "Up from 7.8% the 3 months before"), Ending in 7 days (count; super
   admin "About 210,000 Ks a month", others "Paid plans"), Back on Free (count, "In the last 30 days").
 - Card "Paid people over time": "On the last day of each month, from the plan history. Trials and gifts not counted."
-  Stacked bars Plus (`chart-1`) and Pro (`chart-2`) with a legend; months before `history_start` drawn empty with the
+  Stacked bars Plus (`chart-2`, gold) and Pro (`chart-1`, jade) with a legend (changed in Task 8 review: matches the plan badges and the Overview's Plan mix); months before `history_start` drawn empty with the
   note "The plan history began on 16 Dec 2026; earlier months aren't known."
 - Card "Ending in the next <n> days": a 7 / 14 / 30 switch; subtitle "23 paid plans" plus, for super admins, " · about
   210,000 Ks a month if none renew"; table (cards on phone) Person (name and email), Plan, Ends, Left, Status badge
