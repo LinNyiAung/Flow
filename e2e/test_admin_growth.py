@@ -7,6 +7,10 @@ Sections (named on the command line, all by default):
     save through POST /api/admin/money/rates keeps a change row with the previous value (a save of the same value adds
     none and is still logged), two saves at once chain their previous values, GET /rates adds who set it and the change
     count while keeping its keys, GET /rates/changes lists a month's changes newest first (super admin only).
+  funnel -- the sign-up funnel (spec section 2): March 2002's cohort of A-G back-dated (steps, the Yangon month edge,
+    the median, a held person, a person from 3 days ago, the month query's refusals, the roles, funnel.csv and its log).
+  weeks -- the weekly groups: growth.week_starts / week_share_ready / share in-process and sql.growth.week_groups on two
+    back-dated people (shares per week, not final yet, a held person, an empty week).
 
 Counts are never asserted globally: tests back-date their own rows into reserved past months (the funnel in 2002,
 renewals in 2003, money in 2004, rate changes in 2005), call the routes with month= there, and delete them in finally.
@@ -445,7 +449,306 @@ def section_rates():
         _cleanup([], made_admins)
 
 
-SECTIONS = {"rates": section_rates}
+# ------------------------------------------------------------------------------------------------------------- funnel
+FUNNEL_URL = "/api/admin/growth/funnel"
+FUNNEL_CSV_URL = "/api/admin/growth/funnel.csv"
+FUNNEL_MONTH = "2002-03"  # the funnel lives in 2002
+STEP_ORDER = ["signed_up", "verified", "first_entry", "budget_or_goal", "active_week1", "active_after_30"]
+
+
+def _steps(body):
+    """{step id: (count, counted)} of a funnel answer's steps."""
+    return {s["id"]: (s["count"], s["counted"]) for s in body.get("steps", [])}
+
+
+def _refusal_code(r):
+    body = r.json() if r.content else {}
+    detail = body.get("detail", body) if isinstance(body, dict) else {}
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+def _funnel_people(c, made):
+    """The March 2002 cohort (A-F, plus G on 1 April 00:10 Yangon), back-dated, with the entries, chats, budget and goal
+    the funnel counts. Returns {label: person}."""
+    plan = [("fa", _yangon(2002, 3, 4), True), ("fb", _yangon(2002, 3, 10), True), ("fc", _yangon(2002, 3, 12), True),
+            ("fd", _yangon(2002, 3, 18), True), ("fe", _yangon(2002, 3, 24), False),
+            ("ff", _yangon(2002, 3, 31, 23, 50), False), ("fg", _yangon(2002, 4, 1, 0, 10), True)]
+    people = {}
+    for label, at, verified in plan:
+        p = _person(c, made, label, verified=verified)
+        _backdate_user(p["id"], at)
+        p["at"] = at
+        people[label[1].upper()] = p
+    A, B, C, D = (people[k] for k in "ABCD")
+    _entry(c, A, A["at"] + timedelta(minutes=12))          # first entry after 12 minutes
+    _entry(c, A, _yangon(2002, 3, 5))
+    _entry(c, A, _yangon(2002, 3, 6))                      # 3 days in week 1
+    _entry(c, A, _yangon(2002, 3, 12))                     # week 2
+    _entry(c, A, A["at"] + timedelta(days=31))             # active after 30 days
+    _entry(c, B, B["at"] + timedelta(minutes=30))
+    _entry(c, B, _yangon(2002, 3, 11))                     # 2 days in week 1
+    _entry(c, C, C["at"] + timedelta(hours=2))
+    _chat(C["id"], _yangon(2002, 3, 13))                   # a chat-only day
+    _entry(c, C, _yangon(2002, 3, 14))                     # 3 days in week 1
+    _chat(D["id"], D["at"] + timedelta(days=31))           # chat only, after 30 days
+    r = c.post("/api/budgets", headers=A["h"], json={
+        "name": PREFIX + "budget", "period": "monthly", "start_date": "2002-03-01", "currency": "mmk",
+        "total_budget": 100000, "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 100000}]})
+    check(r.status_code == 200, "funnel: set-up: A's budget is created through the API", f"{r.status_code} {r.text[:200]}")
+    r = c.post("/api/goals", headers=B["h"], json={"name": PREFIX + "goal", "target_amount": 500000,
+                                                     "goal_type": "savings", "initial_contribution": 0, "currency": "mmk"})
+    check(r.status_code == 200, "funnel: set-up: B's goal is created through the API", f"{r.status_code} {r.text[:200]}")
+    for key in ("A", "B"):
+        who = people[key]
+        db.sql("UPDATE budgets SET created_at = %s WHERE book_id IN (SELECT id FROM books WHERE person_id = %s)",
+               who["at"] + timedelta(hours=1), who["id"])
+        db.sql("UPDATE goals SET created_at = %s WHERE book_id IN (SELECT id FROM books WHERE person_id = %s)",
+               who["at"] + timedelta(hours=1), who["id"])
+    return people
+
+
+def _funnel_march(c, sh, people):
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": FUNNEL_MONTH})
+    body = r.json() if r.status_code == 200 else {}
+    want = {"signed_up": (6, 6), "verified": (4, 6), "first_entry": (3, 6), "budget_or_goal": (2, 6),
+            "active_week1": (2, 6), "active_after_30": (2, 6)}
+    check(r.status_code == 200 and set(body) == {"month", "today", "steps", "previous", "first_entry_median_minutes",
+                                                 "weeks"}, "funnel: GET /funnel?month=2002-03 as super answers with its keys",
+          f"{r.status_code} {r.text[:300]}")
+    check([s["id"] for s in body.get("steps", [])] == STEP_ORDER and body.get("month") == FUNNEL_MONTH,
+          "funnel: the steps come in the documented order and the month is named", str(body.get("steps")))
+    check(_steps(body) == want, "funnel: March 2002 has signed_up 6/6, verified 4/6, first_entry 3/6, budget_or_goal 2/6, "
+                                "active_week1 2/6 (chat-only days count), active_after_30 2/6 (A's entry, D's chat)",
+          str(_steps(body)))
+    check(body.get("first_entry_median_minutes") == 30, "funnel: the median first entry is 30 minutes (12, 30, 120)",
+          str(body.get("first_entry_median_minutes")))
+    prev = body.get("previous", {})
+    check(prev.get("month") == "2002-02" and _steps(prev).get("signed_up") == (0, 0)
+          and [s["id"] for s in prev.get("steps", [])] == STEP_ORDER,
+          "funnel: previous is 2002-02 with the same steps and nobody signed up", str(prev))
+    check(isinstance(body.get("today"), str) and len(body["today"]) == 10 and isinstance(body.get("weeks"), list)
+          and len(body["weeks"]) == 5 and all(set(w) == {"week_start", "people", "shares"} and len(w["shares"]) == 4
+                                              for w in body["weeks"]),
+          "funnel: today is a date and weeks holds 5 groups of 4 shares", str(body.get("weeks"))[:300])
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": "2002-04"})
+    body = r.json() if r.status_code == 200 else {}
+    check(_steps(body).get("signed_up") == (1, 1) and _steps(body.get("previous", {})).get("signed_up") == (6, 6),
+          "funnel: G (00:10 Yangon on 1 April) is an April sign-up and F (23:50 on 31 March) a March one",
+          str(_steps(body)))
+
+
+def _funnel_held(c, sh, people):
+    a = people["A"]["id"]
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", a)
+    try:
+        body = c.get(FUNNEL_URL, headers=sh, params={"month": FUNNEL_MONTH}).json()
+        check(_steps(body) == {"signed_up": (5, 5), "verified": (3, 5), "first_entry": (2, 5),
+                               "budget_or_goal": (1, 5), "active_week1": (1, 5), "active_after_30": (1, 5)},
+              "funnel: holding A drops them from every step and from who was counted", str(_steps(body)))
+        check(body.get("first_entry_median_minutes") == 75,
+              "funnel: ... and from the median (30 and 120 minutes)", str(body.get("first_entry_median_minutes")))
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", a)
+    body = c.get(FUNNEL_URL, headers=sh, params={"month": FUNNEL_MONTH}).json()
+    check(_steps(body).get("signed_up") == (6, 6), "funnel: restored, A is back", str(_steps(body)))
+
+
+def _funnel_timed(c, sh, made):
+    """A person who joined 3 days ago: in this month's sign-ups, not among those who had a week."""
+    now = datetime.now(UTC)
+    p = _person(c, made, "fh")
+    _backdate_user(p["id"], now - timedelta(days=3))
+    local = (now - timedelta(days=3)).astimezone(YANGON)
+    month = f"{local.year:04d}-{local.month:02d}"
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", p["id"])
+    try:
+        without = c.get(FUNNEL_URL, headers=sh, params={"month": month}).json()
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", p["id"])
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": month})
+    body = r.json() if r.status_code == 200 else {}
+    s, s0 = _steps(body), _steps(without)
+    check(s.get("signed_up", (0,))[0] == s0.get("signed_up", (0,))[0] + 1
+          and s.get("verified", (0,))[0] == s0.get("verified", (0,))[0] + 1,
+          "funnel: a person who joined 3 days ago is in this month's signed_up and verified", f"{s} {s0}")
+    check(s.get("active_week1", (0, 0))[1] == s0.get("active_week1", (0, 1))[1]
+          and s.get("active_after_30", (0, 0))[1] == s0.get("active_after_30", (0, 1))[1],
+          "funnel: ... but not in who had a week (or 30 days) to be active", f"{s} {s0}")
+    monday = local.date() - timedelta(days=local.weekday())
+    weeks = {w["week_start"]: w for w in c.get(FUNNEL_URL, headers=sh, params={"month": month}).json().get("weeks", [])}
+    check(monday.isoformat() in weeks and weeks[monday.isoformat()]["people"] >= 1
+          and weeks[monday.isoformat()]["shares"] == [None, None, None, None],
+          "funnel: ... and is in their Monday week's group, with no share final yet", str(weeks.get(monday.isoformat())))
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": "2100-01"})
+    check(r.status_code == 422 and _refusal_code(r) == "month_in_future", "funnel: a month far ahead is 422 month_in_future",
+          f"{r.status_code} {r.text[:200]}")
+    next_local = _yangon_next_month()
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": next_local})
+    check(r.status_code == 422 and _refusal_code(r) == "month_in_future",
+          "funnel: next month is 422 month_in_future too", f"{next_local} {r.status_code}")
+    for bad in ("2002-13", "2002-3", "1999-12", "2101-01", "june"):
+        r = c.get(FUNNEL_URL, headers=sh, params={"month": bad})
+        check(r.status_code == 422 and _refusal_code(r) is None, f"funnel: month={bad} is 422", str(r.status_code))
+    r = c.get(FUNNEL_URL, headers=sh)
+    last = _yangon_last_month()
+    check(r.status_code == 200 and r.json().get("month") == last, "funnel: no month is the last full Yangon month",
+          f"{r.status_code} {r.json().get('month') if r.status_code == 200 else ''} want {last}")
+
+
+def _yangon_last_month():
+    n = datetime.now(UTC).astimezone(YANGON)
+    y, m = (n.year, n.month - 1) if n.month > 1 else (n.year - 1, 12)
+    return f"{y:04d}-{m:02d}"
+
+
+def _yangon_next_month():
+    n = datetime.now(UTC).astimezone(YANGON)
+    y, m = (n.year, n.month + 1) if n.month < 12 else (n.year + 1, 1)
+    return f"{y:04d}-{m:02d}"
+
+
+def _funnel_roles(c, sh, mod_h, adm_h):
+    for name, h in (("moderator", mod_h), ("admin", adm_h)):
+        r = c.get(FUNNEL_URL, headers=h, params={"month": FUNNEL_MONTH})
+        body = r.text
+        check(r.status_code == 200 and _steps(r.json()).get("signed_up") == (6, 6),
+              f"funnel: a {name} reads the funnel", str(r.status_code))
+        check("@" not in body and PREFIX not in body,
+              f"funnel: the {name}'s answer holds no email and no test name", body[:200])
+        r = c.get(FUNNEL_CSV_URL, headers=h, params={"month": FUNNEL_MONTH})
+        check(r.status_code == 403, f"funnel: a {name} gets 403 on funnel.csv", str(r.status_code))
+    for url in (FUNNEL_URL, FUNNEL_CSV_URL):
+        r = c.get(url, params={"month": FUNNEL_MONTH})
+        check(r.status_code == 401, f"funnel: {url} unauthenticated is 401", str(r.status_code))
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": FUNNEL_MONTH})
+    check("@" not in r.text and PREFIX not in r.text, "funnel: the super admin's answer holds no email and no test name too",
+          r.text[:200])
+
+
+def _funnel_csv(c, sh, sid):
+    before = db.sql("SELECT count(*) AS n FROM admin_action_logs WHERE admin_id = %s AND action = 'funnel_exported'",
+                    sid)[0]["n"]
+    r = c.get(FUNNEL_CSV_URL, headers=sh, params={"month": FUNNEL_MONTH})
+    check(r.status_code == 200 and r.headers.get("content-type", "").startswith("text/csv"),
+          "funnel: funnel.csv is text/csv for a super admin", f"{r.status_code} {r.headers.get('content-type')}")
+    raw = r.content
+    check(raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""),
+          "funnel: the file starts with the BOM and ends its lines with CRLF", repr(raw[:80]))
+    check(r.headers.get("cache-control") == "no-store", "funnel: the download is no-store", str(r.headers.get("cache-control")))
+    check('filename="toe-pwar-funnel-2002-03.csv"' in r.headers.get("content-disposition", "")
+          and r.headers.get("content-disposition", "").startswith("attachment"),
+          "funnel: it is an attachment named toe-pwar-funnel-2002-03.csv", str(r.headers.get("content-disposition")))
+    lines = raw.decode("utf-8-sig").split("\r\n")
+    check(any(ln.startswith("Verified their email,4,6,") for ln in lines),
+          "funnel: the file has a 'Verified their email' line with 4 of 6", str(lines[:12]))
+    check(any(ln.startswith("Joined week of,People,Week 1") for ln in lines) and b"@" not in raw
+          and PREFIX.encode() not in raw, "funnel: the file has the weekly groups and no person", str(lines[-8:]))
+    logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'funnel_exported'", sid)
+    check(before == 0 and len(logs) == 1 and logs[0]["details"] == "2002-03",
+          "funnel: the download is logged once as funnel_exported with the month", f"{before} {logs}")
+    r = c.get(FUNNEL_CSV_URL, headers=sh, params={"month": "2100-01"})
+    check(r.status_code == 422 and _refusal_code(r) == "month_in_future", "funnel: funnel.csv for a future month is 422",
+          str(r.status_code))
+
+
+def section_funnel():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins = [], []
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        people = _funnel_people(c, made)
+        for step in (lambda: _funnel_march(c, sh, people), lambda: _funnel_held(c, sh, people),
+                     lambda: _funnel_timed(c, sh, made), lambda: _funnel_roles(c, sh, mod_h, adm_h),
+                     lambda: _funnel_csv(c, sh, sid)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "funnel: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made, made_admins)
+
+
+# -------------------------------------------------------------------------------------------------------------- weeks
+def _weeks_pure():
+    import growth
+    starts = growth.week_starts(date(2002, 3, 20), 5)
+    check(starts[0] == date(2002, 3, 18) and starts[0].weekday() == 0 and len(starts) == 5
+          and all(starts[i] - starts[i + 1] == timedelta(days=7) for i in range(4)),
+          "weeks: week_starts gives 5 Mondays, newest first, from the current week", str(starts))
+    check(growth.week_starts(date(2002, 3, 18), 1) == [date(2002, 3, 18)]
+          and growth.week_starts(date(2002, 3, 24), 1) == [date(2002, 3, 18)],
+          "weeks: a Monday and the Sunday after it are in the same week", "")
+    ws = date(2002, 3, 4)
+    check(growth.week_share_ready(ws, 1, _yangon(2002, 3, 18, 0, 0)) is True
+          and growth.week_share_ready(ws, 1, _yangon(2002, 3, 17, 23, 59)) is False
+          and growth.week_share_ready(ws, 4, _yangon(2002, 4, 8, 0, 0)) is True
+          and growth.week_share_ready(ws, 4, _yangon(2002, 4, 7, 23, 59)) is False,
+          "weeks: a share is ready at Yangon midnight of the week's start + 7 + 7k days", "")
+    check(growth.share(1, 3) == 0.3333 and growth.share(0, 0) is None and growth.share(2, 2) == 1.0,
+          "weeks: share has 4 decimals and is None of nobody", "")
+
+
+def _weeks_groups(c, made):
+    """A (Monday 4 March 2002 12:00) and B (Sunday 10 March 12:00) joined the same week."""
+    import growth  # noqa: F401
+    from sql import growth as growth_db
+    a, b = _person(c, made, "wa"), _person(c, made, "wb")
+    at_a, at_b = _yangon(2002, 3, 4), _yangon(2002, 3, 10)
+    _backdate_user(a["id"], at_a)
+    _backdate_user(b["id"], at_b)
+    _entry(c, a, at_a + timedelta(hours=1))
+    _entry(c, a, _yangon(2002, 3, 12))                 # A's week 2
+    _entry(c, b, _yangon(2002, 3, 11))                 # B's week 1
+
+    async def groups(now):
+        return await growth_db.week_groups([date(2002, 3, 4)], now)
+
+    g = _backend_async(lambda: groups(_yangon(2002, 4, 30)))
+    row = g[0] if g else {}
+    check(row.get("week_start") == "2002-03-04" and row.get("people") == 2 and row.get("shares") == [1.0, 0.5, 0.0, 0.0],
+          "weeks: the week of 4 March has 2 people; weeks 1-4 are 1.0, 0.5, 0.0, 0.0", str(g))
+    g = _backend_async(lambda: groups(at_b + timedelta(days=10)))
+    row = g[0] if g else {}
+    check(row.get("people") == 2 and row.get("shares", [0])[0] == 1.0 and row.get("shares", [0, 0])[1:] == [None] * 3,
+          "weeks: ten days after B joined, week 1 is final and weeks 2-4 are None", str(g))
+    g = _backend_async(lambda: groups(_yangon(2002, 3, 17, 23, 59)))
+    check(g and g[0]["shares"] == [None] * 4 and g[0]["people"] == 2,
+          "weeks: before the first week ends for the whole group, every share is None", str(g))
+    a_held = db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", a["id"])  # noqa: F841
+    try:
+        g = _backend_async(lambda: groups(_yangon(2002, 4, 30)))
+        check(g and g[0]["people"] == 1 and g[0]["shares"] == [1.0, 0.0, 0.0, 0.0],
+              "weeks: a held person leaves the group (1 person, week 2 now 0.0)", str(g))
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", a["id"])
+
+    async def empty():
+        return await growth_db.week_groups([date(2002, 7, 1)], _yangon(2002, 12, 1))
+
+    g = _backend_async(empty)
+    check(g == [{"week_start": "2002-07-01", "people": 0, "shares": [None] * 4}],
+          "weeks: a week nobody joined has people 0 and no shares", str(g))
+
+
+def section_weeks():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made = []
+    try:
+        for step in (_weeks_pure, lambda: _weeks_groups(c, made)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "weeks: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made, [])
+
+
+SECTIONS = {"rates": section_rates, "funnel": section_funnel, "weeks": section_weeks}
 
 
 def main():
