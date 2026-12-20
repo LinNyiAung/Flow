@@ -59,7 +59,7 @@ const WeeklyCard = ({ weeks }) => (
       </DataTable>
     )}
     <p className="m-0 text-xs font-medium text-muted leading-normal">
-      Darker is a bigger share. A dash means the week hasn&apos;t happened yet for everyone in the group.
+      A stronger colour is a bigger share. A dash means the week hasn&apos;t happened yet for everyone in the group.
     </p>
   </Card>
 );
