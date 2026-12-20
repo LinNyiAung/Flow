@@ -1616,12 +1616,13 @@ async def get_admin_logs(
     admin_email: Optional[str] = Query(None, max_length=200),
     action: Optional[str] = Query(None, max_length=200),
     user_email: Optional[str] = Query(None, max_length=200),
+    kind: Optional[Literal["changes", "sign_ins", "downloads"]] = Query(None),
 ):
     """Get admin action logs, newest first (super admin only). admin_email and action are exact, user_email is a
-    case-insensitive part of the person's address."""
+    case-insensitive part of the person's address; kind keeps changes, sign-ins or downloads (exports)."""
     logs = await admins_db.list_logs(
         skip, limit,
-        (admin_email or "").strip() or None, (action or "").strip() or None, (user_email or "").strip() or None)
+        (admin_email or "").strip() or None, (action or "").strip() or None, (user_email or "").strip() or None, kind)
 
     return [
         AdminActionLog(

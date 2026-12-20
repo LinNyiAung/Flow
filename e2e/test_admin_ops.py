@@ -36,6 +36,11 @@ Sections (named on the command line, all by default):
   summary -- the daily summary: build() (Money in only when included), gather() counts only, the summary time read
     defensively, the day claim and send_for (once per day, past days only), maybe_send before / after the set time,
     and the summary-preview route (super admin only). Don't run it between 08:25 and 08:40 Yangon time.
+  attention -- GET /api/admin/attention (moderator and up): 401 without a login; jobs and alerts null for a moderator and
+    an admin, present for a super admin; pending upgrade requests (held accounts hidden) with oldest_at, pending
+    feedback with the bugs, scheduled broadcasts with next_at, failing AI providers; no email or secret in any answer.
+  logkinds -- the Activity log's kind filter (changes / sign_ins / downloads): the sign-in set, every action ending in
+    _exported, changes = the rest, no kind = all, another value 422, it combines with the other filters, super admin only.
   clean -- no throwaway users, admins, test job records or alert rows are left; keep this section last.
 
 Nothing here races the stub's own scheduler: the listener and the tick are driven in-process with test-only job ids
@@ -2899,6 +2904,187 @@ def section_summary():
         _cleanup([], made_admins)
 
 
+# ----------------------------------------------------------------------------------------------------------- attention
+ATTENTION_URL = "/api/admin/attention"
+
+
+def _parse_ts(s):
+    return datetime.fromisoformat(s) if s else None
+
+
+def _attention(c, h):
+    return c.get(ATTENTION_URL, headers=h)
+
+
+def _attention_roles(c, sh, mod_h, adm_h):
+    r = c.get(ATTENTION_URL)
+    check(r.status_code == 401, "attention: unauthenticated is 401", str(r.status_code))
+    r = _attention(c, mod_h)
+    b = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and b.get("jobs") is None and b.get("alerts") is None and "@" not in r.text
+          and {"upgrade_requests", "feedback", "ai", "broadcasts"} <= set(b),
+          "attention: a moderator gets 200 with jobs and alerts null and no email anywhere", f"{r.status_code} {r.text[:200]}")
+    r = _attention(c, adm_h)
+    b = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and b.get("jobs") is None and b.get("alerts") is None,
+          "attention: an admin gets jobs and alerts null too", f"{r.status_code} {r.text[:200]}")
+    r = _attention(c, sh)
+    b = r.json() if r.status_code == 200 else {}
+    jobs, alerts = b.get("jobs"), b.get("alerts")
+    check(r.status_code == 200 and isinstance(jobs, dict) and isinstance(jobs.get("failed_24h"), int)
+          and isinstance(jobs.get("failing"), list)
+          and all(set(j) == {"id", "name"} for j in jobs["failing"])
+          and isinstance(alerts, dict) and isinstance(alerts.get("open"), int),
+          "attention: a super admin gets jobs {failed_24h, failing [{id, name}]} and alerts {open}", f"{r.status_code} {r.text[:300]}")
+    check(r.status_code == 200 and "@" not in r.text and "SECRET" not in r.text,
+          "attention: no email and no secret in the super admin's answer")
+
+
+def _attention_upgrade_requests(c, sh, made):
+    person = _person(c, made, "attn-up", verified=False)
+    before = _attention(c, sh).json()["upgrade_requests"]
+    created = datetime.now(UTC)
+    rid = str(uuid.uuid4())
+    db.sql("INSERT INTO upgrade_requests (id, user_id, plan, status, created_at) VALUES (%s, %s, 'plus', 'pending', %s)",
+           rid, person["id"], created)
+    try:
+        now = _attention(c, sh).json()["upgrade_requests"]
+        oldest = _parse_ts(now.get("oldest_at"))
+        check(now["pending"] == before["pending"] + 1 and oldest is not None and oldest <= created + timedelta(seconds=1),
+              "attention: a pending upgrade request adds one and oldest_at is not after its created_at", str((before, now)))
+        db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", person["id"])
+        held = _attention(c, sh).json()["upgrade_requests"]
+        check(held["pending"] == before["pending"], "attention: held by SQL -> one lower again (a held account is hidden)",
+              str((before, held)))
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", person["id"])
+    finally:
+        db.sql("DELETE FROM upgrade_requests WHERE id = %s", rid)
+    gone = _attention(c, sh).json()["upgrade_requests"]
+    check(gone["pending"] == before["pending"], "attention: with the request gone the count is back", str((before, gone)))
+
+
+def _attention_feedback(c, sh, made):
+    person = _person(c, made, "attn-fb", verified=False)
+    before = _attention(c, sh).json()["feedback"]
+    fid, fid2 = str(uuid.uuid4()), str(uuid.uuid4())
+    db.sql("INSERT INTO feedback (id, user_id, category, message, status) VALUES (%s, %s, 'bug', %s, 'pending')",
+           fid, person["id"], PREFIX + "bug")
+    db.sql("INSERT INTO feedback (id, user_id, category, message, status) VALUES (%s, %s, 'general', %s, 'pending')",
+           fid2, person["id"], PREFIX + "gen")
+    try:
+        now = _attention(c, sh).json()["feedback"]
+        check(now["pending"] == before["pending"] + 2 and now["bugs"] == before["bugs"] + 1,
+              "attention: pending feedback adds to pending, a bug also to bugs", str((before, now)))
+        db.sql("UPDATE feedback SET status = 'reviewed' WHERE id = %s", fid)
+        after = _attention(c, sh).json()["feedback"]
+        check(after["pending"] == before["pending"] + 1 and after["bugs"] == before["bugs"],
+              "attention: a reviewed bug no longer counts", str((before, after)))
+    finally:
+        db.sql("DELETE FROM feedback WHERE id = ANY(%s)", [fid, fid2])
+
+
+def _attention_broadcasts(c, sh):
+    before = _attention(c, sh).json()["broadcasts"]
+    bid = str(uuid.uuid4())
+    send_at = datetime.now(UTC) + timedelta(hours=2)
+    db.sql("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, created_by_email) "
+           "VALUES (%s, %s, 'x', 'system_broadcast', 'all', 'scheduled', %s, %s)", bid, PREFIX + "bc", send_at,
+           PREFIX + "x@example.com")
+    try:
+        now = _attention(c, sh).json()["broadcasts"]
+        nxt = _parse_ts(now.get("next_at"))
+        check(now["scheduled"] == before["scheduled"] + 1 and nxt is not None and nxt <= send_at + timedelta(seconds=1),
+              "attention: a scheduled broadcast adds one and next_at is no later than its time", str((before, now)))
+    finally:
+        db.sql("DELETE FROM broadcasts WHERE id = %s", bid)
+
+
+def _attention_ai(c, sh, mod_h):
+    old = db.sql("SELECT * FROM ai_provider_status WHERE provider = 'claude'")
+    now = datetime.now(UTC)
+    try:
+        db.sql("DELETE FROM ai_provider_status WHERE provider = 'claude'")
+        db.sql("INSERT INTO ai_provider_status (provider, last_error, last_error_at, last_success_at) "
+               "VALUES ('claude', 'e2e boom', %s, %s)", now, now - timedelta(hours=1))
+        for who, h in (("super admin", sh), ("moderator", mod_h)):
+            b = _attention(c, h).json()
+            failing = b["ai"]["failing"]
+            item = next((x for x in failing if x["id"] == "claude"), None)
+            check(item is not None and set(item) == {"id", "label", "backup_answers_1h"}
+                  and isinstance(item["backup_answers_1h"], int),
+                  f"attention: a failing claude is listed with id, label and backup_answers_1h ({who})", str(failing))
+    finally:
+        db.sql("DELETE FROM ai_provider_status WHERE provider = 'claude'")
+        for row in old:
+            db.sql("INSERT INTO ai_provider_status (provider, last_error, last_error_at, last_success_at) "
+                   "VALUES (%s, %s, %s, %s)", row["provider"], row["last_error"], row["last_error_at"], row["last_success_at"])
+    if not old:
+        b = _attention(c, sh).json()
+        check(all(x["id"] != "claude" for x in b["ai"]["failing"]),
+              "attention: claude is not listed once the test row is removed", str(b["ai"]))
+
+
+def section_attention():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins = [], []
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        for step in (lambda: _attention_roles(c, sh, mod_h, adm_h), lambda: _attention_upgrade_requests(c, sh, made),
+                     lambda: _attention_feedback(c, sh, made), lambda: _attention_broadcasts(c, sh),
+                     lambda: _attention_ai(c, sh, mod_h)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "attention: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made, made_admins)
+
+
+# ---------------------------------------------------------------------------------------------------------- logkinds
+def section_logkinds():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    email = f"{PREFIX}logkind-{uuid.uuid4().hex[:8]}@example.com"
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        base = datetime.now(UTC)
+        actions = ["admin_login", "users_exported", "ops_test_exported", "plans_update"]
+        for i, action in enumerate(actions):
+            db.sql("INSERT INTO admin_action_logs (id, admin_id, admin_email, action, timestamp) VALUES (%s, NULL, %s, %s, %s)",
+                   str(uuid.uuid4()), email, action, base + timedelta(seconds=i))
+
+        def got(kind=None):
+            q = {"admin_email": email, "limit": 100}
+            if kind:
+                q["kind"] = kind
+            r = c.get("/api/admin/logs", headers=sh, params=q)
+            return r.status_code, sorted(x["action"] for x in r.json()) if r.status_code == 200 else r.text[:150]
+
+        check(got("sign_ins") == (200, ["admin_login"]), "logkinds: kind=sign_ins keeps only admin_login", str(got("sign_ins")))
+        check(got("downloads") == (200, ["ops_test_exported", "users_exported"]),
+              "logkinds: kind=downloads keeps both actions ending in _exported", str(got("downloads")))
+        check(got("changes") == (200, ["plans_update"]), "logkinds: kind=changes keeps only plans_update", str(got("changes")))
+        check(got() == (200, sorted(actions)), "logkinds: no kind keeps all four", str(got()))
+        r = c.get("/api/admin/logs", headers=sh, params={"kind": "bogus"})
+        check(r.status_code == 422, "logkinds: kind=bogus is 422", str(r.status_code))
+        r = c.get("/api/admin/logs", headers=sh, params={"kind": "downloads", "action": "users_exported", "admin_email": email})
+        check(r.status_code == 200 and [x["action"] for x in r.json()] == ["users_exported"],
+              "logkinds: kind combines with the action filter", r.text[:150])
+        codes = [c.get("/api/admin/logs", headers=h, params={"kind": "changes"}).status_code for h in (mod_h, adm_h)]
+        check(codes == [403, 403], "logkinds: a moderator and an admin are still 403", str(codes))
+    finally:
+        db.sql("DELETE FROM admin_action_logs WHERE admin_email = %s", email)
+        _cleanup([], made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -2915,7 +3101,8 @@ def section_clean():
 
 
 SECTIONS = {"records": section_records, "jobs": section_jobs, "mail": section_mail, "health": section_health,
-            "channels": section_channels, "alerts": section_alerts, "summary": section_summary, "clean": section_clean}
+            "channels": section_channels, "alerts": section_alerts, "summary": section_summary, "attention": section_attention,
+            "logkinds": section_logkinds, "clean": section_clean}
 
 
 def main():

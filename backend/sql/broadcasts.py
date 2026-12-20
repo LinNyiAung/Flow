@@ -44,6 +44,13 @@ async def list_scheduled() -> List[Dict[str, Any]]:
         broadcasts.c.send_at, broadcasts.c.id))
 
 
+async def scheduled_summary() -> Dict[str, Any]:
+    """{"scheduled": how many are waiting to go, "next_at": the earliest send time (None when none)}."""
+    row = await fetch_one(select(func.count().label("n"), func.min(broadcasts.c.send_at).label("next_at"))
+                          .where(broadcasts.c.status == "scheduled"))
+    return {"scheduled": int((row or {}).get("n") or 0), "next_at": (row or {}).get("next_at")}
+
+
 async def list_done(skip: int, limit: int) -> List[Dict[str, Any]]:
     """Every broadcast that is not waiting to go, newest send_at first."""
     return await fetch_all(select(broadcasts).where(broadcasts.c.status != "scheduled").order_by(

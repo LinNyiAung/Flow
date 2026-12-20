@@ -141,11 +141,33 @@ async def last_action_at(action: str, target_user_id: str) -> Optional[datetime]
         admin_action_logs.c.action == action, admin_action_logs.c.target_user_id == target_user_id))
 
 
+SIGN_IN_ACTIONS = ("admin_login", "admin_login_failed", "admin_locked_out", "admin_reset_code_sent",
+                   "admin_password_reset")
+_DOWNLOAD_SUFFIX = "_exported"
+
+
+def is_download(action: str) -> bool:
+    """An export: every action that ends in _exported (today users_exported; later exports join by name)."""
+    return (action or "").endswith(_DOWNLOAD_SUFFIX)
+
+
+def _is_download_sql():
+    return admin_action_logs.c.action.like("%\\_exported", escape="\\")
+
+
 async def list_logs(skip: int, limit: int, admin_email: Optional[str] = None, action: Optional[str] = None,
-                    user_email: Optional[str] = None) -> List[Dict[str, Any]]:
+                    user_email: Optional[str] = None,
+                    kind: Optional[Literal["changes", "sign_ins", "downloads"]] = None) -> List[Dict[str, Any]]:
     """Newest first. admin_email and action are exact (the e-mail ignoring case); user_email is a case-insensitive
-    substring, matched with strpos so a percent sign, underscore or backslash in it means itself."""
+    substring, matched with strpos so a percent sign, underscore or backslash in it means itself. kind: sign_ins =
+    SIGN_IN_ACTIONS, downloads = actions ending in _exported, changes = neither."""
     stmt = select(admin_action_logs)
+    if kind == "sign_ins":
+        stmt = stmt.where(admin_action_logs.c.action.in_(SIGN_IN_ACTIONS))
+    elif kind == "downloads":
+        stmt = stmt.where(_is_download_sql())
+    elif kind == "changes":
+        stmt = stmt.where(admin_action_logs.c.action.not_in(SIGN_IN_ACTIONS), ~_is_download_sql())
     if admin_email:
         stmt = stmt.where(func.lower(admin_action_logs.c.admin_email) == admin_email.lower())
     if action:

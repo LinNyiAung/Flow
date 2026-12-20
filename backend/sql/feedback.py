@@ -36,6 +36,15 @@ async def stats() -> Dict[str, Any]:
     return row or {"total": 0, "pending": 0, "reviewed": 0, "resolved": 0, "average_rating": None}
 
 
+async def pending_counts() -> Dict[str, int]:
+    """Feedback waiting for review: {"pending": all of it, "bugs": of those, the ones marked as bugs}."""
+    row = await fetch_one(select(
+        func.count().label("pending"),
+        func.count(case((feedback.c.category == "bug", 1))).label("bugs"),
+    ).where(feedback.c.status == "pending"))
+    return {"pending": int((row or {}).get("pending") or 0), "bugs": int((row or {}).get("bugs") or 0)}
+
+
 async def get_feedback(feedback_id: str) -> Optional[Dict[str, Any]]:
     rows = rows_to_docs(await fetch_all(select(feedback).where(feedback.c.id == feedback_id)))
     return rows[0] if rows else None
