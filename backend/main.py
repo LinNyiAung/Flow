@@ -84,6 +84,7 @@ from plans_admin_routes import requests_router as upgrade_requests_admin_router
 from assign_routes import router as assign_router
 from feedback_admin_routes import router as feedback_admin_router
 from renew_routes import router as renew_router
+from groups_routes import router as groups_router
 from plans_admin_routes import router as plans_admin_router
 from plans_routes import plan_error_handler, router as plans_router
 import app_control
@@ -142,6 +143,7 @@ app.include_router(upgrade_requests_admin_router)
 app.include_router(assign_router)
 app.include_router(feedback_admin_router)
 app.include_router(renew_router)
+app.include_router(groups_router)
 app.include_router(plans_router)
 app.include_router(app_control_admin_router)
 app.include_router(app_control_public_router)

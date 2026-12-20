@@ -1,7 +1,7 @@
 """The users list for write roles: how many people match, a CSV download of them, and actions on several ticked people
 at once. Registered before admin_router so `/users/export.csv` and `/users/count` are not taken by `/users/{user_id}`.
 The count and the CSV read the list's own filters (admin_routes.users_filters) and build their WHERE from the same
-sql.users._admin_conditions (through admin_count and admin_list).
+sql.users._admin_conditions (through admin_count and admin_list), a saved group's conditions included.
 See docs/superpowers/specs/2026-12-19-admin-step2-round-a-design.md (sections 6 and 7)."""
 import logging
 from datetime import UTC, date, datetime, time
@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 import admin_tags_routes
+import saved_groups_service
 import users_csv
 from admin_routes import apply_plan, users_filters
 from admin_utils import email_for, log_admin_action, require_admin_or_super
@@ -19,6 +20,7 @@ from plans.access import effective_plan, is_trial
 from plans.catalog import PLAN_RANK
 from renew_rule import add_months_yangon
 from sql import admin_tags as tags_db
+from sql import saved_groups as groups_db
 from sql import users as users_db
 from user_admin_routes import clean_message_text, send_person_message
 
@@ -35,8 +37,10 @@ _STATUS_REASONS = {400: "invalid", 404: "not_found", 409: "conflict"}
 @router.get("/count")
 async def count_users(f: Dict[str, Any] = Depends(users_filters), admin: dict = Depends(require_admin_or_super)):
     """How many people the list shows for these filters (the export pop-up says how many rows it will hold)."""
-    return {"count": await users_db.admin_count(f["search"], f["subscription_type"], f["status"], f["tag"],
-                                                datetime.now(UTC))}
+    now = datetime.now(UTC)
+    extra = await saved_groups_service.filter_conditions(f["group"], now)
+    return {"count": await users_db.admin_count(f["search"], f["subscription_type"], f["status"], f["tag"], now,
+                                                extra=extra)}
 
 
 @router.get("/export.csv")
@@ -46,8 +50,9 @@ async def export_users(f: Dict[str, Any] = Depends(users_filters),
     """The people the list shows for these filters (at most MAX_EXPORT_ROWS) as a CSV file. When more people match,
     the file holds the first MAX_EXPORT_ROWS and the response has `X-Truncated: 1`."""
     now = datetime.now(UTC)
+    extra = await saved_groups_service.filter_conditions(f["group"], now)
     rows = await users_db.admin_list(f["search"], f["subscription_type"], 0, users_csv.MAX_EXPORT_ROWS + 1, now, sort,
-                                     f["status"], exact_email=False, tag=f["tag"])
+                                     f["status"], exact_email=False, tag=f["tag"], extra=extra)
     truncated = len(rows) > users_csv.MAX_EXPORT_ROWS
     rows = rows[:users_csv.MAX_EXPORT_ROWS]
     role = admin.get("role")
@@ -59,8 +64,13 @@ async def export_users(f: Dict[str, Any] = Depends(users_filters),
     if f["tag"]:
         found = await tags_db.get(f["tag"])
         tag_name = found["name"] if found else f["tag"]
+    group_name = ""
+    if f["group"]:
+        group = await groups_db.get(f["group"])
+        group_name = group["name"] if group else f["group"]
     details = (f"{len(rows)} rows{' (cut at the limit)' if truncated else ''}; search={f['search'] or ''}, "
-               f"plan={f['subscription_type'] or ''}, status={f['status'] or ''}, tag={tag_name}, sort={sort}")
+               f"plan={f['subscription_type'] or ''}, status={f['status'] or ''}, tag={tag_name}, group={group_name}, "
+               f"sort={sort}")
     await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="users_exported",
                            details=details)
     headers = {"Content-Disposition": f'attachment; filename="{users_csv.export_filename(now)}"',

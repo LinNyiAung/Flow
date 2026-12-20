@@ -73,6 +73,7 @@ from sql import admin_tags as tags_db
 from sql import money as money_db
 from sql import broadcasts as broadcasts_db
 import broadcast_service
+import saved_groups_service
 from broadcast_service import EMPTY_AUDIENCE_ERROR
 from money_pricing import quote_payment
 from sql import feedback as feedback_db
@@ -695,11 +696,13 @@ def users_filters(
     subscription_type: Optional[SubscriptionType] = Query(None),
     status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status"),
     tag: Optional[str] = Query(None),
+    group: Optional[str] = Query(None),
 ) -> Dict[str, Optional[str]]:
     """The filters of the users list, as a dependency: the list, the matching-people count and the CSV download all
-    read them through this one, so a new filter is added once."""
+    read them through this one, so a new filter is added once. `group` is a saved group's id: each route turns it into
+    conditions with saved_groups_service.filter_conditions (404 group_not_found when it is gone)."""
     return {"search": search, "subscription_type": subscription_type.value if subscription_type else None,
-            "status": status_filter, "tag": tag}
+            "status": status_filter, "tag": tag, "group": group}
 
 
 @router.get("/users", response_model=List[UserListResponse])
@@ -714,9 +717,10 @@ async def get_all_users(
     rows (one query), whatever the page size."""
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
+    extra = await saved_groups_service.filter_conditions(f["group"], now)
     users = await users_db.admin_list(f["search"], f["subscription_type"], skip, limit, now,
                                       sort, f["status"], exact_email=current_admin.get("role") not in ("admin", "super_admin"),
-                                      tag=f["tag"])
+                                      tag=f["tag"], extra=extra)
     tags_by_user = await tags_db.tags_for_users([u["_id"] for u in users])  # one query for the page
 
     user_list = []

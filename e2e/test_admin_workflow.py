@@ -26,6 +26,14 @@ Sections (named on the command line, all by default):
     and linked to the new period, reopened when the plan change fails, refusals); the list rows' renew_as_before,
     quoted_price_mmk and price_now_mmk (null for a moderator); the quoted price stored on send and update; renew_as_before
     on /growth/ending with kyat for a super admin only. Plus prices are set for the section and put back after.
+  groups -- Saved groups (spec section 4, R9-R12): every field and op of a rule on the test's own people (made by API
+    and SQL, all with a wfl- tag so a check is restricted to them), through POST /api/admin/groups/preview and
+    saved_groups.conditions in-process; all rules must match; held people never match; a suspended person matches the
+    rules but is left out of saved_groups_service.audience; validation messages name the rule; create, the live count,
+    a name taken ignoring case, the 51st group, update and delete (logged with the name and the rule text), GET
+    /{id}/count with with_push; the Users list, /users/count and /users/export.csv with ?group= (moderator masking, the
+    export log names the group, a deleted group 404, combined with the plan filter); every route as moderator, admin,
+    super admin and unauthenticated.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -174,7 +182,7 @@ def _feedback(uid, status="pending", category="bug"):
 def _tag(c, h, name):
     """A tag made through POST /api/admin/tags (name should start with wfl-). Returns its id."""
     r = c.post("/api/admin/tags", headers=h, json={"name": name, "tone": "grey"})
-    if r.status_code != 200:
+    if r.status_code not in (200, 201):
         raise RuntimeError(f"_tag: POST /api/admin/tags {r.status_code} {r.text[:200]}")
     return r.json()["id"]
 
@@ -1496,6 +1504,559 @@ def section_renew():
         _cleanup(made_users, made_admins)
 
 
+# -------------------------------------------------------------------------------------------------------------- groups
+GROUPS_URL = "/api/admin/groups"
+MASK = "\u2022\u2022\u2022"
+G_KEYS = ("free_new", "trial2", "plus3", "plus20", "pro_life", "old40", "act_old", "act_chat", "ent2", "hit", "near",
+          "susp", "held", "expired")
+ITEM_KEYS = {"id", "name", "rules", "count", "last_used_at", "created_by_name", "updated_at", "scheduled_broadcasts"}
+
+
+def _rule(field, op, value=None):
+    return {"field": field, "op": op, "value": value}
+
+
+def _g_device(uid):
+    db.sql("INSERT INTO user_devices (id, user_id, token, session_expires_at) VALUES (%s, %s, %s, %s)",
+           str(uuid.uuid4()), uid, PREFIX + "token-" + uuid.uuid4().hex, datetime.now(UTC) + timedelta(days=30))
+
+
+def _g_counter(uid, feature, period, start, used):
+    db.sql("INSERT INTO usage_counters (user_id, feature, period, period_start, used) VALUES (%s, %s, %s, %s, %s)",
+           uid, feature, period, start, used)
+
+
+def _g_period_start(period, now, back=0):
+    """The first Yangon day of the week (Monday) / month holding `now`; `back` periods earlier."""
+    today = now.astimezone(YANGON).date()
+    if period == "week":
+        return today - timedelta(days=today.weekday() + 7 * back)
+    start = today.replace(day=1)
+    for _ in range(back):
+        start = (start - timedelta(days=1)).replace(day=1)
+    return start
+
+
+def _g_entry(c, person, at=None):
+    """An entry in the person's book through the API; with `at`, made to look created then."""
+    local = datetime.now(UTC).astimezone(YANGON).replace(tzinfo=None)
+    r = c.post("/api/transactions", headers=person["h"], json={
+        "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 1000,
+        "currency": "mmk", "date": local.isoformat(timespec="seconds"), "description": PREFIX + "entry"})
+    if r.status_code != 200:
+        raise RuntimeError(f"_g_entry: POST /api/transactions {r.status_code} {r.text[:200]}")
+    if at is not None:
+        db.sql("UPDATE transactions SET created_at = %s WHERE id = %s", at, r.json()["id"])
+
+
+def _g_tag_on(uid, tag_id):
+    db.sql("INSERT INTO user_tags (user_id, tag_id) VALUES (%s, %s)", uid, tag_id)
+
+
+def _groups_people(c, made, sh, families):
+    """The test's people, each tagged with the section's tag T, and a model of what each is (plan, end in days, joined
+    40 days ago, last active days ago, language, currency, tags, family, limits hit, entries, suspended, held).
+    Returns the context dict."""
+    now = datetime.now(UTC)
+    t_name = f"{PREFIX}g-{uuid.uuid4().hex[:8]}"
+    T = _tag(c, sh, t_name)
+    X = _tag(c, sh, f"{PREFIX}gx-{uuid.uuid4().hex[:8]}")
+    D = _tag(c, sh, f"{PREFIX}gd-{uuid.uuid4().hex[:8]}")
+    P = {k: _person(c, made, f"{PREFIX}g-{k.replace('_', '-')}") for k in G_KEYS}
+    M = {k: {"plan": "free", "ends": None, "old": False, "active": None, "lang": "en", "cur": "usd", "tags": {T},
+             "family": False, "hit": set(), "entries": 0, "susp": False, "held": False} for k in G_KEYS}
+    for k in G_KEYS:
+        db.sql("UPDATE users SET language = 'en', default_currency = 'usd' WHERE id = %s", P[k]["id"])
+        _g_tag_on(P[k]["id"], T)
+    # Plans (by SQL): a trial ending in 2 days, Plus ending in 3 and 20 days, lifetime Pro, a Plus that ended.
+    _period(P["trial2"]["id"], "plus", "trial", now - timedelta(days=1), now + timedelta(days=2))
+    _period(P["plus3"]["id"], "plus", "admin", now - timedelta(days=10), now + timedelta(days=3))
+    _period(P["plus20"]["id"], "plus", "admin", now - timedelta(days=10), now + timedelta(days=20))
+    _period(P["pro_life"]["id"], "pro", "admin", now - timedelta(days=10), None)
+    _period(P["expired"]["id"], "plus", "admin", now - timedelta(days=40), now - timedelta(days=5))
+    M["trial2"].update(plan="trial", ends=2)
+    M["plus3"].update(plan="plus", ends=3)
+    M["plus20"].update(plan="plus", ends=20)
+    M["pro_life"].update(plan="pro")
+    # Joined 40 days ago, Myanmar, kyat, tag X.
+    db.sql("UPDATE users SET created_at = %s, language = 'my', default_currency = 'mmk' WHERE id = %s",
+           now - timedelta(days=40), P["old40"]["id"])
+    M["old40"].update(old=True, lang="my", cur="mmk")
+    for k in ("old40", "plus3"):
+        _g_tag_on(P[k]["id"], X)
+        M[k]["tags"].add(X)
+    _g_tag_on(P["plus3"]["id"], D)  # D is deleted below: it then matches nobody
+    # Activity: an entry 10 days ago; a chat yesterday; two entries now. The entries' counter rows are removed so the
+    # only counters are the ones set below.
+    _g_entry(c, P["act_old"], now - timedelta(days=10))
+    M["act_old"].update(active=10, entries=1)
+    _g_entry(c, P["ent2"])
+    _g_entry(c, P["ent2"])
+    M["ent2"].update(active=0, entries=2)
+    db.sql("DELETE FROM usage_counters WHERE user_id = ANY(%s)", [P["act_old"]["id"], P["ent2"]["id"]])
+    book = db.sql("SELECT id FROM books WHERE person_id = %s", P["act_chat"]["id"])[0]["id"]
+    db.sql("INSERT INTO chat_sessions (id, user_id, book_id, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)",
+           str(uuid.uuid4()), P["act_chat"]["id"], book, now - timedelta(days=1), now - timedelta(days=1))
+    M["act_chat"].update(active=1)
+    # A family (by SQL, as test_admin_growth's per-plan seed): ent2 an active account member; act_chat a former one.
+    fam = str(uuid.uuid4())
+    db.sql("INSERT INTO families (id, name) VALUES (%s, %s)", fam, PREFIX + "family")
+    families.append(fam)
+    db.sql("INSERT INTO books (id, kind, family_id) VALUES (%s, 'family', %s)", str(uuid.uuid4()), fam)
+    db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role, status) "
+           "VALUES (%s, %s, %s, 'g owner', 'account', 'owner', 'active')", str(uuid.uuid4()), fam, P["ent2"]["id"])
+    db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role, status, left_at) "
+           "VALUES (%s, %s, %s, 'g former', 'account', 'member', 'former', %s)", str(uuid.uuid4()), fam,
+           P["act_chat"]["id"], now)
+    M["ent2"]["family"] = True
+    # Limits: a Free person at the quota of a counted Free feature this Yangon period; one a use short (and at the quota
+    # in the period before); Plus at Free's quota (in only if Plus's own quota is no higher).
+    snap = c.get(PLANS_URL, headers=sh).json()["plans"]
+    free_l = snap["free"]["limits"]
+    counted = [f for f, lim in free_l.items() if lim["mode"] == "counted" and (lim["quota"] or 0) >= 1]
+    feat = "chat" if "chat" in counted else (counted[0] if counted else None)
+    if feat is not None:
+        lim = free_l[feat]
+        _g_counter(P["hit"]["id"], feat, lim["period"], _g_period_start(lim["period"], now), lim["quota"])
+        M["hit"]["hit"].add(feat)
+        _g_counter(P["near"]["id"], feat, lim["period"], _g_period_start(lim["period"], now), lim["quota"] - 1)
+        _g_counter(P["near"]["id"], feat, lim["period"], _g_period_start(lim["period"], now, back=1), lim["quota"])
+        _g_counter(P["plus3"]["id"], feat, lim["period"], _g_period_start(lim["period"], now), lim["quota"])
+        plus_l = snap["plus"]["limits"][feat]
+        if plus_l["mode"] == "counted" and plus_l["period"] == lim["period"] and plus_l["quota"] <= lim["quota"]:
+            M["plus3"]["hit"].add(feat)
+    # Suspended; held; devices.
+    db.sql("UPDATE users SET suspended_at = %s, suspended_reason = 'wfl' WHERE id = %s", now, P["susp"]["id"])
+    M["susp"]["susp"] = True
+    db.sql("UPDATE users SET deleted_at = %s WHERE id = %s", now, P["held"]["id"])
+    M["held"]["held"] = True
+    for k in ("free_new", "susp", "plus3"):
+        _g_device(P[k]["id"])
+    r = c.delete(f"/api/admin/tags/{D}", headers=sh)
+    if r.status_code != 200:
+        raise RuntimeError(f"_groups_people: deleting tag D {r.status_code} {r.text[:200]}")
+    return {"P": P, "M": M, "T": T, "t_name": t_name, "X": X, "D": D, "feat": feat,
+            "trule": _rule("tag", "has", T)}
+
+
+def _g_keys(ctx, ids):
+    by_id = {p["id"]: k for k, p in ctx["P"].items()}
+    return {by_id[i] for i in ids if i in by_id}
+
+
+def _g_expect(ctx, pred):
+    return {k for k, m in ctx["M"].items() if not m["held"] and pred(m)}
+
+
+def _preview(c, h, rules):
+    return c.post(GROUPS_URL + "/preview", headers=h, json={"rules": rules})
+
+
+_PLAN_IS = {"free": lambda m: m["plan"] == "free", "trial": lambda m: m["plan"] == "trial",
+            "plus": lambda m: m["plan"] == "plus", "pro": lambda m: m["plan"] == "pro",
+            "paid": lambda m: m["plan"] in ("plus", "pro")}
+
+
+def _groups_cases(ctx):
+    """[(label, rules without the T rule, the keys that must match)]."""
+    e = lambda pred: _g_expect(ctx, pred)  # noqa: E731
+    X, D, feat = ctx["X"], ctx["D"], ctx["feat"]
+    cases = []
+    for v, pred in _PLAN_IS.items():
+        cases.append((f"plan is {v}", [_rule("plan", "is", v)], e(pred)))
+        cases.append((f"plan is_not {v}", [_rule("plan", "is_not", v)], e(lambda m, p=pred: not p(m))))
+    cases += [
+        ("plan_ends within_days 7 (Plus in 3 days and a trial in 2 days in; Plus in 20 days, lifetime, ended out)",
+         [_rule("plan_ends", "within_days", 7)], e(lambda m: m["ends"] is not None and m["ends"] <= 7)),
+        ("plan_ends within_days 90", [_rule("plan_ends", "within_days", 90)], e(lambda m: m["ends"] is not None)),
+        ("joined within_days 30", [_rule("joined", "within_days", 30)], e(lambda m: not m["old"])),
+        ("joined more_than_days 30 (back-dated 40 days)", [_rule("joined", "more_than_days", 30)], e(lambda m: m["old"])),
+        ("last_active within_days 7 (entries now, a chat yesterday)", [_rule("last_active", "within_days", 7)],
+         e(lambda m: m["active"] is not None and m["active"] <= 7)),
+        ("last_active more_than_days 7 (an entry 10 days ago)", [_rule("last_active", "more_than_days", 7)],
+         e(lambda m: m["active"] is not None and m["active"] > 7)),
+        ("last_active never", [_rule("last_active", "never")], e(lambda m: m["active"] is None)),
+        ("language is my", [_rule("language", "is", "my")], e(lambda m: m["lang"] == "my")),
+        ("language is en", [_rule("language", "is", "en")], e(lambda m: m["lang"] == "en")),
+        ("currency is mmk", [_rule("currency", "is", "mmk")], e(lambda m: m["cur"] == "mmk")),
+        ("currency is MMK (normalised)", [_rule("currency", "is", "MMK")], e(lambda m: m["cur"] == "mmk")),
+        ("tag has X", [_rule("tag", "has", X)], e(lambda m: X in m["tags"])),
+        ("tag has_not X", [_rule("tag", "has_not", X)], e(lambda m: X not in m["tags"])),
+        ("tag has <a deleted tag> matches nobody", [_rule("tag", "has", D)], set()),
+        ("tag has_not <a deleted tag> matches everybody", [_rule("tag", "has_not", D)], e(lambda m: True)),
+        ("family in_one (an active account member; a former one is out)", [_rule("family", "in_one")],
+         e(lambda m: m["family"])),
+        ("family in_none", [_rule("family", "in_none")], e(lambda m: not m["family"])),
+        ("entries at_least 2", [_rule("entries", "at_least", 2)], e(lambda m: m["entries"] >= 2)),
+        ("entries fewer_than 2", [_rule("entries", "fewer_than", 2)], e(lambda m: m["entries"] < 2)),
+        ("entries at_least 1", [_rule("entries", "at_least", 1)], e(lambda m: m["entries"] >= 1)),
+        ("entries at_least 0 (everybody)", [_rule("entries", "at_least", 0)], e(lambda m: True)),
+        ("two rules narrow: plan is paid and plan_ends within_days 7 (the trial is out)",
+         [_rule("plan", "is", "paid"), _rule("plan_ends", "within_days", 7)],
+         e(lambda m: m["plan"] in ("plus", "pro") and m["ends"] is not None and m["ends"] <= 7)),
+        ("two rules narrow: language is my and joined more_than_days 30",
+         [_rule("language", "is", "my"), _rule("joined", "more_than_days", 30)],
+         e(lambda m: m["lang"] == "my" and m["old"])),
+        ("two rules that exclude each other match nobody",
+         [_rule("language", "is", "my"), _rule("joined", "within_days", 30)], set()),
+    ]
+    if feat is not None:
+        other = next(f for f in ("reports", "insight_custom", "chat_advanced", "budget_suggestion") if f != feat)
+        cases += [
+            ("hit_limit this_period any (at the quota this period; a use short or last period's is out)",
+             [_rule("hit_limit", "this_period", "any")], e(lambda m: bool(m["hit"]))),
+            (f"hit_limit this_period {feat}", [_rule("hit_limit", "this_period", feat)], e(lambda m: feat in m["hit"])),
+            (f"hit_limit this_period {other} (no one at it)", [_rule("hit_limit", "this_period", other)],
+             e(lambda m: other in m["hit"])),
+            ("hit_limit any and plan is free", [_rule("hit_limit", "this_period", "any"), _rule("plan", "is", "free")],
+             e(lambda m: bool(m["hit"]) and m["plan"] == "free")),
+        ]
+    else:
+        print("[INFO] groups: no counted Free feature with a quota on the stub; hit_limit cases skipped", flush=True)
+    return cases
+
+
+def _groups_fields(c, sh, ctx):
+    P, trule = ctx["P"], ctx["trule"]
+    cases = _groups_cases(ctx)
+    held_seen = False
+    for label, rules, want in cases:
+        r = _preview(c, sh, rules + [trule])
+        body = r.json() if r.status_code == 200 else {}
+        ids = [s.get("id") for s in body.get("sample", [])]
+        held_seen = held_seen or P["held"]["id"] in ids
+        got = _g_keys(ctx, ids)
+        check(r.status_code == 200 and got == want and body.get("count") == len(want),
+              f"groups: preview -- {label}",
+              f"{r.status_code} got {sorted(got)} want {sorted(want)} count {body.get('count')} {r.text[:200]}")
+    check(not held_seen, "groups: a held person never matches (preview)")
+
+    free_rules = [trule, _rule("plan", "is", "free")]
+
+    async def go():
+        import currency_list
+        import saved_groups
+        import saved_groups_service
+        from plans import store
+        from sql import users as users_db
+        await store.load()
+        await currency_list.load()
+        now = datetime.now(UTC)
+        sets = {}
+        for label, rules, _ in cases:
+            sets[label] = set(await users_db.user_ids(*saved_groups.conditions(saved_groups.validate(rules + [trule]),
+                                                                                 now)))
+        free = set(await users_db.user_ids(*saved_groups.conditions(saved_groups.validate(free_rules), now)))
+        aud = set(await users_db.user_ids(*saved_groups_service.audience(saved_groups.validate(free_rules), now)))
+        return sets, free, aud
+
+    sets, free, aud = _backend_async(go)
+    for label, _, want in cases:
+        got = _g_keys(ctx, sets[label])
+        check(got == want, f"groups: saved_groups.conditions in-process -- {label}",
+              f"got {sorted(got)} want {sorted(want)}")
+    check(not any(P["held"]["id"] in s for s in sets.values()), "groups: a held person never matches (in-process)")
+    free_k, aud_k = _g_keys(ctx, free), _g_keys(ctx, aud)
+    check("susp" in free_k and "susp" not in aud_k and "free_new" in aud_k and aud_k == free_k - {"susp"},
+          "groups: a suspended person matches the rules (as on the Users list) but not audience(...)",
+          f"conditions {sorted(free_k)} audience {sorted(aud_k)}")
+
+
+def _groups_inprocess_rules(ctx):
+    """validate's messages and normalising, rule_text and the module's numbers, in-process."""
+    import saved_groups
+    check((saved_groups.MAX_RULES, saved_groups.MAX_GROUPS, saved_groups.NAME_MAX) == (10, 50, 60),
+          "groups: MAX_RULES 10, MAX_GROUPS 50, NAME_MAX 60")
+    check(set(saved_groups.FIELDS) == {"plan", "plan_ends", "joined", "last_active", "language", "currency", "tag",
+                                       "family", "hit_limit", "entries"}, "groups: FIELDS is the spec's ten fields",
+          str(sorted(saved_groups.FIELDS)))
+    text = saved_groups.rule_text([_rule("plan", "is", "plus"), _rule("plan_ends", "within_days", 7)], {})
+    check(text == "Plan is Plus \u00b7 ends within 7 days", "groups: rule_text -- 'Plan is Plus · ends within 7 days'",
+          text)
+    text = saved_groups.rule_text([_rule("tag", "has", "t1"), _rule("tag", "has_not", "gone"),
+                                   _rule("last_active", "never"), _rule("entries", "at_least", 10)], {"t1": "VIP"})
+    check("VIP" in text and "deleted tag" in text and text.startswith("Tag is VIP"),
+          "groups: rule_text names tags and says when one is deleted", text)
+    norm = saved_groups.validate([{"field": "currency", "op": "is", "value": " MMK "}, {"field": "family", "op": "in_one"}])
+    check(norm == [_rule("currency", "is", "mmk"), _rule("family", "in_one", None)],
+          "groups: validate normalises (code lowercased, a missing value is null)", str(norm))
+    try:
+        saved_groups.validate([_rule("plan", "is", "plus"), _rule("joined", "within_days", 0)])
+        msg = None
+    except ValueError as e:
+        msg = str(e)
+    check(msg == "Rule 2: joined within_days must be a whole number from 1 to 3650",
+          "groups: validate's message names the rule ('Rule 2: joined within_days must be a whole number from 1 to "
+          "3650')", str(msg))
+
+
+def _groups_validation(c, sh, ctx):
+    trule = ctx["trule"]
+    for label, rules, want_rule in (
+            ("no rules", [], None),
+            ("11 rules", [trule] * 11, None),
+            ("an unknown field", [trule, {"field": "phone", "op": "is", "value": "android"}], 2),
+            ("an op of another field", [trule, _rule("plan", "within_days", 7)], 2),
+            ("plan_ends within_days 0", [trule, _rule("plan_ends", "within_days", 0)], 2),
+            ("plan_ends within_days 91", [trule, _rule("plan_ends", "within_days", 91)], 2),
+            ("entries at_least -1", [trule, _rule("entries", "at_least", -1)], 2),
+            ("entries at_least 1,000,001", [trule, _rule("entries", "at_least", 1_000_001)], 2),
+            ("joined within_days 7.5", [trule, _rule("joined", "within_days", 7.5)], 2),
+            ("joined within_days true", [trule, _rule("joined", "within_days", True)], 2),
+            ("an unknown currency", [trule, _rule("currency", "is", "zzz")], 2),
+            ("plan is gold", [trule, _rule("plan", "is", "gold")], 2),
+            ("language is fr", [trule, _rule("language", "is", "fr")], 2),
+            ("hit_limit of no feature", [trule, _rule("hit_limit", "this_period", "voice")], 2),
+            ("a tag rule with no tag", [trule, _rule("tag", "has", "")], 2),
+            ("a rule that is not an object", [trule, "plan is plus"], 2),
+            ("rules not a list", None, None)):
+        body = {"rules": rules} if rules is not None else {"rules": "plan is plus"}
+        r = _preview(c, sh, body["rules"])
+        detail = r.json().get("detail") if r.status_code == 422 else None
+        msg = detail.get("message", "") if isinstance(detail, dict) else str(detail)
+        ok = r.status_code == 422
+        if want_rule is not None:
+            ok = ok and _code(r) == "invalid_rules" and f"Rule {want_rule}" in msg
+        elif rules is not None:
+            ok = ok and _code(r) == "invalid_rules" and "1 to 10" in msg
+        check(ok, f"groups: preview refuses {label} (422{', the message names rule ' + str(want_rule) if want_rule else ''})",
+              f"{r.status_code} {r.text[:200]}")
+    r = _preview(c, sh, [trule] + [_rule("plan_ends", "within_days", 90)] * 9)
+    check(r.status_code == 200, "groups: 10 rules and plan_ends within_days 90 are taken", f"{r.status_code} {r.text[:200]}")
+    r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "bad", "rules": [trule, _rule("entries", "at_least", -1)]})
+    check(r.status_code == 422 and _code(r) == "invalid_rules", "groups: POST refuses bad rules with the same 422",
+          f"{r.status_code} {r.text[:200]}")
+    for label, name in (("blank", "   "), ("61 characters", PREFIX + "x" * 57)):
+        r = c.post(GROUPS_URL, headers=sh, json={"name": name, "rules": [trule]})
+        check(r.status_code == 422, f"groups: POST refuses a {label} name", f"{r.status_code} {r.text[:200]}")
+    r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "extra", "rules": [trule], "people": ["x"]})
+    check(r.status_code == 422, "groups: POST refuses an unknown key (no stored list of people)", f"{r.status_code}")
+    _groups_inprocess_rules(ctx)
+
+
+def _g_item(c, h, gid):
+    r = c.get(GROUPS_URL, headers=h)
+    return next((x for x in r.json().get("items", []) if x.get("id") == gid), None) if r.status_code == 200 else None
+
+
+def _groups_crud(c, made, sh, adm_h, mod_h, sid, aid, ctx):
+    import saved_groups
+    P, M, trule, t_name = ctx["P"], ctx["M"], ctx["trule"], ctx["t_name"]
+    rules = [trule, _rule("plan", "is", "plus"), _rule("plan_ends", "within_days", 7)]
+    r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "plus-ending", "rules": rules})
+    item = r.json() if r.status_code == 201 else {}
+    gid = item.get("id")
+    want = _g_expect(ctx, lambda m: m["plan"] == "plus" and m["ends"] is not None and m["ends"] <= 7)
+    check(r.status_code == 201 and set(item) == ITEM_KEYS and item.get("name") == PREFIX + "plus-ending"
+          and item.get("rules") == rules and item.get("count") == len(want) and item.get("last_used_at") is None
+          and item.get("scheduled_broadcasts") == 0 and item.get("created_by_name") == _admin_name(sid)
+          and item.get("updated_at"),
+          "groups: create wfl-plus-ending -> 201, the item with its live count and who made it",
+          f"{r.status_code} {r.text[:300]}")
+    rows = db.sql("SELECT * FROM saved_groups WHERE id = %s", gid) if gid else []
+    check(len(rows) == 1 and rows[0]["rules"] == rules and rows[0]["created_by_id"] == sid,
+          "groups: the row stores the rules (never a list of people)", str(rows)[:300])
+    text = saved_groups.rule_text(rules, {ctx["T"]: t_name})
+    logs = _logs(sid, "group_created")
+    check(len(logs) == 1 and logs[0]["details"] == f"{PREFIX}plus-ending: {text}" and "ends within 7 days" in text,
+          "groups: create is logged with the name and the rule text", str([x["details"] for x in logs]))
+    # Live count: a new matching person.
+    new = _person(c, made, f"{PREFIX}g-new")
+    P["new"] = new
+    M["new"] = {"plan": "plus", "ends": 4, "old": False, "active": None, "lang": "en", "cur": "usd",
+                "tags": {ctx["T"]}, "family": False, "hit": set(), "entries": 0, "susp": False, "held": False}
+    db.sql("UPDATE users SET language = 'en', default_currency = 'usd' WHERE id = %s", new["id"])
+    _g_tag_on(new["id"], ctx["T"])
+    now = datetime.now(UTC)
+    _period(new["id"], "plus", "admin", now - timedelta(days=5), now + timedelta(days=4))
+    item2 = _g_item(c, sh, gid) or {}
+    check(item2.get("count") == len(want) + 1, "groups: counts are live (one more matching person -> one more)",
+          f"{item.get('count')} -> {item2.get('count')}")
+    r = c.post(GROUPS_URL, headers=adm_h, json={"name": "WFL-PLUS-ENDING", "rules": rules})
+    check(r.status_code == 409 and _code(r) == "group_exists", "groups: a name taken ignoring case -> 409 group_exists",
+          f"{r.status_code} {r.text[:200]}")
+    # An admin may create; a rename onto a taken name is refused.
+    r = c.post(GROUPS_URL, headers=adm_h, json={"name": PREFIX + "other", "rules": [trule]})
+    other = r.json().get("id") if r.status_code == 201 else None
+    check(r.status_code == 201, "groups: an admin creates a group", f"{r.status_code} {r.text[:200]}")
+    r = c.put(f"{GROUPS_URL}/{other}", headers=adm_h, json={"name": "wfl-PLUS-ending", "rules": [trule]})
+    check(r.status_code == 409 and _code(r) == "group_exists", "groups: renaming onto a taken name -> 409 group_exists",
+          f"{r.status_code} {r.text[:200]}")
+    # Update.
+    rules14 = [trule, _rule("plan", "is", "plus"), _rule("plan_ends", "within_days", 14)]
+    r = c.put(f"{GROUPS_URL}/{gid}", headers=adm_h, json={"name": f"  {PREFIX}plus-ending  ", "rules": rules14})
+    up = r.json() if r.status_code == 200 else {}
+    want14 = _g_expect(ctx, lambda m: m["plan"] == "plus" and m["ends"] is not None and m["ends"] <= 14)
+    check(r.status_code == 200 and up.get("name") == PREFIX + "plus-ending" and up.get("rules") == rules14
+          and up.get("count") == len(want14) and set(up) == ITEM_KEYS,
+          "groups: update -> 200 with the new rules and count (the name stripped)", f"{r.status_code} {r.text[:300]}")
+    row = db.sql("SELECT updated_by_email FROM saved_groups WHERE id = %s", gid)
+    adm_email = db.sql("SELECT email FROM admins WHERE id = %s", aid)[0]["email"]
+    check(row and row[0]["updated_by_email"] == adm_email, "groups: update records who changed it", str(row))
+    logs = _logs(aid, "group_updated")
+    check(len(logs) == 1 and logs[0]["details"].startswith(f"{PREFIX}plus-ending: ")
+          and "ends within 14 days" in logs[0]["details"] and t_name in logs[0]["details"],
+          "groups: update is logged with the name and the new rule text", str([x["details"] for x in logs]))
+    r = c.put(f"{GROUPS_URL}/no-such-group", headers=adm_h, json={"name": PREFIX + "x", "rules": [trule]})
+    check(r.status_code == 404 and _code(r) == "group_not_found", "groups: update of an unknown group -> 404",
+          f"{r.status_code} {r.text[:200]}")
+    # GET /{id}/count: with_push counts only people with a device (plus3 has one).
+    for who, h in (("super admin", sh), ("moderator", mod_h)):
+        r = c.get(f"{GROUPS_URL}/{gid}/count", headers=h)
+        push = {k for k in want14 if k in ("free_new", "susp", "plus3")}
+        check(r.status_code == 200 and r.json() == {"count": len(want14), "with_push": len(push)},
+              f"groups: GET /{{id}}/count as {who} -> count and with_push (only people with a device)",
+              f"{r.status_code} {r.text[:200]} want {len(want14)} / {len(push)}")
+    # The 51st group.
+    total = db.sql("SELECT count(*) AS n FROM saved_groups")[0]["n"]
+    ours = db.sql("SELECT count(*) AS n FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")[0]["n"]
+    if total - ours >= 50:
+        print(f"[INFO] groups: the stub already has {total - ours} saved groups not of this suite; 51st check skipped",
+              flush=True)
+    else:
+        for i in range(max(0, 50 - total)):
+            db.sql("INSERT INTO saved_groups (id, name, rules, created_by_email) VALUES (%s, %s, %s::jsonb, %s)",
+                   str(uuid.uuid4()), f"{PREFIX}seed-{i:02d}", json.dumps([trule]), PREFIX + "seed@example.com")
+        r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "fifty-one", "rules": [trule]})
+        check(r.status_code == 409 and _code(r) == "too_many_groups", "groups: the 51st group -> 409 too_many_groups",
+              f"{r.status_code} {r.text[:200]}")
+        r = c.get(GROUPS_URL, headers=mod_h)
+        check(r.status_code == 200 and len(r.json().get("items", [])) == max(50, total), "groups: GET lists every group",
+              f"{r.status_code} {len(r.json().get('items', [])) if r.status_code == 200 else r.text[:200]}")
+        db.sql("DELETE FROM saved_groups WHERE name LIKE %s", PREFIX + "seed-%")
+    # Delete.
+    r = c.delete(f"{GROUPS_URL}/{gid}", headers=adm_h)
+    check(r.status_code == 200 and not db.sql("SELECT id FROM saved_groups WHERE id = %s", gid),
+          "groups: delete -> 200 and the row is gone", f"{r.status_code} {r.text[:200]}")
+    logs = _logs(aid, "group_deleted")
+    check(len(logs) == 1 and logs[0]["details"].startswith(f"{PREFIX}plus-ending: ")
+          and "ends within 14 days" in logs[0]["details"],
+          "groups: delete is logged with the name and the rule text", str([x["details"] for x in logs]))
+    for label, resp in (("GET /{id}/count", c.get(f"{GROUPS_URL}/{gid}/count", headers=sh)),
+                        ("DELETE again", c.delete(f"{GROUPS_URL}/{gid}", headers=sh)),
+                        ("PUT", c.put(f"{GROUPS_URL}/{gid}", headers=sh, json={"name": PREFIX + "x", "rules": [trule]}))):
+        check(resp.status_code == 404 and _code(resp) == "group_not_found", f"groups: a deleted group -> 404 on {label}",
+              f"{resp.status_code} {resp.text[:200]}")
+    if other:
+        c.delete(f"{GROUPS_URL}/{other}", headers=sh)
+
+
+def _csv_emails(text):
+    import csv
+    import io
+    return {row["Email"] for row in csv.DictReader(io.StringIO(text))}
+
+
+def _groups_users(c, sh, mod_h, sid, ctx):
+    P, trule = ctx["P"], ctx["trule"]
+    r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "g-users", "rules": [trule, _rule("plan", "is", "free")]})
+    gid = r.json().get("id") if r.status_code == 201 else None
+    check(gid is not None, "groups: the Users-list group is made", f"{r.status_code} {r.text[:200]}")
+    want = _g_expect(ctx, lambda m: m["plan"] == "free")
+    check("susp" in want, "groups: (the free group holds the suspended person)")
+    r = c.get("/api/admin/users", headers=mod_h, params={"group": gid, "search": PREFIX + "g-", "limit": 100})
+    rows = r.json() if r.status_code == 200 else []
+    got = _g_keys(ctx, [x["id"] for x in rows])
+    check(r.status_code == 200 and got == want, "groups: GET /users?group= as moderator lists exactly the matching "
+          "people (the suspended one too, never the held one)", f"{r.status_code} got {sorted(got)} want {sorted(want)}")
+    check(rows and all(MASK in (x.get("email") or "") for x in rows), "groups: ... with masked emails",
+          str([x.get("email") for x in rows][:3]))
+    r = c.get("/api/admin/users/count", headers=sh, params={"group": gid})
+    check(r.status_code == 200 and r.json().get("count") == len(want), "groups: /users/count?group= agrees",
+          f"{r.status_code} {r.text[:200]} want {len(want)}")
+    r = c.get("/api/admin/users/export.csv", headers=sh, params={"group": gid})
+    emails = _csv_emails(r.content.decode("utf-8-sig")) if r.status_code == 200 else set()
+    check(r.status_code == 200 and emails == {P[k]["email"] for k in want},
+          "groups: /users/export.csv?group= holds exactly the matching people", f"{r.status_code} {len(emails)}")
+    logs = _logs(sid, "users_exported")
+    check(logs and f"group={PREFIX}g-users" in logs[-1]["details"], "groups: the export log names the group",
+          str([x["details"] for x in logs]))
+    r = c.get(f"{GROUPS_URL}/{gid}/count", headers=sh)
+    check(r.status_code == 200 and r.json() == {"count": len(want), "with_push": 1},
+          "groups: with_push leaves out a suspended person with a device", f"{r.status_code} {r.text[:200]}")
+    # Combined with the plan filter (the list's own Plus filter counts trials as Plus).
+    r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "g-all", "rules": [trule]})
+    gall = r.json().get("id") if r.status_code == 201 else None
+    want_plus = _g_expect(ctx, lambda m: m["plan"] in ("plus", "trial"))
+    r = c.get("/api/admin/users", headers=sh, params={"group": gall, "subscription_type": "plus", "limit": 100})
+    got = _g_keys(ctx, [x["id"] for x in r.json()]) if r.status_code == 200 else set()
+    r2 = c.get("/api/admin/users/count", headers=sh, params={"group": gall, "subscription_type": "plus"})
+    r3 = c.get("/api/admin/users/count", headers=sh, params={"group": gall})
+    check(r.status_code == 200 and got == want_plus and r2.json().get("count") == len(want_plus)
+          and r3.json().get("count") == len(_g_expect(ctx, lambda m: True)),
+          "groups: group combined with subscription_type narrows (list and count)",
+          f"got {sorted(got)} want {sorted(want_plus)} {r2.text[:100]} {r3.text[:100]}")
+    # A deleted group: 404 on all three.
+    c.delete(f"{GROUPS_URL}/{gid}", headers=sh)
+    for label, url, h in (("/users", "/api/admin/users", mod_h), ("/users/count", "/api/admin/users/count", sh),
+                          ("/users/export.csv", "/api/admin/users/export.csv", sh)):
+        r = c.get(url, headers=h, params={"group": gid})
+        check(r.status_code == 404 and _code(r) == "group_not_found",
+              f"groups: {label}?group=<deleted> -> 404 group_not_found", f"{r.status_code} {r.text[:200]}")
+    if gall:
+        c.delete(f"{GROUPS_URL}/{gall}", headers=sh)
+
+
+def _groups_roles(c, sh, adm_h, mod_h, ctx):
+    P, trule = ctx["P"], ctx["trule"]
+    r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "g-roles", "rules": [trule]})
+    gid = r.json().get("id") if r.status_code == 201 else "missing"
+    body = {"name": PREFIX + "g-roles2", "rules": [trule]}
+    calls = {
+        "GET": lambda h: c.get(GROUPS_URL, headers=h),
+        "POST": lambda h: c.post(GROUPS_URL, headers=h, json=body),
+        "PUT": lambda h: c.put(f"{GROUPS_URL}/{gid}", headers=h, json=body),
+        "preview": lambda h: _preview(c, h, [trule]),
+        "count": lambda h: c.get(f"{GROUPS_URL}/{gid}/count", headers=h),
+        "DELETE": lambda h: c.delete(f"{GROUPS_URL}/{gid}", headers=h),
+    }
+    for name, call in calls.items():
+        want = 200 if name in ("GET", "count") else 403
+        r = call(mod_h)
+        check(r.status_code == want, f"groups: {name} as moderator -> {want}", f"{r.status_code} {r.text[:150]}")
+        r = call({})
+        check(r.status_code == 401, f"groups: {name} unauthenticated -> 401", f"{r.status_code}")
+    r = _preview(c, adm_h, [trule, _rule("plan", "is", "plus")])
+    sample = r.json().get("sample", []) if r.status_code == 200 else []
+    by_id = {s["id"]: s for s in sample}
+    plus3 = by_id.get(P["plus3"]["id"], {})
+    check(r.status_code == 200 and plus3.get("email") == P["plus3"]["email"] and plus3.get("name")
+          and all(set(s) == {"id", "name", "email"} for s in sample),
+          "groups: preview as admin -> sample of {id, name, email} with full emails (through email_for)",
+          f"{r.status_code} {str(sample)[:200]}")
+    r = c.get(GROUPS_URL, headers=mod_h)
+    item = next((x for x in r.json().get("items", []) if x.get("id") == gid), {}) if r.status_code == 200 else {}
+    check(set(item) == ITEM_KEYS and "@" not in json.dumps(item), "groups: a moderator's list has no emails",
+          str(item)[:200])
+    c.delete(f"{GROUPS_URL}/{gid}", headers=sh)
+
+
+def section_groups():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins, families = [], [], []
+    try:
+        db.sql("DELETE FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")  # a failed run's leftovers
+        sh, sid, _ = _admin(c, "super_admin")
+        adm_h, aid, _ = _admin(c, "admin")
+        mod_h, mid, _ = _admin(c, "moderator")
+        made_admins += [sid, aid, mid]
+        ctx = _groups_people(c, made_users, sh, families)
+        for step in (lambda: _groups_fields(c, sh, ctx),
+                     lambda: _groups_validation(c, sh, ctx),
+                     lambda: _groups_crud(c, made_users, sh, adm_h, mod_h, sid, aid, ctx),
+                     lambda: _groups_users(c, sh, mod_h, sid, ctx),
+                     lambda: _groups_roles(c, sh, adm_h, mod_h, ctx)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "groups: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made_users, made_admins)
+        if families:
+            db.sql("DELETE FROM families WHERE id = ANY(%s)", families)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     """Nothing this suite makes is left. Scoped to its own marks: the wfl- prefix (people's and admins' emails, the log
@@ -1526,7 +2087,7 @@ def section_clean():
 
 
 SECTIONS = {"schema": section_schema, "assign": section_assign, "feedback": section_feedback, "renew": section_renew,
-            "clean": section_clean}
+            "groups": section_groups, "clean": section_clean}
 
 
 def main():
