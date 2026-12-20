@@ -52,8 +52,10 @@ REMIND_AFTER = timedelta(hours=6)
 RESEND_AFTER = timedelta(hours=1)
 MAX_MESSAGES = 10
 BROADCAST_WINDOW = timedelta(hours=24)
-DISK_PCT = 90
+DISK_PCT = 90  # a problem at 90% or more used
+DISK_FIXED_PCT = 85  # fixed only below 85%: usage moving around 90% doesn't send a Problem / Fixed pair each time
 EMAIL_FAILURES = 3
+WELL_STATES = ("working", "unused")  # AI provider states that mean "not broken" (an aged-out error is not news)
 COST_MIN_USD = 1.0
 COST_FACTOR = 2.0
 COST_DAYS = 7
@@ -142,7 +144,10 @@ async def _ai_provider_failing(now: datetime, ctx: Dict[str, Any]) -> Evaluation
         backup = int(item.get("backup_answers_1h") or 0)
         extra = f"; {_n(backup, 'answer', 'answers')} came from a backup in the last hour" if backup else ""
         findings.append(Finding("ai_provider_failing", item["id"], item["label"], f"{item['label']} {state}{extra}."))
-    return Evaluation(findings, {item["id"] for item in items})
+    # Fixed only when the provider is known to be well (working or unused) or no longer configured. A provider still
+    # failing whose last error is merely older than 15 minutes (nobody asked it since) stays open, silently.
+    well = {item["id"] for item in items if not item.get("configured") or item.get("state") in WELL_STATES}
+    return Evaluation(findings, well)
 
 
 async def _email_failing(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
@@ -165,7 +170,9 @@ async def _disk_low(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
         free_gb = disk["free"] / 1024 ** 3
         return Evaluation([Finding("disk_low", "disk", "Server disk",
                                    f"{disk['pct']}% of the server's disk is used ({free_gb:.1f} GB free).")], {"disk"})
-    return Evaluation([], {"disk"})
+    if disk["pct"] < DISK_FIXED_PCT:
+        return Evaluation([], {"disk"})
+    return Evaluation([])  # between 85% and 90%: an open problem stays open, silently (hysteresis)
 
 
 async def _broadcast_failed(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
@@ -317,20 +324,28 @@ async def deliver(rule_id: str, text: str, cfg: Optional[Dict[str, Any]] = None,
                        **_channels(rule_id, cfg))
 
 
+def _went(result: Dict[str, Any]) -> bool:
+    """True when a message went to at least one channel (tried: sent or failed). Not when every channel was off,
+    not chosen, Telegram not configured or nobody chose alert emails."""
+    return result.get("telegram") not in (None, "off") or result.get("email") is not None
+
+
 async def _send_all(messages: List[_Message], cfg: Dict[str, Any]) -> int:
-    """The first MAX_MESSAGES one by one, the rest in one "And n more problems" message; how many were sent."""
+    """The first MAX_MESSAGES one by one, the rest in one "And n more problem(s)" message; how many went to at least
+    one channel."""
     state: Dict[str, bool] = {}
     sent = 0
     for m in messages[:MAX_MESSAGES]:
-        await deliver(m.rule, m.text, cfg, state)
-        sent += 1
+        if _went(await deliver(m.rule, m.text, cfg, state)):
+            sent += 1
     rest = messages[MAX_MESSAGES:]
     if rest:
         lines = [f"{m.kind}: {alert_settings.RULES_BY_ID[m.rule].title} ({m.label})" for m in rest]
         channels = [_channels(m.rule, cfg) for m in rest]
-        await _send(f"And {len(rest)} more problems:\n" + "\n".join(lines), "Toe Pwar alert: more problems",
-                    any(c["telegram"] for c in channels), any(c["email"] for c in channels), state)
-        sent += 1
+        head = f"And {_n(len(rest), 'more problem', 'more problems')}:"
+        if _went(await _send("\n".join([head] + lines), "Toe Pwar alert: more problems",
+                             any(c["telegram"] for c in channels), any(c["email"] for c in channels), state)):
+            sent += 1
     return sent
 
 
@@ -339,9 +354,11 @@ async def check(now: Optional[datetime] = None, jobs: Optional[List[job_catalog.
                 rules: Optional[Set[str]] = None) -> Dict[str, int]:
     """One alert check: every switched-on rule is evaluated, claimed and sent; then the daily summary when it is due.
     `jobs` replaces the catalogue for job_failed and `rules` limits the rules (tests); a limited check sends no
-    summary. {"opened", "reminded", "resolved", "sent", "summary"}."""
+    summary. {"opened", "reminded", "resolved", "sent", "summary", "rule_errors"}: rule_errors counts the rules that
+    raised; the job's record then reads `problem` (job_catalog), so a rule that keeps failing shows on Background jobs
+    and, 3 checks in a row, raises job_failed for alert_checks."""
     now = now or datetime.now(timezone.utc)
-    counts = {"opened": 0, "reminded": 0, "resolved": 0, "sent": 0, "summary": 0}
+    counts = {"opened": 0, "reminded": 0, "resolved": 0, "sent": 0, "summary": 0, "rule_errors": 0}
     cfg = await alert_settings.load()
     ctx = {"jobs": jobs}
     messages: List[_Message] = []
@@ -352,6 +369,7 @@ async def check(now: Optional[datetime] = None, jobs: Optional[List[job_catalog.
             ev = await EVALUATORS[rule.id](now, ctx)
             await _apply(rule, ev, now, counts, messages)
         except Exception:  # noqa: BLE001 - one rule failing never stops the others
+            counts["rule_errors"] += 1
             logger.exception(f"Alert check: the rule {rule.id} could not be checked")
     try:
         counts["sent"] = await _send_all(messages, cfg)

@@ -66,13 +66,20 @@ def _tick(retval: Any) -> Tuple[str, int]:
 
 
 def _alert_checks(retval: Any) -> Tuple[str, int]:
-    """alert_rules.run_checks: {"opened", "reminded", "resolved", "sent", "summary"} -> "<opened> new, <resolved> fixed"."""
+    """alert_rules.run_checks: {"opened", "reminded", "resolved", "sent", "summary", "rule_errors"} -> "<opened> new,
+    <resolved> fixed", plus ", <n> rules failed" when a rule couldn't be checked; those are its problems (the run is
+    recorded `problem`, so a rule that keeps failing shows on Background jobs and in Server health)."""
     if not isinstance(retval, dict):
         return DONE
     opened, resolved = retval.get("opened", 0), retval.get("resolved", 0)
+    errors = retval.get("rule_errors", 0)
     if not (_is_count(opened) and _is_count(resolved)):
         return DONE
-    return f"{opened} new, {resolved} fixed", 0
+    errors = errors if _is_count(errors) and errors > 0 else 0
+    text = f"{opened} new, {resolved} fixed"
+    if errors:
+        text += f", {errors} {'rule' if errors == 1 else 'rules'} failed"
+    return text, errors
 
 
 JOBS: List[CatalogJob] = [

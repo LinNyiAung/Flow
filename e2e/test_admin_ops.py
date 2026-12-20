@@ -2616,6 +2616,168 @@ def _alerts_rule_failure_isolated():
         alert_rules.EVALUATORS["disk_low"] = saved
     check(err is None and res.get("opened") == 1 and len(_tg_with(start, job.name)) == 1,
           "alerts: a rule that fails doesn't stop the other rules or the check", str((res, err)))
+    import job_catalog
+    check(res.get("rule_errors") == 1 and job_catalog.describe_for("alert_checks", res) == ("1 new, 0 fixed, 1 rule failed", 1),
+          "alerts: a failing rule is counted, so the check's run is recorded as a problem",
+          str((res, job_catalog.describe_for("alert_checks", res))))
+
+
+def _alerts_no_channel():
+    """A message whose channels are all off is claimed but not counted as sent."""
+    job = _alert_job(1)
+    _run_row(job.id, "failed", 2)
+    db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts', %s) ON CONFLICT (key) DO UPDATE SET value = "
+           "EXCLUDED.value", json.dumps({"rules": {"job_failed": {"on": True, "telegram": False, "email": False}}}))
+    try:
+        start = _outbox_len()
+        res = _alert_check(jobs=[job], rules={"job_failed"})
+    finally:
+        db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+    check(res.get("opened") == 1 and res.get("sent") == 0 and _tg_with(start, job.name) == [],
+          "alerts: with both channels off the problem is opened, nothing goes and sent counts 0", str(res))
+
+
+def _alerts_broadcast_rule():
+    _clear_of_alert_check()  # the stub's own check reads every broadcast too
+    tag = uuid.uuid4().hex[:8]
+    now = datetime.now(UTC)
+    ids = {"missed": f"e2e-bc-{tag}-m", "failed": f"e2e-bc-{tag}-f", "old": f"e2e-bc-{tag}-o"}
+    ins = ("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, created_by_email) "
+           "VALUES (%s, %s, 'e2e body', 'admin_announcement', 'all', %s, %s, 'ops-bc@example.com')")
+    db.sql(ins, ids["missed"], f"E2E missed {tag}", "missed", now - timedelta(hours=2))
+    db.sql(ins, ids["failed"], f"E2E failed {tag}", "failed", now - timedelta(hours=1))
+    db.sql(ins, ids["old"], f"E2E old {tag}", "missed", now - timedelta(hours=30))
+    try:
+        start = _outbox_len()
+        _alert_check(rules={"broadcast_failed"})
+        again = _alert_check(rules={"broadcast_failed"})
+        lines = _tg_with(start, tag)
+        texts = sorted(x["text"] for x in lines)
+        check(len(lines) == 2 and any(f'The broadcast "E2E missed {tag}" was missed' in t for t in texts)
+              and any(f'The broadcast "E2E failed {tag}" failed' in t for t in texts)
+              and all(t.startswith("Problem: A scheduled broadcast didn't go out\n") for t in texts)
+              and not any("@" in t or "e2e body" in t for t in texts) and again.get("opened") == 0
+              and all(len(_events_of("broadcast_failed", ids[k])) == 1 for k in ("missed", "failed")),
+              "alerts: broadcast_failed sends once per missed / failed broadcast of the last 24 h, its title only",
+              str((again, texts))[:400])
+        check(not _tg_with(start, f"E2E old {tag}") and _events_of("broadcast_failed", ids["old"]) == [],
+              "alerts: a broadcast missed more than 24 h ago raises nothing")
+    finally:
+        db.sql("DELETE FROM broadcasts WHERE id = ANY(%s)", list(ids.values()))
+
+
+def _alerts_cost_rule():
+    """ai_cost_high on fixed past days (the stub's own check only ever reads today)."""
+    def usage(at, cost):
+        db.sql("INSERT INTO ai_usage (id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
+               "VALUES (%s, 'chat', 'claude', 'e2e-cost', %s, %s)", uuid.uuid4().hex, cost, at)
+    high, low, flat = (datetime(2001, m, 10, 12, 0, tzinfo=YANGON) for m in (3, 4, 5))
+    usage(high - timedelta(hours=2), 3.0)
+    usage(high - timedelta(days=5), 1.0)  # 7-day average 0.14: today is far above twice it
+    usage(low - timedelta(hours=2), 0.9)  # under $1
+    usage(flat - timedelta(hours=2), 2.0)
+    for d in range(1, 8):
+        usage(flat - timedelta(days=d), 2.0)  # average 2.0: 2.0 is not more than twice it
+    try:
+        start = _outbox_len()
+        res = _alert_check(now=high, rules={"ai_cost_high"})
+        again = _alert_check(now=high + timedelta(minutes=30), rules={"ai_cost_high"})
+        none = [_alert_check(now=t, rules={"ai_cost_high"}) for t in (low, flat)]
+        lines = _tg_with(start, "Unusual AI cost")
+        rows = _events_of("ai_cost_high", "2001-03-10")
+        check(len(lines) == 1 and "$3.00" in lines[0]["text"] and "($0.14)" in lines[0]["text"]
+              and res.get("opened") == 1 and again.get("opened") == 0 and rows and rows[0]["once"] is True,
+              "alerts: ai_cost_high sends once a day when today is at least $1 and over twice the 7-day average",
+              str((res, again, lines))[:400])
+        check(all(x.get("opened") == 0 for x in none) and _events_of("ai_cost_high", "2001-04-10") == []
+              and _events_of("ai_cost_high", "2001-05-10") == [],
+              "alerts: under $1, or not over twice the average, raises nothing", str(none))
+    finally:
+        db.sql("DELETE FROM ai_usage WHERE model_name = 'e2e-cost'")
+        db.sql("DELETE FROM alert_events WHERE rule = 'ai_cost_high' AND key LIKE %s", "2001-%")
+
+
+def _alerts_disk_rule():
+    """disk_low with server_info.disk() replaced in-process: Problem at 90%, still open at 88%, Fixed under 85%."""
+    import server_info
+    _clear_of_alert_check()  # the key 'disk' is the stub's too
+    before = db.sql("SELECT id FROM alert_events WHERE rule = 'disk_low' AND resolved_at IS NULL")
+    if before:
+        check(False, "alerts: disk_low test needs no open disk row of the stub's own", str(before))
+        return
+    saved = server_info.disk
+    pct = {"v": 95.0}
+    server_info.disk = lambda: {"total": 100 * 1024 ** 3, "used": int(pct["v"] * 1024 ** 3),
+                                "free": int((100 - pct["v"]) * 1024 ** 3), "pct": pct["v"]}
+    began = datetime.now(UTC) - timedelta(seconds=1)
+    try:
+        start = _outbox_len()
+        opened = _alert_check(rules={"disk_low"})
+        pct["v"] = 88.0
+        middle = _alert_check(rules={"disk_low"})
+        lines = _tg_with(start, "disk")
+        rows = db.sql("SELECT * FROM alert_events WHERE rule = 'disk_low' AND opened_at >= %s", began)
+        check(opened.get("opened") == 1 and len(lines) == 1
+              and lines[0]["text"].startswith("Problem: The server's disk is nearly full\n95.0% of the server's disk")
+              and middle.get("resolved") == 0 and rows and rows[0]["resolved_at"] is None,
+              "alerts: disk_low opens at 90% or more and stays open (silently) at 88%", str((opened, middle, lines))[:300])
+        pct["v"] = 80.0
+        fixed = _alert_check(rules={"disk_low"})
+        lines = _tg_with(start, "disk")
+        check(fixed.get("resolved") == 1 and len(lines) == 2 and lines[1]["text"] == "Fixed: The server's disk is nearly "
+              "full\nServer disk", "alerts: disk_low is Fixed once usage is under 85%", str((fixed, lines))[:300])
+    finally:
+        server_info.disk = saved
+        db.sql("DELETE FROM alert_events WHERE rule = 'disk_low' AND opened_at >= %s", began)
+
+
+def _alerts_provider_rule():
+    """ai_provider_failing on synthetic provider items with test ids (the stub's own check never looks at them)."""
+    from ai_providers import status as ai_status
+    tag = uuid.uuid4().hex[:8]
+    cool, fail = f"e2e-prov-{tag}-c", f"e2e-prov-{tag}-f"
+    items = {cool: {"id": cool, "label": f"E2E cool {tag}", "configured": True, "state": "cooling",
+                    "backup_answers_1h": 2},
+             fail: {"id": fail, "label": f"E2E fail {tag}", "configured": True, "state": "failing",
+                    "backup_answers_1h": 0}}
+    saved = ai_status.provider_status
+
+    async def fake(now=None):
+        return [dict(x) for x in items.values()]
+    ai_status.provider_status = fake
+    try:
+        now = datetime.now(UTC)
+        items[fail]["last_error_at"] = (now - timedelta(minutes=2)).isoformat()
+        start = _outbox_len()
+        res = _alert_check(now=now, rules={"ai_provider_failing"})
+        lines = _tg_with(start, tag)
+        texts = sorted(x["text"] for x in lines)
+        check(res.get("opened") == 2 and len(lines) == 2
+              and any(f"E2E cool {tag} is cooling off after errors; 2 answers came from a backup in the last hour." in t
+                      for t in texts) and any(f"E2E fail {tag} failed its last request." in t for t in texts),
+              "alerts: ai_provider_failing opens for a cooling provider and one whose last request just failed",
+              str((res, texts))[:400])
+        # 20 minutes later: still failing, nobody asked it since -> no false Fixed (and the cooling one cooled down
+        # into failing, too: still broken)
+        later = now + timedelta(minutes=20)
+        items[fail]["last_error_at"] = (now - timedelta(minutes=2)).isoformat()
+        items[cool].update(state="failing", last_error_at=(now - timedelta(minutes=1)).isoformat())
+        quiet = _alert_check(now=later, rules={"ai_provider_failing"})
+        open_rows = [r for k in (cool, fail) for r in _events_of("ai_provider_failing", k) if r["resolved_at"] is None]
+        check(quiet.get("resolved") == 0 and quiet.get("sent") == 0 and len(_tg_with(start, tag)) == 2
+              and len(open_rows) == 2,
+              "alerts: a provider whose last error is over 15 minutes old with no success since gets no 'Fixed'",
+              str((quiet, len(open_rows))))
+        items[fail]["state"] = "working"
+        items[cool]["configured"] = False
+        fixed = _alert_check(now=later + timedelta(minutes=5), rules={"ai_provider_failing"})
+        lines = _tg_with(start, tag)
+        check(fixed.get("resolved") == 2 and sorted(x["text"] for x in lines[2:]) == sorted(
+              [f"Fixed: An AI provider is failing\nE2E cool {tag}", f"Fixed: An AI provider is failing\nE2E fail {tag}"]),
+              "alerts: Fixed when the provider works again or is no longer configured",
+              str((fixed, [x["text"] for x in lines]))[:400])
+    finally:
+        ai_status.provider_status = saved
 
 
 def _alerts_once_rule():
@@ -2679,10 +2841,10 @@ def _alerts_many():
     res = _alert_check(jobs=jobs, rules={"job_failed"})
     mine = [x for x in _outbox_lines("telegram", start) if any(j.name in str(x.get("text")) for j in jobs)]
     problems = [x for x in mine if x["text"].startswith("Problem:")]
-    more = [x for x in mine if x["text"].startswith("And 1 more problems")]
+    more = [x for x in mine if x["text"].startswith("And 1 more problem:\n")]
     check(res.get("opened") == 11 and len(problems) == 10 and len(more) == 1 and len(mine) == 11
           and res.get("sent") == 11,
-          "alerts: 11 new problems -> 10 messages and one 'And 1 more problems' message",
+          "alerts: 11 new problems -> 10 messages and one 'And 1 more problem' message",
           str((res, len(problems), len(more), len(mine))))
 
 
@@ -2742,7 +2904,8 @@ def section_alerts():
         sh, sid = _admin(c, "super_admin")
         made_admins.append(sid)
         steps = [lambda: _alerts_once_each(c, sh), _alerts_alert_after, _alerts_once_rule, _alerts_rule_failure_isolated,
-                 _alerts_cost_cap, _alerts_many, _alerts_schedule]
+                 _alerts_no_channel, _alerts_cost_cap, _alerts_many, _alerts_broadcast_rule, _alerts_cost_rule,
+                 _alerts_disk_rule, _alerts_provider_rule, _alerts_schedule]
         for step in steps:
             try:
                 step()
