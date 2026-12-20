@@ -147,10 +147,26 @@ export default function Overview({ token, stats, systemStats, loading, adminName
         <div className="lg:col-span-2 min-w-0 flex flex-col [&>section]:flex-1">
           <Trends token={token} range={range} active7={stats.active_users_last_7_days} reloadKey={reloadKey} />
         </div>
-        <div className="min-w-0 flex flex-col [&>section]:flex-1">
+        <div className={`min-w-0 flex flex-col gap-4 ${superAdmin ? '' : '[&>section]:flex-1'}`}>
           <PlanMixCard stats={stats} systemStats={systemStats} />
           {superAdmin && (
-            <Suspense fallback={null}>
+            <Suspense
+              fallback={(
+                <Card title="Recent admin activity" subtitle="The latest changes admins made">
+                  <div aria-busy="true" aria-label="Loading recent activity" className="flex flex-col gap-3">
+                    {Array.from({ length: 3 }, (_, i) => (
+                      <div key={i} className="flex items-center gap-3">
+                        <Skeleton className="w-8 h-8 !rounded-full flex-shrink-0" />
+                        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                          <Skeleton className="h-3 w-2/5" />
+                          <Skeleton className="h-3 w-3/5" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
+            >
               <RecentActivityCard token={token} reloadKey={reloadKey} onNavigate={openPage} />
             </Suspense>
           )}
