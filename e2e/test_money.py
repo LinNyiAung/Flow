@@ -97,6 +97,7 @@ def _cleanup(made_users, made_admins):
         db.sql("DELETE FROM users WHERE id = ANY(%s)", made_users)
     if made_admins:
         db.sql("DELETE FROM admins WHERE id = ANY(%s)", made_admins)
+        db.sql("DELETE FROM exchange_rate_changes WHERE admin_id = ANY(%s)", made_admins)  # their rate saves' history
     db.sql("DELETE FROM admin_action_logs WHERE admin_email LIKE %s", PREFIX + "%")
 
 
@@ -702,7 +703,7 @@ def section_money():
         r = c.post("/api/admin/money/rates", headers=sh, json={"mmk_per_usd": 4600, "from_month": this})
         rates = c.get("/api/admin/money/rates", headers=sh).json()
         check(r.status_code == 200 and len(rates) == 2 and rates[0]["from_month"] == this
-              and float(rates[0]["mmk_per_usd"]) == 4600 and set(rates[0]) == {"id", "mmk_per_usd", "from_month"},
+              and float(rates[0]["mmk_per_usd"]) == 4600 and {"id", "mmk_per_usd", "from_month"} <= set(rates[0]),
               "money: a rate for the same month replaces it; the list is newest first", str(rates))
         # All time: months before the first rate use the first rate; the sum matches the months' sum.
         a = s["all_time"]

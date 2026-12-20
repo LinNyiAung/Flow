@@ -1027,6 +1027,7 @@ Index("uq_plan_periods_trial_user", plan_periods.c.user_id, unique=True,
 Index("ix_plan_periods_user_ended", plan_periods.c.user_id, plan_periods.c.ended_at.desc())
 Index("ix_plan_periods_upgrade_request_id", plan_periods.c.upgrade_request_id)
 Index("ix_plan_periods_payment_id", plan_periods.c.payment_id)
+Index("ix_plan_periods_ends_at", plan_periods.c.ends_at)  # the Growth renewal and reminder counts
 
 # A person's plan now, derived from plan_periods: the migration creates this view (it is not in `metadata`, so the test
 # reset's TRUNCATE and Alembic's autogenerate skip it). One row per user.
@@ -1076,3 +1077,23 @@ exchange_rates = Table(
     UniqueConstraint("from_month", name="uq_exchange_rates_from_month"),
     CheckConstraint("mmk_per_usd > 0", name="rate_positive"),
 )
+
+# Every save of a rate (append-only; sql.money.set_rate writes one row when a month's value is new or different, in the
+# same transaction as the rate). previous_mmk_per_usd: the month's value before, NULL when it had none. admin_id has no
+# foreign key, and there is none to exchange_rates: a change outlives an admin and a rate row. before_history: copied
+# in by the migration from a rate row that existed then (earlier values of that month are only in the Activity log).
+exchange_rate_changes = Table(
+    "exchange_rate_changes", metadata,
+    Column("id", Text, primary_key=True),
+    Column("from_month", Date, nullable=False),  # the 1st of the month
+    Column("mmk_per_usd", Numeric(12, 4), nullable=False),
+    Column("previous_mmk_per_usd", Numeric(12, 4)),
+    Column("admin_id", Text),
+    Column("admin_email", Text, nullable=False),
+    Column("changed_at", TS, nullable=False, server_default=func.now()),
+    Column("before_history", Boolean, nullable=False, server_default=text("false")),
+    CheckConstraint("mmk_per_usd > 0", name="rate_positive"),
+)
+Index("ix_exchange_rate_changes_month_changed", exchange_rate_changes.c.from_month,
+      exchange_rate_changes.c.changed_at.desc())
+Index("ix_exchange_rate_changes_changed", exchange_rate_changes.c.changed_at.desc())

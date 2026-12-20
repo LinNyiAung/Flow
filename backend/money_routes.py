@@ -243,18 +243,41 @@ class RateBody(BaseModel):
         return v
 
 
-def _rate_json(r: Dict[str, Any]) -> Dict[str, Any]:
+def _rate_answer(r: Dict[str, Any]) -> Dict[str, Any]:
+    """What POST /rates answers (unchanged)."""
     return {"id": r["id"], "mmk_per_usd": float(r["mmk_per_usd"]), "from_month": month_label(r["from_month"])}
+
+
+def _rate_json(r: Dict[str, Any]) -> Dict[str, Any]:
+    """A row of GET /rates: the answer's keys, who set it (email, and name while that admin exists), when, and how many
+    saved changes its month has."""
+    return {**_rate_answer(r), "set_by": r["set_by"], "set_by_name": r["set_by_name"], "set_at": r["created_at"],
+            "changes": int(r["changes"])}
+
+
+def _change_json(c: Dict[str, Any]) -> Dict[str, Any]:
+    previous = c["previous_mmk_per_usd"]
+    return {"id": c["id"], "from_month": month_label(c["from_month"]), "mmk_per_usd": float(c["mmk_per_usd"]),
+            "previous_mmk_per_usd": float(previous) if previous is not None else None,
+            "admin_email": c["admin_email"], "admin_name": c["admin_name"], "changed_at": c["changed_at"],
+            "before_history": c["before_history"]}
 
 
 @router.get("/rates")
 async def list_rates(admin: dict = Depends(require_super_admin)):
-    return [_rate_json(r) for r in await money_db.list_rates()]
+    return [_rate_json(r) for r in await money_db.list_rates_with_names()]
+
+
+@router.get("/rates/changes")
+async def rate_changes(month: Optional[Month] = Query(None), admin: dict = Depends(require_super_admin)):
+    """Every saved change of a rate (of one month, or of all), newest first, at most 100."""
+    rows = await money_db.rate_changes(_to_date(month) if month else None, limit=100)
+    return {"items": [_change_json(c) for c in rows]}
 
 
 @router.post("/rates")
 async def set_rate(body: RateBody, admin: dict = Depends(require_super_admin)):
     month = _to_date(body.from_month) if body.from_month else month_start_of(datetime.now(UTC))
-    row = await money_db.set_rate(body.mmk_per_usd, month, admin["email"])
+    row, _change = await money_db.set_rate(body.mmk_per_usd, month, admin["_id"], admin["email"])
     await _log(admin, "exchange_rate_set", f"{body.mmk_per_usd.normalize():f} Ks per dollar from {month_label(month)}")
-    return _rate_json(row)
+    return _rate_answer(row)

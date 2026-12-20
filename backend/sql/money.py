@@ -1,14 +1,17 @@
 """Money records for the admin Money tab: the plan prices, the payments, the bills and the dollar-to-kyat rates."""
 import uuid
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import cast, delete, desc, func, insert, nullsfirst, select, update, Date
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
-from sql.tables import ai_usage, bills, exchange_rates, payments, plan_settings
+from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
+from sql.tables import admins, ai_usage, bills, exchange_rate_changes, exchange_rates, payments, plan_settings
 from tz_utils import DEFAULT_APP_TIMEZONE
+
+_RATES_LOCK = "exchange_rates"  # pg_advisory_xact_lock(hashtext(...)) held by every rate save
 
 
 async def load_prices() -> Dict[str, Dict[str, Optional[int]]]:
@@ -117,11 +120,57 @@ async def list_rates() -> List[Dict[str, Any]]:
     return await fetch_all(select(exchange_rates).order_by(desc(exchange_rates.c.from_month)))
 
 
-async def set_rate(mmk_per_usd, from_month: date, set_by: str) -> Dict[str, Any]:
-    """A rate from a month; a rate already set for that month is replaced."""
-    stmt = pg_insert(exchange_rates).values(id=str(uuid.uuid4()), mmk_per_usd=mmk_per_usd, from_month=from_month, set_by=set_by)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["from_month"],
-        set_={"mmk_per_usd": stmt.excluded.mmk_per_usd, "set_by": stmt.excluded.set_by, "created_at": func.now()},
-    ).returning(exchange_rates)
-    return await write_returning(stmt)
+def _admin_by_email(email_column):
+    """Join condition: the admin with this email, any case (admins' emails are unique ignoring case)."""
+    return func.lower(admins.c.email) == func.lower(email_column)
+
+
+async def list_rates_with_names() -> List[Dict[str, Any]]:
+    """Every rate, newest month first, with set_by_name (the name of the admin whose email is set_by; None when that
+    admin is gone) and changes (how many change rows its month has)."""
+    changes = (select(func.count()).select_from(exchange_rate_changes)
+               .where(exchange_rate_changes.c.from_month == exchange_rates.c.from_month).scalar_subquery())
+    return await fetch_all(
+        select(exchange_rates, admins.c.name.label("set_by_name"), changes.label("changes"))
+        .select_from(exchange_rates.outerjoin(admins, _admin_by_email(exchange_rates.c.set_by)))
+        .order_by(desc(exchange_rates.c.from_month)))
+
+
+async def rate_changes(month: Optional[date] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    """The saved rate changes (of one month, or of all), newest first, each with admin_name (None when that admin is
+    gone)."""
+    stmt = (select(exchange_rate_changes, admins.c.name.label("admin_name"))
+            .select_from(exchange_rate_changes.outerjoin(admins, _admin_by_email(exchange_rate_changes.c.admin_email))))
+    if month is not None:
+        stmt = stmt.where(exchange_rate_changes.c.from_month == month)
+    return await fetch_all(stmt.order_by(desc(exchange_rate_changes.c.changed_at), desc(exchange_rate_changes.c.id))
+                           .limit(limit))
+
+
+async def set_rate(mmk_per_usd: Decimal, from_month: date, admin_id: str,
+                   admin_email: str) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """A rate from a month; a rate already set for that month is replaced. Returns (the rate row, the change row saved,
+    or None when the month already had this value: then nothing is written).
+
+    One transaction under an advisory lock, so two saves at once run one after the other and each change row's previous
+    value is the value the other one saved. The time (the rate's created_at, the change's changed_at) is taken after the
+    lock, so the newer change is the one that ran last."""
+    async with transaction():
+        await execute(select(func.pg_advisory_xact_lock(func.hashtext(_RATES_LOCK))))
+        old = await fetch_one(select(exchange_rates).where(exchange_rates.c.from_month == from_month))
+        if old is not None and old["mmk_per_usd"] == mmk_per_usd:
+            return old, None
+        stmt = pg_insert(exchange_rates).values(id=str(uuid.uuid4()), mmk_per_usd=mmk_per_usd, from_month=from_month,
+                                                set_by=admin_email, created_at=func.clock_timestamp())
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["from_month"],
+            set_={"mmk_per_usd": stmt.excluded.mmk_per_usd, "set_by": stmt.excluded.set_by,
+                  "created_at": stmt.excluded.created_at},
+        ).returning(exchange_rates)
+        row = await write_returning(stmt)
+        change = await write_returning(insert(exchange_rate_changes).values(
+            id=str(uuid.uuid4()), from_month=from_month, mmk_per_usd=row["mmk_per_usd"],
+            previous_mmk_per_usd=old["mmk_per_usd"] if old is not None else None, admin_id=admin_id,
+            admin_email=admin_email, changed_at=row["created_at"], before_history=False,
+        ).returning(exchange_rate_changes))
+    return row, change
