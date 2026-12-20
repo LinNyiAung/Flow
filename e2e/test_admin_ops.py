@@ -14,6 +14,11 @@ Sections (named on the command line, all by default):
     emails, SSL on 465, the counters, and the password never in a view, a print or the outbox (in-process, the
     environment changed and put back); the super-admin settings route and Send a test email (403 for other roles,
     logged, 429 within a minute, 502 when the server refuses -- in-process).
+  health -- the Server health route (super admin only): server (commit, start, uptime, restarts newest first), database
+    (ping, size, connections, migration matches the code), disk, memory, load, scheduler (heartbeat of the every-minute
+    job), email, telegram placeholder, AI providers and cost cap hits, things that need a look; the tone thresholds;
+    failing(); the AI status route's keys unchanged; cap hits counted once per person per day (in-process); a slow or
+    failing part cut at its timeout while the rest answer; no password, secret or connection string in any answer.
   clean -- no throwaway users, admins, test job records or alert rows are left; keep this section last.
 
 Nothing here races the stub's own scheduler: the listener and the tick are driven in-process with test-only job ids
@@ -1466,6 +1471,269 @@ def section_mail():
         _cleanup(made, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------ health
+HEALTH_URL = "/api/admin/health"
+AI_STATUS_KEYS = {"id", "label", "configured", "state", "cooling_until", "cooling_models", "last_error",
+                  "last_error_at", "last_success_at", "backup_answers_24h"}
+
+
+def _walk_keys(value):
+    """Every dict key anywhere in a JSON value."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield k
+            yield from _walk_keys(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _walk_keys(v)
+
+
+def _health_route(c, sh, mod_h, adm_h):
+    for role, h in (("moderator", mod_h), ("admin", adm_h)):
+        r = c.get(HEALTH_URL, headers=h)
+        check(r.status_code == 403, f"health: a {role} is refused 403", str(r.status_code))
+    r = c.get(HEALTH_URL)
+    check(r.status_code in (401, 403), "health: no token is refused", str(r.status_code))
+    r = c.get(HEALTH_URL, headers=sh)
+    if r.status_code != 200:
+        check(False, "health: a super admin reads the health", f"{r.status_code} {r.text[:200]}")
+        return
+    b = r.json()
+    check({"server", "database", "disk", "memory", "load", "scheduler", "email", "telegram", "ai", "things",
+           "checked_at"} <= set(b), "health: the answer has every part", str(sorted(b)))
+    s = b["server"]
+    check(isinstance(s.get("commit"), str) and s["commit"] and s.get("started_at") and s.get("uptime_s", -1) >= 0,
+          "health: server has a commit, a start time and an uptime", str(s)[:300])
+    starts = s.get("restarts") or []
+    times = [x["started_at"] for x in starts]
+    check(bool(starts) and times == sorted(times, reverse=True) and len(starts) <= 10
+          and {"started_at", "commit", "migration"} <= set(starts[0]),
+          "health: restarts are listed newest first (at most 10)", str(starts)[:300])
+    d = b["database"]
+    for _ in range(30):  # the size is read in the background when it is slow (the local Windows database: seconds)
+        if isinstance(d, dict) and d.get("size_bytes"):
+            break
+        time.sleep(2)
+        d = c.get(HEALTH_URL, headers=sh).json()["database"]
+    check(d.get("ping_ms", -1) >= 0 and d.get("size_bytes", 0) > 0 and d.get("connections", 0) >= 1
+          and d.get("migration_ok") is True and d.get("migration_db") == d.get("migration_code") == "f9b4c7d2e6a8",
+          "health: the database answers, is sized and its migration matches the code", str(d))
+    k = b["disk"]
+    check(isinstance(k, dict) and k["total"] > k["used"] > 0 and 0 <= k["pct"] <= 100
+          and k["tone"] in ("fine", "watch", "problem"), "health: the disk reading", str(k))
+    m = b["memory"]
+    check(m is None or (m["total"] > 0 and m["tone"] in ("fine", "watch", "problem")),
+          "health: memory is null or a reading", str(m))
+    ld = b["load"]
+    check(ld is None or {"one", "five", "cpus"} <= set(ld), "health: load is null or a reading", str(ld))
+    sc = b["scheduler"]
+    check(sc.get("running") is True and isinstance(sc.get("jobs_failing"), int),
+          "health: the scheduler is running", str(sc))
+    beat = None
+    for _ in range(40):  # the every-minute job's first run after the restart can take a minute
+        beat = c.get(HEALTH_URL, headers=sh).json()["scheduler"].get("minute_job_last_at")
+        if beat:
+            break
+        time.sleep(2)
+    age = (datetime.now(UTC) - datetime.fromisoformat(beat)).total_seconds() if beat else None
+    check(age is not None and 0 <= age < 180, "health: the every-minute job's last finished run is within 3 minutes",
+          str(beat))
+    e = b["email"]
+    check(e.get("password_set") is True and "stats" in e and e.get("host"),
+          "health: email carries the settings view and the counters", str(e)[:300])
+    check(b["telegram"] == {"configured": False, "chat": None, "last_error": None},
+          "health: telegram is the not-configured placeholder until the alert channels", str(b["telegram"]))
+    check({p["id"] for p in b["ai"]["providers"]} == {"openai", "gemini", "claude"}
+          and isinstance(b["ai"]["cost_cap_hits_today"], int), "health: ai has the three providers and the cap hits",
+          str(b["ai"])[:300])
+    t = b["things"]
+    check(all(isinstance(t.get(x), int) for x in ("broadcasts_missed_24h", "broadcasts_failed_24h", "reports_stuck",
+                                                     "jobs_failed_24h")), "health: things are counts", str(t))
+    def holds_password(value):  # a key "password" holding anything but a yes/no flag (using_fallback.password)
+        if isinstance(value, dict):
+            return any((k == "password" and not isinstance(v, bool)) or holds_password(v) for k, v in value.items())
+        return isinstance(value, list) and any(holds_password(v) for v in value)
+    check(not holds_password(b) and "SECRET" not in r.text and "postgres" not in r.text.lower()
+          and "DATABASE_URL" not in r.text, "health: no password, secret or connection string anywhere", "")
+
+
+def _health_things(c, sh):
+    """A missed broadcast an hour ago and one a week ago: only the first is counted."""
+    ids = [uuid.uuid4().hex, uuid.uuid4().hex]
+    before = c.get(HEALTH_URL, headers=sh).json()["things"]["broadcasts_missed_24h"]
+    try:
+        for bid, ago in ((ids[0], timedelta(hours=1)), (ids[1], timedelta(days=7))):
+            db.sql("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, "
+                   "created_by_email) VALUES (%s, 'ops', 'ops', 'system_broadcast', 'all', 'missed', %s, %s)",
+                   bid, datetime.now(UTC) - ago, "ops-health@example.com")
+        after = c.get(HEALTH_URL, headers=sh).json()["things"]["broadcasts_missed_24h"]
+        check(after == before + 1, "health: a broadcast missed an hour ago is counted, one from a week ago is not",
+              str((before, after)))
+    finally:
+        db.sql("DELETE FROM broadcasts WHERE id = ANY(%s)", ids)
+
+
+def _health_in_process():
+    import server_info
+    from ai_providers import status as ai_status
+    check([server_info.tone("disk", v) for v in (79, 80, 90)] == ["fine", "watch", "problem"],
+          "health: disk tone is fine under 80, watch from 80, problem from 90")
+    check([server_info.tone("memory", v) for v in (0.2, 0.1, 0.04)] == ["fine", "watch", "problem"],
+          "health: memory tone is fine from 15% available, watch under 15%, problem under 5%")
+    now = datetime.now(UTC)
+    ago = lambda minutes: (now - timedelta(minutes=minutes)).isoformat()  # noqa: E731
+    items = [
+        {"id": "a", "configured": True, "state": "failing", "last_error_at": ago(5)},
+        {"id": "b", "configured": True, "state": "failing", "last_error_at": ago(20)},
+        {"id": "c", "configured": True, "state": "cooling", "last_error_at": None},
+        {"id": "d", "configured": False, "state": "cooling", "last_error_at": None},
+        {"id": "e", "configured": False, "state": "failing", "last_error_at": ago(1)},
+        {"id": "f", "configured": True, "state": "working", "last_error_at": ago(1)},
+    ]
+    check([i["id"] for i in ai_status.failing(items, now)] == ["a", "c"],
+          "health: failing() keeps a configured provider failing in the last 15 minutes or cooling, nothing else",
+          str([i["id"] for i in ai_status.failing(items, now)]))
+    first = ai_status.failing([{"id": "g", "configured": True, "state": "failing",
+                                "last_error_at": now - timedelta(minutes=14)}], now)
+    check(len(first) == 1, "health: failing() reads a datetime last_error_at too")
+
+    async def go():
+        got = await ai_status.provider_status()
+        return got
+    got = _backend_async(go)
+    check(len(got) == 3 and all(AI_STATUS_KEYS | {"backup_answers_1h"} == set(i) for i in got),
+          "health: provider_status() gives the AI status items plus backup_answers_1h",
+          str([sorted(i) for i in got][:1]))
+
+
+def _health_ai_route(c, sh):
+    r = c.get("/api/admin/ai/status", headers=sh)
+    items = (r.json() or {}).get("providers") if r.status_code == 200 else None
+    check(bool(items) and len(items) == 3 and all(set(i) == AI_STATUS_KEYS for i in items),
+          "health: GET /api/admin/ai/status answers the same keys as before", str(items)[:300])
+
+
+def _health_cap_hits():
+    from plans import quota, store
+
+    async def go():
+        saved = store.cost_cap
+        store.cost_cap = lambda plan: 0  # a cap of nothing: everybody is over it
+        try:
+            user = {"_id": "e2e-cap-" + uuid.uuid4().hex[:8]}
+            now = datetime.now(UTC)
+            n0 = quota.cap_hits_today(now)
+            hit = await quota._at_cost_cap(user, "free", now)
+            n1 = quota.cap_hits_today(now)
+            again = await quota._at_cost_cap(user, "free", now)
+            n2 = quota.cap_hits_today(now)
+            old = {"2000-01-01": {"x"}}
+            quota._cap_hits.update(old)
+            await quota._at_cost_cap({"_id": "e2e-cap-other"}, "free", now)
+            kept = set(quota._cap_hits)
+            return hit, again, n0, n1, n2, kept
+        finally:
+            store.cost_cap = saved
+    try:
+        hit, again, n0, n1, n2, kept = _backend_async(go)
+    except Exception as e:  # noqa: BLE001
+        check(False, "health: the cost cap hits run in-process", repr(e)[:300])
+        return
+    check(hit is True and again is True and n1 == n0 + 1 and n2 == n1,
+          "health: a person over the cost cap counts once a day, however often they are stopped",
+          str((hit, again, n0, n1, n2)))
+    check("2000-01-01" not in kept and len(kept) <= 2, "health: only today's and yesterday's cap hits are kept",
+          str(kept))
+
+
+def _health_parts_in_process(sid):
+    import health_routes
+
+    async def go():
+        async def slow():
+            await asyncio.sleep(2)
+            return {"x": 1}
+
+        async def boom():
+            raise RuntimeError("postgresql://user:SECRET@host/db")
+
+        async def fine():
+            return {"x": 1}
+        began = time.monotonic()
+        slow_out = await health_routes._part("slow", slow, 0.2)
+        took = time.monotonic() - began
+        boom_out = await health_routes._part("boom", boom, 1)
+        fine_out = await health_routes._part("fine", fine, 1)
+        # the whole route with one database part stuck: the rest still answer, and it doesn't wait for the stuck one
+        async def very_slow():
+            await asyncio.sleep(30)
+        real, real_timeout = health_routes.server_info.database, health_routes.DB_TIMEOUT
+        health_routes.server_info.database = very_slow
+        health_routes.DB_TIMEOUT = 2.5
+        try:
+            began = time.monotonic()
+            body = await health_routes.get_health(current_admin={"_id": sid, "role": "super_admin"})
+            route_took = time.monotonic() - began
+        finally:
+            health_routes.server_info.database = real
+            health_routes.DB_TIMEOUT = real_timeout
+        # the size reading: a slow one answers the last reading (None at first) and finishes for the next request
+        import server_info
+        real_read, real_wait = server_info._read_size, server_info.SIZE_WAIT
+
+        async def slow_read():
+            await asyncio.sleep(0.5)
+            server_info._size["value"], server_info._size["at"] = 4242, time.monotonic()
+            return 4242
+        server_info._read_size, server_info.SIZE_WAIT = slow_read, 0.1
+        server_info._size.update(value=None, at=0.0, task=None)
+        try:
+            first = await server_info.database_size()
+            await asyncio.sleep(0.8)
+            second = await server_info.database_size()
+        finally:
+            server_info._read_size, server_info.SIZE_WAIT = real_read, real_wait
+            server_info._size.update(value=None, at=0.0, task=None)
+        return slow_out, took, boom_out, fine_out, body, route_took, (first, second)
+    slow_out, took, boom_out, fine_out, body, route_took, sizes = _backend_async(go)
+    check(sizes == (None, 4242), "health: a slow size reading answers none at first, then the reading", str(sizes))
+    check(slow_out == {"error": "unavailable"} and took < 1.5, "health: a slow part is cut at its timeout",
+          str((slow_out, took)))
+    check(boom_out == {"error": "unavailable"} and "SECRET" not in json.dumps(boom_out),
+          "health: a failing part answers unavailable without its error text", str(boom_out))
+    check(fine_out == {"x": 1}, "health: a working part answers its value")
+    check(body["database"] == {"error": "unavailable"} and body["server"].get("commit")
+          and body["scheduler"].get("running") is not None and route_took < 5,
+          "health: with the database part stuck the other parts still answer, and quickly",
+          str((body["database"], route_took)))
+
+
+def section_health():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        r = c.get(HEALTH_URL, headers=sh)
+        if r.status_code == 404:
+            check(False, "health: GET /api/admin/health exists", "404")
+            return
+        _health_route(c, sh, mod_h, adm_h)
+        _health_things(c, sh)
+        _health_ai_route(c, sh)
+        for fn, args in ((_health_in_process, ()), (_health_cap_hits, ()), (_health_parts_in_process, (sid,))):
+            try:
+                fn(*args)
+            except Exception as e:  # noqa: BLE001
+                check(False, f"health: {fn.__name__} runs", repr(e)[:300])
+    finally:
+        db.sql("DELETE FROM broadcasts WHERE created_by_email = %s", "ops-health@example.com")
+        _cleanup([], made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -1481,7 +1749,8 @@ def section_clean():
           f"users {n}, admins {m}, job_runs {j}, alert_events {a}, local_job_runs {k}")
 
 
-SECTIONS = {"records": section_records, "jobs": section_jobs, "mail": section_mail, "clean": section_clean}
+SECTIONS = {"records": section_records, "jobs": section_jobs, "mail": section_mail, "health": section_health,
+            "clean": section_clean}
 
 
 def main():

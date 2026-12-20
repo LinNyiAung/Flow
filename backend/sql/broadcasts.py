@@ -80,3 +80,11 @@ async def claim_due(now: datetime) -> List[Dict[str, Any]]:
     async with transaction():
         rows = await fetch_all(stmt)
     return sorted(rows, key=lambda r: (r["send_at"], r["id"]))
+
+
+async def count_by_status_since(statuses: Any, since: datetime) -> Dict[str, int]:
+    """{status: how many} of the broadcasts in `statuses` whose send_at is at or after `since` (Server health)."""
+    rows = await fetch_all(select(broadcasts.c.status, func.count().label("n"))
+                           .where(broadcasts.c.status.in_(tuple(statuses)), broadcasts.c.send_at >= since)
+                           .group_by(broadcasts.c.status))
+    return {row["status"]: int(row["n"]) for row in rows}

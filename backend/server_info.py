@@ -4,14 +4,20 @@ commit() reads the short hash from the checkout's .git files (spec ruling R7: no
 its commondir, loose refs and packed-refs), once, and answers "unknown" when it can't. record_start() notes this start
 in server_starts with the commit and the database's migration, and sets STARTED_AT.
 """
+import asyncio
 import logging
 import os
 import re
+import shutil
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy import text
+
 from sql import server_starts
+from sql.db import fetch_value
 
 logger = logging.getLogger(__name__)
 
@@ -105,3 +111,126 @@ async def record_start(now: Optional[datetime] = None) -> None:
         await server_starts.insert_start(uuid.uuid4().hex, now, commit(), migration)
     except Exception:  # noqa: BLE001
         logger.exception("Could not record this server start")
+
+
+# ---- Server health readings (spec section 2; standard library only, ruling R8) ----
+# Each one answers None when it can't be read, and holds no secret: sizes and counts only.
+BACKEND = os.path.dirname(os.path.abspath(__file__))
+WATCH = {"disk": 80.0, "memory": 0.15}      # disk: percent used at or over; memory: share available under
+PROBLEM = {"disk": 90.0, "memory": 0.05}
+
+
+def disk() -> Optional[dict]:
+    """The backend folder's disk: total, used, free (bytes) and pct used (0 to 100, one decimal)."""
+    try:
+        usage = shutil.disk_usage(BACKEND)
+    except OSError:
+        return None
+    if not usage.total:
+        return None
+    return {"total": usage.total, "used": usage.used, "free": usage.free,
+            "pct": round(usage.used * 100.0 / usage.total, 1)}
+
+
+def _meminfo(content: str) -> dict:
+    out = {}
+    for line in content.splitlines():
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            out[name.strip()] = int(parts[0]) * (1024 if len(parts) > 1 and parts[1].lower() == "kb" else 1)
+    return out
+
+
+def memory() -> Optional[dict]:
+    """/proc/meminfo: total, available, swap_total, swap_used and this process's rss (bytes); None with no /proc."""
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            info = _meminfo(f.read())
+    except OSError:
+        return None
+    total = info.get("MemTotal")
+    if not total:
+        return None
+    available = info.get("MemAvailable", info.get("MemFree", 0))
+    swap_total = info.get("SwapTotal", 0)
+    rss = None
+    try:
+        with open("/proc/self/status", encoding="utf-8") as f:
+            rss = _meminfo(f.read()).get("VmRSS")
+    except OSError:
+        pass
+    return {"total": total, "available": available, "swap_total": swap_total,
+            "swap_used": max(0, swap_total - info.get("SwapFree", swap_total)), "process_rss": rss}
+
+
+def load() -> Optional[dict]:
+    """The load average (one, five minutes) and the number of CPUs; None where the system has no load average."""
+    try:
+        one, five, _ = os.getloadavg()
+    except (AttributeError, OSError):
+        return None
+    return {"one": round(one, 2), "five": round(five, 2), "cpus": os.cpu_count()}
+
+
+def tone(kind: str, value: float) -> str:
+    """"fine", "watch" or "problem" for a reading: disk by percent used (watch from 80, problem from 90), memory by
+    the share available (watch under 0.15, problem under 0.05)."""
+    if kind == "disk":
+        return "problem" if value >= PROBLEM["disk"] else "watch" if value >= WATCH["disk"] else "fine"
+    if kind == "memory":
+        return "problem" if value < PROBLEM["memory"] else "watch" if value < WATCH["memory"] else "fine"
+    raise ValueError(f"unknown reading: {kind}")
+
+
+def migration_code() -> Optional[str]:
+    """The newest Alembic revision in the code (the script directory's head); None when it can't be read."""
+    from alembic.script import ScriptDirectory
+    heads = ScriptDirectory(os.path.join(BACKEND, "alembic")).get_heads()
+    return heads[0] if len(heads) == 1 else None
+
+
+SIZE_TTL = 300.0   # seconds a database size reading is reused: pg_database_size walks every file and can be slow
+SIZE_WAIT = 3.0    # seconds a request waits for a fresh reading before it answers the last one (or None)
+_size: dict = {"value": None, "at": 0.0, "task": None}
+
+
+async def _read_size() -> Optional[int]:
+    value = await fetch_value(text("SELECT pg_database_size(current_database())"))
+    _size["value"], _size["at"] = int(value or 0), time.monotonic()
+    return _size["value"]
+
+
+async def database_size() -> Optional[int]:
+    """The database's size in bytes. A reading is reused for 5 minutes; a request waits up to 3 s for a new one and,
+    if it is slower, answers the last reading (None when there is none yet) while the reading finishes in the
+    background for the next request, so a slow size never holds the page."""
+    if _size["value"] is not None and time.monotonic() - _size["at"] < SIZE_TTL:
+        return _size["value"]
+    task = _size["task"]
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        task = _size["task"] = asyncio.ensure_future(_read_size())
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), SIZE_WAIT)
+    except asyncio.TimeoutError:
+        return _size["value"]
+
+
+async def database() -> dict:
+    """The database's answer time to SELECT 1 (ms), its size (bytes, None while a first reading is still running),
+    connections to it, its migration, the code's migration and whether they match."""
+    began = time.monotonic()
+    await fetch_value(text("SELECT 1"))
+    ping_ms = int((time.monotonic() - began) * 1000)
+    size = await database_size()
+    connections = await fetch_value(
+        text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"))
+    in_db = await server_starts.current_migration()
+    try:
+        in_code = await asyncio.to_thread(migration_code)
+    except Exception:  # noqa: BLE001 - a fact for the panel only
+        logger.exception("Could not read the code's migration head")
+        in_code = None
+    return {"ping_ms": ping_ms, "size_bytes": size, "connections": int(connections or 0),
+            "migration_db": in_db, "migration_code": in_code,
+            "migration_ok": in_db is not None and in_db == in_code}
