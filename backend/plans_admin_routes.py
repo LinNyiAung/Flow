@@ -6,13 +6,15 @@ Moderators can view; admins and super admins can change. A change applies in thi
 other workers within a minute (plans.store refreshes every 60 s). Every change is written to the admin action log.
 """
 from datetime import datetime, timedelta, UTC
-from typing import Dict, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from sqlalchemy.exc import IntegrityError
 
+import money_pricing
+import renew_rule
 from admin_routes import apply_plan, payment_summary
 from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
 from assign_routes import AssigneeBody, assign_log_text, assignee_for, assignee_out, not_assignable
@@ -22,6 +24,7 @@ from plans.catalog import FEATURES, PLAN_RANK, PLANS, Limit
 from tz_utils import as_utc
 from subscription_service import notify_upgrade_request_declined
 from sql import admins as admins_db
+from sql import money as money_db
 from sql import upgrade_requests as requests_db
 from sql import users as users_db
 from sql.db import transaction
@@ -208,7 +211,23 @@ def grant_until(user: dict, plan: str, billing: Optional[str], now: datetime) ->
     return base + timedelta(days=365 if billing == "year" else 30)
 
 
-def _request_row(row: dict, role: str = "super_admin") -> dict:
+_KYAT_ROLES = ("admin", "super_admin")  # who sees a request's prices and Renew as before (moderators get null)
+
+
+def _price_now(plan: str, billing: Optional[str]) -> Optional[int]:
+    """Today's listed price for the plan and billing a request names (plans.store); None without billing."""
+    if billing is None:
+        return None
+    return store.prices(plan)["monthly_mmk" if billing == "month" else "yearly_mmk"]
+
+
+def _request_row(row: dict, role: str = "super_admin", last_payment: Optional[dict] = None,
+                 prices: Optional[money_pricing.Prices] = None) -> dict:
+    """A request as the list shows it. For an admin or super admin it carries quoted_price_mmk (the price the person
+    was shown when they sent it, R26), price_now_mmk (today's for the same plan and billing) and, on a pending renewal,
+    renew_as_before (renew_rule.offer from `last_payment`, their latest payment that counts, and `prices`, from
+    sql.money.load_prices; null when not offered). A moderator gets all three null (no kyat, no write)."""
+    kyat = role in _KYAT_ROLES
     plan = effective_plan({"subscription_type": row["subscription_type"],
                            "subscription_expires_at": row["subscription_expires_at"]})
     on_trial = plan != "free" and is_trial({"trial_ends_at": row["trial_ends_at"]})
@@ -237,11 +256,29 @@ def _request_row(row: dict, role: str = "super_admin") -> dict:
         "handled_at": row["handled_at"].isoformat() if row["handled_at"] else None,
         # Who is on it ({id, name}); null when unassigned or that admin is gone. A handled request keeps it as history.
         "assigned_to": assignee_out(row),
+        "quoted_price_mmk": row.get("quoted_price_mmk") if kyat else None,
+        "price_now_mmk": _price_now(row["plan"], row["billing"]) if kyat else None,
     }
     if row["status"] == "pending":
+        now = datetime.now(UTC)
         # What the one-click grant would set the plan's end to, for the panel's "Grant until" button.
-        out["grant_until"] = grant_until(row, row["plan"], row["billing"], datetime.now(UTC)).isoformat()
+        out["grant_until"] = grant_until(row, row["plan"], row["billing"], now).isoformat()
+        if is_renewal:
+            out["renew_as_before"] = (renew_rule.offer_json(renew_rule.offer(row, last_payment, now, prices))
+                                      if kyat and prices is not None else None)
     return out
+
+
+async def _request_rows(rows: List[dict], role: Optional[str]) -> List[dict]:
+    """_request_row for each row, with the latest payments of the page's pending people and the prices read once (not
+    for a moderator, who gets no kyat)."""
+    pending = [r["user_id"] for r in rows if r["status"] == "pending"]
+    lasts: Dict[str, dict] = {}
+    prices = None
+    if role in _KYAT_ROLES and pending:
+        lasts = await money_db.latest_paid_payments(pending)
+        prices = await money_db.load_prices()
+    return [_request_row(r, role, lasts.get(r["user_id"]), prices) for r in rows]
 
 
 def _already_handled() -> HTTPException:
@@ -268,7 +305,7 @@ async def list_upgrade_requests(
                             detail="Moderators are never assigned upgrade requests")
     rows = await requests_db.list_with_users(status_filter, skip, limit,
                                              assigned_to=current_admin["_id"] if mine else None)
-    return [_request_row(r, current_admin.get("role")) for r in rows]
+    return await _request_rows(rows, current_admin.get("role"))
 
 
 @requests_router.get("/counts")
@@ -313,7 +350,7 @@ async def set_upgrade_request_assignee(body: AssigneeBody, request_id: str = Pat
     row = await requests_db.get_listed(request_id)
     if row is None:  # its person was held in the meantime
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upgrade request not found")
-    return _request_row(row, current_admin.get("role"))
+    return (await _request_rows([row], current_admin.get("role")))[0]
 
 
 async def _handle(request_id: str, new_status: str, action: str, current_admin: dict) -> dict:

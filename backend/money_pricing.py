@@ -49,13 +49,17 @@ class PaymentQuote:
 
 
 def quote_payment(before: dict, plan: str, expires_at: Optional[datetime], typed: Optional[int], now: datetime,
-                  prices: Prices) -> PaymentQuote:
+                  prices: Prices, months: Optional[int] = None) -> PaymentQuote:
     """Whether setting `plan` until `expires_at` on a user who was `before` records a payment, and how much.
 
     The time given is the new end date minus a base: the user's current end date when they hold a running paid plan (not
     a trial) of at least the new plan's rank (a renewal adds to it), otherwise now. A typed amount (0 included) records
     whenever the plan is not Free and has not already ended, whatever the time given. Without one, a lower plan than the
-    user has running, a plan with no end date, or no time added records nothing."""
+    user has running, a plan with no end date, or no time added records nothing.
+
+    `months` given (Renew as before, which adds exactly that many calendar months): that many months are recorded,
+    typed or at the listed price, instead of the days counted in months (months_from_days rounds 34 calendar months,
+    1,035 days, to 35)."""
     if plan == "free":
         return PaymentQuote(False, reason="free")
     expires = as_utc(expires_at)
@@ -74,7 +78,8 @@ def quote_payment(before: dict, plan: str, expires_at: Optional[datetime], typed
             ends = as_utc(before.get("subscription_expires_at"))
             base = ends if ends is not None else expires  # a plan with no end date: nothing is added
         days = max(0.0, (expires - base) / timedelta(days=1))
-    months = months_from_days(days)
+    if months is None:
+        months = months_from_days(days)
     if months > MAX_MONTHS:  # more than the payments table holds (a far-future end date): the plan change still goes ahead
         return PaymentQuote(False, reason="too_long")
 

@@ -890,11 +890,13 @@ async def push_plan_refresh(user_id: str, plan: str) -> int:
 
 async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
                      amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None,
-                     guard: Optional[Callable[[dict], None]] = None) -> dict:
+                     guard: Optional[Callable[[dict], None]] = None, months: Optional[int] = None,
+                     log_note: Optional[str] = None) -> dict:
     """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
     the user and refresh their devices, and log it. Shared by the plan editor and the one-click grant of an upgrade
     request (which passes `upgrade_request_id`: the new plan period links to it). The result has "fcm_refresh_sent" and
-    "payment" (the inserted row, or None when nothing is recorded).
+    "payment" (the inserted row, or None when nothing is recorded). `months` (Renew as before): the payment records
+    exactly that many months (money_pricing.quote_payment); `log_note` is added to the log details ("; <note>").
 
     The plan is a new plan period (sql.plan_periods.change_plan): the current one is closed, a running trial included,
     so a plan an admin sets is never shown or treated as a trial. Free ignores any end date; Plus or Pro with an end
@@ -927,7 +929,8 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
             unchanged = (effective_plan(before) == new_plan and not is_trial(before)
                          and _to_aware_utc(before.get("subscription_expires_at")) == expires_at)
             if not unchanged:
-                quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices())
+                quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices(),
+                                      months=months)
                 if quote.records:
                     payment = await money_db.insert_payment({
                         "user_id": user_id, "user_email": before["email"], "plan": plan, "months": quote.months,
@@ -978,7 +981,7 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
         action="updated_user_subscription",
         target_user_id=user_id,
         target_user_email=user["email"],
-        details=f"Updated subscription to {plan}{_payment_suffix(payment)}"
+        details=f"Updated subscription to {plan}{_payment_suffix(payment)}{f'; {log_note}' if log_note else ''}"
     )
 
     return {"fcm_refresh_sent": fcm_sent, "payment": payment}

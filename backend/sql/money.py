@@ -2,7 +2,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import case, cast, delete, desc, func, insert, nullsfirst, select, true, update, Date
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -78,6 +78,18 @@ async def payments_between(start: datetime, end: datetime) -> List[Dict[str, Any
                                   payments.c.list_price_mmk, payments.c.source, payments.c.paid_at)
                            .where(payments.c.paid_at >= start, payments.c.paid_at < end)
                            .order_by(payments.c.paid_at, payments.c.id))
+
+
+async def latest_paid_payments(user_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """{user_id: {plan, months, amount_mmk, paid_at}}: each person's newest payment (by paid_at) over 0 Ks of 1 to 36
+    months, the one Renew as before repeats (renew_rule.offer). People with none are left out."""
+    if not user_ids:
+        return {}
+    p = payments.c
+    rows = await fetch_all(select(p.user_id, p.plan, p.months, p.amount_mmk, p.paid_at)
+                           .where(p.user_id.in_(list(user_ids)), p.amount_mmk > 0, p.months.between(1, 36))
+                           .distinct(p.user_id).order_by(p.user_id, p.paid_at.desc(), p.id.desc()))
+    return {r["user_id"]: {k: r[k] for k in ("plan", "months", "amount_mmk", "paid_at")} for r in rows}
 
 
 async def delete_payment(payment_id: str) -> bool:

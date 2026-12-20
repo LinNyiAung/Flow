@@ -3,7 +3,6 @@ at once. Registered before admin_router so `/users/export.csv` and `/users/count
 The count and the CSV read the list's own filters (admin_routes.users_filters) and build their WHERE from the same
 sql.users._admin_conditions (through admin_count and admin_list).
 See docs/superpowers/specs/2026-12-19-admin-step2-round-a-design.md (sections 6 and 7)."""
-import calendar
 import logging
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Any, Dict, List, Literal, Optional
@@ -18,6 +17,7 @@ from admin_routes import apply_plan, users_filters
 from admin_utils import email_for, log_admin_action, require_admin_or_super
 from plans.access import effective_plan, is_trial
 from plans.catalog import PLAN_RANK
+from renew_rule import add_months_yangon
 from sql import admin_tags as tags_db
 from sql import users as users_db
 from user_admin_routes import clean_message_text, send_person_message
@@ -107,17 +107,6 @@ class BulkBody(BaseModel):
         return self
 
 
-def _add_months(when: datetime, months: int) -> datetime:
-    """`when` plus calendar months on the Yangon calendar, at the same Yangon time of day, the day clamped to the
-    length of the month it lands in."""
-    local = when.astimezone(_YANGON)
-    index = local.year * 12 + (local.month - 1) + months
-    year, month = divmod(index, 12)
-    month += 1
-    day = min(local.day, calendar.monthrange(year, month)[1])
-    return local.replace(year=year, month=month, day=day).astimezone(UTC)
-
-
 def _refuse(code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": code, "message": message})
 
@@ -200,7 +189,7 @@ async def _act(admin: dict, user: dict, body: BulkBody, tag: Optional[dict]) -> 
         if ends is None:
             raise _refuse("lifetime", "This plan has no end date.")
         ends = _as_utc(ends)
-        await _plan_action(admin, user, plan, _add_months(ends, body.months), _extend_guard(plan, ends))
+        await _plan_action(admin, user, plan, add_months_yangon(ends, body.months), _extend_guard(plan, ends))
     elif body.action == "add_tag":
         await admin_tags_routes.add_user_tag(admin, user, tag)
     else:

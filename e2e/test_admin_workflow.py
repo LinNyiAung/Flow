@@ -18,6 +18,14 @@ Sections (named on the command line, all by default):
     POST /feedback/bulk (status, assign, unassign, not_found, not_assignable, limits); POST /feedback/{id}/reply (the
     notice in the person's language, the reply row, the log, the status after, 409 suspended, 404 held / gone);
     send_person_message without keywords. Every route as moderator, admin, super admin and unauthenticated.
+  renew -- Renew as before and the quoted price (spec sections 3 and 7, R6-R8, R26): renew_rule.add_months_yangon
+    (Yangon calendar months, the 31st clamped), offer() and sql.money.latest_paid_payments in-process on people made by
+    SQL (from the current end, from now on Free or a trial, not for another paid plan, a lifetime plan, a 0 Ks gift or
+    48 months; the latest payment wins); POST /api/admin/users/{id}/renew (today's listed price for an empty box, a
+    typed amount, exactly 36 months, 409 changed / not_offered, validation, roles); a linked renewal request (closed
+    and linked to the new period, reopened when the plan change fails, refusals); the list rows' renew_as_before,
+    quoted_price_mmk and price_now_mmk (null for a moderator); the quoted price stored on send and update; renew_as_before
+    on /growth/ending with kyat for a super admin only. Plus prices are set for the section and put back after.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -1067,6 +1075,427 @@ def section_feedback():
         _cleanup(made_users, made_admins)
 
 
+# --------------------------------------------------------------------------------------------------------------- renew
+PLANS_URL = "/api/admin/plans"
+ENDING_URL = "/api/admin/growth/ending"
+
+
+def _renew_url(uid):
+    return f"/api/admin/users/{uid}/renew"
+
+
+def _iso(at):
+    return at.isoformat() if at is not None else None
+
+
+def _parse(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
+
+
+def _plans_body(snap):
+    """A PUT /api/admin/plans body from a GET snapshot (only the keys PUT takes)."""
+    return {k: snap[k] for k in ("plans", "upgrade_contact", "owner_contact")}
+
+
+def _set_plus_prices(c, h, monthly, yearly):
+    """Plus's monthly and yearly price through PUT /api/admin/plans (the rest as it is now)."""
+    body = _plans_body(c.get(PLANS_URL, headers=h).json())
+    body["plans"]["plus"].update(price_monthly_mmk=monthly, price_yearly_mmk=yearly)
+    r = c.put(PLANS_URL, headers=h, json=body)
+    if r.status_code != 200:
+        raise RuntimeError(f"_set_plus_prices: {r.status_code} {r.text[:200]}")
+
+
+def _plan_now(uid):
+    return db.sql("SELECT subscription_type, subscription_expires_at, period_id FROM user_plan_now WHERE user_id = %s",
+                  uid)[0]
+
+
+def _payments_of(uid):
+    return db.sql("SELECT * FROM payments WHERE user_id = %s ORDER BY paid_at, id", uid)
+
+
+def _request_db(rid):
+    return db.sql("SELECT status, handled_at, handled_by, billing, quoted_price_mmk FROM upgrade_requests WHERE id = %s",
+                  rid)[0]
+
+
+def _ask(c, person, plan="plus", billing=None):
+    body = {"plan": plan} if billing is None else {"plan": plan, "billing": billing}
+    r = c.post("/api/plan/upgrade-request", headers=person["h"], json=body)
+    if r.status_code != 200:
+        raise RuntimeError(f"_ask: {r.status_code} {r.text[:200]}")
+    return db.sql("SELECT id FROM upgrade_requests WHERE user_id = %s AND status = 'pending'", person["id"])[0]["id"]
+
+
+def _renew_people(c, made):
+    """The rule's cases, made by SQL (dates far ahead, so the run date doesn't matter). Returns {key: person}."""
+    now = datetime.now(UTC)
+    paid = now - timedelta(days=10)
+    p = {k: _person(c, made, f"rn-{k.lower()}") for k in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "RL", "R36")}
+    _period(p["R1"]["id"], "plus", "admin", now - timedelta(days=10), _yangon(2031, 3, 15))
+    _period(p["R3"]["id"], "plus", "trial", now - timedelta(days=1), now + timedelta(days=10))
+    _period(p["R4"]["id"], "pro", "admin", now - timedelta(days=10), _yangon(2031, 3, 15))
+    _period(p["R5"]["id"], "plus", "admin", now - timedelta(days=10), None)
+    for k in ("R1", "R2", "R3", "R4", "R5"):
+        p[k]["paid_at"] = paid
+        p[k]["payment"] = _payment(p[k]["id"], "plus", 6, 27000, paid)
+    _payment(p["R6"]["id"], "plus", 6, 0, paid)  # only a 0 Ks gift
+    _payment(p["R7"]["id"], "plus", 48, 200000, paid)  # more than 36 months
+    _payment(p["RL"]["id"], "plus", 3, 15000, now - timedelta(days=100))
+    p["RL"]["paid_at"] = now - timedelta(days=50)
+    _payment(p["RL"]["id"], "plus", 12, 50000, p["RL"]["paid_at"])  # the newest that counts
+    _payment(p["RL"]["id"], "plus", 6, 0, now - timedelta(days=5))  # newer, but a gift
+    _payment(p["RL"]["id"], "plus", 48, 200000, now - timedelta(days=4))  # newer, but too long
+    _payment(p["R36"]["id"], "plus", 36, 150000, paid)
+    return p
+
+
+def _renew_rule(people):
+    """renew_rule in-process: the Yangon month arithmetic and offer() on the people as the database reads them."""
+    from renew_rule import MAX_MONTHS, add_months_yangon, offer
+    import money_pricing
+    check(MAX_MONTHS == 36, "renew: MAX_MONTHS is 36", str(MAX_MONTHS))
+    for when, months, want, label in (
+            (_yangon(2031, 1, 31, 12), 1, _yangon(2031, 2, 28, 12), "31 Jan + 1 month is 28 Feb (clamped)"),
+            (_yangon(2032, 1, 31, 12), 1, _yangon(2032, 2, 29, 12), "31 Jan 2032 + 1 month is 29 Feb (leap year)"),
+            (_yangon(2031, 1, 31, 1, 0), 1, _yangon(2031, 2, 28, 1, 0),
+             "the month is counted on the Yangon calendar (01:00 Yangon is the day before in UTC)"),
+            (_yangon(2031, 3, 15), 6, _yangon(2031, 9, 15), "15 Mar + 6 months is 15 Sep"),
+            (_yangon(2031, 3, 15), 36, _yangon(2034, 3, 15), "+ 36 months is three years on"),
+            (_yangon(2031, 8, 31), 6, _yangon(2032, 2, 29), "31 Aug + 6 months is 29 Feb 2032"),
+            (_yangon(2031, 12, 31, 23, 59), 2, _yangon(2032, 2, 29, 23, 59), "a year boundary, late in the day")):
+        got = add_months_yangon(when.astimezone(UTC), months)
+        check(got == want and got.tzinfo is not None and got.utcoffset() == timedelta(0),
+              f"renew: add_months_yangon -- {label}", f"{got} want {want}")
+
+    now = datetime.now(UTC)
+
+    async def go():
+        from sql import money as money_db
+        from sql import users as users_db
+        ids = [x["id"] for x in people.values()]
+        users = {k: await users_db.get_user(x["id"]) for k, x in people.items()}
+        return users, await money_db.latest_paid_payments(ids), await money_db.load_prices()
+
+    users, lasts, prices = _backend_async(go)
+    check(set(lasts) == {people[k]["id"] for k in ("R1", "R2", "R3", "R4", "R5", "RL", "R36")},
+          "renew: latest_paid_payments has a row for each person with a payment over 0 Ks of 1-36 months (not R6's gift, "
+          "not R7's 48 months)", str(sorted(lasts)))
+    rl = lasts.get(people["RL"]["id"], {})
+    check(rl.get("months") == 12 and rl.get("amount_mmk") == 50000 and rl.get("plan") == "plus"
+          and rl.get("paid_at") == people["RL"]["paid_at"],
+          "renew: latest_paid_payments -- the newest payment that counts wins (a newer gift and a newer 48-month payment "
+          "are skipped)", str(rl))
+
+    def offer_of(k):
+        return offer(users[k], lasts.get(people[k]["id"]), now, prices)
+
+    o = offer_of("R1")
+    check(o is not None and o["plan"] == "plus" and o["months"] == 6 and o["current_end"] == _yangon(2031, 3, 15)
+          and o["new_end"] == _yangon(2031, 9, 15) and o["last_amount_mmk"] == 27000
+          and o["last_paid_at"] == people["R1"]["paid_at"]
+          and o["list_price_mmk"] == money_pricing.list_price_mmk("plus", 6, prices),
+          "renew: offer R1 (Plus to 15 Mar 2031, last paid Plus 6 months 27,000 Ks) -> Plus, 6 months, from the current "
+          "end to 15 Sep 2031, today's list price", str(o))
+    check(o is not None and set(o) == {"plan", "months", "current_end", "new_end", "list_price_mmk", "last_amount_mmk",
+                                       "last_paid_at"}, "renew: offer has its keys", str(o and sorted(o)))
+    o = offer_of("R2")
+    check(o is not None and o["plan"] == "plus" and o["months"] == 6 and o["current_end"] is None
+          and o["new_end"] == add_months_yangon(now, 6),
+          "renew: offer R2 (Free, same payment) -> from now", str(o))
+    o = offer_of("R3")
+    check(o is not None and o["current_end"] is None and o["new_end"] == add_months_yangon(now, 6),
+          "renew: offer R3 (on a trial) -> from now", str(o))
+    check(offer_of("R4") is None, "renew: offer R4 (on Pro, last paid Plus) -> None", str(offer_of("R4")))
+    check(offer_of("R5") is None, "renew: offer R5 (lifetime Plus) -> None (ruling 9)", str(offer_of("R5")))
+    check(offer_of("R6") is None, "renew: offer R6 (only a 0 Ks gift) -> None", str(offer_of("R6")))
+    check(offer_of("R7") is None, "renew: offer R7 (a 48-month payment) -> None", str(offer_of("R7")))
+    o = offer_of("RL")
+    check(o is not None and o["months"] == 12 and o["last_amount_mmk"] == 50000,
+          "renew: offer uses the latest payment that counts (12 months)", str(o))
+    free = {"subscription_type": "free", "subscription_expires_at": None, "trial_ends_at": None}
+    end36 = add_months_yangon(now, 36)
+    q_days = money_pricing.quote_payment(free, "plus", end36, None, now, prices)
+    q_months = money_pricing.quote_payment(free, "plus", end36, None, now, prices, months=36)
+    q_typed = money_pricing.quote_payment(free, "plus", end36, 1000, now, prices, months=36)
+    check(q_days.months == 37 and q_months.records and q_months.months == 36
+          and q_months.amount_mmk == money_pricing.list_price_mmk("plus", 36, prices)
+          and (q_typed.months, q_typed.amount_mmk, q_typed.source) == (36, 1000, "entered"),
+          "renew: quote_payment counts 36 calendar months as 37 by days; the months override records exactly 36, at "
+          "the listed price or as typed (ruling 8)", f"{q_days} {q_months} {q_typed}")
+    expired = {"subscription_type": "plus", "subscription_expires_at": now - timedelta(days=3), "trial_ends_at": None}
+    o = offer(expired, lasts.get(people["R1"]["id"]), now, prices)
+    check(o is not None and o["current_end"] is None and o["new_end"] == add_months_yangon(now, 6),
+          "renew: offer on an ended Plus (Free now) -> from now", str(o))
+
+
+def _renew_route(c, people, sh, adm_h, mod_h, aid):
+    r1, r2, r4 = people["R1"], people["R2"], people["R4"]
+    end1 = _yangon(2031, 3, 15)
+    before_pay = len(_payments_of(r1["id"]))
+    r = c.post(_renew_url(r1["id"]), headers=adm_h,
+               json={"months": 6, "amount_received_mmk": None, "expected_end": _iso(end1)})
+    j = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and set(j) == {"plan", "ends_at", "payment"} and j.get("plan") == "plus"
+          and _parse(j.get("ends_at")) == _yangon(2031, 9, 15),
+          "renew: R1 as admin -> 200, Plus to 15 Sep 2031 12:00 Yangon", f"{r.status_code} {r.text[:300]}")
+    check(j.get("payment") == {"months": 6, "amount_mmk": 30000, "source": "list_price"},
+          "renew: an empty amount records today's listed price for exactly 6 months (R7)", str(j.get("payment")))
+    pays = _payments_of(r1["id"])
+    check(len(pays) == before_pay + 1 and pays[-1]["months"] == 6 and pays[-1]["amount_mmk"] == 30000
+          and pays[-1]["admin_id"] == aid, "renew: one payment row stored", str(pays[-1:]))
+    now_plan = _plan_now(r1["id"])
+    check(now_plan["subscription_type"] == "plus" and now_plan["subscription_expires_at"] == _yangon(2031, 9, 15),
+          "renew: the person's plan now runs to 15 Sep 2031", str(now_plan))
+    logs = [x for x in _logs(aid, "updated_user_subscription") if x["target_user_id"] == r1["id"]]
+    check(len(logs) == 1 and "renew as before" in (logs[0]["details"] or ""),
+          "renew: one updated_user_subscription log with 'renew as before' in the details",
+          str([x["details"] for x in logs]))
+
+    r = c.post(_renew_url(r1["id"]), headers=adm_h,
+               json={"months": 6, "amount_received_mmk": None, "expected_end": _iso(end1)})
+    check(r.status_code == 409 and _code(r) == "changed"
+          and r.json()["detail"].get("message") == "This person's plan changed. Reload and try again."
+          and len(_payments_of(r1["id"])) == before_pay + 1,
+          "renew: again with the old expected_end -> 409 changed, nothing recorded", f"{r.status_code} {r.text[:200]}")
+    r = c.post(_renew_url(r1["id"]), headers=adm_h,
+               json={"months": 5, "amount_received_mmk": None, "expected_end": _iso(_yangon(2031, 9, 15))})
+    check(r.status_code == 409 and _code(r) == "changed", "renew: months other than the offer's -> 409 changed",
+          f"{r.status_code} {r.text[:200]}")
+    r = c.post(_renew_url(r4["id"]), headers=adm_h,
+               json={"months": 6, "amount_received_mmk": None, "expected_end": _iso(end1)})
+    check(r.status_code == 409 and _code(r) == "not_offered" and len(_payments_of(r4["id"])) == 1,
+          "renew: R4 (on Pro, last paid Plus) -> 409 not_offered", f"{r.status_code} {r.text[:200]}")
+
+    started = datetime.now(UTC)
+    r = c.post(_renew_url(r2["id"]), headers=adm_h,
+               json={"months": 6, "amount_received_mmk": 27000, "expected_end": None})
+    j = r.json() if r.status_code == 200 else {}
+    from renew_rule import add_months_yangon
+    ends = _parse(j.get("ends_at"))
+    check(r.status_code == 200 and j.get("payment") == {"months": 6, "amount_mmk": 27000, "source": "entered"}
+          and ends is not None and add_months_yangon(started, 6) - timedelta(seconds=1) <= ends
+          <= add_months_yangon(datetime.now(UTC), 6) + timedelta(seconds=1),
+          "renew: R2 (Free) with a typed 27,000 -> recorded as typed, 6 calendar months from now",
+          f"{r.status_code} {r.text[:300]}")
+    r = c.post(_renew_url(r2["id"]), headers=adm_h,
+               json={"months": 6, "amount_received_mmk": 27000, "expected_end": None})
+    check(r.status_code == 409 and _code(r) == "changed" and len(_payments_of(r2["id"])) == 2,
+          "renew: a second click on R2 (now on Plus) -> 409 changed, one renewal only", f"{r.status_code} {r.text[:200]}")
+
+    r = c.post(_renew_url(people["R36"]["id"]), headers=adm_h,
+               json={"months": 36, "amount_received_mmk": None, "expected_end": None})
+    j = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and j.get("payment") == {"months": 36, "amount_mmk": 150000, "source": "list_price"},
+          "renew: a 36-month renewal records exactly 36 months (ruling 8) at 3 x the yearly price",
+          f"{r.status_code} {r.text[:300]}")
+
+    for label, payload in (("months 0", {"months": 0}), ("months 37", {"months": 37}),
+                           ("a negative amount", {"months": 6, "amount_received_mmk": -1}),
+                           ("an amount over 100,000,000", {"months": 6, "amount_received_mmk": 100_000_001}),
+                           ("an extra field", {"months": 6, "plan": "pro"}), ("no months", {})):
+        r = c.post(_renew_url(people["R3"]["id"]), headers=adm_h, json=payload)
+        check(r.status_code == 422, f"renew: {label} -> 422", f"{r.status_code} {r.text[:150]}")
+    r = c.post(_renew_url("no-such-person"), headers=adm_h, json={"months": 6, "expected_end": None})
+    check(r.status_code == 404, "renew: an unknown person -> 404", str(r.status_code))
+    r5 = people["R5"]
+    r = c.post(_renew_url(r5["id"]), headers=adm_h, json={"months": 6, "expected_end": None})
+    check(r.status_code == 409 and _code(r) == "not_offered" and _plan_now(r5["id"])["subscription_expires_at"] is None,
+          "renew: R5 (lifetime Plus) -> 409 not_offered, still lifetime", f"{r.status_code} {r.text[:200]}")
+
+    body = {"months": 6, "amount_received_mmk": None, "expected_end": None}
+    r3 = people["R3"]["id"]
+    codes = (c.post(_renew_url(r3), headers=mod_h, json=body).status_code,
+             c.post(_renew_url(r3), json=body).status_code)
+    check(codes == (403, 401) and len(_payments_of(r3)) == 1,
+          "renew: a moderator -> 403, unauthenticated -> 401, nothing recorded", str(codes))
+    r = c.post(_renew_url(r3), headers=sh, json=body)
+    check(r.status_code == 200 and (r.json().get("payment") or {}).get("months") == 6,
+          "renew: a super admin renews R3 (on a trial) from now", f"{r.status_code} {r.text[:200]}")
+
+
+def _request_row_of(c, h, rid):
+    return _listed_request(c, h, "pending", rid)
+
+
+def _renew_request(c, made, sh, adm_h, mod_h, aid):
+    """A renewal request: the list row's renew_as_before, quoted_price_mmk and price_now_mmk; renew linked to it."""
+    now = datetime.now(UTC)
+    r8 = _person(c, made, "rn-r8")
+    end8 = _yangon(2031, 5, 10)
+    _period(r8["id"], "plus", "admin", now - timedelta(days=20), end8)
+    _payment(r8["id"], "plus", 1, 4800, now - timedelta(days=20))
+    rid = _ask(c, r8, "plus", "month")
+    check(_request_db(rid)["quoted_price_mmk"] == 5000,
+          "renew: the request stores the listed price shown when it was sent (5,000 a month)", str(_request_db(rid)))
+    row = _request_row_of(c, adm_h, rid)
+    ra = (row or {}).get("renew_as_before") or {}
+    check(row is not None and row["is_renewal"] is True and ra.get("plan") == "plus" and ra.get("months") == 1
+          and ra.get("list_price_mmk") == 5000 and ra.get("last_amount_mmk") == 4800
+          and _parse(ra.get("current_end")) == end8 and _parse(ra.get("new_end")) == _yangon(2031, 6, 10)
+          and ra.get("last_paid_at") is not None,
+          "renew: the admin list row is a renewal with renew_as_before (Plus, 1 month, 5,000 Ks today, last 4,800 Ks, "
+          "from 10 May to 10 Jun 2031)", str(row))
+    check(row is not None and row.get("quoted_price_mmk") == 5000 and row.get("price_now_mmk") == 5000,
+          "renew: the admin row has quoted_price_mmk and price_now_mmk", str(row))
+    srow = _request_row_of(c, sh, rid)
+    check(srow is not None and (srow.get("renew_as_before") or {}).get("list_price_mmk") == 5000,
+          "renew: a super admin's row has renew_as_before too", str(srow))
+    mrow = _request_row_of(c, mod_h, rid)
+    check(mrow is not None and "renew_as_before" in mrow and mrow["renew_as_before"] is None
+          and mrow.get("quoted_price_mmk", 0) is None and mrow.get("price_now_mmk", 0) is None,
+          "renew: a moderator's row has renew_as_before, quoted_price_mmk and price_now_mmk all null", str(mrow))
+
+    # the quoted price follows the request; today's price follows the plan
+    _set_plus_prices(c, sh, 4500, 50000)
+    row = _request_row_of(c, adm_h, rid)
+    check(row is not None and row["quoted_price_mmk"] == 5000 and row["price_now_mmk"] == 4500
+          and row["renew_as_before"]["list_price_mmk"] == 4500,
+          "renew: after a price change the row keeps the quoted 5,000 and shows today's 4,500", str(row))
+    _ask(c, r8, "plus", "month")
+    check(_request_db(rid)["quoted_price_mmk"] == 4500, "renew: re-sending the request stores the new price (4,500)",
+          str(_request_db(rid)))
+    _ask(c, r8, "plus", "year")
+    row = _request_row_of(c, adm_h, rid)
+    check(_request_db(rid)["quoted_price_mmk"] == 50000 and row is not None and row["price_now_mmk"] == 50000,
+          "renew: billing year stores and shows the yearly price (50,000)", str(row))
+    _ask(c, r8, "plus")
+    row = _request_row_of(c, adm_h, rid)
+    check(_request_db(rid)["quoted_price_mmk"] is None and row is not None and row["price_now_mmk"] is None
+          and row["quoted_price_mmk"] is None,
+          "renew: no billing -> quoted_price_mmk and price_now_mmk null", str(row))
+    _ask(c, r8, "plus", "month")
+
+    # renew linked to the request
+    other = _person(c, made, "rn-other")
+    other_rid = _ask(c, other, "plus")
+    body = {"months": 1, "amount_received_mmk": None, "expected_end": _iso(end8)}
+    r = c.post(_renew_url(r8["id"]), headers=adm_h, json={**body, "upgrade_request_id": other_rid})
+    check(r.status_code == 404 and _request_db(other_rid)["status"] == "pending",
+          "renew: another person's request -> 404", f"{r.status_code} {r.text[:200]}")
+    r = c.post(_renew_url(r8["id"]), headers=adm_h, json={**body, "upgrade_request_id": "no-such-request"})
+    check(r.status_code == 404, "renew: an unknown request -> 404", f"{r.status_code} {r.text[:200]}")
+    r = c.post(_renew_url(r8["id"]), headers=adm_h, json={**body, "upgrade_request_id": rid})
+    j = r.json() if r.status_code == 200 else {}
+    req = _request_db(rid)
+    period = db.sql("SELECT upgrade_request_id, payment_id FROM plan_periods WHERE id = %s",
+                    _plan_now(r8["id"])["period_id"])[0]
+    check(r.status_code == 200 and j.get("payment") == {"months": 1, "amount_mmk": 4500, "source": "list_price"}
+          and _parse(j.get("ends_at")) == _yangon(2031, 6, 10),
+          "renew: with the request -> 200, today's 4,500 recorded (the quoted price is not)", f"{r.status_code} {r.text[:300]}")
+    check(req["status"] == "done" and req["handled_by"] == aid and period["upgrade_request_id"] == rid,
+          "renew: the request is done and the new plan period links to it", f"{req} {period}")
+    r = c.post(_renew_url(r8["id"]), headers=adm_h,
+               json={**body, "expected_end": _iso(_yangon(2031, 6, 10)), "upgrade_request_id": rid})
+    check(r.status_code == 409 and _code(r) == "request_already_handled",
+          "renew: a handled request -> 409 request_already_handled", f"{r.status_code} {r.text[:200]}")
+    pro_rid = _ask(c, r8, "pro")
+    r = c.post(_renew_url(r8["id"]), headers=adm_h,
+               json={**body, "expected_end": _iso(_yangon(2031, 6, 10)), "upgrade_request_id": pro_rid})
+    check(r.status_code == 409 and _code(r) == "not_offered" and _request_db(pro_rid)["status"] == "pending",
+          "renew: a request for another plan (Pro) -> 409 not_offered, left pending", f"{r.status_code} {r.text[:200]}")
+
+    # a failed plan change puts the request back
+    r9 = _person(c, made, "rn-r9")
+    end9 = _yangon(2031, 7, 1)
+    _period(r9["id"], "plus", "admin", now - timedelta(days=20), end9)
+    _payment(r9["id"], "plus", 1, 5000, now - timedelta(days=20))
+    rid9 = _ask(c, r9, "plus", "month")
+    a_email = db.sql("SELECT email FROM admins WHERE id = %s", aid)[0]["email"]
+
+    async def go():
+        import renew_routes
+        saved = renew_routes.apply_plan
+
+        async def boom(*a, **k):
+            raise RuntimeError("wfl boom")
+        renew_routes.apply_plan = boom
+        try:
+            await renew_routes.renew_as_before(
+                body=renew_routes.RenewBody(months=1, amount_received_mmk=None, expected_end=end9,
+                                            upgrade_request_id=rid9),
+                user_id=r9["id"], current_admin={"_id": aid, "email": a_email, "role": "admin"})
+        except RuntimeError as e:
+            return str(e)
+        finally:
+            renew_routes.apply_plan = saved
+        return None
+
+    escaped = _backend_async(go)
+    req = _request_db(rid9)
+    check(escaped == "wfl boom" and req["status"] == "pending" and req["handled_at"] is None
+          and req["handled_by"] is None and _plan_now(r9["id"])["subscription_expires_at"] == end9,
+          "renew: when the plan change fails the request is pending again and the error escapes",
+          f"{escaped} {req}")
+
+
+def _ending_item(c, h, uid):
+    skip = 0
+    while True:
+        r = c.get(ENDING_URL, headers=h, params={"days": 7, "skip": skip, "limit": 200})
+        if r.status_code != 200:
+            raise RuntimeError(f"_ending_item: {r.status_code} {r.text[:200]}")
+        items = r.json()["items"]
+        for x in items:
+            if x["user_id"] == uid:
+                return x
+        if len(items) < 200:
+            return None
+        skip += 200
+
+
+def _renew_growth(c, made, sh, adm_h, mod_h):
+    from renew_rule import add_months_yangon
+    now = datetime.now(UTC)
+    g = _person(c, made, "rn-grow")
+    ends = (now + timedelta(days=5)).replace(microsecond=0)
+    _period(g["id"], "plus", "admin", now - timedelta(days=25), ends)
+    _payment(g["id"], "plus", 1, 5200, now - timedelta(days=25))
+    plus_now = db.sql("SELECT price_monthly_mmk FROM plan_settings WHERE plan = 'plus'")[0]["price_monthly_mmk"]
+    s, a, m = (_ending_item(c, h, g["id"]) for h in (sh, adm_h, mod_h))
+    sr = (s or {}).get("renew_as_before") or {}
+    check(s is not None and sr.get("plan") == "plus" and sr.get("months") == 1 and _parse(sr.get("current_end")) == ends
+          and _parse(sr.get("new_end")) == add_months_yangon(ends, 1) and sr.get("list_price_mmk") == plus_now
+          and sr.get("last_amount_mmk") == 5200 and sr.get("last_paid_at") is not None,
+          "renew: /growth/ending?days=7 as super -> renew_as_before with list price and last amount", str(s))
+    ar = (a or {}).get("renew_as_before") or {}
+    check(a is not None and ar.get("months") == 1 and ar.get("new_end") == sr.get("new_end")
+          and "list_price_mmk" in ar and ar["list_price_mmk"] is None and "last_amount_mmk" in ar
+          and ar["last_amount_mmk"] is None and ar.get("last_paid_at") is not None,
+          "renew: an admin gets renew_as_before with no kyat (list_price_mmk and last_amount_mmk null)", str(a))
+    check(m is not None and "renew_as_before" in m and m["renew_as_before"] is None,
+          "renew: a moderator gets renew_as_before null", str(m))
+
+
+def section_renew():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    snap = None
+    try:
+        sh, sid, _ = _admin(c, "super_admin")
+        adm_h, aid, _ = _admin(c, "admin")
+        mod_h, mid, _ = _admin(c, "moderator")
+        made_admins += [sid, aid, mid]
+        snap = c.get(PLANS_URL, headers=sh).json()
+        _set_plus_prices(c, sh, 5000, 50000)
+        people = _renew_people(c, made_users)
+        for step in (lambda: _renew_rule(people),
+                     lambda: _renew_route(c, people, sh, adm_h, mod_h, aid),
+                     lambda: _renew_request(c, made_users, sh, adm_h, mod_h, aid),
+                     lambda: _renew_growth(c, made_users, sh, adm_h, mod_h)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "renew: a step runs", repr(e)[:300])
+    finally:
+        if snap is not None and "plans" in snap:
+            r = c.put(PLANS_URL, headers=sh, json=_plans_body(snap))
+            check(r.status_code == 200, "renew: the plan prices are put back", f"{r.status_code} {r.text[:200]}")
+        _cleanup(made_users, made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     """Nothing this suite makes is left. Scoped to its own marks: the wfl- prefix (people's and admins' emails, the log
@@ -1096,7 +1525,8 @@ def section_clean():
                     "rows are left", str(left))
 
 
-SECTIONS = {"schema": section_schema, "assign": section_assign, "feedback": section_feedback, "clean": section_clean}
+SECTIONS = {"schema": section_schema, "assign": section_assign, "feedback": section_feedback, "renew": section_renew,
+            "clean": section_clean}
 
 
 def main():

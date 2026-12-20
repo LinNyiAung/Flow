@@ -9,12 +9,15 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 import growth
+import money_pricing
+import renew_rule
 import tunables
 import users_csv
 from admin_utils import email_for, log_admin_action, require_moderator_or_above, require_super_admin
 from money_periods import add_months, month_label, month_start_of
 from month_query import month_bounds, parse_month
 from sql import growth as growth_db
+from sql import money as money_db
 from sql.trends import today_in_app_zone
 
 router = APIRouter(prefix="/api/admin/growth", tags=["admin", "growth"])
@@ -130,24 +133,42 @@ def _check_ending_days(days: int) -> None:
         raise HTTPException(status_code=422, detail="days must be 7, 14 or 30")
 
 
-def _ending_item(row: Dict[str, Any], admin: dict, now: datetime) -> Dict[str, Any]:
+def _renew_as_before(row: Dict[str, Any], admin: dict, now: datetime, last: Optional[Dict[str, Any]],
+                     prices: Optional[money_pricing.Prices]) -> Optional[Dict[str, Any]]:
+    """Renew as before for an ending row (its period's plan and end as the person's plan): null for a moderator (no
+    write); the two kyat amounts null unless super admin (Round D R1)."""
+    if prices is None:
+        return None
+    user = {"subscription_type": row["plan"], "subscription_expires_at": row["ends_at"], "trial_ends_at": None}
+    return renew_rule.offer_json(renew_rule.offer(user, last, now, prices), kyat=_is_super(admin))
+
+
+def _ending_item(row: Dict[str, Any], admin: dict, now: datetime, last: Optional[Dict[str, Any]] = None,
+                 prices: Optional[money_pricing.Prices] = None) -> Dict[str, Any]:
     return {"user_id": row["user_id"], "name": row["name"], "email": email_for(admin.get("role"), row["email"]),
             "plan": row["plan"], "ends_at": row["ends_at"], "days_left": growth.days_left(row["ends_at"], now),
             "status": growth.ending_status(row["plan"], row["pending_plan"], row["reminder_soon_at"],
                                            row["reminder_last_at"]),
-            "monthly_mmk": row["price_monthly_mmk"] if _is_super(admin) else None}
+            "monthly_mmk": row["price_monthly_mmk"] if _is_super(admin) else None,
+            "renew_as_before": _renew_as_before(row, admin, now, last, prices)}
 
 
 @router.get("/ending")
 async def ending_list(days: int = Query(7), skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                       admin: dict = Depends(require_moderator_or_above)):
     """Open paid plans ending in the next `days` Yangon days (7, 14 or 30: days_left at most `days`), soonest first.
-    Emails through email_for; kyat (each plan's monthly price and the total) only for a super admin."""
+    Emails through email_for; kyat (each plan's monthly price and the total) only for a super admin. Each item has
+    renew_as_before (renew_rule.offer; null for a moderator, its kyat null unless super admin)."""
     _check_ending_days(days)
     now = datetime.now(UTC)
     until = growth.ending_until(now, days)
     rows, total = await growth_db.ending(now, until, skip, limit)
-    return {"items": [_ending_item(r, admin, now) for r in rows], "total": total,
+    lasts: Dict[str, Dict[str, Any]] = {}
+    prices = None
+    if admin.get("role") in ("admin", "super_admin") and rows:
+        lasts = await money_db.latest_paid_payments([r["user_id"] for r in rows])
+        prices = await money_db.load_prices()
+    return {"items": [_ending_item(r, admin, now, lasts.get(r["user_id"]), prices) for r in rows], "total": total,
             "monthly_mmk": await growth_db.ending_monthly_mmk(now, until) if _is_super(admin) else None}
 
 
