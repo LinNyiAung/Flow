@@ -2,7 +2,8 @@
 
 Sections (named on the command line, all by default):
   rates -- dollar-rate history (spec section 5): the migration's exchange_rate_changes table (its columns, the positive
-    rate check, the back-fill of every rate row as a "before history" change) and the plan_periods(ends_at) index; every
+    rate check, the back-fill of every rate row as a "before history" change, proved by a real downgrade, a seeded
+    legacy rate and an upgrade, twice; the database is left at head) and the plan_periods(ends_at) index; every
     save through POST /api/admin/money/rates keeps a change row with the previous value (a save of the same value adds
     none and is still logged), two saves at once chain their previous values, GET /rates adds who set it and the change
     count while keeping its keys, GET /rates/changes lists a month's changes newest first (super admin only).
@@ -13,10 +14,12 @@ Throwaway people and admins carry the prefix grw-.
 """
 import asyncio
 import os
+import subprocess
 import sys
 import threading
 import uuid
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +33,7 @@ failures = 0
 BASE = "http://127.0.0.1:8765"
 OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl")
 PREFIX = "grw-"
+AI_MODEL = PREFIX + "model"  # _ai's model name: marks this suite's AI usage rows, a person's or not
 PW = "secret123"
 YANGON = timezone(timedelta(hours=6, minutes=30))
 
@@ -78,7 +82,9 @@ def _person(c, made, label, verified=True):
 
 def _cleanup(made_users, made_admins):
     """Delete the throwaway people and admins. A person's payments and AI usage are kept by the database when the person
-    goes (their user link becomes NULL), so this suite's own rows of theirs are deleted first."""
+    goes (their user link becomes NULL), so this suite's own rows of theirs are deleted first, and so are the AI usage
+    rows _ai wrote with no person."""
+    db.sql("DELETE FROM ai_usage WHERE model_name = %s", AI_MODEL)
     if made_users:
         db.sql("DELETE FROM payments WHERE user_id = ANY(%s)", made_users)
         db.sql("DELETE FROM ai_usage WHERE user_id = ANY(%s)", made_users)
@@ -152,11 +158,11 @@ def _period(uid, plan, source, starts_at, ends_at, ended_at=None, end_reason=Non
 
 
 def _ai(uid_or_none, at, usd, provider="openai", book_id=None):
-    """An ai_usage row costing `usd` dollars at `at` (model name grw-model, so a row with no person is still ours).
-    Returns its id."""
+    """An ai_usage row costing `usd` dollars at `at` (model name AI_MODEL, so a row with no person is still ours and
+    _cleanup removes it). Returns its id."""
     aid = str(uuid.uuid4())
     db.sql("INSERT INTO ai_usage (id, user_id, book_id, feature_type, provider, model_name, estimated_cost_usd, created_at) "
-           "VALUES (%s, %s, %s, 'chat', %s, %s, %s, %s)", aid, uid_or_none, book_id, provider, PREFIX + "model", usd, at)
+           "VALUES (%s, %s, %s, 'chat', %s, %s, %s, %s)", aid, uid_or_none, book_id, provider, AI_MODEL, usd, at)
     return aid
 
 
@@ -219,6 +225,74 @@ def _rates_schema():
           "rates: exchange_rate_changes has its two indexes", str(idx))
 
 
+BEFORE_GROWTH = "f9b4c7d2e6a8"  # the revision the growth-and-money migration revises
+
+
+def _alembic(*args):
+    """Run an Alembic command against the e2e database -> (ok, tail of its output). As test_plans.alembic."""
+    p = subprocess.run([sys.executable, "-m", "alembic", "-c", "alembic.ini", *args], capture_output=True, text=True,
+                       cwd=stubenv.BACKEND, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=300)
+    return p.returncode == 0, (p.stdout + p.stderr)[-500:]
+
+
+def _revision():
+    rows = db.sql("SELECT version_num FROM alembic_version")
+    return rows[0]["version_num"] if rows else None
+
+
+def _growth_schema():
+    """(the exchange_rate_changes table exists, the plan_periods(ends_at) index exists)."""
+    table = db.sql("SELECT to_regclass('public.exchange_rate_changes') IS NOT NULL AS t")[0]["t"]
+    index = bool(db.sql("SELECT 1 FROM pg_indexes WHERE indexname = 'ix_plan_periods_ends_at'"))
+    return table, index
+
+
+def _rates_migration():
+    """The back-fill through the real migration: down to the revision before, a legacy rate row (distinct set_by and
+    created_at, as an old save left them), up to head -> exactly its bf- row; then down and up once more. Whatever
+    happens, the database is left at the revision it started at (head)."""
+    at_head = _revision()
+    check(at_head not in (None, BEFORE_GROWTH), "rates: the e2e database starts past the growth-and-money revision",
+          str(at_head))
+    if at_head in (None, BEFORE_GROWTH):
+        return
+    rid = f"{PREFIX}legacy-{uuid.uuid4().hex[:8]}"
+    set_by, created = f"{PREFIX}Old-Admin@Example.com", datetime(2005, 3, 4, 5, 6, 7, 123456, tzinfo=UTC)
+    want = {"id": "bf-" + rid, "from_month": date(2005, 3, 1), "mmk_per_usd": Decimal("4321.5"),
+            "previous_mmk_per_usd": None, "admin_id": None, "admin_email": set_by, "changed_at": created,
+            "before_history": True}
+
+    def backfilled():
+        return db.sql("SELECT * FROM exchange_rate_changes WHERE from_month = '2005-03-01'")
+
+    try:
+        ok, out = _alembic("downgrade", BEFORE_GROWTH)
+        check(ok and _revision() == BEFORE_GROWTH and _growth_schema() == (False, False),
+              "rates: downgrade to the revision before drops exchange_rate_changes and ix_plan_periods_ends_at", out)
+        db.sql("INSERT INTO exchange_rates (id, mmk_per_usd, from_month, set_by, created_at) "
+               "VALUES (%s, 4321.5, '2005-03-01', %s, %s)", rid, set_by, created)
+        ok, out = _alembic("upgrade", "head")
+        check(ok and _revision() == at_head and _growth_schema() == (True, True),
+              "rates: upgrade to head brings the table and the index back", out)
+        rows = backfilled()
+        check(rows == [want], "rates: the migration copies the legacy rate as exactly its bf- row (month, value, no "
+                              "previous value, no admin id, admin_email = set_by, changed_at = created_at, before history)",
+              f"{rows} want {want}")
+        ok1, out1 = _alembic("downgrade", BEFORE_GROWTH)
+        down = _growth_schema()
+        ok2, out2 = _alembic("upgrade", "head")
+        check(ok1 and down == (False, False) and ok2 and _revision() == at_head and _growth_schema() == (True, True),
+              "rates: down, up, down and up again: both go and come back", f"{down} {out1} {out2}")
+        rows = backfilled()
+        check(rows == [want], "rates: the second upgrade back-fills the same single row", f"{rows}")
+    finally:
+        ok, out = _alembic("upgrade", "head")  # whatever happened above, leave the database at head
+        db.sql("DELETE FROM exchange_rates WHERE id = %s", rid)
+        if _growth_schema()[0]:
+            db.sql("DELETE FROM exchange_rate_changes WHERE id = %s", "bf-" + rid)
+        check(ok and _revision() == at_head, "rates: the e2e database is left at head", out)
+
+
 def _rates_backfill():
     """Every rate row already there has the change row that recorded it (same month and value, made when it was set):
     the migration's back-fill (before_history, no previous value, no admin) or a save through the route since."""
@@ -249,8 +323,9 @@ def _rates_saves(c, sh, sid, semail):
 
     r = post(4000)
     body = r.json() if r.status_code == 200 else {}
-    check(r.status_code == 200 and {"id", "mmk_per_usd", "from_month"} <= set(body) and body["from_month"] == "2005-01"
-          and body["mmk_per_usd"] == 4000, "rates: a super admin sets 4,000 for 2005-01 (the answer keeps its keys)",
+    check(r.status_code == 200 and set(body) == {"id", "mmk_per_usd", "from_month"} and body["from_month"] == "2005-01"
+          and body["mmk_per_usd"] == 4000,
+          "rates: a super admin sets 4,000 for 2005-01 (the answer is unchanged: exactly id, mmk_per_usd, from_month)",
           f"{r.status_code} {r.text[:200]}")
     r = post(4100)
     ch = _changes_of("2005-01-01")
@@ -342,7 +417,7 @@ def section_rates():
     c = httpx.Client(base_url=BASE, timeout=60)
     made_admins = []
     try:
-        for step in (_rates_schema, _rates_backfill):
+        for step in (_rates_schema, _rates_migration, _rates_backfill):
             try:
                 step()
             except Exception as e:  # noqa: BLE001
