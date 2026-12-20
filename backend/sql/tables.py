@@ -687,9 +687,15 @@ broadcasts = Table(
     Column("fcm_sent", Integer),
     Column("fcm_failed", Integer),
     Column("error", Text),
+    # target 'group': a saved group's name and rules copied in when it was scheduled or sent (no foreign key: the record
+    # outlives the group; editing the group later changes nothing here).
+    Column("group_id", Text),
+    Column("group_name", Text),
+    Column("group_rules", JSONB),
     CheckConstraint("notification_type IN ('system_broadcast','admin_announcement')", name="notification_type"),
-    CheckConstraint("target IN ('all','free','plus','pro','paid')", name="target"),
+    CheckConstraint("target IN ('all','free','plus','pro','paid','group')", name="target"),
     CheckConstraint("status IN ('scheduled','sending','sent','cancelled','missed','failed')", name="status"),
+    CheckConstraint("(target = 'group') = (group_rules IS NOT NULL)", name="group_rules"),
 )
 Index("ix_broadcasts_status_send_at", broadcasts.c.status, broadcasts.c.send_at)
 Index("ix_broadcasts_created_at", broadcasts.c.created_at)
@@ -719,14 +725,21 @@ upgrade_requests = Table(
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("handled_at", TS),
     Column("handled_by", Text),  # admin id (no foreign key: the record outlives a deleted admin)
+    # Who is on it (a label, not a lock); cleared when that admin is deleted, or made a moderator while it is pending.
+    Column("assigned_to", Text, ForeignKey("admins.id", ondelete="SET NULL")),
+    Column("assigned_at", TS),
+    Column("quoted_price_mmk", Integer),  # the price the person was shown when they asked; never recorded by itself
     CheckConstraint("plan IN ('plus','pro')", name="plan"),
     CheckConstraint("status IN ('pending','done','dismissed')", name="status"),
     CheckConstraint("note IS NULL OR char_length(note) <= 500", name="note_length"),
     CheckConstraint("billing IS NULL OR billing IN ('month','year')", name="billing"),
+    CheckConstraint("quoted_price_mmk IS NULL OR quoted_price_mmk > 0", name="quoted_price_positive"),
 )
 Index("uq_upgrade_requests_pending_user", upgrade_requests.c.user_id, unique=True,
       postgresql_where=upgrade_requests.c.status == "pending")
 Index("ix_upgrade_requests_status_created", upgrade_requests.c.status, upgrade_requests.c.created_at.desc())
+Index("ix_upgrade_requests_assigned_pending", upgrade_requests.c.assigned_to,
+      postgresql_where=upgrade_requests.c.status == "pending")
 
 admins = Table(
     "admins", metadata,
@@ -904,11 +917,98 @@ feedback = Table(
     Column("screenshot_url", Text),
     Column("status", Text, nullable=False, server_default="pending"),
     Column("created_at", TS, nullable=False, server_default=func.now()),
+    # Who is on it (a label, not a lock); cleared when that admin is deleted, or made a moderator before it is resolved.
+    Column("assigned_to", Text, ForeignKey("admins.id", ondelete="SET NULL")),
+    Column("assigned_at", TS),
     CheckConstraint("category IN ('bug','feature_request','general','usability')", name="category"),
-    CheckConstraint("status IN ('pending','reviewed','resolved')", name="status"),
+    # waiting: waiting on the person (not counted as pending anywhere)
+    CheckConstraint("status IN ('pending','waiting','reviewed','resolved')", name="status"),
     CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="rating"),
 )
 Index("ix_feedback_created", feedback.c.created_at.desc())
+Index("ix_feedback_assigned_status", feedback.c.assigned_to, feedback.c.status)
+
+# A reply an admin sent to a feedback's person (into their app inbox, with a push to `devices` phones). Goes with the
+# feedback; admin_id has no foreign key (the record outlives the admin).
+feedback_replies = Table(
+    "feedback_replies", metadata,
+    Column("id", Text, primary_key=True),
+    Column("feedback_id", Text, ForeignKey("feedback.id", ondelete="CASCADE"), nullable=False),
+    Column("admin_id", Text),
+    Column("admin_email", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("sent_at", TS, nullable=False, server_default=func.now()),
+    Column("devices", Integer, nullable=False, server_default="0"),
+    CheckConstraint("char_length(message) BETWEEN 1 AND 300", name="message_len"),
+)
+Index("ix_feedback_replies_feedback_sent", feedback_replies.c.feedback_id, feedback_replies.c.sent_at)
+
+# A saved group of people: 1 to 10 rules ([{field, op, value}]) that must all match, worked out when used. Never a list
+# of people. Names are unique ignoring case.
+saved_groups = Table(
+    "saved_groups", metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("rules", JSONB, nullable=False),
+    Column("created_by_id", Text),
+    Column("created_by_email", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("updated_at", TS, nullable=False, server_default=func.now()),
+    Column("updated_by_email", Text),
+    Column("last_used_at", TS),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 60", name="name_len"),
+)
+Index("uq_saved_groups_lower_name", func.lower(saved_groups.c.name), unique=True)
+
+# One row per save of Plans, App control or announcements (an edit, an undo, a schedule's start or end): items are
+# [{key, before, after}]. Append-only; starts empty at deploy. Admin ids have no foreign key.
+settings_changes = Table(
+    "settings_changes", metadata,
+    Column("id", Text, primary_key=True),
+    Column("area", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("items", JSONB, nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("admin_id", Text),
+    Column("admin_email", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("undoes_id", Text),
+    Column("schedule_id", Text),
+    CheckConstraint("area IN ('plans','app_control','announcements')", name="area"),
+    CheckConstraint("kind IN ('edit','undo','schedule_start','schedule_end')", name="kind"),
+    CheckConstraint("char_length(summary) <= 2000", name="summary_len"),
+)
+Index("ix_settings_changes_area_created", settings_changes.c.area, settings_changes.c.created_at.desc())
+Index("ix_settings_changes_undoes", settings_changes.c.undoes_id)
+
+# A plan change that starts (and optionally ends) by itself: items [{key, value}], before captured at the start.
+plan_schedules = Table(
+    "plan_schedules", metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("items", JSONB, nullable=False),
+    Column("before", JSONB),
+    Column("starts_at", TS, nullable=False),
+    Column("ends_at", TS),  # null: no end
+    Column("has_price", Boolean, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("start_change_id", Text),
+    Column("end_change_id", Text),
+    Column("error", Text),
+    Column("created_by_id", Text),
+    Column("created_by_email", Text, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+    Column("cancelled_at", TS),
+    Column("cancelled_by_email", Text),
+    Column("started_at", TS),
+    Column("finished_at", TS),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 60", name="name_len"),
+    CheckConstraint("ends_at IS NULL OR ends_at > starts_at", name="ends_after_start"),
+    CheckConstraint("status IN ('scheduled','running','done','ended','cancelled','missed','failed')", name="status"),
+    CheckConstraint("char_length(error) <= 500", name="error_len"),
+)
+Index("ix_plan_schedules_status_starts", plan_schedules.c.status, plan_schedules.c.starts_at)
+Index("ix_plan_schedules_status_ends", plan_schedules.c.status, plan_schedules.c.ends_at)
 
 # The one list of currencies. `code` is lowercase and permanent; rows are never deleted (switching one off is `active`).
 # `aliases` are the words a reader maps to the code (K, ks, kyat). Every currency column references code.

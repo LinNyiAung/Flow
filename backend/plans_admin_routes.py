@@ -11,13 +11,17 @@ from typing import Dict, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
+from sqlalchemy.exc import IntegrityError
+
 from admin_routes import apply_plan, payment_summary
 from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
+from assign_routes import AssigneeBody, assign_log_text, assignee_for, assignee_out, not_assignable
 from plans import store
 from plans.access import effective_plan, is_trial
 from plans.catalog import FEATURES, PLAN_RANK, PLANS, Limit
 from tz_utils import as_utc
 from subscription_service import notify_upgrade_request_declined
+from sql import admins as admins_db
 from sql import upgrade_requests as requests_db
 from sql import users as users_db
 
@@ -230,6 +234,8 @@ def _request_row(row: dict, role: str = "super_admin") -> dict:
         "created_at": row["created_at"].isoformat(),
         "status": row["status"],
         "handled_at": row["handled_at"].isoformat() if row["handled_at"] else None,
+        # Who is on it ({id, name}); null when unassigned or that admin is gone. A handled request keeps it as history.
+        "assigned_to": assignee_out(row),
     }
     if row["status"] == "pending":
         # What the one-click grant would set the plan's end to, for the panel's "Grant until" button.
@@ -242,16 +248,68 @@ def _already_handled() -> HTTPException:
                          detail={"code": "request_already_handled", "message": "This request was already handled."})
 
 
+def _can_be_assigned(admin: dict) -> bool:
+    return admin.get("role") in admins_db.ASSIGNABLE_ROLES
+
+
 @requests_router.get("")
 async def list_upgrade_requests(
     status_filter: Literal["pending", "done", "dismissed"] = Query("pending", alias="status"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
+    mine: bool = Query(False),
     current_admin: dict = Depends(require_moderator_or_above),
 ):
-    """Requests in one status (default pending), each with the user's name, email and current effective plan."""
-    rows = await requests_db.list_with_users(status_filter, skip, limit)
+    """Requests in one status (default pending), each with the user's name, email, current effective plan and
+    assignee. mine=true: only those assigned to the caller (403 for a moderator, who is never assigned)."""
+    if mine and not _can_be_assigned(current_admin):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Moderators are never assigned upgrade requests")
+    rows = await requests_db.list_with_users(status_filter, skip, limit,
+                                             assigned_to=current_admin["_id"] if mine else None)
     return [_request_row(r, current_admin.get("role")) for r in rows]
+
+
+@requests_router.get("/counts")
+async def upgrade_request_counts(current_admin: dict = Depends(require_moderator_or_above)):
+    """For the tabs: {pending, mine} -- mine is the caller's pending requests, null for a moderator."""
+    return {"pending": await requests_db.count_pending(),
+            "mine": await requests_db.count_pending_assigned(current_admin["_id"])
+            if _can_be_assigned(current_admin) else None}
+
+
+@requests_router.put("/{request_id}/assignee")
+async def set_upgrade_request_assignee(body: AssigneeBody, request_id: str = Path(...),
+                                       current_admin: dict = Depends(require_admin_or_super)):
+    """Assign a pending request to an admin or super admin, or unassign it (admin_id null) -> the row as the list shows
+    it. 422 not_assignable; 404 when the request or its person is gone (or held); 409 request_already_handled once it
+    is done or dismissed (it keeps its assignee). Assigning the same admin again changes and logs nothing."""
+    assignee = await assignee_for(body)
+    request = await requests_db.get(request_id)
+    user = await users_db.get_user(request["user_id"]) if request else None
+    if not request or not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upgrade request not found")
+    try:
+        outcome, _ = await requests_db.set_assignee(request_id, body.admin_id, datetime.now(UTC))
+    except IntegrityError:  # that admin was deleted in the meantime
+        raise not_assignable()
+    if outcome == "missing":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upgrade request not found")
+    if outcome == "handled":
+        raise _already_handled()
+    if outcome == "changed":
+        await log_admin_action(
+            admin_id=current_admin["_id"],
+            admin_email=current_admin["email"],
+            action="upgrade_request_assigned",
+            target_user_id=user["_id"],
+            target_user_email=user["email"],
+            details=assign_log_text(assignee),
+        )
+    row = await requests_db.get_listed(request_id)
+    if row is None:  # its person was held in the meantime
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upgrade request not found")
+    return _request_row(row, current_admin.get("role"))
 
 
 async def _handle(request_id: str, new_status: str, action: str, current_admin: dict) -> dict:
@@ -352,8 +410,10 @@ async def grant_upgrade_request(request_id: str = Path(...), body: Optional[Gran
         details=f"{request['plan']} until {as_utc(expires_at).date().isoformat()}",
     )
     fresh = await users_db.get_user(user["_id"])
+    assignee = await admins_db.get_admin_by_id(row["assigned_to"]) if row.get("assigned_to") else None
     return {**_request_row({**row, "user_name": fresh["name"], "user_email": fresh["email"],
                             "subscription_type": fresh["subscription_type"],
                             "subscription_expires_at": fresh.get("subscription_expires_at"),
-                            "trial_ends_at": fresh.get("trial_ends_at")}),
+                            "trial_ends_at": fresh.get("trial_ends_at"),
+                            "assignee_name": assignee["name"] if assignee else None}),
             "payment": payment_summary(applied["payment"])}

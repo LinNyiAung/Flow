@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, insert, literal, or_, select, update
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import admin_action_logs, admins
+from sql.tables import admin_action_logs, admins, feedback, upgrade_requests
 
 
 def _row(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -42,6 +42,8 @@ _SUPER = "super_admin"
 # Held (transaction-level) by every change that can lower the number of super admins, so two of them never both see
 # "another super admin exists" and leave none (READ COMMITTED would let them).
 _SUPER_ADMIN_LOCK = 7_243_001
+# Who an upgrade request or a feedback can be assigned to.
+ASSIGNABLE_ROLES = ("admin", _SUPER)
 
 
 def _other_super_admin_exists():
@@ -74,7 +76,29 @@ async def set_role(admin_id: str, role: str) -> Tuple[Literal["changed", "unchan
             admins.c.id == admin_id,
             or_(admins.c.role != _SUPER, literal(role == _SUPER), _other_super_admin_exists()),
         ).values(role=role))
+        if changed and role not in ASSIGNABLE_ROLES:
+            # A moderator is never assignable: their pending requests and unresolved feedback become unassigned (done
+            # or dismissed requests and resolved feedback keep them, as history).
+            await execute(update(upgrade_requests)
+                          .where(upgrade_requests.c.assigned_to == admin_id, upgrade_requests.c.status == "pending")
+                          .values(assigned_to=None, assigned_at=None))
+            await execute(update(feedback)
+                          .where(feedback.c.assigned_to == admin_id, feedback.c.status != "resolved")
+                          .values(assigned_to=None, assigned_at=None))
         return ("changed" if changed else "last_super"), old_role
+
+
+async def list_assignable() -> List[Dict[str, Any]]:
+    """Admins and super admins ({id, name, role}), by name."""
+    return await fetch_all(select(admins.c.id, admins.c.name, admins.c.role)
+                           .where(admins.c.role.in_(ASSIGNABLE_ROLES))
+                           .order_by(func.lower(admins.c.name), admins.c.id))
+
+
+async def is_assignable(admin_id: str) -> Optional[Dict[str, Any]]:
+    """The admin ({id, name, role}) when they exist and are an admin or super admin, else None."""
+    return await fetch_one(select(admins.c.id, admins.c.name, admins.c.role)
+                           .where(admins.c.id == admin_id, admins.c.role.in_(ASSIGNABLE_ROLES)))
 
 
 async def set_last_login(admin_id: str, when: datetime) -> None:

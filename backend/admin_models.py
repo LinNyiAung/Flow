@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator
-from typing import Literal, Optional, List
+from typing import Dict, Literal, Optional, List
 from datetime import datetime
 from enum import Enum
 
@@ -230,6 +230,9 @@ class AdminFeedbackListResponse(BaseModel):
     rating: Optional[int] = None
     created_at: datetime
     status: str
+    assigned_to: Optional[Dict[str, str]] = None  # {id, name}; null when unassigned (or that admin is gone)
+    reply_count: int = 0
+    last_reply_at: Optional[datetime] = None
 
 
 class FeedbackStatsResponse(BaseModel):

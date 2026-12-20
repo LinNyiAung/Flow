@@ -76,6 +76,7 @@ import broadcast_service
 from broadcast_service import EMPTY_AUDIENCE_ERROR
 from money_pricing import quote_payment
 from sql import feedback as feedback_db
+from feedback_admin_routes import feedback_row
 from sql import ai_usage as ai_usage_db
 from user_zones import user_zone
 from sql import notifications as notifications_db
@@ -1670,24 +1671,17 @@ async def get_all_feedback(
     limit: int = Query(50, ge=1, le=100),
     category: Optional[str] = None,
     status: Optional[str] = Query(None, pattern="^(pending|reviewed|resolved)$"),
+    assigned: Optional[str] = Query(None),
 ):
-    """Get all user feedback"""
-    feedbacks = await feedback_db.list_feedback(category, status, skip, limit)
-
-    return [
-        AdminFeedbackListResponse(
-            id=fb["_id"],
-            user_id=fb["user_id"],
-            user_name=fb.get("user_name", "Unknown"),
-            user_email=email_for(current_admin.get("role"), fb["user_email"]) if fb.get("user_email") else "Unknown",
-            category=fb["category"],
-            message=fb["message"],
-            rating=fb.get("rating"),
-            created_at=fb["created_at"],
-            status=fb.get("status", "pending")
-        )
-        for fb in feedbacks
-    ]
+    """Get all user feedback. assigned: "me" (the caller's; 403 for a moderator, who is never assigned), "none"
+    (unassigned) or an admin id."""
+    if assigned == "me":
+        if current_admin.get("role") not in admins_db.ASSIGNABLE_ROLES:
+            # (403: `status` is the query parameter here, not the module)
+            raise HTTPException(status_code=403, detail="Moderators are never assigned feedback")
+        assigned = current_admin["_id"]
+    feedbacks = await feedback_db.list_feedback(category, status, skip, limit, assigned)
+    return [feedback_row(fb, current_admin.get("role")) for fb in feedbacks]
 
 @router.put("/feedback/{feedback_id}/status")
 async def update_feedback_status(
