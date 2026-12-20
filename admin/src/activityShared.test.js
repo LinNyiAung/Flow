@@ -24,6 +24,11 @@ describe('actionName', () => {
     }
     expect(actionName('users_exported')).toBe('People list downloaded');
   });
+  it('names the Growth and Money downloads', () => {
+    expect(actionName('funnel_exported')).toBe('Sign-up funnel downloaded');
+    expect(actionName('renewals_exported')).toBe('Renewals list downloaded');
+    expect(actionName('bookkeeping_exported')).toBe('Bookkeeping file downloaded');
+  });
   it('keeps old delete rows as plain deletes and names the hold on its own', () => {
     expect(actionName('deleted_user')).toBe('User deleted');
     expect(actionName('user_held')).toBe('User deleted (held 30 days)');

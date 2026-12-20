@@ -43,6 +43,7 @@ const Currencies = lazy(() => import('./Currencies'));
 const Jobs = lazy(() => import('./Jobs'));
 const ServerHealth = lazy(() => import('./ServerHealth'));
 const Alerts = lazy(() => import('./Alerts'));
+const Funnel = lazy(() => import('./Funnel'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -581,6 +582,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {activeTab === 'jobs' && isSuper && <Suspense fallback={<PageLoading />}><Jobs token={token} /></Suspense>}
         {activeTab === 'health' && isSuper && <Suspense fallback={<PageLoading />}><ServerHealth token={token} onNavigate={handleNavClick} /></Suspense>}
         {activeTab === 'alerts' && isSuper && <Suspense fallback={<PageLoading />}><Alerts token={token} adminEmail={admin.email} /></Suspense>}
+
+        {/* Growth: Sign-up funnel (every role; Renewals comes next) */}
+        {activeTab === 'funnel' && <Suspense fallback={<PageLoading />}><Funnel token={token} adminRole={admin.role} /></Suspense>}
 
         {/* Broadcast Tab */}
         {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}

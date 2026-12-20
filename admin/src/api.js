@@ -491,12 +491,12 @@ export const bulkUsers = (token, body) => apiRequest('/api/admin/users/bulk', { 
 export const countUsers = (token, params, signal) => apiRequest('/api/admin/users/count', { token, params, signal });
 
 /**
- * The CSV of the people the list shows (params: the list's filters and `sort`). A direct fetch, not apiRequest: the
- * body is read as a blob so the file keeps its byte order mark. Resolves to { blob, filename, truncated } where
- * `truncated` is true when more than 10,000 people matched (the server sends `X-Truncated: 1`).
+ * A CSV file from any export route (`path`, with its query `params`). A direct fetch, not apiRequest: the body is
+ * read as a blob so the file keeps its byte order mark. Resolves to { blob, filename, truncated } where `truncated`
+ * is true when the server cut the file (it sends `X-Truncated: 1`).
  */
-export async function downloadUsersCsv(token, params) {
-  const res = await fetch(buildUrl('/api/admin/users/export.csv', params), { headers: { Authorization: `Bearer ${token}` } });
+export async function downloadCsv(token, path, params) {
+  const res = await fetch(buildUrl(path, params), { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) {
     let detail = null;
     try { detail = (await res.json())?.detail ?? null; } catch { /* not JSON */ }
@@ -512,6 +512,20 @@ export async function downloadUsersCsv(token, params) {
     truncated: res.headers.get('X-Truncated') === '1',
   };
 }
+
+/** The CSV of the people the list shows (params: the list's filters and `sort`); cut at 10,000 people. */
+export const downloadUsersCsv = (token, params) => downloadCsv(token, '/api/admin/users/export.csv', params);
+
+// ─── Growth ───────────────────────────────────────────────────────────────────
+/**
+ * The sign-up funnel for a month ('YYYY-MM'; omitted = the server's last full month): { month, today, steps: [{ id,
+ * count, counted }], previous: { month, steps }, first_entry_median_minutes, weeks: [{ week_start, people, shares }] }.
+ * Moderators and up. 422 detail {code: 'month_in_future'} for a month that has not started.
+ */
+export const getFunnel = (token, month, signal) => apiRequest('/api/admin/growth/funnel', { token, params: { month }, signal });
+
+/** The funnel as a CSV file (super admin only). Logged as `funnel_exported`. */
+export const downloadFunnelCsv = (token, month) => downloadCsv(token, '/api/admin/growth/funnel.csv', { month });
 
 // ─── Admin accounts (super admin)─────────────────────────────────────────────
 /** role: 'super_admin' | 'admin' | 'moderator'. Resolves to the updated admin; 400 own_role, 409 last_super_admin. */
