@@ -1,8 +1,9 @@
 """User feedback (submitted from the app, managed in the admin panel)."""
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from sqlalchemy import case, delete, func, insert, select, update
+from sqlalchemy import and_, case, delete, func, insert, null, select, update
 
 from sql.db import execute, fetch_all, fetch_one, write_returning
 from sql.docs import row_to_doc, rows_to_docs
@@ -60,18 +61,35 @@ async def set_assignee(feedback_id: str, admin_id: Optional[str], now: datetime
     return ("changed" if changed is not None else "same"), row
 
 
-async def stats() -> Dict[str, Any]:
+async def stats(admin_id: Optional[str] = None) -> Dict[str, Any]:
+    """Counts over all feedback. `mine`: the admin's own unresolved feedback; None when admin_id is None (a moderator)."""
     def count(value: str):
         return func.count(case((feedback.c.status == value, 1)))
 
+    mine = (func.count(case((and_(feedback.c.assigned_to == admin_id, feedback.c.status != "resolved"), 1)))
+            if admin_id is not None else null())
     row = await fetch_one(select(
         func.count().label("total"),
         count("pending").label("pending"),
+        count("waiting").label("waiting"),
         count("reviewed").label("reviewed"),
         count("resolved").label("resolved"),
+        mine.label("mine"),
         func.avg(feedback.c.rating).label("average_rating"),  # NULL ratings are ignored
     ))
-    return row or {"total": 0, "pending": 0, "reviewed": 0, "resolved": 0, "average_rating": None}
+    return row or {"total": 0, "pending": 0, "waiting": 0, "reviewed": 0, "resolved": 0, "mine": None,
+                   "average_rating": None}
+
+
+async def insert_reply(feedback_id: str, admin_id: str, admin_email: str, message: str, devices: int,
+                       now: datetime) -> Dict[str, Any]:
+    """Record a reply that went out (the row as stored)."""
+    reply_id = str(uuid.uuid4())
+    await execute(insert(feedback_replies).values(id=reply_id, feedback_id=feedback_id, admin_id=admin_id,
+                                                  admin_email=admin_email, message=message, sent_at=now,
+                                                  devices=devices))
+    return {"id": reply_id, "feedback_id": feedback_id, "admin_id": admin_id, "admin_email": admin_email,
+            "message": message, "sent_at": now, "devices": devices}
 
 
 async def pending_counts() -> Dict[str, int]:

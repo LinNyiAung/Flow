@@ -1653,13 +1653,16 @@ async def get_feedback_stats(
     current_admin: dict = Depends(require_moderator_or_above),
 ):
     """Aggregate statistics over ALL feedback (not just the current page)"""
-    stats = await feedback_db.stats()
+    is_assignable = current_admin.get("role") in admins_db.ASSIGNABLE_ROLES
+    stats = await feedback_db.stats(current_admin["_id"] if is_assignable else None)
     avg = stats.get("average_rating")
     return FeedbackStatsResponse(
         total=stats["total"],
         pending=stats["pending"],
+        waiting=stats["waiting"],
         reviewed=stats["reviewed"],
         resolved=stats["resolved"],
+        mine=stats["mine"],
         average_rating=round(float(avg), 2) if avg is not None else None,
     )
 
@@ -1670,7 +1673,7 @@ async def get_all_feedback(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     category: Optional[str] = None,
-    status: Optional[str] = Query(None, pattern="^(pending|reviewed|resolved)$"),
+    status: Optional[str] = Query(None, pattern="^(pending|waiting|reviewed|resolved)$"),
     assigned: Optional[str] = Query(None),
 ):
     """Get all user feedback. assigned: "me" (the caller's; 403 for a moderator, who is never assigned), "none"
@@ -1686,7 +1689,7 @@ async def get_all_feedback(
 @router.put("/feedback/{feedback_id}/status")
 async def update_feedback_status(
     feedback_id: str = Path(...),
-    status_update: str = Query(..., pattern="^(pending|reviewed|resolved)$"),
+    status_update: str = Query(..., pattern="^(pending|waiting|reviewed|resolved)$"),
     current_admin: dict = Depends(require_admin_or_super)
 ):
     """Update feedback status"""

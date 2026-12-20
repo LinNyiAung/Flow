@@ -238,6 +238,8 @@ class AdminFeedbackListResponse(BaseModel):
 class FeedbackStatsResponse(BaseModel):
     total: int
     pending: int
+    waiting: int
     reviewed: int
     resolved: int
+    mine: Optional[int] = None  # the caller's own unresolved feedback; null for a moderator
     average_rating: Optional[float] = None

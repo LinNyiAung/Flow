@@ -13,6 +13,11 @@ Sections (named on the command line, all by default):
     PUT /api/admin/feedback/{id}/assignee and GET /api/admin/feedback?assigned=me|none|<id>; deleting an admin clears
     their request and feedback; demoting one to moderator clears their pending request and unresolved feedback only.
     Every route is called as moderator, admin, super admin and unauthenticated.
+  feedback -- Waiting on user, counts, bulk and the reply (spec section 2): PUT /feedback/{id}/status waiting (logged,
+    ?status=waiting, left out of pending_counts, stats.waiting and stats.mine, mine null for a moderator);
+    POST /feedback/bulk (status, assign, unassign, not_found, not_assignable, limits); POST /feedback/{id}/reply (the
+    notice in the person's language, the reply row, the log, the status after, 409 suspended, 404 held / gone);
+    send_person_message without keywords. Every route as moderator, admin, super admin and unauthenticated.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -810,6 +815,258 @@ def section_assign():
         _cleanup(made_users, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------ feedback
+def _fb_one(c, h, fid):
+    """The feedback's row in the list (paging 100 at a time); None when not listed."""
+    skip = 0
+    while True:
+        r = c.get(FB_URL, headers=h, params={"limit": 100, "skip": skip})
+        if r.status_code != 200:
+            raise RuntimeError(f"_fb_one: {r.status_code} {r.text[:200]}")
+        page = r.json()
+        for x in page:
+            if x["id"] == fid:
+                return x
+        if len(page) < 100:
+            return None
+        skip += 100
+
+
+def _fb_stats(c, h):
+    r = c.get(FB_URL + "/stats", headers=h)
+    return r.json() if r.status_code == 200 else {}
+
+
+def _fb_status(fid):
+    return db.sql("SELECT status FROM feedback WHERE id = %s", fid)[0]["status"]
+
+
+def _pending_counts():
+    async def go():
+        from sql import feedback as feedback_db
+        return await feedback_db.pending_counts()
+    return _backend_async(go)
+
+
+def _feedback_status(c, made, sh, adm_h, mod_h, aid):
+    person = _person(c, made, "fbstatus")
+    fid = _feedback(person["id"])
+    pend0, stats0 = _pending_counts()["pending"], _fb_stats(c, adm_h)
+    r = c.put(f"{FB_URL}/{fid}/status", headers=adm_h, params={"status_update": "waiting"})
+    check(r.status_code == 200 and _fb_status(fid) == "waiting", "feedback: an admin sets 'waiting'", r.text[:200])
+    logs = _logs(aid, "feedback_status_changed")
+    check(len(logs) == 1 and logs[0]["details"] == "pending -> waiting",
+          "feedback: one feedback_status_changed log 'pending -> waiting'", str(logs))
+    row = _fb_one(c, adm_h, fid)
+    check(row is not None and row["status"] == "waiting", "feedback: the list shows status waiting", str(row))
+    check(fid in (_fb_rows(c, adm_h, status="waiting") or {}) and fid not in (_fb_rows(c, adm_h, status="pending") or {}),
+          "feedback: ?status=waiting lists it and ?status=pending does not")
+    check(c.get(FB_URL, headers=adm_h, params={"status": "bogus"}).status_code == 422,
+          "feedback: an unknown status filter is 422")
+    check(c.put(f"{FB_URL}/{fid}/status", headers=adm_h, params={"status_update": "bogus"}).status_code == 422,
+          "feedback: an unknown status update is 422")
+    pend1 = _pending_counts()["pending"]
+    check(pend1 == pend0 - 1, "feedback: pending_counts no longer counts a waiting feedback", f"{pend0} -> {pend1}")
+    stats1 = _fb_stats(c, adm_h)
+    check(stats1.get("waiting") == stats0.get("waiting", 0) + 1 and stats1.get("pending") == stats0.get("pending") - 1,
+          "feedback: stats.waiting grows by one and stats.pending drops by one", f"{stats0} -> {stats1}")
+    # mine: counts an assigned unresolved row (waiting too), drops on resolved
+    m0 = stats1.get("mine")
+    c.put(f"{FB_URL}/{fid}/assignee", headers=adm_h, json={"admin_id": aid})
+    m1 = _fb_stats(c, adm_h).get("mine")
+    check(isinstance(m0, int) and m1 == m0 + 1, "feedback: stats.mine counts the admin's waiting feedback",
+          f"{m0} -> {m1}")
+    c.put(f"{FB_URL}/{fid}/status", headers=adm_h, params={"status_update": "resolved"})
+    m2 = _fb_stats(c, adm_h).get("mine")
+    check(m2 == m0, "feedback: stats.mine drops when it is resolved", f"{m0} -> {m2}")
+    st = _fb_stats(c, mod_h)
+    check(st.get("mine", "missing") is None and isinstance(st.get("waiting"), int),
+          "feedback: a moderator's stats have mine null and a waiting count", str(st))
+    sst = _fb_stats(c, sh)
+    check(isinstance(sst.get("mine"), int), "feedback: a super admin's stats have a mine count", str(sst))
+    check(c.put(f"{FB_URL}/{fid}/status", headers=mod_h, params={"status_update": "waiting"}).status_code == 403
+          and c.put(f"{FB_URL}/{fid}/status", params={"status_update": "waiting"}).status_code == 401,
+          "feedback: status is 403 for a moderator and 401 unauthenticated")
+
+
+def _feedback_bulk(c, made, sh, adm_h, mod_h, aid, mid):
+    people = [_person(c, made, f"fbbulk{i}", verified=False) for i in range(3)]
+    fids = [_feedback(p["id"]) for p in people]
+    unknown = "wfl-no-such-feedback"
+    url = FB_URL + "/bulk"
+    r = c.post(url, headers=adm_h, json={"ids": fids + [unknown], "action": "status", "status": "resolved"})
+    body = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and body.get("done") == fids
+          and [f.get("id") for f in body.get("failed", [])] == [unknown]
+          and body["failed"][0].get("reason") == "not_found" and body["failed"][0].get("message"),
+          "feedback: bulk status resolves the three in order and fails the unknown id (not_found)", r.text[:300])
+    check(all(_fb_status(f) == "resolved" for f in fids), "feedback: the three are resolved")
+    logs = [x for x in _logs(aid, "feedback_status_changed") if x["details"] == "pending -> resolved"]
+    check(len(logs) == 3 and {x["target_user_id"] for x in logs} == {p["id"] for p in people},
+          "feedback: each bulk status change is logged on its own", str(len(logs)))
+    status_logs = len(_logs(aid, "feedback_status_changed"))
+    r = c.post(url, headers=adm_h, json={"ids": [fids[0], fids[0], fids[1]], "action": "status", "status": "resolved"})
+    check(r.status_code == 200 and r.json().get("done") == [fids[0], fids[1]]
+          and len(_logs(aid, "feedback_status_changed")) == status_logs,
+          "feedback: a repeated id counts once and a no-change status logs nothing", r.text[:200])
+
+    assign_logs = len(_logs(aid, "feedback_assigned"))
+    r = c.post(url, headers=adm_h, json={"ids": fids, "action": "assign", "admin_id": aid})
+    check(r.status_code == 200 and r.json().get("done") == fids and r.json().get("failed") == []
+          and all(_assigned("feedback", f)["assigned_to"] == aid for f in fids),
+          "feedback: bulk assign puts all three on the admin", r.text[:200])
+    logs = _logs(aid, "feedback_assigned")[assign_logs:]
+    check(len(logs) == 3 and all(x["details"] == f"to {_admin_name(aid)}" for x in logs),
+          "feedback: each bulk assign is logged on its own", str(len(logs)))
+    r = c.post(url, headers=adm_h, json={"ids": fids, "action": "assign", "admin_id": aid})
+    check(r.status_code == 200 and len(_logs(aid, "feedback_assigned")) == assign_logs + 3,
+          "feedback: bulk assign again logs nothing")
+    r = c.post(url, headers=adm_h, json={"ids": fids, "action": "assign", "admin_id": None})
+    check(r.status_code == 200 and r.json().get("done") == fids
+          and all(_assigned("feedback", f)["assigned_to"] is None for f in fids),
+          "feedback: bulk assign with admin_id null unassigns all three", r.text[:200])
+    r = c.post(url, headers=adm_h, json={"ids": fids, "action": "assign", "admin_id": mid})
+    check(r.status_code == 422 and _code(r) == "not_assignable"
+          and all(_assigned("feedback", f)["assigned_to"] is None for f in fids),
+          "feedback: bulk assign to a moderator is 422 not_assignable and changes nothing", f"{r.status_code} {r.text[:200]}")
+    r = c.post(url, headers=adm_h, json={"ids": fids + [unknown], "action": "assign", "admin_id": "no-such-admin"})
+    check(r.status_code == 422 and _code(r) == "not_assignable", "feedback: bulk assign to an unknown admin is 422")
+    bad = {
+        "101 ids": {"ids": [f"wfl-{i}" for i in range(101)], "action": "status", "status": "resolved"},
+        "no ids": {"ids": [], "action": "status", "status": "resolved"},
+        "an empty id": {"ids": [""], "action": "status", "status": "resolved"},
+        "assign without admin_id": {"ids": fids, "action": "assign"},
+        "status without status": {"ids": fids, "action": "status"},
+        "an unknown status": {"ids": fids, "action": "status", "status": "x"},
+        "an unknown action": {"ids": fids, "action": "delete"},
+        "an extra field": {"ids": fids, "action": "status", "status": "resolved", "x": 1},
+    }
+    for label, payload in bad.items():
+        r = c.post(url, headers=adm_h, json=payload)
+        check(r.status_code == 422, f"feedback: bulk with {label} is 422", str(r.status_code))
+    r = c.post(url, headers=sh, json={"ids": fids, "action": "status", "status": "waiting"})
+    check(r.status_code == 200 and r.json().get("done") == fids and all(_fb_status(f) == "waiting" for f in fids),
+          "feedback: a super admin can bulk too", r.text[:200])
+    payload = {"ids": fids, "action": "status", "status": "pending"}
+    check(c.post(url, headers=mod_h, json=payload).status_code == 403 and c.post(url, json=payload).status_code == 401
+          and all(_fb_status(f) == "waiting" for f in fids),
+          "feedback: bulk is 403 for a moderator and 401 unauthenticated, changing nothing")
+
+
+def _notices(uid):
+    return db.sql("SELECT type, title, message FROM notifications WHERE user_id = %s ORDER BY created_at", uid)
+
+
+def _replies(fid):
+    return db.sql("SELECT * FROM feedback_replies WHERE feedback_id = %s ORDER BY sent_at", fid)
+
+
+def _feedback_reply(c, made, sh, adm_h, mod_h, aid, a_email):
+    import re
+    my_p, en_p = _person(c, made, "fbmy"), _person(c, made, "fben")
+    db.sql("UPDATE users SET language = 'my' WHERE id = %s", my_p["id"])
+    db.sql("UPDATE users SET language = 'en' WHERE id = %s", en_p["id"])
+    fmy, fen = _feedback(my_p["id"]), _feedback(en_p["id"])
+    text = "Thanks, fixed"
+    r = c.post(f"{FB_URL}/{fmy}/reply", headers=adm_h, json={"message": text, "then": "waiting"})
+    check(r.status_code == 200 and r.json() == {"devices": 0, "status": "waiting"},
+          "feedback: a reply with then=waiting -> {devices: 0, status: waiting}", r.text[:200])
+    n = _notices(my_p["id"])
+    check(len(n) == 1 and n[0]["type"] == "system_broadcast" and n[0]["message"] == text
+          and re.search("[က-႟]", n[0]["title"]),
+          "feedback: the Myanmar person gets one system_broadcast notice, a Myanmar title and the exact text", str(n))
+    check(_fb_status(fmy) == "waiting", "feedback: the status is waiting after the reply")
+    rep = _replies(fmy)
+    check(len(rep) == 1 and rep[0]["admin_email"] == a_email and rep[0]["message"] == text
+          and rep[0]["admin_id"] == aid and rep[0]["devices"] == 0,
+          "feedback: one feedback_replies row with the caller's email", str(rep))
+    row = _fb_one(c, adm_h, fmy)
+    check(row is not None and row["reply_count"] == 1 and row["last_reply_at"] is not None,
+          "feedback: the list row shows reply_count 1 and last_reply_at", str(row))
+    long_text = "x" * 79 + "y" * 100
+    r = c.post(f"{FB_URL}/{fen}/reply", headers=adm_h, json={"message": "  " + long_text + "  "})
+    check(r.status_code == 200 and r.json().get("status") == "reviewed" and _fb_status(fen) == "reviewed",
+          "feedback: the default status after a reply is reviewed", r.text[:200])
+    n = _notices(en_p["id"])
+    check(len(n) == 1 and n[0]["title"] == "Reply to your feedback" and n[0]["message"] == long_text,
+          "feedback: the English person gets 'Reply to your feedback' and the trimmed text", str(n))
+    logs = _logs(aid, "feedback_reply_sent")
+    check(len(logs) == 2 and logs[0]["details"] == text and logs[1]["details"] == long_text[:80]
+          and logs[0]["target_user_id"] == my_p["id"],
+          "feedback: one feedback_reply_sent log per reply with the first 80 characters", str([x["details"] for x in logs]))
+    check(not _logs(aid, "user_message_sent"), "feedback: a reply writes no user_message_sent row")
+    r = c.post(f"{FB_URL}/{fen}/reply", headers=adm_h, json={"message": "Done", "then": "resolved"})
+    check(r.status_code == 200 and r.json().get("status") == "resolved" and len(_replies(fen)) == 2,
+          "feedback: a second reply resolves it and is a second row", r.text[:200])
+    check(_fb_one(c, adm_h, fen)["reply_count"] == 2, "feedback: reply_count is 2")
+
+    for label, payload in (("301 characters", {"message": "x" * 301}), ("a blank text", {"message": "   "}),
+                           ("no text", {}), ("an unknown then", {"message": "hi", "then": "pending"}),
+                           ("an extra field", {"message": "hi", "x": 1})):
+        r = c.post(f"{FB_URL}/{fen}/reply", headers=adm_h, json=payload)
+        check(r.status_code == 422, f"feedback: a reply with {label} is 422", str(r.status_code))
+    check(len(_replies(fen)) == 2 and len(_notices(en_p["id"])) == 2, "feedback: refused replies store nothing")
+
+    sus, held = _person(c, made, "fbsus"), _person(c, made, "fbheld")
+    fsus, fheld = _feedback(sus["id"]), _feedback(held["id"])
+    db.sql("UPDATE users SET suspended_at = now() WHERE id = %s", sus["id"])
+    r = c.post(f"{FB_URL}/{fsus}/reply", headers=adm_h, json={"message": "hello"})
+    check(r.status_code == 409 and _code(r) == "user_suspended" and not _notices(sus["id"]) and not _replies(fsus)
+          and _fb_status(fsus) == "pending", "feedback: a suspended person -> 409 user_suspended, nothing stored",
+          f"{r.status_code} {r.text[:200]}")
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", held["id"])
+    try:
+        r = c.post(f"{FB_URL}/{fheld}/reply", headers=adm_h, json={"message": "hello"})
+        check(r.status_code == 404 and not _notices(held["id"]) and not _replies(fheld),
+              "feedback: a held person -> 404, nothing stored", f"{r.status_code} {r.text[:200]}")
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", held["id"])
+    r = c.post(f"{FB_URL}/no-such-feedback/reply", headers=adm_h, json={"message": "hello"})
+    check(r.status_code == 404, "feedback: an unknown feedback -> 404", str(r.status_code))
+    payload = {"message": "hello"}
+    check(c.post(f"{FB_URL}/{fen}/reply", headers=mod_h, json=payload).status_code == 403
+          and c.post(f"{FB_URL}/{fen}/reply", json=payload).status_code == 401
+          and c.post(f"{FB_URL}/{fen}/reply", headers=sh, json=payload).status_code == 200,
+          "feedback: reply is 403 for a moderator, 401 unauthenticated, 200 for a super admin")
+
+
+def _feedback_inprocess(admin_id, admin_email, person_id, person_email):
+    """send_person_message without keywords still logs user_message_sent with the title."""
+    async def go():
+        from sql import users as users_db
+        import user_admin_routes
+        user = await users_db.get_user(person_id)
+        admin = {"_id": admin_id, "email": admin_email}
+        await user_admin_routes.send_person_message(admin, user, "wfl title", "wfl body", "system_broadcast")
+    _backend_async(go)
+    logs = _logs(admin_id, "user_message_sent")
+    check(len(logs) == 1 and logs[0]["details"] == "wfl title" and logs[0]["target_user_email"] == person_email,
+          "feedback: send_person_message without keywords logs user_message_sent with the title", str(logs))
+
+
+def section_feedback():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        sh, sid, _ = _admin(c, "super_admin")
+        adm_h, aid, a_email = _admin(c, "admin")
+        mod_h, mid, _ = _admin(c, "moderator")
+        _, a2, a2_email = _admin(c, "admin")
+        made_admins += [sid, aid, mid, a2]
+        person = _person(c, made_users, "inproc", verified=False)
+        for step in (lambda: _feedback_status(c, made_users, sh, adm_h, mod_h, aid),
+                     lambda: _feedback_bulk(c, made_users, sh, adm_h, mod_h, aid, mid),
+                     lambda: _feedback_reply(c, made_users, sh, adm_h, mod_h, aid, a_email),
+                     lambda: _feedback_inprocess(a2, a2_email, person["id"], person["email"])):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "feedback: a step runs", repr(e)[:300])
+    finally:
+        _cleanup(made_users, made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     """Nothing this suite makes is left. Scoped to its own marks: the wfl- prefix (people's and admins' emails, the log
@@ -839,7 +1096,7 @@ def section_clean():
                     "rows are left", str(left))
 
 
-SECTIONS = {"schema": section_schema, "assign": section_assign, "clean": section_clean}
+SECTIONS = {"schema": section_schema, "assign": section_assign, "feedback": section_feedback, "clean": section_clean}
 
 
 def main():
