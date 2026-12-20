@@ -243,9 +243,9 @@ async def shutdown_db_client():
     if hasattr(app.state, "scheduler"):
         app.state.scheduler.shutdown()
         print("🛑 Scheduler shut down successfully")
-    try:  # job records still being written (a run cut by this shutdown stays `running` until the next start marks it)
-        import job_events
-        await asyncio.wait_for(job_events.drain(), 5)
+    try:  # runs this shutdown cut report back as `interrupted`, then the record writes land before the engine goes
+        import job_events  # (anything left `running` is marked interrupted by the next start)
+        await asyncio.wait_for(job_events.settle(), 5)
     except Exception as e:
         print(f"⚠️ Job records still being written at shutdown were left ({type(e).__name__})")
     from sql.db import dispose_engine

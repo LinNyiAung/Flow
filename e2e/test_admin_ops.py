@@ -17,6 +17,7 @@ Nothing here races the stub's own scheduler: the listener and the tick are drive
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -321,6 +322,110 @@ def _records_listener():
           "records: clean_error masks emails and keeps at most 200 characters", c)
 
 
+def _records_cut_and_retry():
+    """A run cut by the scheduler's shutdown is `interrupted` (never `failed`); a finish write that fails once is
+    tried again; a start write whose answer was lost doesn't block the finish."""
+    ids = {k: _test_job_id() for k in ("cancel", "live", "fin", "lost")}
+
+    async def go():
+        import logging
+        import job_events
+        from apscheduler.events import (EVENT_JOB_ERROR, EVENT_JOB_EXECUTED, EVENT_JOB_SUBMITTED, JobExecutionEvent,
+                                        JobSubmissionEvent)
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        from sql import job_runs as jr
+        now = datetime.now(UTC)
+        out = {}
+
+        def sub(jid):
+            job_events.on_event(JobSubmissionEvent(EVENT_JOB_SUBMITTED, jid, "default", [now]))
+
+        # The error event a cancelled run gives.
+        sub(ids["cancel"])
+        job_events.on_event(JobExecutionEvent(EVENT_JOB_ERROR, ids["cancel"], "default", now,
+                                              exception=asyncio.CancelledError()))
+        await job_events.drain()
+        out["cancel"] = await jr.runs(ids["cancel"], 5)
+
+        # A real scheduler shut down while its job runs, then settle() as main.py's shutdown does.
+        began = asyncio.Event()
+
+        async def slow():
+            began.set()
+            await asyncio.sleep(60)
+        s = AsyncIOScheduler(timezone=UTC)
+        s.add_listener(job_events.on_event, job_events.MASK)
+        s.add_job(slow, id=ids["live"], next_run_time=datetime.now(UTC))
+        s.start()
+        try:
+            await asyncio.wait_for(began.wait(), 10)
+            out["live_running"] = job_events.running(ids["live"])
+        finally:
+            s.shutdown(wait=False)
+        await asyncio.wait_for(job_events.settle(), 5)
+        out["live"] = await jr.runs(ids["live"], 5)
+        out["live_running_after"] = job_events.running(ids["live"])
+
+        # Write failures: a finish that fails once; a start written whose answer was lost.
+        logs = []
+
+        class Keep(logging.Handler):
+            def emit(self, record):
+                logs.append(record.getMessage())
+        log, keep = logging.getLogger("job_events"), Keep()
+        log.addHandler(keep)
+        log.propagate = False
+        orig_finish, orig_start, pauses = jr.finish, jr.start, job_events.FINISH_RETRY_PAUSES
+        finish_calls = []
+
+        async def flaky_finish(*a, **k):
+            finish_calls.append(1)
+            if len(finish_calls) == 1:
+                raise RuntimeError("database blip")
+            return await orig_finish(*a, **k)
+
+        async def lost_start(run_id, job_id, *a, **k):
+            await orig_start(run_id, job_id, *a, **k)
+            if job_id == ids["lost"]:
+                raise RuntimeError("the answer was lost")
+        jr.finish, jr.start, job_events.FINISH_RETRY_PAUSES = flaky_finish, lost_start, (0.01, 0.01)
+        try:
+            for key in ("fin", "lost"):
+                sub(ids[key])
+                job_events.on_event(JobExecutionEvent(EVENT_JOB_EXECUTED, ids[key], "default", now, retval=1))
+                await job_events.drain()
+        finally:
+            jr.finish, jr.start, job_events.FINISH_RETRY_PAUSES = orig_finish, orig_start, pauses
+            log.removeHandler(keep)
+            log.propagate = True
+        out["finish_calls"] = len(finish_calls)
+        out["fin"] = await jr.runs(ids["fin"], 5)
+        out["lost"] = await jr.runs(ids["lost"], 5)
+        return out
+
+    try:
+        out = _backend_async(go)
+    except Exception as e:  # noqa: BLE001
+        check(False, "records: cut runs and write retries run in-process", repr(e)[:300])
+        return
+    r = out["cancel"]
+    check(len(r) == 1 and r[0]["status"] == "interrupted" and r[0]["summary"] == "The server restarted during this run"
+          and r[0]["error"] is None and r[0]["duration_ms"] is None and r[0]["finished_at"] is not None,
+          "records: an error event carrying CancelledError (a shutdown cut the run) is interrupted, not failed", str(r))
+    r = out["live"]
+    check(out["live_running"] is True and len(r) == 1 and r[0]["status"] == "interrupted"
+          and out["live_running_after"] is False,
+          "records: a real scheduler shut down mid-run records the run interrupted once settle() returns",
+          f"{out['live_running']} {out['live_running_after']} {r}")
+    r = out["fin"]
+    check(len(r) == 1 and r[0]["status"] == "ok" and out["finish_calls"] >= 2,
+          "records: a finish write that fails once is tried again and lands (no orphaned running row)",
+          f"{out['finish_calls']} {r}")
+    r = out["lost"]
+    check(len(r) == 1 and r[0]["status"] == "ok",
+          "records: a start written but answered with an error is not written twice and the finish still lands", str(r))
+
+
 def _records_catalogue():
     async def go():
         import job_catalog
@@ -453,11 +558,13 @@ def _records_tick(c, made):
 def _records_interrupted_and_tidy():
     jid = _test_job_id()
     now = datetime.now(UTC)
+    # mark_interrupted works over the whole table: its moment is 38 days back, older than any live run of the stub,
+    # so only these test rows can match (a real start passes its own start time).
     old_run, new_run = uuid.uuid4().hex, uuid.uuid4().hex
     db.sql("INSERT INTO job_runs (id, job_id, started_at, status) VALUES (%s, %s, %s, 'running')",
-           old_run, jid, now - timedelta(hours=2))
+           old_run, jid, now - timedelta(days=40))
     db.sql("INSERT INTO job_runs (id, job_id, started_at, status) VALUES (%s, %s, %s, 'running')",
-           new_run, jid, now - timedelta(minutes=30))
+           new_run, jid, now - timedelta(days=35))
     stale, fresh = uuid.uuid4().hex, uuid.uuid4().hex
     db.sql("INSERT INTO job_runs (id, job_id, started_at, finished_at, status) VALUES (%s, %s, %s, %s, 'ok')",
            stale, jid, now - timedelta(days=15), now - timedelta(days=15))
@@ -472,25 +579,36 @@ def _records_interrupted_and_tidy():
     db.sql("INSERT INTO alert_events (id, rule, key, label, opened_at) VALUES (%s, 'email_failing', %s, 'E2E', %s)",
            open_alert, akey, now - timedelta(days=200))
 
-    async def go():
-        import tidy
+    async def mark():
         from sql import job_runs as jr
-        n = await jr.mark_interrupted(now - timedelta(hours=1))
-        deleted = await tidy.tidy_records(now)
-        return n, deleted
+        n = await jr.mark_interrupted(now - timedelta(days=38))
+        return n, {r["id"]: r for r in await jr.runs(jid, 10)}
+
+    # tidy_records also works over the whole table, as the stub's own 03:25 run does: it deletes what any daily run
+    # would (runs older than 14 days, alerts resolved over 90 days ago, starts beyond the newest 50).
+    async def tidy_now():
+        import tidy
+        return await tidy.tidy_records(now)
 
     try:
-        n, deleted = _backend_async(go)
+        n, read = _backend_async(mark)
+        rows = {r["id"]: r for r in _runs_of(jid)}
+        deleted = _backend_async(tidy_now)
     except Exception as e:  # noqa: BLE001
         check(False, "records: mark_interrupted and tidy_records run in-process", repr(e)[:300])
         return
-    rows = {r["id"]: r for r in _runs_of(jid)}
     o = rows.get(old_run, {})
     check(o.get("status") == "interrupted" and o.get("finished_at") is not None
           and o.get("summary") == "The server restarted during this run" and n >= 1,
-          "records: mark_interrupted turns a running row started before the restart into interrupted", str(o))
+          "records: mark_interrupted turns a running row started before the restart into interrupted",
+          f"{n} {o}")
     check(rows.get(new_run, {}).get("status") == "running",
           "records: mark_interrupted leaves a run started after that moment running", str(rows.get(new_run)))
+    check(read.get(old_run, {}).get("duration_ms") is None and read.get(new_run, {}).get("duration_ms") is None
+          and read.get(stale, {}).get("duration_ms") == 0,
+          "records: an interrupted or running run has no duration; a finished one has its time",
+          str({k: v.get("duration_ms") for k, v in read.items()}))
+    rows = {r["id"]: r for r in _runs_of(jid)}
     check(stale not in rows and fresh in rows and isinstance(deleted, int) and deleted >= 2,
           "records: tidy_records deletes a 15-day-old run and keeps a 13-day-old one", f"{sorted(rows)} {deleted}")
     alerts = {r["id"] for r in db.sql("SELECT id FROM alert_events WHERE key = %s", akey)}
@@ -515,10 +633,18 @@ def _records_server_start():
                                   text=True, timeout=20).stdout.strip()
     except Exception:  # noqa: BLE001
         git_head = None
-    check(bool(rows) and rows[0]["migration"] == head and rows[0]["commit"]
-          and (git_head is None or rows[0]["commit"] == git_head),
-          "records: the stub's start is recorded with the database migration and the checkout's commit",
-          f"{rows} head {head} git {git_head}")
+    # The stub read its commit when it started; HEAD may have moved since (a commit without a restart), so the
+    # recorded one need only be a real commit of this repository.
+    recorded = rows[0]["commit"] if rows else None
+    try:
+        real = bool(recorded) and subprocess.run(["git", "cat-file", "-e", f"{recorded}^{{commit}}"],
+                                                 cwd=stubenv.BACKEND, capture_output=True, timeout=20).returncode == 0
+    except Exception:  # noqa: BLE001 - no git here: the shape check below still runs
+        real = True
+    check(bool(rows) and rows[0]["migration"] == head and isinstance(recorded, str)
+          and re.fullmatch(r"[0-9a-f]{7}", recorded) is not None and real,
+          "records: the stub's start is recorded with the database migration and a real commit of this checkout",
+          f"{rows} head {head}")
 
     async def go():
         import server_info
@@ -556,6 +682,7 @@ def section_records():
     try:
         _records_schema()
         _records_listener()
+        _records_cut_and_retry()
         _records_catalogue()
         _records_tick(c, made_users)
         _records_interrupted_and_tidy()
@@ -695,17 +822,31 @@ def _jobs_local_counts(c, sh):
            "VALUES ('payment_reminders', %s, %s, now(), now()), ('payment_reminders', %s, %s, now(), NULL), "
            "('payment_reminders', %s, %s, now() - interval '2 days', now() - interval '2 days')",
            subject, today, subject + "b", today, subject + "c", today - timedelta(days=2))
+    # The same three claims under a test-only job id, for an exact count the stub's own ticks can't change.
+    test_job = _test_job_id()
+    db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, claimed_at, done_at) "
+           "VALUES (%s, %s, %s, now(), now()), (%s, %s, %s, now(), NULL), "
+           "(%s, %s, %s, now() - interval '2 days', now() - interval '2 days')",
+           test_job, subject, today, test_job, subject + "b", today, test_job, subject + "c", today - timedelta(days=2))
     run_id = uuid.uuid4().hex
+    # Recorded `ok` (local_failures_since reads detail.failed whatever the status): a `problem` run under the real
+    # tick id could open a real alert if the stub's alert check ran in between.
     db.sql("INSERT INTO job_runs (id, job_id, started_at, finished_at, status, detail) "
-           "VALUES (%s, 'local_jobs_tick', now(), now(), 'problem', %s::jsonb)",
+           "VALUES (%s, 'local_jobs_tick', now(), now(), 'ok', %s::jsonb)",
            run_id, json.dumps({"ran": {"payment_reminders": 0}, "failed": {"payment_reminders": 2}}))
     try:
         after = counts()
         b, a = before.get("payment_reminders", (0, 0)), after.get("payment_reminders", (0, 0))
-        # The two reads are a moment apart; only ours (one done today, 2 failures) changes the figures.
-        check(a[0] - b[0] == 1 and a[1] - b[1] >= 2,
-              "jobs: done_24h counts a run done today (not an unfinished or 2-day-old one); failed_24h adds the "
-              "ticks' failures", f"before {b} after {a}")
+        # The two reads are a moment apart: the stub's own tick may add a run, never remove ours.
+        check(a[0] - b[0] >= 1 and a[1] - b[1] >= 2,
+              "jobs: done_24h counts a run done today; failed_24h adds the ticks' failures", f"before {b} after {a}")
+
+        async def done():
+            from sql import local_job_runs
+            return await local_job_runs.done_since(datetime.now(UTC) - timedelta(hours=24))
+        exact = _backend_async(done).get(test_job)
+        check(exact == 1, "jobs: done_since counts the run done today, not an unfinished or a 2-day-old one",
+              str(exact))
     finally:
         db.sql("DELETE FROM local_job_runs WHERE subject_id LIKE %s", subject + "%")
         db.sql("DELETE FROM job_runs WHERE id = %s", run_id)
@@ -798,7 +939,8 @@ def _jobs_run_now(c, sh, sid):
     bc = next((j for j in body.get("jobs") or [] if j.get("id") == "due_broadcasts"), {})
     nxt = _iso(bc.get("next_run_at"))
     now = datetime.now(UTC)
-    check(nxt is not None and 0 <= (nxt - now).total_seconds() <= 61 and nxt.second == 0,
+    # -5 s: a read in the moment between the minute's fire and the scheduler storing the next time sees the old one.
+    check(nxt is not None and -5 <= (nxt - now).total_seconds() <= 61 and nxt.second == 0,
           "jobs: due_broadcasts is back on its every-minute schedule afterwards", str(bc.get("next_run_at")))
 
 

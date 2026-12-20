@@ -5,14 +5,16 @@ problems without raising), `failed` (it raised), `missed` (too late to run). A r
 still running is written finished at once (`skipped`). Runs a restart cut short are marked `interrupted` at the next
 start. Kept 14 days (tidy.tidy_records).
 
-Every reader answers rows with `duration_ms`: the listener's monotonic measure (detail.duration_ms) when it has one,
-else the gap between started_at and finished_at, else None.
+Every reader answers rows with `duration_ms`: for a run that ran to an end (ok, problem, failed) the listener's
+monotonic measure (detail.duration_ms) when it has one, else the gap between started_at and finished_at; None for
+every other status (running, skipped, missed, interrupted).
 """
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import case, delete, func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all
 from sql.tables import job_runs as jr
@@ -21,6 +23,7 @@ SUMMARY_MAX = 200
 ERROR_MAX = 500
 LOCAL_TICKS = ("local_jobs_tick", "local_insights_tick")
 INTERRUPTED_SUMMARY = "The server restarted during this run"
+TIMED = ("ok", "problem", "failed")  # the statuses of a run that ran to an end: only these have a duration
 
 
 def _cut(text: Optional[str], limit: int) -> Optional[str]:
@@ -28,6 +31,8 @@ def _cut(text: Optional[str], limit: int) -> Optional[str]:
 
 
 def _row(row: Dict[str, Any]) -> Dict[str, Any]:
+    if row.get("status") not in TIMED:  # it didn't run to an end: a skipped, missed, cut or running run has no time
+        return {**row, "duration_ms": None}
     detail = row.get("detail") if isinstance(row.get("detail"), dict) else None
     duration = detail.get("duration_ms") if detail else None
     if not isinstance(duration, int) and row.get("finished_at") and row.get("started_at"):
@@ -36,9 +41,10 @@ def _row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def start(run_id: str, job_id: str, started_at: datetime, trigger: str, triggered_by: Optional[str]) -> None:
-    """A run began: insert it `running`."""
-    await execute(insert(jr).values(id=run_id, job_id=job_id, started_at=started_at, status="running",
-                                    trigger=trigger, triggered_by=triggered_by))
+    """A run began: insert it `running`. Writing the same run again does nothing (a retry after a lost answer)."""
+    await execute(pg_insert(jr).values(id=run_id, job_id=job_id, started_at=started_at, status="running",
+                                       trigger=trigger, triggered_by=triggered_by)
+                  .on_conflict_do_nothing(index_elements=[jr.c.id]))
 
 
 async def finish(run_id: str, finished_at: datetime, status: str, summary: Optional[str], problems: int,

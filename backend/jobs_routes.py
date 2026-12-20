@@ -13,6 +13,7 @@ and the regular schedule resumes after it. It is refused:
   started yet (a second press never queues a second run). Should the scheduler's own run start at the same moment
   anyway, max_instances refuses the second one (recorded `skipped`), so the job never runs twice at once.
 """
+import contextvars
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
@@ -96,7 +97,9 @@ def run_now(job_id: str, admin: dict, sched: Any) -> None:
         raise _refuse(status.HTTP_409_CONFLICT, "job_running", "The job is running right now")
     job_events.request_manual(job_id, admin["_id"])
     try:
-        sched.modify_job(job_id, next_run_time=datetime.now(default_zone()))
+        # From an empty context: modify_job wakes the scheduler with call_soon_threadsafe, which copies the current
+        # context into the job's run and every later wakeup; the request's context (a transaction) must not go along.
+        contextvars.Context().run(sched.modify_job, job_id, next_run_time=datetime.now(default_zone()))
     except Exception:  # noqa: BLE001 - e.g. the job was removed meanwhile
         job_events.cancel_manual(job_id)
         logger.exception(f"Could not move the next run of {job_id} to now")

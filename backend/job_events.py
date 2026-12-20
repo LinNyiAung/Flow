@@ -7,7 +7,8 @@ function) and a job added later is recorded too. What each event writes:
 - executed: `ok`, or `problem` when the job's describer (job_catalog) counts problems; its summary; detail
   {"duration_ms"} and, for the local ticks, {"ran", "failed"} per local job.
 - error: `failed`, with clean_error(exception): its class and a redacted, email-masked message of at most 200
-  characters (ruling R2: a record keeps the kind of failure, not data).
+  characters (ruling R2: a record keeps the kind of failure, not data). A run the scheduler's shutdown cancelled (a
+  restart, a deploy) is `interrupted`, not failed.
 - missed: the started row becomes `missed` (a finished `missed` row when no start was seen).
 - max instances: a finished `skipped` row, "Still running from before".
 
@@ -40,6 +41,7 @@ ERROR_MAX = 200
 SKIPPED_SUMMARY = "Still running from before"
 MISSED_SUMMARY = "Too late to run; the next run is on schedule"
 FAILED_SUMMARY = "Stopped with an error"
+FINISH_RETRY_PAUSES = (1.0, 5.0)  # seconds before each new try of a failed finish write
 _EMAIL = re.compile(r"[^\s@<>()\[\]\"',;:]+@[^\s@<>()\[\]\"',;:]+")
 
 
@@ -100,6 +102,16 @@ async def drain() -> None:
         await asyncio.gather(*list(_pending), return_exceptions=True)
 
 
+async def settle(wait_runs: float = 2.0) -> None:
+    """At shutdown, after scheduler.shutdown(): let the queued shutdown run and the runs it cancels report back (they
+    are recorded `interrupted`), for at most `wait_runs` seconds, then wait for every pending record write."""
+    deadline = time.monotonic() + wait_runs
+    await asyncio.sleep(0)  # AsyncIOScheduler.shutdown is only queued on the loop: let it run
+    while _current and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    await drain()
+
+
 def clean_error(exc: BaseException) -> str:
     """'<class>: <message>' with email addresses masked and anything like an API key redacted, at most 200 characters."""
     message = _EMAIL.sub("•••@•••", str(exc) or "")
@@ -132,6 +144,9 @@ def _handle(event: Any) -> None:
         if code == EVENT_JOB_MISSED:
             cancel_manual(job_id)  # a missed Run now is not carried over to the next scheduled run
             status, summary, problems, error, detail = "missed", MISSED_SUMMARY, 0, None, None
+        elif code == EVENT_JOB_ERROR and isinstance(event.exception, asyncio.CancelledError):
+            # The scheduler's shutdown (a restart, a deploy) cancelled the run: it was cut, it did not fail.
+            status, summary, problems, error, detail = "interrupted", job_runs.INTERRUPTED_SUMMARY, 0, None, None
         elif code == EVENT_JOB_ERROR:
             status, summary, problems = "failed", FAILED_SUMMARY, 0
             error, detail = clean_error(event.exception), None
@@ -140,7 +155,7 @@ def _handle(event: Any) -> None:
             status, error, detail = ("problem" if problems else "ok"), None, _detail(event.retval)
         if run is not None:
             duration = max(0, int((time.monotonic() - run.started) * 1000))
-            if code != EVENT_JOB_MISSED:
+            if status in ("ok", "problem", "failed"):
                 detail = {**(detail or {}), "duration_ms": duration}
             _spawn(_finish(run, job_id, now, status, summary, problems, error, detail))
         elif code == EVENT_JOB_MISSED:
@@ -160,11 +175,17 @@ def _detail(retval: Any) -> Optional[Dict[str, Any]]:
 async def _finish(run: _Run, job_id: str, now: datetime, status: str, summary: Optional[str], problems: int,
                   error: Optional[str], detail: Optional[Dict[str, Any]]) -> None:
     started_ok = await run.start_task if run.start_task is not None else False
-    if not started_ok:  # the start write failed: write the run whole now
-        if not await _guard(job_runs.start(run.id, job_id, run.started_at, run.trigger, run.admin_id),
-                            "start (retry)", job_id):
+    if not started_ok:  # the start write failed (or its answer was lost): write it again; start ignores a repeat
+        await _guard(job_runs.start(run.id, job_id, run.started_at, run.trigger, run.admin_id), "start (retry)",
+                     job_id)
+    # A finish that fails is tried again, so a short database blip doesn't leave the run `running` (the next start
+    # would label it as cut by the restart).
+    for attempt, pause in enumerate(FINISH_RETRY_PAUSES + (None,)):
+        what = "finish" if attempt == 0 else f"finish (retry {attempt})"
+        if await _guard(job_runs.finish(run.id, now, status, summary, problems, error, detail), what, job_id):
             return
-    await _guard(job_runs.finish(run.id, now, status, summary, problems, error, detail), "finish", job_id)
+        if pause is not None:
+            await asyncio.sleep(pause)
 
 
 async def _whole(job_id: str, now: datetime, status: str, summary: Optional[str], problems: int,

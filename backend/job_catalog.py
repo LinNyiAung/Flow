@@ -68,7 +68,8 @@ def _tick(retval: Any) -> Tuple[str, int]:
 JOBS: List[CatalogJob] = [
     CatalogJob("due_broadcasts", "Send scheduled broadcasts", "Every minute", True, 3, _broadcasts),
     CatalogJob("custom_insight_sweeper", "Fail stuck custom reports", "Every 5 minutes", True, 3, _count("stuck")),
-    CatalogJob("local_jobs_tick", "People's local jobs (reminders, rollovers, repeats)", "Every 15 minutes",
+    CatalogJob("local_jobs_tick", "People's local jobs (reminders, unusual spending, rollovers, repeats)",
+               "Every 15 minutes",
                True, 1, _tick),
     CatalogJob("local_insights_tick", "People's weekly and monthly insights", "Every 15 minutes", False, 1, _tick),
     CatalogJob("expire_paid_plans", "Downgrade expired Plus and Pro plans", "Hourly at :05", True, 1,
