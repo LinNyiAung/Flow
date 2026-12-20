@@ -2914,10 +2914,13 @@ def _alerts_quiet_closes(c, sh):
               and recent.get(keys["prov"], {}).get("closed_quietly") is True,
               "alerts: Open problems no longer lists them; Recent alerts marks them closed_quietly (the page shows "
               "'Ended')", str((sorted(open_keys)[:10], recent.get(keys["prov"]))))
-        att = _attention(c, sh).json().get("alerts") or {}
-        again = c.get(ALERTS_URL, headers=sh).json()
-        check(att.get("open") == len(again.get("open_alerts") or []),
-              "alerts: the Overview's open alerts count is the Alerts page's Open problems", str((att, len(again.get("open_alerts") or []))))
+        # The stub's own scheduler may open or close an alert between two reads: the Overview's count must equal the
+        # page's list read just before or just after it.
+        page1 = len(c.get(ALERTS_URL, headers=sh).json().get("open_alerts") or [])
+        att = (_attention(c, sh).json().get("alerts") or {}).get("open")
+        page2 = len(c.get(ALERTS_URL, headers=sh).json().get("open_alerts") or [])
+        check(att in (page1, page2),
+              "alerts: the Overview's open alerts count is the Alerts page's Open problems", str((page1, att, page2)))
     finally:
         db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
     # Saving the switch off closes its open rows at once, before any check.
@@ -2934,8 +2937,46 @@ def _alerts_quiet_closes(c, sh):
         db.sql("DELETE FROM alert_events WHERE rule = 'e2e-retired-rule'")
 
 
+def _alerts_put_survives_close_failure(sid):
+    """Saving alert settings answers normally when the quiet close afterwards fails: the settings are stored and the
+    change is logged; the next check closes the rows."""
+    import alert_rules
+    import alerts_routes
+    row = db.admins.find_one({"_id": sid})
+    admin = {"_id": sid, "email": row["email"], "role": "super_admin"}
+    saved = alert_rules.close_switched_off
+
+    async def broken(cfg):
+        raise RuntimeError("e2e close failed")
+    alert_rules.close_switched_off = broken
+    db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+    logs_before = len(_logs_of(sid, "alert_settings_changed"))  # an earlier check's save by this admin may be there
+    try:
+        try:
+            res = _backend_async(lambda: alerts_routes.put_alerts(
+                {"rules": [{"id": "ai_provider_failing", "on": False}]}, current_admin=admin))
+            err = None
+        except Exception as e:  # noqa: BLE001
+            res, err = {}, repr(e)
+        finally:
+            alert_rules.close_switched_off = saved
+        stored = db.sql("SELECT value FROM app_settings WHERE key = 'alerts'")
+        val = stored[0]["value"] if stored else {}
+        if isinstance(val, str):
+            val = json.loads(val)
+        on = ((val or {}).get("rules") or {}).get("ai_provider_failing", {}).get("on")
+        new_logs = len(_logs_of(sid, "alert_settings_changed")) - logs_before
+        check(err is None and isinstance(res, dict) and "rules" in res and on is False and new_logs == 1,
+              "alerts: saving settings survives a failed quiet close (saved, logged, answered)",
+              str((err, sorted(res) if isinstance(res, dict) else res, on, new_logs)))
+    finally:
+        alert_rules.close_switched_off = saved
+        db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+        db.sql("DELETE FROM admin_action_logs WHERE admin_id = %s AND action = 'alert_settings_changed'", sid)
+
+
 def _alerts_many():
-    jobs = [_alert_job(1) for _ in range(11)]
+    jobs =[_alert_job(1) for _ in range(11)]
     for job in jobs:
         _run_row(job.id, "failed", 4)
     start = _outbox_len()
@@ -3006,7 +3047,8 @@ def section_alerts():
         made_admins.append(sid)
         steps = [lambda: _alerts_once_each(c, sh), _alerts_alert_after, _alerts_once_rule, _alerts_rule_failure_isolated,
                  _alerts_no_channel, _alerts_cost_cap, _alerts_many, _alerts_broadcast_rule, _alerts_cost_rule,
-                 _alerts_disk_rule, _alerts_provider_rule, _alerts_schedule, lambda: _alerts_quiet_closes(c, sh)]
+                 _alerts_disk_rule, _alerts_provider_rule, _alerts_schedule, lambda: _alerts_quiet_closes(c, sh),
+                 lambda: _alerts_put_survives_close_failure(sid)]
         for step in steps:
             try:
                 step()
