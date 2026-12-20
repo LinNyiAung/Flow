@@ -4,9 +4,10 @@ money in, bills, AI cost and totals.
 Plain functions with no database; money_routes.py feeds them rows from sql/money.py. The file holds no name, email or
 person id: a payment is named by the first 8 characters of its own id. Dollars become kyat only at the rate recorded for
 the month (money_periods.rate_row_for_month), never today's. The Total lines come from money_periods.month_figures and
-to_period, so they equal the Money card's and per-plan's figures for the month; each line's kyat are rounded on their
-own, so the lines may differ from the totals by a kyat or two. UTF-8 with a BOM, `\\r\\n` line ends, every text cell
-through users_csv.safe_cell.
+to_period, so they equal the Money card's and per-plan's figures for the month. Each dollar line adds up on its own:
+its amount is rounded to cents and its kyat are that shown amount x the rate, rounded to whole kyat; so the lines may
+add up to slightly more or less than the totals, which are worked out once from the exact amounts. UTF-8 with a BOM,
+`\\r\\n` line ends, every text cell through users_csv.safe_cell.
 """
 import csv
 import io
@@ -25,7 +26,8 @@ PROVIDER_LABELS = {"openai": "OpenAI", "gemini": "Gemini", "claude": "Claude"}
 SOURCE_NOTES = {"entered": "Typed", "list_price": "List price", "estimated": "Estimated"}
 NO_RATE = "No dollar rate set: dollar lines have no kyat"
 AI_NOTE = "Yangon month; provider invoices use UTC months, so a few hours at each end may fall in another month."
-COSTS_NOTE = "AI cost and bills in Ks, rounded once (the lines above may differ by a kyat or two)"
+COSTS_NOTE = ("AI cost and bills in Ks, worked out once from the exact amounts; the lines above are rounded to cents "
+              "and whole kyat one by one, so their sum can differ slightly")
 _MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                 "November", "December")
 _CENTS = Decimal("0.01")
@@ -40,8 +42,9 @@ def _month_name(month: date) -> str:
     return f"{_MONTH_NAMES[month.month - 1]} {month.year}"
 
 
-def _cents(value: Decimal) -> str:
-    return str(Decimal(value).quantize(_CENTS, rounding=ROUND_HALF_UP))
+def _cents(value: Decimal) -> Decimal:
+    """The amount a line shows: rounded half up to cents."""
+    return Decimal(value).quantize(_CENTS, rounding=ROUND_HALF_UP)
 
 
 def _plain(rate: Decimal) -> str:
@@ -85,8 +88,9 @@ def bookkeeping_csv(month: date, current: date, made_at: datetime, payments: Lis
     rate = None if rate_row is None else Decimal(rate_row["mmk_per_usd"])
     rate_cell = "" if rate is None else _plain(rate)
 
-    def usd_to_kyat(usd: Decimal) -> Any:
-        return "" if rate is None else kyat(usd * rate)
+    def usd_to_kyat(shown: Decimal) -> Any:
+        """The kyat of a dollar line: its shown (cents) amount x the rate, so Amount x Rate = Amount in Ks."""
+        return "" if rate is None else kyat(shown * rate)
 
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\r\n")
@@ -122,16 +126,17 @@ def bookkeeping_csv(month: date, current: date, made_at: datetime, payments: Lis
         share = bill_share(b, month, current)
         if share == ZERO:
             continue
-        usd = b["currency"] == "usd"
-        line("Bill", item=b["name"], amount=_cents(share), currency="USD" if usd else "MMK",
-             rate_used=rate_cell if usd else "", in_kyat=usd_to_kyat(share) if usd else kyat(share), note=_bill_note(b))
+        usd, shown = b["currency"] == "usd", _cents(share)
+        line("Bill", item=b["name"], amount=shown, currency="USD" if usd else "MMK",
+             rate_used=rate_cell if usd else "", in_kyat=usd_to_kyat(shown) if usd else kyat(shown), note=_bill_note(b))
 
     ai_total = ZERO
     for provider, usd in ai_by_provider.items():
         usd = Decimal(usd or 0)
         ai_total += usd
-        line("AI cost", item=PROVIDER_LABELS.get(provider, provider), amount=_cents(usd), currency="USD",
-             rate_used=rate_cell, in_kyat=usd_to_kyat(usd), note=AI_NOTE)
+        shown = _cents(usd)
+        line("AI cost", item=PROVIDER_LABELS.get(provider, provider), amount=shown, currency="USD",
+             rate_used=rate_cell, in_kyat=usd_to_kyat(shown), note=AI_NOTE)
 
     fig = month_figures(month, current, {month: {"money_in": money_in, "estimated": estimated}}, {month: ai_total},
                         bills, rates)

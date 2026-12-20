@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import case, cast, delete, desc, func, insert, nullsfirst, select, true, update, Date
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from ai_providers.features import PROVIDERS as AI_PROVIDERS  # ai_providers never imports sql.money: no cycle
 from money_per_plan import ROWS as PER_PLAN_ROWS  # pure (no database): no import cycle
 from sql import users as users_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
@@ -102,16 +103,13 @@ async def ai_cost_by_month() -> Dict[date, Any]:
     return {r["month"]: r["cost"] for r in rows}
 
 
-AI_PROVIDERS = ("openai", "gemini", "claude")
-
-
 async def ai_cost_by_provider(start: datetime, end: datetime) -> Dict[str, Decimal]:
     """{provider: dollars} of the AI calls in [start, end): openai, gemini and claude always (0 when none), then any
     other provider name as stored."""
     rows = await fetch_all(select(ai_usage.c.provider, func.sum(ai_usage.c.estimated_cost_usd).label("usd"))
                            .where(ai_usage.c.created_at >= start, ai_usage.c.created_at < end)
                            .group_by(ai_usage.c.provider))
-    out = {p: Decimal(0) for p in AI_PROVIDERS}
+    out = {p: Decimal(0) for p in AI_PROVIDERS}  # openai, gemini, claude
     out.update({r["provider"]: Decimal(r["usd"]) for r in sorted(rows, key=lambda r: r["provider"])})
     return out
 

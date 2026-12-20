@@ -1678,6 +1678,18 @@ def _book_about(rows):
     return [x["Item"] for x in _book_lines(rows, "About")]
 
 
+def _book_dollar_lines(rows):
+    return [x for x in _book_lines(rows, "Bill") + _book_lines(rows, "AI cost") if x["Currency"] == "USD"]
+
+
+def _book_reconciles(x, rate):
+    """A dollar line adds up on its own: its Rate is `rate` and Amount x Rate, rounded half up to whole kyat, is its
+    Amount in Ks."""
+    from decimal import ROUND_HALF_UP
+    want = (Decimal(x["Amount"]) * rate).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return x["Rate (Ks per $)"] == str(rate) and x["Amount in Ks"] == str(int(want))
+
+
 def _book_seed(c, made, families):
     """perplan's February 2004 seed, plus a listed-price payment, one at 23:50 Yangon on 29 February (still February),
     one at 23:30 on 31 January (not February) and a Gemini call. Returns (people, February's test payments)."""
@@ -1751,10 +1763,8 @@ def _book_file(c, sh, sid, P, pays):
           and by_item.get("Claude", {}).get("Amount") == "0.00",
           "bookkeeping: AI cost lines per provider (OpenAI 2.55, Gemini 0.25, Claude 0.00) add up to the month's AI cost",
           f"{ai} want {want['ai_cost_usd']}")
-    check(all(x["Currency"] == "USD" and x["Rate (Ks per $)"] == "4000"
-              and x["Amount in Ks"] == str(int((Decimal(x["Amount"]) * 4000).quantize(Decimal(1))))
-              and "UTC" in x["Note"] for x in ai),
-          "bookkeeping: each AI cost line is converted at 4000 and carries the UTC note", str(ai))
+    check(all(x["Currency"] == "USD" and _book_reconciles(x, 4000) and "UTC" in x["Note"] for x in ai),
+          "bookkeeping: each AI cost line is converted at 4000 (Amount x Rate = Amount in Ks) with the UTC note", str(ai))
 
     per = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-02"})
     tot = per.json().get("totals", {}) if per.status_code == 200 else {}
@@ -1765,6 +1775,16 @@ def _book_file(c, sh, sid, P, pays):
           and got == (str(want["money_in_mmk"]), str(want["costs_mmk"]), str(want["profit_mmk"])),
           "bookkeeping: the Total lines (Money in, Costs, Profit) equal per-plan's totals and to_period for 2004-02",
           f"{got} per-plan {tot} to_period {want}")
+
+    r = c.get(BOOKKEEPING_URL, headers=sh, params={"month": "2004-03"})
+    rows = _book_rows(r.content) if r.status_code == 200 else []
+    ai = {x["Item"]: x for x in _book_lines(rows, "AI cost")}
+    bill = [x for x in _book_lines(rows, "Bill") if x["Item"] == BOOK_BILL]
+    check(r.status_code == 200 and "5,000 Ks per $1, set for March 2004" in _book_about(rows)
+          and ai.get("OpenAI", {}).get("Amount") == "0.10" and ai["OpenAI"].get("Amount in Ks") == "500"
+          and all(_book_reconciles(x, 5000) for x in ai.values()) and len(bill) == 1 and _book_reconciles(bill[0], 5000),
+          "bookkeeping: the 2004-03 file converts its AI cost ($0.10 -> 500 Ks) and the bill at March's own rate (5000)",
+          f"{r.status_code} {list(ai.values())} {bill}")
 
 
 def _book_pure():
@@ -1810,6 +1830,25 @@ def _book_pure():
     total = {x["Item"]: x["Amount in Ks"] for x in _book_lines(rows, "Total")}
     check(total == {"Money in": "24000", "Costs": str(want["costs_mmk"]), "Profit": str(want["profit_mmk"])},
           "bookkeeping: with a rate the totals are to_period's", f"{total} {want}")
+    odd_bills = [{"name": "domain", "amount": Decimal("100.00"), "currency": "usd", "every": "year",
+                  "from_month": date(2004, 1, 1), "to_month": None}]
+    odd_ai = {"openai": Decimal("0.123456"), "gemini": Decimal("2.345678"), "claude": Decimal("0.004999")}
+    rows = _book_rows(bookkeeping.bookkeeping_csv(month, current, _yangon(2004, 3, 2, 9, 30), pays, odd_bills, odd_ai,
+                                                  rates=rates))
+    dollar = _book_dollar_lines(rows)
+    domain = next((x for x in dollar if x["Item"] == "domain"), {})
+    want = mp.to_period([mp.month_figures(month, current, {month: {"money_in": 24000, "estimated": 9000}},
+                                          {month: sum(odd_ai.values())}, odd_bills, rates)])
+    total = {x["Item"]: x["Amount in Ks"] for x in _book_lines(rows, "Total")}
+    check(len(dollar) == 4 and all(_book_reconciles(x, 4000) for x in dollar)
+          and (domain.get("Amount"), domain.get("Amount in Ks")) == ("8.33", "33320"),
+          "bookkeeping: with a 6-decimal AI cost and a $100-a-year bill every dollar line adds up on its own (8.33 x "
+          "4000 = 33320 Ks)", str(dollar))
+    check(total == {"Money in": "24000", "Costs": str(want["costs_mmk"]), "Profit": str(want["profit_mmk"])}
+          and "worked out once from the exact amounts" in next(
+              (x["Note"] for x in _book_lines(rows, "Total") if x["Item"] == "Costs"), ""),
+          "bookkeeping: ... while the totals stay to_period's, worked out once from the exact amounts (the Costs note "
+          "says so)", f"{total} {want}")
     check(bookkeeping.bookkeeping_filename(month) == "toe-pwar-bookkeeping-2004-02.csv",
           "bookkeeping: the file name", bookkeeping.bookkeeping_filename(month))
 
@@ -1836,7 +1875,7 @@ def _book_more(c, sh, sid, mod_h, adm_h):
     check(r.status_code == 401, "bookkeeping: unauthenticated is 401", str(r.status_code))
     logs = [x["details"] for x in db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s "
                                          "AND action = 'bookkeeping_exported' ORDER BY timestamp", sid)]
-    check(logs == ["2004-02", f"{current} (so far)", last],
+    check(logs == ["2004-02", "2004-03", f"{current} (so far)", last],
           "bookkeeping: one bookkeeping_exported row per download, with the month ('(so far)' for this month)", str(logs))
 
 
