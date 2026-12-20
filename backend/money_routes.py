@@ -10,9 +10,11 @@ from typing import Annotated, Any, Dict, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
+import money_per_plan
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from money_periods import add_months, build_summary, month_label, month_start_of
 from money_pricing import MAX_AMOUNT_MMK, list_price_mmk, quote_payment
+from month_query import month_bounds, parse_month
 from sql import money as money_db
 from sql import users as users_db
 from sql.db import transaction
@@ -67,6 +69,22 @@ async def summary(admin: dict = Depends(require_super_admin)):
                            await money_db.list_bills(), await money_db.list_rates())
     result["estimated_rows"] = await money_db.count_estimated()   # lets the panel offer "Re-price estimates"
     return result
+
+
+# ----------------------------------------------------------------------------------------------------------- per plan
+@router.get("/per-plan")
+async def per_plan(month: Optional[str] = Query(None), admin: dict = Depends(require_super_admin)):
+    """Profit per plan for a Yangon month (default this month; spec section 4): people counted at the month's end (the
+    next month's start; now for this month), money in, AI cost, a share of the bills and profit, per plan."""
+    now = datetime.now(UTC)
+    current = month_start_of(now)
+    chosen = parse_month(month, now, "current")
+    start, end = month_bounds(chosen)
+    at = now if chosen == current else end
+    return money_per_plan.per_plan(chosen, current, at, await money_db.people_by_plan_at(at),
+                                   await money_db.money_in_by_plan(start, end),
+                                   await money_db.ai_cost_by_plan(start, end), await money_db.list_bills(),
+                                   await money_db.list_rates())
 
 
 # ---------------------------------------------------------------------------------------------------------- payments

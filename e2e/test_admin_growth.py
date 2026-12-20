@@ -21,6 +21,12 @@ Sections (named on the command line, all by default):
     trial, renewals.csv and its log.
   paidtime -- paid people over time: sql.growth.paid_counts_at in-process on 2003 periods (a gift and a trial don't
     count, a held person drops out) and the route's 12 months against history_start.
+  perplan -- profit per plan (spec section 4) in 2004: February's people (two Plus, one a gift; a Pro; a trial; two
+    free), payments and AI calls (a family book's under its owner's plan, an unlinked one, a January one left out),
+    sql.money's three readers in-process (a held person drops out of the people, not of the AI cost), GET
+    /money/per-plan against money_periods.to_period for the same month (rates for 2004-01 and 2004-03 set by SQL: each
+    month's own rate, a 2005 rate changes nothing), money_per_plan.per_plan in-process (0 people, no rate, bill shares),
+    the roles and month_in_future.
 
 Counts are never asserted globally: tests back-date their own rows into reserved past months (the funnel in 2002,
 renewals in 2003, money in 2004, rate changes in 2005), call the routes with month= there, and delete them in finally.
@@ -1354,8 +1360,261 @@ def section_paidtime():
         _cleanup(made, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------ perplan
+PER_PLAN_URL = "/api/admin/money/per-plan"
+MONEY_YEAR = ("2004-01-01", "2005-01-01")  # money figures live in 2004
+PLAN_ROWS = ["free", "trial", "plus", "pro"]
+ROW_KEYS = {"plan", "people", "money_in_mmk", "ai_cost_usd", "ai_cost_mmk", "bills_mmk", "profit_mmk",
+            "ai_cost_per_person_usd", "profit_per_person_mmk"}
+TOTAL_KEYS = {"people", "money_in_mmk", "ai_cost_usd", "ai_cost_mmk", "bills_mmk", "profit_mmk"}
+
+
+def _clear_money_rates():
+    """Delete every rate (and rate change) of 2004: the year is this section's."""
+    db.sql("DELETE FROM exchange_rates WHERE from_month >= %s AND from_month < %s", *MONEY_YEAR)
+    db.sql("DELETE FROM exchange_rate_changes WHERE from_month >= %s AND from_month < %s", *MONEY_YEAR)
+
+
+def _rate_sql(month, mmk_per_usd):
+    """A rate row written by SQL with a test id. Returns its id."""
+    rid = PREFIX + uuid.uuid4().hex[:12]
+    db.sql("INSERT INTO exchange_rates (id, mmk_per_usd, from_month, set_by) VALUES (%s, %s, %s, %s)",
+           rid, mmk_per_usd, month, PREFIX + "rates@example.com")
+    return rid
+
+
+def _people_at(at):
+    from sql import money as money_db
+    return _backend_async(lambda: money_db.people_by_plan_at(at))
+
+
+def _ai_by_plan(month):
+    from month_query import month_bounds
+    from sql import money as money_db
+    start, end = month_bounds(month)
+    return _backend_async(lambda: money_db.ai_cost_by_plan(start, end))
+
+
+def _rows(body):
+    return {r.get("plan"): r for r in body.get("rows", [])}
+
+
+def _perplan_seed(c, made, families):
+    """February 2004's people, back-dated to December 2003, with periods covering all of February and March 2004, their
+    payments and AI calls, and a family book owned by the Pro person. Returns {label: person}."""
+    y = _yangon
+    P = {}
+    for label in ("plus", "gift", "pro", "trial", "free1", "free2"):
+        p = _person(c, made, "pp" + label, verified=False)
+        _backdate_user(p["id"], y(2003, 12, 10))
+        P[label] = p
+    feb, apr = y(2004, 2, 1, 0, 0), y(2004, 4, 1, 0, 0)
+    _closed(P["plus"]["id"], "plus", "admin", feb, apr, payment_amount=15000)
+    _closed(P["gift"]["id"], "plus", "admin", feb, apr, payment_amount=0)        # a gift: on Plus all the same
+    _closed(P["pro"]["id"], "pro", "admin", feb, apr, payment_amount=27000)
+    _closed(P["trial"]["id"], "plus", "trial", feb, apr)
+    fam, book = str(uuid.uuid4()), str(uuid.uuid4())
+    db.sql("INSERT INTO families (id, name) VALUES (%s, %s)", fam, PREFIX + "family")
+    families.append(fam)
+    db.sql("INSERT INTO books (id, kind, family_id) VALUES (%s, 'family', %s)", book, fam)
+    db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role, status) "
+           "VALUES (%s, %s, %s, 'pp owner', 'account', 'owner', 'active')", str(uuid.uuid4()), fam, P["pro"]["id"])
+    _ai(P["plus"]["id"], y(2004, 2, 10), "0.50")
+    _ai(P["gift"]["id"], y(2004, 2, 11), "0.10")
+    _ai(P["pro"]["id"], y(2004, 2, 12), "1.00")
+    _ai(P["trial"]["id"], y(2004, 2, 13), "0.20")
+    _ai(P["free1"]["id"], y(2004, 2, 14), "0.05")
+    _ai(None, y(2004, 2, 15), "0.30", book_id=book)                             # the family book: under pro
+    _ai(None, y(2004, 2, 16), "0.40")                                           # no person, no family: unlinked
+    _ai(P["pro"]["id"], y(2004, 1, 31, 23, 0), "2.00")                          # January, not February
+    _ai(P["pro"]["id"], y(2004, 3, 5), "0.10")                                  # March: at the March rate
+    return P
+
+
+def _perplan_readers(before, P):
+    feb = date(2004, 2, 1)
+    got = _ai_by_plan(feb)
+    want = {"plus": Decimal("0.60"), "pro": Decimal("1.30"), "trial": Decimal("0.20"), "free": Decimal("0.05"),
+            "unlinked": Decimal("0.40")}
+    check({k: Decimal(got.get(k, 0)) for k in want} == want and set(got) <= set(want),
+          "perplan: ai_cost_by_plan(2004-02) is plus 0.60 (a gift's call too), pro 1.30 (with its family book), trial "
+          "0.20, free 0.05, unlinked 0.40; the 31 January 23:00 Yangon call is not in it", str(got))
+    after = _people_at(_yangon(2004, 3, 1, 0, 0))
+    diff = {k: after.get(k, 0) - before.get(k, 0) for k in PLAN_ROWS}
+    check(diff == {"free": 2, "trial": 1, "plus": 2, "pro": 1},
+          "perplan: people_by_plan_at(1 March 2004) has the test people as plus 2 (a gift too), pro 1, trial 1, free 2",
+          f"{before} -> {after}")
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", P["free1"]["id"])
+    try:
+        held = _people_at(_yangon(2004, 3, 1, 0, 0))
+        held_ai = _ai_by_plan(feb)
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", P["free1"]["id"])
+    diff = {k: held.get(k, 0) - before.get(k, 0) for k in PLAN_ROWS}
+    check(diff == {"free": 1, "trial": 1, "plus": 2, "pro": 1} and held_ai == got,
+          "perplan: a held person drops out of the people but their AI cost stays", f"{diff} {held_ai}")
+
+
+def _expected_period(month):
+    """money_periods.to_period for one month from the same sql/money readers the Money summary uses."""
+    import money_periods as mp
+    from sql import money as money_db
+
+    async def go():
+        return (await money_db.payment_totals_by_month(), await money_db.ai_cost_by_month(),
+                await money_db.list_bills(), await money_db.list_rates())
+    pay, ai, bills, rates = _backend_async(go)
+    current = mp.month_start_of(datetime.now(UTC))
+    return mp.to_period([mp.month_figures(month, current, pay, ai, bills, rates)])
+
+
+def _perplan_route(c, sh):
+    r = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-02"})
+    body = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and set(body) == {"month", "so_far", "at", "rate", "rows", "unlinked", "totals"},
+          "perplan: GET /money/per-plan?month=2004-02 as super answers with its keys", f"{r.status_code} {r.text[:300]}")
+    if r.status_code != 200:
+        return
+    at = body.get("at")
+    check(body.get("month") == "2004-02" and body.get("so_far") is False and at is not None
+          and datetime.fromisoformat(at) == _yangon(2004, 3, 1, 0, 0),
+          "perplan: a past month is not so far and is counted at the next month's Yangon start", f"{body.get('month')} {at}")
+    check(body.get("rate") == {"mmk_per_usd": 4000.0, "from_month": "2004-01"},
+          "perplan: February 2004 uses the 2004-01 rate (4000)", str(body.get("rate")))
+    rows = _rows(body)
+    check([x.get("plan") for x in body.get("rows", [])] == PLAN_ROWS and all(set(x) == ROW_KEYS for x in rows.values())
+          and set(body.get("totals", {})) == TOTAL_KEYS and set(body.get("unlinked", {})) == {"ai_cost_usd", "ai_cost_mmk"},
+          "perplan: rows free, trial, plus, pro with their keys; totals and unlinked with theirs", str(body)[:400])
+    pro, plus = rows.get("pro", {}), rows.get("plus", {})
+    check(pro.get("money_in_mmk") == 27000 and pro.get("ai_cost_usd") == 1.3 and pro.get("ai_cost_mmk") == 5200,
+          "perplan: the pro row has money in 27000, AI cost $1.30 and 5200 Ks", str(pro))
+    check(plus.get("money_in_mmk") == 15000 and plus.get("ai_cost_usd") == 0.6 and plus.get("ai_cost_mmk") == 2400
+          and rows.get("free", {}).get("money_in_mmk") == 0 and rows.get("trial", {}).get("money_in_mmk") == 0,
+          "perplan: plus has 15000 Ks in (a gift's 0 Ks too) and $0.60; free and trial bring nothing", str(plus))
+    check(body.get("unlinked") == {"ai_cost_usd": 0.4, "ai_cost_mmk": 1600},
+          "perplan: unlinked AI is $0.40 and 1600 Ks", str(body.get("unlinked")))
+    want = _expected_period(date(2004, 2, 1))
+    tot = body.get("totals", {})
+    check((tot.get("money_in_mmk"), tot.get("ai_cost_usd"), tot.get("profit_mmk"))
+          == (want["money_in_mmk"], want["ai_cost_usd"], want["profit_mmk"]) and tot.get("profit_mmk") is not None,
+          "perplan: totals money in, AI cost and profit equal money_periods.to_period for 2004-02",
+          f"{tot} vs {want}")
+    check(tot.get("people") == sum(x.get("people", 0) for x in rows.values())
+          and tot.get("ai_cost_usd") == round(sum(x.get("ai_cost_usd", 0) for x in rows.values())
+                                              + body["unlinked"]["ai_cost_usd"], 2),
+          "perplan: totals people and AI cost add up the rows and the unlinked line", str(tot))
+    r3 = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-03"})
+    b3 = r3.json() if r3.status_code == 200 else {}
+    pro3 = _rows(b3).get("pro", {})
+    check(b3.get("rate", {}) and b3["rate"].get("mmk_per_usd") == 5000.0 and pro3.get("ai_cost_usd") == 0.1
+          and pro3.get("ai_cost_mmk") == 500,
+          "perplan: March 2004's AI cost converts at the 2004-03 rate (5000)", f"{r3.status_code} {str(b3)[:300]}")
+    want3 = _expected_period(date(2004, 3, 1))
+    tot3 = b3.get("totals", {})
+    check((tot3.get("money_in_mmk"), tot3.get("ai_cost_usd"), tot3.get("profit_mmk"))
+          == (want3["money_in_mmk"], want3["ai_cost_usd"], want3["profit_mmk"]),
+          "perplan: March 2004's totals equal to_period too", f"{tot3} vs {want3}")
+    rid = None
+    db.sql("DELETE FROM exchange_rates WHERE from_month = '2005-06-01'")
+    try:
+        rid = _rate_sql("2005-06-01", 9999)
+        again = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-02"}).json()
+    finally:
+        if rid:
+            db.sql("DELETE FROM exchange_rates WHERE id = %s", rid)
+    check(again == body, "perplan: setting a 2005-06 rate leaves the 2004-02 answer identical",
+          f"{str(again)[:300]} vs {str(body)[:300]}")
+
+
+def _perplan_pure():
+    import money_per_plan
+    from money_periods import month_start_of
+    month, current = date(2004, 2, 1), month_start_of(datetime.now(UTC))
+    base = {"month": month, "current": current, "at": _yangon(2004, 3, 1, 0, 0),
+            "people": {"free": 2, "trial": 1, "plus": 2, "pro": 0},
+            "money_in": {"plus": 15000, "pro": 0},
+            "ai_usd": {"free": Decimal("0.05"), "trial": Decimal("0.20"), "plus": Decimal("0.60"), "pro": Decimal("0"),
+                       "unlinked": Decimal("0.40")},
+            "bills": [{"name": "server", "amount": Decimal("10.00"), "currency": "usd", "every": "month",
+                       "from_month": date(2004, 1, 1), "to_month": None}],
+            "rates": [{"mmk_per_usd": Decimal("4000"), "from_month": date(2004, 1, 1)}]}
+    out = money_per_plan.per_plan(**base)
+    rows = _rows(out)
+    pro, plus, free = rows.get("pro", {}), rows.get("plus", {}), rows.get("free", {})
+    check(pro.get("people") == 0 and pro.get("profit_per_person_mmk") is None and pro.get("ai_cost_per_person_usd") is None,
+          "perplan: a row with 0 people has no per-person figures", str(pro))
+    check(plus.get("bills_mmk") == 16000 and plus.get("profit_mmk") == -3400 and plus.get("profit_per_person_mmk") == -1700
+          and free.get("ai_cost_per_person_usd") == 0.025,
+          "perplan: a $10 bill at 4000 shared by 5 people gives Plus (2 people) 16000 Ks; its profit is "
+          "15000 - 2400 - 16000; free AI per person $0.025", f"{plus} {free}")
+    tot = out.get("totals", {})
+    check(tot == {"people": 5, "money_in_mmk": 15000, "ai_cost_usd": 1.25, "ai_cost_mmk": 5000, "bills_mmk": 40000,
+                  "profit_mmk": -30000}, "perplan: the totals of the pure example", str(tot))
+    out = money_per_plan.per_plan(**{**base, "rates": []})
+    mmk = [(r["plan"], k, r[k]) for r in out.get("rows", []) for k in ("ai_cost_mmk", "bills_mmk", "profit_mmk",
+                                                                      "profit_per_person_mmk") if r[k] is not None]
+    tot = out.get("totals", {})
+    check(out.get("rate") is None and not mmk and out.get("unlinked", {}).get("ai_cost_mmk") is None
+          and tot.get("ai_cost_mmk") is None and tot.get("bills_mmk") is None and tot.get("profit_mmk") is None
+          and _rows(out).get("plus", {}).get("money_in_mmk") == 15000 and tot.get("money_in_mmk") == 15000,
+          "perplan: with no rate every kyat cost and profit is null and money in is kept", f"{mmk} {tot}")
+    out = money_per_plan.per_plan(**{**base, "people": {"free": 0, "trial": 0, "plus": 0, "pro": 0}})
+    check(all(r["bills_mmk"] == 0 for r in out.get("rows", [])) and out.get("totals", {}).get("bills_mmk") == 40000,
+          "perplan: with nobody the rows get no bill share (the total keeps the bills)", str(out.get("rows")))
+
+
+def _perplan_roles(c, sh, mod_h, adm_h):
+    for name, h in (("a moderator", mod_h), ("an admin", adm_h)):
+        r = c.get(PER_PLAN_URL, headers=h, params={"month": "2004-02"})
+        check(r.status_code == 403, f"perplan: {name} is refused (403)", f"{r.status_code} {r.text[:120]}")
+    r = c.get(PER_PLAN_URL)
+    check(r.status_code == 401, "perplan: unauthenticated is 401", str(r.status_code))
+    r = c.get(PER_PLAN_URL, headers=sh, params={"month": "2100-01"})
+    check(r.status_code == 422 and _refusal_code(r) == "month_in_future", "perplan: month=2100-01 is 422 month_in_future",
+          f"{r.status_code} {r.text[:200]}")
+    r = c.get(PER_PLAN_URL, headers=sh)
+    body = r.json() if r.status_code == 200 else {}
+    now_local = datetime.now(UTC).astimezone(YANGON)
+    check(r.status_code == 200 and body.get("month") == f"{now_local.year:04d}-{now_local.month:02d}"
+          and body.get("so_far") is True,
+          "perplan: no month is the current Yangon month, so far", f"{r.status_code} {r.text[:200]}")
+
+
+def section_perplan():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins, families = [], [], []
+    try:
+        _clear_money_rates()
+        _rate_sql("2004-01-01", 4000)
+        _rate_sql("2004-03-01", 5000)
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        before = None
+        try:
+            before = _people_at(_yangon(2004, 3, 1, 0, 0))
+        except Exception as e:  # noqa: BLE001
+            check(False, "perplan: people_by_plan_at runs", repr(e)[:300])
+        P = _perplan_seed(c, made, families)
+        steps = [lambda: _perplan_route(c, sh), _perplan_pure, lambda: _perplan_roles(c, sh, mod_h, adm_h)]
+        if before is not None:
+            steps.insert(0, lambda: _perplan_readers(before, P))
+        for step in steps:
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "perplan: a step runs", repr(e)[:300])
+    finally:
+        _clear_money_rates()
+        for f in families:
+            db.sql("DELETE FROM families WHERE id = %s", f)
+        _cleanup(made, made_admins)
+
+
 SECTIONS = {"rates": section_rates, "funnel": section_funnel, "weeks": section_weeks, "renewals": section_renewals,
-            "lists": section_lists, "paidtime": section_paidtime}
+            "lists": section_lists, "paidtime": section_paidtime, "perplan": section_perplan}
 
 
 def main():

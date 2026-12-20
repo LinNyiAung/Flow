@@ -6,7 +6,8 @@ Active is the Overview's definition (sql/trends.py): on a day the person added a
 entry's created_at) or sent Ko Toe Pwar a message (role 'user'). Here it is read for a cohort, with the instant of each
 event kept so a window counted from each person's own sign-up can be cut.
 
-The plan definitions (spec section 1) live here once each: paid_period (R7), real_end, due_clause and renews (R8)."""
+The plan definitions (spec section 1) live here once each: paid_period (R7), real_end, covers, due_clause and renews
+(R8)."""
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -137,6 +138,11 @@ def real_end(pp=plan_periods):
     """A period's real end: the earlier of ended_at and ends_at (LEAST ignores NULL; NULL when both are: it is running
     with no end)."""
     return func.least(pp.c.ended_at, pp.c.ends_at)
+
+
+def covers(pp, at):
+    """The period covers the instant `at`: started at or before it, and its real end is NULL or after it."""
+    return and_(pp.c.starts_at <= at, or_(real_end(pp).is_(None), real_end(pp) > at))
 
 
 def _current_account(pp=plan_periods):
@@ -284,8 +290,7 @@ async def lapsed(since: datetime, now: datetime, skip: int, limit: int) -> Tuple
     latest = (select(pp.c.user_id, pp.c.plan, real_end(pp).label("ended_at"))
               .where(paid_period(pp), pp.c.starts_at <= now)
               .distinct(pp.c.user_id).order_by(pp.c.user_id, pp.c.starts_at.desc(), pp.c.id.desc()).subquery("latest"))
-    covering = exists().where(cover.c.user_id == latest.c.user_id, cover.c.starts_at <= now,
-                              or_(real_end(cover).is_(None), real_end(cover) > now))
+    covering = exists().where(cover.c.user_id == latest.c.user_id, covers(cover, now))
     paid_months = (select(func.coalesce(func.sum(payments.c.months), 0))
                    .where(payments.c.user_id == latest.c.user_id, payments.c.amount_mmk > 0).scalar_subquery())
     frm = latest.join(users, users.c.id == latest.c.user_id)
@@ -314,7 +319,6 @@ async def paid_counts_at(instants: List[datetime]) -> List[Dict[str, int]]:
         row = await fetch_one(
             select(func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "plus").label("plus"),
                    func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "pro").label("pro"))
-            .where(paid_period(pp), _current_account(pp), pp.c.starts_at <= t,
-                   or_(real_end(pp).is_(None), real_end(pp) > t)))
+            .where(paid_period(pp), _current_account(pp), covers(pp, t)))
         out.append({"plus": row["plus"], "pro": row["pro"]})
     return out

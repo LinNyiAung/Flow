@@ -4,11 +4,14 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import cast, delete, desc, func, insert, nullsfirst, select, update, Date
+from sqlalchemy import case, cast, delete, desc, func, insert, nullsfirst, select, true, update, Date
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from sql import users as users_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
-from sql.tables import admins, ai_usage, bills, exchange_rate_changes, exchange_rates, payments, plan_settings
+from sql.growth import covers
+from sql.tables import (admins, ai_usage, bills, books, exchange_rate_changes, exchange_rates, family_members, payments,
+                        plan_periods, plan_settings, users)
 from tz_utils import DEFAULT_APP_TIMEZONE
 
 _RATES_LOCK = "exchange_rates"  # pg_advisory_xact_lock(hashtext(...)) held by every rate save
@@ -87,6 +90,68 @@ async def ai_cost_by_month() -> Dict[date, Any]:
     month = _month_of(ai_usage.c.created_at)
     rows = await fetch_all(select(month.label("month"), func.sum(ai_usage.c.estimated_cost_usd).label("cost")).group_by(month))
     return {r["month"]: r["cost"] for r in rows}
+
+
+# ------------------------------------------------------------------------------- profit per plan (spec section 4, R11)
+PER_PLAN_ROWS = ("free", "trial", "plus", "pro")
+
+
+def _plan_at(person_id, at):
+    """Lateral subquery: the plan and source of the period of `person_id` covering the instant `at` (the latest started
+    when more than one does); no row when none does."""
+    pp = plan_periods.alias("cover")
+    return (select(pp.c.plan, pp.c.source).where(pp.c.user_id == person_id, covers(pp, at))
+            .order_by(pp.c.starts_at.desc(), pp.c.id.desc()).limit(1).lateral("plan_at"))
+
+
+def _row_of(plan_at):
+    """free / trial / plus / pro from a _plan_at row: a trial period is `trial`; any other period its plan, a gift
+    included; no period is `free`."""
+    return case((plan_at.c.source == "trial", "trial"), (plan_at.c.plan.is_(None), "free"), else_=plan_at.c.plan)
+
+
+async def people_by_plan_at(at: datetime) -> Dict[str, int]:
+    """{free, trial, plus, pro}: the current accounts (held ones left out) created at or before `at`, each by the
+    period covering `at` (R11: gifts on their plan; a trial period is trial; no period is free)."""
+    plan_at = _plan_at(users.c.id, at)
+    row = _row_of(plan_at)
+    rows = await fetch_all(select(row.label("row"), func.count().label("n"))
+                           .select_from(users.outerjoin(plan_at, true()))
+                           .where(users_db.not_deleted(), users.c.created_at <= at).group_by(row))
+    out = {k: 0 for k in PER_PLAN_ROWS}
+    out.update({r["row"]: int(r["n"]) for r in rows})
+    return out
+
+
+async def money_in_by_plan(start: datetime, end: datetime) -> Dict[str, int]:
+    """{plus, pro}: kyat received with paid_at in [start, end), by payments.plan."""
+    rows = await fetch_all(select(payments.c.plan, func.sum(payments.c.amount_mmk).label("mmk"))
+                           .where(payments.c.paid_at >= start, payments.c.paid_at < end).group_by(payments.c.plan))
+    out = {"plus": 0, "pro": 0}
+    out.update({r["plan"]: int(r["mmk"]) for r in rows})
+    return out
+
+
+async def ai_cost_by_plan(start: datetime, end: datetime) -> Dict[str, Decimal]:
+    """{free, trial, plus, pro, unlinked}: dollars of the AI calls in [start, end), each under the plan its person had
+    at the moment of the call; a family book's call (no person) under its active owner's plan at that moment (R11,
+    ruling 5); a call with neither a person nor an owner is unlinked. Held accounts keep their cost (money never drops
+    rows)."""
+    owner = (select(family_members.c.user_id)
+             .select_from(books.join(family_members, family_members.c.family_id == books.c.family_id))
+             .where(books.c.id == ai_usage.c.book_id, family_members.c.role == "owner",
+                    family_members.c.status == "active", family_members.c.user_id.is_not(None))
+             .limit(1).scalar_subquery())
+    calls = (select(ai_usage.c.created_at, ai_usage.c.estimated_cost_usd.label("usd"),
+                    func.coalesce(ai_usage.c.user_id, owner).label("who"))
+             .where(ai_usage.c.created_at >= start, ai_usage.c.created_at < end).subquery("calls"))
+    plan_at = _plan_at(calls.c.who, calls.c.created_at)
+    row = case((calls.c.who.is_(None), "unlinked"), else_=_row_of(plan_at))
+    rows = await fetch_all(select(row.label("row"), func.sum(calls.c.usd).label("usd"))
+                           .select_from(calls.outerjoin(plan_at, true())).group_by(row))
+    out = {k: Decimal(0) for k in (*PER_PLAN_ROWS, "unlinked")}
+    out.update({r["row"]: Decimal(r["usd"]) for r in rows})
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------------------- bills
