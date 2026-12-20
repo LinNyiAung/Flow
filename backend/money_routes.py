@@ -10,7 +10,7 @@ from typing import Annotated, Any, Dict, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
-import bookkeeping
+import money_bookkeeping as bookkeeping
 import money_per_plan
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from money_periods import add_months, build_summary, month_label, month_start_of

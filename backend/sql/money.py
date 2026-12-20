@@ -154,7 +154,7 @@ async def money_in_by_plan(start: datetime, end: datetime) -> Dict[str, int]:
 async def ai_cost_by_plan(start: datetime, end: datetime) -> Dict[str, Decimal]:
     """{free, trial, plus, pro, unlinked}: dollars of the AI calls in [start, end), each under the plan its person had
     at the moment of the call; a family book's call (no person) under its active owner's plan at that moment (R11);
-    a call with neither a person nor an owner is unlinked. Held accounts keep their cost (money never drops rows)."""
+    a call with no person and no active owner is unlinked. Held accounts keep their cost (money never drops rows)."""
     owner = (select(family_members.c.user_id)
              .select_from(books.join(family_members, family_members.c.family_id == books.c.family_id))
              .where(books.c.id == ai_usage.c.book_id, family_members.c.role == "owner",

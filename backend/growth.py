@@ -27,8 +27,8 @@ STEP_LABELS = {
     "signed_up": "Signed up",
     "verified": "Verified their email",
     "first_entry": "Added a first entry",
-    "budget_or_goal": "Set a budget or goal",
-    "active_week1": "Active on 3 or more days in the first week",
+    "budget_or_goal": "Set up a budget or goal",
+    "active_week1": "Used the app on 3+ days in week 1",
     "active_after_30": "Still active after 30 days",
 }
 
