@@ -29,10 +29,13 @@ def not_assignable() -> HTTPException:
 
 async def assignee_for(body: AssigneeBody) -> Optional[Dict[str, Any]]:
     """The admin the body names ({id, name, role}); None to unassign. 422 not_assignable when the id isn't an admin or
-    a super admin."""
+    a super admin. Call it inside the transaction that writes the assignment: the admin row is read FOR SHARE, so a
+    demotion to moderator running at the same time either waits for that transaction (and then clears the new
+    assignment) or finishes first (and this read finds no assignable admin). An EXISTS check inside the UPDATE would
+    not close that race under READ COMMITTED."""
     if body.admin_id is None:
         return None
-    assignee = await admins_db.is_assignable(body.admin_id)
+    assignee = await admins_db.is_assignable(body.admin_id, lock=True)
     if assignee is None:
         raise not_assignable()
     return assignee

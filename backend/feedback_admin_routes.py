@@ -14,6 +14,7 @@ from admin_models import AdminFeedbackListResponse
 from admin_utils import email_for, log_admin_action, require_admin_or_super
 from assign_routes import AssigneeBody, assign_log_text, assignee_for, assignee_out, not_assignable
 from sql import feedback as feedback_db
+from sql.db import transaction
 
 router = APIRouter(prefix="/api/admin/feedback", tags=["admin"])
 
@@ -41,9 +42,12 @@ async def set_feedback_assignee(body: AssigneeBody, feedback_id: str = Path(...)
                                 current_admin: dict = Depends(require_admin_or_super)):
     """Assign the feedback to an admin or super admin, or unassign it (admin_id null) -> the row as the list shows it.
     422 not_assignable; 404 when the feedback is gone."""
-    assignee = await assignee_for(body)
     try:
-        outcome, row = await feedback_db.set_assignee(feedback_id, body.admin_id, datetime.now(UTC))
+        # One transaction: the assignee's row is read FOR SHARE (assignee_for), so a demotion at the same moment can't
+        # leave a moderator assigned.
+        async with transaction():
+            assignee = await assignee_for(body)
+            outcome, row = await feedback_db.set_assignee(feedback_id, body.admin_id, datetime.now(UTC))
     except IntegrityError:  # that admin was deleted in the meantime
         raise not_assignable()
     if outcome == "missing":

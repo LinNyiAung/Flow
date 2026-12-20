@@ -24,6 +24,7 @@ from subscription_service import notify_upgrade_request_declined
 from sql import admins as admins_db
 from sql import upgrade_requests as requests_db
 from sql import users as users_db
+from sql.db import transaction
 
 router = APIRouter(prefix="/api/admin/plans", tags=["admin", "plans"])
 
@@ -284,13 +285,16 @@ async def set_upgrade_request_assignee(body: AssigneeBody, request_id: str = Pat
     """Assign a pending request to an admin or super admin, or unassign it (admin_id null) -> the row as the list shows
     it. 422 not_assignable; 404 when the request or its person is gone (or held); 409 request_already_handled once it
     is done or dismissed (it keeps its assignee). Assigning the same admin again changes and logs nothing."""
-    assignee = await assignee_for(body)
     request = await requests_db.get(request_id)
     user = await users_db.get_user(request["user_id"]) if request else None
     if not request or not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upgrade request not found")
     try:
-        outcome, _ = await requests_db.set_assignee(request_id, body.admin_id, datetime.now(UTC))
+        # One transaction: the assignee's row is read FOR SHARE (assignee_for), so a demotion at the same moment can't
+        # leave a moderator assigned.
+        async with transaction():
+            assignee = await assignee_for(body)
+            outcome, _ = await requests_db.set_assignee(request_id, body.admin_id, datetime.now(UTC))
     except IntegrityError:  # that admin was deleted in the meantime
         raise not_assignable()
     if outcome == "missing":

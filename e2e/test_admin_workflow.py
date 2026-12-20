@@ -173,11 +173,15 @@ def _logs(admin_id, action):
 
 
 def _refused(query, *params):
-    """The error class name when the database refuses the statement, else None (it was accepted)."""
+    """None when the database takes the statement; when it refuses it, the name of the constraint it broke (psycopg's
+    diag.constraint_name), or "<error class>: <message>" when no constraint was named (a missing table or column, a
+    typo), so a refusal check can't pass for the wrong reason."""
     try:
         db.sql(query, *params)
     except Exception as e:  # noqa: BLE001
-        return type(e).__name__
+        diag = getattr(e, "diag", None)
+        name = getattr(diag, "constraint_name", None) if diag is not None else None
+        return name or f"{type(e).__name__}: {str(e)[:120]}"
     return None
 
 
@@ -324,59 +328,58 @@ def _schema_checks(person):
     gid1, gid2 = PREFIX + uuid.uuid4().hex[:8], PREFIX + uuid.uuid4().hex[:8]
     bad = PREFIX + uuid.uuid4().hex[:8]
     now = datetime.now(UTC)
+    request_sql = ("INSERT INTO upgrade_requests (id, user_id, plan, status, quoted_price_mmk) "
+                   "VALUES (%s, %s, 'pro', 'dismissed', %s)")
+    broadcast_sql = ("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, "
+                     "created_by_email, group_id, group_name, group_rules) "
+                     "VALUES (%s, %s, 'm', 'system_broadcast', %s, 'cancelled', now(), 'x@example.com', %s, %s, "
+                     "%s::jsonb)")
+    change_sql = ("INSERT INTO settings_changes (id, area, kind, items, summary, admin_email) "
+                  "VALUES (%s, %s, 'edit', '[]'::jsonb, 's', %s)")
+    schedule_sql = ("INSERT INTO plan_schedules (id, name, items, starts_at, ends_at, has_price, status, "
+                    "created_by_email) VALUES (%s, %s, '[]'::jsonb, %s, %s, false, 'scheduled', 'x@example.com')")
+    group_sql = "INSERT INTO saved_groups (id, name, rules, created_by_email) VALUES (%s, %s, '[]'::jsonb, 'x@example.com')"
+    reply_sql = "INSERT INTO feedback_replies (id, feedback_id, admin_email, message) VALUES (%s, %s, 'x@example.com', %s)"
+    # Each refusal with the constraint that must refuse it (a missing table or a typo names none, and fails the check).
     refusals = {
-        "feedback.status 'x'": _refused("UPDATE feedback SET status = 'x' WHERE id = %s", fid),
-        "upgrade_requests.quoted_price_mmk 0": _refused(
-            "INSERT INTO upgrade_requests (id, user_id, plan, status, quoted_price_mmk) VALUES (%s, %s, 'pro', "
-            "'dismissed', 0)", bad, uid),
-        "a group broadcast without rules": _refused(
-            "INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, created_by_email) "
-            "VALUES (%s, %s, 'm', 'system_broadcast', 'group', 'cancelled', now(), 'x@example.com')", bad, PREFIX + "b"),
-        "an 'all' broadcast with rules": _refused(
-            "INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, created_by_email, "
-            "group_rules) VALUES (%s, %s, 'm', 'system_broadcast', 'all', 'cancelled', now(), 'x@example.com', "
-            "'[]'::jsonb)", bad, PREFIX + "b"),
-        "settings_changes.area 'x'": _refused(
-            "INSERT INTO settings_changes (id, area, kind, items, summary, admin_email) "
-            "VALUES (%s, 'x', 'edit', '[]'::jsonb, 's', %s)", bad, PREFIX + "x@example.com"),
-        "plan_schedules ends_at = starts_at": _refused(
-            "INSERT INTO plan_schedules (id, name, items, starts_at, ends_at, has_price, status, created_by_email) "
-            "VALUES (%s, %s, '[]'::jsonb, %s, %s, false, 'scheduled', 'x@example.com')", bad, PREFIX + "s", now, now),
-        "plan_schedules ends_at before starts_at": _refused(
-            "INSERT INTO plan_schedules (id, name, items, starts_at, ends_at, has_price, status, created_by_email) "
-            "VALUES (%s, %s, '[]'::jsonb, %s, %s, false, 'scheduled', 'x@example.com')", bad, PREFIX + "s", now,
-            now - timedelta(hours=1)),
-        "a 61-character group name": _refused(
-            "INSERT INTO saved_groups (id, name, rules, created_by_email) VALUES (%s, %s, '[]'::jsonb, 'x@example.com')",
-            bad, PREFIX + "x" * 57),
-        "a 301-character reply": _refused(
-            "INSERT INTO feedback_replies (id, feedback_id, admin_email, message) VALUES (%s, %s, 'x@example.com', %s)",
-            bad, fid, "r" * 301),
-        "an empty reply": _refused(
-            "INSERT INTO feedback_replies (id, feedback_id, admin_email, message) VALUES (%s, %s, 'x@example.com', '')",
-            bad, fid),
+        "feedback.status 'x'": ("ck_feedback_status",
+                                _refused("UPDATE feedback SET status = 'x' WHERE id = %s", fid)),
+        "upgrade_requests.quoted_price_mmk 0": ("ck_upgrade_requests_quoted_price_positive",
+                                                _refused(request_sql, bad, uid, 0)),
+        "a group broadcast without rules": ("ck_broadcasts_group_rules",
+                                            _refused(broadcast_sql, bad, PREFIX + "b", "group", gid1, "wfl-A", None)),
+        "an 'all' broadcast with rules": ("ck_broadcasts_group_rules",
+                                          _refused(broadcast_sql, bad, PREFIX + "b", "all", None, None, "[]")),
+        "a broadcast target 'x'": ("ck_broadcasts_target",
+                                   _refused(broadcast_sql, bad, PREFIX + "b", "x", None, None, None)),
+        "settings_changes.area 'x'": ("ck_settings_changes_area",
+                                      _refused(change_sql, bad, "x", PREFIX + "x@example.com")),
+        "plan_schedules ends_at = starts_at": ("ck_plan_schedules_ends_after_start",
+                                               _refused(schedule_sql, bad, PREFIX + "s", now, now)),
+        "plan_schedules ends_at before starts_at": ("ck_plan_schedules_ends_after_start", _refused(
+            schedule_sql, bad, PREFIX + "s", now, now - timedelta(hours=1))),
+        "a 61-character group name": ("ck_saved_groups_name_len", _refused(group_sql, bad, PREFIX + "x" * 57)),
+        "a 301-character reply": ("ck_feedback_replies_message_len", _refused(reply_sql, bad, fid, "r" * 301)),
+        "an empty reply": ("ck_feedback_replies_message_len", _refused(reply_sql, bad, fid, "")),
     }
     accepted = {
         "feedback.status 'waiting'": _refused("UPDATE feedback SET status = 'waiting' WHERE id = %s", fid),
-        "a group named wfl-A": _refused(
-            "INSERT INTO saved_groups (id, name, rules, created_by_email) VALUES (%s, %s, '[]'::jsonb, 'x@example.com')",
-            gid1, "wfl-A"),
-        "a group broadcast with its rules": _refused(
-            "INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, created_by_email, "
-            "group_id, group_name, group_rules) VALUES (%s, %s, 'm', 'system_broadcast', 'group', 'cancelled', now(), "
-            "'x@example.com', %s, 'wfl-A', '[]'::jsonb)", bad, PREFIX + "b", gid1),
-        "a 300-character reply": _refused(
-            "INSERT INTO feedback_replies (id, feedback_id, admin_email, message) VALUES (%s, %s, 'x@example.com', %s)",
-            bad, fid, "r" * 300),
+        "upgrade_requests.quoted_price_mmk 1": _refused(request_sql, bad, uid, 1),
+        "a group named wfl-A": _refused(group_sql, gid1, "wfl-A"),
+        "a group broadcast with its rules": _refused(broadcast_sql, bad, PREFIX + "b", "group", gid1, "wfl-A", "[]"),
+        "settings_changes.area 'plans'": _refused(change_sql, bad, "plans", PREFIX + "x@example.com"),
+        "plan_schedules ends_at after starts_at": _refused(schedule_sql, bad, PREFIX + "s", now,
+                                                           now + timedelta(minutes=1)),
+        "a 60-character group name": _refused(group_sql, gid2, PREFIX + "y" * 56),
+        "a 300-character reply": _refused(reply_sql, bad, fid, "r" * 300),
     }
-    refusals["two groups wfl-A and WFL-a"] = _refused(
-        "INSERT INTO saved_groups (id, name, rules, created_by_email) VALUES (%s, %s, '[]'::jsonb, 'x@example.com')",
-        gid2, "WFL-a")
-    check(all(v is None for v in accepted.values()), "schema: the database takes a 'waiting' feedback, a group, a "
-                                                     "group broadcast with its rules and a 300-character reply",
-          str({k: v for k, v in accepted.items() if v is not None}))
-    check(all(v is not None for v in refusals.values()), "schema: the database refuses " + ", ".join(refusals),
-          str([k for k, v in refusals.items() if v is None]))
+    # gid3: a fresh id, so the unique index on lower(name) (not the primary key) is what refuses it.
+    refusals["two groups wfl-A and WFL-a"] = ("uq_saved_groups_lower_name",
+                                              _refused(group_sql, PREFIX + uuid.uuid4().hex[:8], "WFL-a"))
+    check(all(v is None for v in accepted.values()),
+          "schema: the database takes " + ", ".join(accepted), str({k: v for k, v in accepted.items() if v is not None}))
+    for label, (want, got) in refusals.items():
+        check(got == want, f"schema: {want} refuses {label}", str(got))
     reply = db.sql("SELECT devices, sent_at FROM feedback_replies WHERE id = %s", bad)
     check(len(reply) == 1 and reply[0]["devices"] == 0 and reply[0]["sent_at"] is not None,
           "schema: a reply row gets devices 0 and sent_at now by default", str(reply))
@@ -386,6 +389,8 @@ def _schema_checks(person):
     db.sql("DELETE FROM broadcasts WHERE id = %s", bad)
     db.sql("DELETE FROM saved_groups WHERE id = ANY(%s)", [gid1, gid2])
     db.sql("DELETE FROM upgrade_requests WHERE id = %s", bad)
+    db.sql("DELETE FROM settings_changes WHERE id = %s", bad)
+    db.sql("DELETE FROM plan_schedules WHERE id = %s", bad)
 
 
 def _schema_admin_delete(person):
@@ -405,7 +410,11 @@ def _schema_admin_delete(person):
                db.sql("SELECT assigned_to FROM feedback WHERE id = %s", fid)[0]["assigned_to"])
         check(got == (None, None), "schema: deleting an admin sets both assignees to NULL", str(got))
         refused = _refused("UPDATE feedback SET assigned_to = %s WHERE id = %s", "no-such-admin", fid)
-        check(refused is not None, "schema: an assignee must be an admin (foreign key)", str(refused))
+        check(refused == "fk_feedback_assigned_to_admins", "schema: an assignee must be an admin (foreign key)",
+              str(refused))
+        refused = _refused("UPDATE upgrade_requests SET assigned_to = %s WHERE id = %s", "no-such-admin", rid)
+        check(refused == "fk_upgrade_requests_assigned_to_admins",
+              "schema: a request's assignee must be an admin (foreign key)", str(refused))
     finally:
         db.sql("DELETE FROM upgrade_requests WHERE id = %s", rid)
         db.sql("DELETE FROM feedback WHERE id = %s", fid)
@@ -439,7 +448,8 @@ def _schema_migration(person):
                _refused("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, "
                         "created_by_email) VALUES (%s, %s, 'm', 'system_broadcast', 'group', 'cancelled', now(), "
                         "'x@example.com')", bid, PREFIX + "b"))
-        check(all(old), "schema: after the downgrade the old checks refuse 'waiting' and 'group' again", str(old))
+        check(old == ("ck_feedback_status", "ck_broadcasts_target"),
+              "schema: after the downgrade the old checks refuse 'waiting' and 'group' again", str(old))
         ok, out = _alembic("upgrade", "head")
         check(ok and _revision() == HEAD and _round_schema() == (4, 8),
               "schema: upgrade to head brings the tables and columns back", f"{_round_schema()} {out}")
@@ -486,6 +496,22 @@ def _request_of(c, person, plan="pro"):
 
 def _assigned(table, row_id):
     return db.sql(f"SELECT assigned_to, assigned_at FROM {table} WHERE id = %s", row_id)[0]
+
+
+def _listed_request(c, h, status, rid):
+    """The request's row in GET /upgrade-requests?status=..., paging through the whole list; None when not listed."""
+    skip = 0
+    while True:
+        r = c.get(UR_URL, headers=h, params={"status": status, "skip": skip, "limit": 200})
+        if r.status_code != 200:
+            raise RuntimeError(f"_listed_request: {r.status_code} {r.text[:200]}")
+        page = r.json()
+        for x in page:
+            if x["id"] == rid:
+                return x
+        if len(page) < 200:
+            return None
+        skip += 200
 
 
 def _mine_ids(c, h):
@@ -548,10 +574,12 @@ def _assign_requests(c, made, sh, adm_h, mod_h, sid, aid, mid):
     check(mine is not None and rid in mine, "assign: GET ?status=pending&mine=true as the admin lists it", str(mine))
     a_before = _mine_count(c, adm_h)
     check(isinstance(a_before, int) and a_before >= 1, "assign: /counts as the admin has mine >= 1", str(a_before))
-    listed = [x for x in c.get(UR_URL, headers=sh, params={"status": "pending", "limit": 200}).json() if x["id"] == rid]
-    if listed:
-        check(listed[0]["assigned_to"] == {"id": aid, "name": a_name}, "assign: the plain list shows the assignee",
-              str(listed[0]))
+    listed = _listed_request(c, sh, "pending", rid)
+    check(listed is not None and listed["assigned_to"] == {"id": aid, "name": a_name},
+          "assign: the plain pending list shows the assignee", str(listed))
+    listed = _listed_request(c, mod_h, "pending", rid)
+    check(listed is not None and listed["assigned_to"] == {"id": aid, "name": a_name},
+          "assign: a moderator's list shows the assignee too", str(listed))
 
     r = c.put(url, headers=sh, json={"admin_id": sid})
     check(r.status_code == 200 and r.json().get("assigned_to") == {"id": sid, "name": s_name},
@@ -607,9 +635,8 @@ def _assign_requests(c, made, sh, adm_h, mod_h, sid, aid, mid):
     r = c.post(f"{UR_URL}/{rid}/dismiss", headers=adm_h)
     check(r.status_code == 200, "assign: the request is dismissed", r.text[:200])
     check(_assigned("upgrade_requests", rid)["assigned_to"] == aid, "assign: a dismissed request keeps its assignee")
-    done = [x for x in c.get(UR_URL, headers=adm_h, params={"status": "dismissed", "limit": 200}).json()
-            if x["id"] == rid]
-    check(len(done) == 1 and done[0]["assigned_to"] == {"id": aid, "name": a_name},
+    done = _listed_request(c, adm_h, "dismissed", rid)
+    check(done is not None and done["assigned_to"] == {"id": aid, "name": a_name},
           "assign: the Dismissed list shows the assignee", str(done))
     logs_before = len(_logs(sid, "upgrade_request_assigned"))
     for target in (sid, None):
@@ -651,6 +678,9 @@ def _assign_feedback(c, made, sh, adm_h, mod_h, sid, aid, mid):
     r = c.put(url, headers=adm_h, json={"admin_id": aid})
     check(r.status_code == 200 and len(_logs(aid, "feedback_assigned")) == 1,
           "assign: the same admin again logs nothing", r.text[:200])
+    rows = _fb_rows(c, mod_h)
+    check(rows is not None and fid in rows and rows[fid]["assigned_to"] == {"id": aid, "name": a_name},
+          "assign: a moderator sees the feedback's assigned_to {id, name}", str(rows and rows.get(fid)))
 
     mine_a, mine_s = _fb_rows(c, adm_h, assigned="me"), _fb_rows(c, sh, assigned="me")
     check(mine_a is not None and fid in mine_a and mine_s is not None and fid not in mine_s,
@@ -688,6 +718,22 @@ def _assign_feedback(c, made, sh, adm_h, mod_h, sid, aid, mid):
     check(rows is not None and fid in rows and rows[fid]["user_email"] != person["email"]
           and rows[fid]["assigned_to"] is None,
           "assign: a moderator still reads the list (masked emails) with assigned_to", str(rows and rows.get(fid)))
+
+
+def _assign_held(c, made, adm_h, aid):
+    """A held person's request (an admin's delete: users.deleted_at set) is hidden like the person: 404, nothing
+    stored, nothing logged."""
+    person = _person(c, made, "held")
+    rid = _request_of(c, person)
+    logs_before = len(_logs(aid, "upgrade_request_assigned"))
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", person["id"])
+    try:
+        r = c.put(f"{UR_URL}/{rid}/assignee", headers=adm_h, json={"admin_id": aid})
+        check(r.status_code == 404 and _assigned("upgrade_requests", rid)["assigned_to"] is None
+              and len(_logs(aid, "upgrade_request_assigned")) == logs_before,
+              "assign: a held person's request -> 404, not assigned, not logged", f"{r.status_code} {r.text[:200]}")
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", person["id"])
 
 
 def _assign_admin_gone(c, made, sh, adm_h, sid, b_id):
@@ -753,6 +799,7 @@ def section_assign():
         for step in (lambda: _assignees(c, sh, adm_h, mod_h, sid, aid, mid),
                      lambda: _assign_requests(c, made_users, sh, adm_h, mod_h, sid, aid, mid),
                      lambda: _assign_feedback(c, made_users, sh, adm_h, mod_h, sid, aid, mid),
+                     lambda: _assign_held(c, made_users, adm_h, aid),
                      lambda: _assign_admin_gone(c, made_users, sh, adm_h, sid, b_id),
                      lambda: _assign_demoted(c, made_users, sh, adm_h, c_id)):
             try:

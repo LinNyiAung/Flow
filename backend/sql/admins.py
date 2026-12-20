@@ -95,10 +95,14 @@ async def list_assignable() -> List[Dict[str, Any]]:
                            .order_by(func.lower(admins.c.name), admins.c.id))
 
 
-async def is_assignable(admin_id: str) -> Optional[Dict[str, Any]]:
-    """The admin ({id, name, role}) when they exist and are an admin or super admin, else None."""
-    return await fetch_one(select(admins.c.id, admins.c.name, admins.c.role)
-                           .where(admins.c.id == admin_id, admins.c.role.in_(ASSIGNABLE_ROLES)))
+async def is_assignable(admin_id: str, lock: bool = False) -> Optional[Dict[str, Any]]:
+    """The admin ({id, name, role}) when they exist and are an admin or super admin, else None. lock=True (inside a
+    transaction) reads the row FOR SHARE: a role change or delete of that admin (an UPDATE / DELETE of the row) then
+    waits for the caller's transaction, or this read waits for theirs and re-checks the role, so an assignment never
+    lands on an admin being made a moderator."""
+    stmt = select(admins.c.id, admins.c.name, admins.c.role).where(admins.c.id == admin_id,
+                                                                   admins.c.role.in_(ASSIGNABLE_ROLES))
+    return await fetch_one(stmt.with_for_update(read=True) if lock else stmt)
 
 
 async def set_last_login(admin_id: str, when: datetime) -> None:
