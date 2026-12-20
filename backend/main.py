@@ -99,6 +99,7 @@ from broadcast_routes import router as broadcast_router
 from jobs_routes import router as jobs_router
 from health_routes import router as health_router
 from mail_routes import router as mail_router
+from alerts_routes import router as alerts_router
 from currency_routes import public_router as currency_public_router
 from currency_admin_routes import router as currency_admin_router
 from family_admin_routes import router as family_admin_router
@@ -151,6 +152,7 @@ app.include_router(broadcast_router)
 app.include_router(jobs_router)
 app.include_router(mail_router)
 app.include_router(health_router)
+app.include_router(alerts_router)
 
 # The images of the account emails and of the verification page (backend/static/email/ only). Emails link them as
 # {PUBLIC_BASE_URL}/static/email/<file>; the proxy forwards every path of the API's host here. Outside /api/, so the

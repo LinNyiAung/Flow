@@ -18,9 +18,16 @@ Sections (named on the command line, all by default):
     test_email_too_soon within a minute, 502 when the server refuses -- in-process).
   health -- the Server health route (super admin only): server (commit, start, uptime, restarts newest first), database
     (ping, size, connections, migration matches the code), disk, memory, load, scheduler (heartbeat of the every-minute
-    job), email, telegram placeholder, AI providers and cost cap hits, things that need a look; the tone thresholds;
+    job), email, telegram (on, chat masked), AI providers and cost cap hits, things that need a look; the tone thresholds;
     failing(); the AI status route's keys unchanged; cap hits counted once per person per day (in-process); a slow or
     failing part cut at its timeout while the rest answer; no password, secret or connection string in any answer.
+  channels -- the alert channels (super admin only): the alert settings (rules with their when text, the summary's
+    defaults, Money in off), saving them (422 for an unknown rule, a time off the 15-minute step, an unknown include,
+    email on for email_failing; logged once with what changed, nothing logged when nothing changed), "Email me alerts"
+    (only opted-in super admins receive), Send a test alert (Telegram and email at once, 429 alert_test_too_soon within
+    a minute, logged); Telegram from server settings only (off without both, the chat masked, a message cut to 4 000
+    characters, the real sender's request shape against a local fake server, a failure kept as class and status with
+    the token scrubbed); and no Round C answer, log row, job record or outbox line holds the stub's secrets.
   clean -- no throwaway users, admins, test job records or alert rows are left; keep this section last.
 
 Nothing here races the stub's own scheduler: the listener and the tick are driven in-process with test-only job ids
@@ -1656,8 +1663,11 @@ def _health_route(c, sh, mod_h, adm_h):
     e = b["email"]
     check(e.get("password_set") is True and "stats" in e and e.get("host"),
           "health: email carries the settings view and the counters", str(e)[:300])
-    check(b["telegram"] == {"configured": False, "chat": None, "last_error": None},
-          "health: telegram is the not-configured placeholder until the alert channels", str(b["telegram"]))
+    tg = b["telegram"] or {}
+    check(tg.get("configured") is True and tg.get("chat") == "\u2022" * (len(TG_CHAT) - 3) + TG_CHAT[-3:]
+          and TG_CHAT not in r.text and "last_error" in tg,
+          "health: telegram is on (the stub's settings) with the chat masked but its last 3 characters",
+          str(b["telegram"]))
     check({p["id"] for p in b["ai"]["providers"]} == {"openai", "gemini", "claude"}
           and isinstance(b["ai"]["cost_cap_hits_today"], int), "health: ai has the three providers and the cap hits",
           str(b["ai"])[:300])
@@ -1970,6 +1980,385 @@ def section_health():
         _cleanup([], made_admins)
 
 
+# ---------------------------------------------------------------------------------------------------------- channels
+ALERTS_URL = "/api/admin/alerts"
+TG_TOKEN_MARK = "SECRET"  # the stub's TELEGRAM_BOT_TOKEN holds it (e2e-telegram-SECRET-token)
+TG_CHAT = "e2e-chat-4242"  # the stub's TELEGRAM_CHAT_ID
+ALERT_TEST_TEXT = "Test: alerts from Toe Pwar reach you here."
+RULE_IDS = ["job_failed", "ai_provider_failing", "email_failing", "disk_low", "broadcast_failed", "ai_cost_high",
+            "cost_cap_reached"]
+DEFAULT_INCLUDE = {"new_people", "requests_waiting", "failed_jobs", "ai_cost", "new_feedback", "plans_ending"}
+
+
+class _TelegramEnv:
+    """Sets (a value) or clears (None) TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID for the block, then puts both back."""
+
+    def __init__(self, token=None, chat=None):
+        self.values = {"TELEGRAM_BOT_TOKEN": token, "TELEGRAM_CHAT_ID": chat}
+        self.saved = {}
+
+    def __enter__(self):
+        for name, value in self.values.items():
+            self.saved[name] = os.environ.get(name)
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        return self
+
+    def __exit__(self, *a):
+        for name, value in self.saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        return False
+
+
+def _telegram_lines(since_line, text=None):
+    return [x for x in _outbox_lines("telegram", since_line) if text is None or x.get("text") == text]
+
+
+def _logs_of(admin_id, action):
+    return db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = %s ORDER BY timestamp",
+                  admin_id, action)
+
+
+def _channels_roles(c, mod_h, adm_h):
+    for role, h in (("moderator", mod_h), ("admin", adm_h)):
+        codes = (c.get(ALERTS_URL, headers=h).status_code,
+                 c.put(ALERTS_URL, headers=h, json={"rules": [], "summary": {}}).status_code,
+                 c.put(f"{ALERTS_URL}/me", headers=h, json={"alert_email": True}).status_code,
+                 c.post(f"{ALERTS_URL}/test", headers=h).status_code)
+        check(codes == (403, 403, 403, 403), f"channels: a {role} is refused 403 on every alerts route", str(codes))
+    codes = (c.get(ALERTS_URL).status_code, c.post(f"{ALERTS_URL}/test").status_code)
+    check(all(x in (401, 403) for x in codes), "channels: no token is refused", str(codes))
+
+
+def _channels_get(c, sh):
+    r = c.get(ALERTS_URL, headers=sh)
+    if r.status_code != 200:
+        check(False, "channels: a super admin reads the alert settings", f"{r.status_code} {r.text[:200]}")
+        return None
+    b = r.json()
+    rules = b.get("rules") or []
+    check([x.get("id") for x in rules] == RULE_IDS
+          and all({"id", "title", "when", "on", "telegram", "email", "email_allowed"} <= set(x) for x in rules)
+          and all(x["title"] and x["when"] for x in rules),
+          "channels: every rule is listed with its title, when, on, telegram, email and email_allowed",
+          str([x.get("id") for x in rules]))
+    by = {x["id"]: x for x in rules}
+    check([x["id"] for x in rules if not x["email_allowed"]] == ["email_failing"],
+          "channels: only email_failing can't go by email", str([(x["id"], x["email_allowed"]) for x in rules]))
+    check(all(x["on"] and x["telegram"] for x in rules) and by.get("email_failing", {}).get("email") is False
+          and all(x["email"] for x in rules if x["id"] != "email_failing"),
+          "channels: the defaults: every rule on and by Telegram, by email too except email_failing")
+    s = b.get("summary") or {}
+    check(s.get("on") is True and s.get("time") == "08:30" and s.get("telegram") is True
+          and set(s.get("include") or []) == DEFAULT_INCLUDE and "money_in" not in (s.get("include") or []),
+          "channels: the summary defaults: on, 08:30, Telegram, Money in not included", str(s))
+    opts = {o["id"]: o for o in b.get("include_options") or []}
+    check(set(opts) == DEFAULT_INCLUDE | {"money_in"} and opts["money_in"]["default"] is False
+          and all(o["default"] for k, o in opts.items() if k != "money_in") and all(o.get("label") for o in opts.values()),
+          "channels: the include options, Money in off by default", str(list(opts)))
+    tg = ((b.get("channels") or {}).get("telegram")) or {}
+    check(tg.get("configured") is True and tg.get("chat") == "\u2022" * (len(TG_CHAT) - 3) + "242"
+          and TG_CHAT not in r.text,
+          "channels: Telegram is on with the chat masked but its last 3 characters", str(tg))
+    em = ((b.get("channels") or {}).get("email")) or {}
+    check(em.get("configured") is True and isinstance(em.get("alert_recipients"), list)
+          and isinstance(em.get("summary_recipients"), list), "channels: the email channel and its recipients", str(em))
+    check(b.get("me") == {"alert_email": False, "summary_email": False}, "channels: me: both email choices off",
+          str(b.get("me")))
+    return b
+
+
+def _channels_put(c, sh, sid, got):
+    def put(body):
+        return c.put(ALERTS_URL, headers=sh, json=body)
+    for body, what in (({"summary": {"time": "08:20"}}, "a time off the 15-minute step"),
+                       ({"summary": {"time": "8:30"}}, "a time not HH:MM"),
+                       ({"rules": [{"id": "e2e-nope", "on": True}]}, "an unknown rule"),
+                       ({"rules": [{"id": "email_failing", "email": True}]}, "email on for email_failing"),
+                       ({"summary": {"include": ["e2e-nope"]}}, "an unknown include"),
+                       ({"rules": [{"id": "disk_low", "on": "yes"}]}, "a switch that isn't true or false")):
+        r = put(body)
+        check(r.status_code == 422, f"channels: saving {what} is 422", f"{r.status_code} {r.text[:200]}")
+    check(_logs_of(sid, "alert_settings_changed") == [], "channels: a refused save logs nothing")
+    rules = [{**x, "on": False} if x["id"] == "ai_cost_high" else x for x in got["rules"]]
+    summary = {**got["summary"], "include": list(got["summary"]["include"]) + ["money_in"]}
+    r = put({"rules": rules, "summary": summary})
+    b = r.json() if r.status_code == 200 else {}
+    by = {x["id"]: x for x in b.get("rules") or []}
+    check(r.status_code == 200 and by.get("ai_cost_high", {}).get("on") is False
+          and "money_in" in (b.get("summary") or {}).get("include", []),
+          "channels: Money in added and Unusual AI cost off are saved", f"{r.status_code} {r.text[:200]}")
+    g = c.get(ALERTS_URL, headers=sh).json()
+    check({x["id"]: x["on"] for x in g["rules"]}.get("ai_cost_high") is False and "money_in" in g["summary"]["include"]
+          and g["summary"]["time"] == "08:30", "channels: the saved settings are read back")
+    logs = _logs_of(sid, "alert_settings_changed")
+    check(len(logs) == 1 and "money_in" in (logs[0]["details"] or "") and "ai_cost_high" in (logs[0]["details"] or ""),
+          "channels: one alert_settings_changed log naming both changes", str(logs))
+    r = put({"rules": rules, "summary": summary})
+    check(r.status_code == 200 and len(_logs_of(sid, "alert_settings_changed")) == 1,
+          "channels: saving the same settings again logs nothing", str(r.status_code))
+    r = put({"rules": {"disk_low": {"telegram": False}}, "summary": {"time": "09:45"}})
+    g = c.get(ALERTS_URL, headers=sh).json()
+    d = {x["id"]: x for x in g["rules"]}
+    check(r.status_code == 200 and d["disk_low"]["telegram"] is False and d["disk_low"]["on"] is True
+          and d["ai_cost_high"]["on"] is False and g["summary"]["time"] == "09:45" and "money_in" in g["summary"]["include"],
+          "channels: a partial save (rules keyed by id) changes only what it names", str((r.status_code, d["disk_low"])))
+    db.sql("UPDATE app_settings SET value = %s WHERE key = 'alerts'",
+           json.dumps({"rules": {"email_failing": {"email": True}, "e2e-gone": {"on": False}, "disk_low": "x"},
+                       "summary": {"time": "nope", "include": ["e2e-gone", "money_in"], "extra": 1}, "junk": 1}))
+    g = c.get(ALERTS_URL, headers=sh).json()
+    d = {x["id"]: x for x in g["rules"]}
+    check(d["email_failing"]["email"] is False and [x["id"] for x in g["rules"]] == RULE_IDS and d["disk_low"]["on"] is True
+          and g["summary"]["time"] == "08:30" and g["summary"]["include"] == ["money_in"] and "extra" not in g["summary"],
+          "channels: stored settings are read over the defaults: unknown and broken values dropped, email_failing "
+          "never by email", str((d["email_failing"], g["summary"])))
+
+
+def _channels_me(c, sh, sid, semail, made_admins):
+    r = c.put(f"{ALERTS_URL}/me", headers=sh, json={"alert_email": "yes"})
+    check(r.status_code == 422, "channels: an email choice that isn't true or false is 422", str(r.status_code))
+    r = c.put(f"{ALERTS_URL}/me", headers=sh, json={"alert_email": True})
+    check(r.status_code == 200 and r.json() == {"alert_email": True, "summary_email": False},
+          "channels: Email me alerts is switched on (me)", f"{r.status_code} {r.text[:200]}")
+    # an admin (not super) with the flag set by SQL is never a recipient
+    adm_email = f"{PREFIX}alertadm-{uuid.uuid4().hex[:8]}@example.com"
+    aid = str(uuid.uuid4())
+    made_admins.append(aid)
+    db.sql("INSERT INTO admins (id, name, email, password, role, alert_email, summary_email) "
+           "VALUES (%s, 'ops alert admin', %s, 'x', 'admin', true, true)", aid, adm_email)
+    g = c.get(ALERTS_URL, headers=sh).json()
+    em = g["channels"]["email"]
+    check(g["me"] == {"alert_email": True, "summary_email": False}
+          and {"name": "ops super_admin", "email": semail} in em["alert_recipients"]
+          and all(x["email"] != semail for x in em["summary_recipients"]),
+          "channels: the caller is listed under alert_recipients only", str(em)[:300])
+    check(all(x["email"] != adm_email for x in em["alert_recipients"] + em["summary_recipients"]),
+          "channels: an admin who isn't a super admin is never a recipient, whatever their flags")
+    logs = _logs_of(sid, "alert_email_choice_changed")
+    check([x["details"] for x in logs] == ["alert emails on"], "channels: the choice is logged alert_email_choice_changed",
+          str(logs))
+    r = c.put(f"{ALERTS_URL}/me", headers=sh, json={"alert_email": True})
+    check(r.status_code == 200 and len(_logs_of(sid, "alert_email_choice_changed")) == 1,
+          "channels: the same choice again logs nothing")
+    r = c.put(f"{ALERTS_URL}/me", headers=sh, json={"summary_email": True})
+    r2 = c.put(f"{ALERTS_URL}/me", headers=sh, json={"summary_email": False})
+    check(r.json() == {"alert_email": True, "summary_email": True} and r2.json() == {"alert_email": True, "summary_email": False}
+          and [x["details"] for x in _logs_of(sid, "alert_email_choice_changed")][1:] == ["summary emails on",
+                                                                                         "summary emails off"],
+          "channels: the summary choice is switched on and off on its own, each logged", str((r.text, r2.text)))
+
+
+def _channels_test_alert(c, sh, sid, semail):
+    start = _outbox_len()
+    r = c.post(f"{ALERTS_URL}/test", headers=sh)
+    if r.status_code == 429:  # a test alert from an earlier run less than a minute ago
+        time.sleep(61)
+        start = _outbox_len()
+        r = c.post(f"{ALERTS_URL}/test", headers=sh)
+    b = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and b.get("telegram") == "sent" and b.get("telegram_error") is None
+          and b.get("email") == {"sent": 1, "failed": 0},
+          "channels: Send a test alert answers Telegram sent and one email sent", f"{r.status_code} {r.text[:300]}")
+    tg = _telegram_lines(start, ALERT_TEST_TEXT)
+    check(len(tg) == 1 and tg[0].get("chat_id") == TG_CHAT and set(tg[0]) == {"kind", "chat_id", "text"},
+          "channels: one Telegram message with the test text went to the configured chat (no token recorded)", str(tg))
+    mails = _wait_smtp_to(semail, start, seconds=5)
+    body = " ".join((mails[0].get("args") or [""])) if mails else ""
+    check(len(mails) == 1 and "Subject: Toe Pwar alert: Test" in body and ALERT_TEST_TEXT in body,
+          "channels: one test alert email to the opted-in caller", body[:300])
+    logs = _logs_of(sid, "alert_test_sent")
+    check(len(logs) == 1 and "telegram sent" in logs[0]["details"] and "email 1 sent, 0 failed" in logs[0]["details"],
+          "channels: the test is logged alert_test_sent with each channel's result", str(logs))
+    r = c.post(f"{ALERTS_URL}/test", headers=sh)
+    check(r.status_code == 429 and _code(r) == "alert_test_too_soon",
+          "channels: another test within a minute is 429 alert_test_too_soon", f"{r.status_code} {r.text[:200]}")
+    check(len(_telegram_lines(start, ALERT_TEST_TEXT)) == 1, "channels: the refused test sent nothing")
+
+
+class _FakeTelegram:
+    """A local HTTP server standing in for api.telegram.org: records each request, answers `status`."""
+
+    def __init__(self, status=200):
+        import http.server
+        import threading
+        seen, answer = [], status
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                seen.append({"path": self.path, "type": self.headers.get("Content-Type"),
+                             "body": json.loads(self.rfile.read(n) or b"{}")})
+                payload = json.dumps({"ok": answer == 200, "description": "e2e"}).encode()
+                self.send_response(answer)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *a):
+                pass
+        self.seen = seen
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *a):
+        self.server.shutdown()
+        self.server.server_close()
+        return False
+
+
+def _channels_in_process():
+    import contextlib
+    import io
+    import logging
+    import telegram_alerts as tg
+    marker = f"e2e channels {uuid.uuid4().hex[:8]}"
+    out, handler = io.StringIO(), logging.StreamHandler(io.StringIO())
+    logging.getLogger().addHandler(handler)
+    saved_level = logging.getLogger().level
+    logging.getLogger().setLevel(logging.DEBUG)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            start = _outbox_len()
+            with _TelegramEnv():
+                off = (tg.settings(), tg.configured(), tg.masked_chat(), asyncio.run(tg.send(marker + " off")))
+            with _TelegramEnv(token="e2e-telegram-SECRET-token"):
+                half = (tg.configured(), asyncio.run(tg.send(marker + " half")))
+            with _TelegramEnv(token="   ", chat="  "):
+                blank = tg.configured()
+            on = (tg.configured(), tg.masked_chat())
+            stubenv.set_telegram_failure(True)
+            try:
+                failed = asyncio.run(tg.send(marker + " fail"))
+                err = tg.last_error()
+            finally:
+                stubenv.clear_telegram_failure()
+            long = asyncio.run(tg.send(marker + " " + "x" * 5000))
+            ok_after = asyncio.run(tg.send(marker + " ok"))
+            # the real sender (stubenv keeps it as REAL_TELEGRAM_POST) against local fake servers, never Telegram
+            real_base, fake_post = tg.API_BASE, tg._post
+            tg._post = stubenv.REAL_TELEGRAM_POST
+            try:
+                with _FakeTelegram(200) as fake:
+                    tg.API_BASE = fake.base
+                    sent_real = asyncio.run(tg.send(marker + " real"))
+                with _FakeTelegram(401) as fake401:
+                    tg.API_BASE = fake401.base
+                    refused = asyncio.run(tg.send(marker + " real 401"))
+                    err401 = tg.last_error()
+                tg.API_BASE = "http://127.0.0.1:9"  # a dead local port: the connection is refused
+                dead = asyncio.run(tg.send(marker + " dead"))
+                err_dead = tg.last_error()
+                with _TelegramEnv(token="e2e bad SECRET token", chat=TG_CHAT):  # a space: the URL itself is refused
+                    bad_url = asyncio.run(tg.send(marker + " bad url"))
+                    err_bad = tg.last_error()
+            finally:
+                tg._post, tg.API_BASE = fake_post, real_base
+    finally:
+        logging.getLogger().removeHandler(handler)
+        logging.getLogger().setLevel(saved_level)
+    printed = out.getvalue() + handler.stream.getvalue()
+    mine = [x for x in _outbox_lines("telegram", start) if str(x.get("text", "")).startswith(marker)]
+    texts = [x["text"] for x in mine]
+    check(off == (None, False, None, "off") and half == (False, "off") and blank is False,
+          "channels: Telegram is off unless both settings are set (blank counts as unset); send() answers off",
+          str((off, half, blank)))
+    check(on == (True, "\u2022" * (len(TG_CHAT) - 3) + "242"), "channels: masked_chat() hides all but the last 3",
+          str(on))
+    check(failed == "failed" and isinstance(err, dict) and "401" in err.get("error", "") and "SECRET" not in json.dumps(err)
+          and err.get("at"), "channels: a failed send answers failed, keeping the class and status without the token",
+          str(err))
+    check(long == "sent" and ok_after == "sent" and any(t.startswith(marker + " x") and len(t) == 4000 for t in texts)
+          and not any(t in (marker + " off", marker + " half", marker + " fail") for t in texts),
+          "channels: a long message is cut to 4 000 characters; nothing was recorded while off or failing",
+          str([len(t) for t in texts]))
+    req = fake.seen[0] if fake.seen else {}
+    check(sent_real == "sent" and len(fake.seen) == 1
+          and req.get("path") == "/bote2e-telegram-SECRET-token/sendMessage"
+          and (req.get("type") or "").startswith("application/json")
+          and req.get("body") == {"chat_id": TG_CHAT, "text": marker + " real", "disable_web_page_preview": True},
+          "channels: the real sender posts JSON {chat_id, text, disable_web_page_preview} to /bot<token>/sendMessage",
+          str((sent_real, fake.seen))[:300])
+    check(refused == "failed" and (err401 or {}).get("error") == "HTTPError (401)",
+          "channels: a refusal by Telegram is failed, kept as HTTPError (401)", str((refused, err401)))
+    check(dead == "failed" and bad_url == "failed" and "SECRET" not in json.dumps([err_dead, err_bad])
+          and "bot" not in json.dumps([err_dead, err_bad]),
+          "channels: a refused connection and a bad URL are failed, kept without the URL or the token",
+          str((err_dead, err_bad)))
+    check("SECRET" not in printed and "/bot" not in printed,
+          "channels: nothing printed or logged holds the token or the URL", printed[:300])
+    check(not any("SECRET" in json.dumps(x) for x in mine), "channels: no outbox Telegram line holds the token")
+
+
+def _channels_no_secret(c, sh, start_line, began):
+    texts = []
+    for url in ("/api/admin/jobs", HEALTH_URL, MAIL_URL, ALERTS_URL):
+        r = c.get(url, headers=sh)
+        texts.append((url, r.status_code, r.text))
+    check(all(code == 200 for _, code, _ in texts) and not any(TG_TOKEN_MARK in t for _, _, t in texts),
+          "channels: no Round C answer (jobs, health, mail, alerts) holds the token",
+          str([(u, code, TG_TOKEN_MARK in t) for u, code, t in texts]))
+    logs = db.sql("SELECT action, details FROM admin_action_logs WHERE timestamp >= %s", began)
+    check(not any(TG_TOKEN_MARK in json.dumps(x, default=str) for x in logs),
+          "channels: no admin_action_logs row written in the section holds the token", str(len(logs)))
+    errors = db.sql("SELECT error FROM job_runs WHERE error LIKE %s", f"%{TG_TOKEN_MARK}%")
+    check(errors == [], "channels: no job record holds the token", str(errors)[:200])
+    lines = []
+    if os.path.exists(OUTBOX):
+        with open(OUTBOX, encoding="utf-8") as f:
+            lines = [line for i, line in enumerate(f) if i >= start_line]
+    check(not any(TG_TOKEN_MARK in line for line in lines),
+          "channels: no outbox line written in the section holds the token", str(len(lines)))
+
+
+def section_channels():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    start_line, began = _outbox_len(), datetime.now(UTC) - timedelta(seconds=2)
+    stored = db.sql("SELECT value FROM app_settings WHERE key = 'alerts'")
+    db.sql("DELETE FROM app_settings WHERE key = 'alerts'")  # start from the code's defaults
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        semail = db.admins.find_one({"_id": sid})["email"]
+        r = c.get(ALERTS_URL, headers=sh)
+        if r.status_code == 404:
+            check(False, "channels: GET /api/admin/alerts exists", "404")
+        _channels_roles(c, mod_h, adm_h)
+        got = _channels_get(c, sh)
+        if got is not None:
+            _channels_put(c, sh, sid, got)
+            _channels_me(c, sh, sid, semail, made_admins)
+            _channels_test_alert(c, sh, sid, semail)
+        try:
+            _channels_in_process()
+        except Exception as e:  # noqa: BLE001
+            check(False, "channels: the Telegram sender runs in-process", repr(e)[:300])
+        _channels_no_secret(c, sh, start_line, began)
+    finally:
+        try:
+            stubenv.clear_telegram_failure()
+        except Exception:  # noqa: BLE001 - not there before the alert channels
+            pass
+        db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+        if stored:
+            db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts', %s)", stored[0]["value"])
+        _cleanup([], made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -1986,7 +2375,7 @@ def section_clean():
 
 
 SECTIONS = {"records": section_records, "jobs": section_jobs, "mail": section_mail, "health": section_health,
-            "clean": section_clean}
+            "channels": section_channels, "clean": section_clean}
 
 
 def main():

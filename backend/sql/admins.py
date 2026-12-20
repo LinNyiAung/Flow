@@ -101,6 +101,31 @@ async def update_profile(admin_id: str, fields: Dict[str, Any], bump_version: bo
     await execute(update(admins).where(admins.c.id == admin_id).values(**values))
 
 
+_CHOICE_COLUMNS = {"alert": admins.c.alert_email, "summary": admins.c.summary_email}
+
+
+async def set_alert_choices(admin_id: str, alert_email: Optional[bool], summary_email: Optional[bool]) -> Dict[str, bool]:
+    """Sets an admin's "Email me alerts" / "Email me the daily summary" choices (None leaves one as it is); returns
+    both as stored ({} when the admin is gone)."""
+    values = {name: value for name, value in (("alert_email", alert_email), ("summary_email", summary_email))
+              if value is not None}
+    if values:
+        row = await write_returning(update(admins).where(admins.c.id == admin_id).values(**values)
+                                    .returning(admins.c.alert_email, admins.c.summary_email))
+    else:
+        row = await fetch_one(select(admins.c.alert_email, admins.c.summary_email).where(admins.c.id == admin_id))
+    return {"alert_email": bool(row["alert_email"]), "summary_email": bool(row["summary_email"])} if row else {}
+
+
+async def alert_recipients(kind: Literal["alert", "summary"]) -> List[Dict[str, Any]]:
+    """The super admins who chose to get alerts (kind "alert") or the daily summary ("summary") by email: id, name,
+    email, oldest admin first. An admin who is not (or no longer) a super admin is never one, whatever the flag says."""
+    column = _CHOICE_COLUMNS[kind]
+    return await fetch_all(select(admins.c.id, admins.c.name, admins.c.email)
+                           .where(admins.c.role == _SUPER, column.is_(True))
+                           .order_by(admins.c.created_at, admins.c.id))
+
+
 async def log_action(admin_id: Optional[str], admin_email: str, action: str, target_user_id: Optional[str] = None,
                      target_user_email: Optional[str] = None, details: Optional[str] = None) -> None:
     await execute(insert(admin_action_logs).values(

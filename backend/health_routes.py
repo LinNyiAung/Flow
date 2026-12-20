@@ -21,6 +21,7 @@ import email_service
 import job_catalog
 import scheduler
 import server_info
+import telegram_alerts
 from admin_utils import require_super_admin
 from ai_providers import status as ai_status
 from plans import quota
@@ -61,8 +62,9 @@ async def _sync_part(name: str, fn: Callable[[], Any]) -> Any:
 
 
 def telegram_view() -> Dict[str, Any]:
-    """Whether Telegram alerts are set up, the chat (masked) and the last send error. Filled in by the alert channels."""
-    return {"configured": False, "chat": None, "last_error": None}
+    """Whether Telegram alerts are set up, the chat (masked), the last send error (class and status) and the last
+    send. Never the token (telegram_alerts.view)."""
+    return telegram_alerts.view()
 
 
 async def _server() -> Dict[str, Any]:

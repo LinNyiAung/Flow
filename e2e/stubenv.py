@@ -3,7 +3,8 @@
 Import this BEFORE any backend module. It:
   * blocks .env loading (so production database URLs/API keys/Firebase creds are never read)
   * points the app at a local throwaway PostgreSQL
-  * replaces OpenAI / Gemini / Claude clients, SMTP and Firebase messaging with recorders that never touch the network
+  * replaces OpenAI / Gemini / Claude clients, SMTP, Firebase messaging and Telegram alerts with recorders that never
+    touch the network
 
 With E2E_FAKE_AI=1 the three AI clients answer with canned replies and can be made to fail on demand:
 set_fake_ai(claude="billing") writes FAKE_CONTROL, which every fake call re-reads (so it also steers a
@@ -47,6 +48,10 @@ os.environ.update({
     "FIREBASE_CREDENTIALS_PATH": os.path.join(os.path.dirname(OUTBOX), "no-such-firebase.json"),
     "FIREBASE_CREDENTIALS_JSON_STR": "{}",
     "OPENAI_BASE_URL": "http://127.0.0.1:9/v1",  # belt and braces: dead local port
+    # Telegram alerts are on in the stub, with a fake token that holds SECRET (no answer, log or outbox line may show it).
+    # telegram_alerts._post is replaced by a recorder below, and its API base points at a dead local port.
+    "TELEGRAM_BOT_TOKEN": "e2e-telegram-SECRET-token",
+    "TELEGRAM_CHAT_ID": "e2e-chat-4242",
 })
 
 
@@ -797,6 +802,45 @@ except Exception:
 
 if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
+
+# ---- 5. Telegram alerts ----
+# Every message is recorded as {"kind": "telegram", "chat_id", "text"} (never the token). set_telegram_failure(True)
+# makes the recorder raise an error whose text holds the token, as an HTTP error naming the address would, so a test
+# can check the token is scrubbed; the flag is a file, so it also steers a separately running server.
+TELEGRAM_FAIL = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".data", "telegram_fail.json")
+import telegram_alerts  # noqa: E402 - standard library only, safe to import this early
+
+REAL_TELEGRAM_POST = telegram_alerts._post  # for in-process checks against a local fake server, never Telegram
+telegram_alerts.API_BASE = "http://127.0.0.1:9"  # belt and braces: a dead local port
+
+
+def _telegram_failing():
+    try:
+        with open(TELEGRAM_FAIL, encoding="utf-8") as f:
+            return bool(json.load(f).get("on"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _record_telegram(token, chat_id, text):
+    if _telegram_failing():
+        raise OSError(f"HTTP Error 401: Unauthorized for {telegram_alerts.API_BASE}/bot{token}/sendMessage")
+    record("telegram", chat_id=chat_id, text=text)
+
+
+telegram_alerts._post = _record_telegram
+
+
+def set_telegram_failure(on: bool) -> None:
+    """While on, every Telegram send fails with an error whose text holds the token (in this process and the stub's)."""
+    _write_json_atomic(TELEGRAM_FAIL, {"on": bool(on)})
+
+
+def clear_telegram_failure() -> None:
+    try:
+        os.remove(TELEGRAM_FAIL)
+    except FileNotFoundError:
+        pass
 
 
 def patch_loaded_modules():
