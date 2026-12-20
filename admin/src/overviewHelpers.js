@@ -1,6 +1,6 @@
 // Small pure helpers for the Overview page: plan mix, the KPI sub-lines and the sign-ups chart's numbers.
 import { fmtCount } from './numbers';
-import { fmtDayMonth } from './yangonTime';
+import { dayKey, fmtDayMonth, fmtRelativeDay, fmtTime } from './yangonTime';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -159,4 +159,113 @@ export const chartAriaLabel = (title, items) => {
   const hi = Math.max(...counts);
   const range = lo === hi ? `${fmtCount(hi)} a day` : `between ${fmtCount(lo)} and ${fmtCount(hi)} a day`;
   return `${title} for the last ${items.length} days, ${range}, ${fmtCount(counts[counts.length - 1])} today.`;
+};
+
+// ─── Needs attention ──────────────────────────────────────────────────────────
+
+/** How long the oldest upgrade request has waited: "Oldest waiting 2 days", "Oldest waiting 3 h" ('' when there is no time). */
+export const waitingText = (iso, now = new Date()) => {
+  const t = new Date(iso).getTime();
+  if (!iso || !Number.isFinite(t)) return '';
+  const ms = Math.max(0, now.getTime() - t);
+  const days = Math.floor(ms / 86400000);
+  if (days >= 1) return `Oldest waiting ${days} ${days === 1 ? 'day' : 'days'}`;
+  const hours = Math.floor(ms / 3600000);
+  if (hours >= 1) return `Oldest waiting ${hours} h`;
+  return 'Oldest waiting less than an hour';
+};
+
+/** "Today at 6:00 PM", "Tomorrow at 9:00 AM", "22 Dec at 9:00 AM" on the Yangon clock ('' when there is no time). */
+export const scheduledText = (iso, now = new Date()) => {
+  const key = dayKey(iso);
+  if (!key) return '';
+  let day;
+  if (key === dayKey(now)) day = 'Today';
+  else if (key === dayKey(new Date(now.getTime() + 86400000))) day = 'Tomorrow';
+  else day = fmtRelativeDay(iso, now);
+  return `${day} at ${fmtTime(iso)}`;
+};
+
+const plural = (n, one, many) => (n === 1 ? one : many);
+
+/**
+ * The Overview's Needs attention tiles from `GET /api/admin/attention`: [{ id, count, label, sub, tone, tab }].
+ * Upgrade requests, feedback, AI providers and broadcasts are for every role. The jobs and alerts tiles are for a
+ * super admin only and only when something is wrong (a quiet one is left out, never shown as a zero).
+ * `tab` is the page the tile opens.
+ */
+export const attentionTiles = (data, role, now = new Date()) => {
+  const d = data || {};
+  const requests = num(d.upgrade_requests?.pending);
+  const feedback = num(d.feedback?.pending);
+  const bugs = num(d.feedback?.bugs);
+  const failing = Array.isArray(d.ai?.failing) ? d.ai.failing : [];
+  const backupAnswers = failing.reduce((sum, p) => sum + num(p?.backup_answers_1h), 0);
+  const scheduled = num(d.broadcasts?.scheduled);
+
+  const tiles = [
+    {
+      id: 'requests',
+      count: requests,
+      label: plural(requests, 'upgrade request', 'upgrade requests'),
+      sub: requests === 0 ? 'Nothing is waiting' : (waitingText(d.upgrade_requests?.oldest_at, now) || 'Waiting for an answer'),
+      tone: requests > 0 ? 'gold' : 'jade',
+      tab: 'upgrade-requests',
+    },
+    {
+      id: 'feedback',
+      count: feedback,
+      label: 'feedback to review',
+      sub: feedback === 0 ? 'Nothing to review' : (bugs > 0 ? `${bugs} marked as ${plural(bugs, 'a bug', 'bugs')}` : 'None marked as bugs'),
+      tone: feedback > 0 ? 'gold' : 'jade',
+      tab: 'feedback',
+    },
+    {
+      id: 'ai',
+      count: failing.length,
+      label: plural(failing.length, 'AI provider failing', 'AI providers failing'),
+      sub: failing.length === 0
+        ? 'All answering'
+        : (backupAnswers > 0
+          ? `A backup answered ${fmtCount(backupAnswers)} ${plural(backupAnswers, 'request', 'requests')} in the last hour`
+          : 'No backup answered in the last hour'),
+      tone: failing.length > 0 ? 'red' : 'jade',
+      tab: 'ai',
+    },
+    {
+      id: 'broadcasts',
+      count: scheduled,
+      label: plural(scheduled, 'broadcast scheduled', 'broadcasts scheduled'),
+      sub: scheduled === 0 ? 'None scheduled' : (scheduledText(d.broadcasts?.next_at, now) || 'Scheduled'),
+      tone: scheduled > 0 ? 'blue' : 'jade',
+      tab: 'broadcast',
+    },
+  ];
+
+  if (role === 'super_admin') {
+    const jobs = Array.isArray(d.jobs?.failing) ? d.jobs.failing : [];
+    if (jobs.length > 0) {
+      const first = String(jobs[0]?.name || jobs[0]?.id || 'A background job');
+      tiles.push({
+        id: 'jobs',
+        count: jobs.length,
+        label: plural(jobs.length, 'job failing', 'jobs failing'),
+        sub: jobs.length > 1 ? `${first} and ${jobs.length - 1} more` : first,
+        tone: 'red',
+        tab: 'jobs',
+      });
+    }
+    const open = num(d.alerts?.open);
+    if (open > 0) {
+      tiles.push({
+        id: 'alerts',
+        count: open,
+        label: plural(open, 'open alert', 'open alerts'),
+        sub: 'See what is wrong',
+        tone: 'red',
+        tab: 'alerts',
+      });
+    }
+  }
+  return tiles;
 };

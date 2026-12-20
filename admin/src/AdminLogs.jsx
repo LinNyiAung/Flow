@@ -2,9 +2,9 @@ import { useState, useEffect, useRef } from 'react';
 import { Activity, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { getAdminLogs, getAdminLogFilters, errorMessage } from './api';
 import { fmtClockSeconds, fmtTime } from './yangonTime';
-import { actionName, actionTone, actorText, groupByDay, isSystemActor } from './activityShared';
+import { LOG_KINDS, actionName, actionTone, actorText, emptyLogText, groupByDay, isSystemActor, logQuery } from './activityShared';
 import { emailInitials } from './people';
-import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, SelectField, Skeleton, cx, inputClass } from './kit';
+import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, Segmented, SelectField, Skeleton, cx, inputClass } from './kit';
 
 const PAGE_SIZE = 50;
 
@@ -38,7 +38,8 @@ const AdminLogs = ({ token }) => {
   const [reloadKey, setReloadKey] = useState(0);
   const [data, setData] = useState({ key: null, rows: [], error: null });
 
-  const queryKey = `${action}|${adminEmail}|${userEmail}|${page}|${reloadKey}`;
+  const [kind, setKind] = useState(''); // the tab: '' (everything), changes, sign_ins or downloads
+  const queryKey = `${kind}|${action}|${adminEmail}|${userEmail}|${page}|${reloadKey}`;
   const loading = data.key !== queryKey;
 
   useEffect(() => {
@@ -71,10 +72,7 @@ const AdminLogs = ({ token }) => {
 
   useEffect(() => {
     let cancelled = false;
-    getAdminLogs(token, {
-      skip: page * PAGE_SIZE, limit: PAGE_SIZE,
-      action, admin_email: adminEmail, user_email: userEmail,
-    })
+    getAdminLogs(token, logQuery({ page, pageSize: PAGE_SIZE, action, adminEmail, userEmail, kind }))
       .then((rows) => { if (!cancelled) setData({ key: queryKey, rows: Array.isArray(rows) ? rows : [], error: null }); })
       .catch((err) => {
         if (cancelled) return;
@@ -82,9 +80,10 @@ const AdminLogs = ({ token }) => {
         setData({ key: queryKey, rows: [], error: errorMessage(err, 'Failed to load the activity logs') });
       });
     return () => { cancelled = true; };
-  }, [token, action, adminEmail, userEmail, page, queryKey]);
+  }, [token, action, adminEmail, userEmail, kind, page, queryKey]);
 
   const changeFilter = (setter) => (e) => { setter(e.target.value); setPage(0); };
+  const changeKind = (next) => { setKind(next); setPage(0); };
   const rows = data.rows;
   const filtered = !!(action || adminEmail || userEmail);
   const groups = groupByDay(rows);
@@ -94,13 +93,16 @@ const AdminLogs = ({ token }) => {
       <PageHeader
         group="Owner"
         title="Activity log"
-        description="What admins do in this panel, newest first. Times are in Yangon time."
+        description="Every change an admin makes, newest first. Times are in Yangon time."
         actions={<ReloadButton onClick={() => setReloadKey((k) => k + 1)} loading={loading} />}
       />
 
       {filtersError && <ErrorState title="Couldn't load the filter choices." onRetry={() => setFiltersKey((k) => k + 1)} />}
 
       <Card padded={false}>
+        <div className="px-4 pt-4">
+          <Segmented label="Kind of activity" options={LOG_KINDS} value={kind} onChange={changeKind} />
+        </div>
         <div className="p-4 flex flex-wrap items-end gap-2.5 border-b border-line">
           <SelectField label="Action" value={action} onChange={changeFilter(setAction)} className="flex-1 basis-[160px]">
             <option value="">All actions</option>
@@ -134,7 +136,7 @@ const AdminLogs = ({ token }) => {
         ) : data.error ? (
           <div className="p-4"><ErrorState title={data.error} /></div>
         ) : rows.length === 0 ? (
-          <div className="p-4"><EmptyState icon={Activity} title={filtered ? 'No activity matches these filters' : 'No activity logs found'} /></div>
+          <div className="p-4"><EmptyState icon={Activity} title={emptyLogText(kind, filtered)} /></div>
         ) : (
           <div className="px-5 pb-2">
             {groups.map((g) => (

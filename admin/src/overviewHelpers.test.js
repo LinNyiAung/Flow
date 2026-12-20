@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   activeSubLine, axisLabels, beforeLastN, chartAriaLabel, chartSubtitle, chartWindow, fmtIsoDay, fmtPct,
+  attentionTiles, scheduledText, waitingText,
   joinedSubLine, lastN, niceMax, paidSubLine, planMix, sumCounts, costPerUserLine, aiCostNote, yangonMonthStartIso,
 } from './overviewHelpers';
 
@@ -167,5 +168,86 @@ describe('aiCostNote', () => {
   it('follows the Yangon month, not the UTC month', () => {
     // 31 Dec 18:00 UTC is already 1 Jan 00:30 in Yangon.
     expect(aiCostNote(1, 10, new Date('2026-12-31T18:00:00Z'))).toMatch(/^Since 1 Jan, Yangon time/);
+  });
+});
+
+// 18 Dec 2026, 12:00 in Yangon (UTC+6:30) is 05:30 UTC.
+const NOW = new Date('2026-12-18T05:30:00Z');
+const hoursBefore = (h) => new Date(NOW.getTime() - h * 3600000).toISOString();
+
+describe('waitingText', () => {
+  it('says days, then hours, then under an hour', () => {
+    expect(waitingText(hoursBefore(48), NOW)).toBe('Oldest waiting 2 days');
+    expect(waitingText(hoursBefore(24), NOW)).toBe('Oldest waiting 1 day');
+    expect(waitingText(hoursBefore(3), NOW)).toBe('Oldest waiting 3 h');
+    expect(waitingText(hoursBefore(0.2), NOW)).toBe('Oldest waiting less than an hour');
+  });
+  it('is empty without a usable time', () => {
+    expect(waitingText(null, NOW)).toBe('');
+    expect(waitingText('not a date', NOW)).toBe('');
+  });
+});
+
+describe('scheduledText', () => {
+  it('names today and tomorrow on the Yangon calendar', () => {
+    expect(scheduledText('2026-12-18T11:30:00Z', NOW)).toBe('Today at 6:00 PM');
+    expect(scheduledText('2026-12-19T02:30:00Z', NOW)).toBe('Tomorrow at 9:00 AM');
+    expect(scheduledText('2026-12-22T02:30:00Z', NOW)).toBe('22 Dec at 9:00 AM');
+  });
+  it('is empty without a time', () => {
+    expect(scheduledText(null, NOW)).toBe('');
+  });
+});
+
+describe('attentionTiles', () => {
+  const data = {
+    upgrade_requests: { pending: 4, oldest_at: hoursBefore(48) },
+    feedback: { pending: 7, bugs: 2 },
+    ai: { failing: [{ id: 'gemini', label: 'Gemini', backup_answers_1h: 14 }] },
+    broadcasts: { scheduled: 1, next_at: '2026-12-18T11:30:00Z' },
+    jobs: null,
+    alerts: null,
+  };
+
+  it('gives a moderator the four shared tiles with their lines and pages', () => {
+    const tiles = attentionTiles(data, 'moderator', NOW);
+    expect(tiles.map((t) => t.id)).toEqual(['requests', 'feedback', 'ai', 'broadcasts']);
+    expect(tiles.map((t) => t.sub)).toEqual([
+      'Oldest waiting 2 days', '2 marked as bugs', 'A backup answered 14 requests in the last hour', 'Today at 6:00 PM',
+    ]);
+    expect(tiles.map((t) => t.tab)).toEqual(['upgrade-requests', 'feedback', 'ai', 'broadcast']);
+    expect(tiles.map((t) => t.count)).toEqual([4, 7, 1, 1]);
+    expect(tiles[2].label).toBe('AI provider failing');
+  });
+
+  it('says so plainly when nothing needs attention', () => {
+    const zero = { upgrade_requests: { pending: 0, oldest_at: null }, feedback: { pending: 0, bugs: 0 }, ai: { failing: [] }, broadcasts: { scheduled: 0, next_at: null }, jobs: null, alerts: null };
+    const tiles = attentionTiles(zero, 'admin', NOW);
+    expect(tiles.map((t) => t.sub)).toEqual(['Nothing is waiting', 'Nothing to review', 'All answering', 'None scheduled']);
+    expect(tiles.every((t) => t.count === 0 && t.tone === 'jade')).toBe(true);
+  });
+
+  it('adds the jobs tile for a super admin only, and only when a job is failing', () => {
+    const withJobs = { ...data, jobs: { failing: [{ id: 'due_broadcasts', name: 'Send scheduled broadcasts' }], failed_24h: 3 } };
+    const sup = attentionTiles(withJobs, 'super_admin', NOW);
+    expect(sup.map((t) => t.id)).toEqual(['requests', 'feedback', 'ai', 'broadcasts', 'jobs']);
+    expect(sup[4].sub).toBe('Send scheduled broadcasts');
+    expect(sup[4].tab).toBe('jobs');
+    expect(attentionTiles(withJobs, 'moderator', NOW).map((t) => t.id)).not.toContain('jobs');
+    expect(attentionTiles(withJobs, 'admin', NOW).map((t) => t.id)).not.toContain('jobs');
+    expect(attentionTiles({ ...data, jobs: { failing: [], failed_24h: 0 } }, 'super_admin', NOW).map((t) => t.id)).not.toContain('jobs');
+  });
+
+  it('adds an alerts tile for a super admin only when alerts are open', () => {
+    const open = { ...data, alerts: { open: 2 } };
+    const sup = attentionTiles(open, 'super_admin', NOW);
+    expect(sup[sup.length - 1]).toMatchObject({ id: 'alerts', count: 2, tab: 'alerts' });
+    expect(attentionTiles(open, 'moderator', NOW).map((t) => t.id)).not.toContain('alerts');
+    expect(attentionTiles({ ...data, alerts: { open: 0 } }, 'super_admin', NOW).map((t) => t.id)).not.toContain('alerts');
+  });
+
+  it('copes with missing parts', () => {
+    expect(attentionTiles({}, 'moderator', NOW)).toHaveLength(4);
+    expect(attentionTiles(null, 'super_admin', NOW)).toHaveLength(4);
   });
 });

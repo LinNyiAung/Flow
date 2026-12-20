@@ -325,7 +325,16 @@ export const getAiUsageStats = (token, start, signal) =>
   apiRequest('/api/admin/ai-usage/stats', { token, params: { start_date: start }, signal });
 
 // ─── Activity logs (super admin) ──────────────────────────────────────────────
-export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });
+/** `params` may carry `kind` (changes | sign_ins | downloads); leave it out for everything (an empty kind is refused). */
+export const getAdminLogs = (token, params = {}, signal) => apiRequest('/api/admin/logs', { token, params, signal });
+
+/**
+ * The Overview's Needs attention figures (moderator and up): { upgrade_requests: { pending, oldest_at },
+ * feedback: { pending, bugs }, ai: { failing: [{ id, label, backup_answers_1h }] }, broadcasts: { scheduled, next_at },
+ * jobs: { failed_24h, failing: [{ id, name }] } | null, alerts: { open } | null }. `jobs` and `alerts` are null below super admin.
+ */
+export const getAttention = (token, signal) => apiRequest('/api/admin/attention', { token, signal });
+
 export const getAdminLogFilters = (token) => apiRequest('/api/admin/logs/filters', { token });
 
 // ─── Background jobs, server health and mail (super admin) ────────────────────
