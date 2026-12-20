@@ -99,6 +99,10 @@ write is logged with `log_admin_action`.
   NULL`, `status text` (`running`, `ok`, `problem`, `failed`, `skipped`, `missed`, `interrupted`), `trigger text`
   (`schedule`, `manual`), `triggered_by text NULL` (admin id, no foreign key), `summary text NULL` (≤ 200), `problems
   int` (≥ 0), `error text NULL` (≤ 500), `detail jsonb NULL`. Index `(job_id, started_at DESC)` and `(started_at)`.
+  Every reader is bounded (final-review fix wave): "the newest n finished runs of each job" and "each job's newest
+  run" read one short index range per catalogue job (`LIMIT` per job, not a scan of the 14 days); the 24 h counts
+  read the last 24 h by `started_at`. The same migration adds an index on `local_job_runs(done_at)` for the "Done in
+  24 h" count.
 - Listener (`job_events.py`), on the event loop, never blocking it, never raising:
   - submitted → insert a `running` row (trigger `manual` and the admin id when a Run now asked for it, else
     `schedule`); remembers the row and a monotonic start per job (at most one run per job: `max_instances` 1).
@@ -124,7 +128,9 @@ write is logged with `log_admin_action`.
 
 `job_catalog.py` lists every scheduled job: id, plain name (the design's), schedule text ("Every minute", "Every 5
 minutes", "Every 15 minutes", "Hourly at :05", "Daily at 3:15 AM"), `run_now` (bool), `alert_after` (problem runs in a
-row before an alert: 3 for jobs that run every 5 minutes or more often, else 1), and `describe(retval) -> (summary,
+row before an alert: 3 for jobs that run every 15 minutes or more often, else 1; the two local ticks are 3 since the
+final-review fix wave, so one person's failed reminder that works at the next tick sends no Problem / Fixed pair),
+and `describe(retval) -> (summary,
 problems)`. Summaries: "Nothing due", "2 moved to Free", "9 sent", "27 removed", "0 stuck", "Sent 1, missed 0",
 "312 runs, 0 failed".
 
@@ -144,7 +150,9 @@ Logged `job_run_now` ("<job name>").
 ### Routes (prefix `/api/admin/jobs`, super admin only)
 
 - `GET ""` → `{server: {started_at, commit, scheduler_running}, jobs: [{id, name, schedule, run_now, running,
-  next_run_at, last_run, runs_24h, failed_24h}], local_jobs: [{id, name, time, day, done_24h, failed_24h}]}`.
+  next_run_at, last_run, runs_24h, failed_24h, failing}], local_jobs: [{id, name, time, day, done_24h, failed_24h}]}`.
+  `failing` is the alert rule's own test (`job_catalog.failing_jobs`: the job's newest `alert_after` finished runs all
+  went wrong).
   `last_run` = `{id, started_at, finished_at, status, trigger, summary, problems, duration_ms, error} | null`.
   `failed_24h` counts runs with status `failed` or `problem`. `local_jobs`: one row per `local_jobs.LOCAL_JOBS` entry,
   `time` its current setting ("09:00"), `day` "Monday" / "1st" / null, `done_24h` = `local_job_runs` rows of that job
@@ -156,8 +164,9 @@ Logged `job_run_now` ("<job name>").
 ### Panel (per `Jobs`, `PhoneJobs`, `DarkJobs`)
 
 Owner group, after Activity log: "Background jobs". Header "The work the server does on its own: plan expiry,
-reminders, scheduled broadcasts, insights. See when each last ran and run one now if needed." Problem banner when any
-job failed in 24 h ("<job>: failed 3 times in 24 h" + the latest error, "See runs"); no "Retry" button (local job
+reminders, scheduled broadcasts, insights. See when each last ran and run one now if needed." Problem banner when a
+job is failing by the alert rule (`failing`; a run that went wrong earlier with good runs since only shows in the
+counts — final-review fix wave) ("<job>: failed 3 times in 24 h" + the latest error, "See runs"); no "Retry" button (local job
 failures retry on the next tick by themselves; the banner says so). Stat cards: Jobs (count, "Plus 9 daily jobs run for each
 person or book"), Healthy ("n of m", "Every job's last run went well" or the count that didn't), Failed in 24 h, Server ("Up
 12 days", "Last restart 6 Dec, 2:10 AM"). Table: Job, Runs, Last run (Yangon time), Result (badge + summary), Took,
@@ -196,7 +205,10 @@ Panel (per `ServerHealth`, `PhoneServerHealth`, `DarkServerHealth`): Owner group
 health", "Is the server healthy, and did anything get stuck? Only super admins see this page." Cards API, Database,
 Disk, Memory (each with Fine / Watch / Problem; Memory says "Not available on this server" when `null`); "Things that
 need a look" (Background jobs, Scheduled broadcasts, Custom reports, Emails, AI providers, AI cost cap), each with a
-link to its page where one exists; "Email sending" card (section 6); "Restarts" ("Each deploy restarts the server":
+link to its page where one exists. The Background jobs row is Problem only while a job is failing by the alert rule
+(`scheduler.jobs_failing` > 0); runs that went wrong in 24 h with no job failing now are a plain count ("1 run failed
+in 24 h, none failing now", Fine) — final-review fix wave, so health and the alert check never disagree. "Email
+sending" card (section 6); "Restarts" ("Each deploy restarts the server":
 When, Commit, Database version). No backup, downtime, certificate or deploy-result cards (R13).
 
 ## 3. Alerts and the daily summary
@@ -219,7 +231,7 @@ When, Commit, Database version). No backup, downtime, certificate or deploy-resu
 
 | Rule id | When (plain words shown in the panel) | Key | Default |
 |---|---|---|---|
-| `job_failed` | A background job raised an error, or reported items it couldn't do — for jobs that run every 5 minutes or more often, 3 runs in a row | job id | on, Telegram + email |
+| `job_failed` | A background job raised an error, or reported items it couldn't do — for jobs that run every 15 minutes or more often, 3 runs in a row | job id | on, Telegram + email |
 | `ai_provider_failing` | An AI provider is cooling off after errors, or its last request failed in the last 15 minutes (configured providers only) | provider | on, Telegram + email |
 | `email_failing` | The last 3 emails the server tried to send failed | `email` | on, Telegram |
 | `disk_low` | 90% or more of the server's disk is used | `disk` | on, Telegram + email |
@@ -228,8 +240,8 @@ When, Commit, Database version). No backup, downtime, certificate or deploy-resu
 | `cost_cap_reached` | Someone new was stopped by their plan's AI cost cap today | Yangon date | on, Telegram + email |
 
 **Ruling R12 (de-duplication and quiet rules)**, one table `alert_events` (`id`, `rule`, `key`, `label`, `once bool`,
-`opened_at`, `last_sent_at`, `sent_count`, `value numeric NULL`, `resolved_at NULL`); unique `(rule, key)` among open
-non-`once` rows, and unique `(rule, key)` among `once` rows:
+`opened_at`, `last_sent_at`, `sent_count`, `value numeric NULL`, `resolved_at NULL`, `closed_quietly bool`); unique
+`(rule, key)` among open non-`once` rows, and unique `(rule, key)` among `once` rows:
 
 - A problem starts → the check inserts the open row (`ON CONFLICT DO NOTHING`); only the inserter sends "Problem: …".
 - Still true → a reminder "Still: …" only when the row's `last_sent_at` is 6 hours old, claimed by a conditional
@@ -239,7 +251,13 @@ non-`once` rows, and unique `(rule, key)` among `once` rows:
 - `cost_cap_reached` sends again the same day only when the count rose and the last message is over an hour old; its
   row closes silently when the day changes (as do `ai_cost_high`'s).
 - A check sends at most 10 messages; the rest are listed in one "And n more problems" message.
-- Keys the check didn't evaluate (an unknown job id) are left alone, never resolved by it.
+- Keys the check didn't evaluate are left alone, never resolved by it with a "Fixed".
+- Closed silently, with no message, and marked `closed_quietly` (final-review fix wave; the panel shows these
+  "Ended" in grey, never a green "Fixed"): a date-keyed row once its day is over; every open row of a rule that is
+  switched off (at each check, and at once when the switch is saved off; if the rule comes back on and the problem is
+  still there it opens as a new Problem); open rows of a rule the code no longer has; and a `job_failed` row whose job
+  is no longer in the catalogue and has had no run for 24 hours. So "Open problems" and the Overview's open alerts
+  count only problems the check still looks at.
 - No quiet hours (**Ruling**): the owner mutes the Telegram chat if wanted; the 6-hour reminder already limits noise.
 
 The check runs as a new job `alert_checks` every 5 minutes (UTC), `max_instances` 1, coalesced. Because every send is
@@ -252,7 +270,8 @@ claimed in the database first, two checks at once (or a manual Run now) send eac
 - Sent by `alert_checks` once the Yangon time has passed the set time, claimed per Yangon day in `app_settings`
   (`alerts_summary_day`, a conditional update), so a restart, a late tick or two checks never send it twice and a
   missed morning sends it at the next check that day.
-- Content (counts only, **Ruling R17, FLAG**): "Needs you today" (upgrade requests waiting and the oldest's age; jobs
+- Content (counts only, **Ruling R17, FLAG**): "Needs you today" (upgrade requests waiting and the oldest's age, a
+  held account's left out as on the Overview tile — final-review fix wave; jobs
   that failed in 24 h by name; paid plans ending in the next 7 days; new bug reports), then figures: new people
   (yesterday, 7 days), AI cost (yesterday, USD), new feedback (yesterday). **Money in** (yesterday's payments in Ks) is
   an include option, **off by default** (**FLAG for owner**: revenue would go to Telegram, a third party; the owner
@@ -273,8 +292,8 @@ email, include}`); unknown keys dropped, missing ones take the code defaults, so
   include id, or email on for `email_failing`. Logged `alert_settings_changed` with what changed.
 - `PUT "/me"` `{alert_email?, summary_email?}` → `me`. Logged `alert_email_choice_changed`.
 - `POST "/test"` → sends "Test: alerts from Toe Pwar reach you here." on every channel now, synchronously; → `{telegram:
-  "sent" | "off" | "failed", telegram_error, email: {sent, failed} | null}`; 429 `too_soon` within 60 s of the last
-  test. Logged `alert_test_sent`.
+  "sent" | "off" | "failed", telegram_error, email: {sent, failed} | null}`; 429 `alert_test_too_soon` within 60 s of
+  the last test (not `too_soon`: the panel already uses that code for another refusal). Logged `alert_test_sent`.
 - `GET "/summary-preview"` → `{text, html, day}`.
 
 ### Panel (per `AdminAlerts`, `PhoneAdminAlerts`, `DarkAdminAlerts`, `DailySummaryEmail`)
@@ -284,8 +303,14 @@ or email." Card "Where alerts go": Telegram state (on with the masked chat, or t
 "Email me the daily summary" switches (the caller's own), who else gets them, "Send a test alert". Card "Alerts":
 table When / On / Telegram / Email (email switch disabled with a note for `email_failing`), each rule's "when" text
 from the server. Card "Daily summary": On, Send at (select), Telegram, Email, Include (checkboxes; Money in with the
-note "Sends your revenue to Telegram too when Telegram is on."), "See an example" (preview pop-up). Card "Open
-problems" and "Recent alerts". Note: "Alerts come from the server itself, so nobody is told if the whole server stops.
+note 'This also goes to the Telegram chat while "Send it to Telegram" is on.', or, while Telegram is not set up on the
+server, "If Telegram is set up, this also goes to the Telegram chat."), "See an example" (preview pop-up). Before any
+save that starts sending Money in to Telegram (Money in ticked while the summary goes to Telegram, the summary's
+Telegram switch turned on while Money in is in, or the summary turned on with both) the page asks first (R22,
+final-review fix wave); Telegram switched on later in the server's settings can't be asked about, hence the note. A
+failed test alert is told in plain words ("Telegram didn't accept the message (it answered 401). Check the bot key and
+chat id on the server."), not the server's class name. Card "Open problems" and "Recent alerts" (Open red, Fixed
+green, Ended grey for a row closed without a message, Sent grey for a one-off). Note: "Alerts come from the server itself, so nobody is told if the whole server stops.
 An outside uptime check is needed for that." Save with the panel's `UnsavedBar`.
 
 ## 4. Overview: Needs attention and recent admin activity
@@ -342,7 +367,7 @@ changes need a restart anyway):
   using_fallback: {host, port, security, username, password, from}}` — the password only as `password_set`.
 - `POST /api/admin/mail/test` (super) → sends "Test email from Toe Pwar" to the caller's own admin address only, in a
   thread, and answers after it: `{sent: true, to}` or 502 `{code: "mail_failed", error: "<class> (<smtp code>)"}`; 429
-  `too_soon` within 60 s. Logged `mail_test_sent` ("sent" or "failed: <class>").
+  `test_email_too_soon` within 60 s (not `too_soon`, as above). Logged `mail_test_sent` ("sent" or "failed: <class>").
 - Panel: the "Email sending" card on Server health: Server "smtp.gmail.com:587 · STARTTLS", Login, From, Password
   "Set on the server" / "Not set", "Today's Gmail values are used" when every value is a fallback, the warnings, the
   counters, "Send a test email to me".

@@ -9,9 +9,9 @@ sends nothing.
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_value, write_returning
@@ -32,7 +32,7 @@ def _open():
 
 
 async def recent(limit: int = RECENT) -> List[Dict[str, Any]]:
-    """The newest alert events (open, fixed or one-off), newest opened first."""
+    """The newest alert events (open, fixed, closed quietly or one-off), newest opened first."""
     rows = await fetch_all(select(ae).order_by(ae.c.opened_at.desc(), ae.c.id).limit(max(1, int(limit))))
     return [_row(r) for r in rows]
 
@@ -90,11 +90,24 @@ async def claim_value_resend(event_id: str, seen_value: Optional[float], new_val
                          .values(value=new_value, last_sent_at=now, sent_count=ae.c.sent_count + 1)) == 1
 
 
-async def resolve(event_id: str, now: datetime) -> bool:
+async def resolve(event_id: str, now: datetime, quiet: bool = False) -> bool:
     """The problem is over: close the row if it is still open. True for the one call that closed it (it sends
-    "Fixed", or closes it silently)."""
+    "Fixed"; or, with `quiet`, it closes it without a message and marks it closed_quietly)."""
     return await execute(update(ae).where(ae.c.id == event_id, ae.c.resolved_at.is_(None))
-                         .values(resolved_at=now)) == 1
+                         .values(resolved_at=now, closed_quietly=bool(quiet))) == 1
+
+
+async def close_quietly_rules(off: Sequence[str], known: Optional[Sequence[str]], now: datetime) -> int:
+    """Close, without a message (closed_quietly), every open row of the rules in `off` (switched off) and, when `known`
+    is given, of every rule not in `known` (a rule the code no longer has). How many."""
+    which = []
+    if off:
+        which.append(ae.c.rule.in_(tuple(off)))
+    if known is not None:
+        which.append(ae.c.rule.notin_(tuple(known)))
+    if not which:
+        return 0
+    return await execute(update(ae).where(_open(), or_(*which)).values(resolved_at=now, closed_quietly=True))
 
 
 async def summary_day() -> Optional[str]:

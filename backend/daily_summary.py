@@ -26,8 +26,9 @@ import job_catalog
 import telegram_alerts
 from sql import alerts as alerts_db
 from sql import job_runs
-from sql.db import fetch_one, fetch_value
-from sql.tables import ai_usage, feedback, payments, plan_periods, upgrade_requests, users
+from sql import upgrade_requests as upgrade_requests_db
+from sql.db import fetch_value
+from sql.tables import ai_usage, feedback, payments, plan_periods, users
 
 logger = logging.getLogger(__name__)
 
@@ -74,14 +75,14 @@ async def _count(stmt) -> int:
 
 async def gather(day: date, now: Optional[datetime] = None) -> Dict[str, Any]:
     """The figures for the summary of Yangon `day` (counts only): "yesterday" is the Yangon day before it, "7 days" the
-    seven days before it; requests waiting, failed jobs and plans ending are as of `now`."""
+    seven days before it; requests waiting (a held account's left out, as on the Overview), failed jobs and plans
+    ending are as of `now`."""
     now = now or datetime.now(timezone.utc)
     end = _midnight(day)
     start, week = end - timedelta(days=1), end - timedelta(days=7)
-    ur = upgrade_requests.c
-    waiting = await fetch_one(select(func.count().label("n"), func.min(ur.created_at).label("oldest"))
-                              .where(ur.status == "pending"))
-    oldest = (waiting or {}).get("oldest")
+    # As the Overview tile counts them: a held (deleted, 30-day hold) account's request is left out.
+    waiting = int(await upgrade_requests_db.count_pending() or 0)
+    oldest = await upgrade_requests_db.oldest_pending()
     counts = await job_runs.counts_since(now - timedelta(hours=24))
     failed_jobs = [{"name": job.name, "failed": counts[job.id]["failed"]}
                    for job in job_catalog.JOBS if counts.get(job.id, {}).get("failed")]
@@ -100,7 +101,7 @@ async def gather(day: date, now: Optional[datetime] = None) -> Dict[str, Any]:
                               .where(pay.paid_at >= start, pay.paid_at < end))
     return {
         "day": day.isoformat(),
-        "requests_waiting": int((waiting or {}).get("n") or 0),
+        "requests_waiting": waiting,
         "oldest_request_days": max(0, (now - oldest).days) if oldest else None,
         "failed_jobs": failed_jobs,
         "plans_ending": await _count(ending),

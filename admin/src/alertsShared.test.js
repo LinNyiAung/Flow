@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-  summaryTimes, timeLabel, timeChoices, alertDraft, alertPatch, alertChanges, alertChangeCount, addsMoneyIn,
-  recipientsText, testResultText, testResultTone, eventState, eventLine, telegramInfo,
+  summaryTimes, timeLabel, timeChoices, alertDraft, alertPatch, alertChanges, alertChangeCount, moneyToTelegram,
+  startsMoneyToTelegram, moneyInNote, recipientsText, telegramErrorText, testResultText, testResultTone, eventState,
+  eventLine, telegramInfo,
 } from './alertsShared';
 
 const server = () => ({
@@ -77,15 +78,63 @@ describe('alertDraft, alertPatch and alertChanges', () => {
     expect(s.summary.include).toEqual(['new_people', 'ai_cost']);
   });
 
-  it('knows when Money in is being turned on', () => {
+});
+
+describe('startsMoneyToTelegram (ruling R22: ask before revenue goes to Telegram)', () => {
+  it('asks when Money in is ticked while the summary goes to Telegram', () => {
     const s = server();
     const d = alertDraft(s);
     d.summary.include.push('money_in');
-    expect(addsMoneyIn(s, alertPatch(s, d))).toBe(true);
-    const d2 = alertDraft(s);
-    d2.summary.include = ['new_people'];
-    expect(addsMoneyIn(s, alertPatch(s, d2))).toBe(false);
-    expect(addsMoneyIn(s, {})).toBe(false);
+    expect(startsMoneyToTelegram(s, d, true)).toBe(true);
+  });
+
+  it("asks when the summary's Telegram switch is turned on while Money in is already saved", () => {
+    const s = server();
+    s.summary = { ...s.summary, telegram: false, include: ['new_people', 'money_in'] };
+    const d = alertDraft(s);
+    expect(startsMoneyToTelegram(s, d, true)).toBe(false);   // nothing changed yet
+    d.summary.telegram = true;
+    expect(startsMoneyToTelegram(s, d, true)).toBe(true);
+  });
+
+  it('asks when the summary itself is turned on with Telegram and Money in', () => {
+    const s = server();
+    s.summary = { ...s.summary, on: false, include: ['money_in'] };
+    const d = alertDraft(s);
+    d.summary.on = true;
+    expect(startsMoneyToTelegram(s, d, true)).toBe(true);
+  });
+
+  it('does not ask when Money in already went to Telegram, or does not go there after the save', () => {
+    const s = server();
+    s.summary = { ...s.summary, include: ['money_in'] };
+    const same = alertDraft(s);
+    same.summary.time = '09:00';
+    expect(startsMoneyToTelegram(s, same, true)).toBe(false);
+    const d = alertDraft(server());
+    d.summary.include.push('money_in');
+    d.summary.telegram = false;
+    expect(startsMoneyToTelegram(server(), d, true)).toBe(false);
+    const off = alertDraft(server());
+    off.summary.include = ['new_people'];
+    expect(startsMoneyToTelegram(server(), off, true)).toBe(false);
+  });
+
+  it('does not ask while Telegram is not set up on the server (the note under Money in says it instead)', () => {
+    const s = server();
+    const d = alertDraft(s);
+    d.summary.include.push('money_in');
+    expect(startsMoneyToTelegram(s, d, false)).toBe(false);
+    expect(moneyInNote(false)).toBe('If Telegram is set up, this also goes to the Telegram chat.');
+    expect(moneyInNote(true)).toMatch(/Telegram chat/);
+  });
+
+  it('reads whether a summary sends Money in to Telegram', () => {
+    expect(moneyToTelegram({ on: true, telegram: true, include: ['money_in'] })).toBe(true);
+    expect(moneyToTelegram({ on: false, telegram: true, include: ['money_in'] })).toBe(false);
+    expect(moneyToTelegram({ on: true, telegram: false, include: ['money_in'] })).toBe(false);
+    expect(moneyToTelegram({ on: true, telegram: true, include: [] })).toBe(false);
+    expect(moneyToTelegram(undefined)).toBe(false);
   });
 });
 
@@ -116,13 +165,22 @@ describe('testResultText and testResultTone', () => {
     expect(testResultText({ telegram: 'off', email: null })).toBe('Telegram is off. Nobody gets email alerts yet.');
   });
 
-  it("shows the server's Telegram failure text as it came", () => {
-    expect(testResultText({ telegram: 'failed', telegram_error: 'HTTP 401', email: null }))
-      .toBe('Telegram failed (HTTP 401). Nobody gets email alerts yet.');
+  it('tells a Telegram failure in plain words', () => {
     expect(testResultText({ telegram: 'failed', telegram_error: 'HTTPError (401)', email: { sent: 1, failed: 0 } }))
-      .toBe('Telegram failed (HTTPError (401)). Sent to 1 email.');
+      .toBe("Telegram didn't accept the message (it answered 401). Check the bot key and chat id on the server. Sent to 1 email.");
     expect(testResultText({ telegram: 'failed', telegram_error: null, email: null }))
-      .toBe('Telegram failed. Nobody gets email alerts yet.');
+      .toBe("The message didn't reach Telegram. Nobody gets email alerts yet.");
+  });
+
+  it('turns the server reason into a plain sentence with no class names', () => {
+    expect(telegramErrorText('HTTPError (400)')).toBe("Telegram didn't accept the message (it answered 400). Check the bot key and chat id on the server.");
+    expect(telegramErrorText('TelegramRefused')).toBe("Telegram didn't accept the message. Check the bot key and chat id on the server.");
+    expect(telegramErrorText('TimeoutError')).toBe("Telegram didn't answer in time. Try again in a minute.");
+    expect(telegramErrorText('URLError')).toBe('The server could not reach Telegram. Check its internet connection.');
+    expect(telegramErrorText(null)).toBeNull();
+    for (const e of ['HTTPError (401)', 'TelegramRefused', 'TimeoutError', 'URLError']) {
+      expect(telegramErrorText(e)).not.toMatch(/Error|Refused/);
+    }
   });
 
   it('mentions emails that failed', () => {
@@ -145,6 +203,14 @@ describe('eventState and eventLine', () => {
     expect(eventState({ resolved_at: null, once: false })).toBe('open');
     expect(eventState({ resolved_at: '2026-12-20T05:40:00Z', once: false })).toBe('fixed');
     expect(eventState({ resolved_at: '2026-12-20T05:40:00Z', once: true })).toBe('sent');
+  });
+
+  it('tells a row closed without a message ("ended") from a fixed one', () => {
+    const ended = { title: 'Someone hit their AI cost cap', label: 'AI cost cap', opened_at: '2026-12-19T05:12:00Z', resolved_at: '2026-12-20T05:40:00Z', closed_quietly: true };
+    expect(eventState(ended)).toBe('ended');
+    expect(eventState({ ...ended, closed_quietly: false })).toBe('fixed');
+    expect(eventState({ ...ended, resolved_at: null })).toBe('open');
+    expect(eventLine(ended, now)).toBe('Someone hit their AI cost cap \u00b7 AI cost cap \u00b7 ended 12:10 PM');
   });
 
   it('writes the line with the Yangon clock', () => {
@@ -178,9 +244,11 @@ describe('telegramInfo', () => {
     expect(info.problem).toBeNull();
   });
 
-  it("reports a failure after the last good send, in the server's words", () => {
+  it('reports a failure after the last good send, in plain words', () => {
     const failed = telegramInfo({ configured: true, chat: 'x', last_sent_at: '2026-12-20T01:00:00Z', last_error: { at: '2026-12-20T02:00:00Z', error: 'HTTPError (401)' } });
-    expect(failed.problem).toBe('The last Telegram message could not be sent (HTTPError (401)).');
+    expect(failed.problem).toBe("The last Telegram message could not be sent. Telegram didn't accept the message (it answered 401). Check the bot key and chat id on the server.");
+    const bare = telegramInfo({ configured: true, chat: 'x', last_sent_at: null, last_error: { at: '2026-12-20T02:00:00Z', error: null } });
+    expect(bare.problem).toBe('The last Telegram message could not be sent.');
     const healed = telegramInfo({ configured: true, chat: 'x', last_sent_at: '2026-12-20T03:00:00Z', last_error: { at: '2026-12-20T02:00:00Z', error: 'HTTPError (401)' } });
     expect(healed.problem).toBeNull();
   });

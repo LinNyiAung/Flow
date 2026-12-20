@@ -97,13 +97,24 @@ describe('thingsRows', () => {
   it('builds a row per thing, with links where a page exists', () => {
     const rows = thingsRows(health);
     expect(rows.map((r) => r.key)).toEqual(['jobs', 'broadcasts', 'reports', 'email', 'ai', 'cap']);
-    expect(rows[0]).toMatchObject({ tab: 'jobs', tone: 'problem', text: '2 runs failed in 24 h' });
+    expect(rows[0]).toMatchObject({ tab: 'jobs', tone: 'watch', text: '2 runs failed in 24 h' });   // no scheduler part here
     expect(rows[1]).toMatchObject({ tab: 'broadcast', tone: 'watch', text: '1 missed, 0 failed in 24 h' });
     expect(rows[2]).toMatchObject({ tone: 'fine', text: 'None stuck' });
     expect(rows[4]).toMatchObject({ tab: 'ai', tone: 'watch' });
     expect(rows[4].text).toContain('Gemini');
     expect(rows[4].text).not.toContain('Claude');
     expect(rows[5].text).toBe('3 people stopped by their cost cap today');
+  });
+  it('makes the jobs row red only for a job failing by the alert rule, and counts a past failure plainly', () => {
+    const one = { ...health, things: { ...health.things, jobs_failed_24h: 1 } };
+    expect(thingsRows({ ...one, scheduler: { running: true, jobs_failing: 0 } })[0])
+      .toMatchObject({ tone: 'fine', text: '1 run failed in 24 h, none failing now' });
+    expect(thingsRows({ ...one, scheduler: { running: true, jobs_failing: 1 } })[0])
+      .toMatchObject({ tone: 'problem', text: '1 job is failing now \u00b7 1 run failed in 24 h' });
+    expect(thingsRows({ ...health, scheduler: { running: true, jobs_failing: 2 } })[0].text).toBe('2 jobs are failing now \u00b7 2 runs failed in 24 h');
+    expect(thingsRows({ ...one, scheduler: { error: 'unavailable' } })[0]).toMatchObject({ tone: 'watch' });
+    const none = { ...health, things: { ...health.things, jobs_failed_24h: 0 }, scheduler: { jobs_failing: 0 } };
+    expect(thingsRows(none)[0]).toMatchObject({ tone: 'fine', text: 'Nothing failed in 24 h' });
   });
   it('says so for a part the server could not read', () => {
     const rows = thingsRows({ things: { error: 'unavailable' }, email: { error: 'unavailable' }, ai: { error: 'unavailable' } });

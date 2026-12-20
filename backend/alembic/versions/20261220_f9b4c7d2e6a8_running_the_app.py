@@ -4,12 +4,14 @@
 and finished, its status, who asked for a manual run (an admin id, no foreign key), a short summary, the number of
 problems it reported, a redacted error and a little JSON detail. Kept 14 days by the daily tidy job.
 `alert_events` holds each problem an alert was sent about: at most one open row per (rule, key), except `once` rows
-(one per (rule, key) for ever, closed when written). `server_starts` notes each start of the server with its commit
-and database migration. `admins.alert_email` / `summary_email` are a super admin's choice to get alerts and the daily
-summary by email (default off).
+(one per (rule, key) for ever, closed when written); `closed_quietly` marks a row closed without a "Fixed" message.
+`server_starts` notes each start of the server with its commit and database migration. `admins.alert_email` /
+`summary_email` are a super admin's choice to get alerts and the daily summary by email (default off). An index on
+`local_job_runs(done_at)` serves the Background jobs page's "Done in 24 h" count.
 
-Upgrade: creates the three tables with their checks and indexes, and adds the two admins columns.
-Downgrade: drops the two columns and the three tables.
+Upgrade: creates the three tables with their checks and indexes, adds the two admins columns and the local_job_runs
+index.
+Downgrade: drops the local_job_runs index, the two columns and the three tables.
 
 Revision ID: f9b4c7d2e6a8
 Revises: e8a3b6c1d5f7
@@ -64,6 +66,7 @@ def upgrade() -> None:
         sa.Column('sent_count', sa.Integer(), server_default='0', nullable=False),
         sa.Column('value', sa.Numeric(), nullable=True),
         sa.Column('resolved_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('closed_quietly', sa.Boolean(), server_default=sa.text('false'), nullable=False),
         sa.PrimaryKeyConstraint('id', name=op.f('pk_alert_events')),
     )
     op.create_index('ux_alert_events_open', 'alert_events', ['rule', 'key'], unique=True,
@@ -85,8 +88,11 @@ def upgrade() -> None:
     op.add_column('admins', sa.Column('alert_email', sa.Boolean(), server_default=sa.text('false'), nullable=False))
     op.add_column('admins', sa.Column('summary_email', sa.Boolean(), server_default=sa.text('false'), nullable=False))
 
+    op.create_index('ix_local_job_runs_done_at', 'local_job_runs', ['done_at'])
+
 
 def downgrade() -> None:
+    op.drop_index('ix_local_job_runs_done_at', table_name='local_job_runs')
     op.drop_column('admins', 'summary_email')
     op.drop_column('admins', 'alert_email')
     op.drop_index(op.f('ix_server_starts_started_at'), table_name='server_starts')

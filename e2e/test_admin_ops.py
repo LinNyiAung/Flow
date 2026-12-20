@@ -32,12 +32,15 @@ Sections (named on the command line, all by default):
     second check none, one "Still" 6 hours later, one "Fixed"; alert_after 3; runs that never finished raise nothing;
     the opt-in email and email_failing by Telegram only; one channel failing doesn't stop the other; a failing rule
     doesn't stop the others; once rows; the cost cap count resent only when higher and an hour on; 10 messages a check
-    and one "And n more problems"; no address or token in any message; the alert_checks job and catalogue entry.
+    and one "And n more problems"; no address or token in any message; the alert_checks job and catalogue entry;
+    quiet closes (closed_quietly, no message) for a day's row, a switched-off rule (at the check and when saved off), a
+    retired rule and a job gone from the catalogue, which Open problems and the Overview then stop counting.
   summary -- the daily summary: build() (Money in only when included), gather() counts only, the summary time read
     defensively, the day claim and send_for (once per day, past days only), maybe_send before / after the set time,
     and the summary-preview route (super admin only). Don't run it between 08:25 and 08:40 Yangon time.
   attention -- GET /api/admin/attention (moderator and up): 401 without a login; jobs and alerts null for a moderator and
-    an admin, present for a super admin; pending upgrade requests (held accounts hidden) with oldest_at, pending
+    an admin, present for a super admin; pending upgrade requests (held accounts hidden, as in the daily summary) with
+    oldest_at, pending
     feedback with the bugs, scheduled broadcasts with next_at, failing AI providers; no email or secret in any answer.
   logkinds -- the Activity log's kind filter (changes / sign_ins / downloads): the sign-in set, every action ending in
     _exported, changes = the rest, no kind = all, another value 422, it combines with the other filters, super admin only.
@@ -224,8 +227,10 @@ def _records_schema():
     db.sql("DELETE FROM job_runs WHERE job_id = %s", jid)
 
     key = _test_job_id()
+    # ai_provider_failing: the stub's own check never closes an unknown provider's row (a job_failed row of a job id
+    # with no runs would be closed quietly as a job gone from the catalogue).
     ins = ("INSERT INTO alert_events (id, rule, key, label, once, opened_at, resolved_at) "
-           "VALUES (%s, 'job_failed', %s, 'E2E', %s, now(), %s)")
+           "VALUES (%s, 'ai_provider_failing', %s, 'E2E', %s, now(), %s)")
     first = uuid.uuid4().hex
     check(_refused(ins, first, key, False, None) is None, "records: an open alert row is accepted")
     check(_refused(ins, uuid.uuid4().hex, key, False, None) == "UniqueViolation",
@@ -236,10 +241,17 @@ def _records_schema():
     db.sql("UPDATE alert_events SET resolved_at = now() WHERE id = %s", first)
     check(_refused(ins, uuid.uuid4().hex, key, False, None) is None,
           "records: once the first is resolved a new open row for the same rule and key is accepted")
-    row = db.sql("SELECT once, sent_count, last_sent_at, value FROM alert_events WHERE id = %s", first)
+    row = db.sql("SELECT once, sent_count, last_sent_at, value, closed_quietly FROM alert_events WHERE id = %s", first)
     check(row and row[0]["once"] is False and row[0]["sent_count"] == 0 and row[0]["last_sent_at"] is None
-          and row[0]["value"] is None, "records: alert_events defaults once false, sent_count 0", str(row))
+          and row[0]["value"] is None and row[0]["closed_quietly"] is False,
+          "records: alert_events defaults once false, sent_count 0, closed_quietly false", str(row))
     db.sql("DELETE FROM alert_events WHERE key = %s", key)
+    col = db.sql("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'alert_events' "
+                 "AND column_name = 'closed_quietly'")
+    check(col and col[0]["is_nullable"] == "NO", "records: alert_events.closed_quietly is not null", str(col))
+    idx = {r["indexname"] for r in db.sql("SELECT indexname FROM pg_indexes WHERE tablename = 'local_job_runs'")}
+    check("ix_local_job_runs_done_at" in idx,
+          "records: local_job_runs has an index on done_at (the Done in 24 h count doesn't scan the table)", str(idx))
 
 
 def _records_listener():
@@ -525,10 +537,11 @@ def _records_catalogue():
     check(all(cat[j][2] is False for j in ("purge_held_accounts", "local_insights_tick"))
           and all(cat[j][2] is True for j in expected - {"purge_held_accounts", "local_insights_tick"}),
           "records: Run now is offered for every job but the purge and the insight tick", str(cat))
-    every_5 = {"due_broadcasts", "custom_insight_sweeper", "alert_checks"}
-    check(all(cat.get(j, (0, 0, 0, 0))[3] == 3 for j in every_5)
-          and all(cat[j][3] == 1 for j in expected - every_5 if j in cat),
-          "records: alert_after is 3 for the every-minute and every-5-minute jobs, 1 for the others", str(cat))
+    every_15 = {"due_broadcasts", "custom_insight_sweeper", "alert_checks", "local_jobs_tick", "local_insights_tick"}
+    check(all(cat.get(j, (0, 0, 0, 0))[3] == 3 for j in every_15)
+          and all(cat[j][3] == 1 for j in expected - every_15 if j in cat),
+          "records: alert_after is 3 for the jobs that run every 15 minutes or more often (the local ticks too: one "
+          "failed run that works at the next tick sends no Problem / Fixed pair), 1 for the others", str(cat))
     check(cat.get("due_broadcasts", ("",))[0] == "Send scheduled broadcasts"
           and cat.get("due_broadcasts", ("", ""))[1] == "Every minute"
           and cat.get("expire_paid_plans", ("", ""))[1] == "Hourly at :05"
@@ -783,12 +796,13 @@ def _jobs_list(c, sh):
     check(all(jobs[i].get("name") == cat[i].name and jobs[i].get("schedule") == cat[i].schedule
               for i in cat if i in jobs),
           "jobs: each job carries the catalogue's name and schedule")
-    keys = {"id", "name", "schedule", "run_now", "running", "next_run_at", "last_run", "runs_24h", "failed_24h"}
+    keys = {"id", "name", "schedule", "run_now", "running", "next_run_at", "last_run", "runs_24h", "failed_24h",
+            "failing"}
     check(all(keys <= set(j) for j in jobs.values()), "jobs: each job has the spec's fields",
           str([sorted(j) for j in jobs.values()][:1]))
     check(all(isinstance(j.get("runs_24h"), int) and isinstance(j.get("failed_24h"), int)
-              and isinstance(j.get("running"), bool) for j in jobs.values()),
-          "jobs: runs_24h and failed_24h are counts, running a yes/no")
+              and isinstance(j.get("running"), bool) and isinstance(j.get("failing"), bool) for j in jobs.values()),
+          "jobs: runs_24h and failed_24h are counts, running and failing yes/no")
     now = datetime.now(UTC)
     bc = jobs.get("due_broadcasts") or {}
     last = bc.get("last_run") or {}
@@ -1843,6 +1857,9 @@ def _health_jobs_rule():
           "health: a good run in between ends the streak")
     check(job_catalog.failing_from({"e2e-not-a-job": [bad], "gone": [bad]}) == [],
           "health: a job that isn't in the catalogue is never failing")
+    check(job_catalog.failing_from({"local_jobs_tick": [bad, ok, ok]}) == []
+          and [j.id for j, _ in job_catalog.failing_from({"local_jobs_tick": [bad, bad, bad]})] == ["local_jobs_tick"],
+          "health: one failed local tick isn't failing (no Problem then Fixed 15 minutes later); three in a row are")
 
     async def go():
         from sql import job_runs
@@ -1855,10 +1872,26 @@ def _health_jobs_rule():
         await job_runs.insert_finished(job, now - timedelta(seconds=30), "skipped", "x")
         got = await job_runs.recent_finished([job, "e2e-none"], 3)
         listed = [j.id for j, _ in await job_catalog.failing_jobs()]
-        return [r["status"] for r in got.get(job, [])], list(got), listed
-    statuses, keys, listed = _backend_async(go)
+        # The bounded readers (one LIMIT per job): the limit holds per job, and the newest run of each job is found.
+        many = _test_job_id()
+        for i in range(4):
+            await job_runs.insert_finished(many, now - timedelta(minutes=10 - i), "ok" if i % 2 else "failed", "x")
+        two = await job_runs.recent_finished([job, many], 2)
+        latest = await job_runs.latest_per_job([job, many, "e2e-none"])
+        bounded = {"two": {k: [r["status"] for r in v] for k, v in two.items()},
+                   "latest": {k: (v["status"], v["started_at"]) for k, v in latest.items()},
+                   "many_newest": now - timedelta(minutes=7), "job_newest": now - timedelta(seconds=30)}
+        return [r["status"] for r in got.get(job, [])], list(got), listed, bounded, job, many
+    statuses, keys, listed, bounded, job, many = _backend_async(go)
     check(statuses == ["failed", "ok"] and len(keys) == 1,
           "health: recent_finished() gives the newest finished runs, skipping running and skipped ones", str((statuses, keys)))
+    check(bounded["two"] == {job: ["failed", "ok"], many: ["ok", "failed"]},
+          "health: recent_finished() keeps the limit per job when it reads several jobs", str(bounded["two"]))
+    lat = bounded["latest"]
+    check(set(lat) == {job, many} and lat[job] == ("skipped", bounded["job_newest"])
+          and lat[many] == ("ok", bounded["many_newest"]),
+          "health: latest_per_job(ids) gives each listed job's newest run (any status) and leaves out a job with none",
+          str(lat))
     check(not any(j.startswith("e2e-") for j in listed),
           "health: failing_jobs() only looks at catalogue jobs (a failed test job id is ignored)", str(listed))
 
@@ -2494,8 +2527,8 @@ def _alerts_once_each(c, sh):
     lines = _tg_with(start, job.name)
     rows = _events_of("job_failed", job.id)
     check(len(lines) == 3 and lines[2]["text"] == f"Fixed: A background job failed\n{job.name}"
-          and fixed.get("resolved") == 1 and rows[0]["resolved_at"] is not None,
-          "alerts: a newer ok run sends one 'Fixed:' and resolves the row",
+          and fixed.get("resolved") == 1 and rows[0]["resolved_at"] is not None and rows[0]["closed_quietly"] is False,
+          "alerts: a newer ok run sends one 'Fixed:' and resolves the row (not closed quietly)",
           str((fixed, [x["text"][:60] for x in lines], rows[0]["resolved_at"] if rows else None)))
     last = _alert_check(jobs=[job], rules={"job_failed"})
     check(len(_tg_with(start, job.name)) == 3 and last.get("sent") == 0,
@@ -2826,11 +2859,70 @@ def _alerts_cost_cap():
         nxt = _alert_check(now=day0 + timedelta(days=1), rules={"cost_cap_reached"})
         rows = _events_of("cost_cap_reached", "2001-01-05")
         check(len(_tg_with(start, "AI cost cap")) == 2 and nxt.get("sent") == 0 and rows
-              and rows[0]["resolved_at"] is not None and not _tg_with(start, "Fixed: Someone"),
-              "alerts: the next day the row closes silently (no Fixed)", str((nxt, rows))[:300])
+              and rows[0]["resolved_at"] is not None and not _tg_with(start, "Fixed: Someone")
+              and rows[0]["closed_quietly"] is True and nxt.get("resolved") == 0,
+              "alerts: the next day the row closes silently (no Fixed), marked closed_quietly", str((nxt, rows))[:300])
     finally:
         quota.cap_hits_today = saved
         db.sql("DELETE FROM alert_events WHERE rule = 'cost_cap_reached' AND key IN ('2001-01-05', '2001-01-06')")
+
+
+def _alerts_quiet_closes(c, sh):
+    """Open rows the check no longer looks at close silently (closed_quietly, no message): a switched-off rule's (at
+    the check, and at once when the switch is saved off), a rule the code no longer has, and a job_failed row whose job
+    is gone from the catalogue with no run for a day. The Alerts page and the Overview stop counting them. (The stub's
+    own check may close them first: the outcome is the same.)"""
+    tag = uuid.uuid4().hex[:8]
+    at = datetime.now(UTC) - timedelta(minutes=1)
+    keys = {k: f"e2e-{k}-{tag}" for k in ("prov", "gone", "live", "rule", "put")}
+    ins = ("INSERT INTO alert_events (id, rule, key, label, opened_at, last_sent_at, sent_count) "
+           "VALUES (%s, %s, %s, %s, %s, %s, 1)")
+
+    def row(rule, k):
+        db.sql(ins, uuid.uuid4().hex, rule, keys[k], f"E2E {k} {tag}", at, at)
+    row("ai_provider_failing", "prov")
+    row("job_failed", "gone")   # a job id in no catalogue, with no run: a job a later round removed
+    row("job_failed", "live")   # a job id in no catalogue that ran a moment ago: left alone
+    _run_row(keys["live"], "failed", 30)
+    row("e2e-retired-rule", "rule")
+    db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts', %s) ON CONFLICT (key) DO UPDATE SET value = "
+           "EXCLUDED.value", json.dumps({"rules": {"ai_provider_failing": {"on": False}}}))
+    try:
+        start = _outbox_len()
+        res = _alert_check(jobs=[_alert_job(1)], rules={"ai_provider_failing", "job_failed"})
+        ev = {k: (_events_of("e2e-retired-rule" if k == "rule" else "job_failed" if k in ("gone", "live")
+                             else "ai_provider_failing", keys[k]) or [{}])[0] for k in ("prov", "gone", "live", "rule")}
+        closed = {k: (v.get("resolved_at") is not None, v.get("closed_quietly")) for k, v in ev.items()}
+        check(closed == {"prov": (True, True), "gone": (True, True), "live": (False, False), "rule": (True, True)},
+              "alerts: a switched-off rule's open row, a retired rule's and a gone job's close quietly; a job that "
+              "still runs stays open", str(closed))
+        check(_tg_with(start, tag) == [] and res.get("resolved") == 0 and res.get("sent") == 0,
+              "alerts: closing them quietly sends no message and counts no 'fixed'", str(res))
+        g = c.get(ALERTS_URL, headers=sh).json()
+        open_keys = {x.get("key") for x in g.get("open_alerts") or []}
+        recent = {x.get("key"): x for x in g.get("recent") or []}
+        check(keys["live"] in open_keys and not open_keys & {keys["prov"], keys["gone"], keys["rule"]}
+              and recent.get(keys["prov"], {}).get("closed_quietly") is True,
+              "alerts: Open problems no longer lists them; Recent alerts marks them closed_quietly (the page shows "
+              "'Ended')", str((sorted(open_keys)[:10], recent.get(keys["prov"]))))
+        att = _attention(c, sh).json().get("alerts") or {}
+        again = c.get(ALERTS_URL, headers=sh).json()
+        check(att.get("open") == len(again.get("open_alerts") or []),
+              "alerts: the Overview's open alerts count is the Alerts page's Open problems", str((att, len(again.get("open_alerts") or []))))
+    finally:
+        db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+    # Saving the switch off closes its open rows at once, before any check.
+    row("ai_provider_failing", "put")
+    try:
+        r = c.put(ALERTS_URL, headers=sh, json={"rules": [{"id": "ai_provider_failing", "on": False}]})
+        got = (_events_of("ai_provider_failing", keys["put"]) or [{}])[0]
+        open_keys = {x.get("key") for x in (r.json() if r.status_code == 200 else {}).get("open_alerts") or []}
+        check(r.status_code == 200 and got.get("resolved_at") is not None and got.get("closed_quietly") is True
+              and keys["put"] not in open_keys,
+              "alerts: saving a rule off closes its open problems quietly at once", str((r.status_code, got)))
+    finally:
+        db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+        db.sql("DELETE FROM alert_events WHERE rule = 'e2e-retired-rule'")
 
 
 def _alerts_many():
@@ -2905,7 +2997,7 @@ def section_alerts():
         made_admins.append(sid)
         steps = [lambda: _alerts_once_each(c, sh), _alerts_alert_after, _alerts_once_rule, _alerts_rule_failure_isolated,
                  _alerts_no_channel, _alerts_cost_cap, _alerts_many, _alerts_broadcast_rule, _alerts_cost_rule,
-                 _alerts_disk_rule, _alerts_provider_rule, _alerts_schedule]
+                 _alerts_disk_rule, _alerts_provider_rule, _alerts_schedule, lambda: _alerts_quiet_closes(c, sh)]
         for step in steps:
             try:
                 step()
@@ -3115,10 +3207,16 @@ def _attention_upgrade_requests(c, sh, made):
         oldest = _parse_ts(now.get("oldest_at"))
         check(now["pending"] == before["pending"] + 1 and oldest is not None and oldest <= created + timedelta(seconds=1),
               "attention: a pending upgrade request adds one and oldest_at is not after its created_at", str((before, now)))
+        import daily_summary
+        live = _backend_async(lambda: daily_summary.gather(datetime.now(YANGON).date()))["requests_waiting"]
         db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", person["id"])
         held = _attention(c, sh).json()["upgrade_requests"]
         check(held["pending"] == before["pending"], "attention: held by SQL -> one lower again (a held account is hidden)",
               str((before, held)))
+        summary = _backend_async(lambda: daily_summary.gather(datetime.now(YANGON).date()))["requests_waiting"]
+        check(live == now["pending"] and summary == held["pending"],
+              "attention: the daily summary's requests waiting match the Overview tile, a held account's left out",
+              str((live, now["pending"], summary, held["pending"])))
         db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", person["id"])
     finally:
         db.sql("DELETE FROM upgrade_requests WHERE id = %s", rid)

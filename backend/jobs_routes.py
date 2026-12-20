@@ -110,10 +110,12 @@ def run_now(job_id: str, admin: dict, sched: Any) -> None:
 async def list_jobs(current_admin: dict = Depends(require_super_admin)):
     sched = scheduler.current()
     since = datetime.now(timezone.utc) - DAY
-    latest = await job_runs.latest_per_job()
+    latest = await job_runs.latest_per_job([job.id for job in job_catalog.JOBS])
     counts = await job_runs.counts_since(since)
     done = await local_job_runs.done_since(since)
     failed = await job_runs.local_failures_since(since)
+    # The alert rule's own test (job_catalog.failing_jobs), so the page's red banner and the alerts never disagree.
+    failing = {job.id for job, _ in await job_catalog.failing_jobs()}
     jobs = []
     for job in job_catalog.JOBS:
         n = counts.get(job.id, {})
@@ -121,6 +123,7 @@ async def list_jobs(current_admin: dict = Depends(require_super_admin)):
             "id": job.id, "name": job.name, "schedule": job.schedule, "run_now": job.run_now,
             "running": job_events.running(job.id), "next_run_at": _next_run(sched, job.id),
             "last_run": _run(latest.get(job.id)), "runs_24h": n.get("runs", 0), "failed_24h": n.get("failed", 0),
+            "failing": job.id in failing,
         })
     local = []
     for lj in local_jobs.LOCAL_JOBS:

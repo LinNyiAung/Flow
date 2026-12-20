@@ -276,7 +276,7 @@ const Jobs = ({ token }) => {
         <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3.5 rounded-[14px] bg-red-container text-red-deep">
           <AlertTriangle size={20} aria-hidden="true" className="flex-shrink-0 text-red" />
           <div className="flex-1 basis-[280px] min-w-0 flex flex-col gap-0.5">
-            <b className="text-sm break-words">{banner.job.name}: {failedTimesText(banner.failed)}</b>
+            <b className="text-sm break-words">{banner.job.name}: {banner.failed ? failedTimesText(banner.failed) : 'its last run failed'}</b>
             <span className="text-[13px] break-words">
               {banner.error ? `${banner.error} ` : ''}Failures of the people&apos;s local jobs try again on the next run by themselves.
             </span>

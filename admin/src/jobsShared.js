@@ -45,12 +45,17 @@ export const healthyCount = (jobs) => {
   return { ok, total: list.length };
 };
 
-/** The job that failed most in 24 h, as { job, failed, error }; null when none failed. `error` is the last run's error (or its summary). */
+/**
+ * The red banner: of the jobs failing now (`failing`, the alert rule's own test: their last runs all went wrong), the
+ * one that failed most in 24 h, as { job, failed, error }; null when no job is failing (a run that went wrong earlier
+ * only shows in the counts). `error` is the last run's error (or its summary).
+ */
 export const problemBanner = (jobs) => {
   let worst = null;
   for (const job of Array.isArray(jobs) ? jobs : []) {
+    if (job?.failing !== true) continue;
     const failed = Number(job?.failed_24h) || 0;
-    if (failed > 0 && (!worst || failed > worst.failed)) worst = { job, failed };
+    if (!worst || failed > worst.failed) worst = { job, failed };
   }
   if (!worst) return null;
   const last = worst.job.last_run;

@@ -340,8 +340,9 @@ export const getAdminLogFilters = (token) => apiRequest('/api/admin/logs/filters
 // ─── Background jobs, server health and mail (super admin) ────────────────────
 /**
  * { server: { started_at, commit, scheduler_running }, jobs: [{ id, name, schedule, run_now, running, next_run_at,
- * last_run, runs_24h, failed_24h }], local_jobs: [{ id, name, time, day, done_24h, failed_24h }] }. `last_run` is
+ * last_run, runs_24h, failed_24h, failing }], local_jobs: [{ id, name, time, day, done_24h, failed_24h }] }. `last_run` is
  * { id, job_id, started_at, finished_at, status, trigger, triggered_by, summary, problems, duration_ms, error } or null.
+ * `failing` is the alert rule's own test (its last runs all went wrong, as many as it takes to send an alert).
  */
 export const getJobs = (token, signal) => apiRequest('/api/admin/jobs', { token, signal });
 
@@ -370,7 +371,8 @@ export const sendTestEmail = (token) => apiRequest('/api/admin/mail/test', { tok
  * include_options: [{ id, label, default }], channels: { telegram: { configured, chat, last_error, last_sent_at },
  * email: { configured, alert_recipients, summary_recipients } }, me: { alert_email, summary_email },
  * open_alerts: [event], recent: [event] }. An event is { id, rule, title, key, label, once, opened_at, last_sent_at,
- * sent_count, value, resolved_at }.
+ * sent_count, value, resolved_at, closed_quietly }. `closed_quietly`: it was closed without a "Fixed" message (its day
+ * ended, its alert was switched off, or its job is gone).
  */
 export const getAlerts = (token, signal) => apiRequest('/api/admin/alerts', { token, signal });
 

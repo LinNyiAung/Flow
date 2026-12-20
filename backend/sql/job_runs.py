@@ -11,9 +11,9 @@ every other status (running, skipped, missed, interrupted).
 """
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
-from sqlalchemy import case, delete, func, insert, select, update
+from sqlalchemy import case, delete, func, insert, select, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql.db import execute, fetch_all
@@ -70,10 +70,39 @@ async def mark_interrupted(before: datetime) -> int:
         status="interrupted", finished_at=func.now(), summary=INTERRUPTED_SUMMARY))
 
 
-async def latest_per_job() -> Dict[str, Dict[str, Any]]:
-    """The newest run of every job that has one, by job id."""
-    rows = await fetch_all(select(jr).distinct(jr.c.job_id).order_by(jr.c.job_id, jr.c.started_at.desc()))
-    return {row["job_id"]: _row(row) for row in rows}
+async def _newest_per_job(job_ids: Sequence[str], limit: int, finished_only: bool) -> Dict[str, List[Dict[str, Any]]]:
+    """{job id: its newest `limit` runs, newest first} for each of `job_ids` that has any (`finished_only`: runs that
+    ran to an end). One short read per job on ix_job_runs_job_started (job_id, started_at DESC), joined by UNION ALL:
+    never a scan of the 14 days of runs."""
+    ids = list(dict.fromkeys(job_ids))
+    if not ids or limit < 1:
+        return {}
+    parts = []
+    for job_id in ids:
+        one = select(jr).where(jr.c.job_id == job_id)
+        if finished_only:
+            one = one.where(jr.c.status.in_(TIMED))
+        parts.append(select(one.order_by(jr.c.started_at.desc(), jr.c.id).limit(limit).subquery()))
+    rows = await fetch_all(parts[0] if len(parts) == 1 else union_all(*parts))
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for row in sorted(rows, key=lambda r: r["id"]):  # newest first, ties by id (as each part's ORDER BY)
+        out.setdefault(row["job_id"], []).append(row)
+    return {job_id: [_row(r) for r in sorted(runs, key=lambda r: r["started_at"], reverse=True)]
+            for job_id, runs in out.items()}
+
+
+async def latest_per_job(job_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """The newest run (any status) of each of `job_ids` that has one, by job id."""
+    return {job_id: runs[0] for job_id, runs in (await _newest_per_job(job_ids, 1, False)).items()}
+
+
+async def ran_since(job_ids: Sequence[str], since: datetime) -> Set[str]:
+    """Which of `job_ids` have a run started since `since`."""
+    ids = list(dict.fromkeys(job_ids))
+    if not ids:
+        return set()
+    rows = await fetch_all(select(jr.c.job_id).distinct().where(jr.c.job_id.in_(ids), jr.c.started_at >= since))
+    return {row["job_id"] for row in rows}
 
 
 async def counts_since(since: datetime) -> Dict[str, Dict[str, int]]:
@@ -110,15 +139,9 @@ async def prune(before: datetime) -> int:
     """Delete the runs started before `before`; how many."""
     return await execute(delete(jr).where(jr.c.started_at < before))
 
+
 async def recent_finished(job_ids: Sequence[str], limit: int) -> Dict[str, List[Dict[str, Any]]]:
     """For each of `job_ids`, its newest `limit` runs that ran to an end (ok, problem, failed), newest first. Running,
-    skipped, missed and interrupted runs are not counted. Jobs with none are left out."""
-    ranked = (select(jr, func.row_number().over(partition_by=jr.c.job_id,
-                                                  order_by=(jr.c.started_at.desc(), jr.c.id)).label("rn"))
-              .where(jr.c.job_id.in_(tuple(job_ids)), jr.c.status.in_(TIMED)).subquery())
-    rows = await fetch_all(select(ranked).where(ranked.c.rn <= limit).order_by(ranked.c.job_id, ranked.c.rn))
-    out: Dict[str, List[Dict[str, Any]]] = {}
-    for row in rows:
-        row.pop("rn", None)
-        out.setdefault(row["job_id"], []).append(_row(row))
-    return out
+    skipped, missed and interrupted runs are not counted. Jobs with none are left out. Bounded: `limit` rows per job
+    from the (job_id, started_at) index (each alert check, health load and Overview load reads it)."""
+    return await _newest_per_job(job_ids, limit, True)

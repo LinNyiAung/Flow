@@ -78,6 +78,21 @@ export const passwordText = (mail) => (mail?.password_set ? 'Set on the server' 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
+ * The Background jobs row. Red ("problem") only for a job failing by the alert rule's own test
+ * (`scheduler.jobs_failing`: its last runs all went wrong, as many as it takes to send an alert); runs that went wrong
+ * in 24 h with no job failing now are only counted ("fine"). When the scheduler part could not be read, a failed run
+ * is a "watch".
+ */
+const jobsRow = (failed, scheduler) => {
+  const failing = scheduler && !scheduler.error && typeof scheduler.jobs_failing === 'number' ? scheduler.jobs_failing : null;
+  const runs = failed ? `${plural(failed, 'run', 'runs')} failed in 24 h` : 'Nothing failed in 24 h';
+  const row = { key: 'jobs', label: 'Background jobs', tab: 'jobs' };
+  if (failing > 0) return { ...row, text: `${plural(failing, 'job is', 'jobs are')} failing now \u00b7 ${runs}`, tone: 'problem' };
+  if (failing === 0) return { ...row, text: failed ? `${runs}, none failing now` : runs, tone: 'fine' };
+  return { ...row, text: runs, tone: failed ? 'watch' : 'fine' };
+};
+
+/**
  * The "Things that need a look" rows from a health answer: [{ key, label, text, tone, tab }]. `tone` is
  * 'fine' | 'watch' | 'problem'; `tab` is the page that explains it (null where there is none). A part the server could
  * not read (an `error` word) gives a row saying so, not a made-up number.
@@ -88,11 +103,7 @@ export const thingsRows = (health) => {
   if (!things || things.error) {
     rows.push({ key: 'things', label: 'Background jobs, broadcasts and reports', text: 'Could not be read right now', tone: null, tab: null });
   } else {
-    const jobs = things.jobs_failed_24h || 0;
-    rows.push({
-      key: 'jobs', label: 'Background jobs', tab: 'jobs',
-      text: jobs ? `${plural(jobs, 'run', 'runs')} failed in 24 h` : 'Nothing failed in 24 h', tone: jobs ? 'problem' : 'fine',
-    });
+    rows.push(jobsRow(things.jobs_failed_24h || 0, health?.scheduler));
     const missed = things.broadcasts_missed_24h || 0;
     const failed = things.broadcasts_failed_24h || 0;
     rows.push({

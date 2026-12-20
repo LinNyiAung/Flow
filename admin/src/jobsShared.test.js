@@ -62,11 +62,11 @@ describe('healthyCount', () => {
 
 describe('problemBanner', () => {
   const jobs = [
-    { id: 'a', name: 'A', failed_24h: 1, last_run: { status: 'failed', error: 'Boom', summary: null } },
-    { id: 'b', name: 'B', failed_24h: 3, last_run: { status: 'problem', error: null, summary: 'Sent 1, missed 2' } },
-    { id: 'c', name: 'C', failed_24h: 0, last_run: { status: 'ok' } },
+    { id: 'a', name: 'A', failing: true, failed_24h: 1, last_run: { status: 'failed', error: 'Boom', summary: null } },
+    { id: 'b', name: 'B', failing: true, failed_24h: 3, last_run: { status: 'problem', error: null, summary: 'Sent 1, missed 2' } },
+    { id: 'c', name: 'C', failing: false, failed_24h: 0, last_run: { status: 'ok' } },
   ];
-  it('picks the job with the most failures', () => {
+  it('picks the failing job with the most failures', () => {
     const banner = problemBanner(jobs);
     expect(banner.job.id).toBe('b');
     expect(banner.failed).toBe(3);
@@ -74,6 +74,12 @@ describe('problemBanner', () => {
   });
   it('uses the last run error when there is one', () => {
     expect(problemBanner([jobs[0]]).error).toBe('Boom');
+  });
+  it('leaves out a job that failed earlier but is not failing now (the alert rule calls it fine)', () => {
+    const past = { id: 'd', name: 'D', failing: false, failed_24h: 5, last_run: { status: 'ok' } };
+    expect(problemBanner([past])).toBeNull();
+    expect(problemBanner([past, jobs[0]]).job.id).toBe('a');
+    expect(problemBanner([{ ...jobs[1], failing: undefined }])).toBeNull();
   });
   it('is null when nothing failed', () => {
     expect(problemBanner([jobs[2]])).toBeNull();

@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, StrictBool
 
+import alert_rules
 import alert_settings
 import daily_summary
 import email_service
@@ -45,8 +46,10 @@ def _people(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def _event(row: Dict[str, Any]) -> Dict[str, Any]:
+    """An alert_events row for the panel, with the rule's title. closed_quietly: closed without a "Fixed" message (its
+    day ended, its rule was switched off, its job is gone); the page shows it "Ended", not "Fixed"."""
     rule = alert_settings.RULES_BY_ID.get(row.get("rule"))
-    return {**row, "title": rule.title if rule else row.get("rule")}
+    return {**row, "title": rule.title if rule else row.get("rule"), "closed_quietly": bool(row.get("closed_quietly"))}
 
 
 def _me(admin: Dict[str, Any]) -> Dict[str, bool]:
@@ -92,6 +95,9 @@ async def put_alerts(body: Dict[str, Any] = Body(...), current_admin: dict = Dep
     except alert_settings.SettingsError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
     lines = await alert_settings.save(cfg)
+    # A rule saved off: its open problems close quietly now, so Open problems and the Overview stop counting them
+    # before the next check.
+    await alert_rules.close_switched_off(cfg)
     if lines:
         details = "; ".join(lines)
         if len(details) > MAX_LOG_DETAILS:

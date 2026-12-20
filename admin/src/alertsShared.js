@@ -77,10 +77,22 @@ export const alertChangeCount = (server, draft) => {
 /** True when the draft differs from the server's settings (shows the unsaved bar). */
 export const alertChanges = (server, draft) => alertChangeCount(server, draft) > 0;
 
-/** True when saving this patch turns "Money in" on for the summary (it sends revenue to Telegram, so the page asks first). */
-export const addsMoneyIn = (server, patch) =>
-  Array.isArray(patch?.summary?.include) && patch.summary.include.includes('money_in')
-  && !(server?.summary?.include || []).includes('money_in');
+/** True when these summary settings send "Money in" to Telegram (given Telegram is set up on the server). */
+export const moneyToTelegram = (summary) =>
+  !!summary?.on && !!summary?.telegram && Array.isArray(summary?.include) && summary.include.includes('money_in');
+
+/**
+ * True when saving `draft` starts sending "Money in" (revenue) to Telegram, which it didn't do before: Money in turned
+ * on while the summary goes to Telegram, the summary's Telegram switch turned on while Money in is in, or the summary
+ * itself turned on with both. Only while Telegram is set up (`telegramOn`); the page asks first (ruling R22).
+ */
+export const startsMoneyToTelegram = (server, draft, telegramOn) =>
+  !!telegramOn && moneyToTelegram(draft?.summary) && !moneyToTelegram(alertDraft(server).summary);
+
+/** The line under "Money in": where it goes. Telegram is switched on in the server's settings, out of this page's reach. */
+export const moneyInNote = (telegramOn) => (telegramOn
+  ? 'This also goes to the Telegram chat while "Send it to Telegram" is on.'
+  : 'If Telegram is set up, this also goes to the Telegram chat.');
 
 const sameEmail = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
 const personName = (p) => p?.name || p?.email || 'Someone';
@@ -98,10 +110,23 @@ export const recipientsText = (list, myEmail) => {
 
 const emailCount = (n) => (n === 1 ? '1 email' : `${n} emails`);
 
+const KEY_HINT = 'Check the bot key and chat id on the server.';
+
 /**
- * The sentence under "Send a test alert". The server's own words for a Telegram failure are shown as they came,
- * e.g. 'Telegram failed (HTTPError (401)).'.
+ * The server's reason for a failed Telegram send (a class name and maybe an HTTP status, e.g. 'HTTPError (401)') in
+ * plain words; null when there is none.
  */
+export const telegramErrorText = (error) => {
+  if (!error) return null;
+  const raw = String(error);
+  const status = /\((\d{3})\)/.exec(raw);
+  if (status) return `Telegram didn't accept the message (it answered ${status[1]}). ${KEY_HINT}`;
+  if (/^TelegramRefused/.test(raw)) return `Telegram didn't accept the message. ${KEY_HINT}`;
+  if (/timeout/i.test(raw)) return "Telegram didn't answer in time. Try again in a minute.";
+  return 'The server could not reach Telegram. Check its internet connection.';
+};
+
+/** The sentence under "Send a test alert"; a Telegram failure is told in plain words (telegramErrorText). */
 export const testResultText = (res) => {
   const email = res?.email || null;
   const emailSent = email ? Number(email.sent) || 0 : 0;
@@ -111,8 +136,8 @@ export const testResultText = (res) => {
   if (telegram === 'sent') text = emailSent > 0 ? `Sent to Telegram and ${emailCount(emailSent)}.` : 'Sent to Telegram.';
   else if (telegram === 'off') text = emailSent > 0 ? `Telegram is off. Sent to ${emailCount(emailSent)}.` : 'Telegram is off.';
   else {
-    const why = res?.telegram_error ? ` (${res.telegram_error})` : '';
-    text = `Telegram failed${why}.${emailSent > 0 ? ` Sent to ${emailCount(emailSent)}.` : ''}`;
+    const why = telegramErrorText(res?.telegram_error) || "The message didn't reach Telegram.";
+    text = `${why}${emailSent > 0 ? ` Sent to ${emailCount(emailSent)}.` : ''}`;
   }
   if (!email) text += ' Nobody gets email alerts yet.';
   else if (emailFailed > 0) text += ` ${emailCount(emailFailed)} could not be sent.`;
@@ -127,27 +152,33 @@ export const testResultTone = (res) => {
   return res?.telegram === 'sent' || emailSent > 0 ? 'ok' : 'warn';
 };
 
-/** 'open' (still a problem), 'fixed' (it cleared) or 'sent' (a one-off message with nothing to fix). */
+/**
+ * 'open' (still a problem), 'fixed' (it cleared and a "Fixed" message went), 'ended' (closed without a message: the
+ * day it was about ended, its alert was switched off, or its job is gone; the server marks it `closed_quietly`) or
+ * 'sent' (a one-off message with nothing to fix).
+ */
 export const eventState = (e) => {
   if (e?.once) return 'sent';
-  return e?.resolved_at ? 'fixed' : 'open';
+  if (!e?.resolved_at) return 'open';
+  return e.closed_quietly ? 'ended' : 'fixed';
 };
 
 const clockOf = (iso, now) => (dayKey(iso) === dayKey(now) ? fmtTime(iso) : fmtWhen(iso, now));
 
-/** 'A background job failed · Downgrade expired plans · since 11:42 AM' / '... · fixed 12:10 PM' / '... · sent 9:00 AM'. */
+/** 'A background job failed · Downgrade expired plans · since 11:42 AM' / '... · fixed 12:10 PM' / '... · ended 12:00 AM' / '... · sent 9:00 AM'. */
 export const eventLine = (e, now = new Date()) => {
   const state = eventState(e);
   const tail = state === 'fixed' ? `fixed ${clockOf(e.resolved_at, now)}`
-    : state === 'sent' ? `sent ${clockOf(e.opened_at, now)}`
-      : `since ${clockOf(e.opened_at, now)}`;
+    : state === 'ended' ? `ended ${clockOf(e.resolved_at, now)}`
+      : state === 'sent' ? `sent ${clockOf(e.opened_at, now)}`
+        : `since ${clockOf(e.opened_at, now)}`;
   const parts = [e?.title || e?.rule, e?.label, tail].filter(Boolean);
   return parts.join(' \u00b7 ');
 };
 
 /**
  * What to tell the owner about Telegram: `{ on, text, problem }`. `problem` is set when the last send since the server
- * started failed and nothing has gone out after it. It is the server's own words.
+ * started failed and nothing has gone out after it, with the reason in plain words (telegramErrorText).
  */
 export const telegramInfo = (tg) => {
   if (!tg || !tg.configured) {
@@ -162,6 +193,6 @@ export const telegramInfo = (tg) => {
   return {
     on: true,
     text: `On. Messages go to the chat set on the server (${tg.chat || 'chat not shown'}).`,
-    problem: failedAfter ? `The last Telegram message could not be sent (${err.error || 'no reason given'}).` : null,
+    problem: failedAfter ? ['The last Telegram message could not be sent.', telegramErrorText(err.error)].filter(Boolean).join(' ') : null,
   };
 };

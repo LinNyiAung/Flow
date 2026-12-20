@@ -13,6 +13,9 @@ manual Run now send it once:
 - broadcast_failed and ai_cost_high are one-off ("once") rows: one message per broadcast / per Yangon day;
 - cost_cap_reached is resent the same day only when the count rose and the last message is over an hour old; it and
   ai_cost_high are keyed by the Yangon date and close silently when the day changes;
+- closed silently (closed_quietly, no "Fixed", the panel shows "Ended"): a day's row once the day is over, the open
+  rows of a rule switched off (close_switched_off, also called when the settings are saved) or no longer in the code,
+  and a job_failed row whose job left the catalogue and hasn't run for a day;
 - at most 10 messages a check; the rest go as one "And n more problems" message.
 A message is claimed before it is sent: a channel that fails at that moment is not retried (the 6-hour reminder is the
 next try). No quiet hours (spec ruling).
@@ -42,6 +45,7 @@ import telegram_alerts
 from ai_providers import status as ai_status
 from plans import quota
 from sql import alerts as alerts_db
+from sql import job_runs
 from sql.db import fetch_all, fetch_value
 from sql.tables import ai_usage, broadcasts
 
@@ -59,6 +63,7 @@ WELL_STATES = ("working", "unused")  # AI provider states that mean "not broken"
 COST_MIN_USD = 1.0
 COST_FACTOR = 2.0
 COST_DAYS = 7
+GONE_AFTER = timedelta(hours=24)  # a job_failed key in no catalogue and with no run this long is closed quietly
 
 ONCE_RULES = {"broadcast_failed", "ai_cost_high"}
 DATE_KEYED = {"ai_cost_high", "cost_cap_reached"}
@@ -81,6 +86,7 @@ class Finding:
 class Evaluation:
     findings: List[Finding]
     keys: Optional[Set[str]] = None  # the keys this evaluation looked at; None: resolve nothing
+    gone: Optional[Set[str]] = None  # keys that can no longer come up (a job left the catalogue): closed quietly
 
 
 @dataclass
@@ -128,12 +134,23 @@ def _job_text(job: job_catalog.CatalogJob, run: Dict[str, Any]) -> str:
     return f"{job.name}\n{runs} {what}."
 
 
+async def _gone_jobs(known: Set[str], now: datetime) -> Set[str]:
+    """Open job_failed keys of jobs in no catalogue (`known`) that haven't run for GONE_AFTER: a job a later round
+    removed. Its row would otherwise stay open for ever (its key is never evaluated again). A job id that still runs
+    is left alone (a test's own job ids, say)."""
+    unknown = {row["key"] for row in await alerts_db.open_for("job_failed")} - known
+    if not unknown:
+        return set()
+    return unknown - await job_runs.ran_since(sorted(unknown), now - GONE_AFTER)
+
+
 async def _job_failed(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
     jobs = ctx.get("jobs")
     jobs = job_catalog.JOBS if jobs is None else jobs
     failing = await job_catalog.failing_jobs(jobs)
+    known = {job.id for job in job_catalog.JOBS} | {job.id for job in jobs}
     return Evaluation([Finding("job_failed", job.id, job.name, _job_text(job, run)) for job, run in failing],
-                      {job.id for job in jobs})
+                      {job.id for job in jobs}, await _gone_jobs(known, now))
 
 
 async def _ai_provider_failing(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
@@ -264,8 +281,12 @@ async def _apply(rule: alert_settings.Rule, ev: Evaluation, now: datetime, count
         if key in found:
             continue
         if rule.id in DATE_KEYED:  # a day's row closes silently once that day is over
-            if key < today:
-                await alerts_db.resolve(row["id"], now)
+            if key < today and await alerts_db.resolve(row["id"], now, quiet=True):
+                counts["ended"] += 1
+            continue
+        if ev.gone and key in ev.gone:  # its job left the catalogue: nothing to fix, nothing to tell
+            if await alerts_db.resolve(row["id"], now, quiet=True):
+                counts["ended"] += 1
             continue
         if ev.keys is not None and key in ev.keys and await alerts_db.resolve(row["id"], now):
             counts["resolved"] += 1
@@ -350,16 +371,34 @@ async def _send_all(messages: List[_Message], cfg: Dict[str, Any]) -> int:
 
 
 # ---- the check ----
+async def close_switched_off(cfg: Dict[str, Any], now: Optional[datetime] = None,
+                             rules: Optional[Set[str]] = None) -> int:
+    """Close, without a message (closed_quietly), the open problems of every rule switched off in `cfg` (only those in
+    `rules` when given) and of any rule the code no longer has. Nobody is told "Fixed" (nothing was fixed); Open
+    problems and the Overview stop counting them; if the rule comes back on and the problem is still there it opens
+    as a new Problem. Called by each check and when the settings are saved. How many it closed."""
+    off = [r.id for r in alert_settings.RULES
+           if (rules is None or r.id in rules) and not cfg["rules"][r.id]["on"]]
+    return await alerts_db.close_quietly_rules(off, [r.id for r in alert_settings.RULES], now or datetime.now(timezone.utc))
+
+
 async def check(now: Optional[datetime] = None, jobs: Optional[List[job_catalog.CatalogJob]] = None,
                 rules: Optional[Set[str]] = None) -> Dict[str, int]:
-    """One alert check: every switched-on rule is evaluated, claimed and sent; then the daily summary when it is due.
-    `jobs` replaces the catalogue for job_failed and `rules` limits the rules (tests); a limited check sends no
-    summary. {"opened", "reminded", "resolved", "sent", "summary", "rule_errors"}: rule_errors counts the rules that
-    raised; the job's record then reads `problem` (job_catalog), so a rule that keeps failing shows on Background jobs
-    and, 3 checks in a row, raises job_failed for alert_checks."""
+    """One alert check: the open problems of switched-off rules close quietly; every switched-on rule is evaluated,
+    claimed and sent; then the daily summary when it is due. `jobs` adds to the catalogue for job_failed (and replaces
+    it for what is evaluated) and `rules` limits the rules (tests); a limited check sends no summary. {"opened",
+    "reminded", "resolved", "ended", "sent", "summary", "rule_errors"}: `resolved` counts the "Fixed" messages, `ended`
+    the rows closed quietly; rule_errors counts the rules that raised; the job's record then reads `problem`
+    (job_catalog), so a rule that keeps failing shows on Background jobs and, 3 checks in a row, raises job_failed for
+    alert_checks."""
     now = now or datetime.now(timezone.utc)
-    counts = {"opened": 0, "reminded": 0, "resolved": 0, "sent": 0, "summary": 0, "rule_errors": 0}
+    counts = {"opened": 0, "reminded": 0, "resolved": 0, "ended": 0, "sent": 0, "summary": 0, "rule_errors": 0}
     cfg = await alert_settings.load()
+    try:
+        counts["ended"] += await close_switched_off(cfg, now, rules)
+    except Exception:  # noqa: BLE001 - the rules still run
+        counts["rule_errors"] += 1
+        logger.exception("Alert check: the problems of switched-off rules could not be closed")
     ctx = {"jobs": jobs}
     messages: List[_Message] = []
     for rule in alert_settings.RULES:

@@ -6,8 +6,8 @@ import {
 import { actionErrorMessage } from './refusals';
 import { fmtWhen } from './yangonTime';
 import {
-  addsMoneyIn, alertChangeCount, alertDraft, alertPatch, eventLine, eventState, recipientsText, telegramInfo,
-  testResultText, testResultTone, timeChoices, timeLabel,
+  alertChangeCount, alertDraft, alertPatch, eventLine, eventState, moneyInNote, recipientsText, startsMoneyToTelegram,
+  telegramInfo, testResultText, testResultTone, timeChoices, timeLabel,
 } from './alertsShared';
 import { ConfirmDialog } from './ui';
 import SummaryPreview from './SummaryPreview';
@@ -17,7 +17,12 @@ import {
 } from './kit';
 
 const EMAIL_FAILING_NOTE = "Goes by Telegram only: email is what's broken";
-const STATE_BADGE = { open: { tone: 'red', text: 'Open' }, fixed: { tone: 'jade', text: 'Fixed' }, sent: { tone: 'grey', text: 'Sent' } };
+const STATE_BADGE = {
+  open: { tone: 'red', text: 'Open' },
+  fixed: { tone: 'jade', text: 'Fixed' },
+  ended: { tone: 'grey', text: 'Ended' },   // closed without a "Fixed" message (its day ended, its alert was switched off)
+  sent: { tone: 'grey', text: 'Sent' },
+};
 const TEST_TONE_CLASS = { ok: 'text-jade', warn: 'text-gold', bad: 'text-red' };
 
 /** One "label  switch" line. */
@@ -143,9 +148,9 @@ const Alerts = ({ token, adminEmail }) => {
   };
 
   const save = () => {
-    // Money in sends revenue figures to Telegram too (a third party), so ask before it is switched on.
-    const patch = alertPatch(server, current);
-    if (addsMoneyIn(server, patch) && current.summary.telegram && tg.on) setConfirmMoney(true);
+    // Money in sends revenue figures to Telegram (a third party), so ask before any save that starts sending it there:
+    // Money in ticked, the summary's Telegram switch turned on, or the summary turned on (ruling R22).
+    if (startsMoneyToTelegram(server, current, tg.on)) setConfirmMoney(true);
     else doSave();
   };
 
@@ -367,7 +372,7 @@ const Alerts = ({ token, adminEmail }) => {
                   <span className="min-w-0 flex flex-col">
                     <span className="font-semibold break-words">{o.label}</span>
                     {o.id === 'money_in' && (
-                      <span className="text-[13px] text-muted">Sends your revenue to Telegram too when Telegram is on.</span>
+                      <span className="text-[13px] text-muted break-words">{moneyInNote(tg.on)}</span>
                     )}
                   </span>
                 </label>
@@ -396,8 +401,8 @@ const Alerts = ({ token, adminEmail }) => {
       {confirmMoney && (
         <ConfirmDialog
           title="Send money figures to Telegram?"
-          message="Money in is yesterday's payments in Ks. With Telegram on, the summary sends it to Telegram too, which is a service outside Toe Pwar."
-          confirmLabel="Save and include it"
+          message="With these settings each daily summary sends Money in (yesterday's payments in Ks) to the Telegram chat. Telegram is a service outside Toe Pwar."
+          confirmLabel="Save and send it"
           tone="warning"
           busy={saving}
           onCancel={() => setConfirmMoney(false)}

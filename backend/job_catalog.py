@@ -24,7 +24,9 @@ class CatalogJob:
     name: str
     schedule: str
     run_now: bool
-    alert_after: int  # problem runs in a row before an alert: 3 for jobs running every 5 minutes or more often
+    # problem runs in a row before an alert: 3 for jobs running every 15 minutes or more often (one bad run that the
+    # next run puts right, such as one person's reminder failing once, sends no Problem / Fixed pair), else 1
+    alert_after: int
     describe: Callable[[Any], Tuple[str, int]]
 
 
@@ -87,8 +89,8 @@ JOBS: List[CatalogJob] = [
     CatalogJob("custom_insight_sweeper", "Fail stuck custom reports", "Every 5 minutes", True, 3, _count("stuck")),
     CatalogJob("local_jobs_tick", "People's local jobs (reminders, unusual spending, rollovers, repeats)",
                "Every 15 minutes",
-               True, 1, _tick),
-    CatalogJob("local_insights_tick", "People's weekly and monthly insights", "Every 15 minutes", False, 1, _tick),
+               True, 3, _tick),
+    CatalogJob("local_insights_tick", "People's weekly and monthly insights", "Every 15 minutes", False, 3, _tick),
     CatalogJob("expire_paid_plans", "Downgrade expired Plus and Pro plans", "Hourly at :05", True, 1,
                _count("moved to Free")),
     CatalogJob("send_trial_reminders", "Send trial reminders", "Hourly at :20", True, 1, _count("sent")),

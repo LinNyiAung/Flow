@@ -444,6 +444,7 @@ local_job_runs = Table(
     Column("claimed_at", TS, nullable=False, server_default=func.now()),
     Column("done_at", TS),  # the run finished; NULL: running, or left by a process that died (sql.local_job_runs)
 )
+Index("ix_local_job_runs_done_at", local_job_runs.c.done_at)  # Background jobs' "Done in 24 h" (done_since)
 
 insights = Table(
     "insights", metadata,
@@ -860,7 +861,8 @@ Index("ix_job_runs_job_started", job_runs.c.job_id, job_runs.c.started_at.desc()
 Index("ix_job_runs_started", job_runs.c.started_at)
 
 # A problem an alert went out about. At most one open row per (rule, key) (claimed by inserting it); a `once` row is
-# written closed and never repeats. Resolved rows are deleted after 90 days (tidy.tidy_records).
+# written closed and never repeats. closed_quietly: closed without a "Fixed" message (its day ended, its rule was
+# switched off or retired, its job left the catalogue). Resolved rows are deleted after 90 days (tidy.tidy_records).
 alert_events = Table(
     "alert_events", metadata,
     Column("id", Text, primary_key=True),
@@ -873,6 +875,7 @@ alert_events = Table(
     Column("sent_count", Integer, nullable=False, server_default="0"),
     Column("value", Numeric),
     Column("resolved_at", TS),
+    Column("closed_quietly", Boolean, nullable=False, server_default=text("false")),
 )
 Index("ux_alert_events_open", alert_events.c.rule, alert_events.c.key, unique=True,
       postgresql_where=alert_events.c.resolved_at.is_(None) & ~alert_events.c.once)

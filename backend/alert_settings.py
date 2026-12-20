@@ -54,7 +54,7 @@ class Rule:
 # The spec's rules table, in the panel's order. `when` is the plain sentence the panel shows.
 RULES = (
     Rule("job_failed", "A background job failed",
-         "A background job raised an error, or reported items it couldn't do — for jobs that run every 5 minutes or "
+         "A background job raised an error, or reported items it couldn't do — for jobs that run every 15 minutes or "
          "more often, 3 runs in a row"),
     Rule("ai_provider_failing", "An AI provider is failing",
          "An AI provider is cooling off after errors, or its last request failed in the last 15 minutes (configured "
