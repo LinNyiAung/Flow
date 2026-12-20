@@ -27,6 +27,17 @@ Sections (named on the command line, all by default):
     /money/per-plan against money_periods.to_period for the same month (rates for 2004-01 and 2004-03 set by SQL: each
     month's own rate, a 2005 rate changes nothing), money_per_plan.per_plan in-process (0 people, no rate, bill shares),
     the roles and month_in_future.
+  bookkeeping -- the monthly bookkeeping CSV (spec section 6) for 2004-02 on perplan's seed plus a test bill ($12.00 a
+    year), a listed-price payment, Yangon month edges and a Gemini call: the file's hygiene and name, the header row,
+    About lines, a Money in line per payment (short reference, source note, Yangon date), the bill's line at the month's
+    rate, AI cost lines per provider, Total lines equal to per-plan's totals and to_period; bookkeeping_csv in-process
+    (no rate: empty kyat cells and the About line; a formula-looking bill name; notes and provider labels); this month
+    "so far", the default month, month_in_future, the roles and one log row per download.
+  privacy -- the round's privacy checks: the bookkeeping file names no test person; the funnel answer and CSV hold no @;
+    the ending and lapsed lists give a moderator masked emails and no kyat; every super-admin-only route is 403 for a
+    moderator and an admin and every route 401 unauthenticated; the Activity log lists the three downloads under
+    downloads, not under changes.
+  clean -- nothing this suite makes is left (scoped to its own grw- marks, AI model and 2004-2005 rate rows).
 
 Counts are never asserted globally: tests back-date their own rows into reserved past months (the funnel in 2002,
 renewals in 2003, money in 2004, rate changes in 2005), call the routes with month= there, and delete them in finally.
@@ -1383,6 +1394,13 @@ def _rate_sql(month, mmk_per_usd):
     return rid
 
 
+def _money_rates():
+    """2004's rates, written by SQL after clearing the year: 4000 from 2004-01 and 5000 from 2004-03."""
+    _clear_money_rates()
+    _rate_sql("2004-01-01", 4000)
+    _rate_sql("2004-03-01", 5000)
+
+
 def _people_at(at):
     from sql import money as money_db
     return _backend_async(lambda: money_db.people_by_plan_at(at))
@@ -1602,9 +1620,7 @@ def section_perplan():
     c = httpx.Client(base_url=BASE, timeout=60)
     made, made_admins, families = [], [], []
     try:
-        _clear_money_rates()
-        _rate_sql("2004-01-01", 4000)
-        _rate_sql("2004-03-01", 5000)
+        _money_rates()
         sh, sid = _admin(c, "super_admin")
         mod_h, mid = _admin(c, "moderator")
         adm_h, aid = _admin(c, "admin")
@@ -1630,8 +1646,409 @@ def section_perplan():
         _cleanup(made, made_admins)
 
 
+# -------------------------------------------------------------------------------------------------------- bookkeeping
+BOOKKEEPING_URL = "/api/admin/money/bookkeeping.csv"
+BOOK_COLUMNS = ["Section", "Date", "Item", "Plan", "Months", "Listed price (Ks)", "Amount", "Currency",
+                "Rate (Ks per $)", "Amount in Ks", "Note"]
+BOOK_BILL = PREFIX + "yearly bill"
+
+
+def _book_bill():
+    """The test bill: $12.00 a year from 2004-01 (ending 2004-12, so it counts in no month after the money year).
+    Returns its id."""
+    bid = PREFIX + uuid.uuid4().hex[:12]
+    db.sql("INSERT INTO bills (id, name, amount, currency, every, from_month, to_month) "
+           "VALUES (%s, %s, 12.00, 'usd', 'year', '2004-01-01', '2004-12-01')", bid, BOOK_BILL)
+    return bid
+
+
+def _book_rows(raw):
+    """A bookkeeping file's rows (the header first), read as CSV."""
+    import csv
+    import io
+    return list(csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline="")))
+
+
+def _book_lines(rows, section):
+    """The lines of one section as {column: cell}."""
+    return [dict(zip(BOOK_COLUMNS, r)) for r in rows[1:] if r and r[0] == section]
+
+
+def _book_about(rows):
+    return [x["Item"] for x in _book_lines(rows, "About")]
+
+
+def _book_seed(c, made, families):
+    """perplan's February 2004 seed, plus a listed-price payment, one at 23:50 Yangon on 29 February (still February),
+    one at 23:30 on 31 January (not February) and a Gemini call. Returns (people, February's test payments)."""
+    y = _yangon
+    P = _perplan_seed(c, made, families)
+    _payment(P["pro"]["id"], "pro", 1, 9000, y(2004, 2, 20), source="list_price")
+    _payment(P["plus"]["id"], "plus", 1, 5000, y(2004, 2, 29, 23, 50))
+    _payment(P["plus"]["id"], "plus", 1, 7000, y(2004, 1, 31, 23, 30))
+    _ai(P["free2"]["id"], y(2004, 2, 20), "0.25", provider="gemini")
+    ids = [p["id"] for p in P.values()]
+    pays = db.sql("SELECT id, user_id, plan, months, amount_mmk, source, list_price_mmk, paid_at FROM payments "
+                  "WHERE user_id = ANY(%s) ORDER BY paid_at", ids)
+    return P, pays
+
+
+def _book_file(c, sh, sid, P, pays):
+    r = c.get(BOOKKEEPING_URL, headers=sh, params={"month": "2004-02"})
+    raw = r.content
+    check(r.status_code == 200 and r.headers.get("content-type", "").startswith("text/csv"),
+          "bookkeeping: bookkeeping.csv?month=2004-02 is text/csv for a super admin", f"{r.status_code} {r.text[:200]}")
+    if r.status_code != 200:
+        return
+    check(raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+          and r.headers.get("cache-control") == "no-store",
+          "bookkeeping: the file has a BOM, CRLF lines and is no-store", f"{raw[:40]!r} {r.headers.get('cache-control')}")
+    cd = r.headers.get("content-disposition", "")
+    check(cd.startswith("attachment") and 'filename="toe-pwar-bookkeeping-2004-02.csv"' in cd,
+          "bookkeeping: it is an attachment named toe-pwar-bookkeeping-2004-02.csv", cd)
+    rows = _book_rows(raw)
+    check(rows and rows[0] == BOOK_COLUMNS, "bookkeeping: the header row is the documented columns", str(rows[:1]))
+    about = _book_about(rows)
+    check(any("February 2004" in a for a in about) and "4,000 Ks per $1, set for January 2004" in about
+          and not any("so far" in a for a in about),
+          "bookkeeping: the About lines name the month and the rate used (4,000 Ks per $1, set for January 2004)",
+          str(about))
+
+    money = {x["Item"]: x for x in _book_lines(rows, "Money in")}
+    feb = [p for p in pays if _yangon(2004, 2, 1, 0, 0) <= p["paid_at"] < _yangon(2004, 3, 1, 0, 0)]
+    lines = {p["id"]: money.get("Payment " + p["id"][:8], {}) for p in feb}
+    check(len(feb) == 5 and all(x.get("Amount") == str(p["amount_mmk"]) and x.get("Amount in Ks") == str(p["amount_mmk"])
+                                and x.get("Currency") == "MMK" and x.get("Plan") == p["plan"].capitalize()
+                                and x.get("Months") == str(p["months"]) for p, x in zip(feb, lines.values())),
+          "bookkeeping: a Money in line for each February test payment: Payment <first 8 of its id>, plan, months, "
+          "amount in Ks", f"{len(feb)} {list(lines.values())}")
+    notes = {(p["source"], p["amount_mmk"]): lines[p["id"]].get("Note") for p in feb}
+    check(notes.get(("entered", 0)) == "Free" and notes.get(("entered", 15000)) == "Typed"
+          and notes.get(("list_price", 9000)) == "List price",
+          "bookkeeping: the gift's line says Free, a typed one Typed, a listed-price one List price", str(notes))
+    listed = next((lines[p["id"]] for p in feb if p["source"] == "list_price"), {})
+    edge = next((lines[p["id"]] for p in feb if p["amount_mmk"] == 5000), {})
+    january = next((p for p in pays if p["amount_mmk"] == 7000), None)
+    check(listed.get("Listed price (Ks)") == "9000" and edge.get("Date") == "2004-02-29"
+          and january is not None and "Payment " + january["id"][:8] not in money,
+          "bookkeeping: the listed price is kept; dates are Yangon days (23:50 on 29 February is 2004-02-29; 23:30 on "
+          "31 January is not in February)", f"{listed} {edge}")
+    text = raw.decode("utf-8-sig")
+    check(not any(p["id"] in text for p in pays), "bookkeeping: no payment's full id is in the file (only the short "
+                                                  "reference)", "")
+
+    bills = [x for x in _book_lines(rows, "Bill") if x["Item"] == BOOK_BILL]
+    b = bills[0] if bills else {}
+    check(len(bills) == 1 and (b.get("Amount"), b.get("Currency"), b.get("Rate (Ks per $)"), b.get("Amount in Ks"))
+          == ("1.00", "USD", "4000", "4000") and b.get("Note") == "Yearly bill: 1/12 of $12.00",
+          "bookkeeping: the test bill's line is 1.00 USD at 4000 = 4000 Ks with the yearly note", str(bills))
+
+    want = _expected_period(date(2004, 2, 1))
+    ai = _book_lines(rows, "AI cost")
+    by_item = {x["Item"]: x for x in ai}
+    check(round(sum(Decimal(x["Amount"]) for x in ai), 2) == Decimal(str(want["ai_cost_usd"]))
+          and by_item.get("OpenAI", {}).get("Amount") == "2.55" and by_item.get("Gemini", {}).get("Amount") == "0.25"
+          and by_item.get("Claude", {}).get("Amount") == "0.00",
+          "bookkeeping: AI cost lines per provider (OpenAI 2.55, Gemini 0.25, Claude 0.00) add up to the month's AI cost",
+          f"{ai} want {want['ai_cost_usd']}")
+    check(all(x["Currency"] == "USD" and x["Rate (Ks per $)"] == "4000"
+              and x["Amount in Ks"] == str(int((Decimal(x["Amount"]) * 4000).quantize(Decimal(1))))
+              and "UTC" in x["Note"] for x in ai),
+          "bookkeeping: each AI cost line is converted at 4000 and carries the UTC note", str(ai))
+
+    per = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-02"})
+    tot = per.json().get("totals", {}) if per.status_code == 200 else {}
+    total = {x["Item"]: x["Amount in Ks"] for x in _book_lines(rows, "Total")}
+    got = (total.get("Money in"), total.get("Costs"), total.get("Profit"))
+    check(tot.get("profit_mmk") is not None
+          and got == (str(tot["money_in_mmk"]), str(tot["money_in_mmk"] - tot["profit_mmk"]), str(tot["profit_mmk"]))
+          and got == (str(want["money_in_mmk"]), str(want["costs_mmk"]), str(want["profit_mmk"])),
+          "bookkeeping: the Total lines (Money in, Costs, Profit) equal per-plan's totals and to_period for 2004-02",
+          f"{got} per-plan {tot} to_period {want}")
+
+
+def _book_pure():
+    import bookkeeping
+    import money_periods as mp
+    month, current = date(2004, 2, 1), mp.month_start_of(datetime.now(UTC))
+    pays = [{"id": "aaaaaaaa-1", "plan": "plus", "months": 1, "amount_mmk": 0, "list_price_mmk": None,
+             "source": "entered", "paid_at": _yangon(2004, 2, 3)},
+            {"id": "bbbbbbbb-2", "plan": "plus", "months": 1, "amount_mmk": 15000, "list_price_mmk": None,
+             "source": "entered", "paid_at": _yangon(2004, 2, 4)},
+            {"id": "cccccccc-3", "plan": "pro", "months": 3, "amount_mmk": 9000, "list_price_mmk": 9000,
+             "source": "estimated", "paid_at": _yangon(2004, 2, 5)}]
+    bills = [{"name": "=SUM(A1)", "amount": Decimal("12.00"), "currency": "usd", "every": "year",
+              "from_month": date(2004, 1, 1), "to_month": None},
+             {"name": "office", "amount": Decimal("300000.00"), "currency": "mmk", "every": "year",
+              "from_month": date(2004, 1, 1), "to_month": None}]
+    ai = {"openai": Decimal("1.25"), "gemini": Decimal("0"), "claude": Decimal("0"), "mistral": Decimal("0.10")}
+    args = (month, current, _yangon(2004, 3, 2, 9, 30), pays, bills, ai)
+    rows = _book_rows(bookkeeping.bookkeeping_csv(*args, rates=[]))
+    check("No dollar rate set: dollar lines have no kyat" in _book_about(rows),
+          "bookkeeping: with no rate an About line says dollar lines have no kyat", str(_book_about(rows)))
+    dollar = [x for x in _book_lines(rows, "Bill") + _book_lines(rows, "AI cost") if x["Currency"] == "USD"]
+    check(len(dollar) == 5 and all(x["Rate (Ks per $)"] == "" and x["Amount in Ks"] == "" for x in dollar),
+          "bookkeeping: ... and every dollar line has empty rate and kyat cells", str(dollar))
+    bills_out = {x["Item"]: x for x in _book_lines(rows, "Bill")}
+    office = bills_out.get("office", {})
+    check("'=SUM(A1)" in bills_out and office.get("Amount in Ks") == "25000" and office.get("Currency") == "MMK"
+          and office.get("Note") == "Yearly bill: 1/12 of 300,000.00 Ks",
+          "bookkeeping: a bill named =SUM(A1) comes out '=SUM(A1); a kyat bill keeps its kyat with no rate",
+          str(list(bills_out.values())))
+    total = {x["Item"]: x["Amount in Ks"] for x in _book_lines(rows, "Total")}
+    check(total == {"Money in": "24000", "Costs": "", "Profit": ""},
+          "bookkeeping: with no rate Costs and Profit are empty and Money in is kept", str(total))
+    notes = [x["Note"] for x in _book_lines(rows, "Money in")]
+    items = [x["Item"] for x in _book_lines(rows, "AI cost")]
+    check(notes == ["Free", "Typed", "Estimated"] and items == ["OpenAI", "Gemini", "Claude", "mistral"],
+          "bookkeeping: notes Free, Typed, Estimated; providers OpenAI, Gemini, Claude, then any other by its stored name",
+          f"{notes} {items}")
+    rates = [{"mmk_per_usd": Decimal("4000"), "from_month": date(2004, 1, 1)}]
+    rows = _book_rows(bookkeeping.bookkeeping_csv(*args, rates=rates))
+    want = mp.to_period([mp.month_figures(month, current, {month: {"money_in": 24000, "estimated": 9000}},
+                                          {month: Decimal("1.35")}, bills, rates)])
+    total = {x["Item"]: x["Amount in Ks"] for x in _book_lines(rows, "Total")}
+    check(total == {"Money in": "24000", "Costs": str(want["costs_mmk"]), "Profit": str(want["profit_mmk"])},
+          "bookkeeping: with a rate the totals are to_period's", f"{total} {want}")
+    check(bookkeeping.bookkeeping_filename(month) == "toe-pwar-bookkeeping-2004-02.csv",
+          "bookkeeping: the file name", bookkeeping.bookkeeping_filename(month))
+
+
+def _book_more(c, sh, sid, mod_h, adm_h):
+    now_local = datetime.now(UTC).astimezone(YANGON)
+    current = f"{now_local.year:04d}-{now_local.month:02d}"
+    r = c.get(BOOKKEEPING_URL, headers=sh, params={"month": current})
+    about = _book_about(_book_rows(r.content)) if r.status_code == 200 else []
+    check(r.status_code == 200 and any("so far" in a and "made " in a for a in about),
+          "bookkeeping: this month is allowed and its About line says so far (and when it was made)",
+          f"{r.status_code} {about}")
+    r = c.get(BOOKKEEPING_URL, headers=sh)
+    last = _yangon_last_month()
+    check(r.status_code == 200 and f'filename="toe-pwar-bookkeeping-{last}.csv"' in r.headers.get("content-disposition", ""),
+          "bookkeeping: no month is the last full Yangon month", f"{r.status_code} {r.headers.get('content-disposition')}")
+    r = c.get(BOOKKEEPING_URL, headers=sh, params={"month": "2100-01"})
+    check(r.status_code == 422 and _refusal_code(r) == "month_in_future", "bookkeeping: month=2100-01 is 422 "
+                                                                          "month_in_future", f"{r.status_code} {r.text[:200]}")
+    for name, h in (("a moderator", mod_h), ("an admin", adm_h)):
+        r = c.get(BOOKKEEPING_URL, headers=h, params={"month": "2004-02"})
+        check(r.status_code == 403, f"bookkeeping: {name} is refused (403)", str(r.status_code))
+    r = c.get(BOOKKEEPING_URL, params={"month": "2004-02"})
+    check(r.status_code == 401, "bookkeeping: unauthenticated is 401", str(r.status_code))
+    logs = [x["details"] for x in db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s "
+                                         "AND action = 'bookkeeping_exported' ORDER BY timestamp", sid)]
+    check(logs == ["2004-02", f"{current} (so far)", last],
+          "bookkeeping: one bookkeeping_exported row per download, with the month ('(so far)' for this month)", str(logs))
+
+
+def section_bookkeeping():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins, families, bill = [], [], [], None
+    try:
+        _money_rates()
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        bill = _book_bill()
+        P, pays = _book_seed(c, made, families)
+        for step in (lambda: _book_file(c, sh, sid, P, pays), _book_pure,
+                     lambda: _book_more(c, sh, sid, mod_h, adm_h)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "bookkeeping: a step runs", repr(e)[:300])
+    finally:
+        if bill:
+            db.sql("DELETE FROM bills WHERE id = %s", bill)
+        _clear_money_rates()
+        for f in families:
+            db.sql("DELETE FROM families WHERE id = %s", f)
+        _cleanup(made, made_admins)
+
+
+# ------------------------------------------------------------------------------------------------------------ privacy
+SUPER_ONLY = [(FUNNEL_CSV_URL, {"month": FUNNEL_MONTH}), (RENEWALS_CSV_URL, {"list": "ending", "days": 7}),
+              (PER_PLAN_URL, {"month": "2004-02"}), (BOOKKEEPING_URL, {"month": "2004-02"}), (CHANGES_URL, {}),
+              (RATES_URL, {})]
+MODERATOR_UP = [(FUNNEL_URL, {"month": FUNNEL_MONTH}), (RENEWALS_URL, {}), (ENDING_URL, {"days": 30}),
+                (LAPSED_URL, {})]
+DOWNLOADS = {"funnel_exported", "renewals_exported", "bookkeeping_exported"}
+
+
+def _privacy_people(c, made):
+    """E (Plus ending in 20 days, outside every reminder window), L (back on Free 5 days ago), F1 and F2 (joined in
+    March 2002 with an entry each)."""
+    now = datetime.now(UTC)
+    E, L = _person(c, made, "pre"), _person(c, made, "prl")
+    _period(E["id"], "plus", "admin", now - timedelta(days=10), now + timedelta(days=20))
+    _closed(L["id"], "plus", "admin", now - timedelta(days=95), now - timedelta(days=5))
+    out = {"E": E, "L": L}
+    for k, at in ((1, _yangon(2002, 3, 15)), (2, _yangon(2002, 3, 20))):
+        f = _person(c, made, f"prf{k}")
+        _backdate_user(f["id"], at)
+        _entry(c, f, at + timedelta(hours=1))
+        out[f"F{k}"] = f
+    return out
+
+
+def _who(ids):
+    """[(id, name, email)] of these people."""
+    return [(r["id"], r["name"], r["email"]) for r in db.sql("SELECT id, name, email FROM users WHERE id = ANY(%s)", ids)]
+
+
+def _leaks(text, people):
+    """The names, emails and ids of `people` found in `text`."""
+    return [v for p in people for v in p if v and v in text]
+
+
+def _privacy_bookkeeping(c, sh, money_people):
+    r = c.get(BOOKKEEPING_URL, headers=sh, params={"month": "2004-02"})
+    text = r.content.decode("utf-8-sig") if r.status_code == 200 else ""
+    people = _who([p["id"] for p in money_people.values()])
+    rows = _book_rows(r.content) if r.status_code == 200 else []
+    check(r.status_code == 200 and len(people) == 6 and len(_book_lines(rows, "Money in")) >= 3
+          and not _leaks(text, people),
+          "privacy: the 2004-02 bookkeeping file has the test payments but none of the test people's names, emails or "
+          "ids", f"{r.status_code} {_leaks(text, people)}")
+
+
+def _privacy_funnel(c, sh, mod_h, pp):
+    people = _who([pp["F1"]["id"], pp["F2"]["id"]])
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": FUNNEL_MONTH})
+    signed = _steps(r.json()).get("signed_up", (0, 0))[0] if r.status_code == 200 else 0
+    check(r.status_code == 200 and signed >= 2 and "@" not in r.text and not _leaks(r.text, people),
+          "privacy: the 2002-03 funnel answer counts the test people but holds no @ and no name or id",
+          f"{r.status_code} {signed} {_leaks(r.text, people)}")
+    m = c.get(FUNNEL_URL, headers=mod_h, params={"month": FUNNEL_MONTH})
+    check(m.status_code == 200 and "@" not in m.text and not _leaks(m.text, people),
+          "privacy: ... and so does the moderator's", str(m.status_code))
+    r = c.get(FUNNEL_CSV_URL, headers=sh, params={"month": FUNNEL_MONTH})
+    text = r.content.decode("utf-8-sig") if r.status_code == 200 else ""
+    check(r.status_code == 200 and "@" not in text and not _leaks(text, people),
+          "privacy: the 2002-03 funnel CSV holds no @ and no name or id", f"{r.status_code} {_leaks(text, people)}")
+
+
+def _privacy_lists(c, mod_h, made, pp):
+    emails = [e for _, _, e in _who(made)]
+    r = c.get(ENDING_URL, headers=mod_h, params={"days": 30, "limit": 200})
+    body = r.json() if r.status_code == 200 else {}
+    e = _items_by_user(body).get(pp["E"]["id"], {})
+    check(r.status_code == 200 and "•" in (e.get("email") or "") and not [x for x in emails if x in r.text],
+          "privacy: GET /growth/ending?days=30 as a moderator lists E with a masked email and no test email unmasked",
+          f"{r.status_code} {e}")
+    check("monthly_mmk" in body and body["monthly_mmk"] is None
+          and all("monthly_mmk" in i and i["monthly_mmk"] is None for i in body.get("items", [])),
+          "privacy: ... and every monthly_mmk (each item's and the total) is null", str(body)[:300])
+    r = c.get(LAPSED_URL, headers=mod_h, params={"limit": 200})
+    body = r.json() if r.status_code == 200 else {}
+    z = _items_by_user(body).get(pp["L"]["id"], {})
+    check(r.status_code == 200 and "•" in (z.get("email") or "") and not [x for x in emails if x in r.text]
+          and all(i.get(k) is None for i in body.get("items", []) for k in i if "mmk" in k),
+          "privacy: GET /growth/lapsed as a moderator lists L with a masked email, no test email unmasked, no kyat",
+          f"{r.status_code} {z}")
+
+
+def _privacy_roles(c, mod_h, adm_h):
+    for url, params in SUPER_ONLY:
+        codes = [c.get(url, headers=h, params=params).status_code for h in (mod_h, adm_h)] + [
+            c.get(url, params=params).status_code]
+        check(codes == [403, 403, 401], f"privacy: {url} is 403 for a moderator and an admin, 401 unauthenticated",
+              str(codes))
+    for url, params in MODERATOR_UP:
+        codes = [c.get(url, headers=h, params=params).status_code for h in (mod_h, adm_h)] + [
+            c.get(url, params=params).status_code]
+        check(codes == [200, 200, 401], f"privacy: {url} is open to a moderator and an admin, 401 unauthenticated",
+              str(codes))
+    codes = [c.post(RATES_URL, headers=h, json={"mmk_per_usd": 1, "from_month": "2005-11"}).status_code
+             for h in (mod_h, adm_h)]
+    check(codes == [403, 403], "privacy: a moderator and an admin can't save a rate (403)", str(codes))
+
+
+def _privacy_logs(c, sh, semail):
+    r = c.get(RENEWALS_CSV_URL, headers=sh, params={"list": "ending", "days": 30})
+    check(r.status_code == 200, "privacy: set-up: the super admin downloads renewals.csv", str(r.status_code))
+    r = c.get("/api/admin/logs", headers=sh, params={"kind": "downloads", "admin_email": semail, "limit": 100})
+    got = {x["action"] for x in r.json()} if r.status_code == 200 else set()
+    check(r.status_code == 200 and DOWNLOADS <= got and all(a.endswith("_exported") for a in got),
+          "privacy: the Activity log's downloads for the test super admin list funnel_exported, renewals_exported and "
+          "bookkeeping_exported", f"{r.status_code} {got}")
+    r = c.get("/api/admin/logs", headers=sh, params={"kind": "changes", "admin_email": semail, "limit": 100})
+    got = {x["action"] for x in r.json()} if r.status_code == 200 else {"?"}
+    check(r.status_code == 200 and not (got & DOWNLOADS) and not any(a.endswith("_exported") for a in got),
+          "privacy: ... and its changes list none of them", f"{r.status_code} {got}")
+
+
+def section_privacy():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, made_admins, families = [], [], []
+    try:
+        _money_rates()
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        semail = db.sql("SELECT email FROM admins WHERE id = %s", sid)[0]["email"]
+        money_people = _perplan_seed(c, made, families)
+        pp = _privacy_people(c, made)
+        for step in (lambda: _privacy_bookkeeping(c, sh, money_people), lambda: _privacy_funnel(c, sh, mod_h, pp),
+                     lambda: _privacy_lists(c, mod_h, made, pp), lambda: _privacy_roles(c, mod_h, adm_h),
+                     lambda: _privacy_logs(c, sh, semail)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "privacy: a step runs", repr(e)[:300])
+    finally:
+        _clear_money_rates()
+        for f in families:
+            db.sql("DELETE FROM families WHERE id = %s", f)
+        _cleanup(made, made_admins)
+
+
+# -------------------------------------------------------------------------------------------------------------- clean
+YEARS = ("2004-01-01", "2006-01-01")  # the money year and the rate-change year: rates this suite writes live here
+
+
+def section_clean():
+    """Nothing this suite makes is left. Scoped to its own marks, so rows other suites own can't fail it: the grw-
+    prefix (people's and admins' emails, bills, families, budgets, goals, entry descriptions, test rate ids and set_by,
+    change rows' admin email or bf-grw- id), AI usage with model grw-model, and log rows of grw- admins."""
+    like = PREFIX + "%"
+    counts = {
+        "users": "SELECT count(*) AS n FROM users WHERE lower(email) LIKE %s",
+        "admins": "SELECT count(*) AS n FROM admins WHERE lower(email) LIKE %s",
+        "admin logs": "SELECT count(*) AS n FROM admin_action_logs WHERE lower(admin_email) LIKE %s",
+        "payments": "SELECT count(*) AS n FROM payments WHERE lower(user_email) LIKE %s",
+        "bills": "SELECT count(*) AS n FROM bills WHERE name LIKE %s OR id LIKE %s",
+        "families": "SELECT count(*) AS n FROM families WHERE name LIKE %s",
+        "budgets": "SELECT count(*) AS n FROM budgets WHERE name LIKE %s",
+        "goals": "SELECT count(*) AS n FROM goals WHERE name LIKE %s",
+        "entries": "SELECT count(*) AS n FROM transactions WHERE description LIKE %s",
+    }
+    left = {}
+    for name, query in counts.items():
+        n = db.sql(query, *([like] * query.count("%s")))[0]["n"]
+        if n:
+            left[name] = n
+    n = db.sql("SELECT count(*) AS n FROM ai_usage WHERE model_name = %s", AI_MODEL)[0]["n"]
+    if n:
+        left["ai_usage"] = n
+    n = db.sql("SELECT count(*) AS n FROM exchange_rates WHERE from_month >= %s AND from_month < %s "
+               "AND (id LIKE %s OR lower(set_by) LIKE %s)", *YEARS, like, like)[0]["n"]
+    if n:
+        left["exchange_rates 2004-2005"] = n
+    n = db.sql("SELECT count(*) AS n FROM exchange_rate_changes WHERE from_month >= %s AND from_month < %s "
+               "AND (lower(admin_email) LIKE %s OR id LIKE %s)", *YEARS, like, "bf-" + like)[0]["n"]
+    if n:
+        left["exchange_rate_changes 2004-2005"] = n
+    check(not left, "clean: no grw- people, admins, log rows, payments, AI usage, bills, families, budgets, goals, "
+                    "entries, or 2004-2005 rates and rate changes of this suite are left", str(left))
+
+
 SECTIONS = {"rates": section_rates, "funnel": section_funnel, "weeks": section_weeks, "renewals": section_renewals,
-            "lists": section_lists, "paidtime": section_paidtime, "perplan": section_perplan}
+            "lists": section_lists, "paidtime": section_paidtime, "perplan": section_perplan,
+            "bookkeeping": section_bookkeeping, "privacy": section_privacy, "clean": section_clean}
 
 
 def main():

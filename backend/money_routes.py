@@ -10,6 +10,7 @@ from typing import Annotated, Any, Dict, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
+import bookkeeping
 import money_per_plan
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from money_periods import add_months, build_summary, month_label, month_start_of
@@ -85,6 +86,25 @@ async def per_plan(month: Optional[str] = Query(None), admin: dict = Depends(req
                                    await money_db.money_in_by_plan(start, end),
                                    await money_db.ai_cost_by_plan(start, end), await money_db.list_bills(),
                                    await money_db.list_rates())
+
+
+# -------------------------------------------------------------------------------------------------------- bookkeeping
+@router.get("/bookkeeping.csv")
+async def bookkeeping_csv(month: Optional[str] = Query(None), admin: dict = Depends(require_super_admin)):
+    """A Yangon month's bookkeeping file for the accountant (default the last full month; this month "so far"; spec
+    section 6): payments, bills, AI cost and totals, with no name, email or person id (R13). Logged as
+    bookkeeping_exported."""
+    now = datetime.now(UTC)
+    current = month_start_of(now)
+    chosen = parse_month(month, now, "last")
+    start, end = month_bounds(chosen)
+    body = bookkeeping.bookkeeping_csv(chosen, current, now, await money_db.payments_between(start, end),
+                                       await money_db.list_bills(), await money_db.ai_cost_by_provider(start, end),
+                                       await money_db.list_rates())
+    await _log(admin, "bookkeeping_exported", month_label(chosen) + (" (so far)" if chosen == current else ""))
+    return Response(content=body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{bookkeeping.bookkeeping_filename(chosen)}"',
+                             "Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------------------------------------- payments

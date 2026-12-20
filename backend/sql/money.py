@@ -70,6 +70,15 @@ async def set_payment_amount(payment_id: str, amount_mmk: int, now: datetime) ->
         amount_mmk=amount_mmk, source="entered", updated_at=now).returning(payments))
 
 
+async def payments_between(start: datetime, end: datetime) -> List[Dict[str, Any]]:
+    """The payments with paid_at in [start, end), oldest first, for the bookkeeping file. No person field (user id or
+    email) is selected: the file holds none (R13)."""
+    return await fetch_all(select(payments.c.id, payments.c.plan, payments.c.months, payments.c.amount_mmk,
+                                  payments.c.list_price_mmk, payments.c.source, payments.c.paid_at)
+                           .where(payments.c.paid_at >= start, payments.c.paid_at < end)
+                           .order_by(payments.c.paid_at, payments.c.id))
+
+
 async def delete_payment(payment_id: str) -> bool:
     return await execute(delete(payments).where(payments.c.id == payment_id)) > 0
 
@@ -91,6 +100,20 @@ async def ai_cost_by_month() -> Dict[date, Any]:
     month = _month_of(ai_usage.c.created_at)
     rows = await fetch_all(select(month.label("month"), func.sum(ai_usage.c.estimated_cost_usd).label("cost")).group_by(month))
     return {r["month"]: r["cost"] for r in rows}
+
+
+AI_PROVIDERS = ("openai", "gemini", "claude")
+
+
+async def ai_cost_by_provider(start: datetime, end: datetime) -> Dict[str, Decimal]:
+    """{provider: dollars} of the AI calls in [start, end): openai, gemini and claude always (0 when none), then any
+    other provider name as stored."""
+    rows = await fetch_all(select(ai_usage.c.provider, func.sum(ai_usage.c.estimated_cost_usd).label("usd"))
+                           .where(ai_usage.c.created_at >= start, ai_usage.c.created_at < end)
+                           .group_by(ai_usage.c.provider))
+    out = {p: Decimal(0) for p in AI_PROVIDERS}
+    out.update({r["provider"]: Decimal(r["usd"]) for r in sorted(rows, key=lambda r: r["provider"])})
+    return out
 
 
 # ------------------------------------------------------------------------------- profit per plan (spec section 4, R11)
