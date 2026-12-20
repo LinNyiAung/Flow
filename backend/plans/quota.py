@@ -94,7 +94,8 @@ async def month_spend(user: Mapping[str, Any], now: Optional[datetime] = None) -
 
 
 # ---- people stopped by the cost cap today (Server health's "AI cost cap" line, ruling R9) ----
-# Kept in memory per Yangon day (a restart forgets them): only the ids of the people stopped, nothing stored.
+# Kept in memory per Yangon day (a restart forgets them): only the ids of the people stopped, nothing stored. Noted
+# only where a request is refused (require_under_cost_cap, use); the read-only checks (over_cost_cap, admin views) don't.
 _YANGON = timezone(timedelta(hours=6, minutes=30))
 _cap_hits: Dict[str, Set[str]] = {}
 
@@ -122,10 +123,7 @@ async def _at_cost_cap(user: Mapping[str, Any], plan: str, now: datetime, book_i
     spend = await month_spend(user, now)
     if book_id:
         spend += await ai_usage_db.book_cost_since(book_id, _spend_window_start(user, now))
-    hit = spend >= store.cost_cap(plan)
-    if hit:
-        _note_cap_hit(_user_id(user), now)
-    return hit
+    return spend >= store.cost_cap(plan)  # a pure check: callers that refuse a request note the hit themselves
 
 
 async def over_cost_cap(user: Mapping[str, Any], now: Optional[datetime] = None) -> bool:
@@ -156,6 +154,7 @@ async def require_under_cost_cap(user: Mapping[str, Any], feature: str, *, lang:
     now = _now(now)
     plan = effective_plan(user, now)
     if await _at_cost_cap(user, plan, now, book_id):
+        _note_cap_hit(_user_id(user), now)
         tz = user_zone(user)
         raise PlanError(COST_CAP, feature, resets_at=periods.resets_at("month", now, tz),
                         upgrade_available=upgrade_hint and _cost_upgrade_available(plan),
@@ -228,6 +227,7 @@ async def reserve(user: Mapping[str, Any], feature: str, *, also: Sequence[str] 
     # the same time can each add their cost, so spend may overshoot the cap slightly under concurrency. That is
     # acceptable; the counted allowances below are the exact limits.
     if await _at_cost_cap(user, plan, now):
+        _note_cap_hit(uid, now)
         raise PlanError(COST_CAP, feature, resets_at=periods.resets_at("month", now, tz),
                         upgrade_available=_cost_upgrade_available(plan), lang=lang, tz=tz)
 

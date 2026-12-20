@@ -152,7 +152,7 @@ def memory() -> Optional[dict]:
     total = info.get("MemTotal")
     if not total:
         return None
-    available = info.get("MemAvailable", info.get("MemFree", 0))
+    available = info.get("MemAvailable")  # None when the kernel doesn't say: MemFree would understate it
     swap_total = info.get("SwapTotal", 0)
     rss = None
     try:
@@ -213,7 +213,16 @@ async def database_size() -> Optional[int]:
     try:
         return await asyncio.wait_for(asyncio.shield(task), SIZE_WAIT)
     except asyncio.TimeoutError:
+        task.add_done_callback(_retrieve)  # a failure after this wait is read here, not left unretrieved
         return _size["value"]
+    except Exception as e:  # noqa: BLE001 - a size that can't be read is a null size, not a broken database part
+        logger.error(f"Could not read the database size ({type(e).__name__})")
+        return _size["value"]
+
+
+def _retrieve(task: "asyncio.Future") -> None:
+    if not task.cancelled() and task.exception() is not None:
+        logger.error(f"Could not read the database size ({type(task.exception()).__name__})")
 
 
 async def database() -> dict:

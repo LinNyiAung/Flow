@@ -1597,6 +1597,12 @@ def _walk_keys(value):
             yield from _walk_keys(v)
 
 
+def _alembic_head():
+    """The newest revision in backend/alembic, read from Alembic's own script directory."""
+    from alembic.script import ScriptDirectory
+    return ScriptDirectory(os.path.join(stubenv.BACKEND, "alembic")).get_heads()[0]
+
+
 def _health_route(c, sh, mod_h, adm_h):
     for role, h in (("moderator", mod_h), ("admin", adm_h)):
         r = c.get(HEALTH_URL, headers=h)
@@ -1625,13 +1631,13 @@ def _health_route(c, sh, mod_h, adm_h):
         time.sleep(2)
         d = c.get(HEALTH_URL, headers=sh).json()["database"]
     check(d.get("ping_ms", -1) >= 0 and d.get("size_bytes", 0) > 0 and d.get("connections", 0) >= 1
-          and d.get("migration_ok") is True and d.get("migration_db") == d.get("migration_code") == "f9b4c7d2e6a8",
+          and d.get("migration_ok") is True and d.get("migration_db") == d.get("migration_code") == _alembic_head(),
           "health: the database answers, is sized and its migration matches the code", str(d))
     k = b["disk"]
     check(isinstance(k, dict) and k["total"] > k["used"] > 0 and 0 <= k["pct"] <= 100
           and k["tone"] in ("fine", "watch", "problem"), "health: the disk reading", str(k))
     m = b["memory"]
-    check(m is None or (m["total"] > 0 and m["tone"] in ("fine", "watch", "problem")),
+    check(m is None or (m["total"] > 0 and m["tone"] in ("fine", "watch", "problem", None)),
           "health: memory is null or a reading", str(m))
     ld = b["load"]
     check(ld is None or {"one", "five", "cpus"} <= set(ld), "health: load is null or a reading", str(ld))
@@ -1678,6 +1684,11 @@ def _health_things(c, sh):
         after = c.get(HEALTH_URL, headers=sh).json()["things"]["broadcasts_missed_24h"]
         check(after == before + 1, "health: a broadcast missed an hour ago is counted, one from a week ago is not",
               str((before, after)))
+        failed0 = c.get(HEALTH_URL, headers=sh).json()["things"]["jobs_failed_24h"]
+        db.sql("INSERT INTO job_runs (id, job_id, started_at, finished_at, status) VALUES (%s, %s, now(), now(), 'failed')",
+               uuid.uuid4().hex, _test_job_id())
+        failed1 = c.get(HEALTH_URL, headers=sh).json()["things"]["jobs_failed_24h"]
+        check(failed1 == failed0, "health: jobs_failed_24h counts catalogue jobs only", str((failed0, failed1)))
     finally:
         db.sql("DELETE FROM broadcasts WHERE id = ANY(%s)", ids)
 
@@ -1732,13 +1743,33 @@ def _health_cap_hits():
             user = {"_id": "e2e-cap-" + uuid.uuid4().hex[:8]}
             now = datetime.now(UTC)
             n0 = quota.cap_hits_today(now)
-            hit = await quota._at_cost_cap(user, "free", now)
+            # the read-only checks (the admin's views, scheduled AI gates) never count
+            viewed = await quota.over_cost_cap(user, now)
+            viewed_family = await quota.family_over_cost_cap(user, "e2e-no-book", now)
+            n_view = quota.cap_hits_today(now)
+            # a refused request counts, once per person per day
+            from plans.access import PlanError
+            refused = []
+            for _ in range(2):
+                try:
+                    await quota.require_under_cost_cap(user, "chat", now=now)
+                except PlanError as e:
+                    refused.append(e)
             n1 = quota.cap_hits_today(now)
-            again = await quota._at_cost_cap(user, "free", now)
+            try:
+                async with quota.use(user, "chat"):
+                    pass
+            except PlanError as e:
+                refused.append(e)
             n2 = quota.cap_hits_today(now)
+            hit = viewed and viewed_family and n_view == n0 and len(refused) == 3
+            again = True
             old = {"2000-01-01": {"x"}}
             quota._cap_hits.update(old)
-            await quota._at_cost_cap({"_id": "e2e-cap-other"}, "free", now)
+            try:
+                await quota.require_under_cost_cap({"_id": "e2e-cap-other"}, "chat", now=now)
+            except PlanError:
+                pass
             kept = set(quota._cap_hits)
             return hit, again, n0, n1, n2, kept
         finally:
@@ -1748,11 +1779,100 @@ def _health_cap_hits():
     except Exception as e:  # noqa: BLE001
         check(False, "health: the cost cap hits run in-process", repr(e)[:300])
         return
-    check(hit is True and again is True and n1 == n0 + 1 and n2 == n1,
-          "health: a person over the cost cap counts once a day, however often they are stopped",
-          str((hit, again, n0, n1, n2)))
+    check(hit is True, "health: viewing a person over the cost cap changes no count; refusing three requests did",
+          str((hit, n0, n1, n2)))
+    check(n1 == n0 + 1 and n2 == n1,
+          "health: a person refused by the cost cap counts once a day, however often they are stopped",
+          str((n0, n1, n2)))
     check("2000-01-01" not in kept and len(kept) <= 2, "health: only today's and yesterday's cap hits are kept",
           str(kept))
+
+
+def _health_cap_view_http(c, sh, made):
+    """An admin opening the plan detail of a person over their cost cap doesn't count as 'stopped by the cap'."""
+    p = _person(c, made, "capview")
+    db.sql("INSERT INTO ai_usage (id, user_id, feature_type, provider, model_name, estimated_cost_usd) "
+           "VALUES (%s, %s, 'chat', 'claude', 'e2e', 100000)", uuid.uuid4().hex, p["id"])
+    try:
+        before = c.get(HEALTH_URL, headers=sh).json()["ai"]["cost_cap_hits_today"]
+        r = c.get(f"/api/admin/users/{p['id']}/usage", headers=sh)
+        capped = r.status_code == 200 and (r.json().get("month_spend_usd") or 0) >= (r.json().get("cost_cap_usd") or 1e9)
+        after = c.get(HEALTH_URL, headers=sh).json()["ai"]["cost_cap_hits_today"]
+        check(capped and after == before, "health: viewing a capped person's usage in the admin panel changes no count",
+              str((r.status_code, capped, before, after)))
+    finally:
+        db.sql("DELETE FROM ai_usage WHERE user_id = %s", p["id"])
+
+
+def _health_jobs_rule():
+    """One rule for a failing job (job_catalog.failing_from / failing_jobs), shared with the alert check."""
+    import job_catalog
+    jobs = {j.id: j for j in job_catalog.JOBS}
+    bad, ok = {"status": "failed"}, {"status": "ok"}
+    check(job_catalog.failing_from({"stale_devices": [bad]}) == [(jobs["stale_devices"], bad)],
+          "health: a job with alert_after 1 is failing on one bad finished run")
+    check(job_catalog.failing_from({"due_broadcasts": [bad, bad]}) == [],
+          "health: a job with alert_after 3 is not failing on two bad runs")
+    check([j.id for j, _ in job_catalog.failing_from({"due_broadcasts": [bad, {"status": "problem"}, bad]})]
+          == ["due_broadcasts"], "health: three bad runs in a row make an alert_after 3 job failing")
+    check(job_catalog.failing_from({"due_broadcasts": [bad, ok, bad]}) == [],
+          "health: a good run in between ends the streak")
+    check(job_catalog.failing_from({"e2e-not-a-job": [bad], "gone": [bad]}) == [],
+          "health: a job that isn't in the catalogue is never failing")
+
+    async def go():
+        from sql import job_runs
+        now = datetime.now(UTC)
+        job = _test_job_id()
+        await job_runs.insert_finished(job, now - timedelta(minutes=3), "ok", "x")
+        await job_runs.insert_finished(job, now - timedelta(minutes=2), "failed", "x")
+        rid = uuid.uuid4().hex  # a newer run still in progress
+        await job_runs.start(rid, job, now - timedelta(minutes=1), "schedule", None)
+        await job_runs.insert_finished(job, now - timedelta(seconds=30), "skipped", "x")
+        got = await job_runs.recent_finished([job, "e2e-none"], 3)
+        listed = [j.id for j, _ in await job_catalog.failing_jobs()]
+        return [r["status"] for r in got.get(job, [])], list(got), listed
+    statuses, keys, listed = _backend_async(go)
+    check(statuses == ["failed", "ok"] and len(keys) == 1,
+          "health: recent_finished() gives the newest finished runs, skipping running and skipped ones", str((statuses, keys)))
+    check(not any(j.startswith("e2e-") for j in listed),
+          "health: failing_jobs() only looks at catalogue jobs (a failed test job id is ignored)", str(listed))
+
+
+def _health_memory_and_size_in_process():
+    import io
+    import server_info
+    import health_routes
+    real_open = open
+    fake = "MemTotal: 1000 kB\nMemFree: 10 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"  # no MemAvailable
+
+    def fake_open(path, *a, **k):
+        return io.StringIO(fake) if path == "/proc/meminfo" else real_open(path, *a, **k)
+    server_info.open = fake_open
+    try:
+        reading = server_info.memory()
+        shown = health_routes._memory()
+    finally:
+        del server_info.open
+    check(reading is not None and reading["available"] is None and shown["tone"] is None,
+          "health: with no MemAvailable the memory is unknown, never a false problem", str((reading, shown)))
+
+    async def go():
+        real_read = server_info._read_size
+
+        async def broken():
+            raise RuntimeError("postgresql://u:SECRET@h/db")
+        server_info._read_size = broken
+        server_info._size.update(value=None, at=0.0, task=None)
+        try:
+            return await server_info.database()
+        finally:
+            server_info._read_size = real_read
+            server_info._size.update(value=None, at=0.0, task=None)
+    got = _backend_async(go)
+    check(got.get("size_bytes") is None and got.get("ping_ms", -1) >= 0 and got.get("migration_ok") is True
+          and "SECRET" not in json.dumps(got),
+          "health: a failing size query only nulls size_bytes; the rest of the database part answers", str(got))
 
 
 def _health_parts_in_process(sid):
@@ -1833,13 +1953,20 @@ def section_health():
         _health_route(c, sh, mod_h, adm_h)
         _health_things(c, sh)
         _health_ai_route(c, sh)
-        for fn, args in ((_health_in_process, ()), (_health_cap_hits, ()), (_health_parts_in_process, (sid,))):
+        made = []
+        try:
+            _health_cap_view_http(c, sh, made)
+        finally:
+            _cleanup(made, [])
+        for fn, args in ((_health_in_process, ()), (_health_cap_hits, ()), (_health_jobs_rule, ()),
+                         (_health_memory_and_size_in_process, ()), (_health_parts_in_process, (sid,))):
             try:
                 fn(*args)
             except Exception as e:  # noqa: BLE001
                 check(False, f"health: {fn.__name__} runs", repr(e)[:300])
     finally:
         db.sql("DELETE FROM broadcasts WHERE created_by_email = %s", "ops-health@example.com")
+        db.sql("DELETE FROM job_runs WHERE job_id LIKE %s", "e2e-%")
         _cleanup([], made_admins)
 
 

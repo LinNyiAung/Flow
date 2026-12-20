@@ -118,3 +118,23 @@ def describe_for(job_id: str, retval: Any) -> Tuple[str, int]:
     except Exception:  # noqa: BLE001 - a describer must never stop the run from being recorded
         logger.exception(f"Could not describe a run of {job_id}")
         return DONE
+
+
+async def failing_jobs() -> List[Tuple[CatalogJob, Dict[str, Any]]]:
+    """The catalogue jobs whose newest `alert_after` finished runs all failed or reported problems, each with its
+    latest run. The one rule for "this job is failing": Server health counts these, and the alert check (Task 6)
+    raises `job_failed` for these. Uncatalogued job ids are never looked at; a running, skipped, missed or interrupted
+    run is not a finished run, so it can neither hide a failure nor make one."""
+    from sql import job_runs
+    need = max(job.alert_after for job in JOBS)
+    return failing_from(await job_runs.recent_finished([job.id for job in JOBS], need))
+
+
+def failing_from(finished: Dict[str, List[Dict[str, Any]]]) -> List[Tuple[CatalogJob, Dict[str, Any]]]:
+    """failing_jobs() on runs already read: {job id: its finished runs, newest first}."""
+    out = []
+    for job in JOBS:
+        runs = (finished.get(job.id) or [])[:job.alert_after]
+        if len(runs) == job.alert_after and all(r.get("status") in ("failed", "problem") for r in runs):
+            out.append((job, runs[0]))
+    return out

@@ -11,7 +11,7 @@ every other status (running, skipped, missed, interrupted).
 """
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import case, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -109,3 +109,16 @@ async def local_failures_since(since: datetime) -> Dict[str, int]:
 async def prune(before: datetime) -> int:
     """Delete the runs started before `before`; how many."""
     return await execute(delete(jr).where(jr.c.started_at < before))
+
+async def recent_finished(job_ids: Sequence[str], limit: int) -> Dict[str, List[Dict[str, Any]]]:
+    """For each of `job_ids`, its newest `limit` runs that ran to an end (ok, problem, failed), newest first. Running,
+    skipped, missed and interrupted runs are not counted. Jobs with none are left out."""
+    ranked = (select(jr, func.row_number().over(partition_by=jr.c.job_id,
+                                                  order_by=(jr.c.started_at.desc(), jr.c.id)).label("rn"))
+              .where(jr.c.job_id.in_(tuple(job_ids)), jr.c.status.in_(TIMED)).subquery())
+    rows = await fetch_all(select(ranked).where(ranked.c.rn <= limit).order_by(ranked.c.job_id, ranked.c.rn))
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        row.pop("rn", None)
+        out.setdefault(row["job_id"], []).append(_row(row))
+    return out

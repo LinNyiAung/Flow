@@ -18,6 +18,7 @@ from apscheduler.schedulers.base import STATE_RUNNING
 from fastapi import APIRouter, Depends
 
 import email_service
+import job_catalog
 import scheduler
 import server_info
 from admin_utils import require_super_admin
@@ -85,8 +86,7 @@ async def _scheduler() -> Dict[str, Any]:
         if run.get("finished_at") is not None and run.get("status") in ("ok", "problem"):
             heartbeat = run["finished_at"]
             break
-    latest = await job_runs.latest_per_job()
-    failing = sum(1 for run in latest.values() if run.get("status") in ("failed", "problem"))
+    failing = len(await job_catalog.failing_jobs())  # the same rule the alert check uses
     return {"running": running, "minute_job_last_at": _ts(heartbeat), "jobs_failing": failing}
 
 
@@ -104,7 +104,8 @@ async def _things() -> Dict[str, Any]:
     stuck = await custom_insights_db.count_pending_older_than(now - STUCK_AFTER)
     counts = await job_runs.counts_since(now - DAY)
     return {"broadcasts_missed_24h": broken.get("missed", 0), "broadcasts_failed_24h": broken.get("failed", 0),
-            "reports_stuck": stuck, "jobs_failed_24h": sum(c.get("failed", 0) for c in counts.values())}
+            "reports_stuck": stuck, "jobs_failed_24h": sum(c.get("failed", 0) for job_id, c in counts.items()
+                                   if job_catalog.by_id(job_id) is not None)}
 
 
 def _disk() -> Optional[Dict[str, Any]]:
@@ -116,23 +117,25 @@ def _memory() -> Optional[Dict[str, Any]]:
     reading = server_info.memory()
     if reading is None:
         return None
+    if reading["available"] is None:  # unknown, not a problem
+        return {**reading, "tone": None}
     return {**reading, "tone": server_info.tone("memory", reading["available"] / reading["total"])}
 
 
 @router.get("")
 async def get_health(current_admin: dict = Depends(require_super_admin)):
-    server, database, sched, ai, things = await asyncio.gather(
+    server, database, sched, ai, things, disk, memory, load, email, telegram = await asyncio.gather(
         _part("server", _server, DB_TIMEOUT),
         _part("database", server_info.database, DB_TIMEOUT),
         _part("scheduler", _scheduler, DB_TIMEOUT),
         _part("ai", _ai, DB_TIMEOUT),
         _part("things", _things, DB_TIMEOUT),
+        _sync_part("disk", _disk),
+        _sync_part("memory", _memory),
+        _sync_part("load", server_info.load),
+        _sync_part("email", _email),
+        _sync_part("telegram", telegram_view),
     )
-    disk = await _sync_part("disk", _disk)
-    memory = await _sync_part("memory", _memory)
-    load = await _sync_part("load", server_info.load)
-    email = await _sync_part("email", _email)
-    telegram = await _sync_part("telegram", telegram_view)
     return {"server": server, "database": database, "disk": disk, "memory": memory, "load": load,
             "scheduler": sched, "email": email, "telegram": telegram, "ai": ai, "things": things,
             "checked_at": datetime.now(timezone.utc).isoformat()}
