@@ -1468,7 +1468,7 @@ def _expected_period(month):
     return mp.to_period([mp.month_figures(month, current, pay, ai, bills, rates)])
 
 
-def _perplan_route(c, sh):
+def _perplan_route(c, sh, sid):
     r = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-02"})
     body = r.json() if r.status_code == 200 else {}
     check(r.status_code == 200 and set(body) == {"month", "so_far", "at", "rate", "rows", "unlinked", "totals"},
@@ -1514,15 +1514,32 @@ def _perplan_route(c, sh):
     check((tot3.get("money_in_mmk"), tot3.get("ai_cost_usd"), tot3.get("profit_mmk"))
           == (want3["money_in_mmk"], want3["ai_cost_usd"], want3["profit_mmk"]),
           "perplan: March 2004's totals equal to_period too", f"{tot3} vs {want3}")
-    rid = None
-    db.sql("DELETE FROM exchange_rates WHERE from_month = '2005-06-01'")
+    _perplan_later_rate(c, sh, sid, body)
+
+
+def _perplan_later_rate(c, sh, sid, body):
+    """A 2005 rate saved through POST /rates (in a 2005 month with no rate yet, so only this check's rate row and change
+    row are made, and both are deleted by id) leaves the 2004-02 answer identical."""
+    taken = {r["m"] for r in db.sql("SELECT to_char(from_month, 'YYYY-MM') AS m FROM exchange_rates "
+                                    "WHERE from_month >= %s AND from_month < %s", *RATE_YEAR)}
+    free = [m for m in (f"2005-{k:02d}" for k in range(12, 0, -1)) if m not in taken]
+    check(bool(free), "perplan: set-up: a 2005 month has no rate yet", str(sorted(taken)))
+    if not free:
+        return
+    month, rid, again = free[0], None, None
     try:
-        rid = _rate_sql("2005-06-01", 9999)
+        r = c.post(RATES_URL, headers=sh, json={"mmk_per_usd": 9999, "from_month": month})
+        rid = r.json().get("id") if r.status_code == 200 else None
+        check(rid is not None, f"perplan: set-up: a {month} rate is saved", f"{r.status_code} {r.text[:200]}")
         again = c.get(PER_PLAN_URL, headers=sh, params={"month": "2004-02"}).json()
     finally:
+        changes = [x["id"] for x in db.sql("SELECT id FROM exchange_rate_changes WHERE from_month = %s AND admin_id = %s",
+                                           month + "-01", sid)]
+        for cid in changes:
+            db.sql("DELETE FROM exchange_rate_changes WHERE id = %s", cid)
         if rid:
             db.sql("DELETE FROM exchange_rates WHERE id = %s", rid)
-    check(again == body, "perplan: setting a 2005-06 rate leaves the 2004-02 answer identical",
+    check(again == body, f"perplan: setting a {month} rate leaves the 2004-02 answer identical",
           f"{str(again)[:300]} vs {str(body)[:300]}")
 
 
@@ -1598,7 +1615,7 @@ def section_perplan():
         except Exception as e:  # noqa: BLE001
             check(False, "perplan: people_by_plan_at runs", repr(e)[:300])
         P = _perplan_seed(c, made, families)
-        steps = [lambda: _perplan_route(c, sh), _perplan_pure, lambda: _perplan_roles(c, sh, mod_h, adm_h)]
+        steps = [lambda: _perplan_route(c, sh, sid), _perplan_pure, lambda: _perplan_roles(c, sh, mod_h, adm_h)]
         if before is not None:
             steps.insert(0, lambda: _perplan_readers(before, P))
         for step in steps:

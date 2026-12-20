@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import case, cast, delete, desc, func, insert, nullsfirst, select, true, update, Date
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from money_per_plan import ROWS as PER_PLAN_ROWS  # pure (no database): no import cycle
 from sql import users as users_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.growth import covers
@@ -93,9 +94,6 @@ async def ai_cost_by_month() -> Dict[date, Any]:
 
 
 # ------------------------------------------------------------------------------- profit per plan (spec section 4, R11)
-PER_PLAN_ROWS = ("free", "trial", "plus", "pro")
-
-
 def _plan_at(person_id, at):
     """Lateral subquery: the plan and source of the period of `person_id` covering the instant `at` (the latest started
     when more than one does); no row when none does."""
@@ -134,14 +132,13 @@ async def money_in_by_plan(start: datetime, end: datetime) -> Dict[str, int]:
 
 async def ai_cost_by_plan(start: datetime, end: datetime) -> Dict[str, Decimal]:
     """{free, trial, plus, pro, unlinked}: dollars of the AI calls in [start, end), each under the plan its person had
-    at the moment of the call; a family book's call (no person) under its active owner's plan at that moment (R11,
-    ruling 5); a call with neither a person nor an owner is unlinked. Held accounts keep their cost (money never drops
-    rows)."""
+    at the moment of the call; a family book's call (no person) under its active owner's plan at that moment (R11);
+    a call with neither a person nor an owner is unlinked. Held accounts keep their cost (money never drops rows)."""
     owner = (select(family_members.c.user_id)
              .select_from(books.join(family_members, family_members.c.family_id == books.c.family_id))
              .where(books.c.id == ai_usage.c.book_id, family_members.c.role == "owner",
                     family_members.c.status == "active", family_members.c.user_id.is_not(None))
-             .limit(1).scalar_subquery())
+             .order_by(family_members.c.id).limit(1).scalar_subquery())
     calls = (select(ai_usage.c.created_at, ai_usage.c.estimated_cost_usd.label("usd"),
                     func.coalesce(ai_usage.c.user_id, owner).label("who"))
              .where(ai_usage.c.created_at >= start, ai_usage.c.created_at < end).subquery("calls"))
