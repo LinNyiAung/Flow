@@ -14,7 +14,7 @@ import growth
 from sql import users as users_db
 from sql.db import fetch_all, fetch_one
 from sql.tables import books, budgets, chat_messages, chat_sessions, goals, transactions, users
-from sql.trends import _day_of, _start_instant
+from sql.trends import day_of, start_instant
 
 
 def _cohort(start: datetime, end: datetime):
@@ -26,11 +26,11 @@ def _cohort(start: datetime, end: datetime):
 def _active_pairs_for(user_ids_subquery, since: datetime, until: Optional[datetime] = None):
     """Subquery of the distinct (user_id, Yangon day, instant) of activity of the people `user_ids_subquery` selects,
     from `since` up to `until` (open-ended when None). The sql/trends.py definition restricted to a cohort."""
-    tx = (select(books.c.person_id.label("user_id"), _day_of(transactions.c.created_at).label("day"),
+    tx = (select(books.c.person_id.label("user_id"), day_of(transactions.c.created_at).label("day"),
                  transactions.c.created_at.label("happened"))
           .select_from(transactions.join(books, books.c.id == transactions.c.book_id))
           .where(books.c.person_id.in_(user_ids_subquery), transactions.c.created_at >= since))
-    chat = (select(chat_sessions.c.user_id.label("user_id"), _day_of(chat_messages.c.timestamp).label("day"),
+    chat = (select(chat_sessions.c.user_id.label("user_id"), day_of(chat_messages.c.timestamp).label("day"),
                    chat_messages.c.timestamp.label("happened"))
             .select_from(chat_messages.join(chat_sessions, chat_sessions.c.id == chat_messages.c.session_id))
             .where(chat_sessions.c.user_id.in_(user_ids_subquery), chat_messages.c.timestamp >= since,
@@ -102,7 +102,7 @@ async def week_groups(starts: List[date], now: datetime) -> List[Dict]:
     A share is None until growth.week_share_ready says everyone has finished that week (and for a group of nobody)."""
     out = []
     for monday in starts:
-        start, end = _start_instant(monday), _start_instant(monday + timedelta(days=7))
+        start, end = start_instant(monday), start_instant(monday + timedelta(days=7))
         cohort = _cohort(start, end)
         people = (await fetch_one(select(func.count().label("n")).select_from(cohort)))["n"]
         shares: List[Optional[float]] = [None] * 4

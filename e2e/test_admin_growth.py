@@ -537,6 +537,55 @@ def _funnel_march(c, sh, people):
           str(_steps(body)))
 
 
+def _funnel_edges(c, sh, made, families):
+    """May 2002: the upper edges of the windows and the family book. H: entries on 2 days of week 1 and a third on day
+    8 (not active_week1). I: only later entry on day 29 (not after 30). J: only later entry exactly at day 30 (counted).
+    K: an entry, 3 entries and a budget in a family book only (counts for nothing)."""
+    at = _yangon(2002, 5, 6)
+    h, i, j, k = (_person(c, made, label) for label in ("fh2", "fi2", "fj2", "fk2"))
+    for p in (h, i, j, k):
+        _backdate_user(p["id"], at)
+    _entry(c, h, at + timedelta(hours=1))
+    _entry(c, h, at + timedelta(days=1))
+    _entry(c, h, at + timedelta(days=8))               # day 8: outside week 1
+    _entry(c, i, at + timedelta(hours=1))
+    _entry(c, i, at + timedelta(days=29))              # day 29: not yet 30 days
+    _entry(c, j, at + timedelta(days=30))              # exactly 30 days: counts
+    from plan_fixture import set_plan_sql
+    set_plan_sql(k["id"], "plus", datetime.now(UTC) + timedelta(days=5))  # a family needs Plus
+    r = c.post("/api/family", headers=k["h"], json={"name": PREFIX + "family"})
+    fam = ((r.json() if r.status_code == 200 else {}).get("family") or {}).get("id")
+    check(fam is not None, "funnel: set-up: K creates a family", f"{r.status_code} {r.text[:200]}")
+    if fam is None:
+        return
+    families.append(fam)
+    fh = {**k["h"], "X-Book": "family"}
+    for d in (1, 2, 3):
+        local = (at + timedelta(days=d)).astimezone(YANGON).replace(tzinfo=None)
+        r = c.post("/api/transactions", headers=fh, json={
+            "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries", "amount": 1000,
+            "currency": "mmk", "date": local.isoformat(timespec="seconds"), "description": PREFIX + "family entry"})
+        check(r.status_code == 200, "funnel: set-up: a family entry is added", f"{r.status_code} {r.text[:200]}")
+        if r.status_code == 200:
+            db.sql("UPDATE transactions SET created_at = %s WHERE id = %s", at + timedelta(days=d), r.json()["id"])
+    r = c.post("/api/budgets", headers=fh, json={
+        "name": PREFIX + "family budget", "period": "monthly", "start_date": "2002-05-01", "currency": "mmk",
+        "total_budget": 100000, "category_budgets": [{"main_category": "Food & Daily Living", "allocated_amount": 100000}]})
+    check(r.status_code == 200, "funnel: set-up: a family budget is added", f"{r.status_code} {r.text[:200]}")
+    db.sql("UPDATE budgets SET created_at = %s WHERE book_id IN (SELECT id FROM books WHERE family_id = %s)", at, fam)
+    in_family = db.sql("SELECT (SELECT count(*) FROM transactions WHERE book_id IN (SELECT id FROM books WHERE family_id = %s)) "
+                       "AS t, (SELECT count(*) FROM budgets WHERE book_id IN (SELECT id FROM books WHERE family_id = %s)) "
+                       "AS b", fam, fam)[0]
+    check(in_family["t"] == 3 and in_family["b"] == 1, "funnel: set-up: the family entries and budget are in the "
+                                                        "family book", str(in_family))
+    r = c.get(FUNNEL_URL, headers=sh, params={"month": "2002-05"})
+    body = r.json() if r.status_code == 200 else {}
+    check(_steps(body) == {"signed_up": (4, 4), "verified": (4, 4), "first_entry": (3, 4), "budget_or_goal": (0, 4),
+                           "active_week1": (0, 4), "active_after_30": (1, 4)},
+          "funnel: day 8 is outside week 1, day 29 is not 30 days, exactly day 30 counts, and a family book's "
+          "entries and budget count for nothing", str(_steps(body)))
+
+
 def _funnel_held(c, sh, people):
     a = people["A"]["id"]
     db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", a)
@@ -654,14 +703,15 @@ def _funnel_csv(c, sh, sid):
 def section_funnel():
     import httpx
     c = httpx.Client(base_url=BASE, timeout=60)
-    made, made_admins = [], []
+    made, made_admins, families = [], [], []
     try:
         sh, sid = _admin(c, "super_admin")
         mod_h, mid = _admin(c, "moderator")
         adm_h, aid = _admin(c, "admin")
         made_admins += [sid, mid, aid]
         people = _funnel_people(c, made)
-        for step in (lambda: _funnel_march(c, sh, people), lambda: _funnel_held(c, sh, people),
+        for step in (lambda: _funnel_march(c, sh, people), lambda: _funnel_edges(c, sh, made, families),
+                     lambda: _funnel_held(c, sh, people),
                      lambda: _funnel_timed(c, sh, made), lambda: _funnel_roles(c, sh, mod_h, adm_h),
                      lambda: _funnel_csv(c, sh, sid)):
             try:
@@ -669,6 +719,8 @@ def section_funnel():
             except Exception as e:  # noqa: BLE001
                 check(False, "funnel: a step runs", repr(e)[:300])
     finally:
+        for f in families:
+            db.sql("DELETE FROM families WHERE id = %s", f)
         _cleanup(made, made_admins)
 
 

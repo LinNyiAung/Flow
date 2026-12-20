@@ -13,7 +13,7 @@ from money_periods import add_months, month_start_of
 from tz_utils import DEFAULT_APP_TIMEZONE
 
 _ZONE = ZoneInfo(DEFAULT_APP_TIMEZONE)
-_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+_MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 
 
 def last_full_month(now: datetime) -> date:
