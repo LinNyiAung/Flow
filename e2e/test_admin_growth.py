@@ -939,6 +939,22 @@ def _renewals_same_end(c, sh):
           "renewals: June's month before is May with its 4 due", str(body.get("renewal_previous")))
 
 
+def _renewals_must_reach_past(c, sh, made):
+    """October 2003, rule (a) of `renews` on its own: a later paid period that starts inside the early window but ends
+    BEFORE p's end does not renew p. p is a plain expired period (not replaced), so rule (b) (same_end_change) cannot
+    be what keeps it lapsed, and q ends in September so it is not itself up for renewal in October. If rule (a)
+    (`q.ends_at IS NULL OR q.ends_at > p.ends_at`) were dropped, q would count as p's renewal: due 1, renewed 1."""
+    y = _yangon
+    who = _person(c, made, "rp10")
+    _backdate_user(who["id"], y(2002, 12, 5))
+    _closed(who["id"], "plus", "admin", y(2003, 8, 1), y(2003, 10, 2))               # p: ends 2 October, nothing replaces it
+    _closed(who["id"], "pro", "admin", y(2003, 9, 20), y(2003, 9, 30))               # q: starts in the early window, ends before p's end
+    body = c.get(RENEWALS_URL, headers=sh, params={"month": "2003-10"}).json()
+    check(body.get("renewal") == {"due": 1, "renewed": 0, "waiting": 0, "lapsed": 1, "rate": 0.0},
+          "renewals: a paid period that starts in the early window but ends before the old end is not a renewal "
+          "(rule a on its own: due 1, lapsed 1)", str(body.get("renewal")))
+
+
 def _renewals_waiting():
     """In-process with `now` two days after P7's end: P7 is waiting (in the grace), P2's grace has run out."""
     from month_query import month_bounds
@@ -1005,7 +1021,8 @@ def section_renewals():
         made_admins += [sid, mid, aid]
         P = _renewal_people(c, made)
         T = _trial_people(c, made)
-        for step in (lambda: _renewals_may(c, sh), lambda: _renewals_same_end(c, sh), _renewals_waiting,
+        for step in (lambda: _renewals_may(c, sh), lambda: _renewals_same_end(c, sh),
+                     lambda: _renewals_must_reach_past(c, sh, made), _renewals_waiting,
                      lambda: _renewals_held(c, sh, P, T),
                      lambda: _renewals_roles(c, sh, mod_h, adm_h)):
             try:
@@ -1788,7 +1805,7 @@ def _book_file(c, sh, sid, P, pays):
 
 
 def _book_pure():
-    import bookkeeping
+    import money_bookkeeping as bookkeeping
     import money_periods as mp
     month, current = date(2004, 2, 1), mp.month_start_of(datetime.now(UTC))
     pays = [{"id": "aaaaaaaa-1", "plan": "plus", "months": 1, "amount_mmk": 0, "list_price_mmk": None,
