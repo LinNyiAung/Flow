@@ -328,6 +328,33 @@ export const getAiUsageStats = (token, start, signal) =>
 export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });
 export const getAdminLogFilters = (token) => apiRequest('/api/admin/logs/filters', { token });
 
+// ─── Background jobs, server health and mail (super admin) ────────────────────
+/**
+ * { server: { started_at, commit, scheduler_running }, jobs: [{ id, name, schedule, run_now, running, next_run_at,
+ * last_run, runs_24h, failed_24h }], local_jobs: [{ id, name, time, day, done_24h, failed_24h }] }. `last_run` is
+ * { id, job_id, started_at, finished_at, status, trigger, triggered_by, summary, problems, duration_ms, error } or null.
+ */
+export const getJobs = (token, signal) => apiRequest('/api/admin/jobs', { token, signal });
+
+/** Newest first. Resolves to { items: [run] } (limit 1-100); 404 detail {code: 'job_not_found'}. */
+export const getJobRuns = (token, id, limit = 24, signal) =>
+  apiRequest(`/api/admin/jobs/${enc(id)}/runs`, { token, params: { limit }, signal });
+
+/** 202 { started: true }; 404 job_not_found; 409 job_not_runnable | job_running; 503 scheduler_off (all detail {code, message}). */
+export const runJobNow = (token, id) => apiRequest(`/api/admin/jobs/${enc(id)}/run`, { token, method: 'POST' });
+
+/**
+ * Every part on its own; a part that failed is { error: 'unavailable' }. { server, database, disk, memory (null where
+ * the server has no /proc; its tone may be null), load, scheduler, email, telegram, ai, things, checked_at }.
+ */
+export const getHealth = (token, signal) => apiRequest('/api/admin/health', { token, signal });
+
+/** { configured, host, port, security, username, from, password_set, tls_verify, warnings, using_fallback, stats }. Never the password. */
+export const getMailSettings = (token, signal) => apiRequest('/api/admin/mail', { token, signal });
+
+/** Sends one email to the signed-in admin. Resolves to { sent: true, to }; 429 detail {code: 'test_email_too_soon'}; 502 detail {code: 'mail_failed', error}. */
+export const sendTestEmail = (token) => apiRequest('/api/admin/mail/test', { token, method: 'POST' });
+
 // ─── Person actions (user detail modal) ───────────────────────────────────────
 const userPath = (id, tail) => `/api/admin/users/${enc(id)}/${tail}`;
 
