@@ -2946,7 +2946,10 @@ def _alerts_put_survives_close_failure(sid):
     admin = {"_id": sid, "email": row["email"], "role": "super_admin"}
     saved = alert_rules.close_switched_off
 
+    calls = []
+
     async def broken(cfg):
+        calls.append(1)
         raise RuntimeError("e2e close failed")
     alert_rules.close_switched_off = broken
     db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
@@ -2966,6 +2969,7 @@ def _alerts_put_survives_close_failure(sid):
             val = json.loads(val)
         on = ((val or {}).get("rules") or {}).get("ai_provider_failing", {}).get("on")
         new_logs = len(_logs_of(sid, "alert_settings_changed")) - logs_before
+        check(len(calls) == 1, "alerts: the save did try the quiet close (the failing close ran once)", str(calls))
         check(err is None and isinstance(res, dict) and "rules" in res and on is False and new_logs == 1,
               "alerts: saving settings survives a failed quiet close (saved, logged, answered)",
               str((err, sorted(res) if isinstance(res, dict) else res, on, new_logs)))
@@ -2976,7 +2980,7 @@ def _alerts_put_survives_close_failure(sid):
 
 
 def _alerts_many():
-    jobs =[_alert_job(1) for _ in range(11)]
+    jobs = [_alert_job(1) for _ in range(11)]
     for job in jobs:
         _run_row(job.id, "failed", 4)
     start = _outbox_len()
