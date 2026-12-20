@@ -86,6 +86,20 @@ JOBS: List[CatalogJob] = [
 
 _BY_ID: Dict[str, CatalogJob] = {job.id: job for job in JOBS}
 
+# The plain names of the daily jobs run for each person or book (local_jobs.LOCAL_JOBS), for the "People's local jobs"
+# card; a local job missing here shows its id.
+LOCAL_NAMES: Dict[str, str] = {
+    "goal_deadline_reminders": "Goal deadline reminders",
+    "budget_ending_reminders": "Budget ending reminders",
+    "payment_reminders": "Payment reminders",
+    "unusual_spending": "Unusual spending check",
+    "budget_now_active": "Budget now active notices",
+    "budget_rollovers": "Self-renewing budgets",
+    "recurring_transactions": "Repeating entries",
+    "weekly_insights": "Weekly insight",
+    "monthly_insights": "Monthly insight",
+}
+
 
 def by_id(job_id: str) -> Optional[CatalogJob]:
     return _BY_ID.get(job_id)

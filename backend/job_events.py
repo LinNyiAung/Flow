@@ -53,14 +53,40 @@ class _Run:
     start_task: Optional["asyncio.Task[bool]"] = None
 
 
+MANUAL_WAIT = 120.0  # seconds a Run now request waits for its submission before it is dropped
+
 _manual: Dict[str, str] = {}  # job id -> the admin id of a Run now not yet submitted
+_manual_at: Dict[str, float] = {}  # job id -> time.monotonic() of that request
 _current: Dict[str, _Run] = {}  # job id -> its run in progress
 _pending: Set["asyncio.Task[Any]"] = set()
 
 
 def request_manual(job_id: str, admin_id: str) -> None:
-    """The next submission of `job_id` is a Run now by `admin_id` (call before moving its next run to now)."""
+    """The next submission of `job_id` is a Run now by `admin_id` (call before moving its next run to now). The
+    request is used up by that submission, dropped when the scheduler skips or misses the run, and ignored once it
+    is MANUAL_WAIT old (then the next run is recorded as scheduled)."""
     _manual[job_id] = admin_id
+    _manual_at[job_id] = time.monotonic()
+
+
+def manual_pending(job_id: str) -> bool:
+    """True while a Run now of `job_id` was asked for and its run has not been submitted yet (at most MANUAL_WAIT)."""
+    asked = _manual_at.get(job_id)
+    return job_id in _manual and asked is not None and time.monotonic() - asked < MANUAL_WAIT
+
+
+def cancel_manual(job_id: str) -> None:
+    """Drop a Run now request of `job_id` (moving its run failed)."""
+    _manual.pop(job_id, None)
+    _manual_at.pop(job_id, None)
+
+
+def _take_manual(job_id: str) -> Optional[str]:
+    """The admin id of a live Run now request of `job_id`, used up; None when there is none (or it is too old)."""
+    live = manual_pending(job_id)
+    admin_id = _manual.get(job_id)
+    cancel_manual(job_id)
+    return admin_id if live else None
 
 
 def running(job_id: str) -> bool:
@@ -94,15 +120,17 @@ def _handle(event: Any) -> None:
     code, job_id = event.code, event.job_id
     now = datetime.now(timezone.utc)
     if code == EVENT_JOB_SUBMITTED:
-        admin_id = _manual.pop(job_id, None)
+        admin_id = _take_manual(job_id)
         run = _Run(uuid.uuid4().hex, now, time.monotonic(), "manual" if admin_id else "schedule", admin_id)
         run.start_task = _spawn(_guard(job_runs.start(run.id, job_id, now, run.trigger, admin_id), "start", job_id))
         _current[job_id] = run
     elif code == EVENT_JOB_MAX_INSTANCES:
+        cancel_manual(job_id)  # a Run now the scheduler skipped: the next scheduled run is not a manual one
         _spawn(_guard(job_runs.insert_finished(job_id, now, "skipped", SKIPPED_SUMMARY), "skipped", job_id))
     elif code in (EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED):
         run = _current.pop(job_id, None)
         if code == EVENT_JOB_MISSED:
+            cancel_manual(job_id)  # a missed Run now is not carried over to the next scheduled run
             status, summary, problems, error, detail = "missed", MISSED_SUMMARY, 0, None, None
         elif code == EVENT_JOB_ERROR:
             status, summary, problems = "failed", FAILED_SUMMARY, 0

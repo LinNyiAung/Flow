@@ -5,6 +5,10 @@ Sections (named on the command line, all by default):
     checks; submitted / executed / error / manual / max instances / missed events; a failing record write never
     raises; the catalogue's describers and that it matches the scheduler's jobs; the local tick's failures
     (TickResult); runs cut by a restart; the tidy job; and the stub's own every-minute job recorded end to end.
+  jobs -- the Background jobs routes (super admin only): the job list with each job's last run, next run and 24 h
+    counts, the server facts and the people's local jobs; a job's runs; Run now (202, recorded manual with the admin,
+    logged, the schedule resumes; refused 409 for the purge and the insight tick, while running or already asked; 404
+    for an unknown job; 503 with no scheduler). Run now is exercised live only on tidy_records and due_broadcasts.
   clean -- no throwaway users, admins, test job records or alert rows are left; keep this section last.
 
 Nothing here races the stub's own scheduler: the listener and the tick are driven in-process with test-only job ids
@@ -567,6 +571,390 @@ def section_records():
         _cleanup(made_users, [])
 
 
+# ------------------------------------------------------------------------------------------------------------ jobs
+JOBS_URL = "/api/admin/jobs"
+NOT_RUNNABLE = ("purge_held_accounts", "local_insights_tick")
+
+
+def _iso(value):
+    """An answer's ISO time as an aware datetime (None when missing or unreadable)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else None
+
+
+def _jobs_roles(c, mod_h, adm_h):
+    for role, h in (("moderator", mod_h), ("admin", adm_h)):
+        r1 = c.get(JOBS_URL, headers=h)
+        r2 = c.get(f"{JOBS_URL}/tidy_records/runs", headers=h)
+        r3 = c.post(f"{JOBS_URL}/tidy_records/run", headers=h)
+        check(r1.status_code == 403 and r2.status_code == 403 and r3.status_code == 403,
+              f"jobs: a {role} is refused 403 on the list, the runs and Run now",
+              str((r1.status_code, r2.status_code, r3.status_code)))
+    r1 = c.get(JOBS_URL)
+    r2 = c.get(f"{JOBS_URL}/tidy_records/runs")
+    r3 = c.post(f"{JOBS_URL}/tidy_records/run")
+    check(all(r.status_code in (401, 403) for r in (r1, r2, r3)),
+          "jobs: no token is refused on the list, the runs and Run now",
+          str((r1.status_code, r2.status_code, r3.status_code)))
+
+
+def _jobs_list(c, sh):
+    import job_catalog
+    deadline = time.monotonic() + 75
+    while True:  # right after a fresh stub start the every-minute job may not have run yet
+        r = c.get(JOBS_URL, headers=sh)
+        body = r.json() if r.status_code == 200 else {}
+        jobs = {j.get("id"): j for j in body.get("jobs") or []}
+        if r.status_code != 200 or (jobs.get("due_broadcasts") or {}).get("last_run") or time.monotonic() > deadline:
+            break
+        time.sleep(3)
+    check(r.status_code == 200, "jobs: a super admin reads the job list", f"{r.status_code} {r.text[:200]}")
+    if r.status_code != 200:
+        return
+    listed = [j.get("id") for j in body.get("jobs") or []]
+    cat = {j.id: j for j in job_catalog.JOBS}
+    check(sorted(listed) == sorted(cat) and len(listed) == len(set(listed)),
+          "jobs: every catalogue job is listed once", str(listed))
+    check(all(jobs[i].get("name") == cat[i].name and jobs[i].get("schedule") == cat[i].schedule
+              for i in cat if i in jobs),
+          "jobs: each job carries the catalogue's name and schedule")
+    keys = {"id", "name", "schedule", "run_now", "running", "next_run_at", "last_run", "runs_24h", "failed_24h"}
+    check(all(keys <= set(j) for j in jobs.values()), "jobs: each job has the spec's fields",
+          str([sorted(j) for j in jobs.values()][:1]))
+    check(all(isinstance(j.get("runs_24h"), int) and isinstance(j.get("failed_24h"), int)
+              and isinstance(j.get("running"), bool) for j in jobs.values()),
+          "jobs: runs_24h and failed_24h are counts, running a yes/no")
+    now = datetime.now(UTC)
+    bc = jobs.get("due_broadcasts") or {}
+    last = bc.get("last_run") or {}
+    check(last.get("status") in ("ok", "running"),
+          "jobs: due_broadcasts' last run is ok or running", str(last)[:300])
+    lkeys = {"id", "started_at", "finished_at", "status", "trigger", "summary", "problems", "duration_ms", "error"}
+    check(lkeys <= set(last), "jobs: last_run has the spec's fields", str(sorted(last)))
+    nxt = _iso(bc.get("next_run_at"))
+    check(nxt is not None and -5 <= (nxt - now).total_seconds() <= 70,
+          "jobs: due_broadcasts' next run is within 70 s", str(bc.get("next_run_at")))
+    nxt = _iso((jobs.get("local_jobs_tick") or {}).get("next_run_at"))
+    check(nxt is not None and -5 <= (nxt - now).total_seconds() <= 15 * 60 + 5,
+          "jobs: local_jobs_tick's next run is within 15 minutes",
+          str((jobs.get("local_jobs_tick") or {}).get("next_run_at")))
+    check(all((jobs.get(i) or {}).get("run_now") is False for i in NOT_RUNNABLE)
+          and (jobs.get("tidy_records") or {}).get("run_now") is True
+          and all((jobs.get(i) or {}).get("run_now") is True for i in cat if i not in NOT_RUNNABLE),
+          "jobs: Run now is offered for every job but the purge and the insight tick",
+          str({i: (jobs.get(i) or {}).get("run_now") for i in cat}))
+
+    server = body.get("server") or {}
+    check(isinstance(server.get("commit"), str) and server.get("commit")
+          and server.get("scheduler_running") is True and _iso(server.get("started_at")) is not None,
+          "jobs: server has the commit, a start time and the scheduler running", str(server))
+
+    local = body.get("local_jobs") or []
+    by_id = {row.get("id"): row for row in local}
+    t = c.get("/api/admin/tunables", headers=sh).json().get("settings") or []
+    setting = {s["key"]: s["value"] for s in t}
+    reminders = setting.get("reminders_time")
+    check(len(local) == 9 and len(by_id) == 9, "jobs: local_jobs has 9 rows", str([row.get("id") for row in local]))
+    check(all(by_id.get(i, {}).get("time") == reminders for i in
+              ("goal_deadline_reminders", "budget_ending_reminders", "payment_reminders", "budget_now_active"))
+          and isinstance(reminders, str) and len(reminders) == 5,
+          "jobs: the reminder rows show the reminders_time setting as HH:MM",
+          f"{reminders} {[by_id.get(i, {}).get('time') for i in ('goal_deadline_reminders', 'budget_now_active')]}")
+    check(by_id.get("unusual_spending", {}).get("time") == setting.get("unusual_spending_time")
+          and by_id.get("budget_rollovers", {}).get("time") == "00:30"
+          and by_id.get("recurring_transactions", {}).get("time") == "06:00",
+          "jobs: unusual spending follows its setting; rollovers 00:30 and repeats 06:00 are fixed",
+          str({i: by_id.get(i, {}).get("time") for i in ("unusual_spending", "budget_rollovers",
+                                                           "recurring_transactions")}))
+    check(by_id.get("weekly_insights", {}).get("day") == "Monday"
+          and by_id.get("monthly_insights", {}).get("day") == "1st"
+          and by_id.get("payment_reminders", {}).get("day") is None
+          and by_id.get("weekly_insights", {}).get("time") == setting.get("weekly_report_time"),
+          "jobs: the weekly insight reads Monday, the monthly the 1st, daily jobs no day",
+          str({i: (by_id.get(i, {}).get("day"), by_id.get(i, {}).get("time"))
+               for i in ("weekly_insights", "monthly_insights", "payment_reminders")}))
+    check(all(isinstance(row.get("name"), str) and row.get("name") and isinstance(row.get("done_24h"), int)
+              and isinstance(row.get("failed_24h"), int) for row in local),
+          "jobs: each local job has a name and done / failed counts for 24 h", str(local[:2]))
+
+
+def _jobs_local_counts(c, sh):
+    """done_24h counts local_job_runs rows done in the last 24 h; failed_24h sums the ticks' detail.failed."""
+    def counts():
+        rows = (c.get(JOBS_URL, headers=sh).json().get("local_jobs") or [])
+        return {row["id"]: (row["done_24h"], row["failed_24h"]) for row in rows}
+    before = counts()
+    subject = f"e2e-{uuid.uuid4().hex[:8]}"
+    today = datetime.now(UTC).date()
+    db.sql("INSERT INTO local_job_runs (job, subject_id, local_date, claimed_at, done_at) "
+           "VALUES ('payment_reminders', %s, %s, now(), now()), ('payment_reminders', %s, %s, now(), NULL), "
+           "('payment_reminders', %s, %s, now() - interval '2 days', now() - interval '2 days')",
+           subject, today, subject + "b", today, subject + "c", today - timedelta(days=2))
+    run_id = uuid.uuid4().hex
+    db.sql("INSERT INTO job_runs (id, job_id, started_at, finished_at, status, detail) "
+           "VALUES (%s, 'local_jobs_tick', now(), now(), 'problem', %s::jsonb)",
+           run_id, json.dumps({"ran": {"payment_reminders": 0}, "failed": {"payment_reminders": 2}}))
+    try:
+        after = counts()
+        b, a = before.get("payment_reminders", (0, 0)), after.get("payment_reminders", (0, 0))
+        # The two reads are a moment apart; only ours (one done today, 2 failures) changes the figures.
+        check(a[0] - b[0] == 1 and a[1] - b[1] >= 2,
+              "jobs: done_24h counts a run done today (not an unfinished or 2-day-old one); failed_24h adds the "
+              "ticks' failures", f"before {b} after {a}")
+    finally:
+        db.sql("DELETE FROM local_job_runs WHERE subject_id LIKE %s", subject + "%")
+        db.sql("DELETE FROM job_runs WHERE id = %s", run_id)
+
+
+def _jobs_runs(c, sh):
+    r = c.get(f"{JOBS_URL}/tidy_records/runs?limit=5", headers=sh)
+    items = r.json().get("items") if r.status_code == 200 else None
+    check(r.status_code == 200 and isinstance(items, list) and len(items) <= 5,
+          "jobs: GET /tidy_records/runs?limit=5 answers a list of at most 5", f"{r.status_code} {r.text[:200]}")
+    r = c.get(f"{JOBS_URL}/due_broadcasts/runs?limit=3", headers=sh)
+    items = r.json().get("items") if r.status_code == 200 else []
+    starts = [_iso(i.get("started_at")) for i in items]
+    check(r.status_code == 200 and 1 <= len(items) <= 3 and all(starts)
+          and starts == sorted(starts, reverse=True) and all(i.get("job_id") == "due_broadcasts" for i in items),
+          "jobs: a job's runs come newest first", str(items)[:300])
+    r = c.get(f"{JOBS_URL}/nope/runs", headers=sh)
+    check(r.status_code == 404 and _code(r) == "job_not_found", "jobs: runs of an unknown job -> 404 job_not_found",
+          f"{r.status_code} {r.text[:200]}")
+    r0 = c.get(f"{JOBS_URL}/tidy_records/runs?limit=0", headers=sh)
+    r1 = c.get(f"{JOBS_URL}/tidy_records/runs?limit=101", headers=sh)
+    check(r0.status_code == 422 and r1.status_code == 422, "jobs: limit 0 and 101 -> 422",
+          str((r0.status_code, r1.status_code)))
+
+
+def _jobs_refused(c, sh, sid):
+    for job_id in NOT_RUNNABLE:
+        r = c.post(f"{JOBS_URL}/{job_id}/run", headers=sh)
+        check(r.status_code == 409 and _code(r) == "job_not_runnable",
+              f"jobs: Run now of {job_id} -> 409 job_not_runnable", f"{r.status_code} {r.text[:200]}")
+    r = c.post(f"{JOBS_URL}/nope/run", headers=sh)
+    check(r.status_code == 404 and _code(r) == "job_not_found", "jobs: Run now of an unknown job -> 404",
+          f"{r.status_code} {r.text[:200]}")
+    manual = db.sql("SELECT 1 FROM job_runs WHERE job_id = ANY(%s) AND trigger = 'manual'", list(NOT_RUNNABLE))
+    logs = db.sql("SELECT 1 FROM admin_action_logs WHERE admin_id = %s AND action = 'job_run_now'", sid)
+    check(not manual and not logs, "jobs: a refused Run now runs nothing and logs nothing", str((manual, logs)))
+
+
+def _wait_manual(job_id, sid, began, seconds=30):
+    deadline = time.monotonic() + seconds
+    rows = []
+    while time.monotonic() < deadline:
+        rows = db.sql("SELECT * FROM job_runs WHERE job_id = %s AND trigger = 'manual' AND started_at >= %s "
+                      "AND status <> 'running' ORDER BY started_at DESC", job_id, began)
+        if rows:
+            break
+        time.sleep(1)
+    return rows
+
+
+def _jobs_run_now(c, sh, sid):
+    began = datetime.now(UTC) - timedelta(seconds=1)
+    r = c.post(f"{JOBS_URL}/tidy_records/run", headers=sh)
+    check(r.status_code == 202 and r.json() == {"started": True}, "jobs: Run now of tidy_records -> 202 started",
+          f"{r.status_code} {r.text[:200]}")
+    rows = _wait_manual("tidy_records", sid, began)
+    run = rows[0] if rows else {}
+    check(len(rows) == 1 and run.get("triggered_by") == sid and run.get("status") in ("ok", "problem")
+          and run.get("finished_at") is not None,
+          "jobs: the run is recorded within 30 s: trigger manual, by the super admin, finished",
+          str(rows)[:300])
+    logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'job_run_now'", sid)
+    check(len(logs) == 1 and logs[0]["details"] == "Tidy old job records and alerts",
+          "jobs: one job_run_now log row naming the job", str(logs))
+    body = c.get(JOBS_URL, headers=sh).json()
+    tidy = next((j for j in body.get("jobs") or [] if j.get("id") == "tidy_records"), {})
+    nxt = _iso(tidy.get("next_run_at"))
+    now_y = datetime.now(YANGON)
+    expect = now_y.replace(hour=3, minute=25, second=0, microsecond=0)
+    if expect <= now_y:
+        expect += timedelta(days=1)
+    check(nxt is not None and nxt == expect,
+          "jobs: after Run now tidy_records' next run is back at the next 03:25 Yangon",
+          f"{tidy.get('next_run_at')} vs {expect.isoformat()}")
+    lr = tidy.get("last_run") or {}
+    check(lr.get("trigger") == "manual" and lr.get("id") == run.get("id"),
+          "jobs: the list's last run of tidy_records is the manual one", str(lr)[:300])
+
+    began = datetime.now(UTC) - timedelta(seconds=1)
+    for _ in range(5):  # the every-minute job may be mid-run at this moment: then 409 job_running, try again
+        r = c.post(f"{JOBS_URL}/due_broadcasts/run", headers=sh)
+        if not (r.status_code == 409 and _code(r) == "job_running"):
+            break
+        time.sleep(1)
+    check(r.status_code == 202, "jobs: Run now of due_broadcasts -> 202", f"{r.status_code} {r.text[:200]}")
+    rows = _wait_manual("due_broadcasts", sid, began)
+    check(len(rows) >= 1 and rows[0].get("triggered_by") == sid,
+          "jobs: a manual run of due_broadcasts is recorded", str(rows)[:300])
+    body = c.get(JOBS_URL, headers=sh).json()
+    bc = next((j for j in body.get("jobs") or [] if j.get("id") == "due_broadcasts"), {})
+    nxt = _iso(bc.get("next_run_at"))
+    now = datetime.now(UTC)
+    check(nxt is not None and 0 <= (nxt - now).total_seconds() <= 61 and nxt.second == 0,
+          "jobs: due_broadcasts is back on its every-minute schedule afterwards", str(bc.get("next_run_at")))
+
+
+def _jobs_in_process():
+    from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
+    from fastapi import HTTPException
+    import job_events
+    import jobs_routes
+
+    class FakeJob:
+        def __init__(self, job_id):
+            self.id = job_id
+
+    class Fake:
+        def __init__(self, state=STATE_RUNNING, jobs=("tidy_records", "due_broadcasts", "purge_held_accounts"),
+                     fail=None):
+            self.state, self.jobs, self.fail, self.calls = state, set(jobs), fail, []
+
+        @property
+        def running(self):
+            return self.state != 0
+
+        def get_job(self, job_id):
+            return FakeJob(job_id) if job_id in self.jobs else None
+
+        def modify_job(self, job_id, **kw):
+            if self.fail:
+                raise self.fail
+            self.calls.append((job_id, kw))
+
+    admin = {"_id": "e2e-admin-run-now", "email": "e2e@example.com", "role": "super_admin"}
+
+    def refusal(job_id, sched):
+        try:
+            jobs_routes.run_now(job_id, admin, sched)
+        except HTTPException as e:
+            d = e.detail if isinstance(e.detail, dict) else {}
+            return e.status_code, d.get("code")
+        return None
+
+    orig_running = job_events.running
+    try:
+        fake = Fake()
+        job_events.running = lambda j: j == "tidy_records"
+        check(refusal("tidy_records", fake) == (409, "job_running") and not fake.calls,
+              "jobs: run_now while the listener has the job running -> 409 job_running, nothing moved",
+              str((refusal("tidy_records", fake), fake.calls)))
+    finally:
+        job_events.running = orig_running
+    check(refusal("tidy_records", None) == (503, "scheduler_off"), "jobs: run_now with no scheduler -> 503 scheduler_off",
+          str(refusal("tidy_records", None)))
+    paused = Fake(state=STATE_PAUSED)
+    check(refusal("tidy_records", paused) == (503, "scheduler_off") and not paused.calls,
+          "jobs: run_now with the scheduler paused -> 503 scheduler_off", str(refusal("tidy_records", paused)))
+    missing = Fake(jobs=())
+    check(refusal("tidy_records", missing) == (503, "scheduler_off") and not missing.calls,
+          "jobs: run_now of a catalogue job the scheduler doesn't have -> 503 scheduler_off")
+    fake = Fake()
+    check(refusal("purge_held_accounts", fake) == (409, "job_not_runnable")
+          and refusal("local_insights_tick", fake) == (409, "job_not_runnable")
+          and refusal("nope", fake) == (404, "job_not_found") and not fake.calls,
+          "jobs: run_now refuses the purge and the insight tick (409) and an unknown id (404), nothing moved",
+          str(fake.calls))
+    try:
+        fake = Fake()
+        first = refusal("due_broadcasts", fake)
+        call = fake.calls[0] if fake.calls else (None, {})
+        when = call[1].get("next_run_time")
+        check(first is None and len(fake.calls) == 1 and call[0] == "due_broadcasts" and set(call[1]) == {"next_run_time"}
+              and when is not None and when.tzinfo is not None
+              and abs((when - datetime.now(UTC)).total_seconds()) < 5,
+              "jobs: run_now of a runnable job moves its next run to now, once", str(fake.calls))
+        check(job_events.manual_pending("due_broadcasts"),
+              "jobs: run_now asks the listener to tag the next submission manual")
+        second = refusal("due_broadcasts", fake)
+        check(second == (409, "job_running") and len(fake.calls) == 1,
+              "jobs: a second Run now before the first run starts -> 409 job_running, not moved again",
+              str((second, fake.calls)))
+    finally:
+        job_events.cancel_manual("due_broadcasts")
+    check(not job_events.manual_pending("due_broadcasts"), "jobs: cancel_manual drops the request")
+    try:
+        job_events.request_manual("due_broadcasts", "e2e-admin-old")
+        job_events._manual_at["due_broadcasts"] -= job_events.MANUAL_WAIT + 1
+        check(not job_events.manual_pending("due_broadcasts"),
+              "jobs: a Run now request never picked up stops blocking after the wait")
+    finally:
+        job_events.cancel_manual("due_broadcasts")
+    from apscheduler.jobstores.base import JobLookupError
+    gone = Fake(fail=JobLookupError("due_broadcasts"))
+    check(refusal("due_broadcasts", gone) == (503, "scheduler_off")
+          and not job_events.manual_pending("due_broadcasts"),
+          "jobs: when moving the run fails -> 503 scheduler_off and the manual request is dropped",
+          str(refusal("due_broadcasts", gone)))
+    job_events.cancel_manual("due_broadcasts")
+
+
+def _jobs_max_instances_drops_manual():
+    """A Run now the scheduler skips (the job still runs) does not tag the next scheduled run as manual."""
+    jid = _test_job_id()
+
+    async def go():
+        import job_events
+        from apscheduler.events import (EVENT_JOB_EXECUTED, EVENT_JOB_MAX_INSTANCES, EVENT_JOB_SUBMITTED,
+                                        JobExecutionEvent, JobSubmissionEvent)
+        now = datetime.now(UTC)
+        job_events.request_manual(jid, "e2e-admin-skip")
+        job_events.on_event(JobSubmissionEvent(EVENT_JOB_MAX_INSTANCES, jid, "default", [now]))
+        pending = job_events.manual_pending(jid)
+        job_events.on_event(JobSubmissionEvent(EVENT_JOB_SUBMITTED, jid, "default", [now]))
+        job_events.on_event(JobExecutionEvent(EVENT_JOB_EXECUTED, jid, "default", now, retval=0))
+        await job_events.drain()
+        return pending
+
+    try:
+        pending = _backend_async(go)
+    except Exception as e:  # noqa: BLE001
+        check(False, "jobs: the listener runs in-process", repr(e)[:300])
+        return
+    rows = _runs_of(jid)  # both rows may carry the same clock reading: find the run by its status
+    ran = [r for r in rows if r["status"] == "ok"]
+    check(pending is False and sorted(r["status"] for r in rows) == ["ok", "skipped"]
+          and ran[0]["trigger"] == "schedule" and ran[0]["triggered_by"] is None,
+          "jobs: a skipped Run now drops its request; the next run is recorded as scheduled",
+          str((pending, [(r["status"], r["trigger"]) for r in rows])))
+
+
+def section_jobs():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        _jobs_roles(c, mod_h, adm_h)
+        r = c.get(JOBS_URL, headers=sh)
+        if r.status_code == 404:
+            check(False, "jobs: GET /api/admin/jobs exists", "404")
+        _jobs_list(c, sh)
+        _jobs_local_counts(c, sh)
+        _jobs_runs(c, sh)
+        _jobs_refused(c, sh, sid)
+        _jobs_run_now(c, sh, sid)
+        try:
+            _jobs_in_process()
+        except Exception as e:  # noqa: BLE001
+            check(False, "jobs: run_now and the listener's manual requests load in-process", repr(e)[:300])
+        _jobs_max_instances_drops_manual()
+    finally:
+        db.sql("DELETE FROM job_runs WHERE job_id LIKE %s", "e2e-%")
+        db.sql("DELETE FROM local_job_runs WHERE subject_id LIKE %s", "e2e-%")
+        _cleanup([], made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -582,7 +970,7 @@ def section_clean():
           f"users {n}, admins {m}, job_runs {j}, alert_events {a}, local_job_runs {k}")
 
 
-SECTIONS = {"records": section_records, "clean": section_clean}
+SECTIONS = {"records": section_records, "jobs": section_jobs, "clean": section_clean}
 
 
 def main():

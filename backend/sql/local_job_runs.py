@@ -5,8 +5,8 @@ local_date) before it runs the job, records done_at when the run finishes, and r
 so the next tick retries it. A claim never finished and older than STALE_AFTER was left by a process that died
 mid-run: a later tick that day claims it again (each job's own duplicate guards make a re-run safe).
 """
-from datetime import date, timedelta
-from typing import List, Optional, Set, Tuple
+from datetime import date, datetime, timedelta
+from typing import Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -55,6 +55,12 @@ async def claimed_since(first: date) -> Set[Tuple[str, str, date]]:
     rows = await fetch_all(select(r.c.job, r.c.subject_id, r.c.local_date)
                            .where(r.c.local_date >= first, ~_stale()))
     return {(row["job"], row["subject_id"], row["local_date"]) for row in rows}
+
+
+async def done_since(since: datetime) -> Dict[str, int]:
+    """{job: runs finished (done_at) since `since`} (the Background jobs page's "Done in 24 h")."""
+    rows = await fetch_all(select(r.c.job, func.count().label("n")).where(r.c.done_at >= since).group_by(r.c.job))
+    return {row["job"]: int(row["n"]) for row in rows}
 
 
 async def forget_before(first: date) -> int:
