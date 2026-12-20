@@ -203,6 +203,19 @@ async def startup_db_client():
         print(f"⚠️ Could not load the text overrides at startup ({type(e).__name__}); will retry")
     app.state.text_overrides_refresh = text_overrides.start_refresh_loop()
 
+    # Job records: runs still `running` from before this start were cut by the restart (marked before the scheduler
+    # starts, so no run of this process is touched); then this start is noted with its commit and migration.
+    started_at = datetime.now(UTC)
+    try:
+        from sql import job_runs as job_runs_db
+        interrupted = await job_runs_db.mark_interrupted(started_at)
+        if interrupted:
+            print(f"⚠️ {interrupted} scheduled job run(s) were cut by the restart; marked interrupted")
+    except Exception as e:
+        print(f"⚠️ Could not mark interrupted job runs at startup ({type(e).__name__})")
+    import server_info
+    await server_info.record_start(started_at)
+
     try:
         from scheduler import start_scheduler
         app.state.scheduler = start_scheduler()
@@ -228,6 +241,11 @@ async def shutdown_db_client():
     if hasattr(app.state, "scheduler"):
         app.state.scheduler.shutdown()
         print("🛑 Scheduler shut down successfully")
+    try:  # job records still being written (a run cut by this shutdown stays `running` until the next start marks it)
+        import job_events
+        await asyncio.wait_for(job_events.drain(), 5)
+    except Exception as e:
+        print(f"⚠️ Job records still being written at shutdown were left ({type(e).__name__})")
     from sql.db import dispose_engine
     await dispose_engine()
 

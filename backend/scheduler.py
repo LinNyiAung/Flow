@@ -1,18 +1,29 @@
 import logging
 from datetime import timezone
+from typing import Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler  # [CHANGED]
 from apscheduler.triggers.cron import CronTrigger
+import job_events
 from account_hold import purge_due
 from broadcast_service import run_due_broadcasts
 from custom_insights_service import fail_stuck_reports
 from local_jobs import DAILY_JOBS, INSIGHT_JOBS, run_due_local_jobs
 from subscription_service import expire_paid_plans, send_plan_renewal_reminders, send_trial_reminders
 from device_jobs import delete_stale_devices, send_sign_in_reminders
+from tidy import tidy_records
 from tz_utils import default_zone
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+_current: Optional[AsyncIOScheduler] = None
+
+
+def current() -> Optional[AsyncIOScheduler]:
+    """The scheduler start_scheduler made in this process (None before it ran)."""
+    return _current
+
 
 def start_scheduler():
     """Start the async scheduler for notifications"""
@@ -152,7 +163,26 @@ def start_scheduler():
         max_instances=1,
     )
 
+    # Delete job records older than 14 days, alert events resolved over 90 days ago and all but the newest 50 server
+    # starts, daily at 03:25 (default zone).
+    scheduler.add_job(
+        tidy_records,
+        trigger=CronTrigger(timezone=app_tz, hour=3, minute=25),
+        id="tidy_records",
+        name="Tidy old job records and alerts",
+        replace_existing=True,
+        misfire_grace_time=6 * 3600,
+        coalesce=True,
+        max_instances=1,
+    )
+
+    # Every run of every job above is recorded in job_runs by the scheduler's own events (job_events): no job function
+    # is wrapped, and a job added later is recorded too.
+    scheduler.add_listener(job_events.on_event, job_events.MASK)
+
     scheduler.start()
     logger.info(f"✅ Async Notification scheduler started (timezone: {app_tz})")
 
+    global _current
+    _current = scheduler
     return scheduler
