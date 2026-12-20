@@ -13,6 +13,17 @@ describe('pctText', () => {
     expect(pctText(0)).toBe('0%');
     expect(pctText(null)).toBe('—');
     expect(pctText(1)).toBe('100%');
+    expect(pctText(0.0996)).toBe('10%');
+    expect(pctText(0.0004)).toBe('0%');
+    expect(pctText(0.0006)).toBe('0.1%');
+  });
+});
+
+describe('big counts', () => {
+  it('get thousands separators', () => {
+    expect(notFinalText({ id: 'active_after_30', count: 1, counted: 100 }, 1320)).toBe('Not final: 1,220 joined less than 30 days ago');
+    const rows = funnelRows({ steps: [{ id: 'signed_up', count: 2000, counted: 2000 }, { id: 'verified', count: 700, counted: 2000 }] });
+    expect(rows[1].sub).toBe("1,300 haven't verified their email yet");
   });
 });
 

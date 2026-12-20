@@ -30,7 +30,8 @@ export const stepShare = (step) => {
 export const pctText = (share) => {
   if (share === null || share === undefined || Number.isNaN(share)) return '—';
   const pct = share * 100;
-  if (pct > 0 && pct < 10) return `${(Math.round(pct * 10) / 10).toFixed(1)}%`;
+  const tenths = Math.round(pct * 10) / 10;   // decide the bucket after rounding: 9.96 is "10%", 0.04 is "0%"
+  if (tenths > 0 && tenths < 10) return `${tenths.toFixed(1)}%`;
   return `${Math.round(pct)}%`;
 };
 
@@ -62,7 +63,7 @@ export const notFinalText = (step, signedUp) => {
   if (!days) return '';
   const waiting = Number(signedUp) - Number(step.counted);
   if (!(waiting > 0)) return '';
-  return `Not final: ${waiting} joined less than ${days} days ago`;
+  return `Not final: ${waiting.toLocaleString('en-US')} joined less than ${days} days ago`;
 };
 
 /** One row per step for FunnelBars: { id, label, count, share, sub }. */
@@ -73,7 +74,7 @@ export const funnelRows = (data) => {
     let sub = '';
     if (step.id === 'verified') {
       const missing = Number(step.counted) - Number(step.count);
-      if (missing > 0) sub = `${missing} haven't verified their email yet`;
+      if (missing > 0) sub = `${missing.toLocaleString('en-US')} haven't verified their email yet`;
     } else if (step.id === 'first_entry') {
       sub = medianText(data?.first_entry_median_minutes);
     } else {

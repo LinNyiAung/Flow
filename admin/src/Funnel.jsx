@@ -15,32 +15,16 @@ import {
 
 const stepOf = (data, id) => (data?.steps || []).find((s) => s.id === id);
 
-const LoadingBody = () => (
-  <div aria-busy="true" aria-label="Loading the funnel" className="flex flex-col gap-6">
-    <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-      {Array.from({ length: 4 }, (_, i) => (
-        <StatCard key={i} label={<Skeleton className="h-3 w-16" />} value={<Skeleton className="h-7 w-20" />} />
-      ))}
-    </div>
-    <Card title="From sign-up to a regular user">
-      {Array.from({ length: 6 }, (_, i) => (
-        <div key={i} className="flex flex-col gap-1.5">
-          <Skeleton className="h-3 w-2/5 max-w-[260px]" />
-          <Skeleton className="h-3.5 w-full" />
-        </div>
-      ))}
-    </Card>
-  </div>
-);
-
-/** One cell of the weekly table: the share on a jade shade, or a dash when the week has not finished for everyone. */
+/**
+ * One cell of the weekly table: the share, or a dash when the week has not finished for everyone. The jade shade is a
+ * frame around a card-coloured chip, so the number is ink on card in both themes whatever the shade (a text colour
+ * on the translucent jade itself can't be readable in light and dark).
+ */
 const ShareCell = ({ share }) => {
   if (share === null || share === undefined) return <span className="text-muted">{'\u2013'}</span>;
-  const shade = shareShade(share);
-  const dark = shade === 'bg-jade/50' || shade === 'bg-jade/70';
   return (
-    <span className={cx('inline-flex min-w-[52px] justify-center py-1.5 rounded-md font-bold', shade, dark ? 'text-on-jade' : 'text-ink')}>
-      {pctText(share)}
+    <span className={cx('inline-flex p-1 rounded-lg', shareShade(share))}>
+      <span className="inline-flex min-w-[52px] justify-center py-1 rounded-md bg-card text-ink font-bold">{pctText(share)}</span>
     </span>
   );
 };
@@ -53,12 +37,12 @@ const WeeklyCard = ({ weeks }) => (
       <DataTable minWidth={600} aria-label="Weekly groups">
         <thead>
           <tr>
-            <th className="!text-left">Joined week of</th>
-            <th className="!text-right">People</th>
-            <th className="!text-center">Week 1</th>
-            <th className="!text-center">Week 2</th>
-            <th className="!text-center">Week 3</th>
-            <th className="!text-center">Week 4</th>
+            <th scope="col" className="!text-left">Joined week of</th>
+            <th scope="col" className="!text-right">People</th>
+            <th scope="col" className="!text-center">Week 1</th>
+            <th scope="col" className="!text-center">Week 2</th>
+            <th scope="col" className="!text-center">Week 3</th>
+            <th scope="col" className="!text-center">Week 4</th>
           </tr>
         </thead>
         <tbody>
@@ -135,10 +119,14 @@ const Funnel = ({ token, adminRole }) => {
   const firstEntry = stepOf(data, 'first_entry');
   const after30 = stepOf(data, 'active_after_30');
   const after30Share = stepShare(after30);
-  const after30Change = after30Share === null
-    ? 'Not final yet'
-    : changeText(after30Share, stepShare(stepOf(data.previous, 'active_after_30')), prevName)
-      || (notFinalText(after30, signedUp) ? 'Not final yet' : '');
+  const ready = data !== null;
+  let after30Change = '';
+  if (ready && signedUp > 0) {
+    after30Change = after30Share === null
+      ? 'Not final yet'
+      : changeText(after30Share, stepShare(stepOf(data.previous, 'active_after_30')), prevName)
+        || (notFinalText(after30, signedUp) ? 'Not final yet' : '');
+  }
 
   return (
     <div className="animate-slideIn flex flex-col gap-6">
@@ -154,47 +142,58 @@ const Funnel = ({ token, adminRole }) => {
         )}
       />
 
-      {error ? (
-        <ErrorState title={error} onRetry={reload} />
-      ) : loading ? (
-        <LoadingBody />
-      ) : (
-        <>
-          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" aria-busy={loading ? 'true' : undefined}>
+        {ready ? (
+          <>
             <StatCard label="Signed up" value={signedUp.toLocaleString('en-US')} note={name} />
             <StatCard label="Verified" value={pctText(stepShare(verified))}
               note={changeText(stepShare(verified), stepShare(stepOf(data.previous, 'verified')), prevName)} />
             <StatCard label="First entry" value={pctText(stepShare(firstEntry))} note={signedUp > 0 ? 'Of everyone who signed up' : ''} />
             <StatCard label="Active after 30 days" value={pctText(after30Share)} note={after30Change} />
-          </div>
+          </>
+        ) : (
+          ['Signed up', 'Verified', 'First entry', 'Active after 30 days'].map((label) => (
+            <StatCard key={label} label={label} value={loading ? <Skeleton className="h-7 w-20" /> : '\u2014'} />
+          ))
+        )}
+      </div>
 
-          <div className="grid gap-4 grid-cols-1 lg:grid-cols-3 items-start">
-            <Card
-              className={drop ? 'lg:col-span-2' : 'lg:col-span-3'}
-              title="From sign-up to a regular user"
-              subtitle={`People who joined in ${name}, followed until today`}
-              actions={<Segmented label="Month" options={months} value={month} onChange={setMonth} />}
-            >
-              {signedUp === 0 ? (
-                <EmptyState icon={Users} title={`Nobody signed up in ${name}.`} />
-              ) : (
-                <FunnelBars rows={rows} ariaLabel={`From sign-up to a regular user, ${name}`} />
-              )}
-              <p className="m-0 text-xs font-medium text-muted leading-normal">Counts what still exists, of current accounts.</p>
-            </Card>
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-3 items-start">
+        <Card
+          className={drop ? 'lg:col-span-2' : 'lg:col-span-3'}
+          title="From sign-up to a regular user"
+          subtitle={`People who joined in ${name}, followed until today`}
+          actions={<Segmented label="Month" options={months} value={month} onChange={setMonth} />}
+        >
+          {error ? (
+            <ErrorState title={error} onRetry={reload} />
+          ) : loading ? (
+            <div aria-busy="true" aria-label="Loading the funnel" className="flex flex-col gap-4">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="flex flex-col gap-1.5">
+                  <Skeleton className="h-3 w-2/5 max-w-[260px]" />
+                  <Skeleton className="h-3.5 w-full" />
+                </div>
+              ))}
+            </div>
+          ) : signedUp === 0 ? (
+            <EmptyState icon={Users} title={`Nobody signed up in ${name}.`} />
+          ) : (
+            <FunnelBars rows={rows} ariaLabel={`From sign-up to a regular user, ${name}`} />
+          )}
+          {ready && <p className="m-0 text-xs font-medium text-muted leading-normal">Counts what still exists, of current accounts.</p>}
+        </Card>
 
-            {drop && (
-              <Card title="Biggest drop" actions={<Badge tone="gold">{drop.label}</Badge>}>
-                <p className="m-0 text-sm font-medium text-body leading-normal">
-                  <b className="text-ink">{pctText(drop.share)}</b> {drop.text}.
-                </p>
-              </Card>
-            )}
-          </div>
+        {drop && (
+          <Card title="Biggest drop" actions={<Badge tone="gold">{drop.label}</Badge>}>
+            <p className="m-0 text-sm font-medium text-body leading-normal">
+              <b className="text-ink">{pctText(drop.share)}</b> {drop.text}.
+            </p>
+          </Card>
+        )}
+      </div>
 
-          <WeeklyCard weeks={Array.isArray(data.weeks) ? data.weeks : []} />
-        </>
-      )}
+      {ready && <WeeklyCard weeks={Array.isArray(data.weeks) ? data.weeks : []} />}
     </div>
   );
 };
