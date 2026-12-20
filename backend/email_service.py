@@ -1,6 +1,7 @@
 import copy
 import os
 import smtplib
+import ssl
 import threading
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -35,62 +36,105 @@ def _env(name: str, strip: bool = True) -> Optional[str]:
     return value or None
 
 
-def mail_settings() -> Dict[str, Any]:
-    """The mail server settings in use: {host, port, security, username, password, from_addr, warnings, fallback}.
-    Each `fallback` flag is true when that value is today's default (unset, or unusable and replaced). No unencrypted
-    option (ruling R20): an unknown SMTP_SECURITY or a bad SMTP_PORT falls back with a warning naming the setting
-    (never its value)."""
-    warnings: List[str] = []
-    host = _env("SMTP_HOST")
+NEW_SETTINGS = ("SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM")
+REQUIRED_WITH_HOST = ("SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM")
+TLS_VERIFY_OFF = ("false", "0", "no")
+
+
+class MailSettingsIncomplete(Exception):
+    """SMTP_HOST is set but a setting it needs isn't: nothing is sent (the message names the settings, no value)."""
+
+
+def _join(names: List[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _port_and_security(warnings: List[str]) -> tuple:
+    """(port, port_fallback, security, security_fallback) from SMTP_PORT and SMTP_SECURITY. With no usable port the
+    security's own port is used (ssl 465, starttls 587; 587 when neither is set); with no usable security the port's
+    (465 ssl, else starttls)."""
+    raw_security = _env("SMTP_SECURITY")
+    chosen = raw_security.lower() if raw_security is not None and raw_security.lower() in SECURITIES else None
+    default_port = SSL_PORT if chosen == "ssl" else DEFAULT_PORT
     raw_port = _env("SMTP_PORT")
-    port, port_fallback = DEFAULT_PORT, True
+    port, port_fallback = default_port, True
     if raw_port is not None:
         try:
             number = int(raw_port)
         except ValueError:
-            warnings.append(f"SMTP_PORT isn't a number, so {DEFAULT_PORT} is used")
+            warnings.append(f"SMTP_PORT isn't a number, so {default_port} is used")
         else:
             if 1 <= number <= 65535:
                 port, port_fallback = number, False
             else:
-                warnings.append(f"SMTP_PORT isn't between 1 and 65535, so {DEFAULT_PORT} is used")
-    port_default = "ssl" if port == SSL_PORT else "starttls"
-    raw_security = _env("SMTP_SECURITY")
-    security, security_fallback = port_default, True
+                warnings.append(f"SMTP_PORT isn't between 1 and 65535, so {default_port} is used")
+    if chosen is not None:
+        return port, port_fallback, chosen, False
+    security = "ssl" if port == SSL_PORT else "starttls"
     if raw_security is not None:
-        if raw_security.lower() in SECURITIES:
-            security, security_fallback = raw_security.lower(), False
-        else:
-            shown = "SSL" if port_default == "ssl" else "STARTTLS"
-            warnings.append(f"SMTP_SECURITY isn't starttls or ssl, so {shown} is used")
-    username = _env("SMTP_USERNAME")
-    password = _env("SMTP_PASSWORD", strip=False)
-    from_addr = _env("EMAIL_FROM")
-    sender = _env("EMAIL_SENDER")
-    return {
-        "host": host or DEFAULT_HOST,
-        "port": port,
-        "security": security,
-        "username": username or sender,
-        "password": password if password is not None else _env("EMAIL_PASSWORD", strip=False),
-        "from_addr": from_addr or sender,
-        "warnings": warnings,
-        "fallback": {"host": host is None, "port": port_fallback, "security": security_fallback,
-                     "username": username is None, "password": password is None, "from": from_addr is None},
-    }
+        warnings.append(f"SMTP_SECURITY isn't starttls or ssl, so {security.upper()} is used")
+    return port, port_fallback, security, True
+
+
+def mail_settings() -> Dict[str, Any]:
+    """The mail server settings in use: {host, port, security, username, password, from_addr, tls_verify, missing,
+    warnings, fallback}.
+
+    All or nothing (controller ruling, Task 3 fix round 1): without SMTP_HOST every value is today's Gmail one
+    (smtp.gmail.com, 587, STARTTLS, EMAIL_SENDER / EMAIL_PASSWORD, From EMAIL_SENDER) and any other new setting is
+    ignored with a warning, so a new mailbox's password never goes to Gmail. With SMTP_HOST the login, password and
+    From come only from SMTP_USERNAME, SMTP_PASSWORD and EMAIL_FROM, never from the Gmail values, so the Gmail login
+    never goes to another host; one missing is listed in `missing`, warned about, and nothing is sent.
+
+    Each `fallback` flag is true when that value is today's default. No unencrypted option (ruling R20): an unknown
+    SMTP_SECURITY or a bad SMTP_PORT falls back with a warning naming the setting (never its value). The mail server's
+    certificate is checked unless SMTP_TLS_VERIFY is false / 0 / no (any case)."""
+    warnings: List[str] = []
+    tls_verify = (_env("SMTP_TLS_VERIFY") or "").lower() not in TLS_VERIFY_OFF
+    host = _env("SMTP_HOST")
+    missing: List[str] = []
+    if host is None:
+        ignored = [name for name in NEW_SETTINGS if _env(name, strip=name != "SMTP_PASSWORD") is not None]
+        if ignored:
+            warnings.append(f"{_join(ignored)} {'is' if len(ignored) == 1 else 'are'} set but SMTP_HOST isn't, "
+                            f"so {'it is' if len(ignored) == 1 else 'they are'} ignored and today's Gmail settings "
+                            f"are used")
+        sender = _env("EMAIL_SENDER")
+        if sender is None:
+            warnings.append("EMAIL_SENDER isn't set, so mail is sent without a login and without a From address")
+        result = {"host": DEFAULT_HOST, "port": DEFAULT_PORT, "security": "starttls", "username": sender,
+                  "password": _env("EMAIL_PASSWORD", strip=False), "from_addr": sender,
+                  "fallback": {key: True for key in ("host", "port", "security", "username", "password", "from")}}
+    else:
+        port, port_fallback, security, security_fallback = _port_and_security(warnings)
+        username, password = _env("SMTP_USERNAME"), _env("SMTP_PASSWORD", strip=False)
+        from_addr = _env("EMAIL_FROM")
+        missing = [name for name, value in zip(REQUIRED_WITH_HOST, (username, password, from_addr)) if value is None]
+        if missing:
+            warnings.append(f"SMTP_HOST is set but {_join(missing)} {'isn' if len(missing) == 1 else 'aren'}'t, "
+                            f"so no email can be sent")
+        result = {"host": host, "port": port, "security": security, "username": username, "password": password,
+                  "from_addr": from_addr,
+                  "fallback": {"host": False, "port": port_fallback, "security": security_fallback,
+                               "username": False, "password": False, "from": False}}
+    if not tls_verify:
+        warnings.append("SMTP_TLS_VERIFY is off, so the mail server's certificate isn't checked")
+    result.update({"tls_verify": tls_verify, "missing": missing, "warnings": warnings})
+    return result
 
 
 def public_mail_view() -> Dict[str, Any]:
     """The settings as the admin panel shows them: the password only as `password_set`."""
     s = mail_settings()
     return {
-        "configured": bool(s["host"] and s["from_addr"]),
+        "configured": bool(s["host"] and s["from_addr"]) and not s["missing"],
         "host": s["host"],
         "port": s["port"],
         "security": s["security"],
         "username": s["username"],
         "from": s["from_addr"],
         "password_set": bool(s["password"]),
+        "tls_verify": s["tls_verify"],
         "warnings": list(s["warnings"]),
         "using_fallback": dict(s["fallback"]),
     }
@@ -159,16 +203,21 @@ def _redacted(exc: BaseException) -> str:
 
 def _deliver(msg: EmailMessage, kind: str) -> None:
     """Sends `msg` through the configured mail server and counts it under `kind`; any failure is counted and
-    re-raised. SSL for `ssl`, else STARTTLS; a login when a username is set; a 20 s timeout."""
+    re-raised. SSL for `ssl`, else STARTTLS; a login when a username is set; a 20 s timeout; the certificate checked
+    (a default SSL context) unless SMTP_TLS_VERIFY turns it off. Refused before connecting (MailSettingsIncomplete)
+    when SMTP_HOST is set without a setting it needs."""
     s = mail_settings()
     try:
+        if s["missing"]:
+            raise MailSettingsIncomplete(f"not set: {', '.join(s['missing'])}")
+        tls = {"context": ssl.create_default_context()} if s["tls_verify"] else {}
         if s["security"] == "ssl":
-            server = smtplib.SMTP_SSL(s["host"], s["port"], timeout=SMTP_TIMEOUT)
+            server = smtplib.SMTP_SSL(s["host"], s["port"], timeout=SMTP_TIMEOUT, **tls)
         else:
             server = smtplib.SMTP(s["host"], s["port"], timeout=SMTP_TIMEOUT)
         with server:
             if s["security"] != "ssl":
-                server.starttls()
+                server.starttls(**tls)
             if s["username"]:
                 server.login(s["username"], s["password"])
             server.send_message(msg)
@@ -178,11 +227,18 @@ def _deliver(msg: EmailMessage, kind: str) -> None:
     _count(kind, None)
 
 
+def _set_from(msg: EmailMessage) -> None:
+    """The From header from the settings; none when there is no From address (EmailMessage would write "None")."""
+    from_addr = mail_settings()["from_addr"]
+    if from_addr:
+        msg['From'] = from_addr
+
+
 def send_plain_email(to: str, subject: str, text: str, html: Optional[str] = None, kind: str = "test") -> None:
     """A plain email (the test email, alerts, the daily summary) from the configured From; raises on a failure."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(subject)
-    msg['From'] = mail_settings()["from_addr"]
+    _set_from(msg)
     msg['To'] = to
     msg.set_content(text)
     if html:
@@ -384,7 +440,7 @@ def build_verification_email(receiver_email: str, verification_token: str) -> Em
     """The verification email: English then Myanmar texts, one button labelled "EN / MY", the link also printed as text."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(" / ".join(translate("email_verify_subject", lang) for lang in LANGS))
-    msg['From'] = mail_settings()["from_addr"]
+    _set_from(msg)
     msg['To'] = receiver_email
 
     query = urlencode({"email": receiver_email, "token": verification_token}, quote_via=quote)
@@ -422,7 +478,7 @@ def build_reset_email(receiver_email: str, otp: str, lang: str) -> EmailMessage:
     """The password-reset email in the person's language, with the code in its fixed box."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(translate("email_reset_subject", lang))
-    msg['From'] = mail_settings()["from_addr"]
+    _set_from(msg)
     msg['To'] = receiver_email
 
     heading = translate("email_reset_heading", lang)
@@ -441,7 +497,7 @@ def build_email_changed_email(old_email: str, lang: str) -> EmailMessage:
     """Tells the old address that support changed the sign-in email. It never names the new address."""
     msg = EmailMessage()
     msg['Subject'] = _one_line(translate("email_changed_subject", lang))
-    msg['From'] = mail_settings()["from_addr"]
+    _set_from(msg)
     msg['To'] = old_email
 
     heading = translate("email_changed_heading", lang)
@@ -498,7 +554,7 @@ def build_admin_reset_email(receiver_email: str, code: str) -> EmailMessage:
     """The admin-panel reset email: English only, same card and code box as build_reset_email."""
     msg = EmailMessage()
     msg['Subject'] = ADMIN_RESET_SUBJECT
-    msg['From'] = mail_settings()["from_addr"]
+    _set_from(msg)
     msg['To'] = receiver_email
 
     msg.set_content(f"{ADMIN_RESET_HEADING}\n\n{ADMIN_RESET_INTRO}\n\n    {code}\n\n{ADMIN_RESET_FOOTER}\n")

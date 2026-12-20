@@ -707,14 +707,22 @@ except Exception:
 import smtplib
 
 
+def _checks_certificate(context):
+    import ssl as _ssl
+    return (isinstance(context, _ssl.SSLContext) and context.verify_mode == _ssl.CERT_REQUIRED
+            and context.check_hostname)
+
+
 class StubSMTP:
     """Records each message sent as an `smtp` outbox line: `args` (To, Subject and the body) plus how it was sent --
-    host, port, ssl, starttls, login_user, password_set and timeout. The password itself is never recorded."""
+    host, port, ssl, starttls, login_user, password_set, timeout and tls_verify (an SSL context that checks the
+    certificate and host name was given to SMTP_SSL or starttls). The password itself is never recorded."""
     SSL = False
 
     def __init__(self, host="", port=0, *a, **k):
         self._host, self._port, self._timeout = host, port, k.get("timeout")
         self._starttls, self._login_user, self._password_set = False, None, False
+        self._tls_verify = self.SSL and _checks_certificate(k.get("context"))
 
     def __enter__(self):
         return self
@@ -724,6 +732,7 @@ class StubSMTP:
 
     def starttls(self, *a, **k):
         self._starttls = True
+        self._tls_verify = _checks_certificate(k.get("context"))
         return (220, b"ok")
 
     def login(self, user, password, *a, **k):
@@ -742,7 +751,7 @@ class StubSMTP:
                         parts.append(str(x)[:20000])
                 record("smtp", method=name, args=parts, host=self._host, port=self._port, ssl=self.SSL,
                        starttls=self._starttls, login_user=self._login_user, password_set=self._password_set,
-                       timeout=self._timeout)
+                       timeout=self._timeout, tls_verify=self._tls_verify)
             return (250, b"ok")
         return f
 

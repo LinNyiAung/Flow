@@ -6,8 +6,10 @@ The password is never in an answer: only `password_set`. A failed test answers t
 (email_service.error_text), never the server's message.
 
 POST /test is refused:
-- 429 too_soon: the same admin asked less than 60 s ago (in memory; a restart forgets it);
-- 502 mail_failed: the mail server refused or couldn't be reached.
+- 429 test_email_too_soon (not `too_soon`: the panel already has that code for another refusal): the same admin
+  asked less than 60 s ago (in memory; a restart forgets it);
+- 502 mail_failed: the mail server refused or couldn't be reached, or SMTP_HOST is set without a setting it needs
+  (error "MailSettingsIncomplete").
 It goes only to the caller's own admin address (ruling R26) and is logged `mail_test_sent` ("sent" / "failed: <class>").
 """
 import asyncio
@@ -55,7 +57,8 @@ async def send_test_email(current_admin: dict = Depends(require_super_admin)):
     last = _last_test.get(admin_id)
     if last is not None and now - last < TEST_GAP_S:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail={"code": "too_soon", "message": "Wait a minute before sending another test email"})
+                            detail={"code": "test_email_too_soon",
+                                    "message": "Wait a minute before sending another test email"})
     _last_test[admin_id] = now  # claimed before the send: a second press meanwhile is refused too
     text, html = _test_texts(email_service.public_mail_view())
     try:

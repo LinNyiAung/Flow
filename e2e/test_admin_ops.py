@@ -10,10 +10,12 @@ Sections (named on the command line, all by default):
     logged, the schedule resumes; refused 409 for the purge and the insight tick, while running or already asked; 404
     for an unknown job; 503 with no scheduler). Run now is exercised live only on tidy_records and due_broadcasts.
   mail -- mail sending from server settings (spec section 6): with nothing new set a reset code goes exactly as before
-    (smtp.gmail.com:587, STARTTLS, EMAIL_SENDER); the settings, their fallbacks and warnings, EMAIL_FROM on all four
-    emails, SSL on 465, the counters, and the password never in a view, a print or the outbox (in-process, the
-    environment changed and put back); the super-admin settings route and Send a test email (403 for other roles,
-    logged, 429 within a minute, 502 when the server refuses -- in-process).
+    (smtp.gmail.com:587, STARTTLS, EMAIL_SENDER); all or nothing: without SMTP_HOST the other new settings are
+    ignored, with it the login and From come only from the new settings and a missing one is warned about and sends
+    nothing; the port follows SMTP_SECURITY; the certificate check (SMTP_TLS_VERIFY); EMAIL_FROM on all four emails,
+    SSL on 465, the counters, and the password never in a view, a print or the outbox (in-process, the environment
+    changed and put back); the super-admin settings route and Send a test email (403 for other roles, logged, 429
+    test_email_too_soon within a minute, 502 when the server refuses -- in-process).
   health -- the Server health route (super admin only): server (commit, start, uptime, restarts newest first), database
     (ping, size, connections, migration matches the code), disk, memory, load, scheduler (heartbeat of the every-minute
     job), email, telegram placeholder, AI providers and cost cap hits, things that need a look; the tone thresholds;
@@ -1109,9 +1111,14 @@ def section_jobs():
 
 # ------------------------------------------------------------------------------------------------------------ mail
 MAIL_URL = "/api/admin/mail"
-MAIL_ENV = ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM")
+MAIL_ENV = ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM",
+            "SMTP_TLS_VERIFY")
 MAIL_SECRET = "e2e-smtp-SECRET-pw"
-SMTP_META = ("host", "port", "ssl", "starttls", "login_user", "password_set")
+NEW_FROM = "Toe Pwar <no-reply@example.com>"
+# A complete new mail server (all or nothing: with SMTP_HOST set, these three must be set too).
+HOSTED = {"SMTP_HOST": "mail.example.test", "SMTP_USERNAME": "box@example.test", "SMTP_PASSWORD": MAIL_SECRET,
+          "EMAIL_FROM": NEW_FROM}
+SMTP_META = ("host", "port", "ssl", "starttls", "login_user", "password_set", "tls_verify")
 TEST_SUBJECT = "Test email from Toe Pwar"
 
 
@@ -1169,8 +1176,9 @@ def _mail_reset_end_to_end(c, made):
     rec = lines[-1] if lines else {}
     meta = {k: rec.get(k) for k in SMTP_META}
     check(r.status_code == 200 and meta == {"host": "smtp.gmail.com", "port": 587, "ssl": False, "starttls": True,
-                                           "login_user": "e2e@localhost", "password_set": True},
-          "mail: with no new settings a reset code goes to smtp.gmail.com:587 by STARTTLS, logged in as EMAIL_SENDER",
+                                           "login_user": "e2e@localhost", "password_set": True, "tls_verify": True},
+          "mail: with no new settings a reset code goes to smtp.gmail.com:587 by STARTTLS (certificate checked), "
+          "logged in as EMAIL_SENDER",
           str((r.status_code, meta)))
     rest = json.dumps({k: v for k, v in rec.items() if k != "args"})
     check(bool(rec) and '"stub"' not in rest and "password" not in {k for k in rec if k != "password_set"},
@@ -1195,64 +1203,124 @@ def _mail_settings_in_process():
               and v.get("from") == "e2e@localhost" and "password" not in v,
               "mail: the public view says configured, password set, every value a fallback, and has no password",
               str(v))
-    with _MailEnv(SMTP_PORT="465"):
+    with _MailEnv(SMTP_PORT="465", SMTP_SECURITY="ssl", SMTP_USERNAME="box@example.test", SMTP_PASSWORD=MAIL_SECRET,
+                  EMAIL_FROM=NEW_FROM):
+        s = es.mail_settings()
+        w = " ".join(s["warnings"])
+        check(s["host"] == "smtp.gmail.com" and s["port"] == 587 and s["security"] == "starttls"
+              and s["username"] == "e2e@localhost" and s["password"] == "stub" and s["from_addr"] == "e2e@localhost"
+              and all(s["fallback"].values()) and len(s["warnings"]) == 1 and "SMTP_HOST" in w
+              and all(name in w for name in ("SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM"))
+              and "SECRET" not in w and "example" not in w,
+              "mail: without SMTP_HOST every other new setting is ignored (named in one warning, no value) and today's "
+              "Gmail values are used", str((s["host"], s["port"], s["username"], s["warnings"])))
+    with _MailEnv(**HOSTED):
+        s = es.mail_settings()
+        v = es.public_mail_view()
+        check(s["host"] == "mail.example.test" and s["port"] == 587 and s["security"] == "starttls"
+              and s["username"] == "box@example.test" and s["password"] == MAIL_SECRET and s["from_addr"] == NEW_FROM
+              and s["missing"] == [] and s["warnings"] == []
+              and s["fallback"] == {"host": False, "port": True, "security": True, "username": False,
+                                    "password": False, "from": False}
+              and v["configured"] is True and v["password_set"] is True and v["tls_verify"] is True,
+              "mail: a complete new server (host, username, password, From) is used as set",
+              str((s["host"], s["username"], s["from_addr"], s["missing"], s["warnings"], s["fallback"])))
+    with _MailEnv(**HOSTED, SMTP_PORT="465"):
         s = es.mail_settings()
         check(s["port"] == 465 and s["security"] == "ssl" and s["fallback"]["port"] is False and s["warnings"] == [],
               "mail: SMTP_PORT=465 -> SSL", str((s["port"], s["security"], s["fallback"], s["warnings"])))
-    with _MailEnv(SMTP_PORT="abc"):
+    with _MailEnv(**HOSTED, SMTP_SECURITY="ssl"):
+        s = es.mail_settings()
+        check(s["port"] == 465 and s["security"] == "ssl" and s["fallback"]["port"] is True and s["warnings"] == [],
+              "mail: SMTP_SECURITY=ssl with no port -> port 465", str((s["port"], s["security"], s["warnings"])))
+    with _MailEnv(**HOSTED, SMTP_SECURITY="starttls"):
+        s = es.mail_settings()
+        check(s["port"] == 587 and s["security"] == "starttls" and s["warnings"] == [],
+              "mail: SMTP_SECURITY=starttls with no port -> port 587", str((s["port"], s["security"], s["warnings"])))
+    with _MailEnv(**HOSTED, SMTP_PORT="abc"):
         s = es.mail_settings()
         check(s["port"] == 587 and s["security"] == "starttls" and len(s["warnings"]) == 1
               and "SMTP_PORT" in s["warnings"][0] and "abc" not in s["warnings"][0],
               "mail: SMTP_PORT=abc -> 587 and one warning naming SMTP_PORT (not its value)", str(s["warnings"]))
-    with _MailEnv(SMTP_PORT="70000"):
+    with _MailEnv(**HOSTED, SMTP_PORT="abc", SMTP_SECURITY="ssl"):
+        s = es.mail_settings()
+        check(s["port"] == 465 and s["security"] == "ssl" and len(s["warnings"]) == 1 and "465" in s["warnings"][0],
+              "mail: an unusable SMTP_PORT with SMTP_SECURITY=ssl -> 465 and a warning", str((s["port"], s["warnings"])))
+    with _MailEnv(**HOSTED, SMTP_PORT="70000"):
         s = es.mail_settings()
         check(s["port"] == 587 and len(s["warnings"]) == 1 and "SMTP_PORT" in s["warnings"][0],
               "mail: SMTP_PORT outside 1..65535 -> 587 and a warning", str((s["port"], s["warnings"])))
-    with _MailEnv(SMTP_SECURITY="none"):
+    with _MailEnv(**HOSTED, SMTP_SECURITY="none"):
         s = es.mail_settings()
         check(s["security"] == "starttls" and len(s["warnings"]) == 1 and "SMTP_SECURITY" in s["warnings"][0],
               "mail: SMTP_SECURITY=none -> the port's default (STARTTLS) and a warning", str((s["security"], s["warnings"])))
-    with _MailEnv(SMTP_SECURITY="plain", SMTP_PORT="465"):
+    with _MailEnv(**HOSTED, SMTP_SECURITY="plain", SMTP_PORT="465"):
         s = es.mail_settings()
         check(s["security"] == "ssl" and len(s["warnings"]) == 1,
               "mail: an unknown SMTP_SECURITY on port 465 -> SSL and a warning", str((s["security"], s["warnings"])))
-    with _MailEnv(SMTP_SECURITY="SSL", SMTP_PORT="2465"):
+    with _MailEnv(**HOSTED, SMTP_SECURITY="SSL", SMTP_PORT="2465"):
         s = es.mail_settings()
         check(s["security"] == "ssl" and s["port"] == 2465 and s["fallback"]["security"] is False and s["warnings"] == [],
               "mail: SMTP_SECURITY is read without regard to case and wins over the port", str((s["security"], s["port"])))
-    with _MailEnv(SMTP_HOST="mail.example.test", SMTP_USERNAME="box@example.test"):
+    with _MailEnv(**{**HOSTED, "SMTP_PASSWORD": None}):
         s = es.mail_settings()
-        check(s["host"] == "mail.example.test" and s["username"] == "box@example.test"
-              and s["fallback"]["host"] is False and s["fallback"]["username"] is False and s["fallback"]["from"] is True,
-              "mail: SMTP_HOST and SMTP_USERNAME are used when set", str((s["host"], s["username"], s["fallback"])))
-    sender = "Toe Pwar <no-reply@example.com>"
-    with _MailEnv(EMAIL_FROM=sender):
+        v = es.public_mail_view()
+        check(s["password"] is None and s["missing"] == ["SMTP_PASSWORD"] and len(s["warnings"]) == 1
+              and "SMTP_PASSWORD" in s["warnings"][0] and "SMTP_HOST" in s["warnings"][0]
+              and v["password_set"] is False and v["configured"] is False and v["using_fallback"]["password"] is False,
+              "mail: SMTP_HOST set without SMTP_PASSWORD -> a warning, not configured, the Gmail password not used",
+              str((s["missing"], s["warnings"], v["password_set"], v["configured"])))
+    with _MailEnv(**{**HOSTED, "EMAIL_FROM": None}):
+        s = es.mail_settings()
+        f = es.build_reset_email("a@example.com", "123456", "en")["From"]
+        check(s["from_addr"] is None and s["missing"] == ["EMAIL_FROM"] and "EMAIL_FROM" in " ".join(s["warnings"])
+              and f is None and es.public_mail_view()["configured"] is False,
+              "mail: SMTP_HOST set without EMAIL_FROM -> a warning, no From (not the Gmail address)",
+              str((s["from_addr"], s["missing"], s["warnings"], f)))
+    with _MailEnv(**{**HOSTED, "SMTP_USERNAME": None, "SMTP_PASSWORD": None}):
+        s = es.mail_settings()
+        check(s["username"] is None and s["password"] is None and s["missing"] == ["SMTP_USERNAME", "SMTP_PASSWORD"]
+              and "SMTP_USERNAME and SMTP_PASSWORD" in " ".join(s["warnings"]),
+              "mail: SMTP_HOST set without a login -> both named, the Gmail login not used",
+              str((s["username"], s["missing"], s["warnings"])))
+    with _MailEnv(**HOSTED):
         froms = [es.build_reset_email("a@example.com", "123456", "en")["From"],
                  es.build_verification_email("a@example.com", "tok")["From"],
                  es.build_email_changed_email("a@example.com", "en")["From"],
                  es.build_admin_reset_email("a@example.com", "123456")["From"]]
-        check(all(f == sender for f in froms) and es.mail_settings()["fallback"]["from"] is False,
-              "mail: EMAIL_FROM is the From of all four emails", str(froms))
-    with _MailEnv():
-        f = es.build_reset_email("a@example.com", "123456", "en")["From"]
-        check(f == "e2e@localhost", "mail: without EMAIL_FROM the From stays EMAIL_SENDER", str(f))
-    with _MailEnv(SMTP_PASSWORD=MAIL_SECRET):
+        check(all(f == NEW_FROM for f in froms), "mail: EMAIL_FROM is the From of all four emails", str(froms))
         s = es.mail_settings()
         v = es.public_mail_view()
-        check(s["password"] == MAIL_SECRET and "SECRET" not in json.dumps(v) and "SECRET" not in json.dumps(s["fallback"])
-              and v["password_set"] is True and v["using_fallback"]["password"] is False,
-              "mail: SMTP_PASSWORD is used but never shown: the view and the fallback flags hold no SECRET",
+        check("SECRET" not in json.dumps(v) and "SECRET" not in json.dumps(s["fallback"])
+              and "SECRET" not in json.dumps(s["warnings"]) and v["password_set"] is True,
+              "mail: SMTP_PASSWORD is used but never shown: the view, warnings and fallback flags hold no SECRET",
               str(v.get("password_set")))
-    saved_sender, saved_pw = os.environ.get("EMAIL_SENDER"), os.environ.get("EMAIL_PASSWORD")
+    with _MailEnv():
+        f = es.build_reset_email("a@example.com", "123456", "en")["From"]
+        check(f == "e2e@localhost", "mail: without SMTP_HOST the From stays EMAIL_SENDER", str(f))
+    for value, on in (("false", False), ("No", False), ("0", False), ("TRUE", True), ("yes", True), (None, True)):
+        with _MailEnv(SMTP_TLS_VERIFY=value):
+            s = es.mail_settings()
+            v = es.public_mail_view()
+            warned = any("SMTP_TLS_VERIFY" in w for w in s["warnings"])
+            check(s["tls_verify"] is on and v["tls_verify"] is on and warned is (not on),
+                  f"mail: SMTP_TLS_VERIFY={value!r} -> certificate check {'on' if on else 'off (with a warning)'}",
+                  str((s["tls_verify"], s["warnings"])))
+    saved = {name: os.environ.get(name) for name in ("EMAIL_SENDER", "EMAIL_PASSWORD")}
     try:
         os.environ.pop("EMAIL_SENDER", None)
         os.environ.pop("EMAIL_PASSWORD", None)
         with _MailEnv():
             v = es.public_mail_view()
-            check(v["configured"] is False and v["password_set"] is False and v["username"] is None,
-                  "mail: with no sender and no From the view is not configured and no password is set", str(v))
+            check(v["configured"] is False and v["password_set"] is False and v["username"] is None
+                  and any("EMAIL_SENDER" in w and "without a login" in w for w in v["warnings"]),
+                  "mail: with no username at all the view warns that mail goes without a login", str(v))
     finally:
-        os.environ["EMAIL_SENDER"], os.environ["EMAIL_PASSWORD"] = saved_sender, saved_pw
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _plain(to, subject="ops mail check"):
@@ -1266,26 +1334,66 @@ def _plain(to, subject="ops mail check"):
 def _mail_deliver_in_process():
     import email_service as es
     to = f"{PREFIX}deliver-{uuid.uuid4().hex[:8]}@example.com"
-    with _MailEnv(SMTP_PORT="465", SMTP_HOST="mail.example.test", SMTP_USERNAME="box@example.test",
-                  SMTP_PASSWORD=MAIL_SECRET):
+    with _MailEnv(**HOSTED, SMTP_PORT="465"):
         start = _outbox_len()
         es._deliver(_plain(to), "test")
         lines = _smtp_lines_to(to, start)
         rec = lines[-1] if lines else {}
         check({k: rec.get(k) for k in SMTP_META} == {"host": "mail.example.test", "port": 465, "ssl": True,
                                                     "starttls": False, "login_user": "box@example.test",
-                                                    "password_set": True},
-              "mail: _deliver on port 465 uses SSL without STARTTLS and logs in as SMTP_USERNAME",
+                                                    "password_set": True, "tls_verify": True},
+              "mail: _deliver on port 465 uses SSL (certificate checked) without STARTTLS and logs in as SMTP_USERNAME",
               str({k: rec.get(k) for k in SMTP_META}))
         check(bool(rec) and "SECRET" not in json.dumps(rec), "mail: the password never reaches the outbox")
+    for port, ssl_on in (("465", True), ("587", False)):
+        to3 = f"{PREFIX}noverify-{uuid.uuid4().hex[:8]}@example.com"
+        with _MailEnv(**HOSTED, SMTP_PORT=port, SMTP_TLS_VERIFY="false"):
+            start = _outbox_len()
+            es._deliver(_plain(to3), "test")
+            lines = _smtp_lines_to(to3, start)
+            rec = lines[-1] if lines else {}
+            check(bool(rec) and rec.get("ssl") is ssl_on and rec.get("starttls") is (not ssl_on)
+                  and rec.get("tls_verify") is False,
+                  f"mail: SMTP_TLS_VERIFY=false on {port} passes no certificate-checking context",
+                  str({k: rec.get(k) for k in SMTP_META}))
     to2 = f"{PREFIX}plain-{uuid.uuid4().hex[:8]}@example.com"
-    with _MailEnv(EMAIL_FROM="Toe Pwar <no-reply@example.com>"):
+    with _MailEnv(**HOSTED):
         start = _outbox_len()
         es.send_plain_email(to2, "ops plain subject", "plain text body", "<p>html body</p>", kind="test")
         lines = _smtp_lines_to(to2, start, "ops plain subject")
         rec = lines[-1] if lines else {}
-        check(bool(rec) and rec.get("starttls") is True and "plain text body" in " ".join(rec.get("args") or []),
-              "mail: send_plain_email sends through _deliver", str(rec)[:300])
+        check(bool(rec) and rec.get("starttls") is True and rec.get("tls_verify") is True
+              and "plain text body" in " ".join(rec.get("args") or []),
+              "mail: send_plain_email sends through _deliver (STARTTLS with the certificate checked)", str(rec)[:300])
+    to4 = f"{PREFIX}partial-{uuid.uuid4().hex[:8]}@example.com"
+    es._reset_stats_for_tests()
+    with _MailEnv(**{**HOSTED, "SMTP_PASSWORD": None}):
+        start = _outbox_len()
+        raised = None
+        try:
+            es._deliver(_plain(to4), "test")
+        except Exception as e:  # noqa: BLE001
+            raised = type(e).__name__
+        st = es.mail_stats()
+        check(raised == "MailSettingsIncomplete" and not _smtp_lines_to(to4, start) and st["failed"] == 1
+              and (st["last_error"] or {}).get("error") == "MailSettingsIncomplete",
+              "mail: SMTP_HOST without SMTP_PASSWORD -> nothing is sent (no connection, no Gmail login), counted failed",
+              str((raised, st)))
+        verify_raised = False
+        try:
+            es.send_verification_email(to4, "tok")
+        except Exception:  # noqa: BLE001
+            verify_raised = True
+        reset_raised = None
+        try:
+            es.send_otp_email(to4, "123456", "en")
+        except Exception as e:  # noqa: BLE001
+            reset_raised = type(e).__name__
+        check(not verify_raised and reset_raised == "MailSettingsIncomplete" and not _smtp_lines_to(to4, start)
+              and es.mail_stats()["failed"] == 3,
+              "mail: with an incomplete server the senders fail as they do today (verification quiet, reset raises)",
+              str((verify_raised, reset_raised, es.mail_stats()["failed"])))
+    es._reset_stats_for_tests()
 
 
 class _FailingSMTP:
@@ -1321,7 +1429,7 @@ def _mail_counters_in_process():
     check(st.get("sent") == 0 and st.get("failed") == 0 and st.get("by_kind") == {} and st.get("last_error") is None
           and st.get("consecutive_failures") == 0 and st.get("last_success_at") is None and isinstance(st.get("since"), str),
           "mail: the counters start at zero", str(st))
-    with _MailEnv(SMTP_PASSWORD=MAIL_SECRET):  # the failing server below echoes this password in its answer
+    with _MailEnv(**HOSTED):  # the failing server below echoes this password in its answer
         es._deliver(_plain(f"{PREFIX}count@example.com"), "test")
         st = es.mail_stats()
         check(st["sent"] == 1 and st["by_kind"].get("test") == {"sent": 1, "failed": 0}
@@ -1389,7 +1497,7 @@ def _mail_routes(c, sh, sid, semail, mod_h, adm_h, sh2):
     check(r.status_code == 200 and body.get("host") == "smtp.gmail.com" and body.get("port") == 587
           and body.get("security") == "starttls" and body.get("password_set") is True and "password" not in body
           and body.get("username") == "e2e@localhost" and body.get("from") == "e2e@localhost"
-          and body.get("configured") is True and body.get("warnings") == []
+          and body.get("configured") is True and body.get("warnings") == [] and body.get("tls_verify") is True
           and all(v is True for v in (body.get("using_fallback") or {"x": False}).values()),
           "mail: a super admin reads the settings (Gmail fallback, password only as password_set)", str(body)[:400])
     stats = body.get("stats") or {}
@@ -1405,7 +1513,8 @@ def _mail_routes(c, sh, sid, semail, mod_h, adm_h, sh2):
     logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'mail_test_sent'", sid)
     check([x["details"] for x in logs] == ["sent"], "mail: the test is logged mail_test_sent (sent)", str(logs))
     r = c.post(f"{MAIL_URL}/test", headers=sh)
-    check(r.status_code == 429 and _code(r) == "too_soon", "mail: a second test within a minute is 429 too_soon",
+    check(r.status_code == 429 and _code(r) == "test_email_too_soon",
+          "mail: a second test within a minute is 429 test_email_too_soon",
           f"{r.status_code} {r.text[:200]}")
     check(len(_smtp_lines_to(semail, start, TEST_SUBJECT)) == 1, "mail: the refused test sent nothing")
     r = c.post(f"{MAIL_URL}/test", headers=sh2)
@@ -1430,7 +1539,7 @@ def _mail_route_failure_in_process(sid, semail):
             except HTTPException as e:
                 return e
             return None
-        with _MailEnv(SMTP_PASSWORD=MAIL_SECRET):
+        with _MailEnv(**HOSTED):
             e = _backend_async(go)
     finally:
         smtplib.SMTP = real
