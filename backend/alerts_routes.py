@@ -12,6 +12,8 @@ Refusals:
 - 429 alert_test_too_soon (not `too_soon`: the panel already has that code for another refusal): POST /test less than
   60 s after the last test by anyone (in memory, server-wide; a restart forgets it).
 
+GET /summary-preview: today's daily summary as it would be sent (daily_summary.preview); nothing is sent or claimed.
+
 Logged: alert_settings_changed (what changed; nothing when nothing did), alert_email_choice_changed ("alert emails on",
 "summary emails off"), alert_test_sent (each channel's result).
 """
@@ -22,6 +24,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 import alert_settings
+import daily_summary
 import email_service
 import telegram_alerts
 from admin_utils import log_admin_action, require_super_admin
@@ -74,6 +77,12 @@ async def _view(admin: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("")
 async def get_alerts(current_admin: dict = Depends(require_super_admin)):
     return await _view(current_admin)
+
+
+@router.get("/summary-preview")
+async def get_summary_preview(current_admin: dict = Depends(require_super_admin)):
+    """Today's daily summary as it would be sent with the saved settings ({day, subject, text, html}); sends nothing."""
+    return await daily_summary.preview()
 
 
 @router.put("")

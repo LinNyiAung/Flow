@@ -1,0 +1,370 @@
+"""The alert rules and the 5-minute check (scheduled job alert_checks). See
+docs/superpowers/specs/2026-12-20-admin-step2-round-c-design.md, section 3, and its ruling R12.
+
+Each rule has an evaluator `async (now, ctx) -> Evaluation`: the problems it finds now (Findings) and the keys it is
+sure about, so an open problem whose key it looked at and didn't find again is over ("Fixed"). Keys a rule didn't look
+at (an unknown job id, the disk when it can't be read) are never resolved by it.
+
+Each message is claimed in alert_events before it is sent (sql/alerts.py), so two checks at once, a restart or a
+manual Run now send it once:
+- a problem starts -> the open row is inserted (ON CONFLICT DO NOTHING); only the inserter sends "Problem: ...";
+- it lasts -> a "Still: ..." reminder when the last message is 6 hours old (conditional update on last_sent_at);
+- it is over -> one "Fixed: ..." (conditional update on resolved_at);
+- broadcast_failed and ai_cost_high are one-off ("once") rows: one message per broadcast / per Yangon day;
+- cost_cap_reached is resent the same day only when the count rose and the last message is over an hour old; it and
+  ai_cost_high are keyed by the Yangon date and close silently when the day changes;
+- at most 10 messages a check; the rest go as one "And n more problems" message.
+A message is claimed before it is sent: a channel that fails at that moment is not retried (the 6-hour reminder is the
+next try). No quiet hours (spec ruling).
+
+Privacy (ruling R17): texts carry counts, job names, provider names and broadcast titles only, never a person's name,
+email or money. A job's error is shown as its class only.
+
+Isolation: a rule that fails is logged and skipped (the others still run); a channel that fails is logged and doesn't
+stop the other channel or the check; within one check a channel that failed isn't tried again. The email_failing alert
+goes by Telegram only (ruling R11), so a broken mail setup can't loop alerts about itself.
+"""
+import asyncio
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+
+from sqlalchemy import func, select
+
+import alert_settings
+import daily_summary
+import email_service
+import job_catalog
+import server_info
+import telegram_alerts
+from ai_providers import status as ai_status
+from plans import quota
+from sql import alerts as alerts_db
+from sql.db import fetch_all, fetch_value
+from sql.tables import ai_usage, broadcasts
+
+logger = logging.getLogger(__name__)
+
+YANGON = timezone(timedelta(hours=6, minutes=30))  # Myanmar has no daylight saving
+REMIND_AFTER = timedelta(hours=6)
+RESEND_AFTER = timedelta(hours=1)
+MAX_MESSAGES = 10
+BROADCAST_WINDOW = timedelta(hours=24)
+DISK_PCT = 90
+EMAIL_FAILURES = 3
+COST_MIN_USD = 1.0
+COST_FACTOR = 2.0
+COST_DAYS = 7
+
+ONCE_RULES = {"broadcast_failed", "ai_cost_high"}
+DATE_KEYED = {"ai_cost_high", "cost_cap_reached"}
+COUNT_RULES = {"cost_cap_reached"}  # resent on a higher count (after an hour) instead of reminded every 6 hours
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_CLASS = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,80}")
+
+
+@dataclass
+class Finding:
+    rule: str
+    key: str
+    label: str  # what the problem is about, shown in "Fixed" and the overflow message: a job, provider or title
+    text: str  # the detail line(s) of the message
+    value: Optional[float] = None
+
+
+@dataclass
+class Evaluation:
+    findings: List[Finding]
+    keys: Optional[Set[str]] = None  # the keys this evaluation looked at; None: resolve nothing
+
+
+@dataclass
+class _Message:
+    rule: str
+    kind: str  # Problem, Still, Fixed
+    label: str
+    text: str
+
+
+def yangon_day(now: datetime) -> str:
+    return now.astimezone(YANGON).date().isoformat()
+
+
+def yangon_time(at: datetime) -> str:
+    """'20 Dec 2026, 8:30 AM Yangon time'."""
+    t = at.astimezone(YANGON)
+    return (f"{t.day} {_MONTHS[t.month - 1]} {t.year}, {t.hour % 12 or 12}:{t.minute:02d} "
+            f"{'AM' if t.hour < 12 else 'PM'} Yangon time")
+
+
+def _yangon_midnight(now: datetime) -> datetime:
+    local = now.astimezone(YANGON)
+    return datetime(local.year, local.month, local.day, tzinfo=YANGON)
+
+
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+# ---- the rules ----
+def _error_class(error: Optional[str]) -> Optional[str]:
+    """The class name at the start of a recorded error ('RuntimeError: ...'); never its message (R17)."""
+    found = _CLASS.match((error or "").strip())
+    return found.group(0) if found else None
+
+
+def _job_text(job: job_catalog.CatalogJob, run: Dict[str, Any]) -> str:
+    if run.get("status") == "failed":
+        cls = _error_class(run.get("error"))
+        what = "stopped with an error" + (f" ({cls})" if cls else "")
+    else:
+        what = f"reported {_n(int(run.get('problems') or 0), 'item', 'items')} it couldn't do"
+    runs = "The last run" if job.alert_after == 1 else f"The last {job.alert_after} runs went wrong; the newest"
+    return f"{job.name}\n{runs} {what}."
+
+
+async def _job_failed(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    jobs = ctx.get("jobs")
+    jobs = job_catalog.JOBS if jobs is None else jobs
+    failing = await job_catalog.failing_jobs(jobs)
+    return Evaluation([Finding("job_failed", job.id, job.name, _job_text(job, run)) for job, run in failing],
+                      {job.id for job in jobs})
+
+
+async def _ai_provider_failing(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    items = await ai_status.provider_status(now)
+    findings = []
+    for item in ai_status.failing(items, now):
+        state = "is cooling off after errors" if item.get("state") == "cooling" else "failed its last request"
+        backup = int(item.get("backup_answers_1h") or 0)
+        extra = f"; {_n(backup, 'answer', 'answers')} came from a backup in the last hour" if backup else ""
+        findings.append(Finding("ai_provider_failing", item["id"], item["label"], f"{item['label']} {state}{extra}."))
+    return Evaluation(findings, {item["id"] for item in items})
+
+
+async def _email_failing(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    stats = email_service.mail_stats()
+    failures = int(stats.get("consecutive_failures") or 0)
+    if failures >= EMAIL_FAILURES:
+        return Evaluation([Finding("email_failing", "email", "Sending email",
+                                   f"The last {failures} emails the server tried to send failed.")])
+    # Over only once an email went (the counters restart with the server: no news is not good news).
+    if failures == 0 and stats.get("last_success_at"):
+        return Evaluation([], {"email"})
+    return Evaluation([])
+
+
+async def _disk_low(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    disk = server_info.disk()
+    if not disk:
+        return Evaluation([])
+    if disk["pct"] >= DISK_PCT:
+        free_gb = disk["free"] / 1024 ** 3
+        return Evaluation([Finding("disk_low", "disk", "Server disk",
+                                   f"{disk['pct']}% of the server's disk is used ({free_gb:.1f} GB free).")], {"disk"})
+    return Evaluation([], {"disk"})
+
+
+async def _broadcast_failed(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    b = broadcasts.c
+    rows = await fetch_all(select(b.id, b.title, b.status, b.send_at)
+                           .where(b.status.in_(("missed", "failed")), b.send_at >= now - BROADCAST_WINDOW)
+                           .order_by(b.send_at, b.id))
+    findings = []
+    for row in rows:
+        title = " ".join(str(row["title"] or "").split())[:100]
+        what = "was missed" if row["status"] == "missed" else "failed"
+        findings.append(Finding("broadcast_failed", row["id"], title,
+                                f"The broadcast \"{title}\" {what} (due {yangon_time(row['send_at'])})."))
+    return Evaluation(findings)
+
+
+async def _ai_cost_high(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    start = _yangon_midnight(now)
+    cost = func.coalesce(func.sum(ai_usage.c.estimated_cost_usd), 0)
+    today = float(await fetch_value(select(cost).where(ai_usage.c.created_at >= start,
+                                                       ai_usage.c.created_at <= now)) or 0)
+    before = float(await fetch_value(select(cost).where(ai_usage.c.created_at >= start - timedelta(days=COST_DAYS),
+                                                        ai_usage.c.created_at < start)) or 0)
+    mean = before / COST_DAYS
+    if today >= COST_MIN_USD and today > COST_FACTOR * mean:
+        return Evaluation([Finding("ai_cost_high", yangon_day(now), "AI cost today",
+                                   f"Today's AI cost so far is ${today:.2f}, more than twice the daily average of the "
+                                   f"last {COST_DAYS} days (${mean:.2f}).")])
+    return Evaluation([])
+
+
+async def _cost_cap_reached(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    hits = int(quota.cap_hits_today(now) or 0)
+    if hits <= 0:
+        return Evaluation([])
+    who = _n(hits, "person was", "people were")
+    return Evaluation([Finding("cost_cap_reached", yangon_day(now), "AI cost cap",
+                               f"{who} stopped by their plan's AI cost cap today (since the server started).",
+                               value=hits)])
+
+
+EVALUATORS: Dict[str, Callable[[datetime, Dict[str, Any]], Awaitable[Evaluation]]] = {
+    "job_failed": _job_failed,
+    "ai_provider_failing": _ai_provider_failing,
+    "email_failing": _email_failing,
+    "disk_low": _disk_low,
+    "broadcast_failed": _broadcast_failed,
+    "ai_cost_high": _ai_cost_high,
+    "cost_cap_reached": _cost_cap_reached,
+}
+
+
+# ---- claims ----
+def _message(rule: alert_settings.Rule, kind: str, finding: Finding, now: datetime) -> _Message:
+    return _Message(rule.id, kind, finding.label, f"{kind}: {rule.title}\n{finding.text}\n{yangon_time(now)}")
+
+
+async def _apply(rule: alert_settings.Rule, ev: Evaluation, now: datetime, counts: Dict[str, int],
+                 out: List[_Message]) -> None:
+    """Claims what this evaluation calls for and queues the messages this check won."""
+    if rule.id in ONCE_RULES:
+        for f in ev.findings:
+            if await alerts_db.insert_once(rule.id, f.key, f.label, now):
+                counts["opened"] += 1
+                out.append(_message(rule, "Problem", f, now))
+        return
+    existing = {row["key"]: row for row in await alerts_db.open_for(rule.id)}
+    found = set()
+    for f in ev.findings:
+        found.add(f.key)
+        row = existing.get(f.key)
+        if row is None:
+            if await alerts_db.open_once(rule.id, f.key, f.label, f.value, now):
+                counts["opened"] += 1
+                out.append(_message(rule, "Problem", f, now))
+            continue
+        last = row.get("last_sent_at")
+        if rule.id in COUNT_RULES:
+            higher = f.value is not None and (row.get("value") is None or f.value > row["value"])
+            if higher and (last is None or now - last >= RESEND_AFTER) and await alerts_db.claim_value_resend(
+                    row["id"], row.get("value"), f.value, last, now):
+                counts["reminded"] += 1
+                out.append(_message(rule, "Still", f, now))
+        elif (last is None or now - last >= REMIND_AFTER) and await alerts_db.claim_reminder(row["id"], last, now):
+            counts["reminded"] += 1
+            out.append(_message(rule, "Still", f, now))
+    today = yangon_day(now)
+    for key, row in existing.items():
+        if key in found:
+            continue
+        if rule.id in DATE_KEYED:  # a day's row closes silently once that day is over
+            if key < today:
+                await alerts_db.resolve(row["id"], now)
+            continue
+        if ev.keys is not None and key in ev.keys and await alerts_db.resolve(row["id"], now):
+            counts["resolved"] += 1
+            out.append(_Message(rule.id, "Fixed", row["label"], f"Fixed: {rule.title}\n{row['label']}"))
+
+
+# ---- sending ----
+async def _send(text: str, subject: str, telegram: bool, email: bool, state: Dict[str, bool]) -> Dict[str, Any]:
+    """Telegram and email at once, each on its own: a failure of one never stops the other, and never raises."""
+    async def by_telegram() -> str:
+        if not telegram:
+            return "off"
+        if state.get("telegram_down"):
+            return "skipped"
+        try:
+            result = await telegram_alerts.send(text)
+        except Exception as e:  # noqa: BLE001 - send() doesn't raise; belt and braces (class only: no token)
+            logger.warning(f"Alert not sent by Telegram: {type(e).__name__}")
+            result = "failed"
+        if result == "failed":
+            state["telegram_down"] = True
+        return result
+
+    async def by_email() -> Optional[Dict[str, int]]:
+        if not email or state.get("email_down"):
+            return None
+        heading = text.split("\n", 1)[0]
+        try:
+            result = await alert_settings.email_admins("alert", subject, text,
+                                                       alert_settings.email_html("alert", heading, text))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Alert not sent by email: {type(e).__name__}")
+            state["email_down"] = True
+            return {"sent": 0, "failed": 1}
+        if result and result["failed"] and not result["sent"]:
+            state["email_down"] = True
+        return result
+
+    tg, em = await asyncio.gather(by_telegram(), by_email())
+    return {"telegram": tg, "email": em}
+
+
+def _channels(rule_id: str, cfg: Dict[str, Any]) -> Dict[str, bool]:
+    rule = alert_settings.RULES_BY_ID[rule_id]
+    chosen = cfg["rules"][rule_id]
+    return {"telegram": bool(chosen["telegram"]), "email": bool(chosen["email"]) and rule.email_allowed}
+
+
+async def deliver(rule_id: str, text: str, cfg: Optional[Dict[str, Any]] = None,
+                  state: Optional[Dict[str, bool]] = None) -> Dict[str, Any]:
+    """Sends one alert message on the rule's channels: Telegram when on and chosen; email to the super admins who
+    chose alert emails when the rule's email is on (never for email_failing, R11). {telegram, email}."""
+    cfg = cfg or await alert_settings.load()
+    rule = alert_settings.RULES_BY_ID[rule_id]
+    return await _send(text, f"Toe Pwar alert: {rule.title}", state=state if state is not None else {},
+                       **_channels(rule_id, cfg))
+
+
+async def _send_all(messages: List[_Message], cfg: Dict[str, Any]) -> int:
+    """The first MAX_MESSAGES one by one, the rest in one "And n more problems" message; how many were sent."""
+    state: Dict[str, bool] = {}
+    sent = 0
+    for m in messages[:MAX_MESSAGES]:
+        await deliver(m.rule, m.text, cfg, state)
+        sent += 1
+    rest = messages[MAX_MESSAGES:]
+    if rest:
+        lines = [f"{m.kind}: {alert_settings.RULES_BY_ID[m.rule].title} ({m.label})" for m in rest]
+        channels = [_channels(m.rule, cfg) for m in rest]
+        await _send(f"And {len(rest)} more problems:\n" + "\n".join(lines), "Toe Pwar alert: more problems",
+                    any(c["telegram"] for c in channels), any(c["email"] for c in channels), state)
+        sent += 1
+    return sent
+
+
+# ---- the check ----
+async def check(now: Optional[datetime] = None, jobs: Optional[List[job_catalog.CatalogJob]] = None,
+                rules: Optional[Set[str]] = None) -> Dict[str, int]:
+    """One alert check: every switched-on rule is evaluated, claimed and sent; then the daily summary when it is due.
+    `jobs` replaces the catalogue for job_failed and `rules` limits the rules (tests); a limited check sends no
+    summary. {"opened", "reminded", "resolved", "sent", "summary"}."""
+    now = now or datetime.now(timezone.utc)
+    counts = {"opened": 0, "reminded": 0, "resolved": 0, "sent": 0, "summary": 0}
+    cfg = await alert_settings.load()
+    ctx = {"jobs": jobs}
+    messages: List[_Message] = []
+    for rule in alert_settings.RULES:
+        if (rules is not None and rule.id not in rules) or not cfg["rules"][rule.id]["on"]:
+            continue
+        try:
+            ev = await EVALUATORS[rule.id](now, ctx)
+            await _apply(rule, ev, now, counts, messages)
+        except Exception:  # noqa: BLE001 - one rule failing never stops the others
+            logger.exception(f"Alert check: the rule {rule.id} could not be checked")
+    try:
+        counts["sent"] = await _send_all(messages, cfg)
+    except Exception:  # noqa: BLE001 - claimed messages are not retried; the check still finishes
+        logger.exception("Alert check: sending the messages failed")
+    if jobs is None and rules is None:
+        try:
+            counts["summary"] = 1 if await daily_summary.maybe_send(now) else 0
+        except Exception:  # noqa: BLE001
+            logger.exception("Alert check: the daily summary could not be sent")
+    return counts
+
+
+async def run_checks() -> Dict[str, int]:
+    """The scheduled job alert_checks (every 5 minutes, UTC)."""
+    return await check()

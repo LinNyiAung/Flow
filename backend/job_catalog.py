@@ -65,6 +65,16 @@ def _tick(retval: Any) -> Tuple[str, int]:
     return f"{runs} runs, {failed} failed", failed
 
 
+def _alert_checks(retval: Any) -> Tuple[str, int]:
+    """alert_rules.run_checks: {"opened", "reminded", "resolved", "sent", "summary"} -> "<opened> new, <resolved> fixed"."""
+    if not isinstance(retval, dict):
+        return DONE
+    opened, resolved = retval.get("opened", 0), retval.get("resolved", 0)
+    if not (_is_count(opened) and _is_count(resolved)):
+        return DONE
+    return f"{opened} new, {resolved} fixed", 0
+
+
 JOBS: List[CatalogJob] = [
     CatalogJob("due_broadcasts", "Send scheduled broadcasts", "Every minute", True, 3, _broadcasts),
     CatalogJob("custom_insight_sweeper", "Fail stuck custom reports", "Every 5 minutes", True, 3, _count("stuck")),
@@ -83,6 +93,7 @@ JOBS: List[CatalogJob] = [
                _count("removed")),
     CatalogJob("stale_devices", "Delete stale devices", "Daily at 3:15 AM", True, 1, _count("removed")),
     CatalogJob("tidy_records", "Tidy old job records and alerts", "Daily at 3:25 AM", True, 1, _count("removed")),
+    CatalogJob("alert_checks", "Check for problems and send alerts", "Every 5 minutes", True, 3, _alert_checks),
 ]
 
 _BY_ID: Dict[str, CatalogJob] = {job.id: job for job in JOBS}
@@ -120,20 +131,25 @@ def describe_for(job_id: str, retval: Any) -> Tuple[str, int]:
         return DONE
 
 
-async def failing_jobs() -> List[Tuple[CatalogJob, Dict[str, Any]]]:
+async def failing_jobs(jobs: Optional[List[CatalogJob]] = None) -> List[Tuple[CatalogJob, Dict[str, Any]]]:
     """The catalogue jobs whose newest `alert_after` finished runs all failed or reported problems, each with its
-    latest run. The one rule for "this job is failing": Server health counts these, and the alert check (Task 6)
-    raises `job_failed` for these. Uncatalogued job ids are never looked at; a running, skipped, missed or interrupted
-    run is not a finished run, so it can neither hide a failure nor make one."""
+    latest run. The one rule for "this job is failing": Server health counts these, and the alert check
+    (alert_rules, rule job_failed) raises an alert for these. Uncatalogued job ids are never looked at; a running,
+    skipped, missed or interrupted run is not a finished run, so it can neither hide a failure nor make one (a deploy
+    never makes a job failing). `jobs` replaces the catalogue (tests' own job ids only)."""
     from sql import job_runs
-    need = max(job.alert_after for job in JOBS)
-    return failing_from(await job_runs.recent_finished([job.id for job in JOBS], need))
+    jobs = JOBS if jobs is None else jobs
+    if not jobs:
+        return []
+    need = max(job.alert_after for job in jobs)
+    return failing_from(await job_runs.recent_finished([job.id for job in jobs], need), jobs)
 
 
-def failing_from(finished: Dict[str, List[Dict[str, Any]]]) -> List[Tuple[CatalogJob, Dict[str, Any]]]:
+def failing_from(finished: Dict[str, List[Dict[str, Any]]],
+                 jobs: Optional[List[CatalogJob]] = None) -> List[Tuple[CatalogJob, Dict[str, Any]]]:
     """failing_jobs() on runs already read: {job id: its finished runs, newest first}."""
     out = []
-    for job in JOBS:
+    for job in (JOBS if jobs is None else jobs):
         runs = (finished.get(job.id) or [])[:job.alert_after]
         if len(runs) == job.alert_after and all(r.get("status") in ("failed", "problem") for r in runs):
             out.append((job, runs[0]))

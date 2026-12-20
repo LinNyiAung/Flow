@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "alerts"
 SWITCHES = ("on", "telegram", "email")
-TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+TIME_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")  # used with fullmatch only; ASCII digits only
 TIME_STEP_MIN = 15
 
 
@@ -99,8 +99,8 @@ def defaults() -> Dict[str, Any]:
 
 
 def valid_time(value: Any) -> bool:
-    """HH:MM (24-hour) on a 15-minute step."""
-    found = TIME_RE.match(value) if isinstance(value, str) else None
+    """HH:MM (24-hour) on a 15-minute step, nothing before or after (fullmatch: "$" would let "08:30\\n" through)."""
+    found = TIME_RE.fullmatch(value) if isinstance(value, str) else None
     return bool(found) and int(found.group(2)) % TIME_STEP_MIN == 0
 
 

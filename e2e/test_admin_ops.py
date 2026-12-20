@@ -28,6 +28,14 @@ Sections (named on the command line, all by default):
     a minute, logged); Telegram from server settings only (off without both, the chat masked, a message cut to 4 000
     characters, the real sender's request shape against a local fake server, a failure kept as class and status with
     the token scrubbed); and no Round C answer, log row, job record or outbox line holds the stub's secrets.
+  alerts -- the alert rules (in-process, test-only job ids): two checks at the same moment send one "Problem", a
+    second check none, one "Still" 6 hours later, one "Fixed"; alert_after 3; runs that never finished raise nothing;
+    the opt-in email and email_failing by Telegram only; one channel failing doesn't stop the other; a failing rule
+    doesn't stop the others; once rows; the cost cap count resent only when higher and an hour on; 10 messages a check
+    and one "And n more problems"; no address or token in any message; the alert_checks job and catalogue entry.
+  summary -- the daily summary: build() (Money in only when included), gather() counts only, the summary time read
+    defensively, the day claim and send_for (once per day, past days only), maybe_send before / after the set time,
+    and the summary-preview route (super admin only). Don't run it between 08:25 and 08:40 Yangon time.
   clean -- no throwaway users, admins, test job records or alert rows are left; keep this section last.
 
 Nothing here races the stub's own scheduler: the listener and the tick are driven in-process with test-only job ids
@@ -504,7 +512,7 @@ def _records_catalogue():
           "records: an unknown job or an odd result -> ('Done', 0)", str((out["unknown"], out["odd"])))
     expected = {"local_jobs_tick", "local_insights_tick", "expire_paid_plans", "send_trial_reminders",
                 "send_plan_renewal_reminders", "sign_in_reminders", "stale_devices", "custom_insight_sweeper",
-                "due_broadcasts", "purge_held_accounts", "tidy_records"}
+                "due_broadcasts", "purge_held_accounts", "tidy_records", "alert_checks"}
     cat = out["catalogue"]
     check(set(cat) == expected and set(out["jobs"]) == expected,
           "records: every scheduled job has a catalogue entry and every catalogue entry is scheduled",
@@ -512,8 +520,9 @@ def _records_catalogue():
     check(all(cat[j][2] is False for j in ("purge_held_accounts", "local_insights_tick"))
           and all(cat[j][2] is True for j in expected - {"purge_held_accounts", "local_insights_tick"}),
           "records: Run now is offered for every job but the purge and the insight tick", str(cat))
-    check(cat.get("due_broadcasts", (0, 0, 0, 0))[3] == 3 and cat.get("custom_insight_sweeper", (0, 0, 0, 0))[3] == 3
-          and all(cat[j][3] == 1 for j in expected - {"due_broadcasts", "custom_insight_sweeper"} if j in cat),
+    every_5 = {"due_broadcasts", "custom_insight_sweeper", "alert_checks"}
+    check(all(cat.get(j, (0, 0, 0, 0))[3] == 3 for j in every_5)
+          and all(cat[j][3] == 1 for j in expected - every_5 if j in cat),
           "records: alert_after is 3 for the every-minute and every-5-minute jobs, 1 for the others", str(cat))
     check(cat.get("due_broadcasts", ("",))[0] == "Send scheduled broadcasts"
           and cat.get("due_broadcasts", ("", ""))[1] == "Every minute"
@@ -2359,6 +2368,537 @@ def section_channels():
         _cleanup([], made_admins)
 
 
+# -------------------------------------------------------------------------------------------------------------- alerts
+def _clear_of_alert_check():
+    """Wait until the stub's own alert_checks (every 5 minutes, UTC) is well past its run and not about to start, so a
+    short block of in-process checks on rows it also reads (date keys, the summary day) can't interleave with it."""
+    while True:
+        now = datetime.now(UTC)
+        into = (now.minute % 5) * 60 + now.second
+        if 30 <= into <= 270:
+            return
+        time.sleep(1)
+
+
+def _alert_job(alert_after=1):
+    """A test catalogue job the stub never schedules: a unique id and name."""
+    import job_catalog
+    jid = _test_job_id()
+    return job_catalog.CatalogJob(jid, f"E2E test job {jid[4:]}", "Every hour", True, alert_after,
+                                  lambda retval: ("Done", 0))
+
+
+def _run_row(job_id, status, minutes_ago, error=None):
+    at = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    db.sql("INSERT INTO job_runs (id, job_id, started_at, finished_at, status, error) VALUES (%s, %s, %s, %s, %s, %s)",
+           uuid.uuid4().hex, job_id, at, None if status == "running" else at, status, error)
+
+
+def _alert_check(**kw):
+    import alert_rules
+    return _backend_async(lambda: alert_rules.check(**kw))
+
+
+def _tg_with(since_line, word):
+    return [x for x in _outbox_lines("telegram", since_line) if word in str(x.get("text", ""))]
+
+
+def _events_of(rule, key):
+    return db.sql("SELECT * FROM alert_events WHERE rule = %s AND key = %s ORDER BY opened_at", rule, key)
+
+
+def _two_checks_at_once(**kw):
+    """alert_rules.check(**kw) in two threads at the same moment, each with its own event loop and database engine."""
+    import threading
+    import alert_rules  # noqa: F401 - imported once before the threads
+    from sql import db as sqldb
+    from sqlalchemy.ext.asyncio import create_async_engine
+    barrier = threading.Barrier(2)
+    local = threading.local()
+    saved = sqldb.get_engine
+
+    def per_thread():
+        engine = getattr(local, "engine", None)
+        if engine is None:
+            engine = local.engine = create_async_engine(sqldb._async_url(os.environ["DATABASE_URL"]), pool_size=3)
+        return engine
+    results, errors = [], []
+
+    def run():
+        async def go():
+            import alert_rules as ar
+            try:
+                barrier.wait(15)
+                return await ar.check(**kw)
+            finally:
+                engine = getattr(local, "engine", None)
+                if engine is not None:
+                    await engine.dispose()
+        try:
+            results.append(asyncio.run(go()))
+        except Exception as e:  # noqa: BLE001
+            errors.append(repr(e)[:300])
+    sqldb.get_engine = per_thread
+    try:
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+    finally:
+        sqldb.get_engine = saved
+    return results, errors
+
+
+def _alerts_once_each(c, sh):
+    job = _alert_job(1)
+    _run_row(job.id, "failed", 5, "RuntimeError: could not reach ops-someone@example.com")
+    start = _outbox_len()
+    results, errors = _two_checks_at_once(jobs=[job], rules={"job_failed"})
+    rows = _events_of("job_failed", job.id)
+    lines = _tg_with(start, job.name)
+    check(not errors and len(results) == 2 and sum(r.get("opened", 0) for r in results) == 1,
+          "alerts: two checks at the same moment open the problem once", str((results, errors)))
+    check(len(rows) == 1 and rows[0]["resolved_at"] is None and rows[0]["sent_count"] == 1
+          and rows[0]["last_sent_at"] is not None and rows[0]["once"] is False,
+          "alerts: exactly one open alert_events row, sent once", str(rows)[:300])
+    check(len(lines) == 1 and lines[0]["text"].startswith("Problem: A background job failed\n")
+          and job.name in lines[0]["text"] and lines[0].get("chat_id") == TG_CHAT,
+          "alerts: exactly one Telegram 'Problem:' message naming the job", str(lines)[:400])
+    text = lines[0]["text"] if lines else ""
+    check("RuntimeError" in text and "@" not in text and "could not reach" not in text,
+          "alerts: the message names the error's class only, never its message (R17)", text[:300])
+    r = c.get(ALERTS_URL, headers=sh)
+    b = r.json() if r.status_code == 200 else {}
+    check(any(x.get("key") == job.id and x.get("title") == "A background job failed" for x in b.get("recent") or [])
+          and any(x.get("key") == job.id for x in b.get("open_alerts") or []),
+          "alerts: GET /api/admin/alerts lists the test job's event under recent and open_alerts",
+          f"{r.status_code} {str(b.get('recent'))[:200]}")
+    again = _alert_check(jobs=[job], rules={"job_failed"})
+    check(len(_tg_with(start, job.name)) == 1 and again.get("opened") == 0 and again.get("reminded") == 0,
+          "alerts: a second check while the problem lasts sends nothing (6 h quiet)", str(again))
+    db.sql("UPDATE alert_events SET last_sent_at = last_sent_at - interval '7 hours' WHERE rule = 'job_failed' "
+           "AND key = %s", job.id)
+    still = _alert_check(jobs=[job], rules={"job_failed"})
+    lines = _tg_with(start, job.name)
+    check(len(lines) == 2 and lines[1]["text"].startswith("Still: A background job failed\n")
+          and still.get("reminded") == 1 and _events_of("job_failed", job.id)[0]["sent_count"] == 2,
+          "alerts: 6 hours after the last message one 'Still:' reminder goes", str((still, [x["text"][:60] for x in lines])))
+    _run_row(job.id, "ok", 1)
+    fixed = _alert_check(jobs=[job], rules={"job_failed"})
+    lines = _tg_with(start, job.name)
+    rows = _events_of("job_failed", job.id)
+    check(len(lines) == 3 and lines[2]["text"] == f"Fixed: A background job failed\n{job.name}"
+          and fixed.get("resolved") == 1 and rows[0]["resolved_at"] is not None,
+          "alerts: a newer ok run sends one 'Fixed:' and resolves the row",
+          str((fixed, [x["text"][:60] for x in lines], rows[0]["resolved_at"] if rows else None)))
+    last = _alert_check(jobs=[job], rules={"job_failed"})
+    check(len(_tg_with(start, job.name)) == 3 and last.get("sent") == 0,
+          "alerts: a fourth check sends nothing", str(last))
+
+
+def _alerts_alert_after():
+    job = _alert_job(3)
+    start = _outbox_len()
+    _run_row(job.id, "failed", 10)
+    _run_row(job.id, "problem", 9)
+    _alert_check(jobs=[job], rules={"job_failed"})
+    check(_tg_with(start, job.name) == [], "alerts: alert_after 3 -- two bad runs in a row send nothing")
+    _run_row(job.id, "failed", 8)
+    _alert_check(jobs=[job], rules={"job_failed"})
+    lines = _tg_with(start, job.name)
+    check(len(lines) == 1 and lines[0]["text"].startswith("Problem:"),
+          "alerts: alert_after 3 -- the third bad run in a row sends one Problem", str(lines)[:300])
+    calm = _alert_job(1)  # runs that never finished their work don't count: a deploy causes no alert
+    for i, status in enumerate(("interrupted", "skipped", "missed", "running")):
+        _run_row(calm.id, status, 10 - i)
+    _alert_check(jobs=[calm], rules={"job_failed"})
+    check(_tg_with(start, calm.name) == [] and _events_of("job_failed", calm.id) == [],
+          "alerts: interrupted, skipped, missed and running runs never raise an alert")
+
+
+def _alerts_email(c, made_admins):
+    sh, sid = _admin(c, "super_admin")
+    made_admins.append(sid)
+    semail = db.admins.find_one({"_id": sid})["email"]
+    db.sql("UPDATE admins SET alert_email = true WHERE id = %s", sid)
+    job = _alert_job(1)
+    _run_row(job.id, "failed", 3)
+    start = _outbox_len()
+    _alert_check(jobs=[job], rules={"job_failed"})
+    mails = _smtp_lines_to(semail, start)
+    body = " ".join(mails[0].get("args") or []) if mails else ""
+    check(len(mails) == 1 and "Subject: Toe Pwar alert: A background job failed" in body and job.name in body
+          and "Problem:" in body, "alerts: the Problem also goes as one email to the opted-in super admin",
+          body[:300])
+    # email_failing never goes by email, whatever the stored settings say
+    db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts', %s) ON CONFLICT (key) DO UPDATE SET value = "
+           "EXCLUDED.value", json.dumps({"rules": {"email_failing": {"on": True, "telegram": True, "email": True}}}))
+    start = _outbox_len()
+    marker = f"e2e email failing {uuid.uuid4().hex[:6]}"
+    import alert_rules
+    res = _backend_async(lambda: alert_rules.deliver("email_failing", f"Problem: Emails are failing\n{marker}"))
+    check(res.get("email") is None and res.get("telegram") == "sent" and _smtp_lines_to(semail, start) == []
+          and len(_tg_with(start, marker)) == 1,
+          "alerts: email_failing goes by Telegram only even when its stored email switch is on", str(res))
+    import email_service
+
+    async def evaluate(n, success):
+        saved = email_service.mail_stats
+        email_service.mail_stats = lambda: {"consecutive_failures": n, "last_success_at": success}
+        try:
+            return await alert_rules.EVALUATORS["email_failing"](datetime.now(UTC), {})
+        finally:
+            email_service.mail_stats = saved
+    three = _backend_async(lambda: evaluate(3, None))
+    two = _backend_async(lambda: evaluate(2, None))
+    ok = _backend_async(lambda: evaluate(0, "2026-12-20T00:00:00+00:00"))
+    check([f.key for f in three.findings] == ["email"] and two.findings == [] and two.keys is None
+          and ok.findings == [] and ok.keys == {"email"},
+          "alerts: email_failing finds a problem at 3 failures in a row and is fixed only once an email went",
+          str((three, two, ok))[:300])
+    db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+    return semail
+
+
+def _alerts_channel_isolation(semail):
+    import alert_settings
+    job = _alert_job(1)
+    _run_row(job.id, "failed", 2)
+    start = _outbox_len()
+    stubenv.set_telegram_failure(True)
+    try:
+        res = _alert_check(jobs=[job], rules={"job_failed"})
+    finally:
+        stubenv.clear_telegram_failure()
+    check(res.get("opened") == 1 and len(_smtp_lines_to(semail, start)) == 1 and _tg_with(start, job.name) == [],
+          "alerts: with Telegram failing the email still goes and the check finishes", str(res))
+    _alert_check(jobs=[job], rules={"job_failed"})
+    check(_tg_with(start, job.name) == [] and len(_smtp_lines_to(semail, start)) == 1,
+          "alerts: a message is claimed before it is sent: a failed channel is not retried at the next check")
+    job2 = _alert_job(1)
+    _run_row(job2.id, "failed", 2)
+    saved = alert_settings.email_admins
+
+    async def broken(*a, **k):
+        raise RuntimeError("mail is down")
+    alert_settings.email_admins = broken
+    try:
+        start = _outbox_len()
+        res = _alert_check(jobs=[job2], rules={"job_failed"})
+    finally:
+        alert_settings.email_admins = saved
+    check(res.get("opened") == 1 and len(_tg_with(start, job2.name)) == 1,
+          "alerts: with email failing Telegram still goes and the check finishes", str(res))
+
+
+def _alerts_rule_failure_isolated():
+    import alert_rules
+    job = _alert_job(1)
+    _run_row(job.id, "failed", 2)
+    start = _outbox_len()
+    saved = alert_rules.EVALUATORS["disk_low"]
+
+    async def broken(now, ctx):
+        raise RuntimeError("disk read failed")
+    alert_rules.EVALUATORS["disk_low"] = broken
+    try:
+        res = _alert_check(jobs=[job], rules={"disk_low", "job_failed"})
+        err = None
+    except Exception as e:  # noqa: BLE001
+        res, err = {}, repr(e)
+    finally:
+        alert_rules.EVALUATORS["disk_low"] = saved
+    check(err is None and res.get("opened") == 1 and len(_tg_with(start, job.name)) == 1,
+          "alerts: a rule that fails doesn't stop the other rules or the check", str((res, err)))
+
+
+def _alerts_once_rule():
+    from sql import alerts as alerts_db
+    key = _test_job_id()
+    now = datetime.now(UTC)
+    first = _backend_async(lambda: alerts_db.insert_once("broadcast_failed", key, "E2E broadcast", now))
+    second = _backend_async(lambda: alerts_db.insert_once("broadcast_failed", key, "E2E broadcast", now))
+    rows = _events_of("broadcast_failed", key)
+    check(first is True and second is False and len(rows) == 1 and rows[0]["once"] is True
+          and rows[0]["resolved_at"] is not None, "alerts: insert_once is true then false; the row is once and closed",
+          str((first, second, rows))[:300])
+    opened = [_backend_async(lambda: alerts_db.open_once("job_failed", key, "E2E", None, now)) for _ in range(2)]
+    check(isinstance(opened[0], str) and opened[1] is None, "alerts: open_once answers the id once, then None",
+          str(opened))
+
+
+def _alerts_cost_cap():
+    from plans import quota
+    day0 = datetime(2001, 1, 5, 12, 0, tzinfo=YANGON)
+    hits = {"n": 2}
+    saved = quota.cap_hits_today
+    quota.cap_hits_today = lambda now=None: hits["n"]
+    _clear_of_alert_check()
+    try:
+        start = _outbox_len()
+        first = _alert_check(now=day0, rules={"cost_cap_reached"})
+        lines = _tg_with(start, "AI cost cap")
+        rows = _events_of("cost_cap_reached", "2001-01-05")
+        check(first.get("opened") == 1 and len(lines) == 1 and lines[0]["text"].startswith("Problem: Someone hit their "
+              "AI cost cap\n") and "2 people" in lines[0]["text"] and rows and float(rows[0]["value"]) == 2,
+              "alerts: cost_cap_reached opens with the count and sends once", str((first, lines))[:300])
+        hits["n"] = 3
+        _alert_check(now=day0 + timedelta(minutes=10), rules={"cost_cap_reached"})
+        check(len(_tg_with(start, "AI cost cap")) == 1, "alerts: a higher count within the hour sends nothing")
+        db.sql("UPDATE alert_events SET last_sent_at = last_sent_at - interval '61 minutes' "
+               "WHERE rule = 'cost_cap_reached' AND key = '2001-01-05'")
+        again = _alert_check(now=day0 + timedelta(minutes=10), rules={"cost_cap_reached"})
+        lines = _tg_with(start, "AI cost cap")
+        check(len(lines) == 2 and "3 people" in lines[1]["text"] and again.get("reminded") == 1,
+              "alerts: an hour after the last message the higher count is sent once", str((again, lines))[:300])
+        same = _alert_check(now=day0 + timedelta(minutes=80), rules={"cost_cap_reached"})
+        check(len(_tg_with(start, "AI cost cap")) == 2 and same.get("sent") == 0,
+              "alerts: the same count later sends nothing (no 6-hourly reminder of a count)", str(same))
+        hits["n"] = 0
+        nxt = _alert_check(now=day0 + timedelta(days=1), rules={"cost_cap_reached"})
+        rows = _events_of("cost_cap_reached", "2001-01-05")
+        check(len(_tg_with(start, "AI cost cap")) == 2 and nxt.get("sent") == 0 and rows
+              and rows[0]["resolved_at"] is not None and not _tg_with(start, "Fixed: Someone"),
+              "alerts: the next day the row closes silently (no Fixed)", str((nxt, rows))[:300])
+    finally:
+        quota.cap_hits_today = saved
+        db.sql("DELETE FROM alert_events WHERE rule = 'cost_cap_reached' AND key IN ('2001-01-05', '2001-01-06')")
+
+
+def _alerts_many():
+    jobs = [_alert_job(1) for _ in range(11)]
+    for job in jobs:
+        _run_row(job.id, "failed", 4)
+    start = _outbox_len()
+    res = _alert_check(jobs=jobs, rules={"job_failed"})
+    mine = [x for x in _outbox_lines("telegram", start) if any(j.name in str(x.get("text")) for j in jobs)]
+    problems = [x for x in mine if x["text"].startswith("Problem:")]
+    more = [x for x in mine if x["text"].startswith("And 1 more problems")]
+    check(res.get("opened") == 11 and len(problems) == 10 and len(more) == 1 and len(mine) == 11
+          and res.get("sent") == 11,
+          "alerts: 11 new problems -> 10 messages and one 'And 1 more problems' message",
+          str((res, len(problems), len(more), len(mine))))
+
+
+def _alerts_privacy(start_line):
+    tg = _outbox_lines("telegram", start_line)
+    smtp = _outbox_lines("smtp", start_line)
+    tg_bad = [x["text"][:80] for x in tg if "@example.com" in json.dumps(x) or TG_TOKEN_MARK in json.dumps(x)]
+    smtp_bad = []
+    for rec in smtp:
+        body = re.sub(r"To: \S+@example\.com", "To: <opted-in admin>", " ".join(rec.get("args") or []))
+        if "@example.com" in body or TG_TOKEN_MARK in json.dumps(rec):
+            smtp_bad.append(body[:120])
+    check(tg_bad == [] and smtp_bad == [],
+          "alerts: no Telegram or email line of the section holds an @example.com address (but the To:) or the token",
+          str((tg_bad, smtp_bad))[:300])
+
+
+def _alerts_schedule():
+    async def go():
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        import alert_rules
+        import job_catalog
+        import scheduler as sched_mod
+        real_start = AsyncIOScheduler.start
+        AsyncIOScheduler.start = lambda self, *a, **k: None
+        try:
+            sc = sched_mod.start_scheduler()
+        finally:
+            AsyncIOScheduler.start = real_start
+        job = {j.id: j for j in sc.get_jobs()}.get("alert_checks")
+        entry = job_catalog.by_id("alert_checks")
+        return {
+            "job": job and (job.func is alert_rules.run_checks, job.name, job.max_instances, bool(job.coalesce),
+                            job.misfire_grace_time, type(job.trigger).__name__, "minute='*/5'" in str(job.trigger),
+                            str(job.trigger.timezone)),
+            "entry": entry and (entry.name, entry.schedule, entry.run_now, entry.alert_after),
+            "describe": job_catalog.describe_for("alert_checks", {"opened": 2, "reminded": 0, "resolved": 1,
+                                                                  "sent": 3, "summary": 0}),
+        }
+    out = _backend_async(go)
+    check(out["job"] == (True, "Check for problems and send alerts", 1, True, 300, "CronTrigger", True, "UTC"),
+          "alerts: alert_checks is scheduled every 5 minutes (cron, UTC), one at a time, coalesced, 300 s grace",
+          str(out["job"]))
+    check(out["entry"] == ("Check for problems and send alerts", "Every 5 minutes", True, 3)
+          and out["describe"] == ("2 new, 1 fixed", 0),
+          "alerts: the catalogue has alert_checks (Run now, alert after 3) and reads '2 new, 1 fixed'", str(out))
+
+
+def section_alerts():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    start_line = _outbox_len()
+    stored = db.sql("SELECT value FROM app_settings WHERE key = 'alerts'")
+    db.sql("DELETE FROM app_settings WHERE key = 'alerts'")  # the code's defaults: every rule on, Telegram + email
+    try:
+        sh, sid = _admin(c, "super_admin")
+        made_admins.append(sid)
+        steps = [lambda: _alerts_once_each(c, sh), _alerts_alert_after, _alerts_once_rule, _alerts_rule_failure_isolated,
+                 _alerts_cost_cap, _alerts_many, _alerts_schedule]
+        for step in steps:
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, f"alerts: {getattr(step, '__name__', 'step')} runs", repr(e)[:300])
+        try:
+            semail = _alerts_email(c, made_admins)
+            _alerts_channel_isolation(semail)
+        except Exception as e:  # noqa: BLE001
+            check(False, "alerts: the email channel checks run", repr(e)[:300])
+        _alerts_privacy(start_line)
+    finally:
+        try:
+            stubenv.clear_telegram_failure()
+        except Exception:  # noqa: BLE001
+            pass
+        db.sql("DELETE FROM app_settings WHERE key = 'alerts'")
+        if stored:
+            db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts', %s)", stored[0]["value"])
+        db.sql("DELETE FROM job_runs WHERE job_id LIKE %s", "e2e-%")
+        db.sql("DELETE FROM alert_events WHERE key LIKE %s", "e2e-%")
+        _cleanup([], made_admins)
+
+
+# ------------------------------------------------------------------------------------------------------------- summary
+SUMMARY_DATA = {"day": "2026-12-18", "requests_waiting": 4, "oldest_request_days": 2,
+                "failed_jobs": [{"name": "Send scheduled broadcasts", "failed": 3}], "plans_ending": 23, "new_bugs": 2,
+                "new_people_yesterday": 14, "new_people_7d": 92, "ai_cost_yesterday": 9.8, "new_feedback": 5,
+                "money_in": 54000}
+
+
+def _summary_build():
+    import daily_summary
+    no_money = sorted(DEFAULT_INCLUDE)
+    subject, text, html = daily_summary.build(SUMMARY_DATA, no_money)
+    check("Daily summary" in text and "4 upgrade requests waiting, the oldest for 2 days" in text
+          and "Send scheduled broadcasts failed 3 times" in text and "23 paid plans" in text
+          and "2 new bug reports" in text and "New people: 14" in text and "$9.80" in text
+          and "Money in" not in text and "54,000" not in text and "Money in" not in html,
+          "summary: build() without money_in has the needs and figures and no Money in", text[:500])
+    check(subject.startswith("Toe Pwar daily summary") and "18 December" in subject and "<html" in html.lower()
+          and "4 upgrade requests" in html, "summary: build() gives a subject and the email layout", subject)
+    _, text2, html2 = daily_summary.build(SUMMARY_DATA, no_money + ["money_in"])
+    check("Money in: 54,000 Ks" in text2 and "54,000 Ks" in html2, "summary: with money_in it shows Money in in Ks",
+          text2[-300:])
+    _, text3, _ = daily_summary.build({**SUMMARY_DATA, "requests_waiting": 0, "failed_jobs": [], "plans_ending": 0,
+                                       "new_bugs": 0}, ["new_people"])
+    check("Nothing needs you today" in text3 and "AI cost" not in text3 and "New people: 14" in text3,
+          "summary: only the included items; nothing to do says so", text3[:300])
+    data = _backend_async(lambda: daily_summary.gather(datetime.now(YANGON).date()))
+    keys = set(SUMMARY_DATA)
+    check(set(data) == keys and "@" not in json.dumps(data, default=str)
+          and all(isinstance(data[k], int) for k in ("requests_waiting", "plans_ending", "new_bugs", "new_people_yesterday",
+                                                     "new_people_7d", "new_feedback", "money_in")),
+          "summary: gather() answers counts only (no address, no names but job names)", str(data)[:300])
+
+
+def _summary_time_parsing():
+    import alert_settings
+    import daily_summary
+    from datetime import time as dtime
+    check(alert_settings.valid_time("08:30") and not alert_settings.valid_time("08:30\n")
+          and not alert_settings.valid_time("08:30 "), "summary: a time with a trailing line break is not valid")
+    import logging
+    seen = []
+
+    class Grab(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+    h = Grab()
+    logging.getLogger("daily_summary").addHandler(h)
+    try:
+        parsed = (daily_summary.send_time({"time": "08:30\n"}), daily_summary.send_time({"time": "99:99"}),
+                  daily_summary.send_time({}), daily_summary.send_time({"time": "09:45"}))
+    finally:
+        logging.getLogger("daily_summary").removeHandler(h)
+    check(parsed == (dtime(8, 30), dtime(8, 30), dtime(8, 30), dtime(9, 45)) and len(seen) >= 2,
+          "summary: a bad stored time falls back to 08:30 with a warning", str((parsed, seen)))
+    saved = alert_settings.load
+
+    async def broken_load():
+        cfg = alert_settings.defaults()
+        cfg["summary"]["time"] = "08:30\n"
+        return cfg
+    alert_settings.load = broken_load
+    try:
+        out = _backend_async(lambda: daily_summary.maybe_send(datetime(2001, 1, 3, 8, 0, tzinfo=YANGON)))
+        err = None
+    except Exception as e:  # noqa: BLE001
+        out, err = None, repr(e)
+    finally:
+        alert_settings.load = saved
+    check(err is None and out is False, "summary: maybe_send with a bad stored time doesn't raise", str((out, err)))
+
+
+def _summary_claims():
+    import daily_summary
+    from datetime import date
+    from sql import alerts as alerts_db
+    _clear_of_alert_check()
+    db.sql("DELETE FROM app_settings WHERE key = 'alerts_summary_day'")  # "never sent"; put back by the section
+    start = _outbox_len()
+    first = _backend_async(lambda: alerts_db.claim_summary_day("2001-01-01"))
+    second = _backend_async(lambda: alerts_db.claim_summary_day("2001-01-01"))
+    check(first is True and second is False, "summary: claim_summary_day is true once, then false", str((first, second)))
+    a = _backend_async(lambda: daily_summary.send_for(date(2001, 1, 2)))
+    b = _backend_async(lambda: daily_summary.send_for(date(2001, 1, 2)))
+    lines = [x for x in _outbox_lines("telegram", start) if "Daily summary" in x.get("text", "")
+             and "2 January" in x.get("text", "")]
+    check(a.get("sent") is True and b.get("sent") is False and len(lines) == 1,
+          "summary: send_for the same day twice sends one Telegram summary", str((a, b, len(lines))))
+    early = _backend_async(lambda: daily_summary.maybe_send(datetime(2001, 1, 3, 8, 29, tzinfo=YANGON)))
+    stored = db.sql("SELECT value FROM app_settings WHERE key = 'alerts_summary_day'")
+    check(early is False and stored and stored[0]["value"] == "2001-01-02",
+          "summary: before the set time (08:29 < 08:30) nothing is sent and the day is unchanged", str((early, stored)))
+    on_time = _backend_async(lambda: daily_summary.maybe_send(datetime(2001, 1, 3, 8, 31, tzinfo=YANGON)))
+    again = _backend_async(lambda: daily_summary.maybe_send(datetime(2001, 1, 3, 9, 0, tzinfo=YANGON)))
+    lines = [x for x in _outbox_lines("telegram", start) if "Daily summary" in x.get("text", "")
+             and "3 January" in x.get("text", "")]
+    check(on_time is True and again is False and len(lines) == 1,
+          "summary: after the set time it is sent once that day", str((on_time, again, len(lines))))
+
+
+def _summary_routes(c, sh, mod_h, adm_h):
+    r = c.get(f"{ALERTS_URL}/summary-preview", headers=sh)
+    b = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and b.get("subject", "").startswith("Toe Pwar daily summary")
+          and "Daily summary" in b.get("text", "") and "<html" in b.get("html", "").lower()
+          and b.get("day") == datetime.now(YANGON).date().isoformat() and "Money in" not in b.get("text", ""),
+          "summary: GET summary-preview (super) answers day, subject, text and html, Money in off by default",
+          f"{r.status_code} {r.text[:200]}")
+    codes = [c.get(f"{ALERTS_URL}/summary-preview", headers=h).status_code for h in (mod_h, adm_h)]
+    check(codes == [403, 403], "summary: summary-preview is 403 for a moderator and an admin", str(codes))
+
+
+def section_summary():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_admins = []
+    settings = db.sql("SELECT value FROM app_settings WHERE key = 'alerts'")
+    day = db.sql("SELECT value FROM app_settings WHERE key = 'alerts_summary_day'")
+    db.sql("DELETE FROM app_settings WHERE key = 'alerts'")  # the defaults: on, 08:30, Money in off
+    try:
+        sh, sid = _admin(c, "super_admin")
+        mod_h, mid = _admin(c, "moderator")
+        adm_h, aid = _admin(c, "admin")
+        made_admins += [sid, mid, aid]
+        for step in (_summary_build, _summary_time_parsing, _summary_claims, lambda: _summary_routes(c, sh, mod_h, adm_h)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, f"summary: {getattr(step, '__name__', 'step')} runs", repr(e)[:300])
+    finally:
+        db.sql("DELETE FROM app_settings WHERE key IN ('alerts', 'alerts_summary_day')")
+        if settings:
+            db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts', %s)", settings[0]["value"])
+        if day:
+            db.sql("INSERT INTO app_settings (key, value) VALUES ('alerts_summary_day', %s)", day[0]["value"])
+        _cleanup([], made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     n = db.sql("SELECT count(*) AS n FROM users WHERE email LIKE %s", PREFIX + "%")[0]["n"]
@@ -2375,7 +2915,7 @@ def section_clean():
 
 
 SECTIONS = {"records": section_records, "jobs": section_jobs, "mail": section_mail, "health": section_health,
-            "channels": section_channels, "clean": section_clean}
+            "channels": section_channels, "alerts": section_alerts, "summary": section_summary, "clean": section_clean}
 
 
 def main():
