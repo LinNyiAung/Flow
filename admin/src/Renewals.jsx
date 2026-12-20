@@ -34,7 +34,7 @@ const BarsSkeleton = ({ rows = 4 }) => (
  * already did, how many trials turn into paid plans, and whether reminders help. Counts current accounts. "Open" goes to
  * the person's page (`onOpenUser`), where Message and the plan editor are.
  */
-const Renewals = ({ token, adminRole, onOpenUser, onNavigate }) => {
+const Renewals = ({ token, adminRole, onOpenUser, onNavigate, refreshSignal = 0 }) => {
   const notify = useNotify();
   const canDownload = isSuperAdmin(adminRole);
   const [days, setDays] = useState(7);
@@ -42,7 +42,8 @@ const Renewals = ({ token, adminRole, onOpenUser, onNavigate }) => {
   const [state, setState] = useState({ key: null, data: null, error: null });
   const [busy, setBusy] = useState(false);
 
-  const key = String(reloadKey);
+  // refreshSignal: the dashboard's refresh counter (a plan changed on a person's page, then Back) reloads everything.
+  const key = `${refreshSignal}|${reloadKey}`;
   const loading = state.key !== key;
 
   useEffect(() => {
@@ -133,7 +134,7 @@ const Renewals = ({ token, adminRole, onOpenUser, onNavigate }) => {
         </Card>
       )}
 
-      <EndingCard token={token} days={days} onDays={setDays} reloadKey={reloadKey} onOpenUser={onOpenUser} onRetry={reload} />
+      <EndingCard token={token} days={days} onDays={setDays} reloadKey={key} onOpenUser={onOpenUser} onRetry={reload} />
 
       <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 items-start">
         {!error && (
@@ -147,7 +148,7 @@ const Renewals = ({ token, adminRole, onOpenUser, onNavigate }) => {
             )}
           </Card>
         )}
-        <LapsedCard token={token} reloadKey={reloadKey} onOpenUser={onOpenUser} onRetry={reload} />
+        <LapsedCard token={token} reloadKey={key} onOpenUser={onOpenUser} onRetry={reload} />
       </div>
 
       {!error && (

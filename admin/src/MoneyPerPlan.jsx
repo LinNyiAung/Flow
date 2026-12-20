@@ -69,8 +69,8 @@ export default function MoneyPerPlan({ token, refresh = 0 }) {
                 <th scope="col" className="!text-right">People</th>
                 <th scope="col" className="!text-right">Money in</th>
                 <th scope="col" className="!text-right">AI cost</th>
-                <th scope="col" className="!text-right">AI / person</th>
-                <th scope="col" className="!text-right">Profit / person</th>
+                <th scope="col" className="!text-right" title="AI cost per person">AI / person</th>
+                <th scope="col" className="!text-right" title="Profit per person">Profit / person</th>
               </tr>
             </thead>
             <tbody>
@@ -94,7 +94,7 @@ export default function MoneyPerPlan({ token, refresh = 0 }) {
               })}
               {Number(unlinkedUsd) > 0 && (
                 <tr>
-                  <td className="font-bold text-ink whitespace-nowrap">Deleted accounts</td>
+                  <td className="font-bold text-ink whitespace-nowrap" title="Deleted accounts, or family books with no active owner">No current owner</td>
                   <td className="text-right text-muted">{DASH}</td>
                   <td className="text-right text-muted">{DASH}</td>
                   <td className="text-right whitespace-nowrap">

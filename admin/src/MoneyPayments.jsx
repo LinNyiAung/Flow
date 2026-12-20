@@ -28,7 +28,11 @@ function PaymentRow({ p, onEdit, onRemove }) {
 
   return (
     <tr>
-      <td className="whitespace-nowrap" title={fmtDay(p.paid_at)}>{fmtRelativeDay(p.paid_at)}</td>
+      <td className="whitespace-nowrap" title={fmtDay(p.paid_at)}>
+        {fmtRelativeDay(p.paid_at)}
+        {/* The same short reference the bookkeeping file prints ("Payment 1a2b3c4d"), so the two can be matched. */}
+        <span className="block text-xs text-muted">Ref {String(p.id).slice(0, 8)}</span>
+      </td>
       <td className="break-all min-w-[10rem]">
         {who.email}
         {who.gone && <span className="text-muted">{who.email ? ' (deleted account)' : 'deleted account'}</span>}

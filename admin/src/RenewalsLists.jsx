@@ -96,7 +96,11 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
       setState((s) => (s.key === keyAtStart ? { ...s, items: appendUnique(s.items, page), total: Number(r?.total) || s.total } : s));
       setMore({ key: keyAtStart, busy: false, error: '' });
     } catch (err) {
-      if (ctl.signal.aborted) return;
+      if (ctl.signal.aborted) {
+        // The list went away (or the token rotated) mid-request: don't leave the button busy for the same key.
+        setMore((m) => (m.key === keyAtStart ? NO_MORE : m));
+        return;
+      }
       setMore({ key: keyAtStart, busy: false, error: failText(err, 'Failed to load more') });
     }
   };
@@ -225,7 +229,11 @@ export const LapsedCard = ({ token, reloadKey, onOpenUser, onRetry }) => {
       setExpandedKey(keyAtStart);
       setMore({ key: keyAtStart, busy: false, error: '' });
     } catch (err) {
-      if (ctl.signal.aborted) return;
+      if (ctl.signal.aborted) {
+        // The list went away (or the token rotated) mid-request: don't leave the button busy for the same key.
+        setMore((m) => (m.key === keyAtStart ? NO_MORE : m));
+        return;
+      }
       setMore({ key: keyAtStart, busy: false, error: failText(err, 'Failed to load more') });
     }
   };

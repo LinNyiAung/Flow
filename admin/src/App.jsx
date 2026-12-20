@@ -590,7 +590,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {activeTab === 'renewals' && (
           <div className={selectedUser ? 'hidden' : undefined}>
             <Suspense fallback={<PageLoading />}>
-              <Renewals token={token} adminRole={admin.role} onOpenUser={(id) => openUserById(id, 'renewals')} onNavigate={handleNavClick} />
+              <Renewals token={token} adminRole={admin.role} onOpenUser={(id) => openUserById(id, 'renewals')} onNavigate={handleNavClick} refreshSignal={refreshKey} />
             </Suspense>
           </div>
         )}

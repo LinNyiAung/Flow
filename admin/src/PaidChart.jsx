@@ -31,25 +31,26 @@ const PaidChart = ({ months, ariaLabel }) => {
           {months.map((m) => {
             const title = barTitle(m);
             return (
-              <button
+              <div
                 key={m.month}
-                type="button"
+                role="img"
                 title={title}
                 aria-label={title}
-                className="flex-1 min-w-0 p-0 border-0 bg-transparent cursor-default rounded-sm flex flex-col items-center gap-1.5 hover:bg-hover focus-visible:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-jade"
+                className="flex-1 min-w-0 rounded-sm flex flex-col items-center gap-1.5 hover:bg-hover"
               >
                 <span className="w-full flex items-end justify-center" style={{ height: PLOT_HEIGHT }}>
                   {m.empty ? (
                     <span className="block w-[60%] max-w-[26px] h-full rounded-t-[4px] border border-dashed border-line" />
                   ) : (
                     <span className="w-[60%] max-w-[26px] flex flex-col-reverse justify-start" style={{ height: `${((num(m.plus) + num(m.pro)) / top) * 100}%`, minHeight: num(m.plus) + num(m.pro) > 0 ? 2 : 0 }}>
-                      <span className="block w-full bg-chart-2" style={{ flexGrow: num(m.plus), flexBasis: 0 }} />
+                      {/* Round whichever segment is on top: Pro, or Plus when the month has no Pro. */}
+                      <span className={`block w-full bg-chart-2${num(m.pro) > 0 ? '' : ' rounded-t-[4px]'}`} style={{ flexGrow: num(m.plus), flexBasis: 0 }} />
                       <span className="block w-full bg-chart-1 rounded-t-[4px]" style={{ flexGrow: num(m.pro), flexBasis: 0 }} />
                     </span>
                   )}
                 </span>
                 <span className="text-[10px] sm:text-xs font-semibold text-muted">{m.label}</span>
-              </button>
+              </div>
             );
           })}
         </div>
