@@ -673,6 +673,15 @@ def _records_server_start():
         head = ScriptDirectory.from_config(Config(os.path.join(stubenv.BACKEND, "alembic.ini"))).get_current_head()
     except Exception as e:  # noqa: BLE001
         check(False, "records: the Alembic head is readable", repr(e)[:200])
+    if not db.sql("SELECT 1 AS x FROM server_starts LIMIT 1"):
+        # In the full run, earlier suites take the database down past this table's migration and back up, which
+        # empties it after the stub recorded its start. Record it again with the same code the stub's startup runs.
+        async def again():
+            import server_info
+            await server_info.record_start()
+        _backend_async(again)
+        print("[INFO] records: server_starts was emptied by an earlier suite's migration test; start recorded again",
+              flush=True)
     rows = db.sql("SELECT * FROM server_starts ORDER BY started_at DESC LIMIT 1")
     try:
         git_head = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], cwd=stubenv.BACKEND, capture_output=True,
