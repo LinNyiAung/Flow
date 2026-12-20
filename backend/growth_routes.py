@@ -108,7 +108,7 @@ async def renewals(month: Optional[str] = Query(None), admin: dict = Depends(req
     start, end = month_bounds(chosen)
     prev = add_months(chosen, -1)
     prev_start, prev_end = month_bounds(prev)
-    week = now + timedelta(days=7)
+    week = growth.ending_until(now, 7)
     return {
         "month": month_label(chosen),
         "grace_days": growth.GRACE_DAYS,
@@ -118,7 +118,7 @@ async def renewals(month: Optional[str] = Query(None), admin: dict = Depends(req
         "trial_days": tunables.get("trial_days"),
         "ending_7d": {"count": (await growth_db.ending(now, week, 0, 1))[1],
                       "monthly_mmk": await growth_db.ending_monthly_mmk(now, week) if _is_super(admin) else None},
-        "back_on_free_30d": (await growth_db.lapsed(now - timedelta(days=30), now, 0, 1))[1],
+        "back_on_free_30d": (await growth_db.lapsed(growth.lapsed_since(now, 30), now, 0, 1))[1],
         "paid_over_time": await _paid_over_time(now),
         "reminders": {"month": month_label(chosen), "ends_soon_days": tunables.get("ends_soon_days"),
                       "rows": await growth_db.reminder_counts(start, end, now)},
@@ -130,35 +130,34 @@ def _check_ending_days(days: int) -> None:
         raise HTTPException(status_code=422, detail="days must be 7, 14 or 30")
 
 
-def _ending_item(row: Dict[str, Any], role: str, now: datetime) -> Dict[str, Any]:
-    return {"user_id": row["user_id"], "name": row["name"], "email": email_for(role, row["email"]),
+def _ending_item(row: Dict[str, Any], admin: dict, now: datetime) -> Dict[str, Any]:
+    return {"user_id": row["user_id"], "name": row["name"], "email": email_for(admin.get("role"), row["email"]),
             "plan": row["plan"], "ends_at": row["ends_at"], "days_left": growth.days_left(row["ends_at"], now),
             "status": growth.ending_status(row["plan"], row["pending_plan"], row["reminder_soon_at"],
                                            row["reminder_last_at"]),
-            "monthly_mmk": row["price_monthly_mmk"] if role == "super_admin" else None}
+            "monthly_mmk": row["price_monthly_mmk"] if _is_super(admin) else None}
 
 
 @router.get("/ending")
 async def ending_list(days: int = Query(7), skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                       admin: dict = Depends(require_moderator_or_above)):
-    """Open paid plans ending in the next `days` days (7, 14 or 30), soonest first. Emails through email_for; kyat
-    (each plan's monthly price and the total) only for a super admin."""
+    """Open paid plans ending in the next `days` Yangon days (7, 14 or 30: days_left at most `days`), soonest first.
+    Emails through email_for; kyat (each plan's monthly price and the total) only for a super admin."""
     _check_ending_days(days)
     now = datetime.now(UTC)
-    until = now + timedelta(days=days)
+    until = growth.ending_until(now, days)
     rows, total = await growth_db.ending(now, until, skip, limit)
-    role = admin.get("role")
-    return {"items": [_ending_item(r, role, now) for r in rows], "total": total,
+    return {"items": [_ending_item(r, admin, now) for r in rows], "total": total,
             "monthly_mmk": await growth_db.ending_monthly_mmk(now, until) if _is_super(admin) else None}
 
 
 @router.get("/lapsed")
 async def lapsed_list(days: int = Query(30, ge=1, le=90), skip: int = Query(0, ge=0),
                       limit: int = Query(50, ge=1, le=200), admin: dict = Depends(require_moderator_or_above)):
-    """The people back on Free whose last paid plan really ended in the last `days` days, newest end first. Emails
-    through email_for."""
+    """The people back on Free whose last paid plan really ended in the last `days` Yangon days (from the start of the
+    day `days` days ago), newest end first. Emails through email_for."""
     now = datetime.now(UTC)
-    rows, total = await growth_db.lapsed(now - timedelta(days=days), now, skip, limit)
+    rows, total = await growth_db.lapsed(growth.lapsed_since(now, days), now, skip, limit)
     role = admin.get("role")
     return {"items": [{"user_id": r["user_id"], "name": r["name"], "email": email_for(role, r["email"]),
                        "was_on": r["was_on"], "ended_at": r["ended_at"], "paid_months": r["paid_months"]}
@@ -176,9 +175,9 @@ async def renewals_csv(kind: Literal["ending", "lapsed"] = Query("ending", alias
     now = datetime.now(UTC)
     cap = users_csv.MAX_EXPORT_ROWS
     if kind == "ending":
-        rows: List[Dict[str, Any]] = (await growth_db.ending(now, now + timedelta(days=days), 0, cap + 1))[0]
+        rows: List[Dict[str, Any]] = (await growth_db.ending(now, growth.ending_until(now, days), 0, cap + 1))[0]
     else:
-        rows = (await growth_db.lapsed(now - timedelta(days=days), now, 0, cap + 1))[0]
+        rows = (await growth_db.lapsed(growth.lapsed_since(now, days), now, 0, cap + 1))[0]
     truncated = len(rows) > cap
     rows = rows[:cap]
     body = growth.renewals_csv(kind, rows, days, now)

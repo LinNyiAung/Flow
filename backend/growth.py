@@ -96,6 +96,21 @@ def days_left(ends_at: datetime, now: datetime) -> int:
     return (_yangon_day(ends_at) - _yangon_day(now)).days
 
 
+def _day_start(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=_ZONE)
+
+
+def ending_until(now: datetime, days: int) -> datetime:
+    """The ending lists' bound: Yangon midnight after the day `days` days from today, so a plan with days_left <= days
+    is in (ends_at < this)."""
+    return _day_start(_yangon_day(now) + timedelta(days=days + 1))
+
+
+def lapsed_since(now: datetime, days: int) -> datetime:
+    """The lapsed lists' bound: Yangon midnight starting the day `days` days before today (real end >= this)."""
+    return _day_start(_yangon_day(now) - timedelta(days=days))
+
+
 def ending_status(plan: str, pending_plan: Optional[str], soon_at: Optional[datetime],
                   last_at: Optional[datetime]) -> EndingStatus:
     """An ending plan's status, the first that applies: a pending upgrade request for a higher plan (asked_upgrade) or

@@ -6,7 +6,7 @@ Active is the Overview's definition (sql/trends.py): on a day the person added a
 entry's created_at) or sent Ko Toe Pwar a message (role 'user'). Here it is read for a cohort, with the instant of each
 event kept so a window counted from each person's own sign-up can be cut.
 
-The plan definitions (spec section 1) live here once each: paid_period (R7), real_end, due_clause (R8)."""
+The plan definitions (spec section 1) live here once each: paid_period (R7), real_end, due_clause and renews (R8)."""
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -144,25 +144,39 @@ def _current_account(pp=plan_periods):
     return exists().where(users.c.id == pp.c.user_id, users_db.not_deleted())
 
 
+def renews(q, p):
+    """Paid period `q` renews period `p` (R8): the same person, started after p's start, from EARLY_DAYS before p's
+    ends_at to GRACE_DAYS after it, and reaching past p's end (no end, or a later one): a plan change that keeps the end
+    date (plan_periods.change_plan) is not a renewal."""
+    return and_(q.c.user_id == p.c.user_id, q.c.id != p.c.id, paid_period(q),
+                q.c.starts_at > p.c.starts_at, q.c.starts_at >= p.c.ends_at - _EARLY,
+                q.c.starts_at <= p.c.ends_at + _GRACE, or_(q.c.ends_at.is_(None), q.c.ends_at > p.c.ends_at))
+
+
 def due_clause(start: datetime, end: datetime, pp=plan_periods):
-    """Up for renewal in [start, end) (R8): a paid period whose ends_at falls in the range, unless an admin took it away
-    before its end or it was replaced more than growth.EARLY_DAYS before its end (a plan change), of a current account.
+    """Up for renewal in [start, end) (R8): a paid period whose ends_at falls in the range, of a current account, unless
+    - an admin took it away before its end;
+    - it was replaced more than growth.EARLY_DAYS before its end (a plan change);
+    - it was replaced by a paid period of the same person starting at that moment and ending no later (a plan change
+      that keeps the end date): that successor carries the renewal question, so the plan is counted once.
     (end_reason is NULL on an open period: IS DISTINCT FROM keeps those.)"""
+    succ = plan_periods.alias("succ")
+    same_end_change = exists().where(succ.c.user_id == pp.c.user_id, succ.c.id != pp.c.id, paid_period(succ),
+                                     succ.c.starts_at == pp.c.ended_at, succ.c.ends_at.is_not(None),
+                                     succ.c.ends_at <= pp.c.ends_at)
     return and_(
         paid_period(pp), pp.c.ends_at >= start, pp.c.ends_at < end,
         or_(pp.c.end_reason.is_distinct_from("ended_by_admin"), pp.c.ended_at >= pp.c.ends_at),
         or_(pp.c.end_reason.is_distinct_from("replaced"), pp.c.ended_at >= pp.c.ends_at - _EARLY),
+        or_(pp.c.end_reason.is_distinct_from("replaced"), not_(same_end_change)),
         _current_account(pp))
 
 
 def _due_flags(start: datetime, end: datetime, now: datetime):
-    """Subquery of the periods up for renewal in [start, end), each with: renewed (another paid period of the person
-    started after this one's start, from EARLY_DAYS before its ends_at to GRACE_DAYS after it), in_grace (now is before
-    ends_at + GRACE_DAYS) and its two reminder stamps as booleans."""
+    """Subquery of the periods up for renewal in [start, end), each with: renewed (another paid period renews it:
+    see renews), in_grace (now is before ends_at + GRACE_DAYS) and its two reminder stamps as booleans."""
     p, q = plan_periods.alias("p"), plan_periods.alias("q")
-    renewed = exists().where(q.c.user_id == p.c.user_id, q.c.id != p.c.id, paid_period(q),
-                             q.c.starts_at > p.c.starts_at, q.c.starts_at >= p.c.ends_at - _EARLY,
-                             q.c.starts_at <= p.c.ends_at + _GRACE)
+    renewed = exists().where(renews(q, p))
     return (select(p.c.id, renewed.label("renewed"), (p.c.ends_at > now - _GRACE).label("in_grace"),
                    p.c.reminder_soon_at.is_not(None).label("stamp_soon"),
                    p.c.reminder_last_at.is_not(None).label("stamp_last"))
@@ -226,9 +240,10 @@ async def trial_to_paid(start: datetime, end: datetime, now: datetime) -> Dict[s
 
 # -------------------------------------------------------------------------------------------- the ending and lapsed lists
 def _ending_where(now: datetime, until: datetime) -> list:
-    """Open paid periods of current accounts ending in (now, until]."""
+    """Open paid periods of current accounts ending after now and before `until` (growth.ending_until: a Yangon day
+    start)."""
     pp = plan_periods
-    return [pp.c.ended_at.is_(None), pp.c.ends_at > now, pp.c.ends_at <= until, paid_period(pp), users_db.not_deleted()]
+    return [pp.c.ended_at.is_(None), pp.c.ends_at > now, pp.c.ends_at < until, paid_period(pp), users_db.not_deleted()]
 
 
 def _ending_from():
@@ -236,7 +251,7 @@ def _ending_from():
 
 
 async def ending(now: datetime, until: datetime, skip: int, limit: int) -> Tuple[List[Dict[str, Any]], int]:
-    """The open paid periods of current accounts with ends_at in (now, until], soonest first, each {user_id, name,
+    """The open paid periods of current accounts with ends_at in (now, until), soonest first, each {user_id, name,
     email, plan, ends_at, reminder_soon_at, reminder_last_at, pending_plan (the plan of a pending upgrade request, at most
     one per person), price_monthly_mmk (the plan's monthly price today, None when unset)}; and how many there are."""
     pp, ur = plan_periods, upgrade_requests
@@ -262,8 +277,9 @@ async def ending_monthly_mmk(now: datetime, until: datetime) -> int:
 
 async def lapsed(since: datetime, now: datetime, skip: int, limit: int) -> Tuple[List[Dict[str, Any]], int]:
     """Back on Free: current accounts with no period (of any kind) covering now whose latest paid period (by start)
-    really ended in [since, now], newest end first, each {user_id, name, email, was_on (that period's plan), ended_at
-    (its real end), paid_months (the sum of their payments' months over 0 Ks; 0 when none)}; and how many there are."""
+    really ended in [since, now] (since: growth.lapsed_since, a Yangon day start), newest end first, each {user_id,
+    name, email, was_on (that period's plan), ended_at (its real end), paid_months (the sum of their payments' months
+    over 0 Ks; 0 when none)}; and how many there are."""
     pp, cover = plan_periods, plan_periods.alias("cover")
     latest = (select(pp.c.user_id, pp.c.plan, real_end(pp).label("ended_at"))
               .where(paid_period(pp), pp.c.starts_at <= now)

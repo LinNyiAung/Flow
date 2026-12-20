@@ -13,10 +13,12 @@ Sections (named on the command line, all by default):
     back-dated people (shares per week, not final yet, a held person, an empty week).
   renewals -- renewals and conversion (spec section 3) in 2003: May 2003's plans up for renewal P1-P8 (renewed in the
     grace, 20 days late, replaced early by a paid plan, replaced 45 days early, taken away, a gift, lapsed, a trial),
-    the waiting count in-process, the reminder rows, trial to paid for March-May 2003 (T1-T5, a held person), the roles
-    and the kyat estimate (super admin only), month_in_future.
-  lists -- the ending and lapsed lists relative to now (L1-L4, Z1-Z3 by id): status, days left, masked emails and no
-    kyat for a moderator, the days checks, a held person, back_on_free_30d, a running trial, renewals.csv and its log.
+    June 2003's same-end plan change P9 (counted once, not a renewal), the waiting count in-process, the reminder rows,
+    trial to paid for March-May 2003 (T1-T5, a held person), the roles and the kyat estimate (super admin only),
+    month_in_future.
+  lists -- the ending and lapsed lists relative to now (L1-L6, Z1-Z5 by id): status, days left, the Yangon-day edges of
+    both windows, masked emails and no kyat for a moderator, the days checks, a held person, back_on_free_30d, a running
+    trial, renewals.csv and its log.
   paidtime -- paid people over time: sql.growth.paid_counts_at in-process on 2003 periods (a gift and a trial don't
     count, a held person drops out) and the route's 12 months against history_start.
 
@@ -849,6 +851,13 @@ def _renewal_people(c, made):
     _closed(P[6]["id"], "plus", "admin", y(2003, 2, 18), y(2003, 5, 18), payment_amount=0)  # a gift
     _closed(P[7]["id"], "plus", "admin", y(2003, 2, 28), y(2003, 5, 28), soon=y(2003, 5, 25), last=y(2003, 5, 27))
     _closed(P[8]["id"], "plus", "trial", y(2003, 4, 20), y(2003, 5, 20))
+    # P9, in June so May's numbers stay: Plus to Pro on 8 June keeping the 20 June end (plan_periods.change_plan
+    # carries the stamp over), then nothing. One plan, counted once: due 1, lapsed 1. Joined in November 2002, outside
+    # May's "3 months before" trial cohort.
+    P[9] = _person(c, made, "rp9")
+    _backdate_user(P[9]["id"], _yangon(2002, 11, 5))
+    _closed(P[9]["id"], "plus", "admin", y(2003, 3, 5), y(2003, 6, 20), "replaced", y(2003, 6, 8), soon=y(2003, 6, 7))
+    _closed(P[9]["id"], "pro", "admin", y(2003, 6, 8), y(2003, 6, 20), soon=y(2003, 6, 7))
     return P
 
 
@@ -896,6 +905,21 @@ def _renewals_may(c, sh):
                        "1 paid after asking, rate 0.4; the 3 months before (P1-P8) 6 of 8 paid", f"{ttp} want {want}")
     check(isinstance(body.get("trial_days"), int) and isinstance(body.get("back_on_free_30d"), int),
           "renewals: trial_days and back_on_free_30d are numbers", f"{body.get('trial_days')} {body.get('back_on_free_30d')}")
+
+
+def _renewals_same_end(c, sh):
+    """June 2003: P9's same-end Plus to Pro switch is one plan up for renewal, lapsed, with one reminder."""
+    r = c.get(RENEWALS_URL, headers=sh, params={"month": "2003-06"})
+    body = r.json() if r.status_code == 200 else {}
+    check(body.get("renewal") == {"due": 1, "renewed": 0, "waiting": 0, "lapsed": 1, "rate": 0.0},
+          "renewals: a plan change that keeps the end date is counted once (due 1, lapsed 1, rate 0), not as a renewal",
+          f"{r.status_code} {body.get('renewal')}")
+    check(body.get("reminders", {}).get("rows") == [{"kind": "soon", "sent": 1, "renewed": 0, "lapsed": 1},
+                                                    {"kind": "last", "sent": 0, "renewed": 0, "lapsed": 0},
+                                                    {"kind": "none", "sent": 0, "renewed": 0, "lapsed": 0}],
+          "renewals: ... and its carried-over reminder stamp is counted once", str(body.get("reminders")))
+    check(body.get("renewal_previous", {}).get("due") == 4 and body["renewal_previous"].get("rate") == 0.5,
+          "renewals: June's month before is May with its 4 due", str(body.get("renewal_previous")))
 
 
 def _renewals_waiting():
@@ -964,7 +988,8 @@ def section_renewals():
         made_admins += [sid, mid, aid]
         P = _renewal_people(c, made)
         T = _trial_people(c, made)
-        for step in (lambda: _renewals_may(c, sh), _renewals_waiting, lambda: _renewals_held(c, sh, P, T),
+        for step in (lambda: _renewals_may(c, sh), lambda: _renewals_same_end(c, sh), _renewals_waiting,
+                     lambda: _renewals_held(c, sh, P, T),
                      lambda: _renewals_roles(c, sh, mod_h, adm_h)):
             try:
                 step()
@@ -1009,6 +1034,19 @@ def _list_people(c, made):
     _closed(Z2["id"], "plus", "admin", now - timedelta(days=130), now - timedelta(days=40))
     _closed(Z3["id"], "plus", "admin", now - timedelta(days=95), now - timedelta(days=5))
     _period(Z3["id"], "plus", "admin", now - timedelta(days=1), now + timedelta(days=60))  # back on a plan now
+    # The Yangon-day edges: L5 ends a minute before the midnight after the 7th day from today (days_left 7: in 7 days),
+    # L6 at that midnight (days_left 8: not); Z4 ended at the midnight starting the day 30 days ago (in 30 days), Z5 a
+    # minute before it (not). Their statuses are not asserted (the reminder job may stamp L5 and L6).
+    today = now.astimezone(YANGON).date()
+    edge = datetime.combine(today + timedelta(days=8), datetime.min.time(), tzinfo=YANGON)
+    since = datetime.combine(today - timedelta(days=30), datetime.min.time(), tzinfo=YANGON)
+    for label in ("L5", "L6", "Z4", "Z5"):
+        people[label] = _person(c, made, "r" + label.lower())
+    people["L5"]["ends"], people["L6"]["ends"] = edge - timedelta(minutes=1), edge
+    _period(people["L5"]["id"], "plus", "admin", now - timedelta(days=20), people["L5"]["ends"])
+    _period(people["L6"]["id"], "plus", "admin", now - timedelta(days=20), people["L6"]["ends"])
+    _closed(people["Z4"]["id"], "plus", "admin", since - timedelta(days=90), since)
+    _closed(people["Z5"]["id"], "plus", "admin", since - timedelta(days=90), since - timedelta(minutes=1))
     return people
 
 
@@ -1033,6 +1071,15 @@ def _lists_ending(c, sh, adm_h, mod_h, people):
     check(i3.get("status") == "reminded_last" and i3.get("days_left") in want_left["L3"],
           "lists: L3 (last-day stamp) is reminded_last", str(i3))
     check(L2["id"] not in items and L4["id"] not in items, "lists: L2 (20 days) and L4 (a gift) are not in 7 days", "")
+    i5 = items.get(people["L5"]["id"], {})
+    check(i5.get("days_left") == 7 and people["L6"]["id"] not in items,
+          "lists: the 7-day list cuts at the Yangon midnight after the 7th day (L5 at 23:59, 7 days left, is in; L6 at "
+          "00:00, 8 days left, is not)", f"{i5} {people['L6']['id'] in items}")
+    r14 = c.get(ENDING_URL, headers=sh, params={"days": 14, "limit": 200})
+    i6 = _items_by_user(r14.json() if r14.status_code == 200 else {}).get(people["L6"]["id"], {})
+    check(i6.get("days_left") == 8, "lists: L6 is in the 14-day list with 8 days left", str(i6))
+    left = [i["days_left"] for i in body.get("items", [])]
+    check(all(0 <= d <= 7 for d in left), "lists: every item of the 7-day list has 0-7 days left", str(left))
     check(i1.get("monthly_mmk") == prices.get("plus") == LIST_PRICES["plus"] and isinstance(body.get("monthly_mmk"), int)
           and body["monthly_mmk"] >= 2 * LIST_PRICES["plus"],
           "lists: the super admin gets each plan's monthly price and a total in kyat (at least L1's and L3's)",
@@ -1076,7 +1123,7 @@ def _lists_ending(c, sh, adm_h, mod_h, people):
         db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", L1["id"])
 
 
-def _lists_lapsed(c, sh, mod_h, people):
+def _lists_lapsed(c, sh, adm_h, mod_h, people):
     Z1, Z2, Z3 = (people[k] for k in ("Z1", "Z2", "Z3"))
     r = c.get(LAPSED_URL, headers=sh, params={"days": 30, "limit": 200})
     body = r.json() if r.status_code == 200 else {}
@@ -1092,6 +1139,9 @@ def _lists_lapsed(c, sh, mod_h, people):
           "lists: Z1 (expired 5 days ago) is back on Free, was on Plus, paid 9 months (not the 0 Ks gift's 12)", str(z1))
     check(Z2["id"] not in items and Z3["id"] not in items,
           "lists: Z2 (ended 40 days ago) and Z3 (on a plan again) are not in the last 30 days", "")
+    check(people["Z4"]["id"] in items and people["Z5"]["id"] not in items,
+          "lists: the 30-day list starts at the Yangon midnight 30 days ago (Z4 ended at it: in; Z5 a minute before: "
+          "not)", f"{people['Z4']['id'] in items} {people['Z5']['id'] in items}")
     ends = [i["ended_at"] for i in body.get("items", [])]
     check(ends == sorted(ends, reverse=True), "lists: newest end first", str(ends[:5]))
     r = c.get(LAPSED_URL, headers=sh, params={"days": 45, "limit": 200})
@@ -1101,6 +1151,11 @@ def _lists_lapsed(c, sh, mod_h, people):
     m1 = _items_by_user(r.json() if r.status_code == 200 else {}).get(Z1["id"], {})
     check(r.status_code == 200 and "•" in (m1.get("email") or "") and Z1["email"] not in r.text,
           "lists: a moderator gets Z1's email masked", str(m1))
+    r = c.get(LAPSED_URL, headers=adm_h, params={"days": 30, "limit": 200})
+    a1 = _items_by_user(r.json() if r.status_code == 200 else {}).get(Z1["id"], {})
+    check(r.status_code == 200 and a1.get("email") == Z1["email"] and a1.get("paid_months") == 9
+          and not any("mmk" in k for k in a1) and "mmk" not in r.text,
+          "lists: an admin reads /lapsed with Z1's full email and no kyat", str(a1))
     for bad in ({"days": 0}, {"days": 91}, {"days": 30, "limit": 201}):
         r = c.get(LAPSED_URL, headers=sh, params=bad)
         check(r.status_code == 422, f"lists: /lapsed with {bad} is 422", str(r.status_code))
@@ -1194,7 +1249,8 @@ def section_lists():
         adm_h, aid = _admin(c, "admin")
         made_admins += [sid, mid, aid]
         people = _list_people(c, made)
-        for step in (lambda: _lists_ending(c, sh, adm_h, mod_h, people), lambda: _lists_lapsed(c, sh, mod_h, people),
+        for step in (lambda: _lists_ending(c, sh, adm_h, mod_h, people),
+                     lambda: _lists_lapsed(c, sh, adm_h, mod_h, people),
                      lambda: _lists_trial_running(c, sh, made), lambda: _lists_csv(c, sh, sid, adm_h, mod_h, people)):
             try:
                 step()

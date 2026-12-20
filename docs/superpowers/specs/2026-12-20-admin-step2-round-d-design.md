@@ -124,9 +124,14 @@ rulings are collected in "Rulings" at the end in the form "what — why — cost
 - **Up for renewal in month M** (R8, **FLAG for owner**: what counts as a renewal): a paid period whose `ends_at` falls
   in M, unless an admin took it away before its end (`end_reason = 'ended_by_admin'` and `ended_at < ends_at`) or it was
   replaced more than 30 days before its end (a plan change, not a renewal: `end_reason = 'replaced'` and
-  `ended_at < ends_at - 30 days`).
+  `ended_at < ends_at - 30 days`). A `replaced` period whose paid successor (same person, `starts_at` = its
+  `ended_at`) ends no later than it (`ends_at` NOT NULL and <= its `ends_at`) is not up for renewal either: that
+  successor, a plan change that kept the end date, carries the renewal question, so the plan counts once (refined in
+  Task 4 review).
   - **Renewed**: the same person has another paid period that started after this one's start, no earlier than 30 days
     before its `ends_at` and no later than 14 days after it (the **grace**: someone who pays a few days late renewed).
+    That period must also reach past this one's end (`ends_at` NULL or later than this one's `ends_at`): a plan change
+    that keeps the end date is not a renewal (refined in Task 4 review).
   - **Waiting**: not renewed yet and the grace hasn't run out (now < `ends_at` + 14 days).
   - **Lapsed**: the rest.
   - **Renewal rate** = renewed ÷ (renewed + lapsed); `null` when both are 0. Waiting periods are left out of the rate
@@ -424,7 +429,10 @@ Each: what — why — cost if wrong.
 - **R8** Up for renewal = a paid period ending that month, unless taken away early or replaced more than 30 days early;
   renewed = a new paid period from 30 days before to 14 days after the end; waiting ones left out of the rate
   (**FLAG for owner**: what counts as a renewal) — an upgrade months early isn't a renewal, and a few days late is — if
-  wrong, the rate moves a few points; the 30 and 14 are constants.
+  wrong, the rate moves a few points; the 30 and 14 are constants. A renewing period must reach past the old end
+  (no end, or a later one) (refined in Task 4 review). A period replaced by a paid successor starting at that moment
+  and ending no later is not up for renewal; the successor is, so a same-end plan change counts once (refined in Task 4
+  review).
 - **R9** Timed funnel steps are shares of the people who had the time — otherwise last month's "active after 30 days"
   would always look bad — if wrong, the panel shows a lower share; the counts are the same.
 - **R10** Paid people over time from the plan history, months before it began shown empty — the back-filled history
