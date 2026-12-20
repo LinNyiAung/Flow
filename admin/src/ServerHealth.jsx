@@ -13,7 +13,7 @@ const NOT_READ = 'Could not be read right now';
 /** A health card: its title with a Fine / Watch / Problem badge, a big value and a note. */
 const HealthCard = ({ title, tone, value, note }) => (
   <StatCard
-    label={<span className="flex items-center justify-between gap-2"><span className="min-w-0">{title}</span><Badge tone={toneBadge(tone)}>{toneLabel(tone)}</Badge></span>}
+    label={<span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><span className="min-w-0">{title}</span><Badge tone={toneBadge(tone)}>{toneLabel(tone)}</Badge></span>}
     value={value}
     note={note}
   />
@@ -22,7 +22,7 @@ const HealthCard = ({ title, tone, value, note }) => (
 const unreadable = (part) => !part || part.error;
 
 const LoadingCards = () => (
-  <div aria-busy="true" aria-label="Loading server health" className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+  <div aria-busy="true" aria-label="Loading server health" className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
     {Array.from({ length: 4 }, (_, i) => (
       <StatCard key={i} label={<Skeleton className="h-3 w-20" />} value={<Skeleton className="h-7 w-24" />} note={<Skeleton className="h-3 w-32" />} />
     ))}
@@ -75,7 +75,7 @@ const ServerHealth = ({ token, onNavigate }) => {
       {firstLoad ? (
         <LoadingCards />
       ) : h ? (
-        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
           <HealthCard
             title="API"
             tone={unreadable(server) ? null : 'fine'}

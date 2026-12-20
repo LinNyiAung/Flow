@@ -67,11 +67,12 @@ const RecentActivityCard = ({ token, reloadKey = 0, onNavigate }) => {
                   <div className="text-sm text-ink break-words">
                     <b className="break-all">{s.who}</b> <span className="text-body">{s.action}</span>
                   </div>
-                  {s.on && <div className="text-[13px] text-muted break-all">{s.on}</div>}
+                  {s.on && <div title={s.on} className="text-[13px] text-muted truncate">{s.on}</div>}
+                  {/* Under the text, not beside it: the card often sits in the narrow side column. */}
+                  <div title={fmtClockSeconds(log.timestamp)} className="mt-0.5 text-xs font-semibold text-muted">
+                    {fmtAgo(log.timestamp, now)}
+                  </div>
                 </div>
-                <span title={fmtClockSeconds(log.timestamp)} className="flex-shrink-0 text-xs font-semibold text-muted whitespace-nowrap">
-                  {fmtAgo(log.timestamp, now)}
-                </span>
               </li>
             );
           })}
