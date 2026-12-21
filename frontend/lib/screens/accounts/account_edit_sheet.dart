@@ -11,6 +11,11 @@ import 'package:provider/provider.dart';
 /// Parses a typed amount ("1,500.50", "-20"); null when it is not a number.
 double? parseAccountAmount(String text) => double.tryParse(text.trim().replaceAll(',', ''));
 
+/// An opening balance as typed into the edit field: the currency's decimals,
+/// no grouping ("1000" for kyat, "12.50" for dollars; never "1000.0").
+String openingBalanceText(double value, Currency currency) =>
+    value.toStringAsFixed(currency.decimals < 0 ? 0 : currency.decimals);
+
 IconData accountKindIcon(String kind) => switch (kind) {
       'cash' => Icons.payments_outlined,
       'mobile_wallet' => Icons.phone_android_rounded,
@@ -45,7 +50,9 @@ class AccountEditSheet extends StatefulWidget {
 class _AccountEditSheetState extends State<AccountEditSheet> {
   late final TextEditingController _name = TextEditingController(text: widget.account?.name ?? '');
   late final TextEditingController _opening = TextEditingController(
-      text: widget.account == null || widget.account!.openingBalance == 0 ? '' : '${widget.account!.openingBalance}');
+      text: widget.account == null || widget.account!.openingBalance == 0
+          ? ''
+          : openingBalanceText(widget.account!.openingBalance, widget.account!.currencyEnum));
   late String _kind = widget.account?.kind ?? 'cash';
   // A new account starts in a currency that can be chosen: the one asked for
   // (or kyat), else the first active one.

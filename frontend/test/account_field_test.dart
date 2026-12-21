@@ -464,6 +464,25 @@ void main() {
       expect(find.text(_en.accountPaidBy('Mum')), findsOneWidget);
       expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
     });
+
+    testWidgets('another member\'s unpaid family entry: a read-only Paid from: Family wallet line, no picker', (tester) async {
+      await _pump(
+        tester,
+        EditTransactionScreen(
+            transaction: entry(
+                accountId: 'wallet-id', addedBy: const FamilyMemberRef(memberId: 'm2', displayName: 'Mum'))),
+        family: true,
+        familyMode: true,
+      );
+      expect(find.byKey(WalletLine.lineKey), findsOneWidget);
+      expect(find.text('${_en.accountPaidFrom}: ${_en.accountFamilyWallet}'), findsOneWidget);
+      expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
+      await save(tester);
+      final sent = _sent('PUT', '/api/transactions/t1');
+      if (sent.isNotEmpty) {
+        expect((jsonDecode(sent.single.body) as Map).containsKey('account_id'), isFalse);
+      }
+    });
   });
 
   group('Rows', () {

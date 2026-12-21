@@ -22,6 +22,10 @@ class AccountProvider extends ChangeNotifier {
   /// Bumped on [reset]; answers for an older session are dropped.
   int _generation = 0;
 
+  /// Bumped by every [load]; only the latest call's answer is applied, so a
+  /// slow older answer can't overwrite a newer list.
+  int _loadSeq = 0;
+
   /// Every account, archived ones included, in position order.
   List<Account> get accounts => _accounts;
 
@@ -52,16 +56,17 @@ class AccountProvider extends ChangeNotifier {
 
   Future<void> load() async {
     final generation = _generation;
+    final seq = ++_loadSeq;
     _loading = true;
     _error = null;
     notifyListeners();
     try {
       final overview = await ApiService.getAccounts();
-      if (generation != _generation) return;
+      if (generation != _generation || seq != _loadSeq) return;
       _apply(overview);
       _loaded = true;
     } catch (e) {
-      if (generation != _generation) return;
+      if (generation != _generation || seq != _loadSeq) return;
       _error = e.toString().replaceAll('Exception: ', '');
     }
     _loading = false;

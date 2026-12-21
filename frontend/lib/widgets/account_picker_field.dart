@@ -306,6 +306,42 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
 
 /// A read-only line for an entry a family member paid from their own account:
 /// "Paid by Aye". The account itself is theirs alone and never shown.
+/// A read-only "Paid from: Family wallet" line, for another member's entry
+/// whose account the person may not change.
+class WalletLine extends StatelessWidget {
+  const WalletLine({super.key, required this.label});
+
+  static const Key lineKey = ValueKey('wallet-line');
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l = AppLocalizations.of(context);
+    return Container(
+      key: lineKey,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outline),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.lock_outline_rounded, color: scheme.onSurfaceVariant, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              '$label: ${l.accountFamilyWallet}',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class PaidByLine extends StatelessWidget {
   const PaidByLine({super.key, required this.name});
 

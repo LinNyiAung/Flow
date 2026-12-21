@@ -141,6 +141,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
               children: [
+                if (provider.error != null && !provider.isLoading) _reloadBanner(l, provider),
                 _totalsCard(l, totals, wallets),
                 const SizedBox(height: 8),
                 ReorderableListView(
@@ -171,6 +172,23 @@ class _AccountsScreenState extends State<AccountsScreen> {
                 ],
               ],
             ),
+    );
+  }
+
+  /// A reload that failed while the old list is still shown.
+  Widget _reloadBanner(AppLocalizations l, AccountProvider provider) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('accounts-reload-error'),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded, size: 18, color: scheme.error),
+          const SizedBox(width: 8),
+          Expanded(child: Text(provider.error!, style: TextStyle(color: scheme.error))),
+          TextButton(onPressed: provider.load, child: Text(l.tryAgain)),
+        ],
+      ),
     );
   }
 

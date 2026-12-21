@@ -643,14 +643,18 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     );
     // In the personal book the balance opens the accounts it is made of.
     if (showsFamilyBook(context)) return hero;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () async {
-        await Navigator.pushNamed(context, '/accounts');
-        // A move made there changed balances and entries.
-        if (mounted) _refreshData();
-      },
-      child: hero,
+    return Semantics(
+      button: true,
+      label: AppLocalizations.of(context).accountsTitle,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () async {
+          await Navigator.pushNamed(context, '/accounts');
+          // A move made there changed balances and entries.
+          if (mounted) _refreshData();
+        },
+        child: hero,
+      ),
     );
   }
 

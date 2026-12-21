@@ -594,7 +594,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       if (t.paidByMoveId != null && t.paidFromAccountId == null && t.addedBy != null) {
         return Padding(padding: const EdgeInsets.only(top: 14), child: PaidByLine(name: memberRefName(l, t.addedBy!, family)));
       }
-      if (!canChange || !_mayPickFamilyAccount()) return const SizedBox.shrink();
+      if (!canChange || !_mayPickFamilyAccount()) {
+        // Someone else's entry on the wallet: show where it was paid from.
+        if (t.paidFromAccountId == null && t.paidByMoveId == null) {
+          return Padding(padding: const EdgeInsets.only(top: 14), child: WalletLine(label: label));
+        }
+        return const SizedBox.shrink();
+      }
     }
     return Padding(
       padding: const EdgeInsets.only(top: 14),
