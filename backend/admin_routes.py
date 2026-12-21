@@ -111,12 +111,12 @@ def _to_aware_utc(dt: Optional[datetime]) -> Optional[datetime]:
 
 async def _plan_counts(now: datetime, *conditions) -> Dict[str, int]:
     """Users per plan right now, with any extra conditions: free (incl. expired paid plans), plus, pro, paid (plus+pro)."""
-    return {
-        "free": await users_db.count_users(effectively_free_filter(now), *conditions),
-        "plus": await users_db.count_users(active_plan_filter("plus", now), *conditions),
-        "pro": await users_db.count_users(active_plan_filter("pro", now), *conditions),
-        "paid": await users_db.count_users(active_paid_filter(now), *conditions),
-    }
+    return await users_db.count_users_by({
+        "free": effectively_free_filter(now),
+        "plus": active_plan_filter("plus", now),
+        "pro": active_plan_filter("pro", now),
+        "paid": active_paid_filter(now),
+    }, *conditions)
 
 
 async def _find_admin_by_email(email: str) -> Optional[dict]:
@@ -1582,28 +1582,27 @@ def _usage_response(record: dict) -> AIUsageResponse:
     )
 
 
-def _feature_stats(results: list, features: tuple) -> Dict:
+def _feature_stats(results: list, features: tuple, unique_totals: Dict[str, int]) -> Dict:
     """The per-feature and total stats of ai_usage_db.feature_stats' rows: requests, tokens, cost, unique_users (the
-    distinct people) and unique_books (the distinct family books whose own spend it was)."""
+    distinct people) and unique_books (the distinct family books whose own spend it was); the total's two counts are
+    `unique_totals` (ai_usage_db.feature_unique_totals: distinct over all the features together)."""
     blank = {"requests": 0, "tokens": 0, "cost": 0.0, "unique_users": 0, "unique_books": 0}
     stats = {f: dict(blank) for f in features}
-    total = dict(blank, unique_users=set(), unique_books=set())
+    total = dict(blank)
     for result in results:
         feature = result["feature_type"]
         stats[feature] = {
             "requests": result["total_requests"],
             "tokens": result["total_tokens"],
             "cost": round(result["total_cost"], 4),
-            "unique_users": len(result["user_ids"]),
-            "unique_books": len(result["book_ids"]),
+            "unique_users": result["unique_users"],
+            "unique_books": result["unique_books"],
         }
         total["requests"] += result["total_requests"]
         total["tokens"] += result["total_tokens"]
         total["cost"] += result["total_cost"]
-        total["unique_users"].update(result["user_ids"])
-        total["unique_books"].update(result["book_ids"])
-    total["unique_users"] = len(total["unique_users"])
-    total["unique_books"] = len(total["unique_books"])
+    total["unique_users"] = unique_totals["unique_users"]
+    total["unique_books"] = unique_totals["unique_books"]
     total["cost"] = round(total["cost"], 4)
     stats["total"] = total
     return stats
@@ -1619,7 +1618,8 @@ async def get_budget_ai_usage_stats(
     """Get AI usage statistics specifically for budget features"""
     try:
         features = ("budget_suggestion", "budget_auto_create")
-        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features)
+        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features,
+                              await ai_usage_db.feature_unique_totals(features, start_date, end_date))
 
     except Exception as e:
         print(f"Error getting budget AI usage stats: {str(e)}")
@@ -1641,7 +1641,8 @@ async def get_transaction_extraction_ai_usage_stats(
     """Get AI usage statistics specifically for transaction extraction features"""
     try:
         features = ("transaction_text_extraction", "transaction_image_extraction", "transaction_audio_transcription")
-        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features)
+        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features,
+                              await ai_usage_db.feature_unique_totals(features, start_date, end_date))
 
     except Exception as e:
         print(f"Error getting transaction extraction AI usage stats: {str(e)}")

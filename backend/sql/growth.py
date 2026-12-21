@@ -11,7 +11,7 @@ The plan definitions (spec section 1) live here once each: paid_period (R7), rea
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import and_, distinct, exists, func, not_, or_, select, union
+from sqlalchemy import DateTime, and_, column, distinct, exists, func, not_, or_, select, union, values
 
 import growth
 from sql import users as users_db
@@ -59,22 +59,30 @@ async def funnel_steps(start: datetime, end: datetime, now: datetime) -> List[Di
     cohort = _cohort(start, end)
     members = await fetch_all(select(cohort.c.id, cohort.c.created_at, cohort.c.is_verified))
     ids = select(cohort.c.id)
-    first_entry = await _ids(select(books.c.person_id.label("user_id")).distinct()
-                             .select_from(transactions.join(books, books.c.id == transactions.c.book_id))
-                             .where(books.c.person_id.in_(ids)))
-    budget_or_goal = await _ids(union(
-        select(books.c.person_id.label("user_id")).select_from(budgets.join(books, books.c.id == budgets.c.book_id))
-        .where(books.c.person_id.in_(ids)),
-        select(books.c.person_id.label("user_id")).select_from(goals.join(books, books.c.id == goals.c.book_id))
-        .where(books.c.person_id.in_(ids))).subquery("owners").select())
-    pairs = _active_pairs_for(ids, start)
+    # EXISTS per cohort member instead of a distinct read of every cohort entry.
+    first_entry = await _ids(select(cohort.c.id.label("user_id")).where(exists(
+        select(1).select_from(transactions.join(books, books.c.id == transactions.c.book_id))
+        .where(books.c.person_id == cohort.c.id))))
+    budget_or_goal = await _ids(select(cohort.c.id.label("user_id")).where(or_(
+        exists(select(1).select_from(budgets.join(books, books.c.id == budgets.c.book_id))
+               .where(books.c.person_id == cohort.c.id)),
+        exists(select(1).select_from(goals.join(books, books.c.id == goals.c.book_id))
+               .where(books.c.person_id == cohort.c.id)))))
+    # Week 1 reads only the first 7 days of each person's activity: nothing at or after the latest sign-up + 7 days.
+    pairs = _active_pairs_for(ids, start, end + timedelta(days=7))
     joined = pairs.join(cohort, cohort.c.id == pairs.c.user_id)
     week1 = await _ids(select(pairs.c.user_id).select_from(joined)
                        .where(pairs.c.happened >= cohort.c.created_at,
                               pairs.c.happened < cohort.c.created_at + timedelta(days=7))
                        .group_by(pairs.c.user_id).having(func.count(distinct(pairs.c.day)) >= 3))
-    after30 = await _ids(select(pairs.c.user_id).distinct().select_from(joined)
-                         .where(pairs.c.happened >= cohort.c.created_at + timedelta(days=30)))
+    # After 30 days: any entry in their personal book or any message they sent from that instant on (EXISTS, no pairs).
+    after = cohort.c.created_at + timedelta(days=30)
+    after30 = await _ids(select(cohort.c.id.label("user_id")).where(or_(
+        exists(select(1).select_from(transactions.join(books, books.c.id == transactions.c.book_id))
+               .where(books.c.person_id == cohort.c.id, transactions.c.created_at >= after)),
+        exists(select(1).select_from(chat_messages.join(chat_sessions, chat_sessions.c.id == chat_messages.c.session_id))
+               .where(chat_sessions.c.user_id == cohort.c.id, chat_messages.c.role == "user",
+                      chat_messages.c.timestamp >= after)))))
     all_ids = {m["id"] for m in members}
     had_week = {m["id"] for m in members if m["created_at"] <= now - timedelta(days=7)}
     had_30 = {m["id"] for m in members if m["created_at"] <= now - timedelta(days=30)}
@@ -114,7 +122,7 @@ async def week_groups(starts: List[date], now: datetime) -> List[Dict]:
         people = (await fetch_one(select(func.count().label("n")).select_from(cohort)))["n"]
         shares: List[Optional[float]] = [None] * 4
         if people:
-            pairs = _active_pairs_for(select(cohort.c.id), start)
+            pairs = _active_pairs_for(select(cohort.c.id), start, end + timedelta(days=28))  # the weeks read end at sign-up + 28 days
             created = cohort.c.created_at
             filters = [func.count(distinct(pairs.c.user_id)).filter(
                 (pairs.c.happened >= created + timedelta(days=7 * (k - 1)))
@@ -287,8 +295,13 @@ async def lapsed(since: datetime, now: datetime, skip: int, limit: int) -> Tuple
     name, email, was_on (that period's plan), ended_at (its real end), paid_months (the sum of their payments' months
     over 0 Ks; 0 when none)}; and how many there are."""
     pp, cover = plan_periods, plan_periods.alias("cover")
+    # Only people with some paid period that really ended in [since, now] can have a latest one that did: narrowing to
+    # them first keeps the DISTINCT ON from sorting every paid period there is.
+    ended = plan_periods.alias("ended")
+    could_be = (select(ended.c.user_id)
+                .where(paid_period(ended), ended.c.starts_at <= now, real_end(ended) >= since, real_end(ended) <= now))
     latest = (select(pp.c.user_id, pp.c.plan, real_end(pp).label("ended_at"))
-              .where(paid_period(pp), pp.c.starts_at <= now)
+              .where(paid_period(pp), pp.c.starts_at <= now, pp.c.user_id.in_(could_be))
               .distinct(pp.c.user_id).order_by(pp.c.user_id, pp.c.starts_at.desc(), pp.c.id.desc()).subquery("latest"))
     covering = exists().where(cover.c.user_id == latest.c.user_id, covers(cover, now))
     paid_months = (select(func.coalesce(func.sum(payments.c.months), 0))
@@ -312,13 +325,16 @@ async def history_start() -> Optional[datetime]:
 
 async def paid_counts_at(instants: List[datetime]) -> List[Dict[str, int]]:
     """For each instant t, the current accounts with a paid period covering it (started at or before t, real end NULL
-    or after t), by plan: [{plus, pro}]."""
+    or after t), by plan: [{plus, pro}]. One query for every instant."""
+    if not instants:
+        return []
     pp = plan_periods
-    out = []
-    for t in instants:
-        row = await fetch_one(
-            select(func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "plus").label("plus"),
-                   func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "pro").label("pro"))
-            .where(paid_period(pp), _current_account(pp), covers(pp, t)))
-        out.append({"plus": row["plus"], "pro": row["pro"]})
-    return out
+    at = values(column("t", DateTime(timezone=True)), name="instants").data([(t,) for t in sorted(set(instants))])
+    rows = await fetch_all(
+        select(at.c.t,
+               func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "plus").label("plus"),
+               func.count(distinct(pp.c.user_id)).filter(pp.c.plan == "pro").label("pro"))
+        .select_from(at.outerjoin(pp, and_(paid_period(pp), _current_account(pp), covers(pp, at.c.t))))
+        .group_by(at.c.t))
+    by_instant = {r["t"]: {"plus": r["plus"], "pro": r["pro"]} for r in rows}
+    return [dict(by_instant[t]) for t in instants]

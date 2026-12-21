@@ -125,6 +125,15 @@ async def count_users(*conditions: ColumnElement) -> int:
     return await fetch_value(select(func.count()).select_from(users).where(not_deleted(), *conditions))
 
 
+async def count_users_by(named: Dict[str, ColumnElement], *conditions: ColumnElement) -> Dict[str, int]:
+    """Several counts in one pass over users: for each name, how many people match `conditions` and that name's own
+    condition. The same numbers as one count_users per name; held accounts are never counted."""
+    stmt = (select(*(func.count().filter(cond).label(name) for name, cond in named.items()))
+            .select_from(users).where(not_deleted(), *conditions))
+    row = await fetch_one(stmt)
+    return {name: int(row[name] or 0) for name in named}
+
+
 async def user_ids(*conditions: ColumnElement) -> List[str]:
     """The ids of the people matching the conditions, oldest first; never a held account."""
     stmt = select(users.c.id).where(not_deleted(), *conditions).order_by(users.c.created_at)

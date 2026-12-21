@@ -156,21 +156,25 @@ async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequ
         "person": await runs_db.person_subjects() if "person" in needed else [],
         "book": await runs_db.book_subjects() if "book" in needed else [],
     }
-    # Every subject's local date is the UTC date, the day before or the day after.
-    claimed = await runs_db.claimed_since(now.date() - timedelta(days=1))
     zones: Dict[Optional[str], tzinfo] = {}
     slots = asyncio.Semaphore(TICK_CONCURRENCY)
     counts = {job.id: 0 for job in jobs}
     failed = {job.id: 0 for job in jobs}
     for job in sorted(jobs, key=lambda j: j.at):
-        due = []
+        # The subjects the job is due for on their own clock; only then are the live claims of that job read (and only
+        # of the local dates those subjects are on: the UTC date, the day before or the day after), not every job's.
+        candidates = []
         for subject_id, zone_name in subjects[job.subject]:
             if zone_name not in zones:
                 zones[zone_name] = zone_for(zone_name)
             tz = zones[zone_name]
             wall = local_now(tz, now)
-            if job.is_due(wall) and (job.id, subject_id, wall.date()) not in claimed:
-                due.append(_run(job, subject_id, wall.date(), tz, slots))
+            if job.is_due(wall):
+                candidates.append((subject_id, tz, wall.date()))
+        claimed = (await runs_db.claimed_for(job.id, {local_date for _, _, local_date in candidates})
+                   if candidates else set())
+        due = [_run(job, subject_id, local_date, tz, slots) for subject_id, tz, local_date in candidates
+               if (subject_id, local_date) not in claimed]
         outcomes = await asyncio.gather(*due)
         counts[job.id] = sum(1 for outcome in outcomes if outcome == "ran")
         failed[job.id] = sum(1 for outcome in outcomes if outcome == "failed")
