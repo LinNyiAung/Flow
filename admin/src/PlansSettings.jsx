@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, AlertTriangle, Check, ChevronDown, Lock } from 'lucide-react';
 import {
-  errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans,
+  errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans, undoPlanChange,
 } from './api';
 import {
   PLANS, FEATURES, PLAN_TONE, planLabel, featureLabel, FAMILY_MEMBERS_LABEL, FAMILY_PLACEHOLDERS_LABEL,
@@ -12,6 +12,10 @@ import {
 } from './kit';
 import { planChanges, changesSummary, planPriceLine, MODE_LABELS, OWNER_KEYS } from './plansDiff';
 import { PlanLimitPicker } from './PlanLimitPicker';
+import SettingsChanges, { StaleNotice } from './SettingsChanges';
+import {
+  withBase, baseOf, undoUntil, undoErrorText, changedSinceSave,
+} from './changesShared';
 
 const MAX_CONTACT_LENGTH = 500;
 const MAX_PRICE_MMK = 1000000000;
@@ -280,7 +284,9 @@ const PlansSettings = ({ token, adminRole }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null);   // { errors }
+  const [message, setMessage] = useState(null);   // { errors, stale }
+  const [base, setBase] = useState(null);         // head_change_id of the answer the values on screen came from
+  const [changesKey, setChangesKey] = useState(0); // bumped to reload the Changes card
   const askConfirm = useConfirm();
   const notify = useNotify();
 
@@ -288,6 +294,7 @@ const PlansSettings = ({ token, adminRole }) => {
     try {
       const data = await getPlans(token);
       setSaved(data);
+      setBase(baseOf(data));
       setDraft(toDraft(data));
       setLoadError(null);
     } catch (err) {
@@ -305,6 +312,7 @@ const PlansSettings = ({ token, adminRole }) => {
     setLoading(true);
     setMessage(null);
     fetchPlans();
+    setChangesKey((k) => k + 1);
   };
 
   // Features in the catalogue's order; any the server adds later still show up, so a save never drops one.
@@ -335,13 +343,57 @@ const PlansSettings = ({ token, adminRole }) => {
     setMessage(null);
   };
 
-  const handleSave = async () => {
+  // The Undo on the "Saved Plans" toast: puts the change back, then shows what is true now (values, base and list).
+  const undoSave = async (changeId) => {
+    try {
+      await undoPlanChange(token, changeId);
+      notify('success', 'Undone.');
+    } catch (err) {
+      notify('error', undoErrorText(err, { kyat: writable }));
+    }
+    fetchPlans();
+    setChangesKey((k) => k + 1);
+  };
+
+  // Saves the draft. Never throws: a refusal is shown on the page and the draft stays as it is (nothing is merged or
+  // retried). The base is always sent (null too): it is the head of the answer these values came from.
+  const save = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await updatePlans(token, withBase(toBody(draft), base));
+      setSaved(res);
+      setDraft(toDraft(res));
+      setBase(baseOf(res));   // read under the lock, so it matches the values just saved
+      setChangesKey((k) => k + 1);
+      if (res.change_id) notify('success', 'Saved Plans', { action: { label: 'Undo', onClick: () => undoSave(res.change_id) }, until: undoUntil() });
+      else notify('info', 'Nothing was changed.');
+      return true;
+    } catch (err) {
+      const stale = changedSinceSave(err);
+      if (stale) setMessage({ errors: [stale], stale: true });
+      else {
+        // The notice summarises; the inline list keeps the server's per-field detail.
+        setMessage({ errors: errorLines(err) });
+        notify('error', 'Failed to save plans');
+      }
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // A price edit always goes through the review: money keeps a confirmation.
+  const priceChanged = changes.some((c) => /price/i.test(c.label));
+  const saveNow = () => (priceChanged ? handleReview() : save());
+
+  const handleReview = async () => {
     const count = `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
-    const done = await askConfirm({
+    await askConfirm({
       title: `Save ${count} to Plans?`,
       message: (
         <>
-          <div>The app picks up the change within about a minute.</div>
+          <div>People get the new limits and prices within about a minute.</div>
           <ul className="list-none m-0 mt-3 p-0 flex flex-col gap-1.5">
             {changes.map((c) => (
               <li key={`${c.group}|${c.label}`} className="break-words text-[13px]">
@@ -351,27 +403,12 @@ const PlansSettings = ({ token, adminRole }) => {
           </ul>
         </>
       ),
-      confirmLabel: `Save ${count}`,
+      confirmLabel: 'Save now',
       cancelLabel: 'Back to editing',
       tone: 'warning',
       errorText: 'Failed to save plans',
-      run: async () => {
-        setBusy(true);
-        setMessage(null);
-        try {
-          const res = await updatePlans(token, toBody(draft));
-          setSaved(res);
-          setDraft(toDraft(res));
-        } catch (err) {
-          // The notice summarises; the inline list keeps the server's per-field detail.
-          setMessage({ errors: errorLines(err) });
-          throw err;
-        } finally {
-          setBusy(false);
-        }
-      },
+      run: async () => { await save(); },
     });
-    if (done) notify('success', 'Plans saved. The app picks up the change within about a minute.');
   };
 
   if (loading && !draft) {
@@ -402,10 +439,20 @@ const PlansSettings = ({ token, adminRole }) => {
             <UnsavedBar
               summary={changesSummary(changes)}
               onDiscard={discard}
-              onSave={handleSave}
+              onSave={saveNow}
+              saveLabel="Save now"
               busy={busy}
               disabled={problems.length > 0}
-            />
+            >
+              <button
+                type="button"
+                onClick={handleReview}
+                disabled={busy || problems.length > 0}
+                className="h-9 px-3.5 rounded-full border border-toast-accent bg-transparent text-toast-accent text-sm font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-toast-accent"
+              >
+                Review
+              </button>
+            </UnsavedBar>
           )}
 
           {writable && problems.length > 0 && (
@@ -419,7 +466,9 @@ const PlansSettings = ({ token, adminRole }) => {
             </div>
           )}
 
-          {message?.errors?.length > 0 && (
+          {message?.stale && <StaleNotice text={message.errors[0]} onReload={reload} />}
+
+          {message?.errors?.length > 0 && !message.stale && (
             <div role="alert" className="p-3 bg-red-container text-red-deep rounded-xl text-xs font-medium space-y-1">
               {message.errors.map((e, i) => (
                 <div key={i} className="flex items-start gap-1.5 min-w-0">
@@ -584,6 +633,14 @@ const PlansSettings = ({ token, adminRole }) => {
               </Card>
             </div>
           </fieldset>
+
+          <SettingsChanges
+            token={token}
+            area="plans"
+            writable={writable}
+            reloadKey={changesKey}
+            onUndone={fetchPlans}
+          />
         </>
       )}
     </div>

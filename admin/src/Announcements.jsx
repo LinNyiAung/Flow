@@ -76,7 +76,7 @@ const Row = ({ a, status, writable, onEdit, onDelete }) => {
     </div>
   );
 };
-const Announcements = ({ token, writable }) => {
+const Announcements = ({ token, writable, reloadKey = 0, onChanged }) => {
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [form, setForm] = useState(null);          // the create/edit form, or null
@@ -99,7 +99,7 @@ const Announcements = ({ token, writable }) => {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, reloadKey]);   // reloadKey: the page asks for a fresh list (an undo of an announcement change)
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const togglePlan = (plan) => setForm((f) => ({
@@ -116,6 +116,7 @@ const Announcements = ({ token, writable }) => {
       else await apiRequest(BASE, { token, method: 'POST', body });
       setMessage({ notice: form.id ? 'Announcement updated.' : 'Announcement created.' });
       setForm(null);
+      if (onChanged) onChanged();
       await load();
     } catch (err) {
       setFormErrors(errorLines(err));
@@ -131,6 +132,7 @@ const Announcements = ({ token, writable }) => {
       await apiRequest(`${BASE}/${encodeURIComponent(deleting.id)}`, { token, method: 'DELETE' });
       setMessage({ notice: 'Announcement deleted.' });
       setDeleting(null);
+      if (onChanged) onChanged();
       await load();
     } catch (err) {
       setDeleting(null);

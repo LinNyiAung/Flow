@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { AlertTriangle, Check, Plus, ShieldAlert } from 'lucide-react';
-import { apiRequest, errorMessage, canWrite } from './api';
-import { ConfirmDialog } from './ui';
+import { getAppControl, updateAppControl, undoAppControlChange, errorMessage, canWrite } from './api';
+import { ConfirmDialog, useNotify } from './ui';
 import { Badge, Button, Card, ErrorState, PageHeader, ReloadButton, Skeleton, Switch, TextArea, TextField, UnsavedBar, cx, inputClass, labelClass, hintClass, textAreaClass } from './kit';
 import Announcements from './Announcements';
 import {
@@ -12,7 +12,11 @@ import {
 } from './appControlSwitches';
 import { emailInitials } from './people';
 import { fmtWhen } from './yangonTime';
-import { ErrorBox, NoticeBox } from './AppControlParts';
+import { ErrorBox } from './AppControlParts';
+import SettingsChanges, { StaleNotice } from './SettingsChanges';
+import {
+  withBase, baseOf, undoUntil, undoErrorText, changedSinceSave,
+} from './changesShared';
 
 const MAX_TESTERS = 50;
 const STANDARD_MAINTENANCE = 'Toe Pwar is under maintenance. Please try again soon.';
@@ -138,7 +142,11 @@ const AppControl = ({ token, adminRole }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null);   // { errors, notice }
+  const [message, setMessage] = useState(null);   // { errors, stale }
+  const [base, setBase] = useState(null);         // head_change_id of the answer the values on screen came from
+  const [changesKey, setChangesKey] = useState(0); // bumped to reload the Changes card
+  const [announcementsKey, setAnnouncementsKey] = useState(0); // bumped to reload the announcements after an undo
+  const notify = useNotify();
   const [confirming, setConfirming] = useState(false);
   const [addingTester, setAddingTester] = useState(false);
   const [newTester, setNewTester] = useState('');
@@ -149,9 +157,10 @@ const AppControl = ({ token, adminRole }) => {
 
   const fetchSettings = useCallback(async () => {
     try {
-      const data = await apiRequest('/api/admin/app-control', { token });
+      const data = await getAppControl(token);
       setSwitches(data.switches);
       setSaved(data.settings);
+      setBase(baseOf(data));
       setDraft(toDraft(data.settings, data.switches.map((s) => s.key)));
       setLoadError(null);
     } catch (err) {
@@ -169,6 +178,7 @@ const AppControl = ({ token, adminRole }) => {
     setLoading(true);
     setMessage(null);
     fetchSettings();
+    setChangesKey((k) => k + 1);
   };
 
   const savedDraft = useMemo(() => (saved ? toDraft(saved, keys) : null), [saved, keys]);
@@ -208,15 +218,34 @@ const AppControl = ({ token, adminRole }) => {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await apiRequest('/api/admin/app-control', { token, method: 'PUT', body: toBody(draft) });
-      setSaved(res);
-      setDraft(toDraft(res, keys));
-      setMessage({ notice: 'Saved. The app picks up the change within about a minute.' });
+      // The base is always sent (null too): it is the head of the answer these values came from, so a page that is
+      // out of date is refused, never merged.
+      const res = await updateAppControl(token, withBase(toBody(draft), base));
+      const { change_id: changeId, head_change_id: head, ...doc } = res;
+      setSaved(doc);
+      setDraft(toDraft(doc, keys));
+      setBase(head ?? null);   // read under the lock, so it matches the values just saved
+      setChangesKey((k) => k + 1);
+      if (changeId) notify('success', 'Saved App control', { action: { label: 'Undo', onClick: () => undoSave(changeId) }, until: undoUntil() });
+      else notify('info', 'Nothing was changed.');
     } catch (err) {
-      setMessage({ errors: errorLines(err) });
+      const stale = changedSinceSave(err);
+      setMessage(stale ? { errors: [stale], stale: true } : { errors: errorLines(err) });
     } finally {
       setBusy(false);
     }
+  };
+
+  // The Undo on the "Saved" toast: puts the change back, then shows what is true now (values, base and list).
+  const undoSave = async (changeId) => {
+    try {
+      await undoAppControlChange(token, changeId);
+      notify('success', 'Undone.');
+    } catch (err) {
+      notify('error', undoErrorText(err, { switchName: nameOf }));
+    }
+    fetchSettings();
+    setChangesKey((k) => k + 1);
   };
 
   // Maintenance turning on, or sign-ups getting paused (the sign-ups switch turned off), locks people out: ask first.
@@ -310,7 +339,7 @@ const AppControl = ({ token, adminRole }) => {
               </Card>
             ))}
           </div>
-          <Announcements token={token} writable={false} />
+          <Announcements token={token} writable={false} reloadKey={announcementsKey} />
         </>
       )}
 
@@ -319,8 +348,9 @@ const AppControl = ({ token, adminRole }) => {
           {dirty && (
             <UnsavedBar summary={changesSummary(changes)} onDiscard={discard} onSave={handleSave} busy={busy} disabled={problems.length > 0} />
           )}
-          <ErrorBox lines={message?.errors} />
-          <NoticeBox text={message?.notice} />
+          {message?.stale
+            ? <StaleNotice text={message.errors[0]} onReload={reload} />
+            : <ErrorBox lines={message?.errors} />}
           {writable && problems.length > 0 && (
             <div className="px-4 py-3 bg-gold-container text-gold rounded-xl text-[13px] font-medium space-y-1">
               {problems.map((p, i) => (
@@ -408,8 +438,19 @@ const AppControl = ({ token, adminRole }) => {
             </Card>
           </fieldset>
 
-          <Announcements token={token} writable={writable} />
+          <Announcements token={token} writable={writable} reloadKey={announcementsKey} onChanged={() => setChangesKey((k) => k + 1)} />
         </>
+      )}
+
+      {draft && (
+        <SettingsChanges
+          token={token}
+          area="app_control"
+          writable={writable}
+          reloadKey={changesKey}
+          nameOf={nameOf}
+          onUndone={() => { fetchSettings(); setAnnouncementsKey((k) => k + 1); }}
+        />
       )}
       {confirming && (
         <ConfirmDialog

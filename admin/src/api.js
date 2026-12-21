@@ -176,8 +176,41 @@ export const testAIProvider = (token, provider, model = null) =>
  */
 export const getPlans = (token) => apiRequest('/api/admin/plans', { token });
 
-/** Same shape as getPlans. Replaces every plan's limits, cost caps, prices and the contact texts. 422 detail: a string or a list. */
-export const updatePlans = (token, body) => apiRequest('/api/admin/plans', { token, method: 'PUT', body });
+/**
+ * Same shape as getPlans plus `head_change_id` and `change_id` (null when nothing changed). Replaces every plan's limits,
+ * cost caps, prices and the contact texts. body.base_change_id is the head_change_id of the answer the page's values came
+ * from: it is ALWAYS sent (null when there is none, which is checked too; leaving it out skips the check). 409
+ * `changed_since` (with `message`) when Plans changed since. 422 detail: a string or a list.
+ */
+export const updatePlans = (token, body) =>
+  apiRequest('/api/admin/plans', { token, method: 'PUT', body: { ...body, base_change_id: body.base_change_id ?? null } });
+
+/** Plans' change list: { items: [{ id, area, kind, items, summary, admin_name, admin_email, created_at, undoes_id, undone_by, can_undo }], total, head_change_id, history_start }. */
+export const getPlanChanges = (token, skip, limit, signal) =>
+  apiRequest('/api/admin/plans/changes', { token, params: { skip, limit }, signal });
+
+/** Puts a change's earlier values back as a new change; resolves to that change. 409 `changed_since` (with `fields`), `use_end_now`, `nothing_to_undo`; 403 `price_needs_super_admin`. */
+export const undoPlanChange = (token, id) =>
+  apiRequest(`/api/admin/plans/changes/${enc(id)}/undo`, { token, method: 'POST' });
+
+// ─── App control ──────────────────────────────────────────────────────────────
+/** { settings, switches: [{ key, name_en }], head_change_id }. */
+export const getAppControl = (token) => apiRequest('/api/admin/app-control', { token });
+
+/**
+ * The settings document plus `change_id` and `head_change_id`. base_change_id (the head_change_id of the answer the page's
+ * values came from) is always sent, null included; 409 `changed_since` (with `message`) when App control changed since.
+ */
+export const updateAppControl = (token, body) =>
+  apiRequest('/api/admin/app-control', { token, method: 'PUT', body: { ...body, base_change_id: body.base_change_id ?? null } });
+
+/** App control's and the announcements' change list together, same shape as getPlanChanges. */
+export const getAppControlChanges = (token, skip, limit, signal) =>
+  apiRequest('/api/admin/app-control/changes', { token, params: { skip, limit }, signal });
+
+/** Undoes an App control or announcement change; resolves to the new change. Same refusals as undoPlanChange. */
+export const undoAppControlChange = (token, id) =>
+  apiRequest(`/api/admin/app-control/changes/${enc(id)}/undo`, { token, method: 'POST' });
 
 export const getUserPlanHistory = (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}/plan-history`, { token });
 
