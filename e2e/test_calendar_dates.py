@@ -266,9 +266,19 @@ def _hold_ticks(ids):
     extra = db.sql("SELECT date FROM transactions WHERE repeat_id = %s AND id <> ALL(%s) ORDER BY date",
                    ids["parent"], [ids["parent"], ids["child"]])
     if extra:
-        check(extra[0]["date"] == datetime(2026, 11, 3, 9, 15),
+        # The job only catches up CATCHUP_WINDOW_DAYS: its first copy is the first monthly day-3 09:15 occurrence
+        # after the migrated pointer (2026-10-03 09:15) that is inside the window, so it moves with the calendar. The
+        # book's "today" is its owner's local date, which can be a day ahead of UTC, so both days are accepted.
+        from recurrence_models import RecurrenceConfig
+        from recurring_transaction_service import plan_due_occurrences
+        config = RecurrenceConfig(frequency="monthly", day_of_month=3, end_date=date(2027, 3, 3))
+        utc_today = datetime.now(UTC).date()
+        wanted = {plan_due_occurrences(datetime(2026, 10, 3, 9, 15), config, d).dates[0]
+                  for d in (utc_today, utc_today + timedelta(days=1)) if plan_due_occurrences(
+                      datetime(2026, 10, 3, 9, 15), config, d).dates}
+        check(bool(wanted) and extra[0]["date"] in wanted,
               "migration: a tick that ran before the hold continued from the migrated pointer (its first occurrence is "
-              "2026-11-03 09:15)", extra[:2])
+              "the first monthly day-3 09:15 one after 2026-10-03 inside the catch-up window)", (extra[:2], wanted))
         db.sql("DELETE FROM transactions WHERE repeat_id = %s AND id <> ALL(%s)", ids["parent"],
                [ids["parent"], ids["child"]])
         db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", date(2026, 10, 3), ids["parent"])

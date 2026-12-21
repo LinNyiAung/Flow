@@ -1815,7 +1815,9 @@ async def runner_checks():
             for f in ("chat", "insight_weekly"):
                 await ai_settings.delete_feature_setting(f)
             await execute(ai_provider_status.delete())
-            await execute(delete(users).where(users.c.id == uid))  # cascades to its ai_usage rows
+            # ai_usage.user_id is ON DELETE SET NULL, so deleting the user does not remove its rows: delete them first
+            await execute(delete(ai_usage).where(ai_usage.c.user_id == uid))
+            await execute(delete(users).where(users.c.id == uid))
         finally:
             settings._env, settings._panel = saved[0], saved[2]
             settings._env_units.clear()
@@ -3160,6 +3162,7 @@ async def admin_api_checks():
 
         # --- status_backup_count: one fallback from claude, then one old row and one other provider
         health.reset()
+        await execute(delete(ai_usage).where((ai_usage.c.user_id == uid) | (ai_usage.c.id == "t7-old-row")))
         await execute(delete(users).where(users.c.id == uid))
         await execute(insert(users).values(id=uid, name="t7", email="t7-status@x.test", password="x"))
         n0 = status_of("claude")["backup_answers_24h"]
@@ -3209,7 +3212,9 @@ async def admin_api_checks():
         finally:
             health.reset()
             try:
-                await execute(delete(users).where(users.c.id == uid))  # cascades to its ai_usage rows
+                # ai_usage.user_id is ON DELETE SET NULL: delete this person's rows (and the fixed-id old row) explicitly
+                await execute(delete(ai_usage).where((ai_usage.c.user_id == uid) | (ai_usage.c.id == "t7-old-row")))
+                await execute(delete(users).where(users.c.id == uid))
                 await execute(ai_provider_status.delete())
             finally:
                 db.admins.delete_many({"email": {"$in": list(made.values())}})

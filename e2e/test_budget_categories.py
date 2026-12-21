@@ -17,6 +17,7 @@ Sections:
 """
 import os
 import sys
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -378,9 +379,16 @@ def section_parity():
         label = f"'{MAIN1} - {SUB1}'"
         from notification_service import translate
         want_msg = translate("budget_exceeded_msg", "en", label=label, budget_name=name)
-        notes = db.sql("SELECT message FROM notifications WHERE budget_id = %s AND type = 'budget_exceeded' "
-                       "ORDER BY created_at DESC", bid)
-        msg = notes[0]["message"] if notes else None
+        # The entry POST queues a background check and /refresh runs one too: whichever claims the alert first sends,
+        # and the other returns at once, so the notice can land a moment after /refresh answers. Poll, bounded.
+        msg = None
+        for _ in range(100):  # up to 10 s; a notice that never arrives still fails the check below
+            notes = db.sql("SELECT message FROM notifications WHERE budget_id = %s AND type = 'budget_exceeded' "
+                           "ORDER BY created_at DESC", bid)
+            msg = notes[0]["message"] if notes else None
+            if msg is not None:
+                break
+            time.sleep(0.1)
         check(msg is not None and label in msg and msg == want_msg,
               "sub alert text: the sub line's exceeded notice names it 'Main - Sub', in today's exact text",
               (msg, want_msg))

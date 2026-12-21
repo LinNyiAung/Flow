@@ -280,6 +280,17 @@ def _helpers():
         finally:
             currencies_db.all_rows = real
         check(raised and cl.codes() == ("xts",), "helpers: a failing load keeps the current list", cl.codes())
+
+        async def empty():
+            return []
+        cl._set([cl.CurrencyInfo("xts", "X", "Test Currency", None, 2, 9, True, ())])
+        currencies_db.all_rows = empty
+        try:
+            asyncio.run(cl.load())
+            empty_codes = cl.codes()
+        finally:
+            currencies_db.all_rows = real
+        check(empty_codes == ("xts",), "helpers: an empty currency table keeps the current list", empty_codes)
     finally:
         cl._set(saved)
     check(cl.CurrencyNotAvailable("xts").code == "xts", "helpers: CurrencyNotAvailable carries its code")
@@ -715,7 +726,8 @@ def section_rules():
 
 
 # ---------------------------------------------------------------------------------------------------------- guard
-GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"USD" if']
+GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"USD" if',
+                  '== "usd"', "== 'usd'", '== "thb"', "== 'thb'", '== "MMK"', '== "USD"']
 GUARD_SKIP_FILES = {"currency_list.py", "generate_mock_data.py",  # the list itself; the mock-data script
                     "admin_routes.py"}  # business money (with money_*.py, plans/, sql/money.py, sql/plans.py)
 GUARD_SKIP_DIRS = {"plans", "alembic"}
