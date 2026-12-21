@@ -8,9 +8,10 @@ The functions raise HTTPException (404, 409, 422) with the spec's codes; the rou
 undo() writes its own.
 """
 import copy
+import inspect
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
@@ -143,9 +144,11 @@ async def head_id(area: str) -> Optional[str]:
 # ---- Plans and App control ----
 
 async def _write_doc(area: str, before: Mapping, target: Mapping, admin: Mapping, kind: str,
-                     undoes_id: Optional[str] = None, schedule_id: Optional[str] = None, summary_suffix: str = ""):
+                     undoes_id: Optional[str] = None, schedule_id: Optional[str] = None,
+                     summary_suffix: Union[str, Callable[[], str]] = ""):
     """Inside the area's transaction: validate `target`, and when it differs from `before` store it and add the change
-    row -> (prepared, the document after, the change row or None)."""
+    row -> (prepared, the document after, the change row or None). `summary_suffix` may be a function, read after the
+    target was built."""
     d = _doc(area)
     try:
         prepared = d.prepare(target)
@@ -156,14 +159,16 @@ async def _write_doc(area: str, before: Mapping, target: Mapping, admin: Mapping
     row = None
     if items:
         await d.write(prepared)
-        row = await changes_db.insert(area, kind, items, d.summary(before, after) + summary_suffix, admin.get("_id"),
+        suffix = summary_suffix() if callable(summary_suffix) else summary_suffix
+        row = await changes_db.insert(area, kind, items, d.summary(before, after) + suffix, admin.get("_id"),
                                       admin["email"], undoes_id=undoes_id, schedule_id=schedule_id)
     return prepared, after, row
 
 
-async def _save_doc(area: str, after_fn: Callable[[dict], Mapping], admin: Mapping, *, base_change_id, check_base,
-                    kind, undoes_id=None, schedule_id=None,
-                    summary_suffix="") -> Tuple[dict, Optional[dict], Optional[str]]:
+async def _save_doc(area: str, after_fn: Callable[[dict], Any], admin: Mapping, *, base_change_id, check_base,
+                    kind, undoes_id=None, schedule_id=None, summary_suffix="",
+                    written: Optional[Callable[[Optional[dict]], Awaitable[None]]] = None,
+                    ) -> Tuple[dict, Optional[dict], Optional[str]]:
     if check_base is None:
         check_base = base_change_id is not None
     d = _doc(area)
@@ -177,25 +182,36 @@ async def _save_doc(area: str, after_fn: Callable[[dict], Mapping], admin: Mappi
         before = await d.read()
         try:
             target = after_fn(copy.deepcopy(before))
+            if inspect.isawaitable(target):
+                target = await target
         except ValueError as e:
             raise _unprocessable(e)
         prepared, after, row = await _write_doc(area, before, target, admin, kind, undoes_id, schedule_id,
                                                 summary_suffix)
+        if written is not None:
+            await written(row)
     d.cache(prepared)  # committed (or unchanged): the cache now holds what the database holds
     return after, row, (row["id"] if row is not None else head["id"] if head is not None else None)
 
 
-async def save_plans(body_after_fn: Callable[[dict], Mapping], admin: Mapping, *, base_change_id: Optional[str] = None,
+async def save_plans(body_after_fn: Callable[[dict], Any], admin: Mapping, *, base_change_id: Optional[str] = None,
                      check_base: Optional[bool] = None, kind: str = "edit", undoes_id: Optional[str] = None,
-                     schedule_id: Optional[str] = None,
-                     summary_suffix: str = "") -> Tuple[dict, Optional[dict], Optional[str]]:
+                     schedule_id: Optional[str] = None, summary_suffix: Union[str, Callable[[], str]] = "",
+                     written: Optional[Callable[[Optional[dict]], Awaitable[None]]] = None,
+                     ) -> Tuple[dict, Optional[dict], Optional[str]]:
     """Save Plans: `body_after_fn(stored snapshot) -> the whole snapshot to store` -> (the snapshot now, the change row
     or None when nothing changed, head_change_id: the area's newest change when those values were read or written,
     taken under the lock). check_base (default: when base_change_id is given) refuses with 409 changed_since
     when the area's newest change isn't base_change_id; an explicit null base with check_base=True means "the page saw
-    no change yet". 422 with the validation message."""
+    no change yet". 422 with the validation message.
+
+    For the plan schedules (plan_schedules_service): `body_after_fn` may be async (it claims the schedule row inside
+    this transaction, under the lock; an exception it raises rolls everything back), `summary_suffix` may be a function
+    read after it ran, and `written(change row or None)` runs inside the transaction after the write. Call it outside
+    any open transaction(): inside one it is only a savepoint, and the cache would show values before their commit."""
     return await _save_doc("plans", body_after_fn, admin, base_change_id=base_change_id, check_base=check_base,
-                           kind=kind, undoes_id=undoes_id, schedule_id=schedule_id, summary_suffix=summary_suffix)
+                           kind=kind, undoes_id=undoes_id, schedule_id=schedule_id, summary_suffix=summary_suffix,
+                           written=written)
 
 
 async def save_app_control(doc: Mapping, admin: Mapping, *, base_change_id: Optional[str] = None,
@@ -305,7 +321,7 @@ async def undo(change_id: str, admin: Mapping, *, areas: Sequence[str] = changes
                 and await changes_db.schedule_status(change["schedule_id"]) in SCHEDULE_ON:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
                 "code": "use_end_now",
-                "message": "This scheduled change is still on. Use End now on the schedule to put the old values back."})
+                "message": "This change is running as a schedule. Use End now on it."})
         if area == "announcements":
             row = await _undo_announcement(change, admin)
         else:

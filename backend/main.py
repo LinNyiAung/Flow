@@ -86,6 +86,7 @@ from feedback_admin_routes import router as feedback_admin_router
 from renew_routes import router as renew_router
 from groups_routes import router as groups_router
 from plans_admin_routes import router as plans_admin_router
+from plan_schedules_routes import router as plan_schedules_router
 from plans_routes import plan_error_handler, router as plans_router
 import app_control
 import currency_list
@@ -139,6 +140,7 @@ app.include_router(app_version_admin_router)
 app.include_router(app_version_user_router)
 app.include_router(ai_admin_router)
 app.include_router(plans_admin_router)
+app.include_router(plan_schedules_router)
 app.include_router(upgrade_requests_admin_router)
 app.include_router(assign_router)
 app.include_router(feedback_admin_router)

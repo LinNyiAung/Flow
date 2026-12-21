@@ -57,6 +57,17 @@ def _broadcasts(retval: Any) -> Tuple[str, int]:
     return text, problems
 
 
+def _schedules(retval: Any) -> Tuple[str, int]:
+    """plan_schedules_service.run_due: {"started", "ended", "missed", "failed"}; missed and failed are problems."""
+    if not isinstance(retval, dict):
+        return DONE
+    n = {k: retval.get(k, 0) if _is_count(retval.get(k, 0)) else 0 for k in ("started", "ended", "missed", "failed")}
+    if not any(n.values()):
+        return "Nothing due", 0
+    return (f"Started {n['started']}, ended {n['ended']}, missed {n['missed']}, failed {n['failed']}",
+            n["missed"] + n["failed"])
+
+
 def _tick(retval: Any) -> Tuple[str, int]:
     """run_due_local_jobs: runs per local job (a dict); its `.failed` counts the subjects that failed (problems)."""
     if not isinstance(retval, dict):
@@ -103,6 +114,7 @@ JOBS: List[CatalogJob] = [
     CatalogJob("stale_devices", "Delete stale devices", "Daily at 3:15 AM", True, 1, _count("removed")),
     CatalogJob("tidy_records", "Tidy old job records and alerts", "Daily at 3:25 AM", True, 1, _count("removed")),
     CatalogJob("alert_checks", "Check for problems and send alerts", "Every 5 minutes", True, 3, _alert_checks),
+    CatalogJob("plan_schedules", "Start and end scheduled plan changes", "Every minute", True, 3, _schedules),
 ]
 
 _BY_ID: Dict[str, CatalogJob] = {job.id: job for job in JOBS}

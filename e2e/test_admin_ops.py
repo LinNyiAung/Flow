@@ -529,7 +529,7 @@ def _records_catalogue():
           "records: an unknown job or an odd result -> ('Done', 0)", str((out["unknown"], out["odd"])))
     expected = {"local_jobs_tick", "local_insights_tick", "expire_paid_plans", "send_trial_reminders",
                 "send_plan_renewal_reminders", "sign_in_reminders", "stale_devices", "custom_insight_sweeper",
-                "due_broadcasts", "purge_held_accounts", "tidy_records", "alert_checks"}
+                "due_broadcasts", "purge_held_accounts", "tidy_records", "alert_checks", "plan_schedules"}
     cat = out["catalogue"]
     check(set(cat) == expected and set(out["jobs"]) == expected,
           "records: every scheduled job has a catalogue entry and every catalogue entry is scheduled",
@@ -537,7 +537,8 @@ def _records_catalogue():
     check(all(cat[j][2] is False for j in ("purge_held_accounts", "local_insights_tick"))
           and all(cat[j][2] is True for j in expected - {"purge_held_accounts", "local_insights_tick"}),
           "records: Run now is offered for every job but the purge and the insight tick", str(cat))
-    every_15 = {"due_broadcasts", "custom_insight_sweeper", "alert_checks", "local_jobs_tick", "local_insights_tick"}
+    every_15 = {"due_broadcasts", "custom_insight_sweeper", "alert_checks", "local_jobs_tick", "local_insights_tick",
+                "plan_schedules"}
     check(all(cat.get(j, (0, 0, 0, 0))[3] == 3 for j in every_15)
           and all(cat[j][3] == 1 for j in expected - every_15 if j in cat),
           "records: alert_after is 3 for the jobs that run every 15 minutes or more often (the local ticks too: one "
