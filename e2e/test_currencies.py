@@ -20,6 +20,7 @@ Every section that inserts the test currency `xts` removes it (and what uses it)
 """
 import asyncio
 import os
+import re
 import sys
 import time
 import uuid
@@ -286,8 +287,11 @@ def _helpers():
         cl._set([cl.CurrencyInfo("xts", "X", "Test Currency", None, 2, 9, True, ())])
         currencies_db.all_rows = empty
         try:
-            asyncio.run(cl.load())
-            empty_codes = cl.codes()
+            try:
+                asyncio.run(cl.load())
+                empty_codes = cl.codes()
+            except Exception as exc:  # noqa: BLE001 - a load that raises on an empty table is a BUG line, not a crash
+                empty_codes = f"raised {exc!r}"
         finally:
             currencies_db.all_rows = real
         check(empty_codes == ("xts",), "helpers: an empty currency table keeps the current list", empty_codes)
@@ -748,8 +752,9 @@ def section_guard():
         scanned += 1
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
+                squeezed = re.sub(r"\s+", "", line).lower().replace("'", '"')  # case-, space- and quote-insensitive
                 for pat in GUARD_PATTERNS:
-                    if pat in line:
+                    if pat in line or re.sub(r"\s+", "", pat).lower().replace("'", '"') in squeezed:
                         hits.append(f"{rel}:{n}: {line.strip()[:90]}")
                         break
     check(scanned > 40, "guard: the scan reads the backend's modules", scanned)

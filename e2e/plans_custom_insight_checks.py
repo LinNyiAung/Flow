@@ -872,7 +872,7 @@ async def generation_checks(t, h):
               and [n["type"] for n in notes_for(uid, rid6)] == ["custom_insight_failed"],
               "sweeper_race_late_answer_dropped: the answer arriving after the sweep is dropped; given back and notified once",
               (swept, late, h.used(uid), notes_for(uid, rid6)))
-        check(await cis.fail_stuck_reports() == 0, "sweeper_idempotent")
+        check(await cis.fail_stuck_reports(now=_stuck_now()) == 0, "sweeper_idempotent: sweeping again takes nothing (failed rows are not failed twice)")
 
         # ---- the sweeper keeps going when one row's follow-up fails
         uid2, _ = h.register("gen2")
@@ -936,7 +936,7 @@ async def generation_checks(t, h):
               and not notes_for(uid, rid7),
               "finish_and_give_back_atomic: stopped while giving back, the refused status is rolled back too: the row "
               "is still pending, still counted, not notified", (stop, (await ci.get(rid7, None))["status"], h.used(uid)))
-        await cis.fail_stuck_reports()  # nothing else stuck, so the counts below are exact
+        await cis.fail_stuck_reports()  # real clock: the fresh pending rid7 must not be swept before it is stuck (the pre-sweep above clears the rest)
         plans_db.decrement_counters = stopped
         try:
             await cis.fail_stuck_reports(now=_stuck_now())

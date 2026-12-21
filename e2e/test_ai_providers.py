@@ -2777,7 +2777,7 @@ async def cost_tracking_checks():
         check(abs(got["e"] - calculate_cost("openai", "gpt-4o-mini", 1_000_000, 0)) > 0.02,
               "recalculate: the stored cached tokens are priced at the cached rate")
     finally:
-        await execute(delete(users).where(users.c.id == uid))  # cascades to its ai_usage rows
+        await execute(delete(users).where(users.c.id == uid))  # ai_usage rows are NOT removed (user_id is SET NULL); the rest cascades
 
 
 async def execute_status_delete():
@@ -3367,7 +3367,7 @@ async def chat_checks():
         finally:
             try:
                 if uid:
-                    await execute(delete(users).where(users.c.id == uid))  # cascades to chat and ai_usage rows
+                    await execute(delete(users).where(users.c.id == uid))  # ai_usage rows are NOT removed (user_id is SET NULL); the rest cascades
             finally:
                 db.admins.delete_many({"email": {"$in": list(made.values())}})
                 c.close()
@@ -3658,7 +3658,7 @@ async def insight_checks():
         finally:
             try:
                 for u in uids:
-                    await execute(delete(users).where(users.c.id == u))  # cascades to insights and ai_usage rows
+                    await execute(delete(users).where(users.c.id == u))  # ai_usage rows are NOT removed (user_id is SET NULL); the rest cascades
             finally:
                 db.admins.delete_many({"email": {"$in": list(made.values())}})
                 c.close()
@@ -4018,7 +4018,7 @@ async def budget_checks():
         finally:
             try:
                 for u in uids:
-                    await execute(delete(users).where(users.c.id == u))  # cascades to transactions and ai_usage rows
+                    await execute(delete(users).where(users.c.id == u))  # ai_usage rows are NOT removed (user_id is SET NULL); the rest cascades
             finally:
                 db.admins.delete_many({"email": {"$in": list(made.values())}})
                 c.close()
@@ -4431,7 +4431,7 @@ async def transaction_checks():
         finally:
             try:
                 for u in uids:
-                    await execute(delete(users).where(users.c.id == u))  # cascades to transactions and ai_usage rows
+                    await execute(delete(users).where(users.c.id == u))  # ai_usage rows are NOT removed (user_id is SET NULL); the rest cascades
                 from sql.tables import ai_provider_status
                 await execute(ai_provider_status.delete())
             finally:
@@ -4776,7 +4776,7 @@ async def usage_stats_checks():
         finally:
             try:
                 if uid:
-                    await execute(delete(users).where(users.c.id == uid))  # cascades to its ai_usage rows
+                    await execute(delete(users).where(users.c.id == uid))  # ai_usage rows are NOT removed (user_id is SET NULL); the rest cascades
             finally:
                 db.admins.delete_many({"email": {"$in": list(made.values())}})
                 c.close()
