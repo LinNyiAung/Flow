@@ -170,3 +170,9 @@ async def delete_for_user(report_id: str, book_id: str, now: datetime) -> str:
                                   instruction_key="", figures=null()))
             return "hidden"
         return "pending"
+
+
+async def count_pending_older_than(cutoff: datetime) -> int:
+    """Reports still pending that were created before `cutoff` (stuck, for Server health)."""
+    return int(await fetch_value(select(func.count()).select_from(custom_insights)
+                                 .where(_c.status == "pending", _c.created_at < cutoff)) or 0)

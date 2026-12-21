@@ -66,6 +66,13 @@ async def count_pending() -> int:
     return await fetch_value(stmt) or 0
 
 
+async def oldest_pending() -> Optional[datetime]:
+    """When the oldest pending request was made (the conditions of count_pending: a held account's left out), or None."""
+    stmt = (select(func.min(_ur.created_at)).select_from(upgrade_requests.join(users, users.c.id == _ur.user_id))
+            .where(_ur.status == "pending", users_db.not_deleted()))
+    return await fetch_value(stmt)
+
+
 async def mark(request_id: str, status: str, admin_id: str, now: datetime) -> Optional[Dict[str, Any]]:
     """pending -> done / dismissed; None when the request is not pending (any more)."""
     stmt = (update(upgrade_requests).where(_ur.id == request_id, _ur.status == "pending")

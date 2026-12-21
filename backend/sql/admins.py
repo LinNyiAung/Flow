@@ -101,6 +101,31 @@ async def update_profile(admin_id: str, fields: Dict[str, Any], bump_version: bo
     await execute(update(admins).where(admins.c.id == admin_id).values(**values))
 
 
+_CHOICE_COLUMNS = {"alert": admins.c.alert_email, "summary": admins.c.summary_email}
+
+
+async def set_alert_choices(admin_id: str, alert_email: Optional[bool], summary_email: Optional[bool]) -> Dict[str, bool]:
+    """Sets an admin's "Email me alerts" / "Email me the daily summary" choices (None leaves one as it is); returns
+    both as stored ({} when the admin is gone)."""
+    values = {name: value for name, value in (("alert_email", alert_email), ("summary_email", summary_email))
+              if value is not None}
+    if values:
+        row = await write_returning(update(admins).where(admins.c.id == admin_id).values(**values)
+                                    .returning(admins.c.alert_email, admins.c.summary_email))
+    else:
+        row = await fetch_one(select(admins.c.alert_email, admins.c.summary_email).where(admins.c.id == admin_id))
+    return {"alert_email": bool(row["alert_email"]), "summary_email": bool(row["summary_email"])} if row else {}
+
+
+async def alert_recipients(kind: Literal["alert", "summary"]) -> List[Dict[str, Any]]:
+    """The super admins who chose to get alerts (kind "alert") or the daily summary ("summary") by email: id, name,
+    email, oldest admin first. An admin who is not (or no longer) a super admin is never one, whatever the flag says."""
+    column = _CHOICE_COLUMNS[kind]
+    return await fetch_all(select(admins.c.id, admins.c.name, admins.c.email)
+                           .where(admins.c.role == _SUPER, column.is_(True))
+                           .order_by(admins.c.created_at, admins.c.id))
+
+
 async def log_action(admin_id: Optional[str], admin_email: str, action: str, target_user_id: Optional[str] = None,
                      target_user_email: Optional[str] = None, details: Optional[str] = None) -> None:
     await execute(insert(admin_action_logs).values(
@@ -116,11 +141,33 @@ async def last_action_at(action: str, target_user_id: str) -> Optional[datetime]
         admin_action_logs.c.action == action, admin_action_logs.c.target_user_id == target_user_id))
 
 
+SIGN_IN_ACTIONS = ("admin_login", "admin_login_failed", "admin_locked_out", "admin_reset_code_sent",
+                   "admin_password_reset")
+_DOWNLOAD_SUFFIX = "_exported"
+
+
+def is_download(action: str) -> bool:
+    """An export: every action that ends in _exported (today users_exported; later exports join by name)."""
+    return (action or "").endswith(_DOWNLOAD_SUFFIX)
+
+
+def _is_download_sql():
+    return admin_action_logs.c.action.like("%\\_exported", escape="\\")
+
+
 async def list_logs(skip: int, limit: int, admin_email: Optional[str] = None, action: Optional[str] = None,
-                    user_email: Optional[str] = None) -> List[Dict[str, Any]]:
+                    user_email: Optional[str] = None,
+                    kind: Optional[Literal["changes", "sign_ins", "downloads"]] = None) -> List[Dict[str, Any]]:
     """Newest first. admin_email and action are exact (the e-mail ignoring case); user_email is a case-insensitive
-    substring, matched with strpos so a percent sign, underscore or backslash in it means itself."""
+    substring, matched with strpos so a percent sign, underscore or backslash in it means itself. kind: sign_ins =
+    SIGN_IN_ACTIONS, downloads = actions ending in _exported, changes = neither."""
     stmt = select(admin_action_logs)
+    if kind == "sign_ins":
+        stmt = stmt.where(admin_action_logs.c.action.in_(SIGN_IN_ACTIONS))
+    elif kind == "downloads":
+        stmt = stmt.where(_is_download_sql())
+    elif kind == "changes":
+        stmt = stmt.where(admin_action_logs.c.action.not_in(SIGN_IN_ACTIONS), ~_is_download_sql())
     if admin_email:
         stmt = stmt.where(func.lower(admin_action_logs.c.admin_email) == admin_email.lower())
     if action:

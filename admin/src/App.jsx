@@ -40,6 +40,9 @@ const AdminLogs = lazy(() => import('./AdminLogs'));
 const RecentlyDeleted = lazy(() => import('./RecentlyDeleted'));
 const FamilyBooks = lazy(() => import('./FamilyBooks'));
 const Currencies = lazy(() => import('./Currencies'));
+const Jobs = lazy(() => import('./Jobs'));
+const ServerHealth = lazy(() => import('./ServerHealth'));
+const Alerts = lazy(() => import('./Alerts'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -455,6 +458,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* Overview Tab */}
         {activeTab === 'overview' && (
           <Overview token={token} stats={stats} systemStats={systemStats} loading={loading} adminName={adminName}
+            adminRole={admin.role} onNavigate={handleNavClick}
             onReload={reload} onOpenRequests={() => handleNavClick('upgrade-requests')} />
         )}
 
@@ -572,6 +576,11 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
         {/* Logs Tab */}
         {activeTab === 'logs' && isSuper && <Suspense fallback={<PageLoading />}><AdminLogs token={token} /></Suspense>}
+
+        {/* Background jobs and Server health (super admin only) */}
+        {activeTab === 'jobs' && isSuper && <Suspense fallback={<PageLoading />}><Jobs token={token} /></Suspense>}
+        {activeTab === 'health' && isSuper && <Suspense fallback={<PageLoading />}><ServerHealth token={token} onNavigate={handleNavClick} /></Suspense>}
+        {activeTab === 'alerts' && isSuper && <Suspense fallback={<PageLoading />}><Alerts token={token} adminEmail={admin.email} /></Suspense>}
 
         {/* Broadcast Tab */}
         {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}

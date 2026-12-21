@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { actionName, actionTone, actorText, groupByDay, isSystemActor } from './activityShared';
+import {
+  LOG_KINDS, actionName, actionTone, activitySentence, actorText, emptyLogText, groupByDay, isSystemActor, logQuery,
+} from './activityShared';
 
 // 18 Dec 2026, 12:00 in Yangon (UTC+6:30) is 05:30 UTC.
 const NOW = new Date('2026-12-18T05:30:00Z');
@@ -76,5 +78,51 @@ describe('actionTone', () => {
     expect(actionTone('user_restored')).toBe('jade');
     expect(actionTone('plans_update')).toBe('jade');
     expect(actionTone(undefined)).toBe('jade');
+  });
+});
+
+describe('LOG_KINDS', () => {
+  it('has the four tabs, with no "Opened people" tab', () => {
+    expect(LOG_KINDS.map((k) => k.value)).toEqual(['', 'changes', 'sign_ins', 'downloads']);
+    expect(LOG_KINDS.map((k) => k.label)).toEqual(['Everything', 'Changes', 'Sign-ins', 'Downloads']);
+  });
+});
+
+describe('logQuery', () => {
+  it('leaves kind out for Everything (an empty kind is refused by the server)', () => {
+    const q = logQuery({ kind: '' });
+    expect('kind' in q).toBe(false);
+    expect(q).toEqual({ skip: 0, limit: 50 });
+  });
+  it('combines the kind with the other filters and with paging', () => {
+    expect(logQuery({ page: 2, kind: 'sign_ins', action: 'admin_login', adminEmail: 'a@x.com', userEmail: 'b@x.com' }))
+      .toEqual({ skip: 100, limit: 50, action: 'admin_login', admin_email: 'a@x.com', user_email: 'b@x.com', kind: 'sign_ins' });
+  });
+  it('drops a kind the server does not know', () => {
+    expect('kind' in logQuery({ kind: 'opened_people' })).toBe(false);
+  });
+});
+
+describe('emptyLogText', () => {
+  it('names the tab', () => {
+    expect(emptyLogText('sign_ins', true)).toBe('No sign-ins match these filters');
+    expect(emptyLogText('downloads', false)).toBe('No downloads yet');
+    expect(emptyLogText('', true)).toBe('No activity matches these filters');
+    expect(emptyLogText('', false)).toBe('No activity logs found');
+  });
+});
+
+describe('activitySentence', () => {
+  it('gives who, what and the person as logged', () => {
+    expect(activitySentence({ admin_id: 1, admin_email: 'boss@x.com', action: 'plans_update', target_user_email: 'p@x.com' }))
+      .toEqual({ who: 'boss@x.com', action: 'Plans changed', on: 'p@x.com' });
+  });
+  it('says System for the job and leaves the person empty when there is none', () => {
+    expect(activitySentence({ admin_id: null, admin_email: 'system', action: 'user_removed_for_good' }))
+      .toEqual({ who: 'System', action: 'User removed for good', on: '' });
+  });
+  it('names the new job and alert actions', () => {
+    expect(actionName('job_run_now')).toBe('Job run now');
+    expect(actionName('alert_test_sent')).toBe('Test alert sent');
   });
 });

@@ -325,8 +325,68 @@ export const getAiUsageStats = (token, start, signal) =>
   apiRequest('/api/admin/ai-usage/stats', { token, params: { start_date: start }, signal });
 
 // ─── Activity logs (super admin) ──────────────────────────────────────────────
-export const getAdminLogs = (token, params = {}) => apiRequest('/api/admin/logs', { token, params });
+/** `params` may carry `kind` (changes | sign_ins | downloads); leave it out for everything (an empty kind is refused). */
+export const getAdminLogs = (token, params = {}, signal) => apiRequest('/api/admin/logs', { token, params, signal });
+
+/**
+ * The Overview's Needs attention figures (moderator and up): { upgrade_requests: { pending, oldest_at },
+ * feedback: { pending, bugs }, ai: { failing: [{ id, label, backup_answers_1h }] }, broadcasts: { scheduled, next_at },
+ * jobs: { failed_24h, failing: [{ id, name }] } | null, alerts: { open } | null }. `jobs` and `alerts` are null below super admin.
+ */
+export const getAttention = (token, signal) => apiRequest('/api/admin/attention', { token, signal });
+
 export const getAdminLogFilters = (token) => apiRequest('/api/admin/logs/filters', { token });
+
+// ─── Background jobs, server health and mail (super admin) ────────────────────
+/**
+ * { server: { started_at, commit, scheduler_running }, jobs: [{ id, name, schedule, run_now, running, next_run_at,
+ * last_run, runs_24h, failed_24h, failing }], local_jobs: [{ id, name, time, day, done_24h, failed_24h }] }. `last_run` is
+ * { id, job_id, started_at, finished_at, status, trigger, triggered_by, summary, problems, duration_ms, error } or null.
+ * `failing` is the alert rule's own test (its last runs all went wrong, as many as it takes to send an alert).
+ */
+export const getJobs = (token, signal) => apiRequest('/api/admin/jobs', { token, signal });
+
+/** Newest first. Resolves to { items: [run] } (limit 1-100); 404 detail {code: 'job_not_found'}. */
+export const getJobRuns = (token, id, limit = 24, signal) =>
+  apiRequest(`/api/admin/jobs/${enc(id)}/runs`, { token, params: { limit }, signal });
+
+/** 202 { started: true }; 404 job_not_found; 409 job_not_runnable | job_running; 503 scheduler_off (all detail {code, message}). */
+export const runJobNow = (token, id) => apiRequest(`/api/admin/jobs/${enc(id)}/run`, { token, method: 'POST' });
+
+/**
+ * Every part on its own; a part that failed is { error: 'unavailable' }. { server, database, disk, memory (null where
+ * the server has no /proc; its tone may be null), load, scheduler, email, telegram, ai, things, checked_at }.
+ */
+export const getHealth = (token, signal) => apiRequest('/api/admin/health', { token, signal });
+
+/** { configured, host, port, security, username, from, password_set, tls_verify, warnings, using_fallback, stats }. Never the password. */
+export const getMailSettings = (token, signal) => apiRequest('/api/admin/mail', { token, signal });
+
+/** Sends one email to the signed-in admin. Resolves to { sent: true, to }; 429 detail {code: 'test_email_too_soon'}; 502 detail {code: 'mail_failed', error}. */
+export const sendTestEmail = (token) => apiRequest('/api/admin/mail/test', { token, method: 'POST' });
+
+// ─── Alerts & summary (super admin) ───────────────────────────────────────────
+/**
+ * { rules: [{ id, title, when, on, telegram, email, email_allowed }], summary: { on, time, telegram, email, include },
+ * include_options: [{ id, label, default }], channels: { telegram: { configured, chat, last_error, last_sent_at },
+ * email: { configured, alert_recipients, summary_recipients } }, me: { alert_email, summary_email },
+ * open_alerts: [event], recent: [event] }. An event is { id, rule, title, key, label, once, opened_at, last_sent_at,
+ * sent_count, value, resolved_at, closed_quietly }. `closed_quietly`: it was closed without a "Fixed" message (its day
+ * ended, its alert was switched off, or its job is gone).
+ */
+export const getAlerts = (token, signal) => apiRequest('/api/admin/alerts', { token, signal });
+
+/** body: { rules?: [{ id, on?, telegram?, email? }], summary?: { on?, time?, telegram?, email?, include? } }, only what changes. Resolves to the GET shape; 422 with the server's sentence. */
+export const saveAlerts = (token, body) => apiRequest('/api/admin/alerts', { token, method: 'PUT', body });
+
+/** body: { alert_email?, summary_email? } for the signed-in super admin only. Resolves to { alert_email, summary_email }. */
+export const saveMyAlertChoices = (token, body) => apiRequest('/api/admin/alerts/me', { token, method: 'PUT', body });
+
+/** Resolves to { telegram: 'sent' | 'off' | 'failed', telegram_error, email: { sent, failed } | null }; 429 detail {code: 'alert_test_too_soon'}. */
+export const sendTestAlert = (token) => apiRequest('/api/admin/alerts/test', { token, method: 'POST' });
+
+/** Today's daily summary as it would be sent: { day, subject, text, html }. Sends nothing. */
+export const getSummaryPreview = (token, signal) => apiRequest('/api/admin/alerts/summary-preview', { token, signal });
 
 // ─── Person actions (user detail modal) ───────────────────────────────────────
 const userPath = (id, tail) => `/api/admin/users/${enc(id)}/${tail}`;

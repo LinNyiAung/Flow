@@ -444,6 +444,7 @@ local_job_runs = Table(
     Column("claimed_at", TS, nullable=False, server_default=func.now()),
     Column("done_at", TS),  # the run finished; NULL: running, or left by a process that died (sql.local_job_runs)
 )
+Index("ix_local_job_runs_done_at", local_job_runs.c.done_at)  # Background jobs' "Done in 24 h" (done_since)
 
 insights = Table(
     "insights", metadata,
@@ -740,6 +741,9 @@ admins = Table(
     Column("password_changed_at", TS),
     Column("last_login", TS),
     Column("created_at", TS, nullable=False, server_default=func.now()),
+    # A super admin's choice to get alerts / the daily summary by email (Alerts & summary page); off by default.
+    Column("alert_email", Boolean, nullable=False, server_default=text("false")),
+    Column("summary_email", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("role IN ('super_admin','admin','moderator')", name="role"),
 )
 Index("uq_admins_lower_email", func.lower(admins.c.email), unique=True)
@@ -829,6 +833,64 @@ Index("ix_admin_action_logs_timestamp", admin_action_logs.c.timestamp.desc())
 Index("ix_admin_action_logs_admin_email_ts", func.lower(admin_action_logs.c.admin_email),
       admin_action_logs.c.timestamp.desc())
 Index("ix_admin_action_logs_action_ts", admin_action_logs.c.action, admin_action_logs.c.timestamp.desc())
+
+# ---------------------------------------------------------------- running the app (Background jobs, alerts)
+# One row per run of a scheduled job, written by the scheduler's listener (job_events.py). triggered_by is the admin id
+# of a Run now (no foreign key: the record outlives the admin). detail: {"duration_ms"} and, for the local ticks,
+# {"ran", "failed"} per local job. Kept 14 days (tidy.tidy_records).
+job_runs = Table(
+    "job_runs", metadata,
+    Column("id", Text, primary_key=True),
+    Column("job_id", Text, nullable=False),
+    Column("started_at", TS, nullable=False),
+    Column("finished_at", TS),
+    Column("status", Text, nullable=False),
+    Column("trigger", Text, nullable=False, server_default="schedule"),
+    Column("triggered_by", Text),
+    Column("summary", Text),
+    Column("problems", Integer, nullable=False, server_default="0"),
+    Column("error", Text),
+    Column("detail", JSONB),
+    CheckConstraint("status IN ('running','ok','problem','failed','skipped','missed','interrupted')", name="status"),
+    CheckConstraint("trigger IN ('schedule','manual')", name="trigger"),
+    CheckConstraint("char_length(summary) <= 200", name="summary_len"),
+    CheckConstraint("problems >= 0", name="problems_nonnegative"),
+    CheckConstraint("char_length(error) <= 500", name="error_len"),
+)
+Index("ix_job_runs_job_started", job_runs.c.job_id, job_runs.c.started_at.desc())
+Index("ix_job_runs_started", job_runs.c.started_at)
+
+# A problem an alert went out about. At most one open row per (rule, key) (claimed by inserting it); a `once` row is
+# written closed and never repeats. closed_quietly: closed without a "Fixed" message (its day ended, its rule was
+# switched off or retired, its job left the catalogue). Resolved rows are deleted after 90 days (tidy.tidy_records).
+alert_events = Table(
+    "alert_events", metadata,
+    Column("id", Text, primary_key=True),
+    Column("rule", Text, nullable=False),
+    Column("key", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("once", Boolean, nullable=False, server_default=text("false")),
+    Column("opened_at", TS, nullable=False),
+    Column("last_sent_at", TS),
+    Column("sent_count", Integer, nullable=False, server_default="0"),
+    Column("value", Numeric),
+    Column("resolved_at", TS),
+    Column("closed_quietly", Boolean, nullable=False, server_default=text("false")),
+)
+Index("ux_alert_events_open", alert_events.c.rule, alert_events.c.key, unique=True,
+      postgresql_where=alert_events.c.resolved_at.is_(None) & ~alert_events.c.once)
+Index("ux_alert_events_once", alert_events.c.rule, alert_events.c.key, unique=True,
+      postgresql_where=alert_events.c.once)
+Index("ix_alert_events_opened", alert_events.c.opened_at)
+
+# Each start of the server process, with the checkout's commit and the database's migration. The newest 50 are kept.
+server_starts = Table(
+    "server_starts", metadata,
+    Column("id", Text, primary_key=True),
+    Column("started_at", TS, nullable=False, index=True),
+    Column("commit", Text),
+    Column("migration", Text),
+)
 
 feedback = Table(
     "feedback", metadata,

@@ -23,8 +23,8 @@ still gives the use back to the period it was taken from.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone, tzinfo
-from typing import Any, AsyncIterator, Dict, Mapping, Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone, tzinfo
+from typing import Any, AsyncIterator, Dict, Mapping, Optional, Sequence, Set, Tuple
 
 from sql import ai_usage as ai_usage_db
 from sql import plans as plans_db
@@ -93,13 +93,37 @@ async def month_spend(user: Mapping[str, Any], now: Optional[datetime] = None) -
     return await ai_usage_db.user_cost_since(_user_id(user), _spend_window_start(user, now))
 
 
+# ---- people stopped by the cost cap today (Server health's "AI cost cap" line, ruling R9) ----
+# Kept in memory per Yangon day (a restart forgets them): only the ids of the people stopped, nothing stored. Noted
+# only where a request is refused (require_under_cost_cap, use); the read-only checks (over_cost_cap, admin views) don't.
+_YANGON = timezone(timedelta(hours=6, minutes=30))
+_cap_hits: Dict[str, Set[str]] = {}
+
+
+def _yangon_day(now: datetime) -> str:
+    return as_utc(now).astimezone(_YANGON).date().isoformat()
+
+
+def _note_cap_hit(user_id: str, now: datetime) -> None:
+    day = _yangon_day(now)
+    _cap_hits.setdefault(day, set()).add(user_id)
+    keep = {day, _yangon_day(now - timedelta(days=1))}  # today's and yesterday's only
+    for old in [k for k in _cap_hits if k not in keep]:
+        del _cap_hits[old]
+
+
+def cap_hits_today(now: Optional[datetime] = None) -> int:
+    """How many different people the AI cost cap stopped today (Yangon day) since the server started."""
+    return len(_cap_hits.get(_yangon_day(_now(now)), ()))
+
+
 async def _at_cost_cap(user: Mapping[str, Any], plan: str, now: datetime, book_id: Optional[str] = None) -> bool:
     """book_id (ruling R16): a family book whose own AI spend (ai_usage.book_id) counts toward this user's (its
     owner's) cap: the book's spend since the same window start is added to the user's own."""
     spend = await month_spend(user, now)
     if book_id:
         spend += await ai_usage_db.book_cost_since(book_id, _spend_window_start(user, now))
-    return spend >= store.cost_cap(plan)
+    return spend >= store.cost_cap(plan)  # a pure check: callers that refuse a request note the hit themselves
 
 
 async def over_cost_cap(user: Mapping[str, Any], now: Optional[datetime] = None) -> bool:
@@ -130,6 +154,7 @@ async def require_under_cost_cap(user: Mapping[str, Any], feature: str, *, lang:
     now = _now(now)
     plan = effective_plan(user, now)
     if await _at_cost_cap(user, plan, now, book_id):
+        _note_cap_hit(_user_id(user), now)
         tz = user_zone(user)
         raise PlanError(COST_CAP, feature, resets_at=periods.resets_at("month", now, tz),
                         upgrade_available=upgrade_hint and _cost_upgrade_available(plan),
@@ -202,6 +227,7 @@ async def reserve(user: Mapping[str, Any], feature: str, *, also: Sequence[str] 
     # the same time can each add their cost, so spend may overshoot the cap slightly under concurrency. That is
     # acceptable; the counted allowances below are the exact limits.
     if await _at_cost_cap(user, plan, now):
+        _note_cap_hit(uid, now)
         raise PlanError(COST_CAP, feature, resets_at=periods.resets_at("month", now, tz),
                         upgrade_available=_cost_upgrade_available(plan), lang=lang, tz=tz)
 

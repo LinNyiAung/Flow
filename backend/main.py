@@ -96,6 +96,11 @@ from admin_tags_routes import router as admin_tags_router
 from category_admin_routes import router as category_admin_router
 from money_routes import router as money_router
 from broadcast_routes import router as broadcast_router
+from jobs_routes import router as jobs_router
+from health_routes import router as health_router
+from mail_routes import router as mail_router
+from alerts_routes import router as alerts_router
+from attention_routes import router as attention_router
 from currency_routes import public_router as currency_public_router
 from currency_admin_routes import router as currency_admin_router
 from family_admin_routes import router as family_admin_router
@@ -145,6 +150,11 @@ app.include_router(admin_tags_router)
 app.include_router(category_admin_router)
 app.include_router(money_router)
 app.include_router(broadcast_router)
+app.include_router(jobs_router)
+app.include_router(mail_router)
+app.include_router(health_router)
+app.include_router(alerts_router)
+app.include_router(attention_router)
 
 # The images of the account emails and of the verification page (backend/static/email/ only). Emails link them as
 # {PUBLIC_BASE_URL}/static/email/<file>; the proxy forwards every path of the API's host here. Outside /api/, so the
@@ -203,6 +213,19 @@ async def startup_db_client():
         print(f"⚠️ Could not load the text overrides at startup ({type(e).__name__}); will retry")
     app.state.text_overrides_refresh = text_overrides.start_refresh_loop()
 
+    # Job records: runs still `running` from before this start were cut by the restart (marked before the scheduler
+    # starts, so no run of this process is touched); then this start is noted with its commit and migration.
+    started_at = datetime.now(UTC)
+    try:
+        from sql import job_runs as job_runs_db
+        interrupted = await job_runs_db.mark_interrupted(started_at)
+        if interrupted:
+            print(f"⚠️ {interrupted} scheduled job run(s) were cut by the restart; marked interrupted")
+    except Exception as e:
+        print(f"⚠️ Could not mark interrupted job runs at startup ({type(e).__name__})")
+    import server_info
+    await server_info.record_start(started_at)
+
     try:
         from scheduler import start_scheduler
         app.state.scheduler = start_scheduler()
@@ -228,6 +251,11 @@ async def shutdown_db_client():
     if hasattr(app.state, "scheduler"):
         app.state.scheduler.shutdown()
         print("🛑 Scheduler shut down successfully")
+    try:  # runs this shutdown cut report back as `interrupted`, then the record writes land before the engine goes
+        import job_events  # (anything left `running` is marked interrupted by the next start)
+        await asyncio.wait_for(job_events.settle(), 5)
+    except Exception as e:
+        print(f"⚠️ Job records still being written at shutdown were left ({type(e).__name__})")
     from sql.db import dispose_engine
     await dispose_engine()
 

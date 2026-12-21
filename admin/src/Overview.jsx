@@ -1,13 +1,17 @@
-import { useState, useEffect } from 'react';
-import { getAiUsageStats } from './api';
-import { ArrowUpCircle, ChevronRight } from 'lucide-react';
+import { lazy, Suspense, useState, useEffect } from 'react';
+import { getAiUsageStats, isSuperAdmin } from './api';
 import Trends from './Trends';
+import AttentionSkeleton from './AttentionSkeleton';
 import { Card, PageHeader, ReloadButton, Segmented, Skeleton } from './kit';
 import {
   activeSubLine, aiCostNote, fmtPct, joinedSubLine, paidSubLine, planMix, yangonMonthStartIso,
 } from './overviewHelpers';
 import { fmtCount, fmtUsd } from './numbers';
 import { fmtYangonDay, greetingFor, yangonHour } from './yangonTime';
+
+// The new parts are their own chunks so the main bundle stays small.
+const OverviewAttention = lazy(() => import('./OverviewAttention'));
+const RecentActivityCard = lazy(() => import('./RecentActivityCard'));
 
 const KPI_GRID = 'grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-4';
 
@@ -64,7 +68,7 @@ function PlanMixCard({ stats, systemStats }) {
 
 // The Overview tab: what needs an answer, the headline numbers and the sign-ups chart.
 // The Dashboard loads `stats` and `systemStats` and passes them in.
-export default function Overview({ token, stats, systemStats, loading, adminName, onReload, onOpenRequests }) {
+export default function Overview({ token, stats, systemStats, loading, adminName, adminRole, onReload, onOpenRequests, onNavigate }) {
   const [range, setRange] = useState(30);        // chart window: 7, 30 or 90 days
   const [reloadKey, setReloadKey] = useState(0);   // tells the chart to fetch again when Reload is pressed
   const [aiCost, setAiCost] = useState(null);   // this month's AI cost in USD; null (card left out) if it can't be read
@@ -105,37 +109,26 @@ export default function Overview({ token, stats, systemStats, loading, adminName
     );
   }
 
-  const pending = Number(systemStats.pending_upgrade_requests) || 0;
+  // A tile opens its page; the upgrade-requests tile keeps using the old `onOpenRequests` hook where it is given.
+  const openPage = (tab) => {
+    if (tab === 'upgrade-requests' && onOpenRequests) onOpenRequests();
+    else if (onNavigate) onNavigate(tab);
+  };
+  const superAdmin = isSuperAdmin(adminRole);
 
   return (
     <div className="flex flex-col gap-6">
       {header}
 
-      <div className="flex flex-col gap-2.5">
-        <h2 className="m-0 text-sm font-extrabold text-ink">Needs attention</h2>
-        <div className="grid grid-cols-1 md:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] md:gap-4">
-          <button
-            type="button"
-            onClick={onOpenRequests}
-            className="flex items-center gap-3 md:flex-col md:items-stretch md:gap-2.5 p-3.5 md:p-4 rounded-[14px] md:rounded-2xl bg-card border border-line text-left cursor-pointer min-w-0 shadow-card hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade"
-          >
-            <span className="flex items-center justify-between md:w-full flex-shrink-0">
-              <span className="w-9 h-9 md:w-[34px] md:h-[34px] rounded-[10px] bg-gold-container text-gold inline-flex items-center justify-center">
-                <ArrowUpCircle size={18} aria-hidden="true" />
-              </span>
-              <ChevronRight size={18} aria-hidden="true" className="hidden md:block text-muted" />
-            </span>
-            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-              <span className="flex items-baseline gap-2">
-                <span className="text-[26px] leading-tight font-extrabold text-ink tabular-nums">{fmtCount(pending)}</span>
-                <span className="text-[15px] md:text-sm font-bold text-ink">{pending === 1 ? 'upgrade request' : 'upgrade requests'}</span>
-              </span>
-              <span className="text-[13px] text-muted">{pending > 0 ? 'Waiting for an answer' : 'Nothing is waiting'}</span>
-            </span>
-            <ChevronRight size={18} aria-hidden="true" className="md:hidden flex-shrink-0 text-muted" />
-          </button>
+      <Suspense fallback={(
+        <div className="flex flex-col gap-2.5">
+          <h2 className="m-0 text-sm font-extrabold text-ink">Needs attention</h2>
+          <AttentionSkeleton />
         </div>
-      </div>
+      )}
+      >
+        <OverviewAttention token={token} role={adminRole} reloadKey={reloadKey} onNavigate={openPage} />
+      </Suspense>
 
       <div className={aiCost == null ? KPI_GRID : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 md:gap-4'}>
         <Kpi label="Total users" value={fmtCount(stats.total_users)} note={joinedSubLine(stats.new_users_last_30_days, 30)} />
@@ -154,8 +147,29 @@ export default function Overview({ token, stats, systemStats, loading, adminName
         <div className="lg:col-span-2 min-w-0 flex flex-col [&>section]:flex-1">
           <Trends token={token} range={range} active7={stats.active_users_last_7_days} reloadKey={reloadKey} />
         </div>
-        <div className="min-w-0 flex flex-col [&>section]:flex-1">
+        <div className={`min-w-0 flex flex-col gap-4 ${superAdmin ? '' : '[&>section]:flex-1'}`}>
           <PlanMixCard stats={stats} systemStats={systemStats} />
+          {superAdmin && (
+            <Suspense
+              fallback={(
+                <Card title="Recent admin activity" subtitle="The latest changes admins made">
+                  <div aria-busy="true" aria-label="Loading recent activity" className="flex flex-col gap-3">
+                    {Array.from({ length: 3 }, (_, i) => (
+                      <div key={i} className="flex items-center gap-3">
+                        <Skeleton className="w-8 h-8 !rounded-full flex-shrink-0" />
+                        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                          <Skeleton className="h-3 w-2/5" />
+                          <Skeleton className="h-3 w-3/5" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
+            >
+              <RecentActivityCard token={token} reloadKey={reloadKey} onNavigate={openPage} />
+            </Suspense>
+          )}
         </div>
       </div>
 

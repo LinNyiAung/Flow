@@ -3,7 +3,8 @@
 Import this BEFORE any backend module. It:
   * blocks .env loading (so production database URLs/API keys/Firebase creds are never read)
   * points the app at a local throwaway PostgreSQL
-  * replaces OpenAI / Gemini / Claude clients, SMTP and Firebase messaging with recorders that never touch the network
+  * replaces OpenAI / Gemini / Claude clients, SMTP, Firebase messaging and Telegram alerts with recorders that never
+    touch the network
 
 With E2E_FAKE_AI=1 the three AI clients answer with canned replies and can be made to fail on demand:
 set_fake_ai(claude="billing") writes FAKE_CONTROL, which every fake call re-reads (so it also steers a
@@ -47,6 +48,10 @@ os.environ.update({
     "FIREBASE_CREDENTIALS_PATH": os.path.join(os.path.dirname(OUTBOX), "no-such-firebase.json"),
     "FIREBASE_CREDENTIALS_JSON_STR": "{}",
     "OPENAI_BASE_URL": "http://127.0.0.1:9/v1",  # belt and braces: dead local port
+    # Telegram alerts are on in the stub, with a fake token that holds SECRET (no answer, log or outbox line may show it).
+    # telegram_alerts._post is replaced by a recorder below, and its API base points at a dead local port.
+    "TELEGRAM_BOT_TOKEN": "e2e-telegram-SECRET-token",
+    "TELEGRAM_CHAT_ID": "e2e-chat-4242",
 })
 
 
@@ -707,15 +712,37 @@ except Exception:
 import smtplib
 
 
+def _checks_certificate(context):
+    import ssl as _ssl
+    return (isinstance(context, _ssl.SSLContext) and context.verify_mode == _ssl.CERT_REQUIRED
+            and context.check_hostname)
+
+
 class StubSMTP:
-    def __init__(self, *a, **k):
-        pass
+    """Records each message sent as an `smtp` outbox line: `args` (To, Subject and the body) plus how it was sent --
+    host, port, ssl, starttls, login_user, password_set, timeout and tls_verify (an SSL context that checks the
+    certificate and host name was given to SMTP_SSL or starttls). The password itself is never recorded."""
+    SSL = False
+
+    def __init__(self, host="", port=0, *a, **k):
+        self._host, self._port, self._timeout = host, port, k.get("timeout")
+        self._starttls, self._login_user, self._password_set = False, None, False
+        self._tls_verify = self.SSL and _checks_certificate(k.get("context"))
 
     def __enter__(self):
         return self
 
     def __exit__(self, *a):
         return False
+
+    def starttls(self, *a, **k):
+        self._starttls = True
+        self._tls_verify = _checks_certificate(k.get("context"))
+        return (220, b"ok")
+
+    def login(self, user, password, *a, **k):
+        self._login_user, self._password_set = user, bool(password)
+        return (235, b"ok")
 
     def __getattr__(self, name):
         def f(*a, **k):
@@ -727,13 +754,19 @@ class StubSMTP:
                         parts.append(f"To: {x['To']} Subject: {x['Subject']} " + (body.get_content() if body else ""))
                     else:
                         parts.append(str(x)[:20000])
-                record("smtp", method=name, args=parts)
+                record("smtp", method=name, args=parts, host=self._host, port=self._port, ssl=self.SSL,
+                       starttls=self._starttls, login_user=self._login_user, password_set=self._password_set,
+                       timeout=self._timeout, tls_verify=self._tls_verify)
             return (250, b"ok")
         return f
 
 
+class StubSMTP_SSL(StubSMTP):
+    SSL = True
+
+
 smtplib.SMTP = StubSMTP
-smtplib.SMTP_SSL = StubSMTP
+smtplib.SMTP_SSL = StubSMTP_SSL
 
 # ---- 4. Firebase messaging ----
 try:
@@ -769,6 +802,45 @@ except Exception:
 
 if BACKEND not in sys.path:
     sys.path.insert(0, BACKEND)
+
+# ---- 5. Telegram alerts ----
+# Every message is recorded as {"kind": "telegram", "chat_id", "text"} (never the token). set_telegram_failure(True)
+# makes the recorder raise an error whose text holds the token, as an HTTP error naming the address would, so a test
+# can check the token is scrubbed; the flag is a file, so it also steers a separately running server.
+TELEGRAM_FAIL = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".data", "telegram_fail.json")
+import telegram_alerts  # noqa: E402 - standard library only, safe to import this early
+
+REAL_TELEGRAM_POST = telegram_alerts._post  # for in-process checks against a local fake server, never Telegram
+telegram_alerts.API_BASE = "http://127.0.0.1:9"  # belt and braces: a dead local port
+
+
+def _telegram_failing():
+    try:
+        with open(TELEGRAM_FAIL, encoding="utf-8") as f:
+            return bool(json.load(f).get("on"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _record_telegram(token, chat_id, text):
+    if _telegram_failing():
+        raise OSError(f"HTTP Error 401: Unauthorized for {telegram_alerts.API_BASE}/bot{token}/sendMessage")
+    record("telegram", chat_id=chat_id, text=text)
+
+
+telegram_alerts._post = _record_telegram
+
+
+def set_telegram_failure(on: bool) -> None:
+    """While on, every Telegram send fails with an error whose text holds the token (in this process and the stub's)."""
+    _write_json_atomic(TELEGRAM_FAIL, {"on": bool(on)})
+
+
+def clear_telegram_failure() -> None:
+    try:
+        os.remove(TELEGRAM_FAIL)
+    except FileNotFoundError:
+        pass
 
 
 def patch_loaded_modules():

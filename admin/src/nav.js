@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, ArrowUpCircle, MessageSquare, Send, SlidersHorizontal, Smartphone, Layers, Tags,
-  Languages, Gauge, Smile, Bot, Zap, Wallet, Shield, Activity, Settings, Coins, UsersRound,
+  Languages, Gauge, Smile, Bot, Zap, Wallet, Shield, Activity, Settings, Coins, UsersRound, CalendarClock, HeartPulse, BellRing,
 } from 'lucide-react';
 import { isSuperAdmin } from './api';
 
@@ -44,6 +44,9 @@ export const NAV_GROUPS = [
       { id: 'money', label: 'Money', icon: Wallet },
       { id: 'admins', label: 'Admins', icon: Shield },
       { id: 'logs', label: 'Activity log', icon: Activity },
+      { id: 'jobs', label: 'Background jobs', icon: CalendarClock },
+      { id: 'health', label: 'Server health', icon: HeartPulse },
+      { id: 'alerts', label: 'Alerts & summary', icon: BellRing },
     ],
   },
 ];

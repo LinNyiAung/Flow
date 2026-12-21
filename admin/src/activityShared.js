@@ -39,6 +39,11 @@ const ACTION_NAMES = {
   deleted_user: 'User deleted',
   estimates_repriced: 'Estimates re-priced',
   exchange_rate_set: 'Dollar rate set',
+  alert_email_choice_changed: 'Alert emails changed',
+  alert_settings_changed: 'Alert settings changed',
+  alert_test_sent: 'Test alert sent',
+  job_run_now: 'Job run now',
+  mail_test_sent: 'Test email sent',
   feedback_deleted: 'Feedback deleted',
   feedback_status_changed: 'Feedback status changed',
   payment_edited: 'Payment edited',
@@ -99,6 +104,43 @@ const RED_ACTIONS = new Set([
   'announcement_delete', 'bill_removed', 'payment_removed', 'user_suspended',
   'tag_deleted', 'user_note_deleted', 'user_removed_for_good',
 ]);
+
+/** The tabs above the log. The empty value is "Everything": the server is sent no `kind` at all for it. */
+export const LOG_KINDS = [
+  { value: '', label: 'Everything' },
+  { value: 'changes', label: 'Changes' },
+  { value: 'sign_ins', label: 'Sign-ins' },
+  { value: 'downloads', label: 'Downloads' },
+];
+
+const KIND_NOUN = { changes: 'changes', sign_ins: 'sign-ins', downloads: 'downloads' };
+
+/**
+ * The query the Activity log sends for one page: only what is set (an empty `kind` would be refused by the server,
+ * so "Everything" leaves it out; empty filters are left out too).
+ */
+export const logQuery = ({ page = 0, pageSize = 50, action = '', adminEmail = '', userEmail = '', kind = '' } = {}) => {
+  const params = { skip: Math.max(0, page) * pageSize, limit: pageSize };
+  if (action) params.action = action;
+  if (adminEmail) params.admin_email = adminEmail;
+  if (userEmail) params.user_email = userEmail;
+  if (kind && KIND_NOUN[kind]) params.kind = kind;
+  return params;
+};
+
+/** What the log says when a page has no rows, naming the tab: "No sign-ins match these filters". */
+export const emptyLogText = (kind, filtered) => {
+  const noun = KIND_NOUN[kind];
+  if (filtered) return noun ? `No ${noun} match these filters` : 'No activity matches these filters';
+  return noun ? `No ${noun} yet` : 'No activity logs found';
+};
+
+/** One log row for the Overview card: who did it, what they did, and the person it was done to ('' if none). */
+export const activitySentence = (log) => ({
+  who: actorText(log),
+  action: actionName(log?.action),
+  on: String(log?.target_user_email ?? ''),
+});
 
 /** The pill colour (a Badge tone) for an action code. */
 export const actionTone = (code) => (RED_ACTIONS.has(code) ? 'red' : 'jade');

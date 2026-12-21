@@ -101,19 +101,33 @@ INSIGHT_JOBS: List[LocalJob] = [job for job in LOCAL_JOBS if job.id in INSIGHT_J
 DAILY_JOBS: List[LocalJob] = [job for job in LOCAL_JOBS if job.id not in INSIGHT_JOB_IDS]
 
 
-async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo, slots: asyncio.Semaphore) -> int:
-    """Claim the job's day for the subject and run it: 1 when it ran (the claim is then recorded as done), 0 when it
-    was claimed already or failed (a failure is logged and its claim released, so the next tick runs it again). A
-    claim that raises (a database error) is logged and runs nothing; nothing is released, and the next tick tries the
-    claim again. A claim left unfinished by a process that died is taken over once stale (runs_db.STALE_AFTER)."""
+class TickResult(dict):
+    """What a tick returns: how many runs each job made (by job id), a plain dict that compares == to one, plus
+    `failed`: how many subjects each job failed for this tick (every job id of the tick, 0 when none). The scheduler's
+    listener (job_events) records the failures as the run's problems."""
+
+    def __init__(self, ran: Optional[Dict[str, int]] = None, failed: Optional[Dict[str, int]] = None):
+        super().__init__(ran or {})
+        self.failed: Dict[str, int] = dict(failed or {})
+
+
+RunOutcome = Literal["ran", "skipped", "failed"]
+
+
+async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo, slots: asyncio.Semaphore) -> RunOutcome:
+    """Claim the job's day for the subject and run it: "ran" when it ran (the claim is then recorded as done),
+    "skipped" when it was claimed already, "failed" when the handler raised (logged, and its claim released, so the
+    next tick runs it again). A claim that raises (a database error) is logged and runs nothing ("skipped"); nothing is
+    released, and the next tick tries the claim again. A claim left unfinished by a process that died is taken over
+    once stale (runs_db.STALE_AFTER)."""
     async with slots:
         try:
             claimed = await runs_db.claim(job.id, subject_id, today)
         except Exception:  # noqa: BLE001 - one subject's failure must not stop the others
             logger.exception(f"Could not claim local job {job.id} for {subject_id} on {today}; the next tick tries again")
-            return 0
+            return "skipped"
         if not claimed:
-            return 0
+            return "skipped"
         try:
             await job.handler(subject_id, today, tz)
         except Exception:  # noqa: BLE001 - one subject's failure must not stop the others
@@ -122,19 +136,19 @@ async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo, slots: a
                 await runs_db.release(job.id, subject_id, today)
             except Exception:  # noqa: BLE001
                 logger.exception(f"Could not release the claim of {job.id} for {subject_id} on {today}")
-            return 0
+            return "failed"
         try:
             await runs_db.finish(job.id, subject_id, today)
         except Exception:  # noqa: BLE001 - it ran: at worst a stale claim is taken over later (guards stop repeats)
             logger.exception(f"Could not record {job.id} for {subject_id} on {today} as done")
-        return 1
+        return "ran"
 
 
-async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequence[LocalJob]] = None) -> Dict[str, int]:
+async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequence[LocalJob]] = None) -> TickResult:
     """The tick: run every job (of `jobs`, default all of LOCAL_JOBS) for every subject whose local time for it has
     passed today and whose local date it hasn't run for yet. `now`: the instant of the tick (default: now). Returns how
-    many runs each job made (by job id). Earlier local times run first (a catch-up tick rolls budgets over before it
-    announces them)."""
+    many runs each job made (by job id), with the subjects each failed for as `.failed` (TickResult). Earlier local
+    times run first (a catch-up tick rolls budgets over before it announces them)."""
     now = as_utc(now) if now is not None else utc_now()
     jobs = LOCAL_JOBS if jobs is None else list(jobs)
     needed = {job.subject for job in jobs}
@@ -147,6 +161,7 @@ async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequ
     zones: Dict[Optional[str], tzinfo] = {}
     slots = asyncio.Semaphore(TICK_CONCURRENCY)
     counts = {job.id: 0 for job in jobs}
+    failed = {job.id: 0 for job in jobs}
     for job in sorted(jobs, key=lambda j: j.at):
         due = []
         for subject_id, zone_name in subjects[job.subject]:
@@ -156,9 +171,11 @@ async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequ
             wall = local_now(tz, now)
             if job.is_due(wall) and (job.id, subject_id, wall.date()) not in claimed:
                 due.append(_run(job, subject_id, wall.date(), tz, slots))
-        counts[job.id] = sum(await asyncio.gather(*due))
+        outcomes = await asyncio.gather(*due)
+        counts[job.id] = sum(1 for outcome in outcomes if outcome == "ran")
+        failed[job.id] = sum(1 for outcome in outcomes if outcome == "failed")
     try:
         await runs_db.forget_before(now.date() - timedelta(days=KEEP_CLAIMS_DAYS))
     except Exception:  # noqa: BLE001 - old claims are only clutter
         logger.exception("Could not delete old local job claims")
-    return counts
+    return TickResult(counts, failed)

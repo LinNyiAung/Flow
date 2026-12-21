@@ -44,6 +44,13 @@ async def list_scheduled() -> List[Dict[str, Any]]:
         broadcasts.c.send_at, broadcasts.c.id))
 
 
+async def scheduled_summary() -> Dict[str, Any]:
+    """{"scheduled": how many are waiting to go, "next_at": the earliest send time (None when none)}."""
+    row = await fetch_one(select(func.count().label("n"), func.min(broadcasts.c.send_at).label("next_at"))
+                          .where(broadcasts.c.status == "scheduled"))
+    return {"scheduled": int((row or {}).get("n") or 0), "next_at": (row or {}).get("next_at")}
+
+
 async def list_done(skip: int, limit: int) -> List[Dict[str, Any]]:
     """Every broadcast that is not waiting to go, newest send_at first."""
     return await fetch_all(select(broadcasts).where(broadcasts.c.status != "scheduled").order_by(
@@ -80,3 +87,11 @@ async def claim_due(now: datetime) -> List[Dict[str, Any]]:
     async with transaction():
         rows = await fetch_all(stmt)
     return sorted(rows, key=lambda r: (r["send_at"], r["id"]))
+
+
+async def count_by_status_since(statuses: Any, since: datetime) -> Dict[str, int]:
+    """{status: how many} of the broadcasts in `statuses` whose send_at is at or after `since` (Server health)."""
+    rows = await fetch_all(select(broadcasts.c.status, func.count().label("n"))
+                           .where(broadcasts.c.status.in_(tuple(statuses)), broadcasts.c.send_at >= since)
+                           .group_by(broadcasts.c.status))
+    return {row["status"]: int(row["n"]) for row in rows}

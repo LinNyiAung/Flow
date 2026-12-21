@@ -40,6 +40,14 @@ export const REFUSAL_TEXT = {
   no_changes: 'Nothing was changed.',
   bad_value: 'That field can\'t be empty.',
   bad_order: 'The list changed while you were ordering it. Reload and try again.',
+  // Background jobs and mail (the tests and alerts have their own codes: `too_soon` above is another refusal)
+  job_not_found: 'That job no longer exists.',
+  job_not_runnable: 'This job only runs on its own schedule.',
+  job_running: 'It is running right now. Try again when it finishes.',
+  scheduler_off: 'The scheduler is not running on the server.',
+  test_email_too_soon: 'Wait a minute before sending another test email.',
+  mail_failed: "The email couldn't be sent.",
+  alert_test_too_soon: 'Wait a minute before sending another test alert.',
 };
 
 /** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */
