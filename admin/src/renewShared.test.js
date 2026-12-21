@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  endsLine, hasRenewOffer, lastTimeLine, quotedLine, quotedTotal, renewButtonLabel, renewTitle, fillAmountLabel,
+  endsLine, hasRenewOffer, renewAmountHint, lastTimeLine, quotedLine, quotedTotal, renewButtonLabel, renewTitle, fillAmountLabel,
 } from './renewShared';
 
 describe('renewButtonLabel', () => {
@@ -10,6 +10,20 @@ describe('renewButtonLabel', () => {
   it('leaves the kyat out when the price is not given', () => {
     expect(renewButtonLabel({ plan: 'plus', months: 1, list_price_mmk: null })).toBe('Renew as before: Plus, 1 month');
     expect(renewButtonLabel({ plan: 'pro', months: 12 })).toBe('Renew as before: Pro, 12 months');
+  });
+});
+
+describe('renewAmountHint', () => {
+  it('names the list price and the offer months', () => {
+    expect(renewAmountHint({ months: 6, list_price_mmk: 30000 })).toBe('Leave empty to record the list price: 30,000 Ks for 6 months');
+    expect(renewAmountHint({ months: 1, list_price_mmk: 5000 })).toBe('Leave empty to record the list price: 5,000 Ks for 1 month');
+  });
+  it('keeps the offer months at 36 (the generic preview named another count)', () => {
+    expect(renewAmountHint({ months: 36, list_price_mmk: 90000 })).toBe('Leave empty to record the list price: 90,000 Ks for 36 months');
+  });
+  it('says today\u2019s list price when the price is not given', () => {
+    expect(renewAmountHint({ months: 36, list_price_mmk: null })).toBe("Leave empty to record today's list price for 36 months");
+    expect(renewAmountHint({ months: 12 })).toBe("Leave empty to record today's list price for 12 months");
   });
 });
 

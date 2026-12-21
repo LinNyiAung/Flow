@@ -198,9 +198,6 @@ export const baseOf = (answer) => answer?.head_change_id ?? null;
 /** Whether change items (each with the server's `key`) include a plan price. Decided by key, never by a label. */
 export const touchesPrice = (items) => (items ?? []).some((it) => /\.price_(monthly|yearly)_mmk$/.test(it?.key ?? ''));
 
-/** Whether this role can undo a change with these items: a price needs a super admin (as the server decides), anything else an admin up. */
-export const mayOfferUndo = (items, role) => (touchesPrice(items) ? role === 'super_admin' : role === 'admin' || role === 'super_admin');
-
 /** When the Undo button on a "Saved" toast stops (ms). */
 export const undoUntil = (now = Date.now()) => now + UNDO_SECONDS * 1000;
 

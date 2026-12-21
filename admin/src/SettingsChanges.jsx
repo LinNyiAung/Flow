@@ -105,6 +105,7 @@ const SettingsChanges = ({ token, area, writable, locked = false, reloadKey = 0,
       message: (
         <>
           <div>This puts the old {change.area === 'plans' ? 'values' : 'setting'} back as a new change.</div>
+          {change.kind === 'schedule_end' && <div className="mt-1.5">The scheduled values come back and stay until you change them.</div>}
           <ul className="list-none m-0 mt-3 p-0 flex flex-col gap-1.5">
             {lines.map((l) => <li key={l} className="break-words text-[13px] text-ink">{l}</li>)}
           </ul>

@@ -3,7 +3,7 @@ import { REFUSAL_TEXT, actionErrorMessage, refusalText } from './refusals';
 
 const ROUND_E_CODES = [
   'not_assignable', 'request_already_handled', 'changed', 'not_offered', 'invalid_rules', 'group_exists', 'too_many_groups',
-  'group_not_found', 'no_app_account', 'too_many_tests', 'changed_since', 'use_end_now', 'nothing_to_undo',
+  'group_not_found', 'no_app_account', 'too_many_tests', 'changed_since', 'use_end_now', 'nothing_to_undo', 'already_undone',
   'price_needs_super_admin', 'not_schedulable', 'no_changes', 'schedule_overlap', 'not_scheduled', 'not_running',
 ];
 
@@ -17,6 +17,9 @@ describe('Round E refusals', () => {
   it('says the agreed words', () => {
     expect(refusalText('not_assignable')).toBe('That person is not an admin who can take this.');
     expect(refusalText('too_many_tests')).toBe('You can send 20 tests an hour. Try again later.');
+  });
+  it('says a change was already undone', () => {
+    expect(actionErrorMessage({ detail: { code: 'already_undone', message: 'x' }, message: 'm' })).toBe('This change was already undone.');
   });
   it('falls back to the server text for an unknown code', () => {
     expect(refusalText('mystery', 'Server said no')).toBe('Server said no');

@@ -160,7 +160,15 @@ export const statusText = (s, now = new Date()) => {
       if (new Date(s.starts_at).getTime() <= now.getTime()) return s.error ? `Waiting: ${s.error}` : 'Starting soon';
       return 'Scheduled';
     case 'running':
-      if (s.error) return `${s.error} It tries again every minute.`;
+      if (s.error) {
+        // The server's reason starts "Didn't end by itself: ..." and ends with a full stop; the words here replace both.
+        const why = String(s.error).replace(/^Didn't end by itself:\s*/i, '').replace(/\.\s*$/, '');
+        if (s.ends_at && new Date(s.ends_at).getTime() <= now.getTime()) {
+          return `Couldn't put the old values back: ${why}. It tries again every minute.`;
+        }
+        const until = s.ends_at ? `after ${lastDayText(s.ends_at)}` : 'later';
+        return `End now didn't work: ${why}. It still ends by itself ${until}, or try End now again.`;
+      }
       return s.ends_at ? `Running until ${lastDayText(s.ends_at)}` : 'Running';
     case 'done': return 'Started';
     case 'ended': return 'Ended';
@@ -170,6 +178,11 @@ export const statusText = (s, now = new Date()) => {
     default: return String(s.status ?? '');
   }
 };
+
+/** The opening sentences of the Schedule dialog, for 1 change or many. */
+export const scheduleIntroText = (count) => (count === 1
+  ? 'Pick when the change starts. You can also end it on a date, and the value in force when it starts comes back then, unless someone changes it by hand in the meantime. A value changed by hand keeps what it was set to.'
+  : `Pick when the ${count} changes start. You can also end them on a date, and the values in force when they start come back then, except fields someone changes by hand in the meantime. Those keep their value.`);
 
 /** The Badge tone for a schedule: red when something went wrong, jade while running. */
 export const statusTone = (s) => {

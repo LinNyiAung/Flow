@@ -34,7 +34,7 @@ function ValueControl({ rule, index, tags, currencies, disabled, onChange }) {
     options = [{ value: '', label: 'Pick a tag…' }, ...tags.map((t) => ({ value: t.id, label: t.name }))];
     if (rule.value && !tags.some((t) => t.id === rule.value)) options.push({ value: rule.value, label: 'Deleted tag' });
   } else {
-    options = [{ value: '', label: 'Pick a currency…' }, ...(currencies ?? []).map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` }))];
+    options = [{ value: '', label: 'Pick a currency…' }, ...(currencies ?? []).map((c) => ({ value: c.code, label: `${String(c.code).toUpperCase()} · ${c.name}` }))];
     if (rule.value && !(currencies ?? []).some((c) => c.code === rule.value)) options.push({ value: rule.value, label: String(rule.value).toUpperCase() });
   }
   return (

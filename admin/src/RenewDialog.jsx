@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { AmountReceivedField, useNotify } from './ui';
-import { Button, Modal } from './kit';
+import { useNotify } from './ui';
+import { Button, Modal, TextField } from './kit';
 import { ApiError, errorMessage, paymentNote, parseAmount, renewUser } from './api';
 import { actionErrorMessage } from './refusals';
 import { planLabel } from './planLabels';
 import { fmtDay } from './yangonTime';
 import { firstName } from './assignShared';
-import { endsLine, lastTimeLine, quotedLine, quotedTotal, renewTitle, fillAmountLabel } from './renewShared';
+import { endsLine, lastTimeLine, quotedLine, quotedTotal, renewTitle, fillAmountLabel, renewAmountHint } from './renewShared';
 
 /**
  * "Renew Nandar's Plus for 6 months?": the new end, the amount box and Renew. The box starts empty, which records
@@ -26,6 +26,7 @@ export const RenewDialog = ({ token, person, offer, requestId, quoted, onClose, 
   const asked = quoted ? quotedLine(quoted) : '';
   const useTotal = asked ? quotedTotal(quoted, offer.months) : null;
   const who = firstName(person.name);
+  const amountProblem = parseAmount(amount).problem;
 
   const renew = async () => {
     const received = parseAmount(amount);
@@ -66,9 +67,12 @@ export const RenewDialog = ({ token, person, offer, requestId, quoted, onClose, 
       )}
     >
       <p className="m-0 text-sm font-semibold text-ink">{endsLine(offer)}</p>
-      <AmountReceivedField
-        id={`renew-amount-${person.user_id}`} token={token} userId={person.user_id} plan={offer.plan} expiresAt={offer.new_end}
-        value={amount} onChange={setAmount} disabled={busy}
+      <TextField
+        id={`renew-amount-${person.user_id}`} label="Amount received" suffix="Ks" inputMode="numeric" autoComplete="off"
+        placeholder="Optional" value={amount} disabled={busy}
+        onChange={(e) => { setAmount(e.target.value); setError(''); }}
+        hint={renewAmountHint(offer)}
+        error={amountProblem && amount.trim() !== '' ? amountProblem : undefined}
       />
       {last && <p className="m-0 text-[13px] text-muted">{last}. This is for reference; an empty box records today&rsquo;s list price.</p>}
       {asked && (

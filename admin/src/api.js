@@ -189,7 +189,7 @@ export const updatePlans = (token, body) =>
 export const getPlanChanges = (token, skip, limit, signal) =>
   apiRequest('/api/admin/plans/changes', { token, params: { skip, limit }, signal });
 
-/** Puts a change's earlier values back as a new change; resolves to that change. 409 `changed_since` (with `fields`), `use_end_now`, `nothing_to_undo`; 403 `price_needs_super_admin`. */
+/** Puts a change's earlier values back as a new change; resolves to that change. 409 `changed_since` (with `fields`), `use_end_now`, `nothing_to_undo`, `already_undone`; 403 `price_needs_super_admin`. */
 export const undoPlanChange = (token, id) =>
   apiRequest(`/api/admin/plans/changes/${enc(id)}/undo`, { token, method: 'POST' });
 

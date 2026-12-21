@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { changesSummary, planPriceLine, planChanges } from './plansDiff';
 
 const c = (group, label) => ({ group, label, from: 'a', to: 'b' });

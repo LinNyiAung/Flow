@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   yangonStartIso, lastDayEnd, addDays, maxLastDay, sentenceChanges, scheduleSentence, scheduleProblems, hasPriceChange,
-  scheduleRowText, statusText, statusTone, handEditWarning, canManageSchedule, canSchedulePrice, scheduleFieldLabel,
+  scheduleRowText, scheduleIntroText, statusText, statusTone, handEditWarning, canManageSchedule, canSchedulePrice, scheduleFieldLabel,
   hasUnschedulable, scheduleErrorText,
 } from './schedulesShared';
 
@@ -151,9 +151,15 @@ describe('statusText', () => {
   it('says Running until the last day', () => {
     expect(statusText({ ...base, status: 'running' }, late)).toBe('Running until 30 Apr');
   });
-  it('shows the reason on a running row whose end failed', () => {
+  it('shows the reason on a running row whose end passed and failed', () => {
+    const over = new Date('2027-05-01T00:00:00Z');
+    const t = statusText({ ...base, status: 'running', error: "Didn't end by itself: the price rules say no. Change the prices by hand." }, over);
+    expect(t).toBe("Couldn't put the old values back: the price rules say no. Change the prices by hand. It tries again every minute.");
+  });
+  it('says End now did not work when the last day has not passed', () => {
     const t = statusText({ ...base, status: 'running', error: "Didn't end by itself: the price rules say no. Change the prices by hand." }, late);
-    expect(t).toBe("Didn't end by itself: the price rules say no. Change the prices by hand. It tries again every minute.");
+    expect(t).toBe("End now didn't work: the price rules say no. Change the prices by hand. It still ends by itself after 30 Apr, or try End now again.");
+    expect(t).not.toMatch(/^Didn't end by itself/);
   });
   it('covers every finished status', () => {
     expect(statusText({ ...base, status: 'done' }, late)).toBe('Started');
@@ -169,6 +175,22 @@ describe('statusText', () => {
     expect(statusTone({ status: 'failed' })).toBe('red');
     expect(statusTone({ status: 'scheduled' })).toBe('blue');
     expect(statusTone({ status: 'cancelled' })).toBe('grey');
+  });
+});
+
+describe('scheduleIntroText', () => {
+  it('is singular for one change', () => {
+    const t = scheduleIntroText(1);
+    expect(t).toContain('the change starts');
+    expect(t).toContain('the value in force when it starts comes back');
+    expect(t).toContain('by hand');
+    expect(t).not.toContain('old value');
+  });
+  it('is plural for many', () => {
+    const t = scheduleIntroText(3);
+    expect(t).toContain('the 3 changes start');
+    expect(t).toContain('the values in force when they start come back');
+    expect(t).toContain('except fields someone changes by hand');
   });
 });
 

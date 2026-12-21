@@ -63,6 +63,7 @@ export const REFUSAL_TEXT = {
   changed_since: 'Someone changed this since you opened it. Reload, then make your change again.',
   use_end_now: 'This change is running as a schedule. Use End now on it.',
   nothing_to_undo: 'This change has nothing left to undo.',
+  already_undone: 'This change was already undone.',
   schedule_overlap: 'Another schedule changes the same thing at that time.',
   not_schedulable: 'Only limits, cost caps, prices and family sizes can be scheduled.',
   price_needs_super_admin: 'Only a super admin can change or undo a price.',

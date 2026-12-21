@@ -1,4 +1,4 @@
-import { fmtTime } from './yangonTime';
+import { dayKey, fmtTime, fmtYangonSchedule } from './yangonTime';
 import { fmtCount } from './numbers';
 
 // Each audience: its count key, the key counting those with a push-capable device, and how it reads in a sentence.
@@ -47,17 +47,24 @@ export const testSentText = (devices) => {
 /** The toast for a send held for its 10 seconds: "Sending to 12,480 people in 10 s". */
 export const holdText = (n, secondsLeft) => `Sending to ${people(n)} in ${secondsLeft} s`;
 
-/** The toast after a schedule: "Broadcast scheduled for everyone at 6:00 PM" (Yangon time). */
-export const scheduledToastText = (who, iso) => `Broadcast scheduled for ${who} at ${fmtTime(iso)}`;
+/**
+ * The toast after a schedule (Yangon time): "Broadcast scheduled for everyone at 6:00 PM" for today, with the day when
+ * it is another one: "Broadcast scheduled for everyone at Thu 16 Apr, 6:00 PM". `now` is for tests.
+ */
+export const scheduledToastText = (who, iso, now = new Date()) => {
+  const today = dayKey(iso) === dayKey(now);
+  return `Broadcast scheduled for ${who} at ${today ? fmtTime(iso) : fmtYangonSchedule(iso)}`;
+};
 
 /**
  * When the Undo button must stop (ms). The server's own deadline when the answer carries a usable one, else 10 seconds
  * from the moment the answer arrived. Never later than 10 seconds after arrival either, so a browser clock that is
- * behind the server's cannot offer Undo after the send. Undo is never offered past the real send.
+ * behind the server's cannot offer Undo after the send. Undo is never offered past the real send. One second is taken
+ * off, so a lagging browser clock never shows Undo after the send.
  */
 export const undoDeadline = (undoUntil, arrivedAt) => {
-  const fallback = arrivedAt + HOLD_MS;
+  const fallback = arrivedAt + HOLD_MS - 1000;
   const server = undoUntil ? new Date(undoUntil).getTime() : NaN;
   if (Number.isNaN(server)) return fallback;
-  return Math.min(server, fallback);
+  return Math.min(server - 1000, fallback);
 };

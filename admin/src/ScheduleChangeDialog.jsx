@@ -5,7 +5,7 @@ import { Button, Modal, TextField } from './kit';
 import { changedSinceSave } from './changesShared';
 import {
   yangonStartIso, lastDayEnd, maxLastDay, sentenceChanges, scheduleSentence, scheduleProblems, hasPriceChange,
-  hasUnschedulable, canSchedulePrice, scheduleErrorText,
+  hasUnschedulable, canSchedulePrice, scheduleErrorText, scheduleIntroText,
 } from './schedulesShared';
 import { useDiscardClose } from './useDiscardClose';
 import { dayKey, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
@@ -78,9 +78,7 @@ const ScheduleChangeDialog = ({ token, role, changes, body, onClose, onScheduled
       )}
     >
       <p className="m-0 leading-[1.55] break-words">
-        {count === 1
-          ? 'Pick when the change starts. You can also end it on a date, and the old value comes back by itself.'
-          : `Pick when the ${count} changes start. You can also end them on a date, and the old values come back by themselves.`}
+        {scheduleIntroText(count)} These edits leave the form once scheduled.
       </p>
 
       {priceBlocked && (
@@ -107,7 +105,7 @@ const ScheduleChangeDialog = ({ token, role, changes, body, onClose, onScheduled
           <TextField label="Last day (optional)" type="date" value={lastDay} disabled={busy}
             min={startDay || today} max={startDay ? maxLastDay(startDay) : undefined}
             hint={lastDay
-              ? `Ends after ${fmtYangonWeekdayDay(yangonStartIso(lastDay))}: the old values come back at ${fmtYangonSchedule(lastDayEnd(lastDay))} Yangon time.`
+              ? `Ends after ${fmtYangonWeekdayDay(yangonStartIso(lastDay))}: the values from before the start come back at ${fmtYangonSchedule(lastDayEnd(lastDay))} Yangon time.`
               : 'Leave it empty to keep the new values until you change them. The last day is the final day they apply, and at most 366 days after the start.'}
             onChange={edit(setLastDay)} />
           <TextField label="Name" value={name} maxLength={NAME_MAX} disabled={busy} placeholder="Thingyan offer"

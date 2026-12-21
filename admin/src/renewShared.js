@@ -41,6 +41,17 @@ export const quotedLine = (row) => {
   return `They asked at ${fmtKs(quoted)} ${per} (the price in the app then).`;
 };
 
+/**
+ * The hint under the amount box, from the offer itself (what Renew records for an empty box):
+ * "Leave empty to record the list price: 30,000 Ks for 6 months", or without the kyat part when the price is not given.
+ */
+export const renewAmountHint = (offer) => {
+  const months = monthsText(offer.months);
+  return isNumber(offer.list_price_mmk)
+    ? `Leave empty to record the list price: ${fmtKs(offer.list_price_mmk)} for ${months}`
+    : `Leave empty to record today's list price for ${months}`;
+};
+
 /** "Use 7,500 Ks". */
 export const fillAmountLabel = (n) => `Use ${fmtKs(n)}`;
 

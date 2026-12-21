@@ -167,7 +167,7 @@ describe('groupFailures', () => {
 });
 
 describe('listFilterParams', () => {
-  it('keeps only the four list filters and drops empty ones', () => {
+  it('keeps only the five list filters and drops empty ones', () => {
     expect(listFilterParams({ search: ' ko ', subscription_type: 'plus', status: '', tag: 'vip', sort: 'oldest' }))
       .toEqual({ search: 'ko', subscription_type: 'plus', tag: 'vip' });
     expect(listFilterParams({})).toEqual({});

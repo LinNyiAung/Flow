@@ -296,17 +296,25 @@ const PlansSettings = ({ token, adminRole }) => {
   const askConfirm = useConfirm();
   const notify = useNotify();
 
+  // Counts every read and save of the values: an answer is used only if nothing newer started (or finished) after it was
+  // asked for, so an old read can't put old values, base or draft back over a newer one.
+  const plansSeq = useRef(0);
+
   const fetchPlans = useCallback(async () => {
+    plansSeq.current += 1;
+    const mine = plansSeq.current;
     try {
       const data = await getPlans(token);
+      if (mine !== plansSeq.current) return;
       setSaved(data);
       setBase(baseOf(data));
       setDraft(toDraft(data));
       setLoadError(null);
     } catch (err) {
+      if (mine !== plansSeq.current) return;
       setLoadError(errorMessage(err, 'Failed to load the plans'));
     } finally {
-      setLoading(false);
+      if (mine === plansSeq.current) setLoading(false);
     }
   }, [token]);
 
@@ -409,8 +417,11 @@ const PlansSettings = ({ token, adminRole }) => {
     const savedPrice = touchesPrice(changes);   // by the diff's keys, as they were when this save began
     setBusy(true);
     setMessage(null);
+    plansSeq.current += 1;   // a read asked for before this save must not land over it
     try {
       const res = await updatePlans(token, withBase(toBody(draft), base));
+      plansSeq.current += 1;   // ...nor one asked for while it ran
+      setLoading(false);
       setSaved(res);
       setDraft(toDraft(res));
       setBase(baseOf(res));   // read under the lock, so it matches the values just saved

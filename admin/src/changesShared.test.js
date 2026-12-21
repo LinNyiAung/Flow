@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   changeLines, undoneText, changedSinceText, whoText, historyNote, changedSinceSave, undoErrorText,
-  withBase, baseOf, undoUntil, mergePage, UNDO_SECONDS, touchesPrice, mayOfferUndo,
+  withBase, baseOf, undoUntil, mergePage, UNDO_SECONDS, touchesPrice,
 } from './changesShared';
 
 const plans = (items) => ({ area: 'plans', items });
@@ -170,14 +170,6 @@ describe('price changes and Undo', () => {
     expect(touchesPrice([{ key: 'pro.limits.chat', label: 'Monthly price (MMK)' }, { label: 'Price list' }])).toBe(false);
     expect(touchesPrice([])).toBe(false);
     expect(touchesPrice(undefined)).toBe(false);
-  });
-  it('offers the toast Undo for a price change only to a super admin', () => {
-    const price = [{ key: 'pro.price_monthly_mmk' }];
-    const other = [{ key: 'pro.limits.chat' }];
-    expect(mayOfferUndo(price, 'admin')).toBe(false);
-    expect(mayOfferUndo(price, 'super_admin')).toBe(true);
-    expect(mayOfferUndo(other, 'admin')).toBe(true);
-    expect(mayOfferUndo(other, 'moderator')).toBe(false);
   });
 });
 
