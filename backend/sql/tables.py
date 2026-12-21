@@ -31,12 +31,13 @@ WALL_CLOCK = DateTime(timezone=False)  # a local date and time, with no timezone
 MONEY = Numeric(18, 2)
 
 
-def _user_fk(nullable: bool = False, ondelete: str = "CASCADE") -> Column:
-    return Column("user_id", Text, ForeignKey("users.id", ondelete=ondelete), nullable=nullable, index=True)
+def _user_fk(nullable: bool = False, ondelete: str = "CASCADE", index: bool = True) -> Column:
+    return Column("user_id", Text, ForeignKey("users.id", ondelete=ondelete), nullable=nullable, index=index)
 
 
 def _notice_link(name: str, table: str) -> Column:
-    return Column(name, Text, ForeignKey(f"{table}.id", ondelete="SET NULL"), index=True)
+    # No plain index: most rows have no link, so each link gets a partial index below (see NOTICE_LINK_INDEXES).
+    return Column(name, Text, ForeignKey(f"{table}.id", ondelete="SET NULL"))
 
 
 def _book_fk(index: bool = True) -> Column:
@@ -99,7 +100,7 @@ user_devices = Table(
 transactions = Table(
     "transactions", metadata,
     Column("id", Text, primary_key=True),
-    _book_fk(),
+    _book_fk(index=False),  # the composite indexes below lead with book_id
     Column("type", Text, nullable=False),
     Column("category_id", Text, ForeignKey("categories.id"), nullable=False, index=True),  # a sub
     Column("amount", MONEY, nullable=False),
@@ -127,6 +128,7 @@ Index("ix_transactions_book_type_date", transactions.c.book_id, transactions.c.t
 Index("ix_transactions_book_currency", transactions.c.book_id, transactions.c.currency)
 Index("ix_transactions_repeat_date", transactions.c.repeat_id, transactions.c.date)
 Index("ix_transactions_created_at", transactions.c.created_at)
+Index("ix_transactions_book_created", transactions.c.book_id, transactions.c.created_at)  # last active / first entry per book
 Index("ix_transactions_account_date", transactions.c.account_id, transactions.c.date)
 Index("ix_transactions_added_by_member_id", transactions.c.added_by_member_id)  # the SET NULL FK's index
 
@@ -285,7 +287,7 @@ Index("ix_repeat_beneficiaries_member_id", repeat_beneficiaries.c.member_id)
 goals = Table(
     "goals", metadata,
     Column("id", Text, primary_key=True),
-    _book_fk(),
+    _book_fk(index=False),  # the composite indexes below lead with book_id
     Column("name", Text, nullable=False),
     Column("goal_type", Text, nullable=False),
     Column("status", Text, nullable=False, server_default="active"),
@@ -323,7 +325,7 @@ Index("ix_goal_entries_added_by_member_id", goal_entries.c.added_by_member_id)  
 budgets = Table(
     "budgets", metadata,
     Column("id", Text, primary_key=True),
-    _book_fk(),
+    _book_fk(index=False),  # the composite indexes below lead with book_id
     Column("name", Text, nullable=False),
     Column("description", Text),
     Column("period", Text, nullable=False),
@@ -394,7 +396,7 @@ Index("ix_book_deletions_book_deleted", book_deletions.c.book_id, book_deletions
 notifications = Table(
     "notifications", metadata,
     Column("id", Text, primary_key=True),
-    _user_fk(),
+    _user_fk(index=False),  # ix_notifications_user_created leads with it
     Column("type", Text, nullable=False),
     Column("title", Text, nullable=False, server_default=""),
     Column("message", Text, nullable=False, server_default=""),
@@ -424,6 +426,12 @@ notifications = Table(
 Index("ix_notifications_user_created", notifications.c.user_id, notifications.c.created_at.desc())
 Index("ix_notifications_user_unread", notifications.c.user_id, postgresql_where=~notifications.c.is_read)
 Index("ix_notifications_user_type_created", notifications.c.user_id, notifications.c.type, notifications.c.created_at)
+# One partial index per link: a notice has at most one or two, so the NULLs stay out of the index. A lookup
+# `link = $1` (the SET NULL foreign key actions, the readers by link) implies IS NOT NULL, so it still uses them.
+NOTICE_LINK_INDEXES = tuple(
+    Index(f"ix_notifications_{link}", notifications.c[link], postgresql_where=notifications.c[link].isnot(None))
+    for link in ("goal_id", "budget_id", "transaction_id", "repeat_id", "custom_insight_id", "family_invite_id",
+                 "family_id", "book_id"))
 
 notification_preferences = Table(
     "notification_preferences", metadata,
@@ -451,7 +459,7 @@ Index("ix_local_job_runs_local_date", local_job_runs.c.local_date)
 insights = Table(
     "insights", metadata,
     Column("id", Text, primary_key=True),
-    _book_fk(),
+    _book_fk(index=False),  # the composite indexes below lead with book_id
     Column("insight_type", Text, nullable=False),
     Column("ai_provider", Text, nullable=False),
     Column("content", Text, nullable=False),
@@ -516,7 +524,7 @@ Index("uq_custom_insights_pending_book", custom_insights.c.book_id, unique=True,
 chat_sessions = Table(
     "chat_sessions", metadata,
     Column("id", Text, primary_key=True),
-    _user_fk(),  # the person: chat history is private per person
+    _user_fk(index=False),  # the person: chat history is private per person (ix_chat_sessions_user_updated leads with it)
     Column("book_id", Text, ForeignKey("books.id", ondelete="CASCADE"), nullable=False),  # the book chatted about
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("updated_at", TS, nullable=False, server_default=func.now()),
@@ -543,7 +551,7 @@ ai_usage = Table(
     # Who the spend is recorded under: the person (user_id), or a family book's own work (book_id, user_id NULL; it
     # counts toward the owner's cost cap). No CHECK: a deleted family's rows keep their cost with both NULL.
     # SET NULL: deleting a user must not change past AI cost (the admin Money figures).
-    _user_fk(nullable=True, ondelete="SET NULL"),
+    _user_fk(nullable=True, ondelete="SET NULL", index=False),  # ix_ai_usage_user_created leads with it
     Column("book_id", Text, ForeignKey("books.id", ondelete="SET NULL"), index=True),
     Column("feature_type", Text, nullable=False),
     Column("provider", Text, nullable=False),
@@ -571,6 +579,7 @@ ai_usage = Table(
     CheckConstraint("outcome IS NULL OR outcome IN ('used','rejected','cancelled')", name="outcome"),
 )
 Index("ix_ai_usage_created", ai_usage.c.created_at)
+Index("ix_ai_usage_created_cost", ai_usage.c.created_at, postgresql_include=["estimated_cost_usd"])  # the alert's cost sum
 Index("ix_ai_usage_user_created", ai_usage.c.user_id, ai_usage.c.created_at)
 Index("ix_ai_usage_feature_created", ai_usage.c.feature_type, ai_usage.c.created_at)
 
@@ -848,6 +857,8 @@ Index("ix_admin_action_logs_timestamp", admin_action_logs.c.timestamp.desc())
 Index("ix_admin_action_logs_admin_email_ts", func.lower(admin_action_logs.c.admin_email),
       admin_action_logs.c.timestamp.desc())
 Index("ix_admin_action_logs_action_ts", admin_action_logs.c.action, admin_action_logs.c.timestamp.desc())
+Index("ix_admin_action_logs_target_ts", admin_action_logs.c.target_user_id, admin_action_logs.c.timestamp.desc(),
+      postgresql_where=admin_action_logs.c.target_user_id.isnot(None))  # one person's history, last_action_at
 
 # ---------------------------------------------------------------- running the app (Background jobs, alerts)
 # One row per run of a scheduled job, written by the scheduler's listener (job_events.py). triggered_by is the admin id
