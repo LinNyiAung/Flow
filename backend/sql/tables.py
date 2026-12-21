@@ -453,7 +453,7 @@ local_job_runs = Table(
     Column("done_at", TS),  # the run finished; NULL: running, or left by a process that died (sql.local_job_runs)
 )
 Index("ix_local_job_runs_done_at", local_job_runs.c.done_at)  # Background jobs' "Done in 24 h" (done_since)
-# The tick's claimed_since and forget_before filter on local_date alone (the primary key leads with job).
+# forget_before filters on local_date alone (the primary key leads with job, which claimed_for also filters on).
 Index("ix_local_job_runs_local_date", local_job_runs.c.local_date)
 
 insights = Table(
@@ -578,8 +578,7 @@ ai_usage = Table(
     Column("outcome", Text),
     CheckConstraint("outcome IS NULL OR outcome IN ('used','rejected','cancelled')", name="outcome"),
 )
-Index("ix_ai_usage_created", ai_usage.c.created_at)
-Index("ix_ai_usage_created_cost", ai_usage.c.created_at, postgresql_include=["estimated_cost_usd"])  # the alert's cost sum
+Index("ix_ai_usage_created_cost", ai_usage.c.created_at, postgresql_include=["estimated_cost_usd"])  # every created_at range; the alert's cost sum is index-only
 Index("ix_ai_usage_user_created", ai_usage.c.user_id, ai_usage.c.created_at)
 Index("ix_ai_usage_feature_created", ai_usage.c.feature_type, ai_usage.c.created_at)
 
@@ -858,7 +857,7 @@ Index("ix_admin_action_logs_admin_email_ts", func.lower(admin_action_logs.c.admi
       admin_action_logs.c.timestamp.desc())
 Index("ix_admin_action_logs_action_ts", admin_action_logs.c.action, admin_action_logs.c.timestamp.desc())
 Index("ix_admin_action_logs_target_ts", admin_action_logs.c.target_user_id, admin_action_logs.c.timestamp.desc(),
-      postgresql_where=admin_action_logs.c.target_user_id.isnot(None))  # one person's history, last_action_at
+      postgresql_where=admin_action_logs.c.target_user_id.isnot(None))  # last_action_at
 
 # ---------------------------------------------------------------- running the app (Background jobs, alerts)
 # One row per run of a scheduled job, written by the scheduler's listener (job_events.py). triggered_by is the admin id

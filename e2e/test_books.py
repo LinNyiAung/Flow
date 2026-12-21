@@ -106,12 +106,15 @@ def section_schema():
 
     idx = _indexes()
     for name in ("ix_transactions_book_date", "ix_transactions_book_type_date", "ix_transactions_book_currency",
-                 "ix_transactions_book_id", "ix_budgets_book_id", "ix_budgets_book_window", "uq_budgets_rollover_child",
-                 "ix_goals_book_id", "ix_goals_book_status_currency", "ix_insights_book_id", "ix_insights_latest",
+                 "ix_transactions_book_created", "ix_budgets_book_window", "uq_budgets_rollover_child",
+                 "ix_goals_book_status_currency", "ix_insights_latest",
                  "ix_custom_insights_book_created", "uq_custom_insights_pending_book", "ix_ai_usage_book_id",
                  "uq_books_person_id", "uq_books_family_id", "ix_chat_sessions_book_id",
                  *(f"ix_notifications_{c}" for c in LINKS + ("book_id",))):
         check(name in idx, f"schema: index {name}", "missing")
+    # the plain book_id indexes are gone: each is the prefix of a composite above (the foreign key's lookup uses that)
+    for name in ("ix_transactions_book_id", "ix_budgets_book_id", "ix_goals_book_id", "ix_insights_book_id"):
+        check(name not in idx, f"schema: index {name} was dropped (covered by a composite)", "still there")
     for name in ("uq_budgets_rollover_child", "ix_insights_latest", "uq_custom_insights_pending_book"):
         check("book_id" in idx.get(name, "") and "user_id" not in idx.get(name, ""), f"schema: {name} is on book_id",
               idx.get(name))

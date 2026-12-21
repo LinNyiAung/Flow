@@ -95,7 +95,7 @@ OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl"
 PREFIX = "wfl-"
 PW = "secret123"
 YANGON = timezone(timedelta(hours=6, minutes=30))
-HEAD = "b3f7d1e9a5c2"  # the round's migration
+ROUND_REVISION = "b3f7d1e9a5c2"  # the round's migration (later migrations may sit on top of it)
 BEFORE_ROUND = "a2e6c9f4d7b1"  # the revision it revises
 
 
@@ -483,8 +483,10 @@ def _schema_migration(person):
     """The real migration: a 'waiting' feedback and a sent group broadcast, down to the revision before (the new tables
     and columns go, the feedback is 'pending', the broadcast is gone, the old checks are back), up to head (all back),
     down and up once more. Whatever happens, the database is left at head."""
+    from plans_subscription_checks import head_revision
+    HEAD = head_revision()
     at_head = _revision()
-    check(at_head == HEAD, "schema: the e2e database is at the round's revision", str(at_head))
+    check(at_head == HEAD, "schema: the e2e database is at head", str(at_head))
     if at_head != HEAD:
         return
     fid = _feedback(person["id"], status="waiting")

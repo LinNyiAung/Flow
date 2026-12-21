@@ -7,8 +7,9 @@
   readers by link still use them. The plain user_id index goes (ix_notifications_user_created leads with user_id).
 - Redundant single-column indexes dropped, each a prefix of a composite that is kept: ai_usage.user_id,
   chat_sessions.user_id, budgets.book_id, goals.book_id, insights.book_id.
-- admin_action_logs: partial (target_user_id, timestamp DESC) for one person's history and last_action_at.
-- ai_usage: (created_at) INCLUDE (estimated_cost_usd), so the alert's cost sum over days is an index-only scan.
+- admin_action_logs: partial (target_user_id, timestamp DESC) for last_action_at.
+- ai_usage: (created_at) INCLUDE (estimated_cost_usd) replaces ix_ai_usage_created (same leading column, serves every
+  lookup it did) and makes the alert's cost sum over days an index-only scan.
 
 Plain CREATE / DROP INDEX (the tables are small today). IF [NOT] EXISTS keeps it safe where a name differs.
 Downgrade puts back exactly the previous indexes (names, columns, plain) and drops the new ones.
@@ -51,9 +52,11 @@ def upgrade() -> None:
                "(target_user_id, timestamp DESC) WHERE target_user_id IS NOT NULL")
     op.execute("CREATE INDEX IF NOT EXISTS ix_ai_usage_created_cost ON ai_usage (created_at) "
                "INCLUDE (estimated_cost_usd)")
+    op.execute("DROP INDEX IF EXISTS ix_ai_usage_created")
 
 
 def downgrade() -> None:
+    op.execute("CREATE INDEX IF NOT EXISTS ix_ai_usage_created ON ai_usage (created_at)")
     op.execute("DROP INDEX IF EXISTS ix_ai_usage_created_cost")
     op.execute("DROP INDEX IF EXISTS ix_admin_action_logs_target_ts")
     for name, table, col in _REDUNDANT:
