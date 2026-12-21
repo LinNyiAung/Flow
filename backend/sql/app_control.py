@@ -37,9 +37,20 @@ async def list_announcements() -> List[dict]:
     return await fetch_all(select(announcements).order_by(announcements.c.starts_at.desc(), announcements.c.id))
 
 
+async def get_announcement(announcement_id: str, lock: bool = False) -> Optional[dict]:
+    """One announcement, or None; lock=True reads it FOR UPDATE (inside a transaction)."""
+    stmt = select(announcements).where(announcements.c.id == announcement_id)
+    return await fetch_one(stmt.with_for_update() if lock else stmt)
+
+
 async def create_announcement(row: dict) -> dict:
+    return await insert_announcement_with_id(uuid.uuid4().hex, row)
+
+
+async def insert_announcement_with_id(announcement_id: str, row: dict) -> dict:
+    """Add an announcement with the given id (an undone delete comes back with its own id; created_at is now)."""
     return await write_returning(insert(announcements).values(
-        id=uuid.uuid4().hex, created_by=row.get("created_by"), **_values(row)).returning(announcements))
+        id=announcement_id, created_by=row.get("created_by"), **_values(row)).returning(announcements))
 
 
 async def update_announcement(announcement_id: str, row: dict) -> Optional[dict]:

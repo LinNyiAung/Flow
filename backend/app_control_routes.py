@@ -2,16 +2,19 @@
 endpoint the app reads (GET /api/app/config).
 
 Moderators can view; admins and super admins can change. A change applies in this process at once and in other
-workers within a minute. Every change is written to the admin action log. These routes are never blocked.
+workers within a minute. Every change is written to the admin action log and, with its before and after values, to the
+change history (settings_changes_service), from where it can be undone. These routes are never blocked.
 """
 import logging
 from datetime import UTC, datetime
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, Header, Path, Query
 from pydantic import BaseModel, ConfigDict
 
 import app_control
+import settings_changes_service
+import settings_history
 import tunables
 import utils
 from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
@@ -24,8 +27,6 @@ logger = logging.getLogger(__name__)
 
 admin_router = APIRouter(prefix="/api/admin/app-control", tags=["admin", "app-control"])
 public_router = APIRouter(prefix="/api/app", tags=["app-control"])
-
-MAX_LOG_DETAILS = 2000
 
 
 class SwitchBody(BaseModel):
@@ -48,44 +49,53 @@ class SettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     switches: Dict[str, SwitchBody] = {}
     maintenance: MaintenanceBody = MaintenanceBody()
-
-
-def _changes(before: dict, after: dict) -> str:
-    out = []
-    for key in app_control.SWITCHES:
-        b, a = before["switches"][key], after["switches"][key]
-        if b["paused"] != a["paused"]:
-            out.append(f"{'paused' if a['paused'] else 'resumed'}: {key}")
-        elif b != a:
-            out.append(f"message changed: {key}")
-    bm, am = before["maintenance"], after["maintenance"]
-    if bm["on"] != am["on"]:
-        out.append(f"maintenance: {'on' if am['on'] else 'off'}")
-    elif bm != am:
-        out.append("maintenance settings changed")
-    text = "; ".join(out) if out else "no changes"
-    return text if len(text) <= MAX_LOG_DETAILS else text[:MAX_LOG_DETAILS - 3] + "..."
+    # R17: App control's newest change when the page loaded (GET's head_change_id; announcements don't count, ruling
+    # 29). Sent as null: the page saw no change yet. Left out (an older panel): no check.
+    base_change_id: Optional[str] = None
 
 
 @admin_router.get("")
 async def get_app_control(current_admin: dict = Depends(require_moderator_or_above)):
-    settings = app_control.snapshot()  # a copy: masking it never touches the stored settings
+    """The settings as the database holds them (testers masked for a moderator), the switch names and head_change_id
+    (App control's newest change; read first, so a save in between only gives an older base)."""
+    head = await settings_changes_service.head_id("app_control")
+    settings = await app_control.stored_document()  # a fresh copy: masking it never touches the stored settings
     role = current_admin.get("role")
     settings["maintenance"]["testers"] = [email_for(role, e) for e in settings["maintenance"]["testers"]]
     return {"settings": settings,
-            "switches": [{"key": k, "name_en": translate(f"app_switch_{k}", "en")} for k in app_control.SWITCHES]}
+            "switches": [{"key": k, "name_en": translate(f"app_switch_{k}", "en")} for k in app_control.SWITCHES],
+            "head_change_id": head}
 
 
 @admin_router.put("")
 async def put_app_control(body: SettingsBody, current_admin: dict = Depends(require_admin_or_super)):
-    before = app_control.snapshot()
-    try:
-        after = await app_control.save(body.model_dump(), current_admin["_id"])
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-    await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
-                           action="app_control_update", details=_changes(before, after))
-    return after
+    """Replace the settings document -> the document plus change_id (null when nothing changed) and head_change_id.
+    409 changed_since for a stale base_change_id; 422 with the validation message. Logged app_control_update when
+    something changed."""
+    after, row = await settings_changes_service.save_app_control(
+        body.model_dump(exclude={"base_change_id"}), current_admin, base_change_id=body.base_change_id,
+        check_base="base_change_id" in body.model_fields_set)
+    if row is not None:
+        await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
+                               action="app_control_update", details=row["summary"])
+    head = row["id"] if row is not None else await settings_changes_service.head_id("app_control")
+    return {**after, "change_id": row["id"] if row is not None else None, "head_change_id": head}
+
+
+@admin_router.get("/changes")
+async def list_app_control_changes(skip: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+                                   current_admin: dict = Depends(require_moderator_or_above)):
+    """App control's and the announcements' change history together, newest first: {items, total, head_change_id
+    (App control's own), history_start} (spec section 6; tester emails masked for a moderator)."""
+    return await settings_changes_service.change_list(("app_control", "announcements"), current_admin.get("role"),
+                                                      skip, limit)
+
+
+@admin_router.post("/changes/{change_id}/undo")
+async def undo_app_control_change(change_id: str = Path(...), current_admin: dict = Depends(require_admin_or_super)):
+    """Put an App control or announcement change's earlier values back as a new change -> that change. 404 (gone, or
+    a Plans change), 409 changed_since, 422 when the values no longer pass validation."""
+    return await settings_changes_service.undo(change_id, current_admin, areas=("app_control", "announcements"))
 
 
 # ==================== ANNOUNCEMENTS ====================
@@ -104,16 +114,8 @@ class AnnouncementBody(BaseModel):
     ends_at: Optional[str] = None
 
 
-def _clean_announcement(body: AnnouncementBody) -> dict:
-    try:
-        return app_control.validate_announcement(body.model_dump())
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-
-
-def _log_text(row: dict) -> str:
-    text = f"{row['id']}: {row['text_en']}"
-    return text if len(text) <= MAX_LOG_DETAILS else text[:MAX_LOG_DETAILS - 3] + "..."
+def _change_id(change: Optional[dict]) -> Optional[str]:
+    return change["id"] if change is not None else None
 
 
 @admin_router.get("/announcements")
@@ -121,32 +123,33 @@ async def list_announcements(current_admin: dict = Depends(require_moderator_or_
     return await app_control_db.list_announcements()
 
 
+# Create, update and delete go through the change history (area announcements): each answer adds change_id (null when
+# an update changed nothing). 422 carries app_control.validate_announcement's message.
+
 @admin_router.post("/announcements")
 async def create_announcement(body: AnnouncementBody, current_admin: dict = Depends(require_admin_or_super)):
-    row = await app_control_db.create_announcement({**_clean_announcement(body), "created_by": current_admin["email"]})
+    row, change = await settings_changes_service.save_announcement("create", None, body.model_dump(), current_admin)
     await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
-                           action="announcement_create", details=_log_text(row))
-    return row
+                           action="announcement_create", details=settings_history.announcement_summary(row))
+    return {**row, "change_id": _change_id(change)}
 
 
 @admin_router.put("/announcements/{announcement_id}")
 async def update_announcement(body: AnnouncementBody, announcement_id: str = Path(...),
                               current_admin: dict = Depends(require_admin_or_super)):
-    row = await app_control_db.update_announcement(announcement_id, _clean_announcement(body))
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+    row, change = await settings_changes_service.save_announcement("update", announcement_id, body.model_dump(),
+                                                                   current_admin)
     await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
-                           action="announcement_update", details=_log_text(row))
-    return row
+                           action="announcement_update", details=settings_history.announcement_summary(row))
+    return {**row, "change_id": _change_id(change)}
 
 
 @admin_router.delete("/announcements/{announcement_id}")
 async def delete_announcement(announcement_id: str = Path(...), current_admin: dict = Depends(require_admin_or_super)):
-    if not await app_control_db.delete_announcement(announcement_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+    _, change = await settings_changes_service.save_announcement("delete", announcement_id, None, current_admin)
     await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
                            action="announcement_delete", details=announcement_id)
-    return {"message": "Announcement deleted"}
+    return {"message": "Announcement deleted", "change_id": _change_id(change)}
 
 
 # ==================== CONFIG THE APP READS ====================

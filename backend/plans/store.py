@@ -12,6 +12,7 @@ import asyncio
 import logging
 import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from sql import plans as plans_db
@@ -313,14 +314,46 @@ def _family_limit(value: Any) -> Optional[int]:
 _write_gen = 0
 
 
-async def load() -> None:
-    """Read the limits, caps, prices and contact texts into the cache.
+@dataclass(frozen=True)
+class Prepared:
+    """Validated, normalised values ready to store (prepare / save). owner, prices and family None: left as they are."""
+    rows: Dict[str, Dict[str, Limit]]
+    caps: Dict[str, float]
+    contact: Dict[str, str]
+    owner: Optional[Dict[str, str]]
+    prices: Optional[Dict[str, Dict[str, Optional[int]]]]
+    family: Optional[Dict[str, Tuple[int, int]]]
 
-    A missing or malformed row keeps its catalogue default (logged); a stored price that breaks the rules is not
-    shown (the plan has no price, logged). If a save happened while the rows were being
-    read, the snapshot may predate it, so it is discarded (the next refresh reads a consistent state).
-    """
-    gen = _write_gen
+
+def _as_snapshot(limits_: Mapping[str, Mapping[str, Limit]], caps: Mapping[str, float], contact: Mapping[str, str],
+                 owner: Mapping[str, str], prices_: Mapping[str, Mapping[str, Optional[int]]],
+                 family: Mapping[str, Tuple[int, int]]) -> dict:
+    """The values in the admin API's JSON shape (GET /api/admin/plans)."""
+    return {
+        "plans": {
+            plan: {
+                "limits": {f: {"mode": lim.mode, "quota": lim.quota, "period": lim.period}
+                           for f, lim in limits_[plan].items()},
+                "cost_cap_usd": caps[plan],
+                "price_monthly_mmk": prices_[plan]["monthly_mmk"],
+                "price_yearly_mmk": prices_[plan]["yearly_mmk"],
+                "family_max_members": family[plan][0],
+                "family_max_placeholders": family[plan][1],
+            }
+            for plan in PLANS
+        },
+        "upgrade_contact": dict(contact),
+        "owner_contact": {key: owner.get(key, "") for key in OWNER_KEYS},
+    }
+
+
+def snapshot() -> dict:
+    """What the cache holds now, in the admin API's JSON shape."""
+    return _as_snapshot(_limits, _caps, _contact, _owner, _prices, _family)
+
+
+async def _read_stored():
+    """(limits, caps, contact, owner, prices, family) as the database holds them, read the way load() reads them."""
     limit_rows, cap_rows, texts = await plans_db.read_all()
 
     new_limits = {p: dict(f) for p, f in DEFAULT_LIMITS.items()}
@@ -372,11 +405,73 @@ async def load() -> None:
         except ValueError:
             logger.warning("Ignoring the stored owner contact %s: not valid", name)
             new_owner[name] = ""
+    return new_limits, new_caps, new_contact, new_owner, new_prices, new_family
 
+
+async def load() -> None:
+    """Read the limits, caps, prices and contact texts into the cache.
+
+    A missing or malformed row keeps its catalogue default (logged); a stored price that breaks the rules is not
+    shown (the plan has no price, logged). If a save happened while the rows were being
+    read, the snapshot may predate it, so it is discarded (the next refresh reads a consistent state).
+    """
+    gen = _write_gen
+    values = await _read_stored()
     if _write_gen != gen:
         logger.debug("Discarding a stale plans snapshot: a save happened while it was being read")
         return
-    _set_cache(new_limits, new_caps, new_contact, new_owner, new_prices, new_family)
+    _set_cache(*values)
+
+
+# ---- one save, in steps (ruling 27): the change-history service reads, prepares and writes inside its own
+# transaction, and refreshes the cache only after the commit ----
+
+async def stored_snapshot() -> dict:
+    """What the database holds (not the cache), in the admin API's JSON shape; joins an open transaction."""
+    return _as_snapshot(*await _read_stored())
+
+
+def prepare(snap: Mapping) -> Prepared:
+    """Validate and normalise a whole snapshot in the admin API's shape (every plan with its limits, cost cap, prices
+    and family limits; the upgrade contact; the owner's contact details). ValueError with a readable message."""
+    if not isinstance(snap, Mapping) or not isinstance(snap.get("plans"), Mapping):
+        raise ValueError("plans must be an object keyed by plan")
+    plans = {p: v for p, v in snap["plans"].items()}
+    rows = {p: (v.get("limits") if isinstance(v, Mapping) else None) for p, v in plans.items()}
+    caps = {p: v["cost_cap_usd"] for p, v in plans.items() if isinstance(v, Mapping) and "cost_cap_usd" in v}
+    prices_ = {p: {"monthly_mmk": v.get("price_monthly_mmk"), "yearly_mmk": v.get("price_yearly_mmk")}
+               for p, v in plans.items() if isinstance(v, Mapping)}
+    family = {p: {"max_members": v.get("family_max_members"), "max_placeholders": v.get("family_max_placeholders")}
+              for p, v in plans.items() if isinstance(v, Mapping)}
+    owner = snap.get("owner_contact")
+    return Prepared(*_validate(rows, caps, snap.get("upgrade_contact"), owner if owner is not None else {}, prices_,
+                               family))
+
+
+def snapshot_of(prepared: Prepared) -> dict:
+    """The prepared values in the admin API's shape (what the cache will hold after cache_prepared)."""
+    return _as_snapshot(prepared.rows, prepared.caps, prepared.contact, {**_owner, **(prepared.owner or {})},
+                        prepared.prices if prepared.prices is not None else _prices,
+                        prepared.family if prepared.family is not None else _family)
+
+
+async def write_prepared(prepared: Prepared) -> None:
+    """Store the prepared values (joins an open transaction). The cache is untouched: call cache_prepared after the
+    commit."""
+    global _write_gen
+    flat = [{"plan": p, "feature": f, "mode": lim.mode, "quota": lim.quota, "period": lim.period}
+            for p in PLANS for f, lim in prepared.rows[p].items()]
+    _write_gen += 1
+    await plans_db.write_all(flat, prepared.caps, prepared.contact, prepared.owner, prepared.prices, prepared.family)
+
+
+def cache_prepared(prepared: Prepared) -> None:
+    """Put the prepared values in this process's cache (after they were committed)."""
+    global _write_gen
+    _set_cache(prepared.rows, prepared.caps, prepared.contact, {**_owner, **(prepared.owner or {})},
+               prepared.prices if prepared.prices is not None else {p: dict(v) for p, v in _prices.items()},
+               prepared.family)
+    _write_gen += 1
 
 
 async def save(plan_rows: Mapping, caps: Mapping, contact: Mapping, admin_id: str,
@@ -391,16 +486,9 @@ async def save(plan_rows: Mapping, caps: Mapping, contact: Mapping, admin_id: st
     "max_placeholders"}, whole numbers from 0 to 50; None leaves them as they are). Raises ValueError with a readable message when anything is invalid; nothing is written
     then. `admin_id` is only recorded in the server log (the route writes the admin action log).
     """
-    global _write_gen
-    rows, out_caps, out_contact, out_owner, out_prices, out_family = _validate(
-        plan_rows, caps, contact, owner_contact, prices, family)
-    flat = [{"plan": p, "feature": f, "mode": lim.mode, "quota": lim.quota, "period": lim.period}
-            for p in PLANS for f, lim in rows[p].items()]
-    _write_gen += 1
-    await plans_db.write_all(flat, out_caps, out_contact, out_owner, out_prices, out_family)
-    _set_cache(rows, out_caps, out_contact, {**_owner, **(out_owner or {})},
-               out_prices if out_prices is not None else {p: dict(v) for p, v in _prices.items()}, out_family)
-    _write_gen += 1
+    prepared = Prepared(*_validate(plan_rows, caps, contact, owner_contact, prices, family))
+    await write_prepared(prepared)
+    cache_prepared(prepared)
     logger.info("Plans saved by admin %s", admin_id)
 
 

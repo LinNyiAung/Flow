@@ -44,6 +44,16 @@ Sections (named on the command line, all by default):
     claim 409, Undo before it wins; hold_timer in-process; POST /broadcasts/test (only the account whose email equals
     the admin's, ignoring case; no account / held 409 no_app_account; suspended 409; 20 an hour 429); every new route
     as moderator, super admin and unauthenticated.
+  history -- change history with Undo (spec section 6, R15-R19, rulings 26-34): PUT /api/admin/plans writes one
+    settings_changes row per save with each field's before (read from the database, not the cache) and after, the
+    head_change_id moves, an unchanged save writes no row and no log; base_change_id (older -> 409 changed_since naming
+    the admin, explicit null -> 409, the head or left out -> 200); two saves at once are chained by the lock; undo (a
+    new undo row, undone_by on the list, undo of the undo, 409 changed_since with the field and the later admin after a
+    later change, 422 for a key that is no longer a setting, 404); App control (a pause and its undo, the base check,
+    tester emails masked for a moderator, who gets can_undo false and 403 on undo); announcements (create / edit /
+    delete rows, undo of the delete brings it back with its id, undo of the create after an edit 409, undo of the
+    edit); the lists (moderator, both areas newest first, the other area's id 404, 401). Plans and App control are put
+    back through the API at the end.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -2633,6 +2643,458 @@ def section_broadcast():
         _cleanup(made_users, made_admins)
 
 
+# ------------------------------------------------------------------------------------------------------------- history
+AC_URL = "/api/admin/app-control"
+ANN_URL = AC_URL + "/announcements"
+PLANS_CH_URL = PLANS_URL + "/changes"
+AC_CH_URL = AC_URL + "/changes"
+
+
+def _change(cid):
+    rows = db.sql("SELECT * FROM settings_changes WHERE id = %s", cid) if cid else []
+    return rows[0] if rows else {}
+
+
+def _changes_of(admin_id):
+    return db.sql("SELECT * FROM settings_changes WHERE admin_id = %s ORDER BY created_at, id", admin_id)
+
+
+def _put_plans(c, h, mutate, body=None, **extra):
+    """PUT /api/admin/plans with `body` (default: what GET shows now) changed by `mutate(body)`, plus `extra` fields."""
+    body = json.loads(json.dumps(body)) if body is not None else _plans_body(c.get(PLANS_URL, headers=h).json())
+    mutate(body)
+    body.update(extra)
+    return c.put(PLANS_URL, headers=h, json=body)
+
+
+def _plan_value(c, h, plan, *path):
+    v = c.get(PLANS_URL, headers=h).json()["plans"][plan]
+    for p in path:
+        v = v[p]
+    return v
+
+
+def _other_quota(lim, avoid=()):
+    """A counted monthly limit whose quota differs from `lim`'s and from `avoid`."""
+    q = 701
+    while (lim.get("mode") == "counted" and lim.get("quota") == q) or q in avoid:
+        q += 1
+    return {"mode": "counted", "quota": q, "period": "month"}
+
+
+def _listed(c, url, h, cid, limit=100):
+    r = c.get(url, headers=h, params={"limit": limit})
+    return next((x for x in (r.json().get("items", []) if r.status_code == 200 else []) if x["id"] == cid), None)
+
+
+def _undo(c, url, h, cid):
+    return c.post(f"{url}/{cid}/undo", headers=h)
+
+
+def _hist_plans_edit(c, a_h, a_id, a_email, ctx):
+    """An edit writes one row (before read from the database), the head moves, an unchanged save writes nothing."""
+    logs0 = len(_logs(a_id, "plans_update"))
+    body = _plans_body(c.get(PLANS_URL, headers=a_h).json())
+    old = body["plans"]["pro"]["limits"]["chat"]
+    new = _other_quota(old)
+    r = _put_plans(c, a_h, lambda b: b["plans"]["pro"]["limits"].update(chat=new), body=body)
+    cid = r.json().get("change_id") if r.status_code == 200 else None
+    check(r.status_code == 200 and cid and r.json()["plans"]["pro"]["limits"]["chat"] == new
+          and r.json().get("head_change_id") == cid,
+          "history: PUT /plans answers the plans, change_id and head_change_id", f"{r.status_code} {r.text[:300]}")
+    row = _change(cid)
+    check(row.get("area") == "plans" and row.get("kind") == "edit" and row.get("admin_email") == a_email
+          and row.get("admin_id") == a_id and row.get("items") == [{"key": "pro.limits.chat", "before": old, "after": new}]
+          and row.get("undoes_id") is None and "pro.chat" in (row.get("summary") or ""),
+          "history: the edit's row is plans / edit / [pro.limits.chat old -> new] by the admin", str(row)[:400])
+    g = c.get(PLANS_URL, headers=a_h).json()
+    check(cid and g.get("head_change_id") == cid, "history: GET /plans head_change_id is the new change",
+          g.get("head_change_id"))
+    check(len(_logs(a_id, "plans_update")) == logs0 + 1, "history: the edit is logged plans_update once")
+    ctx.update(edit_id=cid, chat_old=old, chat_new=new, stale_body=body)
+
+    # "before" comes from the database: Plus's cap changed behind the server's back (its cache is stale).
+    cap0 = body["plans"]["plus"]["cost_cap_usd"]
+    by_sql = round(cap0 + 0.37, 2)
+    db.sql("UPDATE plan_settings SET cost_cap_usd = %s WHERE plan = 'plus'", by_sql)
+    new_cap = round(by_sql + 0.5, 2)
+    body2 = json.loads(json.dumps(body))
+    body2["plans"]["pro"]["limits"]["chat"] = new  # the page's own edit is already saved
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=new_cap), body=body2)
+    cid2 = r.json().get("change_id") if r.status_code == 200 else None
+    row = _change(cid2)
+    check(r.status_code == 200 and row.get("items") == [{"key": "plus.cost_cap_usd", "before": by_sql, "after": new_cap}],
+          "history: a change's before is read from the database, not the 60-second cache",
+          f"{r.status_code} {str(row.get('items'))[:300]}")
+    ctx.update(cap_id=cid2, cap=new_cap)
+
+    # the same body again: nothing changes, no row, no log
+    n_rows, n_logs = len(_changes_of(a_id)), len(_logs(a_id, "plans_update"))
+    body3 = json.loads(json.dumps(body2))
+    body3["plans"]["plus"]["cost_cap_usd"] = new_cap
+    r = c.put(PLANS_URL, headers=a_h, json=body3)
+    check(r.status_code == 200 and "change_id" in r.json() and r.json()["change_id"] is None
+          and r.json().get("head_change_id") == cid2,
+          "history: an unchanged save answers change_id null (head unchanged)", f"{r.status_code} {r.text[:200]}")
+    check(len(_changes_of(a_id)) == n_rows and len(_logs(a_id, "plans_update")) == n_logs,
+          "history: an unchanged save writes no change row and no plans_update log")
+
+
+def _hist_plans_base(c, a_h, a_id, ctx):
+    """R17: a stale base_change_id is refused (naming who saved and when); the head or no base passes."""
+    a_name = _admin_name(a_id)
+    n_rows = len(_changes_of(a_id))
+    cap = _plan_value(c, a_h, "plus", "cost_cap_usd")
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=round(cap + 1, 2)),
+                   base_change_id=ctx["edit_id"])
+    detail = r.json().get("detail") if r.status_code == 409 else {}
+    check(r.status_code == 409 and _code(r) == "changed_since" and a_name in detail.get("message", "")
+          and detail["message"].startswith("Someone saved Plans since you opened it (")
+          and detail["message"].endswith("Reload to see it, then make your change again."),
+          "history: PUT /plans with an older base_change_id -> 409 changed_since naming the admin",
+          f"{r.status_code} {r.text[:300]}")
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=round(cap + 1, 2)), base_change_id=None)
+    check(r.status_code == 409 and _code(r) == "changed_since",
+          "history: base_change_id sent as null while a change exists -> 409", f"{r.status_code} {r.text[:200]}")
+    check(_plan_value(c, a_h, "plus", "cost_cap_usd") == cap and len(_changes_of(a_id)) == n_rows,
+          "history: a refused save changes nothing and writes no row")
+    head = c.get(PLANS_URL, headers=a_h).json()["head_change_id"]
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=round(cap + 1, 2)), base_change_id=head)
+    check(r.status_code == 200 and r.json().get("change_id") and r.json()["plans"]["plus"]["cost_cap_usd"] == round(cap + 1, 2),
+          "history: PUT /plans with the head as base_change_id -> 200", f"{r.status_code} {r.text[:200]}")
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=cap))
+    check(r.status_code == 200 and r.json().get("change_id"), "history: PUT /plans without base_change_id -> 200",
+          f"{r.status_code} {r.text[:200]}")
+
+
+def _hist_plans_race(a_h, b_h, a_id, b_id):
+    """Two saves at once on different fields: the lock chains them, so the later row's before for the first one's
+    field is the first one's after."""
+    import threading
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    snap = _plans_body(c.get(PLANS_URL, headers=a_h).json())
+    chat = _other_quota(snap["plans"]["free"]["limits"]["chat"], avoid=(701,))
+    cap = round(snap["plans"]["plus"]["cost_cap_usd"] + 0.25, 2)
+    bodies = []
+    for mutate in (lambda b: b["plans"]["free"]["limits"].update(chat=chat),
+                   lambda b: b["plans"]["plus"].update(cost_cap_usd=cap)):
+        b = json.loads(json.dumps(snap))
+        mutate(b)
+        bodies.append(b)
+    gate, answers = threading.Barrier(2), {}
+
+    def go(i, h):
+        with httpx.Client(base_url=BASE, timeout=60) as cc:
+            gate.wait()
+            answers[i] = cc.put(PLANS_URL, headers=h, json=bodies[i])
+
+    threads = [threading.Thread(target=go, args=(0, a_h)), threading.Thread(target=go, args=(1, b_h))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    ids = [answers[i].json().get("change_id") if i in answers and answers[i].status_code == 200 else None for i in (0, 1)]
+    check(all(ids), "history: two saves at once both answer 200 with a change", str([answers.get(i) for i in (0, 1)]))
+    rows = sorted([_change(i) for i in ids if i], key=lambda r: r["created_at"])
+    if len(rows) == 2:
+        first, later = rows
+        later_items = {it["key"]: it for it in later["items"]}
+        chained = all(it["key"] in later_items and later_items[it["key"]]["before"] == it["after"]
+                      for it in first["items"])
+        check(chained, "history: the later row's before for the first one's field is the first one's after",
+              f"first {first['items']} later {later['items']}")
+    c.close()
+
+
+def _hist_plans_undo(c, a_h, b_h, a_id, b_id, mod_h, ctx):
+    """Undo puts the old value back as a new row; the list shows undone_by; undo of the undo; a later change refuses
+    it (all or nothing); a key that is no longer a setting is 422."""
+    logs0 = len(_logs(a_id, "plans_change_undone"))
+    r = _undo(c, PLANS_CH_URL, a_h, ctx["edit_id"])
+    undo = r.json() if r.status_code == 200 else {}
+    row = _change(undo.get("id"))
+    check(r.status_code == 200 and row.get("kind") == "undo" and row.get("undoes_id") == ctx["edit_id"]
+          and row.get("items") == [{"key": "pro.limits.chat", "before": ctx["chat_new"], "after": ctx["chat_old"]}]
+          and undo.get("can_undo") is True and undo.get("undoes_id") == ctx["edit_id"],
+          "history: undo -> a new row (undo, undoes_id, the items reversed)", f"{r.status_code} {r.text[:300]}")
+    check(_plan_value(c, a_h, "pro", "limits", "chat") == ctx["chat_old"], "history: the undone value is back (GET /plans)")
+    check(len(_logs(a_id, "plans_change_undone")) == logs0 + 1, "history: the undo is logged plans_change_undone")
+    item = _listed(c, PLANS_CH_URL, a_h, ctx["edit_id"])
+    check(item is not None and (item.get("undone_by") or {}).get("id") == undo.get("id")
+          and item["undone_by"].get("admin_name") == _admin_name(a_id) and item.get("can_undo") is False,
+          "history: the list shows the change with undone_by and can_undo false", str(item)[:300])
+    r = _undo(c, PLANS_CH_URL, a_h, undo.get("id"))
+    check(r.status_code == 200 and _plan_value(c, a_h, "pro", "limits", "chat") == ctx["chat_new"],
+          "history: undo of the undo puts the values back again", f"{r.status_code} {r.text[:200]}")
+
+    # changed again later by B: refused with the field, nothing changes
+    cap = _plan_value(c, a_h, "plus", "cost_cap_usd")
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=round(cap + 2, 2)))
+    x1 = r.json().get("change_id")
+    later = round(cap + 3, 2)
+    _put_plans(c, b_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=later))
+    n_rows = len(_changes_of(a_id))
+    r = _undo(c, PLANS_CH_URL, a_h, x1)
+    detail = r.json().get("detail") if r.status_code == 409 else {}
+    f0 = (detail.get("fields") or [{}])[0]
+    check(r.status_code == 409 and _code(r) == "changed_since" and f0.get("key") == "plus.cost_cap_usd"
+          and f0.get("now") == later and f0.get("changed_by") == _admin_name(b_id) and f0.get("changed_at"),
+          "history: undo after a later change -> 409 changed_since naming the field and the later admin",
+          f"{r.status_code} {r.text[:300]}")
+    check(_plan_value(c, a_h, "plus", "cost_cap_usd") == later and len(_changes_of(a_id)) == n_rows,
+          "history: the refused undo changed nothing")
+    check((_listed(c, PLANS_CH_URL, a_h, x1) or {}).get("can_undo") is False,
+          "history: that change is listed with can_undo false")
+
+    # a key that is no longer a Plans setting (a removed feature): 422, nothing changes
+    bad = str(uuid.uuid4())
+    db.sql("INSERT INTO settings_changes (id, area, kind, items, summary, admin_id, admin_email) VALUES "
+           "(%s, 'plans', 'edit', %s::jsonb, 'wfl by sql', %s, %s)", bad, json.dumps(
+               [{"key": "free.limits.nope", "before": {"mode": "locked", "quota": None, "period": None},
+                 "after": {"mode": "included", "quota": None, "period": None}}]), a_id, ctx["a_email"])
+    n_rows = len(_changes_of(a_id))
+    r = _undo(c, PLANS_CH_URL, a_h, bad)
+    check(r.status_code == 422 and len(_changes_of(a_id)) == n_rows,
+          "history: undo of a change to a setting that no longer exists -> 422, nothing written",
+          f"{r.status_code} {r.text[:200]}")
+    r = _undo(c, PLANS_CH_URL, a_h, str(uuid.uuid4()))
+    check(r.status_code == 404, "history: undo of an unknown change -> 404", r.status_code)
+    r = _undo(c, PLANS_CH_URL, mod_h, ctx["edit_id"])
+    check(r.status_code == 403, "history: a moderator can't undo a Plans change (403)", r.status_code)
+    r = c.post(f"{PLANS_CH_URL}/{ctx['edit_id']}/undo")
+    check(r.status_code == 401, "history: undo unauthenticated -> 401", r.status_code)
+
+
+def _hist_rollback(a_id, a_email):
+    """In-process: when the change row can't be written, the save rolls back and neither the database nor the cache
+    holds the new value (the cache is refreshed only after the commit, ruling 27)."""
+    async def go():
+        import settings_changes_service as svc
+        from plans import store
+        from sql import settings_changes as changes_db
+        await store.load()
+        cache0 = store.snapshot()
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("wfl: the change row can't be written")
+
+        def bump(s):
+            s["plans"]["plus"]["cost_cap_usd"] = round(s["plans"]["plus"]["cost_cap_usd"] + 4.44, 2)
+            return s
+
+        real, changes_db.insert = changes_db.insert, boom
+        try:
+            try:
+                await svc.save_plans(bump, {"_id": a_id, "email": a_email})
+                raised = False
+            except RuntimeError:
+                raised = True
+        finally:
+            changes_db.insert = real
+        return raised, cache0, store.snapshot(), await store.stored_snapshot()
+
+    raised, cache0, cache1, stored = _backend_async(go)
+    check(raised and cache1 == cache0 and stored["plans"]["plus"]["cost_cap_usd"] == cache0["plans"]["plus"]["cost_cap_usd"],
+          "history: a save whose change row fails rolls back: the database and the cache keep the old value",
+          f"{raised} {cache1['plans']['plus']['cost_cap_usd']} {stored['plans']['plus']['cost_cap_usd']}")
+
+
+def _hist_app_control(c, a_h, a_id, mod_h, sh, ctx):
+    """Switches: a pause is one row, undo resumes it; testers are masked for a moderator, who can't undo; the base
+    check; announcements don't move App control's head (ruling 29)."""
+    g = c.get(AC_URL, headers=a_h).json()
+    doc = g["settings"]
+    was = doc["switches"]["voice"]["paused"]
+    body = json.loads(json.dumps(doc))
+    body["switches"]["voice"]["paused"] = not was
+    r = c.put(AC_URL, headers=a_h, json=body)
+    cid = r.json().get("change_id") if r.status_code == 200 else None
+    check(r.status_code == 200 and cid and r.json().get("head_change_id") == cid
+          and r.json()["switches"]["voice"]["paused"] is (not was),
+          "history: PUT /app-control answers the document, change_id and head_change_id", f"{r.status_code} {r.text[:300]}")
+    row = _change(cid)
+    check(row.get("area") == "app_control" and row.get("kind") == "edit"
+          and row.get("items") == [{"key": "switches.voice.paused", "before": was, "after": not was}],
+          "history: pausing voice is the row switches.voice.paused false -> true", str(row.get("items")))
+    check(cid and c.get(AC_URL, headers=mod_h).json().get("head_change_id") == cid,
+          "history: GET /app-control head_change_id is the new change")
+    n_logs = len(_logs(a_id, "app_control_update"))
+    r = c.put(AC_URL, headers=a_h, json=body)
+    check(r.status_code == 200 and "change_id" in r.json() and r.json()["change_id"] is None
+          and len(_logs(a_id, "app_control_update")) == n_logs,
+          "history: the same App control save -> change_id null, no log")
+    r = _undo(c, AC_CH_URL, a_h, cid)
+    check(r.status_code == 200 and c.get(AC_URL, headers=a_h).json()["settings"]["switches"]["voice"]["paused"] is was
+          and _change(r.json().get("id")).get("undoes_id") == cid,
+          "history: undo puts the switch back (resumed)", f"{r.status_code} {r.text[:200]}")
+    check(len(_logs(a_id, "app_control_change_undone")) == 1, "history: logged app_control_change_undone")
+
+    # stale base
+    r = c.put(AC_URL, headers=a_h, json={**body, "base_change_id": cid})
+    check(r.status_code == 409 and _code(r) == "changed_since"
+          and r.json()["detail"]["message"].startswith("Someone saved App control since you opened it ("),
+          "history: PUT /app-control with an older base_change_id -> 409 changed_since", f"{r.status_code} {r.text[:200]}")
+
+    # testers: masked for a moderator, who gets no Undo
+    tester = f"{PREFIX}tester-{uuid.uuid4().hex[:8]}@example.com"
+    body = json.loads(json.dumps(c.get(AC_URL, headers=a_h).json()["settings"]))
+    old_testers = body["maintenance"]["testers"]
+    body["maintenance"]["testers"] = old_testers + [tester]
+    head = c.get(AC_URL, headers=a_h).json()["head_change_id"]
+    r = c.put(AC_URL, headers=a_h, json={**body, "base_change_id": head})
+    tid = r.json().get("change_id") if r.status_code == 200 else None
+    check(r.status_code == 200 and _change(tid).get("items") == [
+        {"key": "maintenance.testers", "before": old_testers, "after": old_testers + [tester]}],
+          "history: a testers change is one row maintenance.testers (base = head passes)", f"{r.status_code} {r.text[:200]}")
+    m_item = _listed(c, AC_CH_URL, mod_h, tid)
+    a_item = _listed(c, AC_CH_URL, a_h, tid)
+    m_after = (m_item or {}).get("items", [{}])[0].get("after") or []
+    check(m_item is not None and tester not in m_after and any("\u2022" in e for e in m_after)
+          and m_item.get("can_undo") is False,
+          "history: for a moderator the testers' emails are masked and can_undo is false", str(m_item)[:300])
+    check(a_item is not None and tester in a_item["items"][0]["after"] and a_item.get("can_undo") is True,
+          "history: an admin sees them in full with can_undo true", str(a_item)[:300])
+    r = _undo(c, AC_CH_URL, mod_h, tid)
+    check(r.status_code == 403, "history: a moderator can't undo (403)", r.status_code)
+    r = _undo(c, AC_CH_URL, a_h, tid)
+    check(r.status_code == 200 and tester not in c.get(AC_URL, headers=a_h).json()["settings"]["maintenance"]["testers"],
+          "history: undo takes the tester off again", f"{r.status_code} {r.text[:200]}")
+    ctx["ac_head"] = c.get(AC_URL, headers=a_h).json()["head_change_id"]
+
+
+def _ann_body(text, start_h=-1, end_h=5, plans=("plus",)):
+    now = datetime.now(UTC).replace(microsecond=0)
+    return {"text_en": text, "text_my": "wfl-my", "style": "info", "plans": list(plans),
+            "starts_at": (now + timedelta(hours=start_h)).isoformat(), "ends_at": (now + timedelta(hours=end_h)).isoformat()}
+
+
+def _ann_db(aid):
+    rows = db.sql("SELECT * FROM announcements WHERE id = %s", aid)
+    return rows[0] if rows else None
+
+
+def _hist_announcements(c, a_h, a_id, ctx):
+    """Create / edit / delete each write one row "announcement:<id>"; undoing the delete brings it back with its id and
+    fields; undoing the create after the edit is refused; undoing the edit puts the fields back."""
+    text = f"{PREFIX}ann-{uuid.uuid4().hex[:8]}"
+    r = c.post(ANN_URL, headers=a_h, json=_ann_body(text))
+    made = r.json() if r.status_code == 200 else {}
+    aid, create_id = made.get("id"), made.get("change_id")
+    key = f"announcement:{aid}"
+    row = _change(create_id)
+    after = (row.get("items") or [{}])[0].get("after") or {}
+    check(r.status_code == 200 and row.get("area") == "announcements" and row.get("kind") == "edit"
+          and row["items"][0]["key"] == key and row["items"][0]["before"] is None and after.get("id") == aid
+          and after.get("text_en") == text and after.get("plans") == ["plus"] and after.get("created_by") == ctx["a_email"],
+          "history: creating an announcement is the row announcement:<id> null -> {...}", f"{r.status_code} {str(row)[:300]}")
+    edited = text + "-edited"
+    r = c.put(f"{ANN_URL}/{aid}", headers=a_h, json=_ann_body(edited, plans=("plus", "pro")))
+    edit_id = r.json().get("change_id") if r.status_code == 200 else None
+    row = _change(edit_id)
+    it = (row.get("items") or [{}])[0]
+    check(r.status_code == 200 and it.get("key") == key and (it.get("before") or {}).get("text_en") == text
+          and (it.get("after") or {}).get("text_en") == edited and it["after"]["plans"] == ["plus", "pro"],
+          "history: an edit is the row with the announcement before and after", f"{r.status_code} {str(row)[:300]}")
+    stored = _ann_db(aid)
+    r = c.delete(f"{ANN_URL}/{aid}", headers=a_h)
+    del_id = r.json().get("change_id") if r.status_code == 200 else None
+    row = _change(del_id)
+    it = (row.get("items") or [{}])[0]
+    check(r.status_code == 200 and it.get("key") == key and (it.get("before") or {}).get("text_en") == edited
+          and it.get("after", "x") is None and _ann_db(aid) is None,
+          "history: a delete is the row {...} -> null", f"{r.status_code} {str(row)[:300]}")
+    r = _undo(c, AC_CH_URL, a_h, del_id)
+    back = _ann_db(aid)
+    same = back is not None and all(back[k] == stored[k] for k in ("text_en", "text_my", "style", "link_url", "plans",
+                                                                    "starts_at", "ends_at", "created_by"))
+    check(r.status_code == 200 and same, "history: undoing the delete brings it back with the same id and fields",
+          f"{r.status_code} {r.text[:200]} {back}")
+    check(len(_logs(a_id, "announcement_change_undone")) == 1, "history: logged announcement_change_undone")
+    r = _undo(c, AC_CH_URL, a_h, create_id)
+    check(r.status_code == 409 and _code(r) == "changed_since" and r.json()["detail"]["fields"][0]["key"] == key
+          and _ann_db(aid) is not None, "history: undoing the create after it was edited -> 409 changed_since",
+          f"{r.status_code} {r.text[:200]}")
+    r = _undo(c, AC_CH_URL, a_h, edit_id)
+    back = _ann_db(aid)
+    check(r.status_code == 200 and back is not None and back["text_en"] == text and back["plans"] == ["plus"],
+          "history: undoing the edit puts the fields back", f"{r.status_code} {r.text[:200]}")
+    check(c.get(AC_URL, headers=a_h).json().get("head_change_id") == ctx["ac_head"],
+          "history: announcement changes don't move App control's head_change_id (ruling 29)")
+    ctx.update(ann_id=aid, ann_change=edit_id)
+
+
+def _hist_lists(c, a_h, mod_h, ctx):
+    r = c.get(PLANS_CH_URL, headers=mod_h, params={"limit": 5})
+    j = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and {"items", "total", "head_change_id", "history_start"} <= set(j)
+          and j["head_change_id"] == c.get(PLANS_URL, headers=mod_h).json()["head_change_id"]
+          and j["history_start"] and len(j["items"]) <= 5 and j["total"] >= len(j["items"])
+          and all(x["area"] == "plans" for x in j["items"]),
+          "history: GET /plans/changes as a moderator -> items, total, head_change_id, history_start",
+          f"{r.status_code} {r.text[:300]}")
+    if j.get("items"):
+        x = j["items"][0]
+        check(set(x) == {"id", "area", "kind", "items", "summary", "admin_name", "admin_email", "created_at",
+                         "undoes_id", "undone_by", "can_undo"} and x["can_undo"] is False,
+              "history: a list item has the spec's keys; a moderator's can_undo is false", str(sorted(x)))
+    r = c.get(AC_CH_URL, headers=a_h, params={"limit": 100})
+    items = r.json().get("items", []) if r.status_code == 200 else []
+    areas = {x["area"] for x in items}
+    stamps = [_parse(x["created_at"]) for x in items]
+    check(r.status_code == 200 and {"app_control", "announcements"} <= areas and "plans" not in areas
+          and stamps == sorted(stamps, reverse=True) and r.json()["head_change_id"] == ctx["ac_head"],
+          "history: GET /app-control/changes lists App control and announcements, newest first",
+          f"{r.status_code} {areas}")
+    r = _undo(c, PLANS_CH_URL, a_h, ctx["ann_change"])
+    check(r.status_code == 404, "history: an announcement change through the Plans undo -> 404", r.status_code)
+    r = _undo(c, AC_CH_URL, a_h, ctx["edit_id"])
+    check(r.status_code == 404, "history: a Plans change through the App control undo -> 404", r.status_code)
+    for url in (PLANS_CH_URL, AC_CH_URL):
+        r = c.get(url)
+        check(r.status_code == 401, f"history: GET {url} unauthenticated -> 401", r.status_code)
+        r = c.get(url, headers=a_h)
+        check(r.status_code == 200, f"history: GET {url} as admin -> 200", r.status_code)
+
+
+def section_history():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    plans_snap = ac_snap = None
+    try:
+        sh, _sid, _ = _admin(c, made_admins, "super_admin")
+        a_h, a_id, a_email = _admin(c, made_admins, "admin")
+        b_h, b_id, _ = _admin(c, made_admins, "admin")
+        mod_h, _mid, _ = _admin(c, made_admins, "moderator")
+        plans_snap = c.get(PLANS_URL, headers=sh).json()
+        ac_snap = c.get(AC_URL, headers=sh).json().get("settings")
+        ctx = {"a_email": a_email}
+        for step in (lambda: _hist_plans_edit(c, a_h, a_id, a_email, ctx),
+                     lambda: _hist_plans_base(c, a_h, a_id, ctx),
+                     lambda: _hist_plans_race(a_h, b_h, a_id, b_id),
+                     lambda: _hist_plans_undo(c, a_h, b_h, a_id, b_id, mod_h, ctx),
+                     lambda: _hist_rollback(a_id, a_email),
+                     lambda: _hist_app_control(c, a_h, a_id, mod_h, sh, ctx),
+                     lambda: _hist_announcements(c, a_h, a_id, ctx),
+                     lambda: _hist_lists(c, a_h, mod_h, ctx)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "history: a step runs", repr(e)[:300])
+    finally:
+        # Plans and App control back as they were (through the API, so the server's cache has them too; never
+        # maintenance on), then the suite's announcements and change rows.
+        if plans_snap is not None and "plans" in plans_snap:
+            r = c.put(PLANS_URL, headers=sh, json=_plans_body(plans_snap))
+            check(r.status_code == 200, "history: Plans are put back", f"{r.status_code} {r.text[:200]}")
+        if ac_snap is not None:
+            r = c.put(AC_URL, headers=sh, json=ac_snap)
+            check(r.status_code == 200, "history: App control is put back", f"{r.status_code} {r.text[:200]}")
+        db.sql("DELETE FROM announcements WHERE text_en LIKE %s", PREFIX + "%")
+        _cleanup(made_users, made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     """Nothing this suite makes is left. Scoped to its own marks: the wfl- prefix (people's and admins' emails, the log
@@ -2663,7 +3125,8 @@ def section_clean():
 
 
 SECTIONS = {"schema": section_schema, "assign": section_assign, "feedback": section_feedback, "renew": section_renew,
-            "groups": section_groups, "broadcast": section_broadcast, "clean": section_clean}
+            "groups": section_groups, "broadcast": section_broadcast, "history": section_history,
+            "clean": section_clean}
 
 
 def main():

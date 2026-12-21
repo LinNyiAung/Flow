@@ -3,7 +3,8 @@ and the owner's own contact details (email, Viber, Telegram, Facebook page, Mess
 requests (at the end of this file).
 
 Moderators can view; admins and super admins can change. A change applies in this process at once and in
-other workers within a minute (plans.store refreshes every 60 s). Every change is written to the admin action log.
+other workers within a minute (plans.store refreshes every 60 s). Every change is written to the admin action log and,
+with its before and after values, to the change history (settings_changes_service), from where it can be undone.
 """
 from datetime import datetime, timedelta, UTC
 from typing import Dict, List, Literal, Optional
@@ -15,13 +16,14 @@ from sqlalchemy.exc import IntegrityError
 
 import money_pricing
 import renew_rule
+import settings_changes_service
 from admin_routes import apply_plan, payment_summary
 from admin_utils import (WRITE_ROLES, email_for, log_admin_action, require_admin_or_super,
                          require_moderator_or_above)
 from assign_routes import AssigneeBody, assign_log_text, assignee_for, assignee_out, not_assignable
 from plans import store
 from plans.access import effective_plan, is_trial
-from plans.catalog import FEATURES, PLAN_RANK, PLANS, Limit
+from plans.catalog import PLAN_RANK, Limit
 from tz_utils import as_utc
 from subscription_service import notify_upgrade_request_declined
 from sql import admins as admins_db
@@ -31,8 +33,6 @@ from sql import users as users_db
 from sql.db import transaction
 
 router = APIRouter(prefix="/api/admin/plans", tags=["admin", "plans"])
-
-MAX_LOG_DETAILS = 2000
 
 
 # ==================== MODELS ====================
@@ -83,112 +83,83 @@ class PlansBody(BaseModel):
     upgrade_contact: ContactBody
     # Left out: the owner's contact details all stay as they are.
     owner_contact: Optional[OwnerContactBody] = None
+    # R17: the newest Plans change when the page loaded (GET's head_change_id); a newer one refuses the save (409
+    # changed_since). Sent as null: the page saw no change yet. Left out (an older panel): no check.
+    base_change_id: Optional[str] = None
+    # GET's own field, sent back by a caller that PUTs what it read: ignored (it is not a base check).
+    head_change_id: Optional[str] = None
 
 
 # ==================== HELPERS ====================
 
-def _snapshot() -> dict:
-    """What the store holds now, in the API's JSON shape."""
-    return {
-        "plans": {
-            plan: {
-                "limits": {f: {"mode": lim.mode, "quota": lim.quota, "period": lim.period}
-                           for f, lim in store.limits(plan).items()},
-                "cost_cap_usd": store.cost_cap(plan),
-                "price_monthly_mmk": store.prices(plan)["monthly_mmk"],
-                "price_yearly_mmk": store.prices(plan)["yearly_mmk"],
-                "family_max_members": store.family_limits(plan)[0],
-                "family_max_placeholders": store.family_limits(plan)[1],
-            }
-            for plan in PLANS
-        },
-        "upgrade_contact": store.upgrade_contact(),
-        "owner_contact": store.owner_contact(),
-    }
-
-
-def _fmt(lim: dict) -> str:
-    return f"counted {lim['quota']}/{lim['period']}" if lim["mode"] == "counted" else lim["mode"]
-
-
-def _fmt_price(mmk: Optional[int]) -> str:
-    return f"{mmk} MMK" if mmk is not None else "(none)"
-
-
-def _changes(before: dict, after: dict) -> str:
-    """A short readable list of what differs, for the admin action log."""
-    out = []
-    for plan in PLANS:
-        for feature in FEATURES:
-            old, new = before["plans"][plan]["limits"][feature], after["plans"][plan]["limits"][feature]
-            if old != new:
-                out.append(f"{plan}.{feature}: {_fmt(old)} -> {_fmt(new)}")
-        old_cap, new_cap = before["plans"][plan]["cost_cap_usd"], after["plans"][plan]["cost_cap_usd"]
-        if old_cap != new_cap:
-            out.append(f"{plan} cost cap: {old_cap:g} -> {new_cap:g} USD")
-        for label, key in (("monthly", "price_monthly_mmk"), ("yearly", "price_yearly_mmk")):
-            old_price, new_price = before["plans"][plan][key], after["plans"][plan][key]
-            if old_price != new_price:
-                out.append(f"{plan} {label} price: {_fmt_price(old_price)} -> {_fmt_price(new_price)}")
-        for label, key in (("members", "family_max_members"), ("placeholders", "family_max_placeholders")):
-            old_n, new_n = before["plans"][plan][key], after["plans"][plan][key]
-            if old_n != new_n:
-                out.append(f"{plan} family {label} limit: {old_n} -> {new_n}")
-    for lang in ("en", "my"):
-        if before["upgrade_contact"][lang] != after["upgrade_contact"][lang]:
-            out.append(f"upgrade contact ({lang}) changed")
-    for key in store.OWNER_KEYS:
-        old, new = before["owner_contact"][key], after["owner_contact"][key]
-        if old != new:
-            out.append(f"owner contact {key}: {old or '(none)'} -> {new or '(none)'}")
-    text = "; ".join(out) if out else "no changes"
-    return text if len(text) <= MAX_LOG_DETAILS else text[:MAX_LOG_DETAILS - 3] + "..."
+def _after_of(body: PlansBody, stored: dict) -> dict:
+    """Ruling 26: the whole snapshot to store, from the database's snapshot and the body. The limits, cost caps and
+    upgrade contact are the body's (a plan or feature left out is a validation error); prices: the body's once any
+    plan sends a price field (a plan without them has none), else the stored ones; a family limit left out or null
+    keeps the stored value; an owner contact field left out keeps the stored value."""
+    sends_prices = any({"price_monthly_mmk", "price_yearly_mmk"} & p.model_fields_set for p in body.plans.values())
+    plans = {}
+    for plan, p in body.plans.items():
+        kept = stored["plans"].get(plan) or {}
+        plans[plan] = {
+            "limits": {f: lim.model_dump() for f, lim in p.limits.items()},
+            "cost_cap_usd": p.cost_cap_usd,
+            "price_monthly_mmk": p.price_monthly_mmk if sends_prices else kept.get("price_monthly_mmk"),
+            "price_yearly_mmk": p.price_yearly_mmk if sends_prices else kept.get("price_yearly_mmk"),
+            "family_max_members": (kept.get("family_max_members") if p.family_max_members is None
+                                   else p.family_max_members),
+            "family_max_placeholders": (kept.get("family_max_placeholders") if p.family_max_placeholders is None
+                                        else p.family_max_placeholders),
+        }
+    owner = dict(stored["owner_contact"])
+    if body.owner_contact is not None:
+        owner.update(body.owner_contact.model_dump(include=body.owner_contact.model_fields_set))
+    return {"plans": plans, "upgrade_contact": body.upgrade_contact.model_dump(), "owner_contact": owner}
 
 
 # ==================== ROUTES ====================
 
 @router.get("")
 async def get_plans(current_admin: dict = Depends(require_moderator_or_above)):
-    """Every plan's limits, cost cap and prices, the upgrade contact texts and the owner's contact details."""
-    return _snapshot()
+    """Every plan's limits, cost cap and prices, the upgrade contact texts and the owner's contact details, as the
+    database holds them, and head_change_id (the newest Plans change, the page's base_change_id). The head is read
+    first: a save between the two reads gives an older base, which only refuses a save, never lets a stale one by."""
+    head = await settings_changes_service.head_id("plans")
+    return {**await store.stored_snapshot(), "head_change_id": head}
 
 
 @router.put("")
 async def put_plans(body: PlansBody, current_admin: dict = Depends(require_admin_or_super)):
     """Replace all plans' limits, cost caps and the upgrade contact (and the owner's contact details when
-    `owner_contact` is sent, and every plan's prices when any plan sends a price field, and the family limits any plan sends). 422 carries the validation
-    message."""
-    before = _snapshot()
-    plan_rows = {plan: {f: lim.model_dump() for f, lim in p.limits.items()} for plan, p in body.plans.items()}
-    caps = {plan: p.cost_cap_usd for plan, p in body.plans.items()}
-    # A body with no price field at all (an older admin panel) leaves the prices alone; otherwise a plan without
-    # them has none.
-    sends_prices = any({"price_monthly_mmk", "price_yearly_mmk"} & p.model_fields_set for p in body.plans.values())
-    prices = ({plan: {"monthly_mmk": p.price_monthly_mmk, "yearly_mmk": p.price_yearly_mmk}
-               for plan, p in body.plans.items()} if sends_prices else None)
-    # A family limit left out (or null) keeps the plan's stored value; a body with none at all leaves them all alone.
-    sends_family = any(p.family_max_members is not None or p.family_max_placeholders is not None
-                       for p in body.plans.values())
-    family = ({plan: {"max_members": before["plans"][plan]["family_max_members"] if p.family_max_members is None
-                      else p.family_max_members,
-                      "max_placeholders": before["plans"][plan]["family_max_placeholders"]
-                      if p.family_max_placeholders is None else p.family_max_placeholders}
-               for plan, p in body.plans.items()} if sends_family else None)
-    try:
-        await store.save(plan_rows, caps, body.upgrade_contact.model_dump(), current_admin["_id"],
-                         (body.owner_contact.model_dump(include=body.owner_contact.model_fields_set)
-                          if body.owner_contact is not None else None), prices, family)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    `owner_contact` is sent, and every plan's prices when any plan sends a price field, and the family limits any plan
+    sends) -> the GET shape plus change_id (null when nothing changed). 409 changed_since for a stale base_change_id;
+    422 carries the validation message. Logged plans_update when something changed."""
+    after, row = await settings_changes_service.save_plans(
+        lambda stored: _after_of(body, stored), current_admin, base_change_id=body.base_change_id,
+        check_base="base_change_id" in body.model_fields_set)
+    if row is not None:
+        await log_admin_action(
+            admin_id=current_admin["_id"],
+            admin_email=current_admin["email"],
+            action="plans_update",
+            details=row["summary"],
+        )
+    head = row["id"] if row is not None else await settings_changes_service.head_id("plans")
+    return {**after, "head_change_id": head, "change_id": row["id"] if row is not None else None}
 
-    after = _snapshot()
-    await log_admin_action(
-        admin_id=current_admin["_id"],
-        admin_email=current_admin["email"],
-        action="plans_update",
-        details=_changes(before, after),
-    )
-    return after
+
+@router.get("/changes")
+async def list_plan_changes(skip: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+                            current_admin: dict = Depends(require_moderator_or_above)):
+    """Plans' change history, newest first: {items, total, head_change_id, history_start} (spec section 6)."""
+    return await settings_changes_service.change_list(("plans",), current_admin.get("role"), skip, limit)
+
+
+@router.post("/changes/{change_id}/undo")
+async def undo_plan_change(change_id: str = Path(...), current_admin: dict = Depends(require_admin_or_super)):
+    """Put a Plans change's earlier values back as a new change -> that change. 404 (gone, or not a Plans change),
+    409 changed_since / use_end_now, 422 when the values no longer pass validation."""
+    return await settings_changes_service.undo(change_id, current_admin, areas=("plans",))
 
 
 # ==================== UPGRADE REQUESTS ====================
