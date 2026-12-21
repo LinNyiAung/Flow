@@ -2,7 +2,7 @@
 "Who added it" and "Whole family has its own row").
 
 Spending is counted by who it was for, never by who added it:
-- only outflows, and never a transfer leg (transfer_id set);
+- only outflows, and never a transfer leg (move_id set);
 - an entry for n members adds amount / n to each of them;
 - an entry for nobody in particular counts on its own "Whole family" row (member_id None), never divided;
 - members who left, and removed placeholders, keep their rows (status "former").

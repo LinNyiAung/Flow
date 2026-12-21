@@ -127,8 +127,9 @@ async def _build_extraction(
     accounts: the person's usable (not archived) accounts in a personal book, [] when they have none; None in a family
     book, which lists no accounts: the result is then always an entry with no account, even when the model answered
     "move". allow_move=False (a receipt, which is always an entry) does the same for a personal book, keeping the
-    accounts so the one it was paid with is matched. In a personal book a "move" (money between two of their own accounts) has no type or category, and the
-    account names the model gave are matched to the accounts in the item's currency (null when none matches).
+    accounts so the one it was paid with is matched. In a personal book a "move" (money between two of their own
+    accounts) has no type or category, and the account names the model gave are matched to the accounts in the item's
+    currency (null when none matches).
     """
     if not isinstance(data, dict):
         return None
@@ -697,7 +698,7 @@ def _not_a_move_leg(book: Book, transaction: dict, code: str = "move_not_editabl
 _ENTRY_LOCK_TRIES = 3  # how often a delete starts over when the bill's payment needs a lock it did not take
 
 
-def _money_locks(book: Book, payment: Optional[dict]):
+def _money_locks(book: Book, payment: Any):
     """The money lock(s) for changing an entry: its book's, and for a bill its caller paid from their own account also
     their personal book's (the payment's out-leg is there), all in one transaction."""
     if payment:

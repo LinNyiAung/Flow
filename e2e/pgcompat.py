@@ -135,7 +135,8 @@ def has_accounts(conn) -> bool:
 def account_id_for(conn, book_id: str, currency: str) -> Optional[str]:
     """The account a new entry in `book_id` and `currency` goes on when it names none, as sql.accounts.default_account
     chooses it (plain SQL: suites don't run the app's async code): a family book's wallet in that currency, else the
-    person's last used account in it, else their first by position, else a new "Cash" account. Each made on demand.
+    person's last used non-archived account in it, else their first non-archived one by position, else a new "Cash"
+    account (the wallet or Cash is made on demand).
     None when `book_id` is no book (the insert then fails on its book_id, as the suite expects)."""
     with conn.cursor() as cur:
         cur.execute("SELECT kind FROM books WHERE id = %s", (book_id,))
