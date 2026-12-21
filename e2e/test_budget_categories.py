@@ -188,17 +188,25 @@ def _lines(body):
             for x in (body or {}).get("category_budgets") or []]
 
 
+def _som(book):
+    """Midnight (UTC-marked) of the first of the month on the book's own calendar: the server decides active/upcoming on
+    the book's day, which near a month boundary is not the test machine's day."""
+    from tz_utils import local_today, zone_for
+    rows = db.sql("SELECT u.timezone FROM books b JOIN users u ON u.id = b.person_id WHERE b.id = %s", book)
+    first = local_today(zone_for(rows[0]["timezone"] if rows else None)).replace(day=1)
+    return datetime(first.year, first.month, 1, tzinfo=UTC)
+
+
 def section_api():
     import httpx
 
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:8]
     made = []
-    som = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     def create(lines, total=150, name="BC"):
         return c.post("/api/budgets", headers=P["h"], json={
-            "name": name, "period": "monthly", "start_date": som.isoformat(), "currency": "usd",
+            "name": name, "period": "monthly", "start_date": _som(P["book"]).isoformat(), "currency": "usd",
             "total_budget": total, "category_budgets": lines})
 
     try:
@@ -309,7 +317,6 @@ def section_parity():
     tag = uuid.uuid4().hex[:8]
     made = []
     now = datetime.now(UTC)
-    som = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     other1, other2 = "Restaurants", "Taxi"  # another seeded sub of MAIN1 / MAIN2
     lines = [{"main_category": MAIN1, "sub_category": None, "allocated_amount": 300},
              {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100},
@@ -320,6 +327,7 @@ def section_parity():
         P = _register(c, tag, made, "Parity")
         if P is None:
             return
+        som = _som(P["book"])
 
         def tx(main, sub, amount):
             r = c.post("/api/transactions", headers=P["h"], json={
