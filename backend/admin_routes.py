@@ -1286,6 +1286,10 @@ async def broadcast_notification(
     current_admin: dict = Depends(require_admin_or_super)
 ):
     """Broadcast notification to users based on criteria"""
+    # Ruling 23: a saved group goes only through the held send; here it would silently become `target_users`.
+    if broadcast_data.group_id is not None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="Use /api/admin/broadcasts/send for a saved group")
     broadcast_id = None
     try:
         notification_type = broadcast_data.notification_type.value

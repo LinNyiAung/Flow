@@ -35,6 +35,15 @@ Sections (named on the command line, all by default):
     in-process; every refusal of the name or the rules is 422 invalid_rules; the Users list, /users/count and
     /users/export.csv with ?group= (moderator masking, the export log names the group, a deleted group 404, combined
     with the plan filter); every route as moderator, admin, super admin and unauthenticated.
+  broadcast -- Broadcast to a saved group, the test send and the 10-second held send (spec sections 4-5, R10, R13, R14,
+    rulings 22-25; every broadcast targets the section's own group wfl-bc of wfl- tagged people, never "all"):
+    scheduling with group_id copies the group's name and rules (editing the group later changes nothing; last_used_at;
+    the list row); POST /broadcast-notification refuses group_id (422); POST /broadcasts/send (202, undo_until, the
+    audience without the suspended person, sent after 10 s to exactly B1 and B2, an Undo at once sends nothing, empty
+    group 400); the restart path (a due row with no timer, run_due_broadcasts, once); claim_one twice, Undo after a
+    claim 409, Undo before it wins; hold_timer in-process; POST /broadcasts/test (only the account whose email equals
+    the admin's, ignoring case; no account / held 409 no_app_account; suspended 409; 20 an hour 429); every new route
+    as moderator, super admin and unauthenticated.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -84,12 +93,13 @@ def _backend_async(coro_fn):
     return asyncio.run(go())
 
 
-def _admin(c, made, role):
-    """A throwaway admin of `role`, signed in -> (auth headers, id, email). Its name is "wfl <role> <4 hex>". Its id is
-    added to `made` as soon as the row exists, so a failure after it (the sign-in, a later admin) can't leak it."""
+def _admin(c, made, role, email=None):
+    """A throwaway admin of `role`, signed in -> (auth headers, id, email). Its name is "wfl <role> <4 hex>"; its email
+    `email` when given (it should start with wfl-, any case). Its id is added to `made` as soon as the row exists, so a
+    failure after it (the sign-in, a later admin) can't leak it."""
     import admin_utils
     tag = uuid.uuid4().hex[:8]
-    email, pw = f"{PREFIX}{role}-{tag}@example.com", "wfl-admin-pass-1"
+    email, pw = email or f"{PREFIX}{role}-{tag}@example.com", "wfl-admin-pass-1"
     aid = str(uuid.uuid4())
     db.admins.insert_one({"_id": aid, "name": f"wfl {role} {tag[:4]}", "email": email,
                           "password": admin_utils.get_password_hash(pw), "role": role,
@@ -2224,6 +2234,405 @@ def section_groups():
             db.sql("DELETE FROM families WHERE id = ANY(%s)", families)
 
 
+# ----------------------------------------------------------------------------------------------------------- broadcast
+BC_URL = "/api/admin/broadcasts"
+BC_SEND_NOW = "/api/admin/broadcast-notification"
+NO_USERS = "No users found matching the criteria"
+
+
+def _bc_title(label):
+    return f"{PREFIX}bc-{label}-{uuid.uuid4().hex[:8]}"
+
+
+def _bc_row(bid):
+    rows = db.sql("SELECT * FROM broadcasts WHERE id = %s", bid) if bid else []
+    return rows[0] if rows else {}
+
+
+def _bc_rows_titled(title):
+    return db.sql("SELECT * FROM broadcasts WHERE title = %s", title)
+
+
+def _bc_reached(title):
+    """{user id: how many notices with this title}: everyone who got it, the suite's people or anyone else."""
+    out = {}
+    for r in db.sql("SELECT user_id FROM notifications WHERE title = %s", title):
+        out[r["user_id"]] = out.get(r["user_id"], 0) + 1
+    return out
+
+
+def _bc_wait(bid, statuses, seconds):
+    """Poll the row until its status is one of `statuses` or `seconds` pass; the row."""
+    import time
+    end = time.monotonic() + seconds
+    row = _bc_row(bid)
+    while row.get("status") not in statuses and time.monotonic() < end:
+        time.sleep(1)
+        row = _bc_row(bid)
+    return row
+
+
+def _bc_group_rules(gid):
+    return db.sql("SELECT rules FROM saved_groups WHERE id = %s", gid)[0]["rules"]
+
+
+def _bc_insert(title, aid, a_email, ctx, send_at):
+    """A scheduled group broadcast by SQL (no timer is started for it) -> its id."""
+    bid = str(uuid.uuid4())
+    db.sql("INSERT INTO broadcasts (id, title, message, notification_type, target, status, send_at, created_by_id, "
+           "created_by_email, group_id, group_name, group_rules) VALUES (%s, %s, 'wfl by sql', 'system_broadcast', "
+           "'group', 'scheduled', %s, %s, %s, %s, %s, %s::jsonb)", bid, title, send_at, aid, a_email, ctx["gid"],
+           PREFIX + "bc", json.dumps(_bc_group_rules(ctx["gid"])))
+    return bid
+
+
+def _bc_setup(c, made, sh):
+    """Ruling 25: B1-B3 carry a fresh wfl- tag; the group wfl-bc is "tag has" it (B3 suspended, so a broadcast reaches
+    B1 and B2); wfl-bc-empty adds "plan is Pro" (nobody: they are Free)."""
+    tag = _tag(c, sh, f"{PREFIX}bc-{uuid.uuid4().hex[:8]}")
+    B = [_person(c, made, f"bc{i}") for i in (1, 2, 3)]
+    for b in B:
+        _g_tag_on(b["id"], tag)
+    db.sql("UPDATE users SET suspended_at = now(), suspended_reason = 'wfl' WHERE id = %s", B[2]["id"])
+    ids = {}
+    for name, rules in ((PREFIX + "bc", [_rule("tag", "has", tag)]),
+                        (PREFIX + "bc-empty", [_rule("tag", "has", tag), _rule("plan", "is", "pro")])):
+        r = c.post(GROUPS_URL, headers=sh, json={"name": name, "rules": rules})
+        if r.status_code != 201:
+            raise RuntimeError(f"_bc_setup: POST {GROUPS_URL} {r.status_code} {r.text[:200]}")
+        ids[name] = r.json()["id"]
+    return {"B": B, "tag": tag, "gid": ids[PREFIX + "bc"], "empty": ids[PREFIX + "bc-empty"]}
+
+
+def _bc_schedule(c, sh, adm_h, aid, ctx):
+    gid = ctx["gid"]
+    g_rules = _bc_group_rules(gid)
+    db.sql("UPDATE saved_groups SET last_used_at = NULL WHERE id = %s", gid)
+    title = _bc_title("sched")
+    send_at = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    bid = None
+    try:
+        r = c.post(BC_URL, headers=adm_h, json={"title": title, "message": "wfl scheduled", "target_users": "pro",
+                                                "group_id": gid, "send_at": send_at})
+        row = r.json() if r.status_code == 201 else {}
+        bid = row.get("id")
+        check(r.status_code == 201 and row.get("status") == "scheduled" and row.get("target") == "group"
+              and row.get("group_id") == gid and row.get("group_name") == PREFIX + "bc"
+              and row.get("group_rules") == g_rules,
+              "broadcast: scheduling with group_id (target_users ignored) copies the group: target group, its id, name "
+              "and rules", f"{r.status_code} {r.text[:300]}")
+        used = db.sql("SELECT last_used_at FROM saved_groups WHERE id = %s", gid)[0]["last_used_at"]
+        check(used is not None, "broadcast: scheduling with a group sets the group's last_used_at")
+        logs = [x["details"] for x in _logs(aid, "broadcast_scheduled") if title in x["details"]]
+        check(len(logs) == 1 and logs[0].startswith(f"Scheduled '{title}' to group {PREFIX}bc for "),
+              "broadcast: the schedule is logged once, naming the group", str(logs))
+        other = [_rule("tag", "has", ctx["tag"]), _rule("plan", "is", "pro")]
+        r = c.put(f"{GROUPS_URL}/{gid}", headers=adm_h, json={"name": PREFIX + "bc", "rules": other})
+        after = _bc_row(bid)
+        check(r.status_code == 200 and after.get("group_rules") == g_rules and after.get("group_name") == PREFIX + "bc"
+              and after.get("status") == "scheduled",
+              "broadcast: editing the group to match nobody leaves the scheduled row's copied rules as they were",
+              f"{r.status_code} {after.get('group_rules')}")
+        item = _g_item(c, adm_h, gid) or {}
+        check(item.get("scheduled_broadcasts") == 1, "broadcast: the group shows 1 scheduled broadcast", str(item)[:200])
+        r = c.get(BC_URL, headers=adm_h)
+        listed = next((x for x in r.json().get("scheduled", []) if x.get("id") == bid), {}) if r.status_code == 200 \
+            else {}
+        check(listed.get("group_name") == PREFIX + "bc" and listed.get("group_rules") == g_rules
+              and listed.get("target") == "group", "broadcast: the list's scheduled row carries group_name and "
+              "group_rules", str(listed)[:300])
+    finally:
+        c.put(f"{GROUPS_URL}/{gid}", headers=sh, json={"name": PREFIX + "bc", "rules": g_rules})
+        if bid:
+            c.post(f"{BC_URL}/{bid}/cancel", headers=adm_h)
+    check(_bc_row(bid).get("status") == "cancelled", "broadcast: the scheduled group broadcast is cancelled")
+    title = _bc_title("sched-gone")
+    r = c.post(BC_URL, headers=adm_h, json={"title": title, "message": "x", "group_id": "wfl-no-such-group",
+                                            "send_at": send_at})
+    check(r.status_code == 404 and _code(r) == "group_not_found" and not _bc_rows_titled(title),
+          "broadcast: scheduling with an unknown group -> 404 group_not_found, no row", f"{r.status_code} {r.text[:200]}")
+    # Ruling 23: the synchronous send refuses a group (it must never become "all").
+    title = _bc_title("sync")
+    r = c.post(BC_SEND_NOW, headers=adm_h, json={"title": title, "message": "x", "group_id": gid})
+    check(r.status_code == 422 and not _bc_rows_titled(title) and not _bc_reached(title),
+          "broadcast: POST /broadcast-notification with group_id -> 422, nothing stored or sent",
+          f"{r.status_code} {r.text[:200]}")
+
+
+def _bc_held(c, adm_h, aid, ctx):
+    import time
+    B1, B2, _B3 = ctx["B"]
+    gid = ctx["gid"]
+    db.sql("UPDATE saved_groups SET last_used_at = NULL WHERE id = %s", gid)
+    title = _bc_title("held")
+    t0 = datetime.now(UTC)
+    r = c.post(BC_URL + "/send", headers=adm_h, json={"title": title, "message": "wfl held", "group_id": gid})
+    body = r.json() if r.status_code == 202 else {}
+    bid = body.get("id")
+    until, send_at = _parse(body.get("undo_until")), _parse(body.get("send_at"))
+    check(r.status_code == 202 and body.get("status") == "scheduled" and body.get("target") == "group"
+          and body.get("group_name") == PREFIX + "bc" and body.get("audience") == 2 and until is not None
+          and until == send_at and abs((until - (t0 + timedelta(seconds=10))).total_seconds()) < 3,
+          "broadcast: a held send -> 202, scheduled, undo_until = send_at = now + 10 s, audience 2 (the suspended B3 "
+          "is out)", f"{r.status_code} {r.text[:400]}")
+    check(not _bc_reached(title), "broadcast: nothing is stored during the hold")
+    check(db.sql("SELECT last_used_at FROM saved_groups WHERE id = %s", gid)[0]["last_used_at"] is not None,
+          "broadcast: a held send sets the group's last_used_at")
+    logs = [x["details"] for x in _logs(aid, "broadcast_scheduled") if title in x["details"]]
+    check(logs == [f"Send now (held 10 s) '{title}' to group {PREFIX}bc"],
+          "broadcast: a held send logs broadcast_scheduled 'Send now (held 10 s) ...' once", str(logs))
+    # A second one undone at once.
+    title2 = _bc_title("undo")
+    r = c.post(BC_URL + "/send", headers=adm_h, json={"title": title2, "message": "wfl undone", "group_id": gid})
+    t2 = datetime.now(UTC)
+    bid2 = r.json().get("id") if r.status_code == 202 else None
+    r = c.post(f"{BC_URL}/{bid2}/cancel", headers=adm_h)
+    check(r.status_code == 200 and r.json().get("status") == "cancelled",
+          "broadcast: Undo (cancel) right after a held send -> cancelled", f"{r.status_code} {r.text[:200]}")
+    row = _bc_wait(bid, {"sent", "failed", "missed"}, 75)
+    if row.get("started_at") and row.get("send_at"):
+        lag = (row["started_at"] - row["send_at"]).total_seconds()
+        print(f"[INFO] broadcast: the held send was claimed {lag:.1f} s after send_at "
+              f"({'the timer' if lag < 5 else 'probably the minute job'})")
+    check(row.get("status") == "sent" and row.get("total_users") == 2 and row.get("notifications_sent") == 2,
+          "broadcast: the held send goes out after 10 s (sent, 2 people)", str({k: row.get(k) for k in (
+              "status", "total_users", "notifications_sent", "send_at", "started_at", "error")}))
+    reached = _bc_reached(title)
+    check(reached == {B1["id"]: 1, B2["id"]: 1},
+          "broadcast: B1 and B2 get one notice each; not the suspended B3, nobody else", str(reached))
+    sent_logs = [x for x in _logs(aid, "broadcast_notification") if title in (x["details"] or "")]
+    check(len(sent_logs) == 1, "broadcast: one broadcast_notification log for it", str(sent_logs))
+    wait = 15 - (datetime.now(UTC) - t2).total_seconds()
+    if wait > 0:
+        time.sleep(wait)
+    check(_bc_row(bid2).get("status") == "cancelled" and not _bc_reached(title2),
+          "broadcast: the undone send is still cancelled 15 s later and stored no notice", str(_bc_row(bid2))[:200])
+    # Refusals: an empty group, an unknown group, a blank title.
+    for label, payload, want in (
+            ("an empty group", {"message": "x", "group_id": ctx["empty"]}, 400),
+            ("an unknown group", {"message": "x", "group_id": "wfl-no-such-group"}, 404),
+            ("a blank title", {"message": "x", "group_id": gid, "title": "   "}, 422)):
+        t = _bc_title("refused")
+        r = c.post(BC_URL + "/send", headers=adm_h, json={"title": t, **payload})
+        ok = r.status_code == want and not _bc_rows_titled(t)
+        if want == 400:
+            ok = ok and r.json().get("detail") == NO_USERS
+        if want == 404:
+            ok = ok and _code(r) == "group_not_found"
+        check(ok, f"broadcast: a held send to {label} -> {want}, no row", f"{r.status_code} {r.text[:200]}")
+
+
+def _bc_restart(c, aid, a_email, ctx):
+    """The restart path: a due held row with no timer is sent by the minute job's run_due_broadcasts, once. The stub's
+    own minute job may claim it first; both claim conditionally, so either finishing it passes."""
+    B1, B2, _B3 = ctx["B"]
+    title = _bc_title("restart")
+    bid = _bc_insert(title, aid, a_email, ctx, datetime.now(UTC) - timedelta(seconds=5))
+
+    async def run():
+        import broadcast_service as bs
+        return await bs.run_due_broadcasts(now=datetime.now(UTC))
+    res = _backend_async(run)
+    row = _bc_wait(bid, {"sent", "failed", "missed"}, 75)
+    print(f"[INFO] broadcast: restart row sent by {'this run' if res.get('sent') else 'the stub job'}: {res}")
+    check(row.get("status") == "sent" and row.get("total_users") == 2 and _bc_reached(title) == {B1["id"]: 1, B2["id"]: 1},
+          "broadcast: run_due_broadcasts sends a due group row with no timer to B1 and B2 only",
+          f"{res} {row.get('status')} {row.get('error')} {_bc_reached(title)}")
+    logs = [x["details"] for x in _logs(aid, "broadcast_notification") if title in (x["details"] or "")]
+    check(len(logs) == 1 and logs[0].startswith(f"Sent scheduled '{title}' to group {PREFIX}bc "),
+          "broadcast: the job's send is logged once, naming the group", str(logs))
+    _backend_async(run)
+    check(_bc_reached(title) == {B1["id"]: 1, B2["id"]: 1} and _bc_row(bid).get("status") == "sent",
+          "broadcast: a second run sends nothing more")
+
+
+def _bc_claim(c, adm_h, aid, a_email, ctx):
+    """claim_one in-process on rows a day ahead (neither the stub's timer nor its job touches them)."""
+    far = datetime.now(UTC) + timedelta(days=1)
+    title = _bc_title("claim")
+    bid = _bc_insert(title, aid, a_email, ctx, far)
+
+    async def claims():
+        from sql import broadcasts as bsql
+        early = await bsql.claim_one(bid, far - timedelta(minutes=1))
+        first = await bsql.claim_one(bid, far + timedelta(seconds=1))
+        second = await bsql.claim_one(bid, far + timedelta(seconds=1))
+        return early, first, second
+    early, first, second = _backend_async(claims)
+    check(early is None and _bc_row(bid).get("status") is not None,
+          "broadcast: claim_one before send_at -> None", str(early))
+    check(first is not None and first.get("id") == bid and first.get("status") == "sending" and second is None
+          and _bc_row(bid).get("status") == "sending",
+          "broadcast: claim_one twice on a due row -> the row (sending), then None", f"{first} {second}")
+    r = c.post(f"{BC_URL}/{bid}/cancel", headers=adm_h)
+    check(r.status_code == 409 and _bc_row(bid).get("status") == "sending",
+          "broadcast: Undo after the claim -> 409, the row stays sending", f"{r.status_code} {r.text[:200]}")
+
+    async def send_claimed():
+        import broadcast_service as bs
+        return await bs.send_one(bid)
+    out = _backend_async(send_claimed)
+    check(out is None and not _bc_reached(title), "broadcast: send_one on a claimed row sends nothing (None)", str(out))
+    db.sql("DELETE FROM broadcasts WHERE id = %s", bid)
+    # Undo before the claim wins: the claim then misses.
+    title = _bc_title("undo-first")
+    bid = _bc_insert(title, aid, a_email, ctx, far)
+    r = c.post(f"{BC_URL}/{bid}/cancel", headers=adm_h)
+
+    async def claim_after():
+        from sql import broadcasts as bsql
+        return await bsql.claim_one(bid, far + timedelta(seconds=1))
+    out = _backend_async(claim_after)
+    check(r.status_code == 200 and out is None and _bc_row(bid).get("status") == "cancelled",
+          "broadcast: Undo before the claim -> cancelled, and claim_one then misses", f"{r.status_code} {out}")
+
+
+def _bc_timer():
+    """hold_timer calls send_one with the id once HOLD has passed (not before) and lets go of the task when done."""
+    async def go():
+        import broadcast_service as bs
+        calls = []
+
+        async def fake(bid):
+            calls.append(bid)
+            return "sent"
+        real_send, real_hold = bs.send_one, bs.HOLD
+        bs.send_one, bs.HOLD = fake, timedelta(seconds=0.3)
+        try:
+            bs.hold_timer("wfl-timer")
+            await asyncio.sleep(0.1)
+            early = list(calls)
+            await asyncio.sleep(0.6)
+            return early, list(calls), len(bs._HELD_SENDS)
+        finally:
+            bs.send_one, bs.HOLD = real_send, real_hold
+    early, calls, kept = _backend_async(go)
+    check(early == [] and calls == ["wfl-timer"] and kept == 0,
+          "broadcast: hold_timer runs send_one(id) after HOLD, not before, and drops the finished task",
+          f"{early} {calls} {kept}")
+
+
+def _bc_test(c, made_admins, ctx):
+    B1, B2, _B3 = ctx["B"]
+    th, tid, t_email = _admin(c, made_admins, "admin", email=B1["email"].upper())
+    title = _bc_title("test")
+    r = c.post(BC_URL + "/test", headers=th, json={"title": title, "message": "wfl test"})
+    check(r.status_code == 200 and r.json() == {"devices": 0},
+          "broadcast: a test send by the admin whose email is B1's (other case) -> 200 {devices: 0}",
+          f"{r.status_code} {r.text[:200]}")
+    n = db.sql("SELECT type, title, message FROM notifications WHERE user_id = %s AND title = %s", B1["id"], title)
+    check(_bc_reached(title) == {B1["id"]: 1} and n and n[0]["title"] == title and n[0]["message"] == "wfl test"
+          and n[0]["type"] == "system_broadcast",
+          "broadcast: only B1 gets the test, with the exact title (no 'Test' prefix)", f"{_bc_reached(title)} {n}")
+    check(not _bc_rows_titled(title), "broadcast: a test send is not a broadcast row")
+    logs = _logs(tid, "broadcast_test_sent")
+    check(len(logs) == 1 and logs[0]["details"] == title and logs[0]["target_user_id"] == B1["id"]
+          and not _logs(tid, "user_message_sent"),
+          "broadcast: one broadcast_test_sent log with the title (no user_message_sent)", str(logs)[:300])
+    # An admin with no app account.
+    nh, _nid, n_email = _admin(c, made_admins, "admin")
+    t = _bc_title("test-none")
+    r = c.post(BC_URL + "/test", headers=nh, json={"title": t, "message": "x"})
+    want = {"code": "no_app_account", "message": f"No app account uses your email ({n_email}). Sign up in the app "
+                                                 "with it to get test messages."}
+    check(r.status_code == 409 and r.json().get("detail") == want and not _bc_reached(t),
+          "broadcast: a test by an admin with no app account -> 409 no_app_account naming their email",
+          f"{r.status_code} {r.text[:300]}")
+    # B1 suspended; then held.
+    t = _bc_title("test-susp")
+    db.sql("UPDATE users SET suspended_at = now(), suspended_reason = 'wfl' WHERE id = %s", B1["id"])
+    try:
+        r = c.post(BC_URL + "/test", headers=th, json={"title": t, "message": "x"})
+        check(r.status_code == 409 and _code(r) == "user_suspended" and not _bc_reached(t),
+              "broadcast: a test when the admin's account is suspended -> 409 user_suspended, nothing stored",
+              f"{r.status_code} {r.text[:200]}")
+    finally:
+        db.sql("UPDATE users SET suspended_at = NULL, suspended_reason = NULL WHERE id = %s", B1["id"])
+    t = _bc_title("test-held")
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", B1["id"])
+    try:
+        r = c.post(BC_URL + "/test", headers=th, json={"title": t, "message": "x"})
+        check(r.status_code == 409 and _code(r) == "no_app_account" and f"({t_email})" in r.json()["detail"]["message"]
+              and not _bc_reached(t), "broadcast: a test when the admin's account is held -> 409 no_app_account",
+              f"{r.status_code} {r.text[:200]}")
+    finally:
+        db.sql("UPDATE users SET deleted_at = NULL WHERE id = %s", B1["id"])
+    # 20 an hour, counted from the Activity log: 1 real + 18 by SQL = 19 -> one more goes; at 20 -> 429. Rows over an
+    # hour old don't count.
+    now = datetime.now(UTC)
+    for i in range(18):
+        db.sql("INSERT INTO admin_action_logs (id, admin_id, admin_email, action, details, timestamp) "
+               "VALUES (%s, %s, %s, 'broadcast_test_sent', 'wfl', %s)", str(uuid.uuid4()), tid, t_email,
+               now - timedelta(minutes=50))
+    for i in range(5):
+        db.sql("INSERT INTO admin_action_logs (id, admin_id, admin_email, action, details, timestamp) "
+               "VALUES (%s, %s, %s, 'broadcast_test_sent', 'wfl', %s)", str(uuid.uuid4()), tid, t_email,
+               now - timedelta(minutes=65))
+    t = _bc_title("test-19")
+    r = c.post(BC_URL + "/test", headers=th, json={"title": t, "message": "x"})
+    check(r.status_code == 200 and _bc_reached(t) == {B1["id"]: 1},
+          "broadcast: the 20th test in an hour still goes (19 before it; older ones don't count)",
+          f"{r.status_code} {r.text[:200]}")
+    t = _bc_title("test-21")
+    r = c.post(BC_URL + "/test", headers=th, json={"title": t, "message": "x"})
+    check(r.status_code == 429 and r.json().get("detail") == {
+        "code": "too_many_tests", "message": "You can send 20 tests an hour. Try again later."} and not _bc_reached(t),
+          "broadcast: the 21st test in an hour -> 429 too_many_tests, nothing stored", f"{r.status_code} {r.text[:200]}")
+    for label, payload in (("a blank title", {"title": " ", "message": "x"}),
+                           ("no message", {"title": _bc_title("v")}),
+                           ("a bad type", {"title": _bc_title("v"), "message": "x", "notification_type": "nope"})):
+        r = c.post(BC_URL + "/test", headers=th, json=payload)
+        check(r.status_code == 422, f"broadcast: a test with {label} -> 422", f"{r.status_code} {r.text[:200]}")
+
+
+def _bc_roles(c, sh, mod_h, ctx):
+    t = _bc_title("roles")
+    send = {"title": t, "message": "x", "group_id": ctx["gid"]}
+    test = {"title": t, "message": "x"}
+    for name, path, payload in (("send", "/send", send), ("test", "/test", test)):
+        r = c.post(BC_URL + path, headers=mod_h, json=payload)
+        check(r.status_code == 403, f"broadcast: /{name} as moderator -> 403", f"{r.status_code}")
+        r = c.post(BC_URL + path, json=payload)
+        check(r.status_code == 401, f"broadcast: /{name} unauthenticated -> 401", f"{r.status_code}")
+    check(not _bc_rows_titled(t) and not _bc_reached(t), "broadcast: refused role calls store nothing")
+    t = _bc_title("roles-super")
+    r = c.post(BC_URL + "/send", headers=sh, json={"title": t, "message": "x", "group_id": ctx["empty"]})
+    check(r.status_code == 400, "broadcast: /send as super admin passes the guard (an empty group -> 400)",
+          f"{r.status_code} {r.text[:200]}")
+    r = c.post(BC_URL + "/test", headers=sh, json={"title": t, "message": "x"})
+    check(r.status_code == 409 and _code(r) == "no_app_account",
+          "broadcast: /test as super admin passes the guard (no app account -> 409)", f"{r.status_code} {r.text[:200]}")
+
+
+def section_broadcast():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made_users, made_admins = [], []
+    try:
+        db.sql("DELETE FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")  # a failed run's leftovers
+        sh, _sid, _ = _admin(c, made_admins, "super_admin")
+        adm_h, aid, a_email = _admin(c, made_admins, "admin")
+        mod_h, _mid, _ = _admin(c, made_admins, "moderator")
+        ctx = _bc_setup(c, made_users, sh)
+        for step in (lambda: _bc_schedule(c, sh, adm_h, aid, ctx),
+                     lambda: _bc_held(c, adm_h, aid, ctx),
+                     lambda: _bc_restart(c, aid, a_email, ctx),
+                     lambda: _bc_claim(c, adm_h, aid, a_email, ctx),
+                     _bc_timer,
+                     lambda: _bc_test(c, made_admins, ctx),
+                     lambda: _bc_roles(c, sh, mod_h, ctx)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                check(False, "broadcast: a step runs", repr(e)[:300])
+    finally:
+        # Nothing of this section may still go out: cancel any wfl- broadcast still waiting, then clean up.
+        db.sql("UPDATE broadcasts SET status = 'cancelled', cancelled_at = now() WHERE title LIKE %s "
+               "AND status = 'scheduled'", PREFIX + "%")
+        db.sql("DELETE FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")
+        _cleanup(made_users, made_admins)
+
+
 # --------------------------------------------------------------------------------------------------------------- clean
 def section_clean():
     """Nothing this suite makes is left. Scoped to its own marks: the wfl- prefix (people's and admins' emails, the log
@@ -2254,7 +2663,7 @@ def section_clean():
 
 
 SECTIONS = {"schema": section_schema, "assign": section_assign, "feedback": section_feedback, "renew": section_renew,
-            "groups": section_groups, "clean": section_clean}
+            "groups": section_groups, "broadcast": section_broadcast, "clean": section_clean}
 
 
 def main():

@@ -169,6 +169,13 @@ async def last_action_at(action: str, target_user_id: str) -> Optional[datetime]
         admin_action_logs.c.action == action, admin_action_logs.c.target_user_id == target_user_id))
 
 
+async def count_actions_since(admin_id: str, action: str, since: datetime) -> int:
+    """How many log rows of this action this admin wrote at or after `since` (the test send's hourly limit)."""
+    return int(await fetch_value(select(func.count()).select_from(admin_action_logs).where(
+        admin_action_logs.c.admin_id == admin_id, admin_action_logs.c.action == action,
+        admin_action_logs.c.timestamp >= since)) or 0)
+
+
 SIGN_IN_ACTIONS = ("admin_login", "admin_login_failed", "admin_locked_out", "admin_reset_code_sent",
                    "admin_password_reset")
 _DOWNLOAD_SUFFIX = "_exported"

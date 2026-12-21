@@ -1,11 +1,20 @@
-"""Delivering an admin broadcast: the notices and the pushes. Shared by send-now and (later) the scheduled job."""
+"""Delivering an admin broadcast: the notices and the pushes. Shared by send-now, the held send's timer and the
+scheduled job.
+
+The held send (spec section 5, R14, ruling 24): POST /api/admin/broadcasts/send stores a `scheduled` row due HOLD from
+now and calls hold_timer, an in-process timer that runs send_one once HOLD has passed. send_one claims the row with a
+conditional `scheduled -> sending` (sql.broadcasts.claim_one): an Undo (cancel) that lands first wins, and the minute
+job's claim_due can't send it a second time. The timer does not survive a restart; the minute job is the fallback (at
+most a minute late)."""
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Dict
+from typing import Any, Dict, List, Mapping, Optional
 
 from starlette.concurrency import run_in_threadpool
 
+import saved_groups
 from admin_utils import log_admin_action
 from firebase_service import send_fcm_to_multiple
 from notification_service import should_send_notification
@@ -22,13 +31,23 @@ MISSED_AFTER = timedelta(hours=6)
 STUCK_AFTER = timedelta(minutes=15)
 MISSED_ERROR = "The server was not running at the time; not sent over 6 hours late"
 STUCK_ERROR = "Sending was interrupted (the server restarted); some people may have got it"
+HOLD = timedelta(seconds=10)  # Send now waits this long for an Undo
+
+_HELD_SENDS: set = set()  # the running send_one tasks of held sends, kept until done (the loop holds tasks weakly)
 
 
-def audience_conditions(target: str) -> list:
-    """The user filters for a broadcast's audience (`all`, `free`, `plus`, `pro` or `paid`)."""
+def audience_conditions(target: str, group_rules: Optional[List[Mapping[str, Any]]] = None,
+                        now: Optional[datetime] = None) -> list:
+    """The user filters for a broadcast's audience (`all`, `free`, `plus`, `pro`, `paid`, or `group` with the rules
+    copied into the broadcast). Suspended people are always left out; held people never match (sql.users)."""
     conditions = []
+    if target == "group":
+        # Never fall through to everyone: a group broadcast without its rules is a bug, not "all".
+        if not group_rules:
+            raise ValueError("A group broadcast needs its rules")
+        conditions.extend(saved_groups.conditions(group_rules, now or datetime.now(UTC)))
     # Expired Plus/Pro users are effectively free: target them with the free group.
-    if target == "free":
+    elif target == "free":
         conditions.append(effectively_free_filter())
     elif target == "paid":
         conditions.append(active_paid_filter())
@@ -40,12 +59,14 @@ def audience_conditions(target: str) -> list:
     return conditions
 
 
-async def deliver(title: str, message: str, notification_type: str, target: str, now: datetime) -> Dict[str, int]:
-    """Store the notice for everyone in the audience who wants it and push it to their devices.
+async def deliver(title: str, message: str, notification_type: str, target: str, now: datetime, *,
+                  group_rules: Optional[List[Mapping[str, Any]]] = None) -> Dict[str, int]:
+    """Store the notice for everyone in the audience who wants it and push it to their devices. `group_rules`: the
+    rules a `group` broadcast copied (the people are found from them now).
 
     Returns {"total_users", "notifications_sent", "fcm_sent", "fcm_failed"}; with nobody in the audience,
     total_users is 0 and nothing is sent."""
-    users = await users_db.list_fields([], *audience_conditions(target))
+    users = await users_db.list_fields([], *audience_conditions(target, group_rules, now))
     total_users = len(users)
 
     if total_users == 0:
@@ -130,28 +151,67 @@ async def run_due_broadcasts(now: datetime | None = None) -> dict:
         return result
 
     for row in claimed:
-        try:
-            counts = await deliver(row["title"], row["message"], row["notification_type"], row["target"], now)
-        except Exception as e:  # noqa: BLE001
-            logger.exception("Scheduled broadcast %s failed", row["id"])
-            await _finish(row["id"], f"Sending broke ({type(e).__name__}); some people may have got it", now)
-            result["failed"] += 1
-            continue
-        if counts["total_users"] == 0:
-            await _finish(row["id"], EMPTY_AUDIENCE_ERROR, now)
-            result["failed"] += 1
-            continue
-        # People already got it: a failure from here on is logged, never turned into `failed` (that invites a re-send).
-        try:
-            await broadcasts_db.mark_sent(row["id"], counts, now)
-            await log_admin_action(
-                admin_id=row["created_by_id"], admin_email=row["created_by_email"], action="broadcast_notification",
-                details=f"Sent scheduled '{row['title']}' to {row['target']} users "
-                        f"({counts['notifications_sent']} notifications, {counts['fcm_sent']} FCM sent)")
-        except Exception:  # noqa: BLE001
-            logger.exception("Scheduled broadcast %s went out but its record could not be finished", row["id"])
-        result["sent"] += 1
+        result[await _send_claimed(row, now)] += 1
     return result
+
+
+def audience_text(row: Mapping[str, Any]) -> str:
+    """Who a broadcast row (or the fields of one) goes to, for the Activity log: "all users", "group <name>"."""
+    if row["target"] == "group":
+        return f"group {row.get('group_name')}"
+    return f"{row['target']} users"
+
+
+async def _send_claimed(row: Mapping[str, Any], now: datetime) -> str:
+    """Deliver a row this process has claimed (`sending`) and finish it: "sent" or "failed"."""
+    try:
+        counts = await deliver(row["title"], row["message"], row["notification_type"], row["target"], now,
+                               group_rules=row.get("group_rules"))
+    except Exception as e:  # noqa: BLE001
+        logger.exception("Scheduled broadcast %s failed", row["id"])
+        await _finish(row["id"], f"Sending broke ({type(e).__name__}); some people may have got it", now)
+        return "failed"
+    if counts["total_users"] == 0:
+        await _finish(row["id"], EMPTY_AUDIENCE_ERROR, now)
+        return "failed"
+    # People already got it: a failure from here on is logged, never turned into `failed` (that invites a re-send).
+    try:
+        await broadcasts_db.mark_sent(row["id"], counts, now)
+        await log_admin_action(
+            admin_id=row["created_by_id"], admin_email=row["created_by_email"], action="broadcast_notification",
+            details=f"Sent scheduled '{row['title']}' to {audience_text(row)} "
+                    f"({counts['notifications_sent']} notifications, {counts['fcm_sent']} FCM sent)")
+    except Exception:  # noqa: BLE001
+        logger.exception("Scheduled broadcast %s went out but its record could not be finished", row["id"])
+    return "sent"
+
+
+async def send_one(broadcast_id: str) -> Optional[str]:
+    """A held send's timer: claim this row (still scheduled and due) and send it as the minute job would. "sent" or
+    "failed"; None when the claim missed (undone, already claimed, not due yet -- the minute job then has it) or the
+    claim itself broke (the row stays scheduled and the minute job sends it)."""
+    now = datetime.now(UTC)
+    try:
+        row = await broadcasts_db.claim_one(broadcast_id, now)
+    except Exception:  # noqa: BLE001 - left scheduled: the minute job sends it
+        logger.exception("Held broadcast %s: could not claim it; the minute job will", broadcast_id)
+        return None
+    if row is None:
+        return None
+    return await _send_claimed(row, now)
+
+
+def hold_timer(broadcast_id: str) -> None:
+    """Run send_one(broadcast_id) once HOLD has passed, on the running loop. In-process only: a restart drops it, and
+    the minute job sends the row instead."""
+    loop = asyncio.get_running_loop()
+
+    def fire() -> None:
+        task = loop.create_task(send_one(broadcast_id))
+        _HELD_SENDS.add(task)
+        task.add_done_callback(_HELD_SENDS.discard)
+
+    loop.call_later(HOLD.total_seconds(), fire)
 
 
 async def _finish(broadcast_id: str, error: str, now: datetime) -> None:

@@ -10,7 +10,8 @@ from sql.tables import broadcasts
 
 
 async def insert(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Insert one broadcast and return it. `id` is made when missing."""
+    """Insert one broadcast and return it. `id` is made when missing. A group broadcast (target 'group') carries
+    `group_id`, `group_name` and `group_rules` (the group's copy, R10)."""
     values = {"id": str(uuid.uuid4()), **row}
     return await write_returning(sa_insert(broadcasts).values(**values).returning(broadcasts))
 
@@ -87,6 +88,15 @@ async def claim_due(now: datetime) -> List[Dict[str, Any]]:
     async with transaction():
         rows = await fetch_all(stmt)
     return sorted(rows, key=lambda r: (r["send_at"], r["id"]))
+
+
+async def claim_one(broadcast_id: str, now: datetime) -> Optional[Dict[str, Any]]:
+    """Move this one row to `sending` if it is still scheduled and due, and return it; None otherwise (cancelled -- an
+    Undo that came first --, already claimed by the minute job or another timer, or not yet due). The held send's
+    timer uses it: one conditional UPDATE, so the timer, claim_due and cancel can never all win."""
+    return await write_returning(update(broadcasts).where(
+        broadcasts.c.id == broadcast_id, broadcasts.c.status == "scheduled", broadcasts.c.send_at <= now).values(
+        status="sending", started_at=now).returning(broadcasts))
 
 
 async def count_by_status_since(statuses: Any, since: datetime) -> Dict[str, int]:

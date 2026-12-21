@@ -193,10 +193,11 @@ class SystemStatsResponse(BaseModel):
     pending_upgrade_requests: int = 0
 
     
-class BroadcastNotificationRequest(BaseModel):
+class BroadcastText(BaseModel):
+    """A broadcast's text and type: the body of the test send (POST /api/admin/broadcasts/test) and the base of the
+    send and schedule bodies."""
     title: str
     message: str
-    target_users: Literal["all", "free", "plus", "pro", "paid"] = "all"  # paid = plus or pro
     notification_type: NotificationType = NotificationType.SYSTEM_BROADCAST
 
     @field_validator("title", "message")
@@ -209,6 +210,13 @@ class BroadcastNotificationRequest(BaseModel):
         if len(v) > limit:
             raise ValueError(f"must be at most {limit} characters")
         return v
+
+
+class BroadcastNotificationRequest(BroadcastText):
+    target_users: Literal["all", "free", "plus", "pro", "paid"] = "all"  # paid = plus or pro
+    # A saved group's id: when set, target_users is ignored and the broadcast copies the group's name and rules (R10).
+    # Only the held send and the schedule take it; the synchronous send-now refuses it (ruling 23).
+    group_id: Optional[str] = None
 
 
 class BroadcastNotificationResponse(BaseModel):
