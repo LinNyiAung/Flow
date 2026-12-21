@@ -13,7 +13,7 @@ import { assignMenu, assigneeText, firstName, initials, isMine } from './assignS
  * `onAssign(item, adminId | null)` does the work (and rejects on a refusal, which is shown here in plain English).
  * `assignees` is [{ id, name, role }] from the server, loaded by the page.
  */
-export const AssigneeChip = ({ item, adminId, assignees = [], writable, onAssign }) => {
+export const AssigneeChip = ({ item, adminId, assignees = [], writable, onAssign, noun = 'request' }) => {
   const notify = useNotify();
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -29,7 +29,7 @@ export const AssigneeChip = ({ item, adminId, assignees = [], writable, onAssign
       await onAssign(item, id);
       return true;
     } catch (err) {
-      notify('error', actionErrorMessage(err, errorMessage(err, 'Failed to assign the request')));
+      notify('error', actionErrorMessage(err, errorMessage(err, `Failed to assign the ${noun}`)));
       return false;
     } finally {
       setBusy(false);
@@ -57,11 +57,11 @@ export const AssigneeChip = ({ item, adminId, assignees = [], writable, onAssign
         {assigneeText(assigned)}{mine ? ' (you)' : ''}
       </span>
       {menuItems.length > 0 && (
-        <ActionMenu label={`Assign ${item.name || 'this request'}`} items={menuItems} className={busy ? 'opacity-60 pointer-events-none' : undefined} />
+        <ActionMenu label={`Assign ${item.name || `this ${noun}`}`} items={menuItems} className={busy ? 'opacity-60 pointer-events-none' : undefined} />
       )}
       {picking && (
         <PickDialog
-          assignees={assignees} current={assigned?.id ?? ''} adminId={adminId} item={item}
+          assignees={assignees} current={assigned?.id ?? ''} adminId={adminId} item={item} noun={noun}
           onClose={() => setPicking(false)}
           onPick={async (id) => { if (await run(id)) setPicking(false); }}
           busy={busy}
@@ -71,11 +71,11 @@ export const AssigneeChip = ({ item, adminId, assignees = [], writable, onAssign
   );
 };
 
-function PickDialog({ assignees, current, adminId, item, busy, onClose, onPick }) {
+export function PickDialog({ assignees, current, adminId, item, busy, onClose, onPick, noun = 'request' }) {
   const [choice, setChoice] = useState(current);
   return (
     <Modal
-      size="sm" title={firstName(item.name) ? `Assign ${firstName(item.name)}'s request` : 'Assign this request'} onClose={busy ? () => {} : onClose} closeOnBackdrop={false}
+      size="sm" title={firstName(item.name) ? `Assign ${firstName(item.name)}'s ${noun}` : `Assign this ${noun}`} onClose={busy ? () => {} : onClose} closeOnBackdrop={false}
       footer={(
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>

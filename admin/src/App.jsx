@@ -537,7 +537,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Feedback Tab */}
-        {activeTab === 'feedback' && <Suspense fallback={<PageLoading />}><FeedbackManagement token={token} adminRole={admin.role} onChanged={() => setBadgeKey((k) => k + 1)} /></Suspense>}
+        {activeTab === 'feedback' && <Suspense fallback={<PageLoading />}><FeedbackManagement token={token} adminRole={admin.role} adminId={admin.id} onChanged={() => setBadgeKey((k) => k + 1)} /></Suspense>}
 
         {/* Users Tab */}
         {activeTab === 'users' && selectedUser && (

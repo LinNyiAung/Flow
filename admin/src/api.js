@@ -231,6 +231,30 @@ export const assignUpgradeRequest = (token, id, adminId) =>
   apiRequest(`/api/admin/upgrade-requests/${enc(id)}/assignee`, { token, method: 'PUT', body: { admin_id: adminId } });
 
 /**
+ * One page of feedback. `assigned`: 'me' (admins only; 403 for a moderator), 'none' or an admin id. Empty values
+ * are left out of the request. Each row has `assigned_to: { id, name } | null`, `reply_count` and `last_reply_at`.
+ */
+export const getFeedback = (token, { category, status, assigned, skip = 0, limit = 25 } = {}) =>
+  apiRequest('/api/admin/feedback', { token, params: { category: category || undefined, status: status || undefined, assigned: assigned || undefined, skip, limit } });
+
+/** { total, pending, waiting, reviewed, resolved, mine (null for a moderator), average_rating }. */
+export const getFeedbackStats = (token) => apiRequest('/api/admin/feedback/stats', { token });
+
+/** Admins only. `adminId` null unassigns. Resolves to the feedback row. 422 `not_assignable`, 404 when gone. */
+export const assignFeedback = (token, id, adminId) =>
+  apiRequest(`/api/admin/feedback/${enc(id)}/assignee`, { token, method: 'PUT', body: { admin_id: adminId } });
+
+/**
+ * Admins only. body: { ids: [1..100], action: 'assign', admin_id (null unassigns) } or { ids, action: 'status',
+ * status }. Resolves to { done: [ids], failed: [{ id, reason, message }] }. 422 `not_assignable` refuses it all.
+ */
+export const bulkFeedback = (token, body) => apiRequest('/api/admin/feedback/bulk', { token, method: 'POST', body });
+
+/** Admins only. Answers the person in the app inbox. `then`: 'reviewed' | 'waiting' | 'resolved'. Resolves to { devices, status }. */
+export const replyFeedback = (token, id, { message, then = 'reviewed' }) =>
+  apiRequest(`/api/admin/feedback/${enc(id)}/reply`, { token, method: 'POST', body: { message, then } });
+
+/**
  * Admins only. Renews a person "as before". body: { months, amount_received_mmk (null = today's list price),
  * expected_end (the offer's `current_end`, sent back exactly as the server gave it), upgrade_request_id? }.
  * Resolves to { plan, ends_at, payment }. 409 `changed` or `not_offered`.
