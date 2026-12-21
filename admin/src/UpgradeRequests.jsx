@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { ArrowUpCircle, Check, ChevronRight, CheckCircle, ExternalLink, Mail } from 'lucide-react';
 import {
-  getUpgradeRequests, markUpgradeRequestDone, dismissUpgradeRequest, grantUpgradeRequest,
+  getUpgradeRequests, getUpgradeRequestCounts, getAssignees, assignUpgradeRequest, markUpgradeRequestDone,
+  dismissUpgradeRequest, grantUpgradeRequest,
   errorMessage, canWrite, ApiError, parseLocalDate, toLocalDateInput, parseAmount, paymentNote,
 } from './api';
 import { AmountReceivedField, useConfirm, useNotify } from './ui';
@@ -12,6 +13,10 @@ import {
 import { fmtAgo, fmtDay } from './yangonTime';
 import { personInitials } from './people';
 import { GRANT_CHIPS, addMonths, fmtInputDay, grantBase, quotedNote } from './upgradeShared';
+import { AssigneeChip } from './AssigneeChip';
+import { RenewDialog } from './RenewDialog';
+import { requestTabs } from './assignShared';
+import { hasRenewOffer, quotedLine, renewButtonLabel, fillAmountLabel } from './renewShared';
 
 const PAGE_SIZE = 50;
 
@@ -49,8 +54,8 @@ function RequestsSkeleton() {
 
 // One request (UpgradeRequests, PhoneUpgrade): who, from which plan to which, the note, how to reach them, the buttons.
 function RequestCard({
-  item, status, writable, first, busy, grant, grantBusy, token,
-  onOpenUser, onGrant, onGrantChange, onGrantCancel, onGrantConfirm, onHandle,
+  item, status, writable, first, busy, grant, grantBusy, token, adminId, assignees,
+  onOpenUser, onGrant, onGrantChange, onGrantCancel, onGrantConfirm, onHandle, onAssign, onRenew,
 }) {
   const pendingItem = writable && item.status === 'pending';
   return (
@@ -101,6 +106,10 @@ function RequestCard({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
+        <AssigneeChip item={item} adminId={adminId} assignees={assignees} writable={pendingItem} onAssign={onAssign} />
+      </div>
+
       {quotedNote(item.note) && (
         <div className="text-sm text-body leading-normal px-3.5 py-2.5 rounded-xl bg-page border border-line-soft whitespace-pre-wrap break-words">
           {quotedNote(item.note)}
@@ -137,7 +146,12 @@ function RequestCard({
             <>
               <Button size="sm" onClick={() => onHandle(item, 'dismiss')} disabled={busy || !!grant}>Dismiss</Button>
               <Button size="sm" icon={Check} onClick={() => onHandle(item, 'done')} disabled={busy || !!grant}>Mark done</Button>
-              <Button variant="primary" size="sm" data-grant-button onClick={() => onGrant(item)} disabled={busy || !!grant}>
+              {hasRenewOffer(item) && (
+                <Button variant="primary" size="sm" data-renew-button onClick={() => onRenew(item)} disabled={busy || !!grant}>
+                  {renewButtonLabel(item.renew_as_before)}
+                </Button>
+              )}
+              <Button variant={hasRenewOffer(item) ? 'secondary' : 'primary'} size="sm" data-grant-button onClick={() => onGrant(item)} disabled={busy || !!grant}>
                 Grant {planLabel(item.requested_plan)}
               </Button>
             </>
@@ -160,6 +174,7 @@ function GrantPanel({ item, grant, busy, token, onChange, onCancel, onConfirm })
   const endDate = parseLocalDate(grant.date, true);
   const endIso = endDate && endDate.getTime() > opened ? endDate.toISOString() : null;   // the amount hint asks about this date
   const ends = fmtInputDay(grant.date);
+  const asked = quotedLine(item);   // empty unless both prices are known and differ; never recorded by itself (R26)
   return (
     <div className="flex flex-col gap-3.5 p-4 rounded-xl bg-jade-container">
       <div className="text-sm font-bold text-ink">Grant {plan} to {item.name ? item.name.split(' ')[0] : item.email}</div>
@@ -193,6 +208,14 @@ function GrantPanel({ item, grant, busy, token, onChange, onCancel, onConfirm })
           ))}
         </div>
       </div>
+      {asked && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-[13px] text-body">{asked}</span>
+          <Button size="sm" disabled={busy} onClick={() => onChange({ ...grant, amount: String(item.quoted_price_mmk) })}>
+            {fillAmountLabel(item.quoted_price_mmk)}
+          </Button>
+        </div>
+      )}
       <p className="m-0 text-[13px] font-medium leading-normal text-body break-words">
         {who}{item.name ? ` (${item.email})` : ''} gets {plan}{item.is_renewal ? ' (renewal)' : ''}{ends ? ` until ${ends}` : ''} and the request is marked done.
       </p>
@@ -215,29 +238,31 @@ function GrantPanel({ item, grant, busy, token, onChange, onCancel, onConfirm })
  * (the sidebar count changes). refreshSignal: the dashboard's refresh counter. The list reloads whenever it changes,
  * because a plan change or a user delete from the user's page can answer or remove a request.
  */
-const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged, pendingCount = null, refreshSignal = 0 }) => {
+const UpgradeRequests = ({ token, adminRole, adminId, onOpenUser, onOpenUsers, onChanged, pendingCount = null, refreshSignal = 0 }) => {
   const [status, setStatus] = useState('pending');
   const [refreshKey, setRefreshKey] = useState(0);
   const [list, setList] = useState({ key: null, items: [], hasMore: false, exhausted: false, error: null });
   const [loadingMore, setLoadingMore] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [grant, setGrant] = useState(null); // { item, date: 'YYYY-MM-DD', amount: text of the Amount received box, error, busy }
-
-  const statuses = [
-    { value: 'pending', label: 'Pending', count: Number.isFinite(pendingCount) ? pendingCount : undefined },
-    { value: 'done', label: 'Done' },
-    { value: 'dismissed', label: 'Dismissed' },
-  ];
+  const [counts, setCounts] = useState(null);   // { pending, mine }
+  const [assignees, setAssignees] = useState([]);
+  const [renewing, setRenewing] = useState(null);   // the request whose Renew dialog is open
 
   const notify = useNotify();
   const askConfirm = useConfirm();
   const writable = canWrite(adminRole);
+  const statuses = requestTabs(adminRole, {
+    pending: Number.isFinite(counts?.pending) ? counts.pending : (Number.isFinite(pendingCount) ? pendingCount : undefined),
+    mine: counts?.mine,
+  });
+  const listStatus = status === 'mine' ? 'pending' : status;   // Mine is the pending requests assigned to me
   const queryKey = `${status}|${refreshKey}|${refreshSignal}`;
   const loading = list.key !== queryKey;
 
   useEffect(() => {
     let cancelled = false;
-    getUpgradeRequests(token, { status, skip: 0, limit: PAGE_SIZE })
+    getUpgradeRequests(token, { status: listStatus, mine: status === 'mine' ? true : undefined, skip: 0, limit: PAGE_SIZE })
       .then((data) => {
         if (cancelled) return;
         const items = Array.isArray(data) ? data : [];
@@ -249,7 +274,26 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
         setList({ key: queryKey, items: [], hasMore: false, exhausted: false, error: errorMessage(err, 'Failed to load upgrade requests') });
       });
     return () => { cancelled = true; };
-  }, [token, status, queryKey]);
+  }, [token, status, listStatus, queryKey]);
+
+  // The tab counts (Pending and Mine) are read again whenever the list is.
+  useEffect(() => {
+    let cancelled = false;
+    getUpgradeRequestCounts(token)
+      .then((data) => { if (!cancelled) setCounts(data); })
+      .catch((err) => { if (!cancelled) console.error(err); });
+    return () => { cancelled = true; };
+  }, [token, queryKey]);
+
+  // People who can take a request (admins and up only; a moderator has no menu and no call).
+  useEffect(() => {
+    if (!writable) return undefined;
+    let cancelled = false;
+    getAssignees(token)
+      .then((data) => { if (!cancelled) setAssignees(Array.isArray(data?.items) ? data.items : []); })
+      .catch((err) => { if (!cancelled) console.error(err); });
+    return () => { cancelled = true; };
+  }, [token, writable]);
 
   const refresh = () => setRefreshKey((k) => k + 1);
   const reloadFromHeader = () => {
@@ -281,7 +325,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
     const keyAtStart = queryKey;
     setLoadingMore(true);
     try {
-      const data = await getUpgradeRequests(token, { status, skip: list.items.length, limit: PAGE_SIZE });
+      const data = await getUpgradeRequests(token, { status: listStatus, mine: status === 'mine' ? true : undefined, skip: list.items.length, limit: PAGE_SIZE });
       const items = Array.isArray(data) ? data : [];
       setList((prev) => {
         if (prev.key !== keyAtStart) return prev; // filter or refresh changed meanwhile: drop the stale page
@@ -304,7 +348,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
   const applyHandled = (id, response) => {
     setGrant((g) => (g && g.item.id === id ? null : g));
     setList((prev) => {
-      if (status === 'pending' || !response || typeof response !== 'object') {
+      if (listStatus === 'pending' || !response || typeof response !== 'object') {
         return { ...prev, items: prev.items.filter((r) => r.id !== id) };
       }
       const patch = {};
@@ -355,6 +399,30 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
     } catch (err) {
       notify('error', errorMessage(err, 'Failed to update the request'));
     }
+  };
+
+  // Assigning is a label, not a lock. In Mine a request that is no longer mine leaves the list; elsewhere it is updated in place.
+  const assign = async (item, adminToAssign) => {
+    try {
+      const row = await assignUpgradeRequest(token, item.id, adminToAssign);
+      const assignedTo = row?.assigned_to ?? null;
+      setList((prev) => ({
+        ...prev,
+        items: status === 'mine' && assignedTo?.id !== adminId
+          ? prev.items.filter((r) => r.id !== item.id)
+          : prev.items.map((r) => (r.id === item.id ? { ...r, assigned_to: assignedTo } : r)),
+      }));
+      getUpgradeRequestCounts(token).then(setCounts).catch((err) => console.error(err));
+      notify('success', assignedTo ? `Assigned ${item.name || item.email}'s request to ${assignedTo.name}.` : `Unassigned ${item.name || item.email}'s request.`);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) refresh();   // handled or gone: show what is true now
+      throw err;
+    }
+  };
+
+  const closeRenew = (arg) => {
+    setRenewing(null);
+    if (arg && arg.reload) { refresh(); if (onChanged) onChanged(); }
   };
 
   const openGrant = (item) => {
@@ -412,7 +480,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
         <Segmented label="Status" options={statuses} value={status} onChange={changeStatus} />
-        {status === 'pending' && (
+        {listStatus === 'pending' && (
           <p className="m-0 ml-auto text-[13px] font-medium leading-normal text-muted">Oldest first, so nobody waits too long.</p>
         )}
       </div>
@@ -439,7 +507,7 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
             </div>
           </Card>
         ) : (
-          <Card><EmptyState icon={ArrowUpCircle} title={`No ${status} requests`} /></Card>
+          <Card><EmptyState icon={ArrowUpCircle} title={status === 'mine' ? 'Nothing is assigned to you' : `No ${status} requests`} /></Card>
         )
       ) : (
         <>
@@ -448,11 +516,13 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
               <RequestCard
                 key={item.id}
                 item={item}
-                status={status}
+                status={listStatus}
                 writable={writable}
                 first={index === 0}
                 busy={busyId === item.id}
                 token={token}
+                adminId={adminId}
+                assignees={assignees}
                 grant={openGrantState && openGrantState.item.id === item.id ? openGrantState : null}
                 grantBusy={!!openGrantState?.busy}
                 onOpenUser={onOpenUser}
@@ -461,6 +531,8 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
                 onGrantCancel={() => { focusAfter.current = { grantFor: item.id }; setGrant(null); }}
                 onGrantConfirm={confirmGrant}
                 onHandle={handle}
+                onAssign={assign}
+                onRenew={setRenewing}
               />
             ))}
           </div>
@@ -473,6 +545,14 @@ const UpgradeRequests = ({ token, adminRole, onOpenUser, onOpenUsers, onChanged,
             <div className="text-center text-sm text-muted">No more.</div>
           )}
         </>
+      )}
+      {renewing && hasRenewOffer(renewing) && (
+        <RenewDialog
+          token={token} person={{ user_id: renewing.user_id, name: renewing.name }} offer={renewing.renew_as_before}
+          requestId={renewing.id} quoted={renewing}
+          onClose={closeRenew}
+          onDone={() => { applyHandled(renewing.id, null); if (onChanged) onChanged(); }}
+        />
       )}
     </div>
   );

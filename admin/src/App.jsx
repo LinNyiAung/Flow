@@ -1,18 +1,14 @@
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
-import AppControl from './AppControl';
 import Texts from './Texts';
 import Categories from './Categories';
 import KoToePwar from './KoToePwar';
 import Tunables from './Tunables';
 import Overview from './Overview';
 import UsersList from './UsersList';
-import UpgradeRequests from './UpgradeRequests';
-import FeedbackManagement from './FeedbackManagement';
 import UserDetail from './UserDetail';
 import AppVersions from './AppVersions';
 import ForgotPassword from './ForgotPassword';
-import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
 import ErrorBoundary from './ErrorBoundary';
 import { ConfirmProvider, NoticeProvider, useNotify } from './ui';
@@ -45,6 +41,10 @@ const ServerHealth = lazy(() => import('./ServerHealth'));
 const Alerts = lazy(() => import('./Alerts'));
 const Funnel = lazy(() => import('./Funnel'));
 const Renewals = lazy(() => import('./Renewals'));
+const UpgradeRequests = lazy(() => import('./UpgradeRequests'));
+const FeedbackManagement = lazy(() => import('./FeedbackManagement'));
+const Broadcast = lazy(() => import('./Broadcast'));
+const AppControl = lazy(() => import('./AppControl'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -493,7 +493,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* Plans Tab */}
         {activeTab === 'plans' && <Suspense fallback={<PageLoading />}><PlansSettings token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'currencies' && <Suspense fallback={<PageLoading />}><Currencies token={token} adminRole={admin.role} /></Suspense>}
-        {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} />}
+        {activeTab === 'app-control' && <Suspense fallback={<PageLoading />}><AppControl token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} />}
         {activeTab === 'categories' && <Categories token={token} adminRole={admin.role} />}
         {activeTab === 'ko-toe-pwar' && <KoToePwar token={token} adminRole={admin.role} />}
@@ -503,7 +503,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* It stays mounted (hidden) while a person opened from it is shown, so its filter and loaded rows are kept. */}
         {activeTab === 'upgrade-requests' && (
           <div className={selectedUser ? 'hidden' : undefined}>
-            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} pendingCount={pendingRequests} refreshSignal={refreshKey} />
+            <Suspense fallback={<PageLoading />}>
+              <UpgradeRequests token={token} adminRole={admin.role} adminId={admin.id} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} pendingCount={pendingRequests} refreshSignal={refreshKey} />
+            </Suspense>
           </div>
         )}
         {activeTab === 'upgrade-requests' && selectedUser && (
@@ -535,7 +537,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Feedback Tab */}
-        {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} onChanged={() => setBadgeKey((k) => k + 1)} />}
+        {activeTab === 'feedback' && <Suspense fallback={<PageLoading />}><FeedbackManagement token={token} adminRole={admin.role} onChanged={() => setBadgeKey((k) => k + 1)} /></Suspense>}
 
         {/* Users Tab */}
         {activeTab === 'users' && selectedUser && (
@@ -604,7 +606,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Broadcast Tab */}
-        {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}
+        {activeTab === 'broadcast' && <Suspense fallback={<PageLoading />}><Broadcast token={token} writable={writable} /></Suspense>}
         </ErrorBoundary>
         </div>
       </div>

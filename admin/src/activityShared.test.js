@@ -131,3 +131,32 @@ describe('activitySentence', () => {
     expect(actionName('alert_test_sent')).toBe('Test alert sent');
   });
 });
+
+describe('Round E action names', () => {
+  it('names every new action in plain words', () => {
+    const names = {
+      upgrade_request_assigned: 'Upgrade request assigned',
+      feedback_assigned: 'Feedback assigned',
+      feedback_reply_sent: 'Feedback reply sent',
+      group_created: 'Saved group added',
+      group_updated: 'Saved group changed',
+      group_deleted: 'Saved group deleted',
+      broadcast_test_sent: 'Test broadcast sent',
+      plans_change_undone: 'Plans change undone',
+      app_control_change_undone: 'App control change undone',
+      announcement_change_undone: 'Announcement change undone',
+      plan_schedule_created: 'Plan change scheduled',
+      plan_schedule_cancelled: 'Scheduled plan change cancelled',
+      plan_schedule_started: 'Scheduled plan change started',
+      plan_schedule_ended: 'Scheduled plan change ended',
+      plan_schedule_missed: 'Scheduled plan change missed',
+      plan_schedule_failed: 'Scheduled plan change failed',
+    };
+    for (const [code, name] of Object.entries(names)) expect(actionName(code)).toBe(name);
+  });
+  it('shows deletions in red', () => {
+    expect(actionTone('group_deleted')).toBe('red');
+    expect(actionTone('plan_schedule_failed')).toBe('red');
+    expect(actionTone('group_created')).toBe('jade');
+  });
+});

@@ -217,6 +217,30 @@ export const updateTunables = (token, body) => apiRequest('/api/admin/tunables',
 export const getUpgradeRequests = (token, params = {}) =>
   apiRequest('/api/admin/upgrade-requests', { token, params });
 
+/**
+ * { pending, mine }: the pending count and how many are assigned to the caller (`mine` is null for a moderator,
+ * who has no Mine tab).
+ */
+export const getUpgradeRequestCounts = (token) => apiRequest('/api/admin/upgrade-requests/counts', { token });
+
+/** The admins and super admins a request can be assigned to: { items: [{ id, name, role }] } (admins and up). */
+export const getAssignees = (token) => apiRequest('/api/admin/assignees', { token });
+
+/** Admins only. `adminId` null unassigns. Resolves to the request row. 422 `not_assignable`, 409 `request_already_handled`. */
+export const assignUpgradeRequest = (token, id, adminId) =>
+  apiRequest(`/api/admin/upgrade-requests/${enc(id)}/assignee`, { token, method: 'PUT', body: { admin_id: adminId } });
+
+/**
+ * Admins only. Renews a person "as before". body: { months, amount_received_mmk (null = today's list price),
+ * expected_end (the offer's `current_end`, sent back exactly as the server gave it), upgrade_request_id? }.
+ * Resolves to { plan, ends_at, payment }. 409 `changed` or `not_offered`.
+ */
+export const renewUser = (token, userId, { months, amount_received_mmk = null, expected_end = null, upgrade_request_id } = {}) => {
+  const body = { months, amount_received_mmk, expected_end };
+  if (upgrade_request_id) body.upgrade_request_id = upgrade_request_id;
+  return apiRequest(`/api/admin/users/${enc(userId)}/renew`, { token, method: 'POST', body });
+};
+
 /** Admins only. 409 when the request is not pending any more. */
 export const markUpgradeRequestDone = (token, id) =>
   apiRequest(`/api/admin/upgrade-requests/${enc(id)}/done`, { token, method: 'POST' });
