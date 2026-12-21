@@ -1,16 +1,31 @@
 """Per-user notification preferences (one row per user; preferences is a JSON map of type -> bool)."""
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import cast, delete, select
+from sqlalchemy import and_, cast, delete, func, literal_column, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from sql.db import execute, fetch_one, write_returning
+from sql.db import execute, fetch_all, fetch_one, write_returning
 from sql.tables import notification_preferences as np, users
 
 
 async def get(user_id: str) -> Optional[Dict[str, Any]]:
     return await fetch_one(select(np).where(np.c.user_id == user_id))
+
+
+async def audience_wants(notification_type: str, conditions: Sequence[Any]) -> List[Tuple[str, bool]]:
+    """[(user id, whether the person wants this type of notice)] for the people matching `conditions` (never a held
+    account), oldest first, in ONE query: users LEFT JOIN preferences. Same answer as should_send_notification per
+    person: no preferences row (or an empty map) or no entry for the type = wants it; an entry of false = does not."""
+    stored = np.c.preferences
+    declined = and_(stored.isnot(None), func.jsonb_exists(stored, notification_type),
+                    stored.op("->")(notification_type) == literal_column("'false'::jsonb"))
+    wants = ~declined
+    stmt = (select(users.c.id, wants.label("wants"))
+            .select_from(users.outerjoin(np, np.c.user_id == users.c.id))
+            .where(users.c.deleted_at.is_(None), *conditions)
+            .order_by(users.c.created_at))
+    return [(r["id"], bool(r["wants"])) for r in await fetch_all(stmt)]
 
 
 async def get_with_suspension(user_id: str) -> Tuple[Optional[Dict[str, Any]], bool]:
