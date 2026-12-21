@@ -900,6 +900,30 @@ def section_trends():
               "trends/30: a sign-up and a chat message 35 days ago land in the previous 30 days")
         check(p90["signups_total"] - after90["signups_total"] == 1 and p90["active_total"] - after90["active_total"] == 1,
               "trends/90: the same person is inside the 90 days, signed up and active")
+
+        # ---- (Small-leftovers MU-6) the one-read answer equals an independent count of the same activity, in plain SQL
+        def expected(days):
+            today_d = db.sql("SELECT (now() AT TIME ZONE 'Asia/Yangon')::date AS d")[0]["d"]
+            pairs = ("SELECT DISTINCT (t.created_at AT TIME ZONE 'Asia/Yangon')::date AS day, b.person_id AS uid "
+                     "FROM transactions t JOIN books b ON b.id = t.book_id WHERE b.person_id IS NOT NULL "
+                     "UNION SELECT (m.timestamp AT TIME ZONE 'Asia/Yangon')::date, s.user_id "
+                     "FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id WHERE m.role = 'user'")
+            first = db.sql("SELECT %s::date - %s AS d", today_d, days - 1)[0]["d"]
+            prev_first = db.sql("SELECT %s::date - %s AS d", first, days)[0]["d"]
+            per_day = {str(r["day"]): r["n"] for r in db.sql(
+                f"SELECT day, count(*) AS n FROM ({pairs}) p WHERE day >= %s GROUP BY day", prev_first)}
+            tot = db.sql(f"SELECT count(DISTINCT uid) FILTER (WHERE day >= %s) AS cur, "
+                         f"count(DISTINCT uid) FILTER (WHERE day >= %s AND day < %s) AS prev FROM ({pairs}) p",
+                         first, prev_first, first)[0]
+            return per_day, tot["cur"], tot["prev"], first
+        for days in (30, 90):
+            got = c.get(url, params={"days": days}, headers=mh).json()
+            per_day, cur, prev, first = expected(days)
+            series = {e["date"]: e["count"] for e in got["active"]}
+            ok = (all(series[k] == per_day.get(k, 0) for k in series)
+                  and got["active_total"] == cur and got["active_prev_total"] == prev)
+            check(ok, f"trends/{days}: the daily active counts and both totals equal a plain-SQL recount",
+                  f"{got['active_total']}/{cur} {got['active_prev_total']}/{prev}")
     finally:
         _cleanup(made_users, made_admins)
 

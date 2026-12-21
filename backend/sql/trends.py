@@ -7,9 +7,9 @@ from datetime import date, datetime, timedelta
 from typing import Dict, List, Tuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, cast, distinct, func, select, union
+from sqlalchemy import Date, Integer, cast, distinct, func, null, select, union, union_all
 
-from sql.db import fetch_all, fetch_one
+from sql.db import fetch_all
 from sql.tables import books, chat_messages, chat_sessions, transactions, users
 from tz_utils import DEFAULT_APP_TIMEZONE
 
@@ -49,20 +49,20 @@ async def signups_by_day(first_day: date) -> Dict[date, int]:
     return {r["day"]: r["n"] for r in rows}
 
 
-async def active_by_day(first_day: date) -> Dict[date, int]:
-    pairs = _active_pairs(first_day)
-    rows = await fetch_all(select(pairs.c.day, func.count().label("n")).group_by(pairs.c.day))
-    return {r["day"]: r["n"] for r in rows}
-
-
-async def active_totals(first_day: date, split_day: date) -> Tuple[int, int]:
-    """(distinct active people from split_day on, distinct active people from first_day up to split_day)."""
-    pairs = _active_pairs(first_day)
-    row = await fetch_one(select(
-        func.count(distinct(pairs.c.user_id)).filter(pairs.c.day >= split_day).label("current"),
-        func.count(distinct(pairs.c.user_id)).filter(pairs.c.day < split_day).label("previous"),
-    ))
-    return row["current"], row["previous"]
+async def active_stats(first_day: date, split_day: date) -> Tuple[Dict[date, int], int, int]:
+    """(active people per day from first_day on, distinct active people from split_day on, distinct active people
+    from first_day up to split_day), from ONE read of the activity: the (day, person) pairs are built once (a CTE
+    used by both answers) instead of once per answer."""
+    pairs = _active_pairs(first_day).select().cte("pairs")
+    per_day = select(pairs.c.day.label("day"), func.count().label("n"), cast(null(), Integer).label("previous")
+                     ).group_by(pairs.c.day)
+    totals = select(cast(null(), Date).label("day"),
+                    func.count(distinct(pairs.c.user_id)).filter(pairs.c.day >= split_day).label("n"),
+                    func.count(distinct(pairs.c.user_id)).filter(pairs.c.day < split_day).label("previous"))
+    rows = await fetch_all(union_all(per_day, totals))
+    by_day = {r["day"]: r["n"] for r in rows if r["day"] is not None}
+    total = next(r for r in rows if r["day"] is None)
+    return by_day, total["n"], total["previous"]
 
 
 async def trends(days: int, now: datetime) -> Dict:
@@ -71,8 +71,7 @@ async def trends(days: int, now: datetime) -> Dict:
     first = today - timedelta(days=days - 1)
     prev_first = first - timedelta(days=days)
     signups = await signups_by_day(prev_first)
-    active = await active_by_day(prev_first)
-    active_total, prev_active_total = await active_totals(prev_first, first)
+    active, active_total, prev_active_total = await active_stats(prev_first, first)
     window: List[date] = [first + timedelta(days=i) for i in range(days)]
     return {
         "days": days,
