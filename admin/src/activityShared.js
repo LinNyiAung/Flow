@@ -28,6 +28,11 @@ const ACTION_NAMES = {
   category_updated: 'Category changed',
   changed_password: 'Password changed',
   created_admin: 'Admin added',
+  currencies_reordered: 'Currencies reordered',
+  currency_created: 'Currency added',
+  currency_switched_off: 'Currency switched off',
+  currency_switched_on: 'Currency switched on',
+  currency_updated: 'Currency changed',
   created_app_version: 'App version published',
   deleted_admin: 'Admin deleted',
   deleted_app_version: 'App version deleted',
@@ -50,6 +55,7 @@ const ACTION_NAMES = {
   tag_deleted: 'Tag deleted',
   tag_updated: 'Tag changed',
   user_email_changed: 'Email changed',
+  user_held: 'User deleted (held 30 days)',
   user_insight_regenerated: 'Weekly insight rewritten',
   user_message_sent: 'Message sent',
   user_note_added: 'Note added',
@@ -57,7 +63,9 @@ const ACTION_NAMES = {
   user_note_edited: 'Note changed',
   user_plan_refresh_sent: 'Plan refresh sent',
   user_profile_updated: 'User profile changed',
+  user_removed_for_good: 'User removed for good',
   user_reset_code_sent: 'Reset code sent',
+  user_restored: 'User restored',
   user_reset_codes_unlocked: 'Sign-in codes unlocked',
   user_signed_out: 'User signed out',
   user_stuck_report_released: 'Stuck report released',
@@ -76,14 +84,20 @@ const plainWords = (code) => {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
 };
 
+/** A row written by the panel's own hourly job (the purge of held accounts): no admin id, the address "system". */
+export const isSystemActor = (log) => !!log && !log.admin_id && String(log.admin_email || '').trim().toLowerCase() === 'system';
+
+/** Who did it: "System" for the job's rows, else the admin's (or failed sign-in) address. */
+export const actorText = (log) => (isSystemActor(log) ? 'System' : String(log?.admin_email ?? ''));
+
 /** The name shown for an action code. */
 export const actionName = (code) => ACTION_NAMES[code] || plainWords(code);
 
 // Actions that remove something, refuse someone or lock them out get a red pill; the rest are green.
 const RED_ACTIONS = new Set([
-  'admin_locked_out', 'admin_login_failed', 'deleted_admin', 'deleted_app_version', 'deleted_user', 'feedback_deleted',
+  'admin_locked_out', 'admin_login_failed', 'deleted_admin', 'deleted_app_version', 'deleted_user', 'user_held', 'feedback_deleted',
   'announcement_delete', 'bill_removed', 'payment_removed', 'user_suspended',
-  'tag_deleted', 'user_note_deleted',
+  'tag_deleted', 'user_note_deleted', 'user_removed_for_good',
 ]);
 
 /** The pill colour (a Badge tone) for an action code. */

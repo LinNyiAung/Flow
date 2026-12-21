@@ -93,6 +93,26 @@ async def list_members(family_id: str) -> List[Dict[str, Any]]:
     return await fetch_all(select(fm).where(fm.c.family_id == family_id).order_by(fm.c.joined_at, fm.c.id))
 
 
+async def heir_candidates(family_id: str) -> List[Dict[str, Any]]:
+    """The active account members whose account is not held by an admin's delete (users.deleted_at NULL; see
+    account_hold), oldest first (joined_at, then id): who is preferred as the new owner. A held member stays a member
+    but can't act, so takes over only when nobody else can (families.service.before_account_delete)."""
+    stmt = (select(fm).select_from(fm.join(users, users.c.id == fm.c.user_id))
+            .where(fm.c.family_id == family_id, fm.c.kind == "account", fm.c.status == "active",
+                   users.c.deleted_at.is_(None))
+            .order_by(fm.c.joined_at, fm.c.id))
+    return await fetch_all(stmt)
+
+
+async def has_active_member_email(family_id: str, email: str) -> bool:
+    """Whether an active account member of the family has this e-mail (case-insensitive), held accounts included: an
+    invite to a held member's address is still "already in the family"."""
+    stmt = (select(fm.c.id).select_from(fm.join(users, users.c.id == fm.c.user_id))
+            .where(fm.c.family_id == family_id, fm.c.kind == "account", fm.c.status == "active",
+                   func.lower(users.c.email) == email.strip().lower()).limit(1))
+    return await fetch_value(stmt) is not None
+
+
 async def owner(family_id: str) -> Optional[Dict[str, Any]]:
     """The active owner member joined with the owner's user row (user columns prefixed `user_`; None if the
     account is gone)."""

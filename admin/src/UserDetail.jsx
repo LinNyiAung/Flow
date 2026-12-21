@@ -10,6 +10,7 @@ import {
   Badge, Button, Card, DataTable, ErrorState, IconButton, SelectField, Segmented, Skeleton, TextField, cx,
 } from './kit';
 import { fmtCount } from './numbers';
+import { familyRefText, roleWord } from './familyBooksShared';
 import { personInitials, tagTone, trialRunning } from './people';
 import { fmtDay, fmtLongDay, fmtRelativeDay, fmtTime, fmtWhen } from './yangonTime';
 import {
@@ -150,7 +151,7 @@ const PlanHistory = ({ token, user }) => {
  * The Dashboard owns the person (`user`) and the list; this reports back through `onClose` (back to the list),
  * `onListChanged` (reload the list), `onRefresh` (re-read this person; rejects on failure) and `onDeleted`.
  */
-const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onListChanged, onRefresh, onDeleted }) => {
+const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onListChanged, onRefresh, onDeleted, onOpenFamily }) => {
   const writable = canWrite(adminRole);
   const isSuper = isSuperAdmin(adminRole);
   const askConfirm = useConfirm();
@@ -312,6 +313,17 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                 )}
                 {(suspension || (!detailLoaded && user.suspended)) && <Badge tone="red">Suspended</Badge>}
               </div>
+              {user.family && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted min-w-0">
+                  <span className="break-words min-w-0">{user.family.name} &middot; {roleWord(user.family.role)} &middot; {familyRefText(user.family)}</span>
+                  {onOpenFamily && (
+                    <button type="button" onClick={() => onOpenFamily(user.family.id)}
+                      className="bg-transparent border-0 p-0 text-[13px] font-bold text-jade cursor-pointer hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-jade rounded">
+                      Open in Family books
+                    </button>
+                  )}
+                </div>
+              )}
               {(tags.length > 0 || canAct) && (
                 <div className="flex flex-wrap items-center gap-2 min-w-0" aria-label="Tags">
                   {tags.map((t) => <Badge key={t.id} tone={tagTone(t.tone)}>{t.name}</Badge>)}
@@ -534,7 +546,7 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                 <div className="flex flex-wrap items-center gap-3 min-w-0">
                   <div className="flex flex-col gap-0.5 min-w-0 flex-1 basis-[180px]">
                     <span className="font-semibold text-ink text-sm">Delete account</span>
-                    <span className="text-xs text-muted">Their books, entries and chats are deleted. This can&apos;t be undone.</span>
+                    <span className="text-xs text-muted">Hidden for 30 days, then removed for good. You can restore it from Recently deleted until then.</span>
                   </div>
                   <Button size="sm" variant="danger" icon={Trash2} onClick={actions.openDelete}>Delete</Button>
                 </div>

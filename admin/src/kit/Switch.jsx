@@ -1,8 +1,9 @@
 import { cx } from './cx';
 
 /** An on/off switch. `label` names it for screen readers; `onChange(next)` gets the new value. */
-export const Switch = ({ checked, onChange, label, disabled }) => (
+export const Switch = ({ checked, onChange, label, disabled, title }) => (
   <button
+    title={title}
     type="button"
     role="switch"
     aria-checked={checked}

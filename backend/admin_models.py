@@ -122,6 +122,15 @@ class FixInfo(BaseModel):
     insight_regenerate_after: Optional[datetime] = None  # while the 24 hour limit holds: when it lifts
 
 
+class FamilyRef(BaseModel):
+    """The family a person is an active member of, for the link from their page to Family books."""
+    id: str
+    name: str
+    role: str
+    members: int
+    placeholders: int
+
+
 class UserDetailResponse(BaseModel):
     id: str
     name: str
@@ -144,6 +153,7 @@ class UserDetailResponse(BaseModel):
     sign_in: Optional[SignInInfo] = None
     fix: Optional[FixInfo] = None
     tags: List[TagRef] = []
+    family: Optional[FamilyRef] = None
 
 
 class UpdateUserSubscriptionRequest(BaseModel):

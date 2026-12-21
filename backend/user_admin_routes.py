@@ -262,7 +262,10 @@ async def give_trial_days(body: TrialDaysBody, user_id: str = Path(...),
                           current_admin: dict = Depends(require_admin_or_super)):
     """Give a person on a running trial more days. No payment, no new plan period; the plan history stays as it is."""
     user = await _person(user_id)
-    result = await periods_db.extend_trial(user_id, body.days, datetime.now(UTC))
+    try:
+        result = await periods_db.extend_trial(user_id, body.days, datetime.now(UTC))
+    except LookupError:  # deleted or held since the read above (re-read under the row lock)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     if result is None:
         raise _conflict("no_trial", "This person is not on a running trial.")
     old_end, new_end = result

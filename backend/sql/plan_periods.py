@@ -30,9 +30,11 @@ async def current(user_id: str, *, lock: bool = False) -> Optional[Dict[str, Any
 async def extend_trial(user_id: str, days: int, now: datetime) -> Optional[Tuple[datetime, datetime]]:
     """Give a running trial `days` more days: (old end, new end), or None unless the open period is a trial that has not
     ended. The same row is moved (no payment, no new period) under the person's row lock. Both reminder stamps are cleared
-    so the trial reminders (de-duplicated by those columns) can go out again for the new end."""
+    so the trial reminders (de-duplicated by those columns) can go out again for the new end. LookupError when, under
+    the lock, the person is gone or held by an admin's delete (account_hold): nothing is moved."""
     async with transaction():
-        await users_db.lock_user(user_id)
+        if not await users_db.lock_user(user_id) or await users_db.get_user(user_id) is None:
+            raise LookupError(user_id)
         period = await current(user_id, lock=True)
         if not period or period["source"] != "trial" or period["ends_at"] is None or period["ends_at"] <= now:
             return None
@@ -134,10 +136,12 @@ async def expire_if_unchanged(period_id: str, ends_at: datetime) -> bool:
 
 
 def _job_rows(*conditions) -> Any:
+    """The plan jobs' open periods. A held account's are left out: no expiry run or reminder while held (its plan
+    still ends on its date: effective_plan reads ends_at; after a restore the next run closes an expired period)."""
     return (select(users.c.id.label("_id"), pp.c.id.label("period_id"), pp.c.plan, pp.c.source, pp.c.ends_at,
                    users.c.language, users.c.timezone)
             .select_from(pp.join(users, users.c.id == pp.c.user_id))
-            .where(pp.c.ended_at.is_(None), *conditions).order_by(pp.c.ends_at, pp.c.id))
+            .where(pp.c.ended_at.is_(None), users_db.not_deleted(), *conditions).order_by(pp.c.ends_at, pp.c.id))
 
 
 async def due_to_expire(now: datetime) -> List[Dict[str, Any]]:

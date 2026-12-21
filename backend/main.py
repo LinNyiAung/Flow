@@ -64,6 +64,7 @@ from budget_routes import router as budget_router
 from custom_insight_routes import router as custom_insight_router
 from report_routes import router as report_router
 from users_bulk_routes import router as users_bulk_router
+from deleted_users_routes import router as deleted_users_router
 from admin_routes import router as admin_router
 from feedback_routes import router as feedback_router
 from family_routes import router as family_router
@@ -96,6 +97,8 @@ from category_admin_routes import router as category_admin_router
 from money_routes import router as money_router
 from broadcast_routes import router as broadcast_router
 from currency_routes import public_router as currency_public_router
+from currency_admin_routes import router as currency_admin_router
+from family_admin_routes import router as family_admin_router
 from app_control_routes import admin_router as app_control_admin_router, public_router as app_control_public_router
 from plans import periods, quota
 from plans import store as plan_store
@@ -116,6 +119,7 @@ app.include_router(custom_insight_router)
 app.include_router(report_router)
 app.include_router(users_bulk_router)  # before admin_router: /users/export.csv would be taken by /users/{user_id}
 app.include_router(admin_router)
+app.include_router(deleted_users_router)
 app.include_router(feedback_router)
 app.include_router(family_router)
 app.include_router(moves_router)
@@ -130,6 +134,8 @@ app.include_router(plans_router)
 app.include_router(app_control_admin_router)
 app.include_router(app_control_public_router)
 app.include_router(currency_public_router)
+app.include_router(currency_admin_router)
+app.include_router(family_admin_router)
 app.include_router(text_admin_router)
 app.include_router(persona_admin_router)
 app.include_router(tunables_admin_router)

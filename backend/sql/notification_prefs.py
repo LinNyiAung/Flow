@@ -14,12 +14,14 @@ async def get(user_id: str) -> Optional[Dict[str, Any]]:
 
 
 async def get_with_suspension(user_id: str) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """(the user's preferences row or None, whether the person is suspended), in one read. An unknown user: (None, False)."""
-    row = await fetch_one(select(np, users.c.suspended_at)
+    """(the user's preferences row or None, whether the person must get no notice: suspended, or held after an admin's
+    delete), in one read. An unknown user: (None, False)."""
+    row = await fetch_one(select(np, users.c.suspended_at, users.c.deleted_at)
                           .select_from(users.outerjoin(np, np.c.user_id == users.c.id)).where(users.c.id == user_id))
     if row is None:
         return None, False
-    return (row if row["preferences"] is not None else None), row["suspended_at"] is not None
+    blocked = row["suspended_at"] is not None or row["deleted_at"] is not None
+    return (row if row["preferences"] is not None else None), blocked
 
 
 async def get_or_create(user_id: str, defaults: Dict[str, bool], now: datetime) -> Dict[str, Any]:

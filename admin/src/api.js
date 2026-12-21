@@ -398,6 +398,27 @@ export const deleteTag = (token, id) => apiRequest(`/api/admin/tags/${enc(id)}`,
 /** Replaces the person's tags. Resolves to { tags: [{ id, name, tone }] }. */
 export const setUserTags = (token, id, tagIds) => apiRequest(userPath(id, 'tags'), { token, method: 'PUT', body: { tag_ids: tagIds } });
 
+// ─── Deleting a person: a 30-day hold, then removed for good (super admin only) ────────────────────────────
+/**
+ * Holds the account for 30 days (hidden everywhere, signed out, nothing else touched). `reason` (optional, at most 200
+ * characters) goes in the JSON body, never the URL. Resolves to { deleted: true, removed_on } (an ISO instant);
+ * 404 detail {code: 'not_found'}; 409 detail {code: 'already_deleted'}; 422 for a reason that is too long.
+ */
+export const deleteUser = (token, id, reason) => {
+  const text = typeof reason === 'string' ? reason.trim() : '';
+  return apiRequest(`/api/admin/users/${enc(id)}`, text ? { token, method: 'DELETE', body: { reason: text } } : { token, method: 'DELETE' });
+};
+
+/** The held accounts, newest deletion first. Resolves to { items: [{ id, name, email, plan, deleted_at, removed_on, days_left, deleted_by: { id, name, email } | null, reason }] }. */
+export const getDeletedUsers = (token, signal) => apiRequest('/api/admin/deleted-users', { token, signal });
+
+/** Resolves to { restored: true }; 404 detail {code: 'not_found'}; 409 detail {code: 'not_deleted'}. */
+export const restoreUser = (token, id) => apiRequest(`/api/admin/deleted-users/${enc(id)}/restore`, { token, method: 'POST' });
+
+/** Removes a held account for good, now. Resolves to { removed: true }; 404 not_found; 409 detail {code: 'not_deleted' | 'confirm_mismatch'}. */
+export const removeUserNow = (token, id, confirmEmail) =>
+  apiRequest(`/api/admin/deleted-users/${enc(id)}/remove`, { token, method: 'POST', body: { confirm_email: confirmEmail } });
+
 // ─── Several people at once (write roles) ─────────────────────────────────────
 /**
  * One action on up to 100 ticked people. body: { user_ids, action: 'message' | 'give_plan' | 'extend_plan' | 'add_tag' |
@@ -484,6 +505,27 @@ export const updateCategory = (token, id, body) =>
 export const reorderCategories = (token, body) =>
   apiRequest('/api/admin/categories/order', { token, method: 'PUT', body });
 
+// ─── Currencies ───────────────────────────────────────────────────────────────
+/** Every currency, switched-off ones too, in display order: { items: [{ code, symbol, name, name_my, decimals, position, active, aliases, signup_default }] }. Moderators can read. */
+export const getAdminCurrencies = (token) => apiRequest('/api/admin/currencies', { token });
+
+/**
+ * body: { code (3 letters), symbol, name, name_my?, decimals (0-4), aliases?, active? }. Resolves to the currency (201).
+ * 409 detail {code: 'currency_exists'} or {code: 'alias_taken', alias, currency}; 422 detail {code: 'bad_aliases'} or a list.
+ */
+export const addCurrency = (token, body) => apiRequest('/api/admin/currencies', { token, method: 'POST', body });
+
+/**
+ * body: any of { symbol, name, name_my ('' clears it), aliases, active }; the code and decimals are refused (422).
+ * Resolves to the currency. 404 currency_not_found; 409 alias_taken, last_active, signup_currency; 422 no_changes, bad_value, bad_aliases.
+ */
+export const updateCurrency = (token, code, body) =>
+  apiRequest(`/api/admin/currencies/${enc(code)}`, { token, method: 'PATCH', body });
+
+/** codes: every code once, in the new order. Resolves to { items } as getAdminCurrencies. 422 detail {code: 'bad_order'}. */
+export const reorderCurrencies = (token, codes) =>
+  apiRequest('/api/admin/currencies/order', { token, method: 'PUT', body: { codes } });
+
 // ─── People search ────────────────────────────────────────────────────────────
 /**
  * Up to `limit` people whose name or email fits `query`: the same request, with the same parameter names, as the
@@ -533,3 +575,23 @@ export const scheduleBroadcast = (token, body) =>
 
 export const cancelBroadcast = (token, id) =>
   apiRequest(`/api/admin/broadcasts/${enc(id)}/cancel`, { token, method: 'POST' });
+
+// ─── Family books (read-only for every role) ──────────────────────────────────
+/** { families, members, placeholders, average_size, read_only, deleted_30d }. */
+export const getFamilyBookStats = (token) => apiRequest('/api/admin/family-books/stats', { token });
+
+/**
+ * params: { plan ('free' | 'plus' | 'pro'), search (family or owner name, never an email), skip, limit (1-100) }.
+ * Resolves to { items: [{ id, name, created_at, owner: { user_id, name, email, held } | null, plan, read_only, over_limit,
+ * members, placeholders, entries, last_entry_at }] }, newest activity first.
+ */
+export const getFamilyBooks = (token, params = {}, signal) => apiRequest('/api/admin/family-books', { token, params, signal });
+
+/**
+ * One family: { family: { id, name, created_at, currency, plan, read_only, over_limit }, owner: { user_id, held } | null,
+ * limits: { max_members, max_placeholders }, members: [{ id, display_name, kind, role, status, joined_at, left_at, user_id }],
+ * deletions: { days, total, by_type: { entry, move, goal, budget }, by_member: [{ member_id, display_name, count }] },
+ * invites: [{ id, email, status, created_at, expires_at, invited_by, linked_to }], ai_cost_month }.
+ * Deleted items are counts only. 404 detail {code: 'family_not_found'}.
+ */
+export const getFamilyBook = (token, id) => apiRequest(`/api/admin/family-books/${enc(id)}`, { token });

@@ -3,6 +3,8 @@
 // refusal appears. Kept apart from people.js: only the pop-ups and cards that act on a person need it.
 
 export const REFUSAL_TEXT = {
+  // Family books
+  family_not_found: 'That family book no longer exists.',
   // Fix it
   plan_locked: 'Their plan has no weekly insights.',
   cost_cap: 'They have reached their monthly AI cost cap.',
@@ -24,6 +26,20 @@ export const REFUSAL_TEXT = {
   tag_not_found: 'That tag no longer exists.',
   tag_exists: 'A tag with that name already exists.',
   not_author: 'Only the person who wrote it can do that.',
+  // Deleting, Recently deleted, Restore and Remove for good now
+  already_deleted: 'They were already deleted.',
+  not_deleted: 'They are not in Recently deleted any more.',
+  confirm_mismatch: 'That is not their email.',
+  // Currencies
+  currency_exists: 'A currency with that code already exists.',
+  alias_taken: 'Another currency already uses that word.',
+  last_active: 'At least one currency must stay on.',
+  signup_currency: 'New accounts start in this currency, so it stays on.',
+  currency_not_found: 'That currency no longer exists.',
+  bad_aliases: 'Words: at most 20, each at most 20 characters.',
+  no_changes: 'Nothing was changed.',
+  bad_value: 'That field can\'t be empty.',
+  bad_order: 'The list changed while you were ordering it. Reload and try again.',
 };
 
 /** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */

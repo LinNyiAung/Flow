@@ -3,7 +3,7 @@ super admin deletes. The logs say a note was added, edited or deleted, never wha
 See docs/superpowers/specs/2026-12-19-admin-step2-round-a-design.md (section 5).
 """
 from datetime import UTC, datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -47,11 +47,14 @@ async def _user(user_id: str) -> dict:
     return user
 
 
-async def _note(note_id: str) -> dict:
+async def _note(note_id: str) -> Tuple[dict, dict]:
+    """The note and its person. 404 when either is missing: a held person's notes (an admin's delete, account_hold)
+    are hidden like the person and kept as they are for a restore."""
     row = await notes_db.get(note_id)
-    if row is None:
+    person = await users_db.get_user(row["user_id"]) if row is not None else None
+    if row is None or person is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
-    return row
+    return row, person
 
 
 async def _log(admin: dict, action: str, user_id: str, note_id: str, user: Optional[dict] = None):
@@ -79,22 +82,22 @@ async def add_note(user_id: str, body: NoteBody, admin: dict = Depends(require_a
 
 @router.patch("/notes/{note_id}")
 async def edit_note(note_id: str, body: NoteBody, admin: dict = Depends(require_admin_or_super)):
-    row = await _note(note_id)
+    row, person = await _note(note_id)
     if row["admin_id"] != admin["_id"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "not_author"})
     updated = await notes_db.update_body(note_id, body.body, datetime.now(UTC))
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
-    await _log(admin, "user_note_edited", row["user_id"], note_id)
+    await _log(admin, "user_note_edited", row["user_id"], note_id, person)
     return _out(updated, admin)
 
 
 @router.delete("/notes/{note_id}")
 async def delete_note(note_id: str, admin: dict = Depends(require_admin_or_super)):
-    row = await _note(note_id)
+    row, person = await _note(note_id)
     if row["admin_id"] != admin["_id"] and admin.get("role") != "super_admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "not_author"})
     if not await notes_db.delete(note_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
-    await _log(admin, "user_note_deleted", row["user_id"], note_id)
+    await _log(admin, "user_note_deleted", row["user_id"], note_id, person)
     return {"deleted": True}

@@ -9,7 +9,8 @@ from plans.catalog import PAID_PLANS
 from sql import devices as devices_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now, user_tags, users
+from sql.tables import (admins, ai_usage, books, chat_sessions, goals, transactions, user_devices, user_plan_now,
+                        user_tags, users)
 
 _COLUMNS = {c.name for c in users.columns}
 
@@ -64,56 +65,65 @@ def not_suspended() -> ColumnElement:
     return users.c.suspended_at.is_(None)
 
 
+def not_deleted() -> ColumnElement:
+    """The account is not held after an admin's delete (users.deleted_at is NULL; see account_hold). A held account
+    is hidden everywhere: every lookup and list here adds this, unless the caller is the hold module itself
+    (include_deleted=True)."""
+    return users.c.deleted_at.is_(None)
+
+
+def _visible(include_deleted: bool) -> list:
+    return [] if include_deleted else [not_deleted()]
+
+
 HAS_DEVICE = devices_db.HAS_DEVICE  # at least one device row (sql.devices)
 
 
 # ------------------------------------------------------------------ reads
-async def get_user(user_id: str) -> Optional[Dict[str, Any]]:
-    """The user's document: the users row plus the plan fields (PLAN_FIELDS) derived from their plan periods."""
-    return row_to_doc(await fetch_one(select(*_DOC_COLUMNS).select_from(_WITH_PLAN).where(users.c.id == user_id)))
+async def get_user(user_id: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    """The user's document: the users row plus the plan fields (PLAN_FIELDS) derived from their plan periods. None
+    for a held account (not_deleted) unless `include_deleted`, which only the hold module passes."""
+    return row_to_doc(await fetch_one(select(*_DOC_COLUMNS).select_from(_WITH_PLAN)
+                                      .where(users.c.id == user_id, *_visible(include_deleted))))
 
 
-async def get_user_by_email(email: Optional[str]) -> Optional[Dict[str, Any]]:
-    """Case-insensitive (e-mails are unique on lower(email))."""
+async def get_user_by_email(email: Optional[str], *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    """Case-insensitive (e-mails are unique on lower(email)). None for a held account unless `include_deleted`
+    (only the hold module): sign-in, reset codes and invites then answer as for an unknown address."""
     normalized = (email or "").strip().lower()
     if not normalized:
         return None
     return row_to_doc(await fetch_one(select(*_DOC_COLUMNS).select_from(_WITH_PLAN)
-                                      .where(func.lower(users.c.email) == normalized)))
+                                      .where(func.lower(users.c.email) == normalized, *_visible(include_deleted))))
 
 
 async def get_user_with_book_by_email(email: Optional[str]) -> Optional[Dict[str, Any]]:
     """get_user_by_email plus `personal_book_id`, the person's personal book (None when they have none yet), in one
-    query (the per-request lookup of get_current_user)."""
+    query (the per-request lookup of get_current_user). Never a held account: its tokens stop working."""
     normalized = (email or "").strip().lower()
     if not normalized:
         return None
     stmt = (select(*_DOC_COLUMNS, books.c.id.label("personal_book_id"))
             .select_from(_WITH_PLAN.outerjoin(books, books.c.person_id == users.c.id))
-            .where(func.lower(users.c.email) == normalized))
+            .where(func.lower(users.c.email) == normalized, not_deleted()))
     return row_to_doc(await fetch_one(stmt))
 
 
 async def count_users(*conditions: ColumnElement) -> int:
-    stmt = select(func.count()).select_from(users)
-    if conditions:
-        stmt = stmt.where(*conditions)
-    return await fetch_value(stmt)
+    """How many people match the conditions; held accounts are never counted."""
+    return await fetch_value(select(func.count()).select_from(users).where(not_deleted(), *conditions))
 
 
 async def user_ids(*conditions: ColumnElement) -> List[str]:
-    stmt = select(users.c.id).order_by(users.c.created_at)
-    if conditions:
-        stmt = stmt.where(*conditions)
+    """The ids of the people matching the conditions, oldest first; never a held account."""
+    stmt = select(users.c.id).where(not_deleted(), *conditions).order_by(users.c.created_at)
     return [r["id"] for r in await fetch_all(stmt)]
 
 
 async def list_fields(columns: Iterable[str], *conditions: ColumnElement) -> List[Dict[str, Any]]:
-    """Selected columns of the users matching the conditions, as documents ("_id" + fields)."""
+    """Selected columns of the users matching the conditions, as documents ("_id" + fields); never a held account."""
     cols = [users.c.id] + [users.c[c] for c in columns if c != "id"]
-    stmt = select(*cols).order_by(users.c.created_at)
-    if conditions:
-        stmt = stmt.where(*conditions)
+    stmt = select(*cols).where(not_deleted(), *conditions).order_by(users.c.created_at)
     return rows_to_docs(await fetch_all(stmt))
 
 
@@ -124,8 +134,8 @@ def _admin_conditions(search: Optional[str], subscription_type: Optional[str], s
                       now: datetime, exact_email: bool = False, tag: Optional[str] = None) -> list:
     """The WHERE clauses of the admin users list. `search` is a literal, case-insensitive substring of the name and,
     unless `exact_email`, of the e-mail; with `exact_email` (moderators) an e-mail matches only when it equals the
-    whole search text, so the list can't be used to probe addresses."""
-    conditions: list = []
+    whole search text, so the list can't be used to probe addresses. Held accounts are never included."""
+    conditions: list = [not_deleted()]
     if status:
         conditions.append(users.c.suspended_at.is_not(None) if status == "suspended" else not_suspended())
     if search and search.strip():
@@ -255,6 +265,37 @@ async def unsuspend(user_id: str) -> bool:
     """Lift the suspension; False when the account is not suspended."""
     return await update_user(user_id, users.c.suspended_at.isnot(None), suspended_at=None, suspended_reason=None,
                              suspended_by=None) > 0
+
+
+# ------------------------------------------------------------------ the hold (an admin's delete; see account_hold)
+async def hold(user_id: str, admin_id: str, reason: Optional[str], now: datetime) -> bool:
+    """Hold the account (one conditional UPDATE): deleted_at = now, by `admin_id`, with the reason. False when it is
+    already held or does not exist."""
+    return await update_user(user_id, users.c.deleted_at.is_(None), deleted_at=now, deleted_by=admin_id,
+                             deleted_reason=reason) > 0
+
+
+async def release(user_id: str) -> bool:
+    """End the hold (clears the three columns); False when the account is not held."""
+    return await update_user(user_id, users.c.deleted_at.is_not(None), deleted_at=None, deleted_by=None,
+                             deleted_reason=None) > 0
+
+
+async def held_list(limit: int = 500) -> List[Dict[str, Any]]:
+    """Held accounts, newest deletion first: each a user document (plan fields included) plus `deleted_by_name` and
+    `deleted_by_email` of the admin who deleted (None when that admin is gone)."""
+    stmt = (select(*_DOC_COLUMNS, admins.c.name.label("deleted_by_name"), admins.c.email.label("deleted_by_email"))
+            .select_from(_WITH_PLAN.outerjoin(admins, admins.c.id == users.c.deleted_by))
+            .where(users.c.deleted_at.is_not(None))
+            .order_by(users.c.deleted_at.desc(), users.c.id).limit(limit))
+    return rows_to_docs(await fetch_all(stmt))
+
+
+async def due_for_removal(cutoff: datetime) -> List[str]:
+    """Ids of the accounts held since `cutoff` or earlier, oldest hold first."""
+    stmt = (select(users.c.id).where(users.c.deleted_at.is_not(None), users.c.deleted_at <= cutoff)
+            .order_by(users.c.deleted_at, users.c.id))
+    return [r["id"] for r in await fetch_all(stmt)]
 
 
 async def sign_out_everywhere(user_id: str) -> None:

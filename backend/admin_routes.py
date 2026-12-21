@@ -7,8 +7,8 @@ import uuid
 from datetime import datetime, timedelta, UTC
 from typing import Callable, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status, Depends, Query, Path
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request, status, Depends, Query, Path
+from pydantic import BaseModel, ConfigDict, field_validator
 from starlette.concurrency import run_in_threadpool
 
 
@@ -26,6 +26,7 @@ from admin_utils import (
     require_super_admin,
     verify_password
 )
+import account_hold
 import admin_reset
 from account_guard import is_suspended
 import custom_insights_service
@@ -49,6 +50,7 @@ from admin_models import (
     SystemStatsResponse,
     UpdateUserSubscriptionRequest,
     UserDetailResponse,
+    FamilyRef,
     UserListResponse,
     UserStatsResponse
 )
@@ -83,9 +85,9 @@ from sql import transactions as transactions_db
 from sql import trends as trends_db
 from sql import budgets as budgets_db
 from sql import books as books_db
+from sql import families as families_db
 from sql import insights as insights_db
 from sql.db import transaction
-from families import service as families_service
 from ai_usage_models import AIUsageResponse, UserAIUsageStats, AIUsageStatsResponse, AIFeatureType, AIProviderType
 from ai_usage_service import served_differs
 from config import settings
@@ -805,8 +807,22 @@ async def build_user_detail(user: dict, *, role: str) -> UserDetailResponse:
         suspension=await _suspension_info(user),
         sign_in=await _sign_in_info(user),
         fix=await _fix_info(user_id, book_id),
-        tags=(await tags_db.tags_for_users([user_id])).get(user_id, [])
+        tags=(await tags_db.tags_for_users([user_id])).get(user_id, []),
+        family=await _family_ref(user_id)
     )
+
+
+async def _family_ref(user_id: str) -> Optional[FamilyRef]:
+    """The person's active family with its member and placeholder counts, or None (in no family)."""
+    me = await families_db.active_membership(user_id)
+    if me is None:
+        return None
+    family = await families_db.get_family(me["family_id"])
+    if family is None:
+        return None
+    return FamilyRef(id=family["id"], name=family["name"], role=me["role"] or "member",
+                     members=await families_db.count_active(family["id"], "account"),
+                     placeholders=await families_db.count_active(family["id"], "placeholder"))
 
 
 REGENERATE_EVERY = timedelta(hours=24)  # one "write this week's insight again" per person per day
@@ -896,7 +912,11 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
     try:
         async with transaction():
             await users_db.lock_user(user_id)
-            before = await users_db.get_user(user_id) or user
+            before = await users_db.get_user(user_id)
+            if before is None:
+                # Deleted, or held by an admin's delete (account_hold), since the caller read them: never write a
+                # plan or a payment for an account that is gone or held.
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
             if guard is not None:
                 guard(before)  # may raise (an HTTPException): the person's plan as it is under the lock, nothing changed
             # A pending upgrade request for this plan (or a lower one) is answered by this change. That includes a
@@ -916,9 +936,9 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
                     user_id, plan, expires_at, now, admin["_id"], source="request" if upgrade_request_id else "admin",
                     upgrade_request_id=upgrade_request_id, payment_id=payment["id"] if payment else None)
     except IntegrityError:
-        # The person was deleted while the admin was saving: lock_user found no row, so the payment or plan_periods
-        # insert broke its foreign key to users. (The user row lock rules out two writers opening a period at once.)
-        # The whole change, payment included, was rolled back.
+        # Kept as a safety net: a person deleted while the admin was saving is answered 404 above (the re-read under
+        # the lock finds no row); should an insert still break its foreign key to users, the whole change, payment
+        # included, was rolled back. (The user row lock rules out two writers opening a period at once.)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="This person's plan was changed at the same moment. Reload and try again.")
 
@@ -1104,41 +1124,54 @@ async def reset_user_usage(
     return {"message": "User usage reset successfully"}
 
 
+DELETE_REASON_MAX = 200  # users.deleted_reason (ck_users_deleted_reason_len)
+
+
+class DeleteUserBody(BaseModel):
+    """The optional body of an admin's delete: why (kept with the hold, shown in Recently deleted). Trimmed; blank is
+    no reason; over DELETE_REASON_MAX characters is 422."""
+    model_config = ConfigDict(extra="forbid")
+    reason: Optional[str] = None
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, v: Optional[str]) -> Optional[str]:
+        v = v.strip() if v is not None else None
+        if v and len(v) > DELETE_REASON_MAX:
+            raise ValueError(f"A reason is at most {DELETE_REASON_MAX} characters")
+        return v or None
+
+
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: str = Path(...),
+    body: Optional[DeleteUserBody] = Body(None),
     current_admin: dict = Depends(require_super_admin)
 ):
-    """Delete user and all associated data (super admin only)"""
+    """Delete a person (super admin only): the account is held for account_hold.HOLD_DAYS (hidden everywhere, every
+    session ended, devices forgotten, nothing else touched), then removed for good. Restore or remove it now from
+    Recently deleted (deleted_users_routes). The reason goes in the JSON body, never the URL."""
     user = await users_db.get_user(user_id)
-
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
+    reason = body.reason if body is not None else None
+    removal = await account_hold.hold_account(current_admin, user_id, reason)
 
-    # Every table cascades from users (ON DELETE CASCADE). The family steps (become former, hand over ownership,
-    # or delete a family left with nobody) run in the same transaction, so both happen or neither.
-    async with transaction():
-        handover = await families_service.before_account_delete(user_id)
-        if await users_db.delete_user(user_id) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to delete user"
-            )
-    await families_service.announce_new_owner(handover)
-
+    details = f"Hidden for {account_hold.HOLD_DAYS} days; removed for good on {account_hold.yangon_day(removal)} (Yangon)"
+    if reason:
+        details += f"; reason: {reason}"
     await log_admin_action(
         admin_id=current_admin["_id"],
         admin_email=current_admin["email"],
-        action="deleted_user",
+        action="user_held",  # not "deleted_user": older rows with that name were permanent deletes
         target_user_id=user_id,
         target_user_email=user["email"],
-        details="Deleted user and all associated data"
+        details=details,
     )
-
-    return {"message": "User deleted successfully"}
+    return {"deleted": True, "removed_on": removal.isoformat()}
 
 
 # ==================== STATISTICS ====================

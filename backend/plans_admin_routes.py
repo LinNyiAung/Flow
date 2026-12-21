@@ -256,23 +256,25 @@ async def list_upgrade_requests(
 
 async def _handle(request_id: str, new_status: str, action: str, current_admin: dict) -> dict:
     request = await requests_db.get(request_id)
-    if not request:
+    # The person is read first: a held person's request (an admin's delete, account_hold) is hidden like the person,
+    # and stays pending so it comes back on a restore.
+    user = await users_db.get_user(request["user_id"]) if request else None
+    if not request or not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upgrade request not found")
     row = await requests_db.mark(request_id, new_status, current_admin["_id"], datetime.now(UTC))
     if row is None:  # handled in the meantime, or already handled
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This request has already been handled")
-    user = await users_db.get_user(request["user_id"])
     await log_admin_action(
         admin_id=current_admin["_id"],
         admin_email=current_admin["email"],
         action=action,
         target_user_id=request["user_id"],
-        target_user_email=user["email"] if user else None,
+        target_user_email=user["email"],
         details=f"Upgrade request for {request['plan']}: {new_status}",
     )
     # A dismissal is the one answer the user is not otherwise shown (an admin plan change tells them itself; "done" is
     # bookkeeping), so tell them. Never fails the call.
-    if new_status == "dismissed" and user:
+    if new_status == "dismissed":
         await notify_upgrade_request_declined(user, request["plan"])
     return {"id": row["_id"], "status": row["status"], "handled_at": row["handled_at"].isoformat()}
 

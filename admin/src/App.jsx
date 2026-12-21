@@ -37,6 +37,9 @@ const PlansSettings = lazy(() => import('./PlansSettings'));
 const Money = lazy(() => import('./Money'));
 const Admins = lazy(() => import('./Admins'));
 const AdminLogs = lazy(() => import('./AdminLogs'));
+const RecentlyDeleted = lazy(() => import('./RecentlyDeleted'));
+const FamilyBooks = lazy(() => import('./FamilyBooks'));
+const Currencies = lazy(() => import('./Currencies'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -156,6 +159,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [searchQuery, setSearchQuery] = useState('');
   const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '', tag: '' });
   const [selectedUser, setSelectedUser] = useState(null);
+  const [familyId, setFamilyId] = useState(null);         // inside the Family books tab: the open family, or null for the list
+  const [usersView, setUsersView] = useState('list');     // inside the Users tab: 'list' or 'deleted' (Recently deleted, super admin)
   const scrollBack = useRef(null);                        // where the list was scrolled to when a person opened
   const [menuOpen, setMenuOpen] = useState(false);       // the phone menu
   const [searchOpen, setSearchOpen] = useState(false);    // Ctrl K search
@@ -336,6 +341,18 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     }
     setActiveTab(tabId);
     setSelectedUser(null);
+    setUsersView('list');
+    setFamilyId(null);
+    setMenuOpen(false);
+  };
+  // A person's page links to their family: switch to Family books with that family open.
+  const openFamily = (id) => {
+    scrollBack.current = null;
+    window.scrollTo(0, 0);
+    setSelectedUser(null);
+    setUsersView('list');
+    setFamilyId(id);
+    setActiveTab('family-books');
     setMenuOpen(false);
   };
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -368,9 +385,14 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     else if (scrollBack.current === null) scrollBack.current = window.scrollY;
     window.scrollTo(0, 0);
     setSelectedUser(user);
+    setUsersView('list');
     setActiveTab(from);
     setMenuOpen(false);
   };
+
+  // Users › Recently deleted (super admin): back to the list reloads it, so a restored person is on it again.
+  const openDeleted = () => { window.scrollTo(0, 0); scrollBack.current = null; setUsersView('deleted'); };
+  const closeDeleted = () => { window.scrollTo(0, 0); setUsersView('list'); reload(); };
 
   // The list row has no detail fields (devices, budgets...): show it at once, then fill in the detail.
   const openUser = async (user) => {
@@ -424,7 +446,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         <div className="max-w-[1240px]">
         {/* Moderators: one blue note above every page (Settings is theirs to change, so it has none). */}
         {!writable && activeTab !== 'settings' && <NoteBar className="mb-6" />}
-        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}`} onGoHome={() => handleNavClick('overview')}>
+        <ErrorBoundary resetKey={`${activeTab}|${selectedUser?.id ?? ''}|${usersView}|${familyId ?? ''}`} onGoHome={() => handleNavClick('overview')}>
 
         {tabError && !selectedUser && (
           <div className="mb-6"><ErrorState title={tabError} onRetry={reload} /></div>
@@ -455,6 +477,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
 
@@ -463,6 +486,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
         {/* Plans Tab */}
         {activeTab === 'plans' && <Suspense fallback={<PageLoading />}><PlansSettings token={token} adminRole={admin.role} /></Suspense>}
+        {activeTab === 'currencies' && <Suspense fallback={<PageLoading />}><Currencies token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} />}
         {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} />}
         {activeTab === 'categories' && <Categories token={token} adminRole={admin.role} />}
@@ -481,6 +505,26 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
+        )}
+
+        {/* Family books Tab (read-only) */}
+        {/* It stays mounted (hidden) while the owner opened from it is shown, so its filter, search and loaded rows are kept. */}
+        {activeTab === 'family-books' && (
+          <div className={selectedUser ? 'hidden' : undefined}>
+            <Suspense fallback={<PageLoading />}>
+              <FamilyBooks token={token} familyId={familyId} onOpenFamily={(id) => { window.scrollTo(0, 0); setFamilyId(id); }} onCloseFamily={() => { window.scrollTo(0, 0); setFamilyId(null); }}
+                onOpenUser={(id) => openUserById(id, 'family-books')} refreshSignal={refreshKey} />
+            </Suspense>
+          </div>
+        )}
+        {activeTab === 'family-books' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role} backLabel="Family books"
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
 
@@ -493,10 +537,17 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             onClose={() => setSelectedUser(null)}
             onListChanged={reload}
             onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
             onDeleted={() => { reload(); setSelectedUser(null); }} />
         )}
-        {activeTab === 'users' && !selectedUser && (
+        {activeTab === 'users' && !selectedUser && isSuper && usersView === 'deleted' && (
+          <Suspense fallback={<PageLoading />}>
+            <RecentlyDeleted token={token} onBack={closeDeleted} />
+          </Suspense>
+        )}
+        {activeTab === 'users' && !selectedUser && !(isSuper && usersView === 'deleted') && (
           <UsersList
+            onOpenDeleted={isSuper ? openDeleted : undefined}
             loading={usersLoading} tabError={tabError}
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
             searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}

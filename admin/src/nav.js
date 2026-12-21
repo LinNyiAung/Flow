@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, ArrowUpCircle, MessageSquare, Send, SlidersHorizontal, Smartphone, Layers, Tags,
-  Languages, Gauge, Smile, Bot, Zap, Wallet, Shield, Activity, Settings,
+  Languages, Gauge, Smile, Bot, Zap, Wallet, Shield, Activity, Settings, Coins, UsersRound,
 } from 'lucide-react';
 import { isSuperAdmin } from './api';
 
@@ -13,6 +13,7 @@ export const NAV_GROUPS = [
     items: [
       { id: 'users', label: 'Users', icon: Users },
       { id: 'upgrade-requests', label: 'Upgrade requests', icon: ArrowUpCircle },
+      { id: 'family-books', label: 'Family books', icon: UsersRound },
       { id: 'feedback', label: 'Feedback', icon: MessageSquare },
     ],
   },
@@ -23,6 +24,7 @@ export const NAV_GROUPS = [
       { id: 'app-control', label: 'App control', icon: SlidersHorizontal },
       { id: 'app-versions', label: 'App versions', icon: Smartphone },
       { id: 'plans', label: 'Plans', icon: Layers },
+      { id: 'currencies', label: 'Currencies', icon: Coins },
       { id: 'categories', label: 'Categories', icon: Tags },
       { id: 'texts', label: 'Texts', icon: Languages },
       { id: 'numbers', label: 'Numbers & times', icon: Gauge },

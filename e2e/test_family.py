@@ -3143,7 +3143,12 @@ def section_account_deletion():
         return c.request("DELETE", "/api/auth/delete-account", headers=u["h"], json={"password": "secret123"})
 
     def admin_delete(u):
-        return c.delete(f"/api/admin/users/{u['id']}", headers=SUP)
+        # An admin's delete holds the account (Round B); the family steps run when it is removed for good, here at
+        # once through Recently deleted's "Remove for good now".
+        r = c.delete(f"/api/admin/users/{u['id']}", headers=SUP)
+        if r.status_code != 200:
+            return r
+        return c.post(f"/api/admin/deleted-users/{u['id']}/remove", headers=SUP, json={"confirm_email": u["email"]})
 
     def rows(fid):
         return {m["id"]: m for m in db.sql("SELECT * FROM family_members WHERE family_id = %s", fid)}

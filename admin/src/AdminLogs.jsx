@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Activity, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { getAdminLogs, getAdminLogFilters, errorMessage } from './api';
 import { fmtClockSeconds, fmtTime } from './yangonTime';
-import { actionName, actionTone, groupByDay } from './activityShared';
+import { actionName, actionTone, actorText, groupByDay, isSystemActor } from './activityShared';
 import { emailInitials } from './people';
 import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, ReloadButton, SelectField, Skeleton, cx, inputClass } from './kit';
 
@@ -108,7 +108,7 @@ const AdminLogs = ({ token }) => {
           </SelectField>
           <SelectField label="Admin" value={adminEmail} onChange={changeFilter(setAdminEmail)} className="flex-1 basis-[160px]">
             <option value="">All admins</option>
-            {filters.admin_emails.map((a) => <option key={a} value={a}>{a}</option>)}
+            {filters.admin_emails.map((a) => <option key={a} value={a}>{actorText({ admin_email: a })}</option>)}
           </SelectField>
           <div className="relative flex-[2] basis-[220px] min-w-0">
             <Search size={17} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
@@ -149,9 +149,9 @@ const AdminLogs = ({ token }) => {
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <b className="text-sm text-ink break-all">{log.admin_email}</b>
+                          <b className="text-sm text-ink break-all">{actorText(log)}</b>
                           <Badge tone={actionTone(log.action)}>{actionName(log.action)}</Badge>
-                          {!log.admin_id && <Badge tone="gold">not an admin</Badge>}
+                          {!log.admin_id && !isSystemActor(log) && <Badge tone="gold">not an admin</Badge>}
                           <span title={fmtClockSeconds(log.timestamp)} className="sm:hidden text-xs font-semibold text-muted tabular-nums">{fmtTime(log.timestamp)}</span>
                         </div>
                         {log.target_user_email && <div className="mt-1 text-sm text-body break-all">on {log.target_user_email}</div>}

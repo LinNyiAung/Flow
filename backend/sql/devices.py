@@ -92,10 +92,12 @@ async def claim_sign_in_reminders(now: datetime) -> List[dict]:
     """Claims the sign-in reminders due at `now`: the devices whose sign-in has expired and that have not been
     reminded. Each is stamped in the same statement that returns it, so two runs never claim the same device (a crash
     after the claim loses that reminder rather than sending it twice). Returns {token, user_id, language} rows;
-    language is the person's, "en" when they have none.
+    language is the person's, "en" when they have none. A held account's devices (sql.users.not_deleted; the hold
+    also forgets them) are never claimed.
     """
     stmt = (update(d).values(sign_in_reminder_sent_at=now)
-            .where(d.c.user_id == users.c.id, d.c.session_expires_at <= now, d.c.sign_in_reminder_sent_at.is_(None))
+            .where(d.c.user_id == users.c.id, users.c.deleted_at.is_(None), d.c.session_expires_at <= now,
+                   d.c.sign_in_reminder_sent_at.is_(None))
             .returning(d.c.token, d.c.user_id, users.c.language))
     async with transaction():
         rows = await fetch_all(stmt)

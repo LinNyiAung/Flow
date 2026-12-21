@@ -11,8 +11,8 @@ describe('roleText', () => {
 });
 
 const TAB_IDS = [
-  'overview', 'users', 'upgrade-requests', 'feedback', 'broadcast', 'app-control', 'app-versions', 'plans',
-  'categories', 'texts', 'numbers', 'ko-toe-pwar', 'ai', 'ai-usage', 'money', 'admins', 'logs', 'settings',
+  'overview', 'users', 'upgrade-requests', 'family-books', 'feedback', 'broadcast', 'app-control', 'app-versions', 'plans',
+  'currencies', 'categories', 'texts', 'numbers', 'ko-toe-pwar', 'ai', 'ai-usage', 'money', 'admins', 'logs', 'settings',
 ];
 const OWNER_IDS = ['money', 'admins', 'logs'];
 const idsOf = (groups) => groups.flatMap((g) => g.items.map((i) => i.id));
@@ -27,8 +27,8 @@ describe('NAV_GROUPS', () => {
     expect(NAV_GROUPS.map((g) => g.title)).toEqual(['', 'People', 'Messaging', 'App', 'AI', 'Owner']);
     const labels = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label));
     expect(labels).toEqual([
-      'Overview', 'Users', 'Upgrade requests', 'Feedback', 'Broadcast', 'App control', 'App versions', 'Plans',
-      'Categories', 'Texts', 'Numbers & times', 'Ko Toe Pwar', 'AI providers', 'AI usage & costs', 'Money', 'Admins',
+      'Overview', 'Users', 'Upgrade requests', 'Family books', 'Feedback', 'Broadcast', 'App control', 'App versions', 'Plans',
+      'Currencies', 'Categories', 'Texts', 'Numbers & times', 'Ko Toe Pwar', 'AI providers', 'AI usage & costs', 'Money', 'Admins',
       'Activity log',
     ]);
   });
