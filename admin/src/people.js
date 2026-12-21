@@ -82,7 +82,7 @@ export const EXPORT_COLUMNS = [
 /** The filters the list, the count and the CSV all read, as query params (empty ones left out). */
 export const listFilterParams = (f = {}) => {
   const out = {};
-  ['search', 'subscription_type', 'status', 'tag'].forEach((key) => {
+  ['search', 'subscription_type', 'status', 'tag', 'group'].forEach((key) => {
     const value = typeof f[key] === 'string' ? f[key].trim() : f[key];
     if (value) out[key] = value;
   });
@@ -148,9 +148,9 @@ const PLAN_NAMES = { free: 'Free', plus: 'Plus', pro: 'Pro' };
 
 /**
  * What the list is filtered by, as lines for the export pop-up: ['Search: "ko"', 'Plan: Plus', 'Suspended only',
- * 'Tag: VIP']. `tagsById` maps a tag id to { name }. No filters gives [] (the pop-up then says "No filters: everyone").
+ * 'Tag: VIP', 'Saved group: Plus soon']. `tagsById` maps a tag id to { name }; `groupNames` maps a group id to its name. No filters gives [] (the pop-up then says "No filters: everyone").
  */
-export const exportFilterLines = (filters = {}, tagsById = {}) => {
+export const exportFilterLines = (filters = {}, tagsById = {}, groupNames = {}) => {
   const f = listFilterParams(filters);
   const lines = [];
   if (f.search) lines.push(`Search: "${f.search}"`);
@@ -158,6 +158,7 @@ export const exportFilterLines = (filters = {}, tagsById = {}) => {
   if (f.status === 'suspended') lines.push('Suspended only');
   else if (f.status === 'active') lines.push('Not suspended only');
   if (f.tag) lines.push(`Tag: ${tagsById[f.tag]?.name || f.tag}`);
+  if (f.group) lines.push(`Saved group: ${groupNames[f.group] || 'Deleted group'}`);
   return lines;
 };
 

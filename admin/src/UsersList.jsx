@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, RotateCcw, Search, Users } from 'lucide-react';
-import { getTags } from './api';
+import { getGroups, getTags } from './api';
 import { planLabel, PLAN_TONE } from './planLabels';
 import { fmtCount, fmtUsd } from './numbers';
 import { fmtDay, fmtRelativeDay } from './yangonTime';
@@ -109,7 +109,7 @@ const linkFocus = 'focus-visible:outline focus-visible:outline-2 focus-visible:o
 export default function UsersList({
   token, loading, tabError, users, hasMore, loadingMore, onLoadMore, pageSize,
   searchQuery, onSearchQuery, onSearchNow, appliedSearch,
-  plan, status, tag, sort, onFilters, writable,
+  plan, status, tag, group, sort, onFilters, writable,
   total, filtered, onReload, onClearFilters, onOpenUser, onOpenDeleted,
 }) {
   const notify = useNotify();
@@ -123,9 +123,18 @@ export default function UsersList({
     return () => { cancelled = true; };
   }, [token]);
 
+  // The saved groups (for the Group filter and the export pop-up). A failure leaves only "Any group".
+  const [groups, setGroups] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    getGroups(token).then((data) => { if (!cancelled) setGroups(data?.items ?? []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [token]);
+  const groupNames = useMemo(() => Object.fromEntries(groups.map((g) => [g.id, g.name])), [groups]);
+
   // Ticked people (write roles). The ticks belong to the list they were made on: they are dropped when the search or
   // a filter changes, and only people still on screen count (a reload can drop rows).
-  const listKey = `${appliedSearch}|${plan}|${status}|${tag}|${sort}`;
+  const listKey = `${appliedSearch}|${plan}|${status}|${tag}|${group}|${sort}`;
   const [ticks, setTicks] = useState({ key: listKey, ids: [] });
   const onScreen = useMemo(() => new Set(users.map((u) => u.id)), [users]);
   const selectedIds = useMemo(
@@ -230,6 +239,11 @@ export default function UsersList({
               <FilterSelect label="Tag" value={tag} onChange={(e) => onFilters({ tag: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[150px]">
                 <option value="">Any tag</option>
                 {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </FilterSelect>
+              <FilterSelect label="Group" value={group} onChange={(e) => onFilters({ group: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[170px]">
+                <option value="">Any group</option>
+                {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                {group && !groupNames[group] && <option value={group}>Saved group</option>}
               </FilterSelect>
               <FilterSelect label="Sort" value={sort} onChange={(e) => onFilters({ sort: e.target.value })} className="flex-1 basis-[130px] md:flex-none md:w-[190px]">
                 <option value="newest">Newest joined</option>
@@ -423,9 +437,10 @@ export default function UsersList({
         <Suspense fallback={<ExportLoading />}>
           <ExportDialog
             token={token}
-            filters={{ search: appliedSearch, subscription_type: plan, status, tag }}
+            filters={{ search: appliedSearch, subscription_type: plan, status, tag, group }}
             sort={sort}
             tags={tags}
+            groupNames={groupNames}
             onClose={() => setExporting(false)}
           />
         </Suspense>

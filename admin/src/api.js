@@ -550,7 +550,26 @@ export const removeUserNow = (token, id, confirmEmail) =>
  */
 export const bulkUsers = (token, body) => apiRequest('/api/admin/users/bulk', { token, method: 'POST', body });
 
-/** How many people match the list's filters (search, subscription_type, status, tag). Resolves to { count }. */
+// ─── Saved groups ─────────────────────────────────────────────────────────────
+/**
+ * Every group with its count now (moderators and up): { items: [{ id, name, rules: [{ field, op, value }], count,
+ * last_used_at, created_by_name, updated_at, scheduled_broadcasts }] }. `count` is everyone who matches, suspended people
+ * too, exactly as the Users list filtered by the group.
+ */
+export const getGroups = (token, signal) => apiRequest('/api/admin/groups', { token, signal });
+/** Admins only. body: { name, rules }. Resolves to the group as the list shows it. 409 `group_exists` / `too_many_groups`, 422 `invalid_rules` {code, message}. */
+export const createGroup = (token, body) => apiRequest('/api/admin/groups', { token, method: 'POST', body });
+/** Admins only. body: { name, rules }. Resolves to the group. 404 `group_not_found`, plus the refusals of createGroup. */
+export const updateGroup = (token, id, body) => apiRequest(`/api/admin/groups/${enc(id)}`, { token, method: 'PUT', body });
+/** Admins only. Resolves to { deleted: true }; a broadcast already scheduled with it keeps its copy of the rules. 404 `group_not_found`. */
+export const deleteGroup = (token, id) => apiRequest(`/api/admin/groups/${enc(id)}`, { token, method: 'DELETE' });
+/** Admins only. The rules as they are typed: { count (as the Users list), sample: [{ id, name, email }] } (the 20 newest; emails masked by the server's rules). 422 `invalid_rules`. */
+export const previewGroup = (token, rules, signal) =>
+  apiRequest('/api/admin/groups/preview', { token, method: 'POST', body: { rules }, signal });
+/** Moderators and up. Who a broadcast to the saved group would reach now: { count, with_push }, suspended people left out. 404 `group_not_found`. */
+export const getGroupCount = (token, id, signal) => apiRequest(`/api/admin/groups/${enc(id)}/count`, { token, signal });
+
+/** How many people match the list's filters (search, subscription_type, status, tag, group). Resolves to { count }. */
 export const countUsers = (token, params, signal) => apiRequest('/api/admin/users/count', { token, params, signal });
 
 /**
