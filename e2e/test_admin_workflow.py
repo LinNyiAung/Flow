@@ -3727,6 +3727,7 @@ def _sch_start_fails(c, sh, s_id, ctx):
 def _sch_missed_endnow_done(c, sh, a_h, mod_h, s_id, a_id, ctx):
     """Missed (end passed before the start), End now with a hand edit kept and named, no last day -> done."""
     far = datetime.now(UTC) + timedelta(days=1)
+    missed0 = len(_logs(s_id, "plan_schedule_missed"))  # the waited-then-missed one of _sch_waits is already there
     before = _plan_value(c, sh, "free", "limits", "insight_custom")
     r = _sched_post(c, sh, lambda b: b["plans"]["free"].update(cost_cap_usd=round(b["plans"]["free"]["cost_cap_usd"]
                                                                                    + 0.5, 2)),
@@ -3739,7 +3740,7 @@ def _sch_missed_endnow_done(c, sh, a_h, mod_h, s_id, a_id, ctx):
     check(row.get("status") == "missed" and row.get("before") is None and row.get("finished_at") is not None
           and _plan_value(c, sh, "free", "cost_cap_usd") == cap and not _sched_changes(m),
           "schedules: past its end before it started -> missed, nothing changed", str(row.get("status")))
-    check(len(_logs(s_id, "plan_schedule_missed")) == 1, "schedules: logged plan_schedule_missed")
+    check(len(_logs(s_id, "plan_schedule_missed")) == missed0 + 1, "schedules: logged plan_schedule_missed")
 
     # End now, as an admin, on a running limits-only schedule; one of its fields was changed by hand meanwhile
     start = (datetime.now(UTC) + timedelta(minutes=2)).astimezone(YANGON)
