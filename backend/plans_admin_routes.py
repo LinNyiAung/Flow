@@ -134,7 +134,7 @@ async def put_plans(body: PlansBody, current_admin: dict = Depends(require_admin
     `owner_contact` is sent, and every plan's prices when any plan sends a price field, and the family limits any plan
     sends) -> the GET shape plus change_id (null when nothing changed). 409 changed_since for a stale base_change_id;
     422 carries the validation message. Logged plans_update when something changed."""
-    after, row = await settings_changes_service.save_plans(
+    after, row, head = await settings_changes_service.save_plans(
         lambda stored: _after_of(body, stored), current_admin, base_change_id=body.base_change_id,
         check_base="base_change_id" in body.model_fields_set)
     if row is not None:
@@ -144,7 +144,6 @@ async def put_plans(body: PlansBody, current_admin: dict = Depends(require_admin
             action="plans_update",
             details=row["summary"],
         )
-    head = row["id"] if row is not None else await settings_changes_service.head_id("plans")
     return {**after, "head_change_id": head, "change_id": row["id"] if row is not None else None}
 
 

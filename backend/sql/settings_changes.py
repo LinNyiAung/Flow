@@ -53,8 +53,8 @@ async def get(change_id: str) -> Optional[Dict[str, Any]]:
 
 
 async def list_changes(areas: Sequence[str], skip: int, limit: int) -> Tuple[List[Dict[str, Any]], int]:
-    """(a page of the areas' changes, newest first, each with admin_name and undone_by {id, admin_name, created_at} --
-    the newest change that undid it -- or None; how many there are in all)."""
+    """(a page of the areas' changes, newest first, each with admin_name and undone_by {id, admin_name (None when that
+    admin is gone), admin_email, created_at} -- the newest change that undid it -- or None; how many in all)."""
     rows = await fetch_all(_newest_first(_with_name().where(sc.c.area.in_(list(areas)))).offset(skip).limit(limit))
     total = int(await fetch_value(select(func.count()).select_from(sc).where(sc.c.area.in_(list(areas)))) or 0)
     ids = [r["id"] for r in rows]
@@ -64,16 +64,17 @@ async def list_changes(areas: Sequence[str], skip: int, limit: int) -> Tuple[Lis
             select(sc.c.id, sc.c.undoes_id, sc.c.created_at, sc.c.admin_email, admins.c.name.label("admin_name"))
             .select_from(sc.outerjoin(admins, admins.c.id == sc.c.admin_id)).where(sc.c.undoes_id.in_(ids))))
         for u in undos:
-            undone.setdefault(u["undoes_id"], {"id": u["id"], "admin_name": u["admin_name"] or u["admin_email"],
-                                               "created_at": u["created_at"]})
+            undone.setdefault(u["undoes_id"], {"id": u["id"], "admin_name": u["admin_name"],
+                                               "admin_email": u["admin_email"], "created_at": u["created_at"]})
     for r in rows:
         r["undone_by"] = undone.get(r["id"])
     return rows, total
 
 
 async def later_touching(area: str, after_created_at: datetime, keys: Iterable[str]) -> Dict[str, Dict[str, Any]]:
-    """For each key, the newest change of the area made after `after_created_at` that touched it: {key: {changed_by
-    (the admin's name, else their email), changed_at}}; a key no later row touched is left out (ruling 32)."""
+    """For each key, the newest change of the area made after `after_created_at` that touched it: {key:
+    {changed_by_name (None when that admin is gone), changed_by_email, changed_at}}; a key no later row touched is left
+    out (ruling 32)."""
     wanted = set(keys)
     out: Dict[str, Dict[str, Any]] = {}
     rows = await fetch_all(_newest_first(_with_name().where(sc.c.area == area, sc.c.created_at > after_created_at)))
@@ -81,7 +82,8 @@ async def later_touching(area: str, after_created_at: datetime, keys: Iterable[s
         for it in row["items"] or []:
             key = it.get("key")
             if key in wanted and key not in out:
-                out[key] = {"changed_by": row["admin_name"] or row["admin_email"], "changed_at": row["created_at"]}
+                out[key] = {"changed_by_name": row["admin_name"], "changed_by_email": row["admin_email"],
+                            "changed_at": row["created_at"]}
         if len(out) == len(wanted):
             break
     return out

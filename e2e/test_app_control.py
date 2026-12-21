@@ -253,6 +253,7 @@ def section_admin_api():
         _restore(original)
         if made:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", made)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", made)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", made)
     check(_stored() == original, "admin_api: the stored document is back as it was")
 
@@ -526,6 +527,7 @@ def section_switches():
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "switches: the stored document is back as it was")
 
@@ -617,6 +619,7 @@ def section_announcements():
         _restore(original)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "announcements: the stored document is back as it was")
 
@@ -734,6 +737,7 @@ def section_config():
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "config: the stored document is back as it was")
 
@@ -806,6 +810,7 @@ def section_maintenance():
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "maintenance: the stored document is back as it was")
     try:

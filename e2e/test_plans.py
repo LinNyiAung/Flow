@@ -1000,6 +1000,8 @@ async def plans_checks():
         await plans_upgrade_request_checks.run(sys.modules[__name__])  # plan polish: upgrade requests; admin list shows the effective plan
         await plans_custom_insight_checks.run(sys.modules[__name__])  # custom insights: quota feature, table and data layer
     finally:
+        # The change history rows the suite's own admins wrote (every admin here comes from make_admins: t2plans-...).
+        __import__("pgcompat").get_db().sql("DELETE FROM settings_changes WHERE admin_email LIKE %s", "t2plans-%")
         await dispose_engine()
 
 

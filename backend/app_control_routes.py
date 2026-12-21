@@ -72,13 +72,12 @@ async def put_app_control(body: SettingsBody, current_admin: dict = Depends(requ
     """Replace the settings document -> the document plus change_id (null when nothing changed) and head_change_id.
     409 changed_since for a stale base_change_id; 422 with the validation message. Logged app_control_update when
     something changed."""
-    after, row = await settings_changes_service.save_app_control(
+    after, row, head = await settings_changes_service.save_app_control(
         body.model_dump(exclude={"base_change_id"}), current_admin, base_change_id=body.base_change_id,
         check_base="base_change_id" in body.model_fields_set)
     if row is not None:
         await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
                                action="app_control_update", details=row["summary"])
-    head = row["id"] if row is not None else await settings_changes_service.head_id("app_control")
     return {**after, "change_id": row["id"] if row is not None else None, "head_change_id": head}
 
 
@@ -124,7 +123,7 @@ async def list_announcements(current_admin: dict = Depends(require_moderator_or_
 
 
 # Create, update and delete go through the change history (area announcements): each answer adds change_id (null when
-# an update changed nothing). 422 carries app_control.validate_announcement's message.
+# an update changed nothing; then nothing is logged either). 422 carries app_control.validate_announcement's message.
 
 @admin_router.post("/announcements")
 async def create_announcement(body: AnnouncementBody, current_admin: dict = Depends(require_admin_or_super)):
@@ -139,8 +138,9 @@ async def update_announcement(body: AnnouncementBody, announcement_id: str = Pat
                               current_admin: dict = Depends(require_admin_or_super)):
     row, change = await settings_changes_service.save_announcement("update", announcement_id, body.model_dump(),
                                                                    current_admin)
-    await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
-                           action="announcement_update", details=settings_history.announcement_summary(row))
+    if change is not None:  # an update that changes nothing writes nothing and logs nothing
+        await log_admin_action(admin_id=current_admin["_id"], admin_email=current_admin["email"],
+                               action="announcement_update", details=settings_history.announcement_summary(row))
     return {**row, "change_id": _change_id(change)}
 
 

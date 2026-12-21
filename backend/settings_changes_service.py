@@ -17,7 +17,7 @@ from fastapi import HTTPException, status
 
 import app_control
 import settings_history as hist
-from admin_utils import WRITE_ROLES, log_admin_action
+from admin_utils import WRITE_ROLES, email_for, log_admin_action
 from plans import store
 from sql import app_control as app_control_db
 from sql import settings_changes as changes_db
@@ -77,25 +77,37 @@ def _yangon_hm(at: datetime) -> str:
     return f"{t.hour}:{t.minute:02d}"
 
 
-async def _check_base(area: str, base_change_id: Optional[str], check_base: bool) -> None:
+def _stale(area: str, head: Mapping) -> HTTPException:
     """R17: a save from a page opened before the area's newest change is refused (409 changed_since)."""
-    if not check_base:
-        return
-    head = await changes_db.head(area)
-    if head is not None and head["id"] != base_change_id:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
-            "code": "changed_since",
-            "message": f"Someone saved {AREA_LABELS[area]} since you opened it ({_who(head)}, "
-                       f"{_yangon_hm(head['created_at'])}). Reload to see it, then make your change again."})
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+        "code": "changed_since",
+        "message": f"Someone saved {AREA_LABELS[area]} since you opened it ({_who(head)}, "
+                   f"{_yangon_hm(head['created_at'])}). Reload to see it, then make your change again."})
 
 
-async def _refuse_if_changed(change: Mapping, current: Mapping[str, Any]) -> None:
+def _admin_label(name: Optional[str], email: Optional[str], role: Optional[str]) -> Optional[str]:
+    """An admin's name, else their email as `role` may see it (masked for a moderator)."""
+    return name or email_for(role, email)
+
+
+def has_price(items: Sequence[Mapping]) -> bool:
+    """Whether a change touches a plan price (undoing it needs a super admin, like scheduling one: ruling 36)."""
+    return any(it["key"].endswith((".price_monthly_mmk", ".price_yearly_mmk")) for it in items or ())
+
+
+def _may_undo(role: Optional[str], items: Sequence[Mapping]) -> bool:
+    return role == "super_admin" if has_price(items) else role in WRITE_ROLES
+
+
+async def _refuse_if_changed(change: Mapping, current: Mapping[str, Any], role: Optional[str]) -> None:
     """R16: undo only while every field still holds what the change set; else 409 with the fields (ruling 32)."""
     keys = hist.still_holds(change["items"], current)
     if not keys:
         return
     later = await changes_db.later_touching(change["area"], change["created_at"], keys)
-    fields = [{"key": k, "now": current.get(k), "changed_by": later.get(k, {}).get("changed_by"),
+    fields = [{"key": k, "now": current.get(k),
+               "changed_by": (_admin_label(later[k]["changed_by_name"], later[k]["changed_by_email"], role)
+                              if k in later else None),
                "changed_at": _iso(later.get(k, {}).get("changed_at"))} for k in keys]
     what = "its setting was" if len(keys) == 1 else f"{len(keys)} of its settings were"
     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
@@ -110,12 +122,14 @@ def _nothing_to_undo() -> HTTPException:
 
 
 def change_item(row: Mapping, role: Optional[str], can_undo: bool) -> dict:
-    """A change as the lists show it (tester emails through email_for for a moderator, R19)."""
+    """A change as the lists show it. For a moderator every email goes through email_for: tester emails (R19), the
+    admin's email and an email shown in place of a gone admin's name (Global Constraints)."""
     undone = row.get("undone_by")
     return {"id": row["id"], "area": row["area"], "kind": row["kind"], "items": hist.mask_items(row["items"], role),
-            "summary": row["summary"], "admin_name": row.get("admin_name"), "admin_email": row["admin_email"],
+            "summary": row["summary"], "admin_name": row.get("admin_name"),
+            "admin_email": email_for(role, row["admin_email"]),
             "created_at": _iso(row["created_at"]), "undoes_id": row.get("undoes_id"),
-            "undone_by": ({"id": undone["id"], "admin_name": undone["admin_name"],
+            "undone_by": ({"id": undone["id"], "admin_name": _admin_label(undone["admin_name"], undone["admin_email"], role),
                            "created_at": _iso(undone["created_at"])} if undone else None),
             "can_undo": can_undo}
 
@@ -148,13 +162,18 @@ async def _write_doc(area: str, before: Mapping, target: Mapping, admin: Mapping
 
 
 async def _save_doc(area: str, after_fn: Callable[[dict], Mapping], admin: Mapping, *, base_change_id, check_base,
-                    kind, undoes_id=None, schedule_id=None, summary_suffix="") -> Tuple[dict, Optional[dict]]:
+                    kind, undoes_id=None, schedule_id=None,
+                    summary_suffix="") -> Tuple[dict, Optional[dict], Optional[str]]:
     if check_base is None:
         check_base = base_change_id is not None
     d = _doc(area)
     async with transaction():
         await changes_db.lock(area)
-        await _check_base(area, base_change_id, check_base)
+        # The head under which the values are read (and written): the answer pairs them, so a page that saves with it
+        # as its base can never pass the check with values older than a change made after this one.
+        head = await changes_db.head(area)
+        if check_base and head is not None and head["id"] != base_change_id:
+            raise _stale(area, head)
         before = await d.read()
         try:
             target = after_fn(copy.deepcopy(before))
@@ -163,14 +182,16 @@ async def _save_doc(area: str, after_fn: Callable[[dict], Mapping], admin: Mappi
         prepared, after, row = await _write_doc(area, before, target, admin, kind, undoes_id, schedule_id,
                                                 summary_suffix)
     d.cache(prepared)  # committed (or unchanged): the cache now holds what the database holds
-    return after, row
+    return after, row, (row["id"] if row is not None else head["id"] if head is not None else None)
 
 
 async def save_plans(body_after_fn: Callable[[dict], Mapping], admin: Mapping, *, base_change_id: Optional[str] = None,
                      check_base: Optional[bool] = None, kind: str = "edit", undoes_id: Optional[str] = None,
-                     schedule_id: Optional[str] = None, summary_suffix: str = "") -> Tuple[dict, Optional[dict]]:
+                     schedule_id: Optional[str] = None,
+                     summary_suffix: str = "") -> Tuple[dict, Optional[dict], Optional[str]]:
     """Save Plans: `body_after_fn(stored snapshot) -> the whole snapshot to store` -> (the snapshot now, the change row
-    or None when nothing changed). check_base (default: when base_change_id is given) refuses with 409 changed_since
+    or None when nothing changed, head_change_id: the area's newest change when those values were read or written,
+    taken under the lock). check_base (default: when base_change_id is given) refuses with 409 changed_since
     when the area's newest change isn't base_change_id; an explicit null base with check_base=True means "the page saw
     no change yet". 422 with the validation message."""
     return await _save_doc("plans", body_after_fn, admin, base_change_id=base_change_id, check_base=check_base,
@@ -179,9 +200,9 @@ async def save_plans(body_after_fn: Callable[[dict], Mapping], admin: Mapping, *
 
 async def save_app_control(doc: Mapping, admin: Mapping, *, base_change_id: Optional[str] = None,
                            check_base: Optional[bool] = None, kind: str = "edit",
-                           undoes_id: Optional[str] = None) -> Tuple[dict, Optional[dict]]:
-    """Save the App control document (switches, maintenance) -> (the document now, the change row or None). The base
-    check uses App control's own changes only (ruling 29)."""
+                           undoes_id: Optional[str] = None) -> Tuple[dict, Optional[dict], Optional[str]]:
+    """Save the App control document (switches, maintenance) -> (the document now, the change row or None,
+    head_change_id as save_plans). The base check uses App control's own changes only (ruling 29)."""
     return await _save_doc("app_control", lambda _stored: doc, admin, base_change_id=base_change_id,
                            check_base=check_base, kind=kind, undoes_id=undoes_id)
 
@@ -243,7 +264,7 @@ async def _undo_announcement(change: Mapping, admin: Mapping) -> dict:
         raise _unprocessable(ValueError("This change is not about one announcement"))
     item = items[0]
     current = await app_control_db.get_announcement(the_id, lock=True)
-    await _refuse_if_changed(change, {item["key"]: hist.announcement_value(current)})
+    await _refuse_if_changed(change, {item["key"]: hist.announcement_value(current)}, admin.get("role"))
     before = item["before"]
     fields = None
     if before is None:
@@ -267,11 +288,15 @@ async def undo(change_id: str, admin: Mapping, *, areas: Sequence[str] = changes
     """Put a change's earlier values back as a new change (kind undo, undoes_id) -> that row as the lists show it.
     404 when it's gone or of another area; 409 use_end_now for the start of a schedule that is still on; 422 when a
     key or the restored values no longer pass validation; 409 changed_since (with the fields) unless every field still
-    holds the value the change set. Logged plans_change_undone / app_control_change_undone /
+    holds the value the change set; 403 price_needs_super_admin when the change touches a price and the caller is not a
+    super admin (as for schedules, ruling 36). Logged plans_change_undone / app_control_change_undone /
     announcement_change_undone with the new row's summary."""
     change = await changes_db.get(change_id)
     if change is None or change["area"] not in areas:
         raise _change_not_found()
+    if not _may_undo(admin.get("role"), change["items"]):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "price_needs_super_admin", "message": "Only a super admin can undo a price change."})
     area = change["area"]
     d, prepared = None, None
     async with transaction():
@@ -290,7 +315,7 @@ async def undo(change_id: str, admin: Mapping, *, areas: Sequence[str] = changes
                 target = d.unflatten(current, {it["key"]: it["before"] for it in change["items"]})
             except ValueError as e:
                 raise _unprocessable(e)
-            await _refuse_if_changed(change, d.flatten(current))
+            await _refuse_if_changed(change, d.flatten(current), admin.get("role"))
             prepared, _after, row = await _write_doc(area, current, target, admin, "undo", undoes_id=change["id"])
             if row is None:
                 raise _nothing_to_undo()
@@ -324,8 +349,7 @@ async def change_list(areas: Sequence[str], role: Optional[str], skip: int, limi
         if r["kind"] == "schedule_start" and r.get("schedule_id") \
                 and await changes_db.schedule_status(r["schedule_id"]) in SCHEDULE_ON:
             running.add(r["id"])
-    may_write = role in WRITE_ROLES
-    items: List[dict] = [change_item(r, role, can_undo=may_write and r["id"] not in running
+    items: List[dict] = [change_item(r, role, can_undo=_may_undo(role, r["items"]) and r["id"] not in running
                                      and not hist.still_holds(r["items"], current)) for r in rows]
     return {"items": items, "total": total, "head_change_id": head["id"] if head else None,
             "history_start": _iso(start)}
