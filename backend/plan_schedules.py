@@ -43,7 +43,7 @@ SCHEDULABLE = schedulable
 def window(starts_at: datetime, last_day: Optional[date], now: datetime) -> Tuple[datetime, Optional[datetime]]:
     """(starts_at, ends_at) of a schedule; ends_at is 00:00 Yangon the day after `last_day` (None: no end). ValueError
     when the start has no offset, is less than a minute ahead or more than 366 days ahead, or the last day is before the
-    start's Yangon day."""
+    start's Yangon day or more than 366 days after it."""
     if starts_at.tzinfo is None or starts_at.utcoffset() is None:
         raise ValueError("The start needs its time zone (Yangon time is +06:30)")
     if starts_at < now + MIN_LEAD:
@@ -52,8 +52,11 @@ def window(starts_at: datetime, last_day: Optional[date], now: datetime) -> Tupl
         raise ValueError("The start can be at most 366 days from now")
     if last_day is None:
         return starts_at, None
-    if last_day < starts_at.astimezone(YANGON).date():
+    first_day = starts_at.astimezone(YANGON).date()
+    if last_day < first_day:
         raise ValueError("The last day can't be before the day it starts")
+    if (last_day - first_day).days > MAX_AHEAD.days:  # checked before the date arithmetic (no overflow near date.max)
+        raise ValueError("The last day can be at most 366 days after the start")
     return starts_at, datetime.combine(last_day + timedelta(days=1), time(0, 0), tzinfo=YANGON)
 
 

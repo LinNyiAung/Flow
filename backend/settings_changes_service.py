@@ -135,6 +135,15 @@ def change_item(row: Mapping, role: Optional[str], can_undo: bool) -> dict:
             "can_undo": can_undo}
 
 
+async def refuse_if_stale(area: str, base_change_id: Optional[str]) -> None:
+    """R17 for a write that isn't a save of the area itself (a plan schedule built from the Plans page): inside the
+    area's transaction, after its lock, 409 changed_since (the PUT's shape) when the area's newest change isn't
+    `base_change_id` (None: the page saw no change yet). The caller skips it when the base was left out."""
+    head = await changes_db.head(area)
+    if head is not None and head["id"] != base_change_id:
+        raise _stale(area, head)
+
+
 async def head_id(area: str) -> Optional[str]:
     """The id of the area's newest change (the page's base_change_id), or None."""
     head = await changes_db.head(area)

@@ -35,12 +35,14 @@ async def list_schedules(current_admin: dict = Depends(require_moderator_or_abov
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_schedule(body: ScheduleBody, current_admin: dict = Depends(require_admin_or_super)):
     """Schedule the fields of the form that differ from the values saved now -> the schedule. 422 (dates,
-    not_schedulable, no_changes, the store's message), 409 schedule_overlap, 403 price_needs_super_admin."""
+    not_schedulable, no_changes, the store's message), 409 changed_since (base_change_id sent and not the newest Plans
+    change, as PUT /plans; left out: no check), 409 schedule_overlap, 403 price_needs_super_admin."""
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The name can't be empty")
     row = await service.create(name, body.starts_at, body.last_day, lambda stored: _after_of(body, stored),
-                               current_admin)
+                               current_admin, check_base="base_change_id" in body.model_fields_set,
+                               base_change_id=body.base_change_id)
     return service.item_out(row, current_admin.get("role"))
 
 

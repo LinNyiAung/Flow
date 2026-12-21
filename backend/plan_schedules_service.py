@@ -66,8 +66,13 @@ def _log_text(row: Mapping, extra: str = "") -> str:
 
 
 async def _log(admin: Mapping, action: str, row: Mapping, extra: str = "") -> None:
-    await log_admin_action(admin_id=admin.get("_id"), admin_email=admin["email"], action=action,
-                           details=_log_text(row, extra))
+    """The Activity log line. Never raises: it runs after a change was committed, so a logging failure must not make
+    the run count it as failed or End now answer an error for a change that was applied."""
+    try:
+        await log_admin_action(admin_id=admin.get("_id"), admin_email=admin["email"], action=action,
+                               details=_log_text(row, extra))
+    except Exception:  # noqa: BLE001
+        logger.exception("Plan schedule %s: could not write the %s log line", row.get("id"), action)
 
 
 def item_out(row: Mapping, role: Optional[str]) -> dict:
@@ -92,11 +97,13 @@ async def list_items(role: Optional[str], now: Optional[datetime] = None) -> dic
 # ---- create, cancel, End now ----
 
 async def create(name: str, starts_at: datetime, last_day: Optional[date], after_fn, admin: Mapping,
-                 now: Optional[datetime] = None) -> dict:
+                 now: Optional[datetime] = None, *, check_base: bool = False,
+                 base_change_id: Optional[str] = None) -> dict:
     """A new `scheduled` schedule of the fields the edited form changes (`after_fn(stored snapshot) -> the whole
     snapshot`, ruling 35). 422 for the dates (R21), not_schedulable (a contact, R27), no_changes, or a result the
-    store refuses against the values stored now; 409 schedule_overlap {with: name} (R23); 403 price_needs_super_admin
-    (ruling 36). Logged plan_schedule_created."""
+    store refuses against the values stored now; 409 changed_since when `check_base` and the newest Plans change isn't
+    `base_change_id` (the page's form is older than a save: its differences would not be the admin's edits, R17);
+    409 schedule_overlap {with: name} (R23); 403 price_needs_super_admin (ruling 36). Logged plan_schedule_created."""
     now = now or datetime.now(UTC)
     try:
         starts_at, ends_at = rules.window(starts_at, last_day, now)
@@ -104,6 +111,8 @@ async def create(name: str, starts_at: datetime, last_day: Optional[date], after
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
     async with transaction():
         await changes_db.lock("plans")  # one at a time with saves and other creates: the overlap check holds
+        if check_base:
+            await settings_changes_service.refuse_if_stale("plans", base_change_id)
         stored = await store.stored_snapshot()
         try:
             after = after_fn(stored)
@@ -159,15 +168,20 @@ async def cancel(schedule_id: str, admin: Mapping, now: Optional[datetime] = Non
 
 
 async def end_now(schedule_id: str, admin: Mapping, now: Optional[datetime] = None) -> dict:
-    """A `running` schedule: the end step at once (written and logged as the admin who pressed it). 404; 409
-    not_running; 403 for a price change from an admin."""
+    """A `running` schedule: the end step at once (written and logged as the admin who pressed it, ruling R-b). 404;
+    409 not_running; 403 for a price change from an admin; 422 with the reason when putting back only some fields
+    would break the price rules (nothing is put back and it stays running, R-a)."""
     now = now or datetime.now(UTC)
     row = await schedules_db.get(schedule_id)
     if row is None:
         raise _not_found()
     _price_guard(admin, row["has_price"], "end")
-    if row["status"] != "running" or await end(row, now, by=admin) is None:
+    outcome = await end(row, now, by=admin) if row["status"] == "running" else None
+    if outcome is None:
         raise _refuse(status.HTTP_409_CONFLICT, "not_running", "This schedule isn't running, so it can't be ended.")
+    if outcome == "failed":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=(await schedules_db.get(schedule_id) or {}).get("error") or "It couldn't end")
     return await schedules_db.get(schedule_id)
 
 
@@ -220,14 +234,15 @@ async def start(row: Mapping, now: Optional[datetime] = None) -> Optional[str]:
 async def end(row: Mapping, now: Optional[datetime] = None, by: Optional[Mapping] = None) -> Optional[str]:
     """End a `running` row: put back each field still at its scheduled value; a field changed by hand keeps its value
     and is named in the end's change row (R22). "ended", "failed" (putting back only some fields breaks the price
-    rules: nothing is put back), or None when its claim missed. Written and logged as `by` (default: the creator)."""
+    rules: nothing is put back and the row stays running with the reason, R-a), or None when its claim missed.
+    Written and logged as `by` (default: the creator)."""
     now = now or datetime.now(UTC)
     by = by or _creator(row)
     before = row.get("before") or {}
     kept_note: Dict[str, str] = {}
 
     async def target(stored: dict) -> dict:
-        if await schedules_db.claim(row["id"], "running", "ended", finished_at=now) is None:
+        if await schedules_db.claim(row["id"], "running", "ended", finished_at=now, error=None) is None:
             raise _Missed()
         flat = hist.flatten_plans(stored)
         put_back, kept = rules.end_plan(row["items"], before, flat)
@@ -248,15 +263,30 @@ async def end(row: Mapping, now: Optional[datetime] = None, by: Optional[Mapping
     except HTTPException as e:
         if e.status_code != status.HTTP_422_UNPROCESSABLE_ENTITY:
             raise
-        return await _fail(row, "running", f"Didn't end by itself: {e.detail}. Change the prices by hand.", now, by)
+        return await _end_failed(row, f"Didn't end by itself: {e.detail}. Change the prices by hand.", by)
     await _log(by, "plan_schedule_ended", row, kept_note.get("text", ""))
     return "ended"
 
 
+async def _end_failed(row: Mapping, error: str, by: Mapping) -> Optional[str]:
+    """R-a: an end the price rules refuse puts nothing back and leaves the row `running` with the reason in `error`, so
+    every run tries it again (each a problem run, so the job's alert fires) and the offer price is never left live
+    without a trace. Logged plan_schedule_failed when the reason is new. "failed", or None when another run or an End
+    now moved the row first."""
+    error = _clip(error)
+    if await schedules_db.claim(row["id"], "running", "running", error=error) is None:
+        return None
+    if row.get("error") != error:
+        await _log(by, "plan_schedule_failed", row, error)
+    return "failed"
+
+
 async def run_due(now: Optional[datetime] = None) -> dict:
-    """Every minute: the missed rows first (their end passed before they started: nothing changes), then the due
-    starts, then the due ends; each row on its own -> {started, ended, missed, failed}. A row that breaks for another
-    reason (the database) is counted failed for this run and left as it was, for the next run."""
+    """Every minute: the missed rows first (their end passed before they started: nothing changes), then the due ends,
+    then the due starts -- ends before starts, so a schedule that starts when another on the same field ends captures
+    the value from before the first one, not its offer value; each row on its own -> {started, ended, missed, failed}.
+    A start waits while a schedule past its end that couldn't end (R-a) still holds one of its fields. A row that breaks
+    for another reason (the database) is counted failed for this run and left as it was, for the next run."""
     now = now or datetime.now(UTC)
     result = {"started": 0, "ended": 0, "missed": 0, "failed": 0}
     try:
@@ -274,15 +304,21 @@ async def run_due(now: Optional[datetime] = None) -> dict:
         except Exception:  # noqa: BLE001
             logger.exception("Plan schedule %s: could not mark it missed", row["id"])
             result["failed"] += 1
-    for reader, step, done_key in ((schedules_db.due_starts, start, "started"),
-                                   (schedules_db.due_ends, end, "ended")):
+    for reader, step, done_key in ((schedules_db.due_ends, end, "ended"),
+                                   (schedules_db.due_starts, start, "started")):
         try:
             rows: List[dict] = await reader(now)
+            held = set()
+            if step is start:  # the fields of schedules still running past their end (their end failed)
+                held = {it["key"] for r in await schedules_db.due_ends(now) for it in r["items"]}
         except Exception:  # noqa: BLE001
             logger.exception("Plan schedules: could not read the due rows")
             result["failed"] += 1
             continue
         for row in rows:
+            if held & {it["key"] for it in row["items"]}:
+                logger.warning("Plan schedule %s waits: a schedule that couldn't end still holds its fields", row["id"])
+                continue
             try:
                 outcome = await step(row, now)
             except Exception:  # noqa: BLE001

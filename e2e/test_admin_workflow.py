@@ -62,9 +62,11 @@ Sections (named on the command line, all by default):
     through the stub (Run now, then polling; never in-process): before captured at the start (a hand edit before it),
     the value applied, one schedule_start row by the creator "(by schedule)", claimed once, undo of the start ->
     use_end_now; the end puts back only fields still at the scheduled value (a hand edit kept and named in the end row),
-    a partial revert that breaks the price rules -> failed with nothing put back (counted by the job); missed; cancel;
-    end now; no last day -> done; the list (moderator masking, 401); the catalogue's text. Plans are put back and the
-    suite's schedules cancelled at the end.
+    a partial revert that breaks the price rules -> stays running with the reason, nothing put back, tried again every
+    run (a problem run each time), End now 422, ended once fixed by hand; back-to-back schedules on one field (the end
+    runs before the start: no offer price left for good); a stale base_change_id -> 409 changed_since; a start the
+    rules refuse -> failed; a last day too far -> 422; missed; cancel; end now; no last day -> done; the list
+    (moderator masking, 401); the catalogue's text. Plans are put back and the suite's schedules cancelled at the end.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -3305,7 +3307,7 @@ def _set_prices(c, h, **plans):
 def _sch_create(c, sh, a_h, mod_h, s_id, a_id, ctx):
     """Creation: the diff only, the dates, the refusals, the overlap, the price guard."""
     now = datetime.now(UTC).replace(microsecond=0)
-    start = (now + timedelta(minutes=2)).astimezone(YANGON)
+    start = (now + timedelta(minutes=10)).astimezone(YANGON)  # the stub's own minute job can't start it during setup
     day0 = start.date()
     name = _sched_name("thingyan")
     r = _sched_post(c, sh, lambda b: b["plans"]["pro"].update(price_monthly_mmk=7500), name, start,
@@ -3336,9 +3338,15 @@ def _sch_create(c, sh, a_h, mod_h, s_id, a_id, ctx):
     for label, at, last in (("30 s ahead", now + timedelta(seconds=30), None),
                             ("367 days ahead", now + timedelta(days=367), None),
                             ("a last day before the start's day", far, far.astimezone(YANGON).date() - timedelta(days=1)),
-                            ("a start without an offset", far.replace(tzinfo=None).isoformat(), None)):
+                            ("a start without an offset", far.replace(tzinfo=None).isoformat(), None),
+                            ("a last day 367 days after the start", far,
+                             far.astimezone(YANGON).date() + timedelta(days=367)),
+                            ("the last possible date as the last day", far, datetime(9999, 12, 31).date())):
         r = _sched_post(c, sh, chat(0), _sched_name("dates"), at, last)
-        check(r.status_code == 422, f"schedules: {label} -> 422", f"{r.status_code} {r.text[:200]}")
+        long_end = label.startswith(("a last day 367", "the last possible"))
+        check(r.status_code == 422 and (not long_end or "at most 366 days after the start" in r.text),
+              f"schedules: {label} -> 422" + (" with a readable message" if long_end else ""),
+              f"{r.status_code} {r.text[:200]}")
     r = _sched_post(c, sh, lambda b: b["plans"]["plus"].update(price_monthly_mmk=None, price_yearly_mmk=50000),
                     _sched_name("rules"), far)
     check(r.status_code == 422 and "yearly price needs a monthly price" in r.text,
@@ -3452,7 +3460,7 @@ def _sch_end(c, sh, s_id, ctx):
            "ends_at = now() - interval '1 minute' WHERE id = ANY(%s)", [p1, p2])
     _run_schedules(c, sh, s_id)
     end = time.monotonic() + 30
-    while (_sched(p1).get("status") != "ended" or _sched(p2).get("status") != "failed") and time.monotonic() < end:
+    while (_sched(p1).get("status") != "ended" or not _sched(p2).get("error")) and time.monotonic() < end:
         time.sleep(0.5)
     r1, r2 = _sched(p1), _sched(p2)
     pro = c.get(PLANS_URL, headers=sh).json()["plans"]["pro"]
@@ -3467,18 +3475,144 @@ def _sch_end(c, sh, s_id, ctx):
           "schedules: one schedule_end change row by the creator", str(ends)[:400])
     check(len(_logs(s_id, "plan_schedule_ended")) == 1, "schedules: logged plan_schedule_ended once")
     plus = c.get(PLANS_URL, headers=sh).json()["plans"]["plus"]
-    check(r2.get("status") == "failed" and (r2.get("error") or "").startswith("Didn't end by itself: ")
+    check(r2.get("status") == "running" and (r2.get("error") or "").startswith("Didn't end by itself: ")
           and (r2.get("error") or "").endswith("Change the prices by hand.")
           and plus["price_monthly_mmk"] == 5000 and plus["price_yearly_mmk"] == 55000
           and not [x for x in _sched_changes(p2) if x["kind"] == "schedule_end"] and r2.get("end_change_id") is None,
-          "schedules: a partial revert that breaks the price rules -> failed with the reason, Plus prices unchanged",
-          f"{r2.get('status')} {r2.get('error')} {plus['price_monthly_mmk']} {plus['price_yearly_mmk']}")
+          "schedules: a partial revert that breaks the price rules -> stays running with the reason, nothing put "
+          "back (R-a)", f"{r2.get('status')} {r2.get('error')} {plus['price_monthly_mmk']} {plus['price_yearly_mmk']}")
     check(len(_logs(s_id, "plan_schedule_failed")) == fails0 + 1, "schedules: logged plan_schedule_failed once")
     runs = db.sql("SELECT summary, problems FROM job_runs WHERE job_id = 'plan_schedules' AND started_at >= %s "
                   "AND finished_at IS NOT NULL", t0)
     check(any("failed 1" in (x["summary"] or "") and x["problems"] >= 1 for x in runs),
-          "schedules: the job's result counts the failed one as a problem", str(runs)[:300])
+          "schedules: the job's result counts the failed end as a problem", str(runs)[:300])
+    # it is tried again on every run (a problem run each time), logged once while the reason is the same
+    run = _run_schedules(c, sh, s_id)
+    check(run is not None and "failed 1" in (run.get("summary") or "") and run.get("problems", 0) >= 1
+          and _sched(p2).get("status") == "running" and len(_logs(s_id, "plan_schedule_failed")) == fails0 + 1,
+          "schedules: the next run tries the end again: still a problem, still running, not logged again",
+          str(run and run.get("summary")))
+    # End now answers 422 with the reason and leaves it running
+    r = c.post(f"{SCHED_URL}/{p2}/end-now", headers=sh)
+    check(r.status_code == 422 and "Didn't end by itself: " in r.text and _sched(p2).get("status") == "running"
+          and c.get(PLANS_URL, headers=sh).json()["plans"]["plus"]["price_yearly_mmk"] == 55000,
+          "schedules: End now on it -> 422 with the reason, still running, nothing put back",
+          f"{r.status_code} {r.text[:300]}")
+    # the hand value put back to the scheduled one: the next run ends it and clears the error
+    _set_prices(c, sh, plus=(5000, 50000))
+    row = _sched_wait(c, sh, s_id, p2, ("ended",))
+    plus = c.get(PLANS_URL, headers=sh).json()["plans"]["plus"]
+    check(row.get("status") == "ended" and row.get("error") is None and plus["price_monthly_mmk"] is None
+          and plus["price_yearly_mmk"] is None and len([x for x in _sched_changes(p2) if x["kind"] == "schedule_end"]) == 1,
+          "schedules: once both fields hold the scheduled values again, the next run ends it (no prices, error cleared)",
+          f"{row.get('status')} {row.get('error')} {plus['price_monthly_mmk']} {plus['price_yearly_mmk']}")
     ctx["p2"] = p2
+
+
+def _sch_back_to_back(c, sh, s_id, ctx):
+    """Two schedules on Pro monthly, the second starting exactly when the first ends, both due in one run: the first
+    ends before the second starts, so the second's before is the value from before the first, and after both Pro
+    monthly is back where it was (nothing is mistaken for a hand edit)."""
+    orig = _plan_value(c, sh, "pro", "price_monthly_mmk")
+    start = (datetime.now(UTC) + timedelta(minutes=10)).astimezone(YANGON)
+    r = _sched_post(c, sh, lambda b: b["plans"]["pro"].update(price_monthly_mmk=7500), _sched_name("b2b-a"), start,
+                    start.date())
+    a = r.json() if r.status_code == 201 else {}
+    a_end = _parse(a.get("ends_at")) if a else None
+    r2 = _sched_post(c, sh, lambda b: b["plans"]["pro"].update(price_monthly_mmk=8000), _sched_name("b2b-b"),
+                     a_end.astimezone(YANGON) if a_end else start, a_end.astimezone(YANGON).date() if a_end else None)
+    b = r2.json() if r2.status_code == 201 else {}
+    ctx["ids"] += [a.get("id"), b.get("id")]
+    check(r.status_code == 201 and r2.status_code == 201,
+          "schedules: back to back on one field (the second starts at the first's end) is not an overlap",
+          f"{r.status_code} {r2.status_code} {r2.text[:200]}")
+    if not (a and b):
+        return
+    _back_date(a["id"])
+    row = _sched_wait(c, sh, s_id, a["id"], ("running",))
+    check(row.get("status") == "running" and _plan_value(c, sh, "pro", "price_monthly_mmk") == 7500,
+          "schedules: the first one runs (Pro monthly 7,500)", str(row.get("status")))
+    # the first's end and the second's start fall due together (as after a quiet night or downtime)
+    db.sql("UPDATE plan_schedules SET starts_at = CASE WHEN id = %s THEN now() - interval '2 hours' "
+           "ELSE now() - interval '1 minute' END, ends_at = CASE WHEN id = %s THEN now() - interval '1 minute' "
+           "ELSE ends_at END WHERE id = ANY(%s)", a["id"], a["id"], [a["id"], b["id"]])
+    _run_schedules(c, sh, s_id)
+    end = time.monotonic() + 30
+    while (_sched(a["id"]).get("status") != "ended" or _sched(b["id"]).get("status") != "running") \
+            and time.monotonic() < end:
+        time.sleep(0.5)
+    ra, rb = _sched(a["id"]), _sched(b["id"])
+    a_ends = [x for x in _sched_changes(a["id"]) if x["kind"] == "schedule_end"]
+    check(ra.get("status") == "ended" and len(a_ends) == 1
+          and a_ends[0]["items"] == [{"key": "pro.price_monthly_mmk", "before": 7500, "after": orig}]
+          and "changed by hand" not in a_ends[0]["summary"],
+          "schedules: the first ends first: Pro monthly back to its value, not called a hand edit",
+          f"{ra.get('status')} {str(a_ends)[:300]}")
+    check(rb.get("status") == "running" and rb.get("before") == {"pro.price_monthly_mmk": orig}
+          and _plan_value(c, sh, "pro", "price_monthly_mmk") == 8000,
+          "schedules: then the second starts with before = the value from before the first",
+          str({k: rb.get(k) for k in ("status", "before")}))
+    db.sql("UPDATE plan_schedules SET ends_at = now() - interval '30 seconds' WHERE id = %s", b["id"])
+    row = _sched_wait(c, sh, s_id, b["id"], ("ended",))
+    check(row.get("status") == "ended" and _plan_value(c, sh, "pro", "price_monthly_mmk") == orig,
+          "schedules: after both end, Pro monthly is back to the original value (no offer price left for good)",
+          f"{row.get('status')} {_plan_value(c, sh, 'pro', 'price_monthly_mmk')}")
+
+
+def _sch_stale_base(c, sh, a_h, ctx):
+    """A schedule posted from a page opened before someone's save is refused like a stale PUT /plans."""
+    old_head = c.get(PLANS_URL, headers=sh).json()["head_change_id"]
+    cap = _plan_value(c, a_h, "plus", "cost_cap_usd")
+    r = _put_plans(c, a_h, lambda b: b["plans"]["plus"].update(cost_cap_usd=round(cap + 0.1, 2)))
+    check(r.status_code == 200 and r.json().get("change_id"), "schedules: admin B saves Plans",
+          f"{r.status_code} {r.text[:200]}")
+    far = datetime.now(UTC) + timedelta(days=2)
+    mutate = lambda b: b["plans"]["pro"]["limits"].update(chat=_other_quota(  # noqa: E731
+        b["plans"]["pro"]["limits"]["chat"]))
+    n0 = db.sql("SELECT count(*) AS n FROM plan_schedules WHERE name LIKE %s", PREFIX + "%")[0]["n"]
+    r = _sched_post(c, sh, mutate, _sched_name("stale"), far, base_change_id=old_head)
+    detail = r.json().get("detail") if r.status_code == 409 else {}
+    check(r.status_code == 409 and _code(r) == "changed_since"
+          and detail.get("message", "").startswith("Someone saved Plans since you opened it (")
+          and detail["message"].endswith("Reload to see it, then make your change again."),
+          "schedules: a schedule posted with an older base_change_id -> 409 changed_since",
+          f"{r.status_code} {r.text[:300]}")
+    r2 = _sched_post(c, sh, mutate, _sched_name("stale-null"), far, base_change_id=None)
+    check(r2.status_code == 409 and _code(r2) == "changed_since",
+          "schedules: base_change_id sent as null while a change exists -> 409", f"{r2.status_code} {r2.text[:200]}")
+    n1 = db.sql("SELECT count(*) AS n FROM plan_schedules WHERE name LIKE %s", PREFIX + "%")[0]["n"]
+    check(n1 == n0, "schedules: a refused stale schedule writes nothing", f"{n0} -> {n1}")
+    head = c.get(PLANS_URL, headers=sh).json()["head_change_id"]
+    r = _sched_post(c, sh, mutate, _sched_name("fresh"), far, base_change_id=head)
+    fresh = r.json().get("id") if r.status_code == 201 else None
+    ctx["ids"].append(fresh)
+    check(r.status_code == 201, "schedules: with the head as base_change_id -> 201", f"{r.status_code} {r.text[:200]}")
+    if fresh:
+        c.post(f"{SCHED_URL}/{fresh}/cancel", headers=sh)
+
+
+def _sch_start_fails(c, sh, s_id, ctx):
+    """A start the price rules refuse against the values then: failed with "Didn't start: …", nothing changed."""
+    _set_prices(c, sh, plus=(5000, None))
+    start = (datetime.now(UTC) + timedelta(minutes=10)).astimezone(YANGON)
+    r = _sched_post(c, sh, lambda b: b["plans"]["plus"].update(price_yearly_mmk=60000), _sched_name("nostart"), start,
+                    start.date() + timedelta(days=1))
+    f = r.json().get("id") if r.status_code == 201 else None
+    ctx["ids"].append(f)
+    check(r.status_code == 201, "schedules: Plus yearly 60,000 is scheduled while Plus has a monthly price",
+          f"{r.status_code} {r.text[:200]}")
+    _set_prices(c, sh, plus=(None, None))  # the monthly price goes before the start
+    fails0 = len(_logs(s_id, "plan_schedule_failed"))
+    _back_date(f)
+    row = _sched_wait(c, sh, s_id, f, ("failed",))
+    plus = c.get(PLANS_URL, headers=sh).json()["plans"]["plus"]
+    check(row.get("status") == "failed" and (row.get("error") or "").startswith("Didn't start: ")
+          and "yearly price needs a monthly price" in (row.get("error") or "")
+          and plus["price_monthly_mmk"] is None and plus["price_yearly_mmk"] is None and not _sched_changes(f)
+          and row.get("before") is None,
+          "schedules: a start the price rules refuse -> failed 'Didn't start: …', nothing changed",
+          f"{row.get('status')} {row.get('error')}")
+    check(len(_logs(s_id, "plan_schedule_failed")) == fails0 + 1, "schedules: the failed start is logged once")
 
 
 def _sch_missed_endnow_done(c, sh, a_h, mod_h, s_id, a_id, ctx):
@@ -3623,6 +3757,9 @@ def section_schedules():
         for step in (lambda: _sch_create(c, sh, a_h, mod_h, s_id, a_id, ctx),
                      lambda: _sch_start(c, sh, a_h, s_id, s_email, ctx),
                      lambda: _sch_end(c, sh, s_id, ctx),
+                     lambda: _sch_back_to_back(c, sh, s_id, ctx),
+                     lambda: _sch_stale_base(c, sh, a_h, ctx),
+                     lambda: _sch_start_fails(c, sh, s_id, ctx),
                      lambda: _sch_missed_endnow_done(c, sh, a_h, mod_h, s_id, a_id, ctx),
                      lambda: _sch_list(c, sh, a_h, mod_h, s_email, ctx),
                      _sch_catalogue):
