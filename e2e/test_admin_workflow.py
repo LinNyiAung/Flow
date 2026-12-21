@@ -31,9 +31,10 @@ Sections (named on the command line, all by default):
     saved_groups.conditions in-process; all rules must match; held people never match; a suspended person matches the
     rules but is left out of saved_groups_service.audience; validation messages name the rule; create, the live count,
     a name taken ignoring case, the 51st group, update and delete (logged with the name and the rule text), GET
-    /{id}/count with with_push; the Users list, /users/count and /users/export.csv with ?group= (moderator masking, the
-    export log names the group, a deleted group 404, combined with the plan filter); every route as moderator, admin,
-    super admin and unauthenticated.
+    /{id}/count (who a broadcast reaches: suspended people left out) with with_push; plan_ends' exclusive upper bound
+    in-process; every refusal of the name or the rules is 422 invalid_rules; the Users list, /users/count and
+    /users/export.csv with ?group= (moderator masking, the export log names the group, a deleted group 404, combined
+    with the plan filter); every route as moderator, admin, super admin and unauthenticated.
   clean -- nothing this suite makes is left (scoped to its own wfl- marks).
 
 Counts are never asserted globally: every check reads the suite's own rows (found by id) or a before/after diff.
@@ -1799,6 +1800,7 @@ def _groups_cases(ctx):
         ("entries fewer_than 2", [_rule("entries", "fewer_than", 2)], e(lambda m: m["entries"] < 2)),
         ("entries at_least 1", [_rule("entries", "at_least", 1)], e(lambda m: m["entries"] >= 1)),
         ("entries at_least 0 (everybody)", [_rule("entries", "at_least", 0)], e(lambda m: True)),
+        ("entries fewer_than 0 (taken, matches nobody)", [_rule("entries", "fewer_than", 0)], set()),
         ("two rules narrow: plan is paid and plan_ends within_days 7 (the trial is out)",
          [_rule("plan", "is", "paid"), _rule("plan_ends", "within_days", 7)],
          e(lambda m: m["plan"] in ("plus", "pro") and m["ends"] is not None and m["ends"] <= 7)),
@@ -1870,6 +1872,31 @@ def _groups_fields(c, sh, ctx):
           f"conditions {sorted(free_k)} audience {sorted(aud_k)}")
 
 
+def _groups_boundary(c, made, sh):
+    """plan_ends' upper bound is exclusive, as on Renewals: an end at exactly growth.ending_until(now, 7) is out, one a
+    microsecond before it is in (in-process, at one fixed `now`). Two people with their own tag B, apart from the
+    section's tag T."""
+    import growth
+    now = datetime.now(UTC)
+    until = growth.ending_until(now, 7)
+    B = _tag(c, sh, f"{PREFIX}gb-{uuid.uuid4().hex[:8]}")
+    at, before = _person(c, made, f"{PREFIX}gb-at"), _person(c, made, f"{PREFIX}gb-before")
+    for p, end in ((at, until), (before, until - timedelta(microseconds=1))):
+        _g_tag_on(p["id"], B)
+        _period(p["id"], "plus", "admin", now - timedelta(days=10), end)
+    rules = [_rule("tag", "has", B), _rule("plan_ends", "within_days", 7)]
+
+    async def go():
+        import saved_groups
+        from sql import users as users_db
+        return set(await users_db.user_ids(*saved_groups.conditions(saved_groups.validate(rules), now)))
+
+    got = _backend_async(go)
+    check(got == {before["id"]},
+          "groups: plan_ends within_days 7 -- an end at exactly ending_until(now, 7) is out, a microsecond before is in",
+          f"at {at['id'] in got} before {before['id'] in got}")
+
+
 def _groups_inprocess_rules(ctx):
     """validate's messages and normalising, rule_text and the module's numbers, in-process."""
     import saved_groups
@@ -1925,18 +1952,35 @@ def _groups_validation(c, sh, ctx):
         ok = r.status_code == 422
         if want_rule is not None:
             ok = ok and _code(r) == "invalid_rules" and f"Rule {want_rule}" in msg
-        elif rules is not None:
+        else:  # no rules, 11 rules, or not a list at all: the same readable 422
             ok = ok and _code(r) == "invalid_rules" and "1 to 10" in msg
-        check(ok, f"groups: preview refuses {label} (422{', the message names rule ' + str(want_rule) if want_rule else ''})",
+        check(ok, f"groups: preview refuses {label} (422 invalid_rules"
+                  f"{', the message names rule ' + str(want_rule) if want_rule else ', a readable message'})",
               f"{r.status_code} {r.text[:200]}")
+    r = c.post(GROUPS_URL + "/preview", headers=sh, json={})
+    check(r.status_code == 422 and _code(r) == "invalid_rules", "groups: preview without rules -> 422 invalid_rules",
+          f"{r.status_code} {r.text[:200]}")
     r = _preview(c, sh, [trule] + [_rule("plan_ends", "within_days", 90)] * 9)
     check(r.status_code == 200, "groups: 10 rules and plan_ends within_days 90 are taken", f"{r.status_code} {r.text[:200]}")
     r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "bad", "rules": [trule, _rule("entries", "at_least", -1)]})
     check(r.status_code == 422 and _code(r) == "invalid_rules", "groups: POST refuses bad rules with the same 422",
           f"{r.status_code} {r.text[:200]}")
-    for label, name in (("blank", "   "), ("61 characters", PREFIX + "x" * 57)):
-        r = c.post(GROUPS_URL, headers=sh, json={"name": name, "rules": [trule]})
-        check(r.status_code == 422, f"groups: POST refuses a {label} name", f"{r.status_code} {r.text[:200]}")
+    for label, body in (("rules that are not a list", {"name": PREFIX + "bad", "rules": {"field": "plan"}}),
+                        ("no rules key", {"name": PREFIX + "bad"})):
+        r = c.post(GROUPS_URL, headers=sh, json=body)
+        detail = r.json().get("detail") if r.status_code == 422 else None
+        check(r.status_code == 422 and _code(r) == "invalid_rules" and "1 to 10" in (detail or {}).get("message", ""),
+              f"groups: POST with {label} -> 422 invalid_rules with a readable message", f"{r.status_code} {r.text[:200]}")
+    for label, name in (("blank", "   "), ("61 characters", PREFIX + "x" * 57), ("non-text", 42), ("missing", None)):
+        body = {"rules": [trule]} if name is None else {"name": name, "rules": [trule]}
+        for verb, call in (("POST", lambda b: c.post(GROUPS_URL, headers=sh, json=b)),
+                           ("PUT", lambda b: c.put(f"{GROUPS_URL}/no-such-group", headers=sh, json=b))):
+            r = call(body)
+            detail = r.json().get("detail") if r.status_code == 422 else None
+            check(r.status_code == 422 and _code(r) == "invalid_rules"
+                  and (detail or {}).get("message") == "A group name is 1 to 60 characters",
+                  f"groups: {verb} refuses a {label} name -> 422 invalid_rules 'A group name is 1 to 60 characters'",
+                  f"{r.status_code} {r.text[:200]}")
     r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "extra", "rules": [trule], "people": ["x"]})
     check(r.status_code == 422, "groups: POST refuses an unknown key (no stored list of people)", f"{r.status_code}")
     _groups_inprocess_rules(ctx)
@@ -2008,13 +2052,21 @@ def _groups_crud(c, made, sh, adm_h, mod_h, sid, aid, ctx):
     r = c.put(f"{GROUPS_URL}/no-such-group", headers=adm_h, json={"name": PREFIX + "x", "rules": [trule]})
     check(r.status_code == 404 and _code(r) == "group_not_found", "groups: update of an unknown group -> 404",
           f"{r.status_code} {r.text[:200]}")
-    # GET /{id}/count: with_push counts only people with a device (plus3 has one).
+    # GET /{id}/count is who a broadcast would reach: the new person is suspended now, so they leave `count` (and the
+    # list's own count, which matches the Users list, keeps them); with_push counts only people with a device (plus3).
+    db.sql("UPDATE users SET suspended_at = %s, suspended_reason = 'wfl' WHERE id = %s", datetime.now(UTC), new["id"])
+    M["new"]["susp"] = True
+    reach = {k for k in want14 if not M[k]["susp"]}
+    push = {k for k in reach if k in ("free_new", "susp", "plus3")}
+    check("new" in want14 and "new" not in reach, "groups: (the update's group holds the suspended new person)")
     for who, h in (("super admin", sh), ("moderator", mod_h)):
         r = c.get(f"{GROUPS_URL}/{gid}/count", headers=h)
-        push = {k for k in want14 if k in ("free_new", "susp", "plus3")}
-        check(r.status_code == 200 and r.json() == {"count": len(want14), "with_push": len(push)},
-              f"groups: GET /{{id}}/count as {who} -> count and with_push (only people with a device)",
-              f"{r.status_code} {r.text[:200]} want {len(want14)} / {len(push)}")
+        check(r.status_code == 200 and r.json() == {"count": len(reach), "with_push": len(push)},
+              f"groups: GET /{{id}}/count as {who} -> count leaves the suspended person out, with_push only people "
+              f"with a device", f"{r.status_code} {r.text[:200]} want {len(reach)} / {len(push)}")
+    item3 = _g_item(c, mod_h, gid) or {}
+    check(item3.get("count") == len(want14), "groups: the list's count still holds the suspended person (as the Users "
+          "list does)", f"{item3.get('count')} want {len(want14)}")
     # The 51st group.
     total = db.sql("SELECT count(*) AS n FROM saved_groups")[0]["n"]
     ours = db.sql("SELECT count(*) AS n FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")[0]["n"]
@@ -2080,8 +2132,13 @@ def _groups_users(c, sh, mod_h, sid, ctx):
     check(logs and f"group={PREFIX}g-users" in logs[-1]["details"], "groups: the export log names the group",
           str([x["details"] for x in logs]))
     r = c.get(f"{GROUPS_URL}/{gid}/count", headers=sh)
-    check(r.status_code == 200 and r.json() == {"count": len(want), "with_push": 1},
-          "groups: with_push leaves out a suspended person with a device", f"{r.status_code} {r.text[:200]}")
+    reach = {k for k in want if not ctx["M"][k]["susp"]}
+    check(r.status_code == 200 and r.json() == {"count": len(reach), "with_push": 1} and len(reach) == len(want) - 1,
+          "groups: GET /{id}/count leaves out the suspended person (count one under the Users list's) and with_push "
+          "leaves out a suspended person with a device", f"{r.status_code} {r.text[:200]} want {len(reach)} / 1")
+    item = _g_item(c, sh, gid) or {}
+    check(item.get("count") == len(want), "groups: the list's count equals the Users list's /users/count",
+          f"{item.get('count')} want {len(want)}")
     # Combined with the plan filter (the list's own Plus filter counts trials as Plus).
     r = c.post(GROUPS_URL, headers=sh, json={"name": PREFIX + "g-all", "rules": [trule]})
     gall = r.json().get("id") if r.status_code == 201 else None
@@ -2150,6 +2207,7 @@ def section_groups():
         mod_h, mid, _ = _admin(c, made_admins, "moderator")
         ctx = _groups_people(c, made_users, sh, families)
         for step in (lambda: _groups_fields(c, sh, ctx),
+                     lambda: _groups_boundary(c, made_users, sh),
                      lambda: _groups_validation(c, sh, ctx),
                      lambda: _groups_crud(c, made_users, sh, adm_h, mod_h, sid, aid, ctx),
                      lambda: _groups_users(c, sh, mod_h, sid, ctx),
@@ -2159,6 +2217,8 @@ def section_groups():
             except Exception as e:  # noqa: BLE001
                 check(False, "groups: a step runs", repr(e)[:300])
     finally:
+        # First, on its own: seeded wfl- groups left behind would hold later sections at the 50-group cap.
+        db.sql("DELETE FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")
         _cleanup(made_users, made_admins)
         if families:
             db.sql("DELETE FROM families WHERE id = ANY(%s)", families)

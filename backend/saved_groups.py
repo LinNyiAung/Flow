@@ -10,7 +10,9 @@ Day windows are Yangon days, as on Renewals (plan-time ruling 16): `plan_ends wi
 before growth.ending_until(now, n); `joined` / `last_active` `within_days n` is at or after growth.lapsed_since(now, n),
 `more_than_days n` before it. `last_active` is the Users list's own (sql.users.last_active_expr, ruling 18).
 `hit_limit` compares this Yangon week's / month's usage counter with the person's plan's counted limits in plans.store
-at evaluation time (a trial counts as Plus; ruling 17)."""
+at evaluation time (a trial counts as Plus; ruling 17). A counter row is needed: a counted feature with a quota of 0
+matches only people who have a counter row for it this period (no row is read as "never tried", not as "at the
+limit")."""
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 from zoneinfo import ZoneInfo

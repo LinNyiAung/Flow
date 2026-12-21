@@ -717,7 +717,7 @@ async def get_all_users(
     rows (one query), whatever the page size."""
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
-    extra = await saved_groups_service.filter_conditions(f["group"], now)
+    _, extra = await saved_groups_service.filter_conditions(f["group"], now)
     users = await users_db.admin_list(f["search"], f["subscription_type"], skip, limit, now,
                                       sort, f["status"], exact_email=current_admin.get("role") not in ("admin", "super_admin"),
                                       tag=f["tag"], extra=extra)

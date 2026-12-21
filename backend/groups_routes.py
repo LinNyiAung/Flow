@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any, Dict, List, Mapping
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 
 import saved_groups
@@ -17,23 +17,17 @@ from sql import saved_groups as groups_db
 router = APIRouter(prefix="/api/admin/groups", tags=["admin", "groups"])
 
 
+# The name and the rules are taken as anything and checked by _name / _rules, so every refusal of them is one
+# 422 {code: "invalid_rules", message} the panel can show as it is (an unknown key is still FastAPI's own 422).
 class GroupBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str
-    rules: List[Any]
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, v: str) -> str:
-        v = v.strip()
-        if not 1 <= len(v) <= saved_groups.NAME_MAX:
-            raise ValueError(f"A group name is 1 to {saved_groups.NAME_MAX} characters")
-        return v
+    name: Any = None
+    rules: Any = None
 
 
 class PreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    rules: List[Any]
+    rules: Any = None
 
 
 def _refuse(code_status: int, code: str, message: str) -> HTTPException:
@@ -44,11 +38,22 @@ def _group_exists() -> HTTPException:
     return _refuse(status.HTTP_409_CONFLICT, "group_exists", "A saved group with that name already exists.")
 
 
-def _rules(raw: List[Any]) -> List[Dict[str, Any]]:
+def _invalid(message: str) -> HTTPException:
+    return _refuse(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_rules", message)
+
+
+def _name(raw: Any) -> str:
+    name = raw.strip() if isinstance(raw, str) else ""
+    if not 1 <= len(name) <= saved_groups.NAME_MAX:
+        raise _invalid(f"A group name is 1 to {saved_groups.NAME_MAX} characters")
+    return name
+
+
+def _rules(raw: Any) -> List[Dict[str, Any]]:
     try:
         return saved_groups.validate(raw)
     except ValueError as e:
-        raise _refuse(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_rules", str(e))
+        raise _invalid(str(e))
 
 
 def _iso(when) -> Any:
@@ -83,9 +88,9 @@ async def list_groups(admin: dict = Depends(require_moderator_or_above)):
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_group(body: GroupBody, admin: dict = Depends(require_admin_or_super)):
-    rules = _rules(body.rules)
+    name, rules = _name(body.name), _rules(body.rules)
     try:
-        row = await groups_db.insert(body.name, rules, admin, max_groups=saved_groups.MAX_GROUPS)
+        row = await groups_db.insert(name, rules, admin, max_groups=saved_groups.MAX_GROUPS)
     except IntegrityError:
         raise _group_exists()
     if row is None:
@@ -107,9 +112,9 @@ async def preview_group(body: PreviewBody, admin: dict = Depends(require_admin_o
 
 @router.put("/{group_id}")
 async def update_group(group_id: str, body: GroupBody, admin: dict = Depends(require_admin_or_super)):
-    rules = _rules(body.rules)
+    name, rules = _name(body.name), _rules(body.rules)
     try:
-        row = await groups_db.update(group_id, body.name, rules, admin["email"])
+        row = await groups_db.update(group_id, name, rules, admin["email"])
     except IntegrityError:
         raise _group_exists()
     if row is None:
@@ -130,7 +135,8 @@ async def delete_group(group_id: str, admin: dict = Depends(require_admin_or_sup
 
 @router.get("/{group_id}/count")
 async def count_group(group_id: str, admin: dict = Depends(require_moderator_or_above)):
-    """{count, with_push} for Broadcast's "Reaches about"."""
+    """{count, with_push} for Broadcast's "Reaches about": the people a broadcast to the group would reach now
+    (suspended people left out), and those of them with a device. The list's own `count` matches the Users list."""
     row = await groups_db.get(group_id)
     if row is None:
         raise saved_groups_service.not_found()
