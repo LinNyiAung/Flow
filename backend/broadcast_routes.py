@@ -14,7 +14,7 @@ from pydantic import field_validator
 import broadcast_service
 import saved_groups_service
 from admin_models import BroadcastNotificationRequest, BroadcastText
-from admin_utils import log_admin_action, require_admin_or_super, require_moderator_or_above
+from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
 from sql import admins as admins_db
 from sql import broadcasts as broadcasts_db
 from sql import saved_groups as groups_db
@@ -150,6 +150,15 @@ async def cancel_broadcast(broadcast_id: str, admin: dict = Depends(require_admi
 @router.get("")
 async def list_broadcasts(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                           admin: dict = Depends(require_moderator_or_above)):
-    return {"scheduled": [_row_out(r) for r in await broadcasts_db.list_scheduled()],
-            "items": [_row_out(r) for r in await broadcasts_db.list_done(skip, limit)],
+    role = admin.get("role")
+
+    def shown(row: Dict[str, Any]) -> Dict[str, Any]:  # a moderator sees admins' emails masked
+        out = _row_out(row)
+        for key in ("created_by_email", "cancelled_by_email"):
+            if out.get(key):
+                out[key] = email_for(role, out[key])
+        return out
+
+    return {"scheduled": [shown(r) for r in await broadcasts_db.list_scheduled()],
+            "items": [shown(r) for r in await broadcasts_db.list_done(skip, limit)],
             "total": await broadcasts_db.count_done()}

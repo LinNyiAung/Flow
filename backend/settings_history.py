@@ -205,5 +205,9 @@ def mask_items(items: List[Mapping], role: Optional[str]) -> List[dict]:
             for side in ("before", "after"):
                 if isinstance(it[side], list):
                     it[side] = [email_for(role, e) for e in it[side]]
+        elif announcement_id_of(it["key"]) is not None:  # an announcement's created_by is an admin's email
+            for side in ("before", "after"):
+                if isinstance(it.get(side), dict) and it[side].get("created_by"):
+                    it[side] = {**it[side], "created_by": email_for(role, it[side]["created_by"])}
         out.append(it)
     return out

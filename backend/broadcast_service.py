@@ -211,7 +211,8 @@ def hold_timer(broadcast_id: str) -> None:
         _HELD_SENDS.add(task)
         task.add_done_callback(_HELD_SENDS.discard)
 
-    loop.call_later(HOLD.total_seconds(), fire)
+    # A little after HOLD: a timer that fires early would miss the row's due time and leave the send to the minute job.
+    loop.call_later(HOLD.total_seconds() + 0.5, fire)
 
 
 async def _finish(broadcast_id: str, error: str, now: datetime) -> None:

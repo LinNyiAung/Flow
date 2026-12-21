@@ -2418,6 +2418,10 @@ def _bc_held(c, adm_h, aid, ctx):
         lag = (row["started_at"] - row["send_at"]).total_seconds()
         print(f"[INFO] broadcast: the held send was claimed {lag:.1f} s after send_at "
               f"({'the timer' if lag < 5 else 'probably the minute job'})")
+    if row.get("started_at") and row.get("send_at"):
+        check(0 <= (row["started_at"] - row["send_at"]).total_seconds() < 5,
+              "broadcast: the held send is claimed by the timer (within 5 s of send_at), not left to the minute job",
+              str((row["started_at"] - row["send_at"]).total_seconds()))
     check(row.get("status") == "sent" and row.get("total_users") == 2 and row.get("notifications_sent") == 2,
           "broadcast: the held send goes out after 10 s (sent, 2 people)", str({k: row.get(k) for k in (
               "status", "total_users", "notifications_sent", "send_at", "started_at", "error")}))
@@ -2526,13 +2530,15 @@ def _bc_timer():
             bs.hold_timer("wfl-timer")
             await asyncio.sleep(0.1)
             early = list(calls)
+            await asyncio.sleep(0.5)   # past HOLD (0.3 s) but before HOLD + 0.5 s: the timer waits a little longer
+            early += list(calls)
             await asyncio.sleep(0.6)
             return early, list(calls), len(bs._HELD_SENDS)
         finally:
             bs.send_one, bs.HOLD = real_send, real_hold
     early, calls, kept = _backend_async(go)
     check(early == [] and calls == ["wfl-timer"] and kept == 0,
-          "broadcast: hold_timer runs send_one(id) after HOLD, not before, and drops the finished task",
+          "broadcast: hold_timer runs send_one(id) half a second after HOLD, never before, and drops the finished task",
           f"{early} {calls} {kept}")
 
 
@@ -2609,6 +2615,32 @@ def _bc_test(c, made_admins, ctx):
         check(r.status_code == 422, f"broadcast: a test with {label} -> 422", f"{r.status_code} {r.text[:200]}")
 
 
+def _bc_masking(c, sh, mod_h, s_email, ctx):
+    """GET /broadcasts: a moderator sees created_by_email and cancelled_by_email masked, a super admin in full."""
+    t = _bc_title("mask")
+    r = c.post(BC_URL, headers=sh, json={"title": t, "message": "wfl mask", "target_users": "all",
+                                         "send_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()})
+    bid = r.json().get("id") if r.status_code == 201 else None
+    check(bid is not None, "broadcast: a broadcast to look at is scheduled", f"{r.status_code} {r.text[:200]}")
+    if not bid:
+        return
+
+    def row_of(h, key):
+        body = c.get(BC_URL, headers=h, params={"limit": 200}).json()
+        return next((x for x in body.get(key, []) if x["id"] == bid), {})
+    m, s = row_of(mod_h, "scheduled"), row_of(sh, "scheduled")
+    check("\u2022" in (m.get("created_by_email") or "") and m.get("created_by_email") != s_email
+          and s.get("created_by_email") == s_email,
+          "broadcast: GET /broadcasts masks created_by_email for a moderator, full for a super admin",
+          f"{m.get('created_by_email')} / {s.get('created_by_email')}")
+    r = c.post(f"{BC_URL}/{bid}/cancel", headers=sh)
+    m, s = row_of(mod_h, "items"), row_of(sh, "items")
+    check(r.status_code == 200 and "\u2022" in (m.get("cancelled_by_email") or "")
+          and "\u2022" in (m.get("created_by_email") or "") and s.get("cancelled_by_email") == s_email,
+          "broadcast: a cancelled one lists cancelled_by_email masked for a moderator, full for a super admin",
+          f"{r.status_code} {m.get('cancelled_by_email')} / {s.get('cancelled_by_email')}")
+
+
 def _bc_roles(c, sh, mod_h, ctx):
     t = _bc_title("roles")
     send = {"title": t, "message": "x", "group_id": ctx["gid"]}
@@ -2634,7 +2666,7 @@ def section_broadcast():
     made_users, made_admins = [], []
     try:
         db.sql("DELETE FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")  # a failed run's leftovers
-        sh, _sid, _ = _admin(c, made_admins, "super_admin")
+        sh, _sid, s_email = _admin(c, made_admins, "super_admin")
         adm_h, aid, a_email = _admin(c, made_admins, "admin")
         mod_h, _mid, _ = _admin(c, made_admins, "moderator")
         ctx = _bc_setup(c, made_users, sh)
@@ -2644,6 +2676,7 @@ def section_broadcast():
                      lambda: _bc_claim(c, adm_h, aid, a_email, ctx),
                      _bc_timer,
                      lambda: _bc_test(c, made_admins, ctx),
+                     lambda: _bc_masking(c, sh, mod_h, s_email, ctx),
                      lambda: _bc_roles(c, sh, mod_h, ctx)):
             try:
                 step()
@@ -2841,6 +2874,13 @@ def _hist_plans_undo(c, a_h, b_h, a_id, b_id, mod_h, ctx):
     r = _undo(c, PLANS_CH_URL, a_h, undo.get("id"))
     check(r.status_code == 200 and _plan_value(c, a_h, "pro", "limits", "chat") == ctx["chat_new"],
           "history: undo of the undo puts the values back again", f"{r.status_code} {r.text[:200]}")
+    n_before = len(_changes_of(a_id))
+    r = _undo(c, PLANS_CH_URL, a_h, ctx["edit_id"])
+    check(r.status_code == 409 and _code(r) == "already_undone"
+          and r.json()["detail"]["message"] == "This change was already undone."
+          and len(_changes_of(a_id)) == n_before,
+          "history: undoing a change that was already undone -> 409 already_undone, nothing written",
+          f"{r.status_code} {r.text[:200]}")
 
     # changed again later by B: refused with the field, nothing changes
     cap = _plan_value(c, a_h, "plus", "cost_cap_usd")
@@ -3006,6 +3046,28 @@ def _hist_masking(c, made_admins, a_h, a_id, mod_h):
                   if x["admin_name"] == _admin_name(a_id)), None)
     check(a_row is not None and "\u2022" in a_row["admin_email"],
           "history: a moderator still sees the admin's name, with the email masked", str(a_row)[:200])
+    # An announcement carries its creator's email (created_by): masked for a moderator in the change items and in
+    # GET /announcements, in full for an admin.
+    a_email = db.sql("SELECT email FROM admins WHERE id = %s", a_id)[0]["email"]
+    made = c.post(ANN_URL, headers=a_h, json=_ann_body(PREFIX + "mask-" + uuid.uuid4().hex[:6])).json()
+    ann_id, ann_change = made.get("id"), made.get("change_id")
+    try:
+        m_item, a_item = _listed(c, AC_CH_URL, mod_h, ann_change), _listed(c, AC_CH_URL, a_h, ann_change)
+        m_after = ((m_item or {}).get("items") or [{}])[0].get("after") or {}
+        a_after = ((a_item or {}).get("items") or [{}])[0].get("after") or {}
+        check(m_after.get("created_by") not in (None, a_email) and "\u2022" in (m_after.get("created_by") or "")
+              and a_after.get("created_by") == a_email,
+              "history: an announcement's created_by is masked in the change items for a moderator, full for an admin",
+              f"{m_after.get('created_by')} / {a_after.get('created_by')}")
+        m_list = next((x for x in c.get(ANN_URL, headers=mod_h).json() if x["id"] == ann_id), {})
+        a_list = next((x for x in c.get(ANN_URL, headers=a_h).json() if x["id"] == ann_id), {})
+        check("\u2022" in (m_list.get("created_by") or "") and m_list.get("created_by") != a_email
+              and a_list.get("created_by") == a_email,
+              "app control: GET /announcements masks created_by for a moderator, full for an admin",
+              f"{m_list.get('created_by')} / {a_list.get('created_by')}")
+    finally:
+        if ann_id:
+            c.delete(f"{ANN_URL}/{ann_id}", headers=a_h)
 
 
 def _hist_app_control(c, a_h, a_id, mod_h, sh, ctx):
@@ -3492,6 +3554,7 @@ def _sch_end(c, sh, s_id, ctx):
           and _sched(p2).get("status") == "running" and len(_logs(s_id, "plan_schedule_failed")) == fails0 + 1,
           "schedules: the next run tries the end again: still a problem, still running, not logged again",
           str(run and run.get("summary")))
+    waiting = _sch_waits(c, sh, s_id, p2, ctx)
     # End now answers 422 with the reason and leaves it running
     r = c.post(f"{SCHED_URL}/{p2}/end-now", headers=sh)
     check(r.status_code == 422 and "Didn't end by itself: " in r.text and _sched(p2).get("status") == "running"
@@ -3501,12 +3564,58 @@ def _sch_end(c, sh, s_id, ctx):
     # the hand value put back to the scheduled one: the next run ends it and clears the error
     _set_prices(c, sh, plus=(5000, 50000))
     row = _sched_wait(c, sh, s_id, p2, ("ended",))
+    waited = _sched_wait(c, sh, s_id, waiting, ("running",)) if waiting else {}
     plus = c.get(PLANS_URL, headers=sh).json()["plans"]["plus"]
-    check(row.get("status") == "ended" and row.get("error") is None and plus["price_monthly_mmk"] is None
+    check(row.get("status") == "ended" and row.get("error") is None and plus["price_monthly_mmk"] == 5500
           and plus["price_yearly_mmk"] is None and len([x for x in _sched_changes(p2) if x["kind"] == "schedule_end"]) == 1,
-          "schedules: once both fields hold the scheduled values again, the next run ends it (no prices, error cleared)",
+          "schedules: once both fields hold the scheduled values again, the next run ends it (error cleared); the "
+          "schedule that waited starts in the same run",
           f"{row.get('status')} {row.get('error')} {plus['price_monthly_mmk']} {plus['price_yearly_mmk']}")
+    check(waited.get("status") == "running" and waited.get("error") is None,
+          "schedules: once unblocked the waiting start runs and its waiting text is cleared (error null)",
+          f"{waited.get('status')} {waited.get('error')}")
+    if waiting:
+        c.post(f"{SCHED_URL}/{waiting}/end-now", headers=sh)  # puts Plus's prices back to none
     ctx["p2"] = p2
+
+
+def _sch_waits(c, sh, s_id, p2, ctx):
+    """While p2 (past its end, couldn't end) holds Plus's prices: a due start on one of them waits, shows why in its
+    error (logged once, row still `scheduled`), and one that then passes its own end is `missed` with that reason.
+    Returns the id of the waiting schedule that is left to start once p2 ends."""
+    blocker = _sched(p2).get("name")
+    want = f"Waiting for '{blocker}' to finish putting its old values back"
+    start = (datetime.now(UTC) + timedelta(minutes=10)).astimezone(YANGON)
+    r = _sched_post(c, sh, lambda b: b["plans"]["plus"].update(price_monthly_mmk=5500), _sched_name("waits"), start,
+                    start.date() + timedelta(days=1))
+    w = r.json().get("id") if r.status_code == 201 else None
+    ctx["ids"].append(w)
+    r2 = _sched_post(c, sh, lambda b: b["plans"]["plus"].update(price_yearly_mmk=60000), _sched_name("waits-missed"),
+                     start, start.date() + timedelta(days=1))
+    m = r2.json().get("id") if r2.status_code == 201 else None
+    ctx["ids"].append(m)
+    check(r.status_code == 201 and r2.status_code == 201, "schedules: two starts on the blocked prices are scheduled",
+          f"{r.status_code} {r.text[:150]} {r2.status_code} {r2.text[:150]}")
+    if not (w and m):
+        return w
+    db.sql("UPDATE plan_schedules SET starts_at = now() - interval '1 minute' WHERE id = ANY(%s)", [w, m])
+    _run_schedules(c, sh, s_id)
+    rw, rm = _sched(w), _sched(m)
+    check(rw.get("status") == "scheduled" and rw.get("error") == want and rm.get("error") == want,
+          "schedules: a start that waits shows why in its error and stays scheduled", f"{rw.get('status')} {rw.get('error')}")
+    fails = len(_logs(s_id, "plan_schedule_failed"))
+    _run_schedules(c, sh, s_id)
+    check(_sched(w).get("error") == want and len(_logs(s_id, "plan_schedule_failed")) == fails,
+          "schedules: the same waiting reason on the next run changes nothing", str(_sched(w).get("error")))
+    db.sql("UPDATE plan_schedules SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 minute' "
+           "WHERE id = %s", m)
+    row = _sched_wait(c, sh, s_id, m, ("missed",))
+    check(row.get("status") == "missed" and row.get("error") == want, "schedules: a waited-then-missed schedule keeps "
+          "the waiting reason, not the server-down one", f"{row.get('status')} {row.get('error')}")
+    logs = _logs(s_id, "plan_schedule_missed")
+    check(bool(logs) and want in (logs[-1]["details"] or ""), "schedules: and the missed log line says it",
+          str(logs[-1:])[:200])
+    return w
 
 
 def _sch_back_to_back(c, sh, s_id, ctx):

@@ -311,7 +311,7 @@ async def _undo_announcement(change: Mapping, admin: Mapping) -> dict:
 
 async def undo(change_id: str, admin: Mapping, *, areas: Sequence[str] = changes_db.AREAS) -> dict:
     """Put a change's earlier values back as a new change (kind undo, undoes_id) -> that row as the lists show it.
-    404 when it's gone or of another area; 409 use_end_now for the start of a schedule that is still on; 422 when a
+    404 when it's gone or of another area; 409 already_undone when a later undo points at it; 409 use_end_now for the start of a schedule that is still on; 422 when a
     key or the restored values no longer pass validation; 409 changed_since (with the fields) unless every field still
     holds the value the change set; 403 price_needs_super_admin when the change touches a price and the caller is not a
     super admin (as for schedules, ruling 36). Logged plans_change_undone / app_control_change_undone /
@@ -326,6 +326,9 @@ async def undo(change_id: str, admin: Mapping, *, areas: Sequence[str] = changes
     d, prepared = None, None
     async with transaction():
         await changes_db.lock(area)
+        if await changes_db.is_undone(change["id"]):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "code": "already_undone", "message": "This change was already undone."})
         if change["kind"] == "schedule_start" and change.get("schedule_id") \
                 and await changes_db.schedule_status(change["schedule_id"]) in SCHEDULE_ON:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={

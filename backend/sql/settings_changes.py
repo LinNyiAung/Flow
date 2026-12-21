@@ -94,6 +94,11 @@ async def history_start(areas: Sequence[str]) -> Optional[datetime]:
     return await fetch_value(select(func.min(sc.c.created_at)).where(sc.c.area.in_(list(areas))))
 
 
+async def is_undone(change_id: str) -> bool:
+    """Whether a later change was made as the undo of this one (its undoes_id points here)."""
+    return await fetch_value(select(sc.c.id).where(sc.c.undoes_id == change_id).limit(1)) is not None
+
+
 async def schedule_status(schedule_id: str) -> Optional[str]:
     """The status of a plan schedule (a schedule_start change's), or None when it is gone."""
     return await fetch_value(select(plan_schedules.c.status).where(plan_schedules.c.id == schedule_id))

@@ -119,7 +119,9 @@ def _change_id(change: Optional[dict]) -> Optional[str]:
 
 @admin_router.get("/announcements")
 async def list_announcements(current_admin: dict = Depends(require_moderator_or_above)):
-    return await app_control_db.list_announcements()
+    role = current_admin.get("role")
+    return [{**a, "created_by": email_for(role, a.get("created_by"))} if a.get("created_by") else a
+            for a in await app_control_db.list_announcements()]
 
 
 # Create, update and delete go through the change history (area announcements): each answer adds change_id (null when

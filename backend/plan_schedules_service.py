@@ -207,7 +207,7 @@ async def start(row: Mapping, now: Optional[datetime] = None) -> Optional[str]:
 
     async def target(stored: dict) -> dict:
         extra = {"finished_at": now} if to == "done" else {}
-        if await schedules_db.claim(row["id"], "scheduled", to, started_at=now, **extra) is None:
+        if await schedules_db.claim(row["id"], "scheduled", to, started_at=now, error=None, **extra) is None:
             raise _Missed()
         flat = hist.flatten_plans(stored)
         taken["before"] = {k: flat.get(k) for k in values}  # R22: the values in force just before the start
@@ -281,6 +281,22 @@ async def _end_failed(row: Mapping, error: str, by: Mapping) -> Optional[str]:
     return "failed"
 
 
+async def _wait(row: Mapping, blockers: List[str]) -> None:
+    """A due start that waits for a schedule that couldn't end: say so in its `error` (the row stays `scheduled`, by a
+    conditional scheduled -> scheduled claim) and log it only when the reason changes. start() clears it; a start that
+    then becomes `missed` keeps it as its reason. Never raises: the next run tries again."""
+    names = " and ".join(f"'{n}'" for n in blockers)
+    reason = _clip(f"Waiting for {names} to finish putting its old values back" if len(blockers) == 1
+                   else f"Waiting for {names} to finish putting their old values back")
+    if row.get("error") == reason:
+        return
+    try:
+        if await schedules_db.claim(row["id"], "scheduled", "scheduled", error=reason) is not None:
+            logger.warning("Plan schedule %s waits: %s", row["id"], reason)
+    except Exception:  # noqa: BLE001
+        logger.exception("Plan schedule %s: could not record why it waits", row["id"])
+
+
 async def run_due(now: Optional[datetime] = None) -> dict:
     """Every minute: the missed rows first (their end passed before they started: nothing changes), then the due ends,
     then the due starts -- ends before starts, so a schedule that starts when another on the same field ends captures
@@ -297,10 +313,12 @@ async def run_due(now: Optional[datetime] = None) -> dict:
         result["failed"] += 1
     for row in missed:
         try:
-            if await schedules_db.claim(row["id"], "scheduled", "missed", finished_at=now) is not None:
+            # A start that was waiting (S1) keeps its reason: that is why it never started, not a server outage.
+            reason = row.get("error") or "The server wasn't running between its start and its end, so nothing changed"
+            kept = {"error": row["error"]} if row.get("error") else {}
+            if await schedules_db.claim(row["id"], "scheduled", "missed", finished_at=now, **kept) is not None:
                 result["missed"] += 1
-                await _log(_creator(row), "plan_schedule_missed", row,
-                           "The server wasn't running between its start and its end, so nothing changed")
+                await _log(_creator(row), "plan_schedule_missed", row, reason)
         except Exception:  # noqa: BLE001
             logger.exception("Plan schedule %s: could not mark it missed", row["id"])
             result["failed"] += 1
@@ -308,16 +326,17 @@ async def run_due(now: Optional[datetime] = None) -> dict:
                                    (schedules_db.due_starts, start, "started")):
         try:
             rows: List[dict] = await reader(now)
-            held = set()
-            if step is start:  # the fields of schedules still running past their end (their end failed)
-                held = {it["key"] for r in await schedules_db.due_ends(now) for it in r["items"]}
+            held: Dict[str, str] = {}
+            if step is start:  # the fields of schedules still running past their end (their end failed) -> its name
+                held = {it["key"]: r["name"] for r in await schedules_db.due_ends(now) for it in r["items"]}
         except Exception:  # noqa: BLE001
             logger.exception("Plan schedules: could not read the due rows")
             result["failed"] += 1
             continue
         for row in rows:
-            if held & {it["key"] for it in row["items"]}:
-                logger.warning("Plan schedule %s waits: a schedule that couldn't end still holds its fields", row["id"])
+            blockers = sorted({held[it["key"]] for it in row["items"] if it["key"] in held})
+            if blockers:
+                await _wait(row, blockers)
                 continue
             try:
                 outcome = await step(row, now)
