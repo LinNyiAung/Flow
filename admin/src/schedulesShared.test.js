@@ -146,7 +146,14 @@ describe('statusText', () => {
   it('says Scheduled before the start', () => expect(statusText({ ...base, status: 'scheduled' }, early)).toBe('Scheduled'));
   it('says when a start is late, and why when it is waiting', () => {
     expect(statusText({ ...base, status: 'scheduled' }, late)).toBe('Starting soon');
-    expect(statusText({ ...base, status: 'scheduled', error: 'Another schedule holds it' }, late)).toBe('Waiting: Another schedule holds it');
+    expect(statusText({ ...base, status: 'scheduled', error: 'Another schedule holds it' }, late)).toBe('Another schedule holds it');
+  });
+  it('shows the missed reason of a start that waited', () => {
+    const e = "Waiting for 'Thingyan' to finish putting its old values back";
+    const want = `Missed. ${e}, and its last day passed first, so nothing changed.`;
+    expect(statusText({ ...base, status: 'missed', error: e }, late)).toBe(want);
+    expect(statusText({ ...base, status: 'missed', error: `${e}.` }, late)).toBe(want);
+    expect(statusText({ ...base, status: 'missed', error: null }, late)).toBe("Missed. The server wasn't running between its start and its end, so nothing changed.");
   });
   it('says Running until the last day', () => {
     expect(statusText({ ...base, status: 'running' }, late)).toBe('Running until 30 Apr');

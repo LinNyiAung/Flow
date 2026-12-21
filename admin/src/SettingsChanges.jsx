@@ -168,7 +168,7 @@ const SettingsChanges = ({ token, area, writable, locked = false, reloadKey = 0,
                     {c.undone_by && <span className="text-xs text-muted">{undoneText(c.undone_by)}</span>}
                   </div>
                   <div className="md:justify-self-end">
-                    {writable && c.can_undo && (
+                    {writable && c.can_undo && !c.undone_by && (
                       <Button size="sm" onClick={() => undo(c)} disabled={locked} title={locked ? 'Save or discard your edits first' : undefined}>Undo</Button>
                     )}
                   </div>
@@ -182,7 +182,7 @@ const SettingsChanges = ({ token, area, writable, locked = false, reloadKey = 0,
             <Button onClick={loadMore} busy={more}>Load more ({fmtCount(total - items.length)} left)</Button>
           </div>
         )}
-        {locked && writable && items.some((c) => c.can_undo) && (
+        {locked && writable && items.some((c) => c.can_undo && !c.undone_by) && (
           <p className="m-0 text-xs leading-normal text-muted">Save or discard your edits first, then you can undo a change.</p>
         )}
         {loaded && !error && <p className="m-0 text-xs leading-normal text-muted">{historyNote(historyStart)}</p>}

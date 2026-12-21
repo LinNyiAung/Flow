@@ -157,7 +157,7 @@ export const scheduleRowText = (s) => {
 export const statusText = (s, now = new Date()) => {
   switch (s.status) {
     case 'scheduled':
-      if (new Date(s.starts_at).getTime() <= now.getTime()) return s.error ? `Waiting: ${s.error}` : 'Starting soon';
+      if (new Date(s.starts_at).getTime() <= now.getTime()) return s.error ? String(s.error) : 'Starting soon';   // the server's reason is already a sentence ("Waiting for ...")
       return 'Scheduled';
     case 'running':
       if (s.error) {
@@ -173,7 +173,10 @@ export const statusText = (s, now = new Date()) => {
     case 'done': return 'Started';
     case 'ended': return 'Ended';
     case 'cancelled': return 'Cancelled';
-    case 'missed': return "Missed. The server wasn't running between its start and its end, so nothing changed.";
+    case 'missed':
+      // A start that waited keeps its waiting sentence as the reason; without one the server was simply not running.
+      if (s.error) return `Missed. ${String(s.error).replace(/\.\s*$/, '')}, and its last day passed first, so nothing changed.`;
+      return "Missed. The server wasn't running between its start and its end, so nothing changed.";
     case 'failed': return s.error || "Didn't start";
     default: return String(s.status ?? '');
   }
