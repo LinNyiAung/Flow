@@ -16,7 +16,8 @@ from sqlalchemy.exc import IntegrityError
 import money_pricing
 import renew_rule
 from admin_routes import apply_plan, payment_summary
-from admin_utils import email_for, log_admin_action, require_admin_or_super, require_moderator_or_above
+from admin_utils import (WRITE_ROLES, email_for, log_admin_action, require_admin_or_super,
+                         require_moderator_or_above)
 from assign_routes import AssigneeBody, assign_log_text, assignee_for, assignee_out, not_assignable
 from plans import store
 from plans.access import effective_plan, is_trial
@@ -211,23 +212,13 @@ def grant_until(user: dict, plan: str, billing: Optional[str], now: datetime) ->
     return base + timedelta(days=365 if billing == "year" else 30)
 
 
-_KYAT_ROLES = ("admin", "super_admin")  # who sees a request's prices and Renew as before (moderators get null)
-
-
-def _price_now(plan: str, billing: Optional[str]) -> Optional[int]:
-    """Today's listed price for the plan and billing a request names (plans.store); None without billing."""
-    if billing is None:
-        return None
-    return store.prices(plan)["monthly_mmk" if billing == "month" else "yearly_mmk"]
-
-
 def _request_row(row: dict, role: str = "super_admin", last_payment: Optional[dict] = None,
                  prices: Optional[money_pricing.Prices] = None) -> dict:
     """A request as the list shows it. For an admin or super admin it carries quoted_price_mmk (the price the person
     was shown when they sent it, R26), price_now_mmk (today's for the same plan and billing) and, on a pending renewal,
     renew_as_before (renew_rule.offer from `last_payment`, their latest payment that counts, and `prices`, from
     sql.money.load_prices; null when not offered). A moderator gets all three null (no kyat, no write)."""
-    kyat = role in _KYAT_ROLES
+    kyat = role in WRITE_ROLES
     plan = effective_plan({"subscription_type": row["subscription_type"],
                            "subscription_expires_at": row["subscription_expires_at"]})
     on_trial = plan != "free" and is_trial({"trial_ends_at": row["trial_ends_at"]})
@@ -257,7 +248,8 @@ def _request_row(row: dict, role: str = "super_admin", last_payment: Optional[di
         # Who is on it ({id, name}); null when unassigned or that admin is gone. A handled request keeps it as history.
         "assigned_to": assignee_out(row),
         "quoted_price_mmk": row.get("quoted_price_mmk") if kyat else None,
-        "price_now_mmk": _price_now(row["plan"], row["billing"]) if kyat else None,
+        # Today's listed price for the plan and billing the request names (plans.store); null without billing.
+        "price_now_mmk": money_pricing.billing_price_mmk(store.prices(row["plan"]), row["billing"]) if kyat else None,
     }
     if row["status"] == "pending":
         now = datetime.now(UTC)
@@ -275,7 +267,7 @@ async def _request_rows(rows: List[dict], role: Optional[str]) -> List[dict]:
     pending = [r["user_id"] for r in rows if r["status"] == "pending"]
     lasts: Dict[str, dict] = {}
     prices = None
-    if role in _KYAT_ROLES and pending:
+    if role in WRITE_ROLES and pending:
         lasts = await money_db.latest_paid_payments(pending)
         prices = await money_db.load_prices()
     return [_request_row(r, role, lasts.get(r["user_id"]), prices) for r in rows]

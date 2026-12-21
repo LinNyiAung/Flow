@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from money_pricing import billing_price_mmk
 from notification_service import translate
 from plans import quota, store
 from plans.access import PlanError, effective_plan, is_trial, user_language
@@ -102,8 +103,7 @@ async def request_upgrade(body: UpgradeRequestBody, current_user: dict = Depends
             detail=translate("plan_upgrade_request_already", user_language(current_user), plan=body.plan.capitalize()))
     # The price the person was shown for that plan and billing, kept on the request (R26): the admin sees it beside
     # today's price, and nothing records it by itself.
-    quoted = (store.prices(body.plan)["monthly_mmk" if body.billing == "month" else "yearly_mmk"]
-              if body.billing is not None else None)
+    quoted = billing_price_mmk(store.prices(body.plan), body.billing)
     row = await requests_db.upsert_pending(current_user["_id"], body.plan, body.note, datetime.now(UTC),
                                            body.viber_number, body.billing, quoted)
     return {**_request_json(row), "status": row["status"]}

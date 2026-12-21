@@ -43,16 +43,26 @@ def _not_offered() -> HTTPException:
         "code": "not_offered", "message": "Renew as before doesn't apply to this person now. Change the plan by hand."})
 
 
+def _to_second(at: Optional[datetime]) -> Optional[datetime]:
+    """UTC, cut to the whole second: the panel's JavaScript Date keeps milliseconds only, so the end it sends back may
+    have lost the stored microseconds. A real change moves an end by months, never by less than a second."""
+    at = as_utc(at)
+    return at.replace(microsecond=0) if at is not None else None
+
+
 def _same(o: Dict[str, Any], months: int, current_end: Optional[datetime]) -> bool:
-    return o["months"] == months and as_utc(o["current_end"]) == as_utc(current_end)
+    return o["months"] == months and _to_second(o["current_end"]) == _to_second(current_end)
 
 
 def _renew_guard(o: Dict[str, Any], last: Optional[Dict[str, Any]], prices):
-    """For apply_plan, under the person's row lock: the offer worked out again from the locked row must still be the
-    same plan, months and current end (a renewal or plan change that got in first moves the end)."""
+    """For apply_plan, under the person's row lock: the offer worked out again from the locked row must still exist
+    (else 409 not_offered, ruling 10) and be the same plan, months and current end (else 409 changed: a renewal or plan
+    change that got in first moves the end)."""
     def check(user: dict) -> None:
         again = renew_rule.offer(user, last, datetime.now(UTC), prices)
-        if again is None or again["plan"] != o["plan"] or not _same(again, o["months"], o["current_end"]):
+        if again is None:
+            raise _not_offered()
+        if again["plan"] != o["plan"] or not _same(again, o["months"], o["current_end"]):
             raise _changed()
     return check
 

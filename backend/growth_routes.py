@@ -13,7 +13,7 @@ import money_pricing
 import renew_rule
 import tunables
 import users_csv
-from admin_utils import email_for, log_admin_action, require_moderator_or_above, require_super_admin
+from admin_utils import WRITE_ROLES, email_for, log_admin_action, require_moderator_or_above, require_super_admin
 from money_periods import add_months, month_label, month_start_of
 from month_query import month_bounds, parse_month
 from sql import growth as growth_db
@@ -165,7 +165,7 @@ async def ending_list(days: int = Query(7), skip: int = Query(0, ge=0), limit: i
     rows, total = await growth_db.ending(now, until, skip, limit)
     lasts: Dict[str, Dict[str, Any]] = {}
     prices = None
-    if admin.get("role") in ("admin", "super_admin") and rows:
+    if admin.get("role") in WRITE_ROLES and rows:
         lasts = await money_db.latest_paid_payments([r["user_id"] for r in rows])
         prices = await money_db.load_prices()
     return {"items": [_ending_item(r, admin, now, lasts.get(r["user_id"]), prices) for r in rows], "total": total,

@@ -83,8 +83,9 @@ def _backend_async(coro_fn):
     return asyncio.run(go())
 
 
-def _admin(c, role):
-    """A throwaway admin of `role`, signed in -> (auth headers, id, email). Its name is "wfl <role> <4 hex>"."""
+def _admin(c, made, role):
+    """A throwaway admin of `role`, signed in -> (auth headers, id, email). Its name is "wfl <role> <4 hex>". Its id is
+    added to `made` as soon as the row exists, so a failure after it (the sign-in, a later admin) can't leak it."""
     import admin_utils
     tag = uuid.uuid4().hex[:8]
     email, pw = f"{PREFIX}{role}-{tag}@example.com", "wfl-admin-pass-1"
@@ -92,6 +93,7 @@ def _admin(c, role):
     db.admins.insert_one({"_id": aid, "name": f"wfl {role} {tag[:4]}", "email": email,
                           "password": admin_utils.get_password_hash(pw), "role": role,
                           "created_at": datetime.now(UTC), "last_login": None})
+    made.append(aid)
     r = c.post("/api/admin/login", json={"email": email, "password": pw})
     return {"Authorization": "Bearer " + r.json().get("access_token", "")}, aid, email
 
@@ -811,12 +813,11 @@ def section_assign():
     c = httpx.Client(base_url=BASE, timeout=60)
     made_users, made_admins = [], []
     try:
-        sh, sid, _ = _admin(c, "super_admin")
-        adm_h, aid, _ = _admin(c, "admin")
-        mod_h, mid, _ = _admin(c, "moderator")
-        _, b_id, _ = _admin(c, "admin")
-        _, c_id, _ = _admin(c, "admin")
-        made_admins += [sid, aid, mid, b_id, c_id]
+        sh, sid, _ = _admin(c, made_admins, "super_admin")
+        adm_h, aid, _ = _admin(c, made_admins, "admin")
+        mod_h, mid, _ = _admin(c, made_admins, "moderator")
+        _, b_id, _ = _admin(c, made_admins, "admin")
+        _, c_id, _ = _admin(c, made_admins, "admin")
         for step in (lambda: _assignees(c, sh, adm_h, mod_h, sid, aid, mid),
                      lambda: _assign_requests(c, made_users, sh, adm_h, mod_h, sid, aid, mid),
                      lambda: _assign_feedback(c, made_users, sh, adm_h, mod_h, sid, aid, mid),
@@ -1065,11 +1066,10 @@ def section_feedback():
     c = httpx.Client(base_url=BASE, timeout=60)
     made_users, made_admins = [], []
     try:
-        sh, sid, _ = _admin(c, "super_admin")
-        adm_h, aid, a_email = _admin(c, "admin")
-        mod_h, mid, _ = _admin(c, "moderator")
-        _, a2, a2_email = _admin(c, "admin")
-        made_admins += [sid, aid, mid, a2]
+        sh, sid, _ = _admin(c, made_admins, "super_admin")
+        adm_h, aid, a_email = _admin(c, made_admins, "admin")
+        mod_h, mid, _ = _admin(c, made_admins, "moderator")
+        _, a2, a2_email = _admin(c, made_admins, "admin")
         person = _person(c, made_users, "inproc", verified=False)
         for step in (lambda: _feedback_status(c, made_users, sh, adm_h, mod_h, aid),
                      lambda: _feedback_bulk(c, made_users, sh, adm_h, mod_h, aid, mid),
@@ -1373,7 +1373,14 @@ def _renew_request(c, made, sh, adm_h, mod_h, aid):
     check(_request_db(rid)["quoted_price_mmk"] is None and row is not None and row["price_now_mmk"] is None
           and row["quoted_price_mmk"] is None,
           "renew: no billing -> quoted_price_mmk and price_now_mmk null", str(row))
+    # The person asks at 5,000; the price then drops to 4,500: the renewal below must record 4,500, not the quote.
+    _set_plus_prices(c, sh, 5000, 50000)
     _ask(c, r8, "plus", "month")
+    _set_plus_prices(c, sh, 4500, 50000)
+    row = _request_row_of(c, adm_h, rid)
+    check(_request_db(rid)["quoted_price_mmk"] == 5000 and row is not None and row["price_now_mmk"] == 4500
+          and row["renew_as_before"]["list_price_mmk"] == 4500,
+          "renew: setup -- asked at 5,000, today's price 4,500", str(row))
 
     # renew linked to the request
     other = _person(c, made, "rn-other")
@@ -1389,11 +1396,17 @@ def _renew_request(c, made, sh, adm_h, mod_h, aid):
     req = _request_db(rid)
     period = db.sql("SELECT upgrade_request_id, payment_id FROM plan_periods WHERE id = %s",
                     _plan_now(r8["id"])["period_id"])[0]
+    pay = db.sql("SELECT amount_mmk, list_price_mmk, source FROM payments WHERE id = %s", period["payment_id"])
     check(r.status_code == 200 and j.get("payment") == {"months": 1, "amount_mmk": 4500, "source": "list_price"}
-          and _parse(j.get("ends_at")) == _yangon(2031, 6, 10),
-          "renew: with the request -> 200, today's 4,500 recorded (the quoted price is not)", f"{r.status_code} {r.text[:300]}")
+          and _parse(j.get("ends_at")) == _yangon(2031, 6, 10) and req["quoted_price_mmk"] == 5000
+          and pay == [{"amount_mmk": 4500, "list_price_mmk": 4500, "source": "list_price"}],
+          "renew: with the request (asked at 5,000) -> 200, today's 4,500 recorded, not the quoted 5,000 (R26)",
+          f"{r.status_code} {r.text[:300]} {req} {pay}")
     check(req["status"] == "done" and req["handled_by"] == aid and period["upgrade_request_id"] == rid,
           "renew: the request is done and the new plan period links to it", f"{req} {period}")
+    granted = [x for x in _logs(aid, "upgrade_request_granted") if x["target_user_id"] == r8["id"]]
+    check(len(granted) == 1 and "(renew as before)" in (granted[0]["details"] or ""),
+          "renew: one upgrade_request_granted log with '(renew as before)'", str([x["details"] for x in granted]))
     r = c.post(_renew_url(r8["id"]), headers=adm_h,
                json={**body, "expected_end": _iso(_yangon(2031, 6, 10)), "upgrade_request_id": rid})
     check(r.status_code == 409 and _code(r) == "request_already_handled",
@@ -1436,6 +1449,100 @@ def _renew_request(c, made, sh, adm_h, mod_h, aid):
           and req["handled_by"] is None and _plan_now(r9["id"])["subscription_expires_at"] == end9,
           "renew: when the plan change fails the request is pending again and the error escapes",
           f"{escaped} {req}")
+
+
+def _renew_seconds(c, made, adm_h):
+    """expected_end is matched to the whole second (a JavaScript Date keeps milliseconds only); a real change is still
+    refused."""
+    now = datetime.now(UTC)
+    out = {}
+    for key in ("ms", "s"):
+        p = _person(c, made, f"rn-{key}")
+        end = _yangon(2031, 4, 20) + timedelta(microseconds=123456)
+        _period(p["id"], "plus", "admin", now - timedelta(days=20), end)
+        _payment(p["id"], "plus", 1, 5000, now - timedelta(days=20))
+        out[key] = (p, end)
+    p, end = out["ms"]
+    r = c.post(_renew_url(p["id"]), headers=adm_h,
+               json={"months": 1, "expected_end": _iso(end.replace(microsecond=123000))})
+    check(r.status_code == 200 and _parse(r.json().get("ends_at")) == _yangon(2031, 5, 20) + timedelta(microseconds=123456),
+          "renew: current_end sent back with milliseconds only (a JavaScript Date) -> 200", f"{r.status_code} {r.text[:200]}")
+    p, end = out["s"]
+    r = c.post(_renew_url(p["id"]), headers=adm_h, json={"months": 1, "expected_end": _iso(end + timedelta(seconds=1))})
+    check(r.status_code == 409 and _code(r) == "changed" and len(_payments_of(p["id"])) == 1,
+          "renew: an end one second off is still a change -> 409 changed", f"{r.status_code} {r.text[:200]}")
+    r = c.post(_renew_url(p["id"]), headers=adm_h, json={"months": 1, "expected_end": _iso(end.replace(microsecond=0))})
+    check(r.status_code == 200 and len(_payments_of(p["id"])) == 2,
+          "renew: current_end sent back with the microseconds dropped -> 200", f"{r.status_code} {r.text[:200]}")
+
+
+def _renew_lock(c, made, aid):
+    """The guard apply_plan runs under the person's row lock (renew_routes._renew_guard), on its own and through the
+    route with a linked request."""
+    from fastapi import HTTPException
+    from renew_rule import offer
+    import renew_routes
+    now = datetime.now(UTC)
+    end = _yangon(2031, 8, 1)
+    last = {"plan": "plus", "months": 1, "amount_mmk": 5000, "paid_at": now - timedelta(days=20)}
+    prices = {"plus": {"monthly": 5000, "yearly": 50000}, "pro": {"monthly": 9000, "yearly": None}}
+
+    def user(plan, ends, trial=None):
+        return {"subscription_type": plan, "subscription_expires_at": ends, "trial_ends_at": trial}
+
+    o = offer(user("plus", end), last, now, prices)
+    guard = renew_routes._renew_guard(o, last, prices)
+
+    def outcome(u):
+        try:
+            guard(u)
+        except HTTPException as e:
+            return e.status_code, (e.detail or {}).get("code") if isinstance(e.detail, dict) else e.detail
+        return "passes"
+
+    for label, u, want in (
+            ("the same plan and end", user("plus", end), "passes"),
+            ("the same end, stored with microseconds", user("plus", end + timedelta(microseconds=999)), "passes"),
+            ("an end that has moved", user("plus", end + timedelta(days=1)), (409, "changed")),
+            ("now on Free (from now: no current end)", user("free", None), (409, "changed")),
+            ("now on Pro", user("pro", end), (409, "not_offered")),
+            ("now lifetime Plus", user("plus", None), (409, "not_offered"))):
+        got = outcome(u)
+        check(got == want, f"renew: the guard under the lock -- {label} -> {want}", str(got))
+
+    # Through the route: the person changes between the route's read and the lock; the request is put back.
+    p = _person(c, made, "rn-lock")
+    _period(p["id"], "plus", "admin", now - timedelta(days=20), end)
+    _payment(p["id"], "plus", 1, 5000, now - timedelta(days=20))
+    rid = _ask(c, p, "plus", "month")
+    a_email = db.sql("SELECT email FROM admins WHERE id = %s", aid)[0]["email"]
+    open_period = "UPDATE plan_periods SET {} WHERE user_id = %s AND ended_at IS NULL"
+    for label, change, expected_end, want in (
+            ("the end moved", "ends_at = ends_at + interval '1 day'", end, "changed"),
+            ("now on Pro", "plan = 'pro'", end + timedelta(days=1), "not_offered")):
+        async def go(change=change, expected_end=expected_end):
+            saved = renew_routes.apply_plan
+
+            async def change_first(*a, **k):
+                db.sql(open_period.format(change), p["id"])  # after the route's checks, before the lock
+                return await saved(*a, **k)
+            renew_routes.apply_plan = change_first
+            try:
+                await renew_routes.renew_as_before(
+                    body=renew_routes.RenewBody(months=1, expected_end=expected_end, upgrade_request_id=rid),
+                    user_id=p["id"], current_admin={"_id": aid, "email": a_email, "role": "admin"})
+            except HTTPException as e:
+                return e.status_code, e.detail.get("code") if isinstance(e.detail, dict) else e.detail
+            finally:
+                renew_routes.apply_plan = saved
+            return "no error"
+
+        got = _backend_async(go)
+        req = _request_db(rid)
+        check(got == (409, want) and req["status"] == "pending" and req["handled_at"] is None
+              and len(_payments_of(p["id"])) == 1,
+              f"renew: {label} under the lock -> 409 {want}; the linked request is pending again, nothing recorded",
+              f"{got} {req}")
 
 
 def _ending_item(c, h, uid):
@@ -1482,16 +1589,17 @@ def section_renew():
     made_users, made_admins = [], []
     snap = None
     try:
-        sh, sid, _ = _admin(c, "super_admin")
-        adm_h, aid, _ = _admin(c, "admin")
-        mod_h, mid, _ = _admin(c, "moderator")
-        made_admins += [sid, aid, mid]
+        sh, sid, _ = _admin(c, made_admins, "super_admin")
+        adm_h, aid, _ = _admin(c, made_admins, "admin")
+        mod_h, mid, _ = _admin(c, made_admins, "moderator")
         snap = c.get(PLANS_URL, headers=sh).json()
         _set_plus_prices(c, sh, 5000, 50000)
         people = _renew_people(c, made_users)
         for step in (lambda: _renew_rule(people),
                      lambda: _renew_route(c, people, sh, adm_h, mod_h, aid),
                      lambda: _renew_request(c, made_users, sh, adm_h, mod_h, aid),
+                     lambda: _renew_seconds(c, made_users, adm_h),
+                     lambda: _renew_lock(c, made_users, aid),
                      lambda: _renew_growth(c, made_users, sh, adm_h, mod_h)):
             try:
                 step()
@@ -2037,10 +2145,9 @@ def section_groups():
     made_users, made_admins, families = [], [], []
     try:
         db.sql("DELETE FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")  # a failed run's leftovers
-        sh, sid, _ = _admin(c, "super_admin")
-        adm_h, aid, _ = _admin(c, "admin")
-        mod_h, mid, _ = _admin(c, "moderator")
-        made_admins += [sid, aid, mid]
+        sh, sid, _ = _admin(c, made_admins, "super_admin")
+        adm_h, aid, _ = _admin(c, made_admins, "admin")
+        mod_h, mid, _ = _admin(c, made_admins, "moderator")
         ctx = _groups_people(c, made_users, sh, families)
         for step in (lambda: _groups_fields(c, sh, ctx),
                      lambda: _groups_validation(c, sh, ctx),

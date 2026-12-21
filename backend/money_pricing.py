@@ -38,6 +38,14 @@ def list_price_mmk(plan: str, months: int, prices: Prices) -> int:
     return monthly * months
 
 
+def billing_price_mmk(price: Mapping[str, Optional[int]], billing: Optional[str]) -> Optional[int]:
+    """The listed price an upgrade request's billing names, from one plan's plans.store.prices ({monthly_mmk,
+    yearly_mmk}): the monthly price for "month", the yearly one for "year"; None without billing."""
+    if billing is None:
+        return None
+    return price["monthly_mmk" if billing == "month" else "yearly_mmk"]
+
+
 @dataclass
 class PaymentQuote:
     records: bool

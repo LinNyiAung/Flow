@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ai_providers.features import PROVIDERS as AI_PROVIDERS  # ai_providers never imports sql.money: no cycle
 from money_per_plan import ROWS as PER_PLAN_ROWS  # pure (no database): no import cycle
+from renew_rule import MAX_MONTHS as RENEW_MAX_MONTHS  # pure (no database): no import cycle
 from sql import users as users_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.growth import covers
@@ -87,7 +88,8 @@ async def latest_paid_payments(user_ids: Sequence[str]) -> Dict[str, Dict[str, A
         return {}
     p = payments.c
     rows = await fetch_all(select(p.user_id, p.plan, p.months, p.amount_mmk, p.paid_at)
-                           .where(p.user_id.in_(list(user_ids)), p.amount_mmk > 0, p.months.between(1, 36))
+                           .where(p.user_id.in_(list(user_ids)), p.amount_mmk > 0,
+                                  p.months.between(1, RENEW_MAX_MONTHS))
                            .distinct(p.user_id).order_by(p.user_id, p.paid_at.desc(), p.id.desc()))
     return {r["user_id"]: {k: r[k] for k in ("plan", "months", "amount_mmk", "paid_at")} for r in rows}
 
