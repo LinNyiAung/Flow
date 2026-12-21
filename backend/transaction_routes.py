@@ -1052,8 +1052,8 @@ async def update_transaction(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
 
     # The alerts due in the new currency, and in the old one when it changed
-    for budget_currency in dict.fromkeys((new_currency, transaction.get("currency", "usd"))):
-        background_tasks.add_task(budget_alerts.check_book, book.id, budget_currency)
+    # (one task: each currency is checked on its own, so a failure in the first doesn't skip the second)
+    background_tasks.add_task(budget_alerts.check_currencies, book.id, (new_currency, transaction.get("currency", "usd")))
 
     return await _respond(book, updated_transaction)
 
