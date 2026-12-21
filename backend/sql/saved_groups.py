@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import delete as sa_delete, func, insert as sa_insert, select, update as sa_update
+from sqlalchemy import and_, delete as sa_delete, func, insert as sa_insert, select, update as sa_update
 from sqlalchemy.sql import ColumnElement
 
 from sql import users as users_db
@@ -77,6 +77,17 @@ async def scheduled_broadcasts(group_id: str) -> int:
 async def count(conditions: Sequence[ColumnElement]) -> int:
     """How many people match (held accounts never do)."""
     return int(await users_db.count_users(*conditions) or 0)
+
+
+async def counts(condition_sets: Sequence[Sequence[ColumnElement]]) -> List[int]:
+    """count() of each set of conditions, all in ONE pass over the people (count(*) FILTER per set) instead of one scan
+    per set; the same figures as count() for each."""
+    if not condition_sets:
+        return []
+    columns = [(func.count().filter(and_(*conds)) if conds else func.count()).label(f"g{i}")
+               for i, conds in enumerate(condition_sets)]
+    row = await fetch_one(select(*columns).select_from(users).where(users_db.not_deleted()))
+    return [int(row[f"g{i}"] or 0) for i in range(len(condition_sets))]
 
 
 async def count_with_push(conditions: Sequence[ColumnElement]) -> int:

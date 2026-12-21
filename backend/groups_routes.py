@@ -2,7 +2,7 @@
 write roles make, change, delete and preview them. Logs name the group and its rules as a sentence. Plan-time rulings
 15, 20 and 21."""
 from datetime import UTC, datetime
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, List, Mapping, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
@@ -66,9 +66,10 @@ async def _rule_text(rules: List[Mapping[str, Any]]) -> str:
     return saved_groups.rule_text(rules, names)
 
 
-async def _item(row: Mapping[str, Any], now: datetime) -> Dict[str, Any]:
-    return {"id": row["id"], "name": row["name"], "rules": row["rules"],
-            "count": await groups_db.count(saved_groups.conditions(row["rules"], now)),
+async def _item(row: Mapping[str, Any], now: datetime, count: Optional[int] = None) -> Dict[str, Any]:
+    if count is None:
+        count = await groups_db.count(saved_groups.conditions(row["rules"], now))
+    return {"id": row["id"], "name": row["name"], "rules": row["rules"], "count": count,
             "last_used_at": _iso(row["last_used_at"]), "created_by_name": row.get("created_by_name"),
             "updated_at": _iso(row["updated_at"]),
             "scheduled_broadcasts": await groups_db.scheduled_broadcasts(row["id"])}
@@ -81,9 +82,11 @@ async def _log(admin: dict, action: str, row: Mapping[str, Any]) -> None:
 
 @router.get("")
 async def list_groups(admin: dict = Depends(require_moderator_or_above)):
-    """Every group with its live count (R12: worked out now, one count each)."""
+    """Every group with its live count (R12: worked out now, all counted in one pass)."""
     now = datetime.now(UTC)
-    return {"items": [await _item(row, now) for row in await groups_db.list_groups()]}
+    rows = await groups_db.list_groups()
+    counts = await groups_db.counts([saved_groups.conditions(row["rules"], now) for row in rows])  # one scan, not one each
+    return {"items": [await _item(row, now, n) for row, n in zip(rows, counts)]}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

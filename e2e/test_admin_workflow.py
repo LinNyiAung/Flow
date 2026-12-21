@@ -2101,6 +2101,16 @@ def _groups_crud(c, made, sh, adm_h, mod_h, sid, aid, ctx):
     item3 = _g_item(c, mod_h, gid) or {}
     check(item3.get("count") == len(want14), "groups: the list's count still holds the suspended person (as the Users "
           "list does)", f"{item3.get('count')} want {len(want14)}")
+    # (Small-leftovers MU-4) The list counts every group in one pass; each must equal the single-group count that
+    # POST /preview gives for the same rules (the per-group path the list used before).
+    listed = c.get(GROUPS_URL, headers=mod_h).json().get("items", [])
+    diffs = []
+    for g in listed:
+        pv = c.post(f"{GROUPS_URL}/preview", headers=sh, json={"rules": g["rules"]})
+        if pv.status_code != 200 or pv.json().get("count") != g["count"]:
+            diffs.append((g["name"], g["count"], pv.status_code, pv.text[:60]))
+    check(listed and not diffs, "groups: the list's one-pass counts equal each group's own preview count",
+          str(diffs[:3]))
     # The 51st group.
     total = db.sql("SELECT count(*) AS n FROM saved_groups")[0]["n"]
     ours = db.sql("SELECT count(*) AS n FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")[0]["n"]
