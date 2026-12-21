@@ -1,6 +1,6 @@
 """User accounts: lookups, updates and the atomic (conditional) updates the auth flows need."""
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import delete, exists, func, insert, or_, select, update
 from sqlalchemy.sql import ColumnElement
@@ -58,6 +58,17 @@ def active_paid(now: datetime) -> ColumnElement:
 def effectively_free(now: datetime) -> ColumnElement:
     """Free, or on a paid plan whose expiry has passed."""
     return ~active_paid(now)
+
+
+def on_trial(now: datetime) -> ColumnElement:
+    """On a free trial that is still running (the view's trial_ends_at is set only on an open trial period)."""
+    return _plan_now(lambda v: v.c.trial_ends_at > now)
+
+
+def paid_ending(now: datetime, until: datetime) -> ColumnElement:
+    """On a paid plan or a trial whose end date is after `now` and before `until` (a lifetime plan has none)."""
+    return _plan_now(lambda v: v.c.subscription_type.in_(PAID_PLANS), lambda v: v.c.subscription_expires_at > now,
+                     lambda v: v.c.subscription_expires_at < until)
 
 
 def not_suspended() -> ColumnElement:
@@ -130,12 +141,37 @@ async def list_fields(columns: Iterable[str], *conditions: ColumnElement) -> Lis
 ADMIN_SORTS = ("newest", "oldest", "last_active", "ai_cost")
 
 
+def _personal_entries():
+    """(the FROM of a person's personal-book entries, the clause tying it to users): their personal book, never their
+    family's."""
+    return transactions.join(books, books.c.id == transactions.c.book_id), books.c.person_id == users.c.id
+
+
+def entry_count_expr() -> ColumnElement:
+    """How many entries the person (users row) has in their personal book (a correlated subquery)."""
+    entries, mine = _personal_entries()
+    return select(func.count()).select_from(entries).where(mine).correlate(users).scalar_subquery()
+
+
+def last_active_expr() -> ColumnElement:
+    """The Users list's "last active" of the person (users row): the later of their latest entry in their personal book
+    (by created_at) and their latest chat activity (chat_sessions.updated_at); NULL when neither (GREATEST skips
+    NULLs). Saved groups read the same expression, so a group matches what the list shows."""
+    entries, mine = _personal_entries()
+    tx_last = select(func.max(transactions.c.created_at)).select_from(entries).where(mine).correlate(users).scalar_subquery()
+    chat_last = (select(func.max(chat_sessions.c.updated_at)).where(chat_sessions.c.user_id == users.c.id)
+                 .correlate(users).scalar_subquery())
+    return func.greatest(tx_last, chat_last)
+
+
 def _admin_conditions(search: Optional[str], subscription_type: Optional[str], status: Optional[str],
-                      now: datetime, exact_email: bool = False, tag: Optional[str] = None) -> list:
+                      now: datetime, exact_email: bool = False, tag: Optional[str] = None,
+                      extra: Sequence[ColumnElement] = ()) -> list:
     """The WHERE clauses of the admin users list. `search` is a literal, case-insensitive substring of the name and,
     unless `exact_email`, of the e-mail; with `exact_email` (moderators) an e-mail matches only when it equals the
-    whole search text, so the list can't be used to probe addresses. Held accounts are never included."""
-    conditions: list = [not_deleted()]
+    whole search text, so the list can't be used to probe addresses. `extra`: more conditions, all of which must match
+    too (a saved group's, saved_groups_service.filter_conditions). Held accounts are never included."""
+    conditions: list = [not_deleted(), *extra]
     if status:
         conditions.append(users.c.suspended_at.is_not(None) if status == "suspended" else not_suspended())
     if search and search.strip():
@@ -154,36 +190,33 @@ def _admin_conditions(search: Optional[str], subscription_type: Optional[str], s
 async def admin_list(search: Optional[str], subscription_type: Optional[str], skip: int, limit: int,
                      now: Optional[datetime] = None, sort: str = "newest",
                      status: Optional[str] = None, *, exact_email: bool = False,
-                     tag: Optional[str] = None) -> List[Dict[str, Any]]:
+                     tag: Optional[str] = None, extra: Sequence[ColumnElement] = ()) -> List[Dict[str, Any]]:
     """Users for the admin list, one query: each row is the user plus total_transactions and total_goals (their
     personal book's), last_active (the later of their latest entry in it and their latest chat activity; None when
     neither), device_count and ai_cost_month (estimated AI spend since the start of the current UTC month, 0 when
     none), so the caller makes no per-user query.
 
     `subscription_type` filters by the plan a user has at `now` (an expired Plus is free); `status` is "active" or
-    "suspended"; `exact_email`: see _admin_conditions; `tag`: only people with the tag of that id. `sort`: newest (default), oldest, last_active (never-active last) or ai_cost (highest first); ties go
-    newest first, then by id."""
+    "suspended"; `exact_email`: see _admin_conditions; `tag`: only people with the tag of that id; `extra`: more
+    conditions (a saved group's). `sort`: newest (default), oldest, last_active (never-active last) or ai_cost
+    (highest first); ties go newest first, then by id."""
     now = now or datetime.now(timezone.utc)
     utc_now = now.astimezone(timezone.utc)
     month_start = datetime(utc_now.year, utc_now.month, 1, tzinfo=timezone.utc)
     mine = books.c.person_id == users.c.id  # their personal book (never their family's)
-    entries = transactions.join(books, books.c.id == transactions.c.book_id)
-    tx_count = select(func.count()).select_from(entries).where(mine).correlate(users).scalar_subquery()
-    tx_last = select(func.max(transactions.c.created_at)).select_from(entries).where(mine).correlate(users).scalar_subquery()
+    tx_count = entry_count_expr()
     goal_count = (select(func.count()).select_from(goals.join(books, books.c.id == goals.c.book_id)).where(mine)
                   .correlate(users).scalar_subquery())
-    chat_last = (select(func.max(chat_sessions.c.updated_at)).where(chat_sessions.c.user_id == users.c.id)
-                 .correlate(users).scalar_subquery())
     devices = (select(func.count()).select_from(user_devices).where(user_devices.c.user_id == users.c.id)
                .correlate(users).scalar_subquery())
     ai_cost = (select(func.coalesce(func.sum(ai_usage.c.estimated_cost_usd), 0))
                .where(ai_usage.c.user_id == users.c.id, ai_usage.c.created_at >= month_start)
                .correlate(users).scalar_subquery())
-    last_active = func.greatest(tx_last, chat_last)  # GREATEST skips NULLs: NULL only when both are
+    last_active = last_active_expr()
     stmt = (select(*_DOC_COLUMNS, tx_count.label("total_transactions"), goal_count.label("total_goals"),
                    last_active.label("last_active"), devices.label("device_count"), ai_cost.label("ai_cost_month"))
             .select_from(_WITH_PLAN))
-    conditions = _admin_conditions(search, subscription_type, status, now, exact_email, tag)
+    conditions = _admin_conditions(search, subscription_type, status, now, exact_email, tag, extra)
     if conditions:
         stmt = stmt.where(*conditions)
     lead = {"newest": [], "oldest": [users.c.created_at.asc()],
@@ -193,12 +226,13 @@ async def admin_list(search: Optional[str], subscription_type: Optional[str], sk
 
 
 async def admin_count(search: Optional[str], subscription_type: Optional[str], status: Optional[str],
-                      tag: Optional[str], now: Optional[datetime] = None) -> int:
+                      tag: Optional[str], now: Optional[datetime] = None,
+                      extra: Sequence[ColumnElement] = ()) -> int:
     """How many people admin_list would return without its page limit, with the same filters (the same
     _admin_conditions). Substring e-mail search: only for the roles that may export."""
     now = now or datetime.now(timezone.utc)
     stmt = select(func.count()).select_from(_WITH_PLAN)
-    conditions = _admin_conditions(search, subscription_type, status, now, False, tag)
+    conditions = _admin_conditions(search, subscription_type, status, now, False, tag, extra)
     if conditions:
         stmt = stmt.where(*conditions)
     return int(await fetch_value(stmt) or 0)

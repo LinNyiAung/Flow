@@ -158,14 +158,38 @@ async def load() -> None:
     _set_cache(doc)
 
 
-async def save(doc: Mapping, admin_id: str) -> dict:
-    """Validate, store and cache the document; returns the saved document. ValueError when invalid (nothing written)."""
+# ---- one save, in steps (ruling 27): the change-history service reads, prepares and writes inside its own
+# transaction, and refreshes the cache only after the commit ----
+
+async def stored_document() -> dict:
+    """The document the database holds (not the cache), read the way load() reads it; joins an open transaction."""
+    return _parse_stored(await app_control_db.read_settings())
+
+
+def prepare(doc: Mapping) -> dict:
+    """The validated, cleaned document ready to store; ValueError (one readable message) if invalid."""
+    return validate(doc)
+
+
+async def write_prepared(clean: Mapping) -> None:
+    """Store a prepared document (joins an open transaction); the cache is untouched until cache_prepared."""
     global _write_gen
-    clean = validate(doc)
     _write_gen += 1
     await app_control_db.write_settings(json.dumps(clean, ensure_ascii=False))
-    _set_cache(clean)
+
+
+def cache_prepared(clean: Mapping) -> None:
+    """Put a prepared document in this process's cache (after it was committed)."""
+    global _write_gen
+    _set_cache(json.loads(json.dumps(clean)))
     _write_gen += 1
+
+
+async def save(doc: Mapping, admin_id: str) -> dict:
+    """Validate, store and cache the document; returns the saved document. ValueError when invalid (nothing written)."""
+    clean = prepare(doc)
+    await write_prepared(clean)
+    cache_prepared(clean)
     logger.info("App control saved by admin %s", admin_id)
     return snapshot()
 

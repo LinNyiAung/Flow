@@ -11,7 +11,7 @@ import { useNotify } from './ui';
  * Download. The count and the file use exactly the list's filters and sort. When more than 10,000 people match the
  * file holds the first 10,000 and the pop-up says so. Write roles only (the file holds full emails).
  */
-const ExportDialog = ({ token, filters, sort, tags, onClose }) => {
+const ExportDialog = ({ token, filters, sort, tags, groupNames, onClose }) => {
   const notify = useNotify();
   const [count, setCount] = useState(null);
   const [countError, setCountError] = useState('');
@@ -29,7 +29,7 @@ const ExportDialog = ({ token, filters, sort, tags, onClose }) => {
     return () => controller.abort();
   }, [token, paramsKey]);
 
-  const lines = exportFilterLines(filters, tagsById(tags));
+  const lines = exportFilterLines(filters, tagsById(tags), groupNames);
 
   const download = async () => {
     setBusy(true);

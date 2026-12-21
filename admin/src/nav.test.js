@@ -11,7 +11,7 @@ describe('roleText', () => {
 });
 
 const TAB_IDS = [
-  'overview', 'users', 'upgrade-requests', 'family-books', 'feedback', 'renewals', 'funnel', 'broadcast', 'app-control', 'app-versions', 'plans',
+  'overview', 'users', 'upgrade-requests', 'family-books', 'feedback', 'renewals', 'funnel', 'broadcast', 'groups', 'app-control', 'app-versions', 'plans',
   'currencies', 'categories', 'texts', 'numbers', 'ko-toe-pwar', 'ai', 'ai-usage', 'money', 'admins', 'logs', 'jobs', 'health', 'alerts', 'settings',
 ];
 const OWNER_IDS = ['money', 'admins', 'logs', 'jobs', 'health', 'alerts'];
@@ -27,7 +27,7 @@ describe('NAV_GROUPS', () => {
     expect(NAV_GROUPS.map((g) => g.title)).toEqual(['', 'People', 'Growth', 'Messaging', 'App', 'AI', 'Owner']);
     const labels = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.label));
     expect(labels).toEqual([
-      'Overview', 'Users', 'Upgrade requests', 'Family books', 'Feedback', 'Renewals', 'Sign-up funnel', 'Broadcast', 'App control', 'App versions', 'Plans',
+      'Overview', 'Users', 'Upgrade requests', 'Family books', 'Feedback', 'Renewals', 'Sign-up funnel', 'Broadcast', 'Saved groups', 'App control', 'App versions', 'Plans',
       'Currencies', 'Categories', 'Texts', 'Numbers & times', 'Ko Toe Pwar', 'AI providers', 'AI usage & costs', 'Money', 'Admins',
       'Activity log', 'Background jobs', 'Server health', 'Alerts & summary',
     ]);
@@ -64,6 +64,13 @@ describe('navFor', () => {
 
   it('drops a group that ends up empty', () => {
     navFor('admin').forEach((g) => expect(g.items.length).toBeGreaterThan(0));
+  });
+});
+
+describe('Saved groups', () => {
+  it.each(['moderator', 'admin', 'super_admin'])('sits after Broadcast in Messaging for a %s', (role) => {
+    const messaging = navFor(role).find((g) => g.title === 'Messaging');
+    expect(messaging.items.map((i) => i.id)).toEqual(['broadcast', 'groups']);
   });
 });
 

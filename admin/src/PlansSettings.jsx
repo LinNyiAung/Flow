@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, AlertTriangle, Check, ChevronDown, Lock } from 'lucide-react';
 import {
-  errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans,
+  errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans, undoPlanChange, getPlanSchedules,
 } from './api';
 import {
   PLANS, FEATURES, PLAN_TONE, planLabel, featureLabel, FAMILY_MEMBERS_LABEL, FAMILY_PLACEHOLDERS_LABEL,
@@ -12,6 +12,13 @@ import {
 } from './kit';
 import { planChanges, changesSummary, planPriceLine, MODE_LABELS, OWNER_KEYS } from './plansDiff';
 import { PlanLimitPicker } from './PlanLimitPicker';
+import SettingsChanges, { StaleNotice } from './SettingsChanges';
+import {
+  withBase, baseOf, undoUntil, undoErrorText, changedSinceSave, touchesPrice,
+} from './changesShared';
+import PlanSchedules from './PlanSchedules';
+import ScheduleChangeDialog from './ScheduleChangeDialog';
+import { handEditWarning } from './schedulesShared';
 
 const MAX_CONTACT_LENGTH = 500;
 const MAX_PRICE_MMK = 1000000000;
@@ -280,31 +287,59 @@ const PlansSettings = ({ token, adminRole }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null);   // { errors }
+  const [message, setMessage] = useState(null);   // { errors, stale }
+  const [base, setBase] = useState(null);         // head_change_id of the answer the values on screen came from
+  const [changesKey, setChangesKey] = useState(0); // bumped to reload the Changes card
+  const [schedules, setSchedules] = useState(null);   // null until loaded
+  const [schedulesError, setSchedulesError] = useState(null);
+  const [scheduling, setScheduling] = useState(false); // the Schedule dialog is open
   const askConfirm = useConfirm();
   const notify = useNotify();
 
+  // Counts every read and save of the values: an answer is used only if nothing newer started (or finished) after it was
+  // asked for, so an old read can't put old values, base or draft back over a newer one.
+  const plansSeq = useRef(0);
+
   const fetchPlans = useCallback(async () => {
+    plansSeq.current += 1;
+    const mine = plansSeq.current;
     try {
       const data = await getPlans(token);
+      if (mine !== plansSeq.current) return;
       setSaved(data);
+      setBase(baseOf(data));
       setDraft(toDraft(data));
       setLoadError(null);
     } catch (err) {
+      if (mine !== plansSeq.current) return;
       setLoadError(errorMessage(err, 'Failed to load the plans'));
     } finally {
-      setLoading(false);
+      if (mine === plansSeq.current) setLoading(false);
+    }
+  }, [token]);
+
+  const fetchSchedules = useCallback(async () => {
+    try {
+      const data = await getPlanSchedules(token);
+      setSchedules(data.items);
+      setSchedulesError(null);
+    } catch (err) {
+      setSchedulesError(errorMessage(err, 'Could not load the scheduled changes.'));
     }
   }, [token]);
 
   useEffect(() => {
     fetchPlans();
-  }, [fetchPlans]);
+    fetchSchedules();
+  }, [fetchPlans, fetchSchedules]);
 
   const reload = () => {
     setLoading(true);
     setMessage(null);
+    setScheduling(false);
     fetchPlans();
+    fetchSchedules();
+    setChangesKey((k) => k + 1);
   };
 
   // Features in the catalogue's order; any the server adds later still show up, so a save never drops one.
@@ -321,6 +356,9 @@ const PlansSettings = ({ token, adminRole }) => {
     [saved, draft, features],
   );
 
+  const dirtyRef = useRef(false);   // for the Undo on a toast, which outlives the render that made it
+  dirtyRef.current = changes.length > 0;
+
   const setLimit = (plan, feature, lim) => setDraft((d) => ({
     ...d,
     plans: { ...d.plans, [plan]: { ...d.plans[plan], limits: { ...d.plans[plan].limits, [feature]: lim } } },
@@ -335,13 +373,91 @@ const PlansSettings = ({ token, adminRole }) => {
     setMessage(null);
   };
 
-  const handleSave = async () => {
+  // A schedule was created: the edited values were not saved, so the draft goes; the values, their base, the schedules
+  // and the change list are read again.
+  const scheduled = (schedule) => {
+    setScheduling(false);
+    setMessage(null);
+    setDraft(toDraft(saved));
+    notify('success', `Scheduled \u201c${schedule?.name ?? ''}\u201d.`);
+    fetchPlans();
+    fetchSchedules();
+    setChangesKey((k) => k + 1);
+  };
+
+  // After Cancel or End now (worked or refused). A running End now changes the values, so it is only offered with no
+  // edits on the page; with edits the values and their base are left alone (a save would be refused as out of date).
+  const scheduleChanged = () => {
+    fetchSchedules();
+    setChangesKey((k) => k + 1);
+    if (!dirtyRef.current) fetchPlans();
+  };
+
+  // The Undo on the "Saved Plans" toast: puts the change back, then shows what is true now (values, base and list).
+  const undoSave = async (changeId) => {
+    // Never replace a draft the person has started typing since the save.
+    if (dirtyRef.current) {
+      notify('info', 'Save or discard your edits first, then undo from the Changes card.');
+      return;
+    }
+    try {
+      await undoPlanChange(token, changeId);
+      setMessage(null);   // the values are fresh, so a "someone saved" notice no longer applies
+      notify('success', 'Undone.');
+    } catch (err) {
+      notify('error', undoErrorText(err));
+    }
+    fetchPlans();
+    setChangesKey((k) => k + 1);
+  };
+
+  // Saves the draft. Never throws: a refusal is shown on the page and the draft stays as it is (nothing is merged or
+  // retried). The base is always sent (null too): it is the head of the answer these values came from.
+  const save = async () => {
+    const savedPrice = touchesPrice(changes);   // by the diff's keys, as they were when this save began
+    setBusy(true);
+    setMessage(null);
+    plansSeq.current += 1;   // a read asked for before this save must not land over it
+    try {
+      const res = await updatePlans(token, withBase(toBody(draft), base));
+      plansSeq.current += 1;   // ...nor one asked for while it ran
+      setLoading(false);
+      setSaved(res);
+      setDraft(toDraft(res));
+      setBase(baseOf(res));   // read under the lock, so it matches the values just saved
+      setChangesKey((k) => k + 1);
+      if (!res.change_id) notify('info', 'Nothing was changed.');
+      // Undoing a price needs a super admin (the server refuses anyone else), so no Undo is offered for one.
+      else if (savedPrice && adminRole !== 'super_admin') notify('success', 'Saved Plans');
+      else notify('success', 'Saved Plans', { action: { label: 'Undo', onClick: () => undoSave(res.change_id) }, until: undoUntil() });
+      return true;
+    } catch (err) {
+      const stale = changedSinceSave(err);
+      if (stale) setMessage({ errors: [stale], stale: true });
+      else {
+        // The notice summarises; the inline list keeps the server's per-field detail.
+        setMessage({ errors: errorLines(err) });
+        notify('error', 'Failed to save plans');
+      }
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // A price edit always goes through the review: money keeps a confirmation.
+  // A running schedule's field edited by hand also goes through the review, which says it won't go back by itself.
+  const handWarning = handEditWarning(changes, schedules);
+  const saveNow = () => (touchesPrice(changes) || handWarning ? handleReview() : save());
+
+  const handleReview = async () => {
     const count = `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
-    const done = await askConfirm({
+    await askConfirm({
       title: `Save ${count} to Plans?`,
       message: (
         <>
-          <div>The app picks up the change within about a minute.</div>
+          <div>People get the new limits and prices within about a minute.</div>
+          {handWarning && <div className="mt-2 text-gold font-semibold">{handWarning}</div>}
           <ul className="list-none m-0 mt-3 p-0 flex flex-col gap-1.5">
             {changes.map((c) => (
               <li key={`${c.group}|${c.label}`} className="break-words text-[13px]">
@@ -351,27 +467,12 @@ const PlansSettings = ({ token, adminRole }) => {
           </ul>
         </>
       ),
-      confirmLabel: `Save ${count}`,
+      confirmLabel: 'Save now',
       cancelLabel: 'Back to editing',
       tone: 'warning',
       errorText: 'Failed to save plans',
-      run: async () => {
-        setBusy(true);
-        setMessage(null);
-        try {
-          const res = await updatePlans(token, toBody(draft));
-          setSaved(res);
-          setDraft(toDraft(res));
-        } catch (err) {
-          // The notice summarises; the inline list keeps the server's per-field detail.
-          setMessage({ errors: errorLines(err) });
-          throw err;
-        } finally {
-          setBusy(false);
-        }
-      },
+      run: async () => { await save(); },
     });
-    if (done) notify('success', 'Plans saved. The app picks up the change within about a minute.');
   };
 
   if (loading && !draft) {
@@ -402,10 +503,28 @@ const PlansSettings = ({ token, adminRole }) => {
             <UnsavedBar
               summary={changesSummary(changes)}
               onDiscard={discard}
-              onSave={handleSave}
+              onSave={saveNow}
+              saveLabel="Save now"
               busy={busy}
               disabled={problems.length > 0}
-            />
+            >
+              <button
+                type="button"
+                onClick={handleReview}
+                disabled={busy || problems.length > 0}
+                className="h-9 px-3.5 rounded-full border border-toast-accent bg-transparent text-toast-accent text-sm font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-toast-accent"
+              >
+                Review
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduling(true)}
+                disabled={busy || problems.length > 0}
+                className="h-9 px-3.5 rounded-full border border-toast-accent bg-transparent text-toast-accent text-sm font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-toast-accent"
+              >
+                Schedule…
+              </button>
+            </UnsavedBar>
           )}
 
           {writable && problems.length > 0 && (
@@ -419,7 +538,9 @@ const PlansSettings = ({ token, adminRole }) => {
             </div>
           )}
 
-          {message?.errors?.length > 0 && (
+          {message?.stale && <StaleNotice text={message.errors[0]} onReload={reload} />}
+
+          {message?.errors?.length > 0 && !message.stale && (
             <div role="alert" className="p-3 bg-red-container text-red-deep rounded-xl text-xs font-medium space-y-1">
               {message.errors.map((e, i) => (
                 <div key={i} className="flex items-start gap-1.5 min-w-0">
@@ -584,6 +705,37 @@ const PlansSettings = ({ token, adminRole }) => {
               </Card>
             </div>
           </fieldset>
+
+          <SettingsChanges
+            token={token}
+            area="plans"
+            writable={writable}
+            reloadKey={changesKey}
+            locked={changes.length > 0}
+            onUndone={() => { setMessage(null); fetchPlans(); }}
+          >
+            <PlanSchedules
+              token={token}
+              role={adminRole}
+              schedules={schedules}
+              error={schedulesError}
+              locked={changes.length > 0}
+              onRetry={fetchSchedules}
+              onChanged={scheduleChanged}
+            />
+          </SettingsChanges>
+
+          {scheduling && (
+            <ScheduleChangeDialog
+              token={token}
+              role={adminRole}
+              changes={changes}
+              body={withBase(toBody(draft), base)}
+              onClose={() => setScheduling(false)}
+              onScheduled={scheduled}
+              onReload={reload}
+            />
+          )}
         </>
       )}
     </div>

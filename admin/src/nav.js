@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Users, ArrowUpCircle, MessageSquare, Send, SlidersHorizontal, Smartphone, Layers, Tags,
   Languages, Gauge, Smile, Bot, Zap, Wallet, Shield, Activity, Settings, Coins, UsersRound, CalendarClock, HeartPulse, BellRing,
-  RefreshCw, TrendingUp,
+  RefreshCw, TrendingUp, ListChecks,
 } from 'lucide-react';
 import { isSuperAdmin } from './api';
 
@@ -25,7 +25,13 @@ export const NAV_GROUPS = [
       { id: 'funnel', label: 'Sign-up funnel', icon: TrendingUp },
     ],
   },
-  { title: 'Messaging', items: [{ id: 'broadcast', label: 'Broadcast', icon: Send }] },
+  {
+    title: 'Messaging',
+    items: [
+      { id: 'broadcast', label: 'Broadcast', icon: Send },
+      { id: 'groups', label: 'Saved groups', icon: ListChecks },
+    ],
+  },
   {
     title: 'App',
     items: [

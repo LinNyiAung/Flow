@@ -1,17 +1,21 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Send, Info } from 'lucide-react';
-import { apiRequest, errorMessage, scheduleBroadcast } from './api';
+import {
+  ApiError, apiRequest, cancelBroadcast, errorMessage, getGroupCount, getGroups, scheduleBroadcast, sendBroadcastHeld,
+  sendTestBroadcast,
+} from './api';
 import { useConfirm, useNotify } from './ui';
 import { localInputToIso } from './appControlShared';
 import { Button, Card, ErrorState, PageHeader, ReloadButton, SelectField, Segmented, TextArea, TextField, cx, labelClass } from './kit';
-import { fmtTime, fmtYangonDay, fmtYangonSchedule, fmtYangonWeekdayDay } from './yangonTime';
+import { fmtTime, fmtYangonDay, fmtYangonWeekdayDay } from './yangonTime';
 import { fmtCount } from './numbers';
-import { BROADCAST_TARGETS, BROADCAST_TYPES } from './broadcastShared';
+import {
+  BROADCAST_TARGETS, BROADCAST_TYPES, UNDO_HINT, groupReachText, holdText, scheduledToastText, testSentText, undoDeadline,
+} from './broadcastShared';
+import { secondsLeft } from './toastShared';
 import BroadcastHistory from './BroadcastHistory';
 
 const getBroadcastStats = (token) => apiRequest('/api/admin/broadcast-stats', { token });
-const sendBroadcast = (token, data) =>
-  apiRequest('/api/admin/broadcast-notification', { token, method: 'POST', body: data });
 
 const MIN_AHEAD_MS = 60 * 1000;
 const MAX_AHEAD_MS = 90 * 24 * 60 * 60 * 1000;
@@ -78,8 +82,18 @@ function PreviewCard({ title, message, later, sendAtIso, reach }) {
   );
 }
 
-const Broadcast = ({ token, writable }) => {
+// `initialGroupId` preselects a saved group once (from the Saved groups page); `onGroupRead` tells App it was read;
+// `onOpenGroups` opens the Saved groups page.
+const Broadcast = ({ token, writable, initialGroupId = null, onGroupRead, onOpenGroups }) => {
   const [refreshKey, setRefreshKey] = useState(0);
+  const [groupId, setGroupId] = useState(() => (writable && initialGroupId) || '');   // '' = a plan button decides
+  const [groupsState, setGroupsState] = useState({ items: [], error: null });
+  const [groupCount, setGroupCount] = useState({ id: null, data: null, error: null });
+  const [testing, setTesting] = useState(false);
+  const [asking, setAsking] = useState(false);   // the confirm box is open
+  const busyRef = useRef(false);      // one send, schedule or test at a time: the server has no idempotency key
+  const timers = useRef([]);          // History reloads after a held send's window
+  const readOnce = useRef(false);
   const [statsState, setStatsState] = useState({ key: null, data: null, error: null });
   const [form, setForm] = useState(EMPTY_BROADCAST_FORM);
   const [touched, setTouched] = useState(false); // the admin has typed in the form or tried to send
@@ -109,7 +123,44 @@ const Broadcast = ({ token, writable }) => {
     return () => { cancelled = true; };
   }, [token, refreshKey]);
 
+  // The group handed over from Saved groups is read once; App then forgets it.
+  useEffect(() => {
+    if (readOnce.current) return;
+    readOnce.current = true;
+    if (initialGroupId && onGroupRead) onGroupRead();
+  }, [initialGroupId, onGroupRead]);
+
+  useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
+
+  // The saved groups to pick from (writers only: moderators cannot broadcast).
+  useEffect(() => {
+    if (!writable) return undefined;
+    const controller = new AbortController();
+    getGroups(token, controller.signal)
+      .then((res) => setGroupsState({ items: Array.isArray(res?.items) ? res.items : [], error: null }))
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+        setGroupsState({ items: [], error: errorMessage(err, 'Could not load the saved groups.') });
+      });
+    return () => controller.abort();
+  }, [token, writable, refreshKey]);
+
+  // Who the picked group reaches now. A group deleted since it was picked is dropped.
+  useEffect(() => {
+    if (!groupId) return undefined;
+    const controller = new AbortController();
+    getGroupCount(token, groupId, controller.signal)
+      .then((data) => setGroupCount({ id: groupId, data, error: null }))
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+        if (err instanceof ApiError && err.status === 404) { setGroupId(''); notify('error', 'That saved group no longer exists.'); return; }
+        setGroupCount({ id: groupId, data: null, error: errorMessage(err, 'Could not count the group.') });
+      });
+    return () => controller.abort();
+  }, [token, groupId, refreshKey, notify]);
+
   const reload = () => setRefreshKey((k) => k + 1);
+  const reloadLater = (ms) => { timers.current.push(setTimeout(reload, ms)); };
 
   const editForm = (patch) => {
     setForm((f) => ({ ...f, ...patch }));
@@ -122,36 +173,92 @@ const Broadcast = ({ token, writable }) => {
   const sendAtIso = later ? localInputToIso(sendAt) : null;
   const sendAtValid = later && !!sendAtIso && !whenProblem(sendAt);
 
+  const group = groupId ? groupsState.items.find((g) => g.id === groupId) : null;
+  const groupLabel = group ? `the saved group \u201C${group.name}\u201D` : null;   // a group not in the list yet reads as "the saved group"
+  const whoText = groupId ? (groupLabel || 'the saved group') : target?.who;
+  const countNow = groupId && groupCount.id === groupId ? groupCount.data : null;
+
+  // Undo for a held send or a schedule: the button counts down to `until`; one press cancels the row, once.
+  const offerUndo = (text, id, until, undoneText) => {
+    let pressed = false;
+    const undo = async () => {
+      if (pressed) return;
+      pressed = true;
+      try {
+        await cancelBroadcast(token, id);
+        notify('success', undoneText);
+      } catch (err) {
+        // 409: the send had already started; 404: gone. Say so rather than claim nothing went out.
+        notify('error', err instanceof ApiError && err.status === 409
+          ? 'Too late to undo: it has already gone out or was cancelled.'
+          : errorMessage(err, 'Could not undo the broadcast.'));
+      }
+      reload();
+    };
+    if (until - Date.now() > 1000) notify('success', text, { action: { label: 'Undo', onClick: undo }, until });
+    else notify('success', text);
+  };
+
   const handleSend = async () => {
+    if (busyRef.current) return;
     if (problem || (later && whenProblem(sendAt))) { setTouched(true); setTried(true); return; }
     if (!target) return;
+    busyRef.current = true;
+    try {
+      await sendFlow();
+    } finally {
+      busyRef.current = false;
+      setAsking(false);
+    }
+  };
+
+  const sendFlow = async () => {
     const title = form.title.trim();
     const message = form.message.trim();
-    const whenText = later ? fmtYangonSchedule(sendAtIso) : '';
 
     // Count the audience afresh, so the confirm shows today's reach, not the page's age.
-    let fresh = null;
+    let reachNow = null;   // { people, push } or null when the count failed
     setPreparing(true);
-    try { fresh = await getBroadcastStats(token); } catch { fresh = null; } finally { setPreparing(false); }
+    try {
+      if (groupId) {
+        const c = await getGroupCount(token, groupId);
+        reachNow = { people: c.count, push: c.with_push };
+      } else {
+        const s = await getBroadcastStats(token);
+        reachNow = { people: s[target.statKey], push: s[target.pushKey] };
+      }
+    } catch (err) {
+      if (groupId && err instanceof ApiError && err.status === 404) {
+        setGroupId('');
+        notify('error', 'That saved group no longer exists. Pick another.');
+        return;
+      }
+      reachNow = null;
+    } finally {
+      setPreparing(false);
+    }
 
-    const people = fresh ? <b>{fmtCount(fresh[target.statKey])} people</b> : <b>{target.sentence}</b>;
+    const people = reachNow ? <b>{fmtCount(reachNow.people)} people</b> : <b>{groupId ? 'the people in the group' : target.sentence}</b>;
     const quoted = <b>{'\u201C'}{title}{'\u201D'}</b>;
     const body = later ? (
       <p className="m-0">
         {quoted} goes to about {people} on <b>{fmtYangonWeekdayDay(sendAtIso)} at {fmtTime(sendAtIso)}, Yangon time</b>.
-        You can cancel it until then. Who is in the group is worked out when it goes out. People who turned this notification type off will not receive it.
+        You can cancel it until then, and undo for 10 seconds after you schedule it.
+        {groupId ? ' Who is in the group is worked out when it goes out, from the rules as they are now.' : ' Who is in the group is worked out when it goes out.'} People who turned this notification type off will not receive it.
       </p>
     ) : (
       <p className="m-0">
-        {quoted} goes to about {people} right now
-        {fresh ? ` (${fmtCount(fresh[target.pushKey])} have a device for a push; everyone sees it in the app)` : ''}.
-        People who turned this notification type off will not receive it. It can&apos;t be taken back once it is sent.
+        {quoted} goes to about {people}
+        {reachNow ? ` (${fmtCount(reachNow.push)} have a device for a push; everyone sees it in the app)` : ''}.
+        You can undo for 10 seconds. People who turned this notification type off will not receive it.
       </p>
     );
 
     let result = null;
+    let arrivedAt = 0;
+    setAsking(true);
     const done = await askConfirm({
-      title: later ? `Schedule this for ${target.who}?` : `Send this to ${target.who}?`,
+      title: later ? `Schedule this for ${whoText}?` : `Send this to ${whoText}?`,
       message: body,
       confirmLabel: later ? 'Schedule' : 'Send',
       tone: 'warning',
@@ -162,22 +269,29 @@ const Broadcast = ({ token, writable }) => {
           const payload = {
             title,
             message,
-            target_users: form.target_users,
             notification_type: form.notification_type || EMPTY_BROADCAST_FORM.notification_type,
+            ...(groupId ? { group_id: groupId } : { target_users: form.target_users }),
           };
           result = later
             ? await scheduleBroadcast(token, { ...payload, send_at: sendAtIso })
-            : await sendBroadcast(token, payload);
+            : await sendBroadcastHeld(token, payload);
+          arrivedAt = Date.now();
         } finally {
           setSending(false);
         }
       },
     });
     if (done && result) {
-      notify('success', later
-        ? `Scheduled for ${whenText} (Yangon).`
-        : `Sent to ${fmtCount(result.total_users)} people: ${fmtCount(result.notifications_sent)} in-app notices, ${fmtCount(result.fcm_sent)} pushes (${fmtCount(result.fcm_failed)} failed).`);
+      const until = undoDeadline(later ? null : result.undo_until, arrivedAt);
+      if (later) {
+        offerUndo(scheduledToastText(whoText, sendAtIso), result.id, until, 'Not scheduled. Nothing will go out.');
+      } else {
+        const audience = result.audience ?? reachNow?.people ?? 0;
+        offerUndo(holdText(audience, Math.max(1, secondsLeft(until, arrivedAt))), result.id, until, 'Not sent. Nothing went out.');
+        reloadLater(Math.max(0, until - Date.now()) + 3000);   // the History shows how it went once the hold is over
+      }
       setForm(EMPTY_BROADCAST_FORM);
+      setGroupId('');
       setWhen('now');
       setSendAt('');
       setTouched(false);
@@ -186,7 +300,27 @@ const Broadcast = ({ token, writable }) => {
     }
   };
 
-  const cannotSend = sending || preparing || !!problem;
+  const handleTest = async () => {
+    if (busyRef.current) return;
+    if (problem) { setTouched(true); return; }
+    busyRef.current = true;
+    setTesting(true);
+    try {
+      const res = await sendTestBroadcast(token, {
+        title: form.title.trim(),
+        message: form.message.trim(),
+        notification_type: form.notification_type || EMPTY_BROADCAST_FORM.notification_type,
+      });
+      notify('success', testSentText(res?.devices));
+    } catch (err) {
+      notify('error', errorMessage(err, 'Could not send the test.'));
+    } finally {
+      busyRef.current = false;
+      setTesting(false);
+    }
+  };
+
+  const cannotSend = sending || preparing || asking || testing || !!problem;
 
   const choice = (on) => cx(
     'flex flex-col items-start gap-0.5 min-w-0 px-3 py-2.5 rounded-xl text-left cursor-pointer transition-colors',
@@ -205,7 +339,9 @@ const Broadcast = ({ token, writable }) => {
 
   const reach = (
     <>
-      {stats && target ? (
+      {groupId ? (
+        countNow ? <>Reaches about <b>{fmtCount(countNow.count)} people</b> ({fmtCount(countNow.with_push)} with a phone). </> : null
+      ) : stats && target ? (
         <>Reaches about <b>{fmtCount(stats[target.statKey])} people</b> ({fmtCount(stats[target.pushKey])} with a device for a push). </>
       ) : null}
       Users who have disabled this notification type will not receive it.
@@ -218,7 +354,7 @@ const Broadcast = ({ token, writable }) => {
         group="Messaging"
         title="Broadcast"
         description={writable
-          ? 'Send a push notification to everyone or to one plan, now or at a set time.'
+          ? 'Send a push notification to everyone, one plan or a saved group, now or at a set time.'
           : 'Who a broadcast can reach, and the notifications sent or scheduled.'}
         actions={<ReloadButton onClick={reload} loading={loading} />}
       />
@@ -249,14 +385,26 @@ const Broadcast = ({ token, writable }) => {
               <fieldset className="border-0 m-0 p-0 min-w-0 flex flex-col gap-2">
                 <legend className={cx(labelClass, 'mb-2 p-0')}>Send to</legend>
                 <div className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
-                  {BROADCAST_TARGETS.map((option) => (
-                    <button key={option.value} type="button" aria-pressed={form.target_users === option.value}
-                      onClick={() => setForm({ ...form, target_users: option.value })}
-                      className={choice(form.target_users === option.value)}>
-                      <span className={cx('text-sm font-bold break-words', form.target_users === option.value ? 'text-jade' : 'text-ink')}>{option.label}</span>
-                      <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtCount(stats[option.statKey])} people` : '\u2013'}</span>
-                    </button>
-                  ))}
+                  {BROADCAST_TARGETS.map((option) => {
+                    const on = !groupId && form.target_users === option.value;
+                    return (
+                      <button key={option.value} type="button" aria-pressed={on}
+                        onClick={() => { setForm({ ...form, target_users: option.value }); setGroupId(''); }}
+                        className={choice(on)}>
+                        <span className={cx('text-sm font-bold break-words', on ? 'text-jade' : 'text-ink')}>{option.label}</span>
+                        <span className="text-xs font-semibold text-muted tabular-nums">{stats ? `${fmtCount(stats[option.statKey])} people` : '\u2013'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-end gap-x-3 gap-y-2 mt-2">
+                  <SelectField label="Saved group" className="w-full sm:w-[320px]" value={groupId}
+                    onChange={(e) => setGroupId(e.target.value)}
+                    hint={groupsState.error || (groupId ? (countNow ? groupReachText(countNow) : groupCount.error || 'Counting\u2026') : undefined)}>
+                    <option value="">Or pick a saved group{'\u2026'}</option>
+                    {groupsState.items.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                  </SelectField>
+                  {onOpenGroups && <Button size="sm" onClick={onOpenGroups}>Manage groups</Button>}
                 </div>
               </fieldset>
 
@@ -289,12 +437,18 @@ const Broadcast = ({ token, writable }) => {
 
               {touched && problem && <p role="alert" className="m-0 text-sm text-red">{problem}</p>}
 
-              <div className="flex flex-wrap justify-end">
-                <Button variant="primary" onClick={handleSend} disabled={cannotSend} busy={sending || preparing} className="w-full sm:w-auto">
-                  {sending ? (later ? 'Scheduling...' : 'Sending...')
-                    : preparing ? 'Checking\u2026'
-                      : <><Send size={16} aria-hidden="true" />{later ? (sendAtValid ? `Schedule for ${fmtTime(sendAtIso)}` : 'Schedule') : 'Send now'}</>}
-                </Button>
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="secondary" onClick={handleTest} disabled={cannotSend} busy={testing} className="w-full sm:w-auto">
+                    {testing ? 'Sending test\u2026' : 'Send a test to me'}
+                  </Button>
+                  <Button variant="primary" onClick={handleSend} disabled={cannotSend} busy={sending || preparing} className="w-full sm:w-auto">
+                    {sending ? (later ? 'Scheduling...' : 'Sending...')
+                      : preparing ? 'Checking\u2026'
+                        : <><Send size={16} aria-hidden="true" />{later ? (sendAtValid ? `Schedule for ${fmtTime(sendAtIso)}` : 'Schedule') : 'Send now'}</>}
+                  </Button>
+                </div>
+                <p className="m-0 text-xs text-muted sm:text-right">{UNDO_HINT}</p>
               </div>
             </div>
           </Card>

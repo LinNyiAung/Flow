@@ -167,11 +167,15 @@ describe('groupFailures', () => {
 });
 
 describe('listFilterParams', () => {
-  it('keeps only the four list filters and drops empty ones', () => {
+  it('keeps only the five list filters and drops empty ones', () => {
     expect(listFilterParams({ search: ' ko ', subscription_type: 'plus', status: '', tag: 'vip', sort: 'oldest' }))
       .toEqual({ search: 'ko', subscription_type: 'plus', tag: 'vip' });
     expect(listFilterParams({})).toEqual({});
     expect(listFilterParams()).toEqual({});
+  });
+  it('passes a saved group id and leaves an empty group out (no filter)', () => {
+    expect(listFilterParams({ group: 'g1', tag: '' })).toEqual({ group: 'g1' });
+    expect(listFilterParams({ group: '' })).toEqual({});
   });
 });
 
@@ -208,6 +212,10 @@ describe('exportFilterLines', () => {
   });
   it('falls back to the tag id when the tag is not known', () => {
     expect(exportFilterLines({ tag: 'gone' }, {})).toEqual(['Tag: gone']);
+  });
+  it('names the saved group, or says it was deleted', () => {
+    expect(exportFilterLines({ group: 'g1' }, {}, { g1: 'Plus soon' })).toEqual(['Saved group: Plus soon']);
+    expect(exportFilterLines({ group: 'g2' }, {}, {})).toEqual(['Saved group: Deleted group']);
   });
 });
 

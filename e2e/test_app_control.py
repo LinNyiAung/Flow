@@ -229,8 +229,14 @@ def section_admin_api():
         r = c.put("/api/admin/app-control", headers=ah, json=new)
         check(r.status_code == 200 and r.json()["switches"]["voice"]["paused"] is True,
               "admin_api: an admin pauses voice", f"{r.status_code} {r.text[:200]}")
+        put_keys = set(r.json()) if r.status_code == 200 else set()
+        check(put_keys == {"switches", "maintenance", "change_id", "head_change_id"} and r.json()["change_id"]
+              and r.json()["head_change_id"] == r.json()["change_id"],
+              "admin_api: the PUT answer is the document plus change_id and head_change_id (Round E)", str(put_keys))
         g = c.get("/api/admin/app-control", headers=mh).json()
         check(g["settings"]["switches"]["voice"]["message_en"] == "Back at 5", "admin_api: a GET shows it")
+        check(set(g) == {"settings", "switches", "head_change_id"} and g["head_change_id"] == r.json().get("change_id"),
+              "admin_api: GET carries head_change_id, the newest App control change (Round E)", str(sorted(g)))
         logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'app_control_update'", aid)
         check(len(logs) == 1 and "voice" in (logs[0]["details"] or "") and len(logs[0]["details"]) <= 2000,
               "admin_api: the admin log has app_control_update naming voice", logs)
@@ -247,6 +253,7 @@ def section_admin_api():
         _restore(original)
         if made:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", made)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", made)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", made)
     check(_stored() == original, "admin_api: the stored document is back as it was")
 
@@ -520,6 +527,7 @@ def section_switches():
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "switches: the stored document is back as it was")
 
@@ -611,6 +619,7 @@ def section_announcements():
         _restore(original)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "announcements: the stored document is back as it was")
 
@@ -728,6 +737,7 @@ def section_config():
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "config: the stored document is back as it was")
 
@@ -800,6 +810,7 @@ def section_maintenance():
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
         if admins:
             db.sql("DELETE FROM admin_action_logs WHERE admin_id = ANY(%s)", admins)
+            db.sql("DELETE FROM settings_changes WHERE admin_id = ANY(%s)", admins)  # their change history rows
             db.sql("DELETE FROM admins WHERE id = ANY(%s)", admins)
     check(_stored() == original, "maintenance: the stored document is back as it was")
     try:

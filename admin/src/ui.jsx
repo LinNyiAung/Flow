@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Info, X } from 'lucide-react';
 import { errorMessage, fmtKs, getPaymentPreview, parseAmount } from './api';
 import { Button } from './kit/Button';
+import { secondsLeft, undoLabel } from './toastShared';
 import { TextField } from './kit/TextField';
 
 const NOTICE_SECONDS = 5;   // success and info notices fade after this; errors stay until closed
@@ -86,14 +87,34 @@ const NOTICE_STYLE = {
 };
 
 const NoticeItem = ({ notice, onClose }) => {
-  const { id, kind, text } = notice;
+  const { id, kind, text, action, until } = notice;
   const { chip, Icon } = NOTICE_STYLE[kind] || NOTICE_STYLE.info;
+  const [left, setLeft] = useState(() => (until ? secondsLeft(until) : null));
 
   useEffect(() => {
+    if (until) return undefined;   // a toast with an Undo window lives for that window instead
     if (kind === 'error') return undefined;
     const timer = setTimeout(() => onClose(id), NOTICE_SECONDS * 1000);
     return () => clearTimeout(timer);
-  }, [id, kind, onClose]);   // onClose is stable, so a re-render never restarts the timer
+  }, [id, kind, until, onClose]);   // onClose is stable, so a re-render never restarts the timer
+
+  // The Undo count ticks each second and the toast closes when the window ends.
+  useEffect(() => {
+    if (!until) return undefined;
+    const tick = () => {
+      const s = secondsLeft(until);
+      if (s <= 0) onClose(id);
+      else setLeft(s);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [id, until, onClose]);
+
+  const undo = () => {
+    onClose(id);
+    if (action && typeof action.onClick === 'function') action.onClick();
+  };
 
   return (
     <div
@@ -104,6 +125,11 @@ const NoticeItem = ({ notice, onClose }) => {
         <Icon size={13} strokeWidth={2.5} aria-hidden="true" />
       </span>
       <div className="flex-1 min-w-0 break-words">{text}</div>
+      {action && (
+        <button type="button" onClick={undo} className="flex-shrink-0 p-0 border-0 bg-transparent font-bold text-toast-accent hover:underline cursor-pointer">
+          {undoLabel(action.label, until ? left : null)}
+        </button>
+      )}
       <button onClick={() => onClose(id)} aria-label="Close" className="flex-shrink-0 p-0 border-0 bg-transparent text-on-toast/70 hover:text-on-toast transition-colors">
         <X size={16} />
       </button>
@@ -115,9 +141,11 @@ export const NoticeProvider = ({ children }) => {
   const [notices, setNotices] = useState([]);
   const nextId = useRef(1);
 
-  const notify = useCallback((kind, text) => {
+  // `options` is optional: { action: { label, onClick }, until } adds a button ("Undo · 8") that counts down to `until`.
+  const notify = useCallback((kind, text, options) => {
     const id = nextId.current++;
-    setNotices((list) => [...list, { id, kind, text }].slice(-MAX_NOTICES));
+    const extra = options && typeof options === 'object' ? { action: options.action, until: options.until } : {};
+    setNotices((list) => [...list, { id, kind, text, ...extra }].slice(-MAX_NOTICES));
   }, []);
   const close = useCallback((id) => setNotices((list) => list.filter((n) => n.id !== id)), []);
 

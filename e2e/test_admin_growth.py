@@ -1096,7 +1096,8 @@ def _lists_ending(c, sh, adm_h, mod_h, people):
     check(r.status_code == 200 and set(body) == {"items", "total", "monthly_mmk"} and isinstance(body.get("total"), int),
           "lists: GET /ending?days=7 as super answers items, total, monthly_mmk", f"{r.status_code} {r.text[:200]}")
     i1, i3 = items.get(L1["id"], {}), items.get(L3["id"], {})
-    check(set(i1) == {"user_id", "name", "email", "plan", "ends_at", "days_left", "status", "monthly_mmk"},
+    check(set(i1) == {"user_id", "name", "email", "plan", "ends_at", "days_left", "status", "monthly_mmk",
+                      "renew_as_before"},  # renew_as_before: Round E (e2e/test_admin_workflow.py section renew)
           "lists: an ending item has its keys", str(i1))
     check(i1.get("status") == "asked_upgrade" and i1.get("days_left") in want_left["L1"] and i1.get("plan") == "plus"
           and i1.get("email") == L1["email"],

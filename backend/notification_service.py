@@ -211,6 +211,7 @@ NOTIFICATION_TRANSLATIONS = {
         "verify_page_signin": "Go back to the Toe Pwar app and sign in.",
         "verify_page_invalid": "Invalid or expired verification link. Please request a new one.",
         "verify_page_resend": "Open the Toe Pwar app and tap \"Resend verification email\" to get a new link.",
+        "feedback_reply_title": "Reply to your feedback",
     },
     "my": {
         "goal_achieved_title": "ရည်မှန်းချက် အောင်မြင်သွားပါပြီ! 🥳",
@@ -385,6 +386,7 @@ NOTIFICATION_TRANSLATIONS = {
         "verify_page_signin": "တိုးပွား အက်ပ်သို့ ပြန်သွားပြီး အကောင့်ဝင်ပါ။",  # needs native review
         "verify_page_invalid": "အတည်ပြုလင့်ခ် မမှန်ကန်ပါ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။ လင့်ခ်အသစ် ထပ်မံတောင်းဆိုပါ။",  # needs native review
         "verify_page_resend": "တိုးပွား အက်ပ်ကို ဖွင့်ပြီး \"အတည်ပြုအီးမေးလ် ပြန်ပို့ရန်\" ကို နှိပ်ကာ လင့်ခ်အသစ် ရယူပါ။",  # needs native review
+        "feedback_reply_title": "သင့်အကြံပြုချက်အတွက် ပြန်ကြားချက်",  # needs native review
     }
 }
 

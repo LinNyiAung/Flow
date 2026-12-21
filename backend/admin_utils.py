@@ -163,6 +163,8 @@ def require_moderator_or_above(admin: dict = Depends(get_current_admin)):
 
 
 MASK = "\u2022\u2022\u2022"
+# The roles with write access (admin and up): they see kyat on upgrade requests and Renew as before; moderators don't.
+WRITE_ROLES = ("admin", "super_admin")
 
 
 def mask_email(email: Optional[str]) -> Optional[str]:

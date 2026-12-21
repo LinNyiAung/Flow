@@ -176,8 +176,65 @@ export const testAIProvider = (token, provider, model = null) =>
  */
 export const getPlans = (token) => apiRequest('/api/admin/plans', { token });
 
-/** Same shape as getPlans. Replaces every plan's limits, cost caps, prices and the contact texts. 422 detail: a string or a list. */
-export const updatePlans = (token, body) => apiRequest('/api/admin/plans', { token, method: 'PUT', body });
+/**
+ * Same shape as getPlans plus `head_change_id` and `change_id` (null when nothing changed). Replaces every plan's limits,
+ * cost caps, prices and the contact texts. body.base_change_id is the head_change_id of the answer the page's values came
+ * from: it is ALWAYS sent (null when there is none, which is checked too; leaving it out skips the check). 409
+ * `changed_since` (with `message`) when Plans changed since. 422 detail: a string or a list.
+ */
+export const updatePlans = (token, body) =>
+  apiRequest('/api/admin/plans', { token, method: 'PUT', body: { ...body, base_change_id: body.base_change_id ?? null } });
+
+/** Plans' change list: { items: [{ id, area, kind, items, summary, admin_name, admin_email, created_at, undoes_id, undone_by, can_undo }], total, head_change_id, history_start }. */
+export const getPlanChanges = (token, skip, limit, signal) =>
+  apiRequest('/api/admin/plans/changes', { token, params: { skip, limit }, signal });
+
+/** Puts a change's earlier values back as a new change; resolves to that change. 409 `changed_since` (with `fields`), `use_end_now`, `nothing_to_undo`, `already_undone`; 403 `price_needs_super_admin`. */
+export const undoPlanChange = (token, id) =>
+  apiRequest(`/api/admin/plans/changes/${enc(id)}/undo`, { token, method: 'POST' });
+
+// ─── Scheduled plan changes ───────────────────────────────────────────────────
+/**
+ * { items: [{ id, name, items: [{ key, value }], before, starts_at, ends_at, last_day, has_price, status, error, ... }] }:
+ * scheduled and running schedules, and those that finished in the last 90 days. Moderators can read it.
+ * status: scheduled | running | done (started, no end) | ended | cancelled | missed | failed.
+ */
+export const getPlanSchedules = (token, signal) => apiRequest('/api/admin/plans/schedules', { token, signal });
+
+/**
+ * Schedules the fields the edited form changes. body: the whole Plans form (as updatePlans) plus `name`, `starts_at` (an ISO
+ * time with its +06:30 offset) and `last_day` (a date or null); base_change_id is ALWAYS sent (null too, which is checked).
+ * Resolves to the schedule. 409 `changed_since` / `schedule_overlap`; 422 (dates, `not_schedulable`, `no_changes`); 403 `price_needs_super_admin`.
+ */
+export const createPlanSchedule = (token, body) =>
+  apiRequest('/api/admin/plans/schedules', { token, method: 'POST', body: { ...body, base_change_id: body.base_change_id ?? null } });
+
+/** Cancels a schedule that has not started. 409 `not_scheduled`; 403 `price_needs_super_admin` for a price. */
+export const cancelPlanSchedule = (token, id) =>
+  apiRequest(`/api/admin/plans/schedules/${enc(id)}/cancel`, { token, method: 'POST' });
+
+/** Ends a running schedule at once. 409 `not_running`; 422 with a reason (it stays running); 403 `price_needs_super_admin` for a price. */
+export const endPlanScheduleNow = (token, id) =>
+  apiRequest(`/api/admin/plans/schedules/${enc(id)}/end-now`, { token, method: 'POST' });
+
+// ─── App control ──────────────────────────────────────────────────────────────
+/** { settings, switches: [{ key, name_en }], head_change_id }. */
+export const getAppControl = (token) => apiRequest('/api/admin/app-control', { token });
+
+/**
+ * The settings document plus `change_id` and `head_change_id`. base_change_id (the head_change_id of the answer the page's
+ * values came from) is always sent, null included; 409 `changed_since` (with `message`) when App control changed since.
+ */
+export const updateAppControl = (token, body) =>
+  apiRequest('/api/admin/app-control', { token, method: 'PUT', body: { ...body, base_change_id: body.base_change_id ?? null } });
+
+/** App control's and the announcements' change list together, same shape as getPlanChanges. */
+export const getAppControlChanges = (token, skip, limit, signal) =>
+  apiRequest('/api/admin/app-control/changes', { token, params: { skip, limit }, signal });
+
+/** Undoes an App control or announcement change; resolves to the new change. Same refusals as undoPlanChange. */
+export const undoAppControlChange = (token, id) =>
+  apiRequest(`/api/admin/app-control/changes/${enc(id)}/undo`, { token, method: 'POST' });
 
 export const getUserPlanHistory = (token, userId) => apiRequest(`/api/admin/users/${enc(userId)}/plan-history`, { token });
 
@@ -216,6 +273,54 @@ export const updateTunables = (token, body) => apiRequest('/api/admin/tunables',
  */
 export const getUpgradeRequests = (token, params = {}) =>
   apiRequest('/api/admin/upgrade-requests', { token, params });
+
+/**
+ * { pending, mine }: the pending count and how many are assigned to the caller (`mine` is null for a moderator,
+ * who has no Mine tab).
+ */
+export const getUpgradeRequestCounts = (token) => apiRequest('/api/admin/upgrade-requests/counts', { token });
+
+/** The admins and super admins a request can be assigned to: { items: [{ id, name, role }] } (admins and up). */
+export const getAssignees = (token) => apiRequest('/api/admin/assignees', { token });
+
+/** Admins only. `adminId` null unassigns. Resolves to the request row. 422 `not_assignable`, 409 `request_already_handled`. */
+export const assignUpgradeRequest = (token, id, adminId) =>
+  apiRequest(`/api/admin/upgrade-requests/${enc(id)}/assignee`, { token, method: 'PUT', body: { admin_id: adminId } });
+
+/**
+ * One page of feedback. `assigned`: 'me' (admins only; 403 for a moderator), 'none' or an admin id. Empty values
+ * are left out of the request. Each row has `assigned_to: { id, name } | null`, `reply_count` and `last_reply_at`.
+ */
+export const getFeedback = (token, { category, status, assigned, skip = 0, limit = 25 } = {}) =>
+  apiRequest('/api/admin/feedback', { token, params: { category: category || undefined, status: status || undefined, assigned: assigned || undefined, skip, limit } });
+
+/** { total, pending, waiting, reviewed, resolved, mine (null for a moderator), average_rating }. */
+export const getFeedbackStats = (token) => apiRequest('/api/admin/feedback/stats', { token });
+
+/** Admins only. `adminId` null unassigns. Resolves to the feedback row. 422 `not_assignable`, 404 when gone. */
+export const assignFeedback = (token, id, adminId) =>
+  apiRequest(`/api/admin/feedback/${enc(id)}/assignee`, { token, method: 'PUT', body: { admin_id: adminId } });
+
+/**
+ * Admins only. body: { ids: [1..100], action: 'assign', admin_id (null unassigns) } or { ids, action: 'status',
+ * status }. Resolves to { done: [ids], failed: [{ id, reason, message }] }. 422 `not_assignable` refuses it all.
+ */
+export const bulkFeedback = (token, body) => apiRequest('/api/admin/feedback/bulk', { token, method: 'POST', body });
+
+/** Admins only. Answers the person in the app inbox. `then`: 'reviewed' | 'waiting' | 'resolved'. Resolves to { devices, status }. */
+export const replyFeedback = (token, id, { message, then = 'reviewed' }) =>
+  apiRequest(`/api/admin/feedback/${enc(id)}/reply`, { token, method: 'POST', body: { message, then } });
+
+/**
+ * Admins only. Renews a person "as before". body: { months, amount_received_mmk (null = today's list price),
+ * expected_end (the offer's `current_end`, sent back exactly as the server gave it), upgrade_request_id? }.
+ * Resolves to { plan, ends_at, payment }. 409 `changed` or `not_offered`.
+ */
+export const renewUser = (token, userId, { months, amount_received_mmk = null, expected_end = null, upgrade_request_id } = {}) => {
+  const body = { months, amount_received_mmk, expected_end };
+  if (upgrade_request_id) body.upgrade_request_id = upgrade_request_id;
+  return apiRequest(`/api/admin/users/${enc(userId)}/renew`, { token, method: 'POST', body });
+};
 
 /** Admins only. 409 when the request is not pending any more. */
 export const markUpgradeRequestDone = (token, id) =>
@@ -502,7 +607,26 @@ export const removeUserNow = (token, id, confirmEmail) =>
  */
 export const bulkUsers = (token, body) => apiRequest('/api/admin/users/bulk', { token, method: 'POST', body });
 
-/** How many people match the list's filters (search, subscription_type, status, tag). Resolves to { count }. */
+// ─── Saved groups ─────────────────────────────────────────────────────────────
+/**
+ * Every group with its count now (moderators and up): { items: [{ id, name, rules: [{ field, op, value }], count,
+ * last_used_at, created_by_name, updated_at, scheduled_broadcasts }] }. `count` is everyone who matches, suspended people
+ * too, exactly as the Users list filtered by the group.
+ */
+export const getGroups = (token, signal) => apiRequest('/api/admin/groups', { token, signal });
+/** Admins only. body: { name, rules }. Resolves to the group as the list shows it. 409 `group_exists` / `too_many_groups`, 422 `invalid_rules` {code, message}. */
+export const createGroup = (token, body) => apiRequest('/api/admin/groups', { token, method: 'POST', body });
+/** Admins only. body: { name, rules }. Resolves to the group. 404 `group_not_found`, plus the refusals of createGroup. */
+export const updateGroup = (token, id, body) => apiRequest(`/api/admin/groups/${enc(id)}`, { token, method: 'PUT', body });
+/** Admins only. Resolves to { deleted: true }; a broadcast already scheduled with it keeps its copy of the rules. 404 `group_not_found`. */
+export const deleteGroup = (token, id) => apiRequest(`/api/admin/groups/${enc(id)}`, { token, method: 'DELETE' });
+/** Admins only. The rules as they are typed: { count (as the Users list), sample: [{ id, name, email }] } (the 20 newest; emails masked by the server's rules). 422 `invalid_rules`. */
+export const previewGroup = (token, rules, signal) =>
+  apiRequest('/api/admin/groups/preview', { token, method: 'POST', body: { rules }, signal });
+/** Moderators and up. Who a broadcast to the saved group would reach now: { count, with_push }, suspended people left out. 404 `group_not_found`. */
+export const getGroupCount = (token, id, signal) => apiRequest(`/api/admin/groups/${enc(id)}/count`, { token, signal });
+
+/** How many people match the list's filters (search, subscription_type, status, tag, group). Resolves to { count }. */
 export const countUsers = (token, params, signal) => apiRequest('/api/admin/users/count', { token, params, signal });
 
 /**
@@ -678,9 +802,24 @@ export const deleteAppVersion = (token, versionId) =>
 export const getBroadcasts = (token, skip, limit, signal) =>
   apiRequest('/api/admin/broadcasts', { token, params: { skip, limit }, signal });
 
-/** body: { title, message, notification_type, target_users, send_at } with send_at an ISO string carrying an offset. */
+/**
+ * body: { title, message, notification_type, target_users | group_id, send_at } with send_at an ISO string carrying an
+ * offset. With group_id (a saved group) target_users is ignored and the group's rules are copied into the row.
+ */
 export const scheduleBroadcast = (token, body) =>
   apiRequest('/api/admin/broadcasts', { token, method: 'POST', body });
+
+/**
+ * Send now, held for 10 seconds (Undo = cancelBroadcast before then). body: { title, message, notification_type,
+ * target_users | group_id }. 202 resolves to the row plus { undo_until (ISO), audience (people at hold time) }; 400
+ * when nobody is in the audience; 404 `group_not_found`. The server has no idempotency key: never send twice.
+ */
+export const sendBroadcastHeld = (token, body) =>
+  apiRequest('/api/admin/broadcasts/send', { token, method: 'POST', body });
+
+/** Sends the notice only to the app account that uses the admin's own email. body: { title, message, notification_type }. Resolves to { devices }; 409 `no_app_account`, 429 `too_many_tests`. */
+export const sendTestBroadcast = (token, body) =>
+  apiRequest('/api/admin/broadcasts/test', { token, method: 'POST', body });
 
 export const cancelBroadcast = (token, id) =>
   apiRequest(`/api/admin/broadcasts/${enc(id)}/cancel`, { token, method: 'POST' });

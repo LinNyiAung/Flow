@@ -10,6 +10,7 @@ from alert_rules import run_checks
 from broadcast_service import run_due_broadcasts
 from custom_insights_service import fail_stuck_reports
 from local_jobs import DAILY_JOBS, INSIGHT_JOBS, run_due_local_jobs
+from plan_schedules_service import run_due as run_due_plan_schedules
 from subscription_service import expire_paid_plans, send_plan_renewal_reminders, send_trial_reminders
 from device_jobs import delete_stale_devices, send_sign_in_reminders
 from tidy import tidy_records
@@ -144,6 +145,19 @@ def start_scheduler():
         trigger=CronTrigger(minute="*", timezone=timezone.utc),
         id="due_broadcasts",
         name="Send scheduled broadcasts that are due",
+        replace_existing=True,
+        coalesce=True,
+        misfire_grace_time=60,
+        max_instances=1,
+    )
+
+    # Start and end the scheduled plan changes that are due, every minute (spec section 7). Each start and end claims its
+    # row by a conditional update inside the plans lock, so overlapping runs, Run now and End now never apply one twice.
+    scheduler.add_job(
+        run_due_plan_schedules,
+        trigger=CronTrigger(minute="*", timezone=timezone.utc),
+        id="plan_schedules",
+        name="Start and end scheduled plan changes",
         replace_existing=True,
         coalesce=True,
         misfire_grace_time=60,

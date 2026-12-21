@@ -73,9 +73,11 @@ from sql import admin_tags as tags_db
 from sql import money as money_db
 from sql import broadcasts as broadcasts_db
 import broadcast_service
+import saved_groups_service
 from broadcast_service import EMPTY_AUDIENCE_ERROR
 from money_pricing import quote_payment
 from sql import feedback as feedback_db
+from feedback_admin_routes import feedback_row
 from sql import ai_usage as ai_usage_db
 from user_zones import user_zone
 from sql import notifications as notifications_db
@@ -694,11 +696,13 @@ def users_filters(
     subscription_type: Optional[SubscriptionType] = Query(None),
     status_filter: Optional[Literal["active", "suspended"]] = Query(None, alias="status"),
     tag: Optional[str] = Query(None),
+    group: Optional[str] = Query(None),
 ) -> Dict[str, Optional[str]]:
     """The filters of the users list, as a dependency: the list, the matching-people count and the CSV download all
-    read them through this one, so a new filter is added once."""
+    read them through this one, so a new filter is added once. `group` is a saved group's id: each route turns it into
+    conditions with saved_groups_service.filter_conditions (404 group_not_found when it is gone)."""
     return {"search": search, "subscription_type": subscription_type.value if subscription_type else None,
-            "status": status_filter, "tag": tag}
+            "status": status_filter, "tag": tag, "group": group}
 
 
 @router.get("/users", response_model=List[UserListResponse])
@@ -713,9 +717,10 @@ async def get_all_users(
     rows (one query), whatever the page size."""
     # The plan filter, like the badge, is about the plan a user has now (an expired Plus is Free).
     now = datetime.now(UTC)
+    _, extra = await saved_groups_service.filter_conditions(f["group"], now)
     users = await users_db.admin_list(f["search"], f["subscription_type"], skip, limit, now,
                                       sort, f["status"], exact_email=current_admin.get("role") not in ("admin", "super_admin"),
-                                      tag=f["tag"])
+                                      tag=f["tag"], extra=extra)
     tags_by_user = await tags_db.tags_for_users([u["_id"] for u in users])  # one query for the page
 
     user_list = []
@@ -889,11 +894,13 @@ async def push_plan_refresh(user_id: str, plan: str) -> int:
 
 async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[datetime],
                      amount_received_mmk: Optional[int] = None, upgrade_request_id: Optional[str] = None,
-                     guard: Optional[Callable[[dict], None]] = None) -> dict:
+                     guard: Optional[Callable[[dict], None]] = None, months: Optional[int] = None,
+                     log_note: Optional[str] = None) -> dict:
     """Set the user's plan and end date, record the payment it brings in, close the upgrade requests it answers, tell
     the user and refresh their devices, and log it. Shared by the plan editor and the one-click grant of an upgrade
     request (which passes `upgrade_request_id`: the new plan period links to it). The result has "fcm_refresh_sent" and
-    "payment" (the inserted row, or None when nothing is recorded).
+    "payment" (the inserted row, or None when nothing is recorded). `months` (Renew as before): the payment records
+    exactly that many months (money_pricing.quote_payment); `log_note` is added to the log details ("; <note>").
 
     The plan is a new plan period (sql.plan_periods.change_plan): the current one is closed, a running trial included,
     so a plan an admin sets is never shown or treated as a trial. Free ignores any end date; Plus or Pro with an end
@@ -926,7 +933,8 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
             unchanged = (effective_plan(before) == new_plan and not is_trial(before)
                          and _to_aware_utc(before.get("subscription_expires_at")) == expires_at)
             if not unchanged:
-                quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices())
+                quote = quote_payment(before, plan, expires_at, amount_received_mmk, now, await money_db.load_prices(),
+                                      months=months)
                 if quote.records:
                     payment = await money_db.insert_payment({
                         "user_id": user_id, "user_email": before["email"], "plan": plan, "months": quote.months,
@@ -977,7 +985,7 @@ async def apply_plan(admin: dict, user: dict, plan: str, expires_at: Optional[da
         action="updated_user_subscription",
         target_user_id=user_id,
         target_user_email=user["email"],
-        details=f"Updated subscription to {plan}{_payment_suffix(payment)}"
+        details=f"Updated subscription to {plan}{_payment_suffix(payment)}{f'; {log_note}' if log_note else ''}"
     )
 
     return {"fcm_refresh_sent": fcm_sent, "payment": payment}
@@ -1278,6 +1286,10 @@ async def broadcast_notification(
     current_admin: dict = Depends(require_admin_or_super)
 ):
     """Broadcast notification to users based on criteria"""
+    # Ruling 23: a saved group goes only through the held send; here it would silently become `target_users`.
+    if broadcast_data.group_id is not None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="Use /api/admin/broadcasts/send for a saved group")
     broadcast_id = None
     try:
         notification_type = broadcast_data.notification_type.value
@@ -1652,13 +1664,16 @@ async def get_feedback_stats(
     current_admin: dict = Depends(require_moderator_or_above),
 ):
     """Aggregate statistics over ALL feedback (not just the current page)"""
-    stats = await feedback_db.stats()
+    is_assignable = current_admin.get("role") in admins_db.ASSIGNABLE_ROLES
+    stats = await feedback_db.stats(current_admin["_id"] if is_assignable else None)
     avg = stats.get("average_rating")
     return FeedbackStatsResponse(
         total=stats["total"],
         pending=stats["pending"],
+        waiting=stats["waiting"],
         reviewed=stats["reviewed"],
         resolved=stats["resolved"],
+        mine=stats["mine"],
         average_rating=round(float(avg), 2) if avg is not None else None,
     )
 
@@ -1669,30 +1684,23 @@ async def get_all_feedback(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     category: Optional[str] = None,
-    status: Optional[str] = Query(None, pattern="^(pending|reviewed|resolved)$"),
+    status: Optional[str] = Query(None, pattern="^(pending|waiting|reviewed|resolved)$"),
+    assigned: Optional[str] = Query(None),
 ):
-    """Get all user feedback"""
-    feedbacks = await feedback_db.list_feedback(category, status, skip, limit)
-
-    return [
-        AdminFeedbackListResponse(
-            id=fb["_id"],
-            user_id=fb["user_id"],
-            user_name=fb.get("user_name", "Unknown"),
-            user_email=email_for(current_admin.get("role"), fb["user_email"]) if fb.get("user_email") else "Unknown",
-            category=fb["category"],
-            message=fb["message"],
-            rating=fb.get("rating"),
-            created_at=fb["created_at"],
-            status=fb.get("status", "pending")
-        )
-        for fb in feedbacks
-    ]
+    """Get all user feedback. assigned: "me" (the caller's; 403 for a moderator, who is never assigned), "none"
+    (unassigned) or an admin id."""
+    if assigned == "me":
+        if current_admin.get("role") not in admins_db.ASSIGNABLE_ROLES:
+            # (403: `status` is the query parameter here, not the module)
+            raise HTTPException(status_code=403, detail="Moderators are never assigned feedback")
+        assigned = current_admin["_id"]
+    feedbacks = await feedback_db.list_feedback(category, status, skip, limit, assigned)
+    return [feedback_row(fb, current_admin.get("role")) for fb in feedbacks]
 
 @router.put("/feedback/{feedback_id}/status")
 async def update_feedback_status(
     feedback_id: str = Path(...),
-    status_update: str = Query(..., pattern="^(pending|reviewed|resolved)$"),
+    status_update: str = Query(..., pattern="^(pending|waiting|reviewed|resolved)$"),
     current_admin: dict = Depends(require_admin_or_super)
 ):
     """Update feedback status"""

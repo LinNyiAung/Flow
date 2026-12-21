@@ -4,6 +4,8 @@ import { errorMessage, getEnding, getLapsed } from './api';
 import { actionErrorMessage } from './refusals';
 import { PLAN_TONE, planLabel } from './planLabels';
 import { fmtRelativeDay } from './yangonTime';
+import { RenewDialog } from './RenewDialog';
+import { hasRenewOffer, renewButtonLabel } from './renewShared';
 import { appendUnique, endingSubtitle, lapsedSubtitle, leftText, paidBeforeText, statusBadge } from './renewalsShared';
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, Segmented, Skeleton } from './kit';
 
@@ -29,6 +31,11 @@ const PersonCell = ({ item }) => (
 
 const OpenButton = ({ item, onOpenUser }) => (
   <Button size="sm" icon={ChevronRight} aria-label={`Open ${item.name || 'this person'}`} onClick={() => onOpenUser(item.user_id)}>Open</Button>
+);
+
+/** "Renew as before: ..." for a row that has an offer (the server gives none to moderators); nothing otherwise. */
+const RenewButton = ({ item, onRenew }) => (
+  hasRenewOffer(item) ? <Button size="sm" variant="primary" onClick={() => onRenew(item)}>{renewButtonLabel(item.renew_as_before)}</Button> : null
 );
 
 const RowsSkeleton = ({ label }) => (
@@ -58,6 +65,7 @@ const NO_MORE = { key: null, busy: false, error: '' };
 export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry }) => {
   const [state, setState] = useState({ key: null, items: null, total: 0, monthly: null, error: null });
   const [more, setMore] = useState(NO_MORE);
+  const [renewing, setRenewing] = useState(null);   // the row whose Renew dialog is open
   const moreCtl = useRef(null);
   const key = `${days}|${reloadKey}`;
   const loading = state.key !== key;
@@ -141,7 +149,7 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
                       <td className="!px-3 whitespace-nowrap">{fmtRelativeDay(item.ends_at)}</td>
                       <td className="!px-3 whitespace-nowrap">{leftText(item.days_left)}</td>
                       <td className="!px-3"><Badge tone={badge.tone}>{badge.label}</Badge></td>
-                      <td className="!px-3"><div className="flex justify-end"><OpenButton item={item} onOpenUser={onOpenUser} /></div></td>
+                      <td className="!px-3"><div className="flex flex-wrap justify-end gap-2"><RenewButton item={item} onRenew={setRenewing} /><OpenButton item={item} onOpenUser={onOpenUser} /></div></td>
                     </tr>
                   );
                 })}
@@ -163,7 +171,10 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Badge tone={badge.tone}>{badge.label}</Badge>
-                    <OpenButton item={item} onOpenUser={onOpenUser} />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <RenewButton item={item} onRenew={setRenewing} />
+                      <OpenButton item={item} onOpenUser={onOpenUser} />
+                    </div>
                   </div>
                 </li>
               );
@@ -176,6 +187,13 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
             </MoreFoot>
           )}
         </>
+      )}
+      {renewing && hasRenewOffer(renewing) && (
+        <RenewDialog
+          token={token} person={{ user_id: renewing.user_id, name: renewing.name }} offer={renewing.renew_as_before}
+          onClose={(arg) => { setRenewing(null); if (arg && arg.reload) onRetry(); }}   // a refusal: the page reads everything again
+          onDone={onRetry}   // a renewal changes the lists, the summary and the Didn't renew card: the page reloads them all
+        />
       )}
     </Card>
   );

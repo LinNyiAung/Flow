@@ -24,7 +24,11 @@ REQUEST_KEYS = {"plan", "note", "viber_number", "billing", "status", "created_at
 PLAN_REQUEST_KEYS = {"plan", "note", "viber_number", "billing", "created_at"}
 ADMIN_ROW_KEYS = {"id", "user_id", "name", "email", "current_plan", "is_trial", "trial_ends_at", "requested_plan",
                   "is_renewal", "note", "viber_number", "billing", "created_at", "status", "handled_at",
-                  "grant_until"}  # grant_until: only on pending requests (the one-click grant)
+                  "grant_until",  # grant_until: only on pending requests (the one-click grant)
+                  "assigned_to",  # {id, name} of the admin on it, or null (Round E)
+                  # the price shown when it was sent and today's (null without billing, and for a moderator; Round E)
+                  "quoted_price_mmk", "price_now_mmk"}
+OPTIONAL_ROW_KEYS = {"renew_as_before"}  # only on a pending renewal (Round E)
 OWNER_EMAIL, OWNER_VIBER = "owner@example.com", "+959123456789"
 OWNER_KEYS = ("email", "viber", "telegram", "facebook", "messenger")
 OWNER_TELEGRAM, OWNER_FACEBOOK, OWNER_MESSENGER = "@FlowOwner", "https://facebook.com/flowapp", "https://m.me/flowapp"
@@ -87,6 +91,13 @@ async def run(t):
         for plan, (monthly, yearly) in (("plus", plus), ("pro", pro)):
             snap["plans"][plan].update(price_monthly_mmk=monthly, price_yearly_mmk=yearly)
         return c.put("/api/admin/plans", headers=AD, json=snap).status_code == 200
+
+    def quoted(uid):
+        """The quoted_price_mmk of the user's pending request."""
+        with t.connect() as conn:
+            row = conn.execute("SELECT quoted_price_mmk FROM upgrade_requests WHERE user_id = %s AND status = 'pending'",
+                               (uid,)).fetchone()
+            return row[0] if row else "no pending request"
 
     def pending_count():
         with t.connect() as conn:
@@ -346,11 +357,18 @@ async def run(t):
         check(plan_request(h)["billing"] == "month" and listed(MOD, uid)["billing"] == "month"
               and listed(AD, uid)["billing"] == "month",
               "upgrade_request_billing: GET /api/plan and the admin list show billing 'month'")
+        check(quoted(uid) == 15000 and listed(AD, uid)["quoted_price_mmk"] == 15000
+              and listed(AD, uid)["price_now_mmk"] == 15000 and listed(MOD, uid)["quoted_price_mmk"] is None
+              and listed(MOD, uid)["price_now_mmk"] is None and "quoted_price_mmk" not in j,
+              "upgrade_request_quoted: the request keeps the monthly price shown (15000); admins see it and today's "
+              "price, a moderator neither, the app's answer doesn't carry it", (quoted(uid), listed(AD, uid)))
         r = ask(h, "plus", billing="year")
         check(r.status_code == 200 and r.json()["billing"] == "year" and rows(uid)[0][8] == "year" and len(rows(uid)) == 1
               and rows(uid)[0][0] == first_id and listed(MOD, uid)["billing"] == "year",
               "upgrade_request_billing: billing 'year' replaces it in place, and the admin list shows 'year'",
               f"{r.status_code} {r.text[:200]}")
+        check(quoted(uid) == 150000, "upgrade_request_quoted: re-sending with billing 'year' updates it to the yearly "
+                                     "price (150000)", quoted(uid))
         r = ask(h, "pro", "yearly please", billing="year")
         check(r.status_code == 422 and "yearly" in r.text and rows(uid)[0][1] == "plus" and rows(uid)[0][8] == "year",
               "upgrade_request_billing: billing 'year' for Pro (no yearly price) is a 422 with a plain message and changes nothing",
@@ -361,9 +379,10 @@ async def run(t):
         for label, body in (("no billing field", {}), ("billing null", {"billing": None})):
             ask(h, "plus", billing="year")
             r = c.post("/api/plan/upgrade-request", headers=h, json={"plan": "plus", **body})
-            check(r.status_code == 200 and r.json()["billing"] is None and rows(uid)[0][8] is None and len(rows(uid)) == 1,
-                  f"upgrade_request_billing: {label} still works while prices are set, and clears the stored period",
-                  f"{r.status_code} {r.text[:200]}")
+            check(r.status_code == 200 and r.json()["billing"] is None and rows(uid)[0][8] is None and len(rows(uid)) == 1
+                  and quoted(uid) is None,
+                  f"upgrade_request_billing: {label} still works while prices are set, and clears the stored period "
+                  f"and the quoted price", f"{r.status_code} {r.text[:200]} {quoted(uid)}")
         for label, value in (("'week'", "week"), ("'monthly'", "monthly"), ("a number", 12), ("an empty string", "")):
             r = c.post("/api/plan/upgrade-request", headers=h, json={"plan": "plus", "billing": value})
             check(r.status_code == 422 and rows(uid)[0][8] is None,
@@ -498,7 +517,7 @@ async def run(t):
         # ---- admin list
         row = listed(MOD, uid)
         from admin_utils import mask_email  # a moderator gets the masked address (Step 2, Round A)
-        check(row is not None and set(row) == ADMIN_ROW_KEYS and row["name"] == "free"
+        check(row is not None and ADMIN_ROW_KEYS <= set(row) <= ADMIN_ROW_KEYS | OPTIONAL_ROW_KEYS and row["name"] == "free"
               and row["email"] == mask_email(f"t8r-free-{tag}@example.com")
               and listed(AD, uid)["email"] == f"t8r-free-{tag}@example.com"
               and row["current_plan"] == "free" and row["requested_plan"] == "plus" and row["status"] == "pending"

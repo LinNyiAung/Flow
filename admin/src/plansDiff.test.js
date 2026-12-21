@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { changesSummary, planPriceLine } from './plansDiff';
+import { changesSummary, planPriceLine, planChanges } from './plansDiff';
 
 const c = (group, label) => ({ group, label, from: 'a', to: 'b' });
 
@@ -25,5 +25,26 @@ describe('planPriceLine', () => {
     expect(planPriceLine('pro', '')).toBe('No price set');
     expect(planPriceLine('pro', 'abc')).toBe('No price set');
     expect(planPriceLine('pro', '0')).toBe('No price set');
+  });
+});
+
+describe('planChanges keys', () => {
+  const plan = (over) => ({ limits: {}, cost: '1', monthly: '5000', yearly: '', famMembers: '3', famPlaceholders: '1', ...over });
+  const draft = (pro) => ({
+    plans: { free: plan({ monthly: '', yearly: '' }), plus: plan(), pro },
+    contact: { en: '', my: '' },
+    owner: { email: '', viber: '', telegram: '', facebook: '', messenger: '' },
+  });
+  it('gives each per-plan field its server key, and leaves contact edits without one', () => {
+    const out = planChanges(draft(plan()), draft(plan({ monthly: '6000', cost: '2' })), []);
+    expect(out.find((c) => c.label === 'Monthly price (MMK)').key).toBe('pro.price_monthly_mmk');
+    expect(out.find((c) => c.label === 'Monthly cost cap').key).toBe('pro.cost_cap_usd');
+    const text = planChanges(draft(plan()), { ...draft(plan()), contact: { en: 'x', my: '' } }, []);
+    expect(text[0].key).toBeUndefined();
+  });
+  it('keys a limit and the family limits', () => {
+    const lim = (quota) => ({ chat: { mode: 'counted', quota, period: 'month' } });
+    const out = planChanges(draft(plan({ limits: lim('5') })), draft(plan({ limits: lim('6'), famMembers: '4', famPlaceholders: '2' })), ['chat']);
+    expect(out.map((c) => c.key).sort()).toEqual(['pro.family_max_members', 'pro.family_max_placeholders', 'pro.limits.chat']);
   });
 });

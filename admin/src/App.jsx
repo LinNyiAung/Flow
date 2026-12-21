@@ -1,18 +1,14 @@
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, CheckCircle, Clock } from 'lucide-react';
-import AppControl from './AppControl';
 import Texts from './Texts';
 import Categories from './Categories';
 import KoToePwar from './KoToePwar';
 import Tunables from './Tunables';
 import Overview from './Overview';
 import UsersList from './UsersList';
-import UpgradeRequests from './UpgradeRequests';
-import FeedbackManagement from './FeedbackManagement';
 import UserDetail from './UserDetail';
 import AppVersions from './AppVersions';
 import ForgotPassword from './ForgotPassword';
-import Broadcast from './Broadcast';
 import ProfileSettings from './ProfileSettings';
 import ErrorBoundary from './ErrorBoundary';
 import { ConfirmProvider, NoticeProvider, useNotify } from './ui';
@@ -22,6 +18,7 @@ import {
 } from './api';
 import { Button, ErrorState, NoteBar, Skeleton, TextField } from './kit';
 import { navFor, allPages } from './nav';
+import { refusalText } from './refusals';
 import { shortcutLabel } from './search';
 import { useTheme } from './theme';
 import { AuthPage } from './shell/AuthPage';
@@ -45,6 +42,11 @@ const ServerHealth = lazy(() => import('./ServerHealth'));
 const Alerts = lazy(() => import('./Alerts'));
 const Funnel = lazy(() => import('./Funnel'));
 const Renewals = lazy(() => import('./Renewals'));
+const UpgradeRequests = lazy(() => import('./UpgradeRequests'));
+const FeedbackManagement = lazy(() => import('./FeedbackManagement'));
+const Broadcast = lazy(() => import('./Broadcast'));
+const AppControl = lazy(() => import('./AppControl'));
+const SavedGroups = lazy(() => import('./SavedGroups'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -162,7 +164,8 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
   // The search box text (a draft: it reaches the query after a short pause) vs. the filters actually applied.
   const [searchQuery, setSearchQuery] = useState('');
-  const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '', tag: '' });
+  const [userFilters, setUserFilters] = useState({ search: '', subscription_type: '', sort: 'newest', status: '', tag: '', group: '' });
+  const [broadcastGroupId, setBroadcastGroupId] = useState(null);   // a saved group picked on Saved groups, for Broadcast to read once
   const [selectedUser, setSelectedUser] = useState(null);
   const [familyId, setFamilyId] = useState(null);         // inside the Family books tab: the open family, or null for the list
   const [usersView, setUsersView] = useState('list');     // inside the Users tab: 'list' or 'deleted' (Recently deleted, super admin)
@@ -176,7 +179,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
   const isSuper = isSuperAdmin(admin.role);
   const writable = canWrite(admin.role);
 
-  const loadKey = `${activeTab}|${userFilters.search}|${userFilters.subscription_type}|${userFilters.sort}|${userFilters.status}|${userFilters.tag}|${refreshKey}`;
+  const loadKey = `${activeTab}|${userFilters.search}|${userFilters.subscription_type}|${userFilters.sort}|${userFilters.status}|${userFilters.tag}|${userFilters.group}|${refreshKey}`;
   const tabLoadsData = DASHBOARD_DATA_TABS.includes(activeTab);
   const loading = tabLoadsData && tabStatus.key !== loadKey;
   const tabError = tabLoadsData && tabStatus.key === loadKey ? tabStatus.error : null;
@@ -196,7 +199,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         }
         case 'users': {
           // With no filter on, the count line says "of N people": keep N fresh. A failure leaves the last N (or none).
-          const unfiltered = !userFilters.search && !userFilters.subscription_type && !userFilters.status && !userFilters.tag;
+          const unfiltered = !userFilters.search && !userFilters.subscription_type && !userFilters.status && !userFilters.tag && !userFilters.group;
           const [data, freshStats] = await Promise.all([
             api.getUsers(token, {
               search: userFilters.search,
@@ -204,6 +207,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
               sort: userFilters.sort,
               status: userFilters.status,
               tag: userFilters.tag,
+              group: userFilters.group || undefined,   // an empty group is no filter
               skip: 0,
               limit: USERS_PAGE_SIZE,
             }),
@@ -228,12 +232,18 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
       })
       .catch((error) => {
         if (cancelled) return;
+        // A saved group deleted since it was picked: say so and show the list without it (the filter is cleared).
+        if (error?.detail?.code === 'group_not_found') {
+          notify('info', refusalText('group_not_found'));
+          setUserFilters((f) => ({ ...f, group: '' }));
+          return;
+        }
         console.error('Error loading data:', error);
         setTabStatus({ key, error: errorMessage(error, 'Failed to load data') });
       });
 
     return () => { cancelled = true; };
-  }, [token, activeTab, userFilters.search, userFilters.subscription_type, userFilters.sort, userFilters.status, userFilters.tag, isSuper, loadKey]);
+  }, [token, activeTab, userFilters.search, userFilters.subscription_type, userFilters.sort, userFilters.status, userFilters.tag, userFilters.group, isSuper, loadKey, notify]);
 
   const reload = () => setRefreshKey((k) => k + 1);
 
@@ -309,7 +319,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
 
   const handleClearFilters = () => {
     setSearchQuery('');
-    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '', tag: '' }));
+    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '', tag: '', group: '' }));
   };
 
   const loadMoreUsers = async () => {
@@ -322,6 +332,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         sort: userFilters.sort,
         status: userFilters.status,
         tag: userFilters.tag,
+        group: userFilters.group || undefined,
         skip: usersState.items.length,
         limit: USERS_PAGE_SIZE,
       });
@@ -348,7 +359,15 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
     setSelectedUser(null);
     setUsersView('list');
     setFamilyId(null);
+    setBroadcastGroupId(null);   // a group picked on Saved groups is only for the Broadcast opened from it
     setMenuOpen(false);
+  };
+  // Saved groups: "Broadcast" opens Broadcast with the group picked; a group's count opens Users filtered by it.
+  const openBroadcastWithGroup = (groupId) => { handleNavClick('broadcast'); setBroadcastGroupId(groupId); };
+  const openUsersWithGroup = (groupId) => {
+    handleNavClick('users');
+    setSearchQuery('');
+    setUserFilters((f) => ({ ...f, search: '', subscription_type: '', status: '', tag: '', group: groupId }));
   };
   // A person's page links to their family: switch to Family books with that family open.
   const openFamily = (id) => {
@@ -493,7 +512,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* Plans Tab */}
         {activeTab === 'plans' && <Suspense fallback={<PageLoading />}><PlansSettings token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'currencies' && <Suspense fallback={<PageLoading />}><Currencies token={token} adminRole={admin.role} /></Suspense>}
-        {activeTab === 'app-control' && <AppControl token={token} adminRole={admin.role} />}
+        {activeTab === 'app-control' && <Suspense fallback={<PageLoading />}><AppControl token={token} adminRole={admin.role} /></Suspense>}
         {activeTab === 'texts' && <Texts token={token} adminRole={admin.role} />}
         {activeTab === 'categories' && <Categories token={token} adminRole={admin.role} />}
         {activeTab === 'ko-toe-pwar' && <KoToePwar token={token} adminRole={admin.role} />}
@@ -503,7 +522,9 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {/* It stays mounted (hidden) while a person opened from it is shown, so its filter and loaded rows are kept. */}
         {activeTab === 'upgrade-requests' && (
           <div className={selectedUser ? 'hidden' : undefined}>
-            <UpgradeRequests token={token} adminRole={admin.role} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} pendingCount={pendingRequests} refreshSignal={refreshKey} />
+            <Suspense fallback={<PageLoading />}>
+              <UpgradeRequests token={token} adminRole={admin.role} adminId={admin.id} onOpenUser={openUserById} onOpenUsers={() => handleNavClick('users')} onChanged={() => setBadgeKey((k) => k + 1)} pendingCount={pendingRequests} refreshSignal={refreshKey} />
+            </Suspense>
           </div>
         )}
         {activeTab === 'upgrade-requests' && selectedUser && (
@@ -535,7 +556,7 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Feedback Tab */}
-        {activeTab === 'feedback' && <FeedbackManagement token={token} adminRole={admin.role} onChanged={() => setBadgeKey((k) => k + 1)} />}
+        {activeTab === 'feedback' && <Suspense fallback={<PageLoading />}><FeedbackManagement token={token} adminRole={admin.role} adminId={admin.id} onChanged={() => setBadgeKey((k) => k + 1)} /></Suspense>}
 
         {/* Users Tab */}
         {activeTab === 'users' && selectedUser && (
@@ -557,11 +578,11 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
             loading={usersLoading} tabError={tabError}
             users={users} hasMore={usersState.hasMore} loadingMore={loadingMoreUsers} onLoadMore={loadMoreUsers} pageSize={USERS_PAGE_SIZE}
             searchQuery={searchQuery} onSearchQuery={setSearchQuery} onSearchNow={handleSearchNow}
-            plan={userFilters.subscription_type} status={userFilters.status} tag={userFilters.tag} sort={userFilters.sort} onFilters={handleFilters}
+            plan={userFilters.subscription_type} status={userFilters.status} tag={userFilters.tag} group={userFilters.group} sort={userFilters.sort} onFilters={handleFilters}
             token={token} appliedSearch={userFilters.search}
             writable={writable}
             total={stats?.total_users ?? null}
-            filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status || userFilters.tag)}
+            filtered={!!(userFilters.search || userFilters.subscription_type || userFilters.status || userFilters.tag || userFilters.group)}
             onReload={reload} onClearFilters={handleClearFilters} onOpenUser={openUser} />
         )}
 
@@ -604,7 +625,18 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         )}
 
         {/* Broadcast Tab */}
-        {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}
+        {activeTab === 'broadcast' && (
+          <Suspense fallback={<PageLoading />}>
+            <Broadcast token={token} writable={writable} initialGroupId={broadcastGroupId} onGroupRead={() => setBroadcastGroupId(null)} onOpenGroups={() => handleNavClick('groups')} />
+          </Suspense>
+        )}
+
+        {/* Saved groups Tab (every role; moderators read only) */}
+        {activeTab === 'groups' && (
+          <Suspense fallback={<PageLoading />}>
+            <SavedGroups token={token} adminRole={admin.role} onBroadcast={openBroadcastWithGroup} onOpenUsers={openUsersWithGroup} />
+          </Suspense>
+        )}
         </ErrorBoundary>
         </div>
       </div>

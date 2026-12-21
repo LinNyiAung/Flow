@@ -50,7 +50,29 @@ export const REFUSAL_TEXT = {
   test_email_too_soon: 'Wait a minute before sending another test email.',
   mail_failed: "The email couldn't be sent.",
   alert_test_too_soon: 'Wait a minute before sending another test alert.',
+  // Round E: assigning, renewing, saved groups, test sends, undo and scheduled plan changes
+  not_assignable: 'That person is not an admin who can take this.',
+  request_already_handled: 'That request was already handled.',
+  not_offered: 'Renew as before no longer applies to them.',
+  invalid_rules: 'Those rules are not valid. Check each one.',
+  group_not_found: 'That saved group no longer exists.',
+  group_exists: 'A group with that name already exists.',
+  too_many_groups: 'You can keep at most 50 groups.',
+  no_app_account: 'No app account uses your email. Sign up in the app with it to get test messages.',
+  too_many_tests: 'You can send 20 tests an hour. Try again later.',
+  changed_since: 'Someone changed this since you opened it. Reload, then make your change again.',
+  use_end_now: 'This change is running as a schedule. Use End now on it.',
+  nothing_to_undo: 'This change has nothing left to undo.',
+  already_undone: 'This change was already undone.',
+  schedule_overlap: 'Another schedule changes the same thing at that time.',
+  not_schedulable: 'Only limits, cost caps, prices and family sizes can be scheduled.',
+  price_needs_super_admin: 'Only a super admin can change or undo a price.',
+  not_scheduled: 'That schedule already started or was cancelled.',
+  not_running: 'That schedule is not running.',
 };
+
+// These carry more than our sentence can (which rule is wrong, who changed it and when): the server's own message wins.
+const SERVER_TEXT_WINS = new Set(['invalid_rules', 'changed_since', 'price_needs_super_admin']);
 
 /** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */
 export const refusalText = (code, fallback = 'Something went wrong') => REFUSAL_TEXT[code] || fallback;
@@ -63,6 +85,7 @@ export const actionErrorMessage = (err, fallback = 'Something went wrong', when 
   const detail = err && typeof err === 'object' ? err.detail : null;
   const code = detail && typeof detail === 'object' ? detail.code : null;
   if (code && REFUSAL_TEXT[code]) {
+    if (SERVER_TEXT_WINS.has(code) && typeof detail.message === 'string' && detail.message) return detail.message;
     const text = REFUSAL_TEXT[code];
     return code === 'too_soon' && detail.retry_at ? `${text} Try again after ${when(detail.retry_at)}.` : text;
   }

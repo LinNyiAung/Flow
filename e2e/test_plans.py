@@ -594,6 +594,15 @@ def admin_login(c, email):
     return {"Authorization": "Bearer " + r.json()["access_token"]}
 
 
+# Ruling 28 (Round E): GET /api/admin/plans adds head_change_id; PUT answers that plus change_id.
+HISTORY_KEYS = ("head_change_id", "change_id")
+
+
+def plans_only(j):
+    """A GET or PUT answer without the change-history ids, to compare with a body."""
+    return {k: v for k, v in j.items() if k not in HISTORY_KEYS} if isinstance(j, dict) else j
+
+
 def api_checks():
     """/api/admin/plans over HTTP. The server keeps its own cache, so settings change only through this API."""
     from plans import catalog
@@ -621,7 +630,8 @@ def api_checks():
         r = get()
         j = r.json() if r.status_code == 200 else {}
         want = default_body()
-        shaped = (set(j) == {"plans", "upgrade_contact", "owner_contact"} and set(j.get("plans", {})) == set(catalog.PLANS)
+        shaped = (set(j) == {"plans", "upgrade_contact", "owner_contact", "head_change_id"}
+                  and set(j.get("plans", {})) == set(catalog.PLANS)
                   and all(set(v) == {"limits", "cost_cap_usd", "price_monthly_mmk", "price_yearly_mmk", "family_max_members",
                                      "family_max_placeholders"}
                           and set(v["limits"]) == set(catalog.FEATURES)
@@ -629,6 +639,7 @@ def api_checks():
                           for v in j.get("plans", {}).values()))
         check(r.status_code == 200 and shaped, "admin_plans_get_defaults: the moderator gets plans (3 x 8 limits + cost cap) and the upgrade contact",
               f"{r.status_code} {r.text[:300]}")
+        j = plans_only(j)
         check(j == want, "admin_plans_get_defaults: the values are the catalogue defaults and an empty contact",
               [(p, f) for p in catalog.PLANS for f in catalog.FEATURES
                if j.get("plans", {}).get(p, {}).get("limits", {}).get(f) != want["plans"][p]["limits"][f]][:4])
@@ -646,9 +657,11 @@ def api_checks():
         body["plans"]["plus"]["cost_cap_usd"] = 1.25
         body["upgrade_contact"] = {"en": "Contact us on Viber", "my": "ဗိုင်ဘာမှာ ဆက်သွယ်ပါ"}
         r = put(body)
-        check(r.status_code == 200 and r.json() == body, "admin_plans_put_applies: PUT returns the saved plans", f"{r.status_code} {r.text[:300]}")
+        check(r.status_code == 200 and plans_only(r.json()) == body and r.json().get("change_id")
+              and r.json().get("head_change_id") == r.json()["change_id"],
+              "admin_plans_put_applies: PUT returns the saved plans, change_id and head_change_id", f"{r.status_code} {r.text[:300]}")
         r = get()
-        check(r.status_code == 200 and r.json() == body, "admin_plans_put_applies: GET now shows free chat 20/month, the new cap and the contact",
+        check(r.status_code == 200 and plans_only(r.json()) == body, "admin_plans_put_applies: GET now shows free chat 20/month, the new cap and the contact",
               r.json()["plans"]["free"]["limits"]["chat"])
         with connect() as conn:
             lim, caps, contact = stored_plans(conn)
@@ -659,11 +672,11 @@ def api_checks():
         body["plans"]["pro"]["limits"]["chat_advanced"] = {"mode": "included", "quota": None, "period": None}
         body["plans"]["free"]["limits"]["insight_weekly"] = {"mode": "counted", "quota": 0, "period": "week"}
         r = put(body)
-        check(r.status_code == 200 and get().json() == body, "admin_plans_put_applies: included and a counted quota of 0 are accepted")
+        check(r.status_code == 200 and plans_only(get().json()) == body, "admin_plans_put_applies: included and a counted quota of 0 are accepted")
         r = put({**body, "plans": {**body["plans"], "plus": {**body["plans"]["plus"], "cost_cap_usd": 2}}})
         check(r.status_code == 200 and get().json()["plans"]["plus"]["cost_cap_usd"] == 2.0,
               "admin_plans_put_applies: an integer cost cap is accepted")
-        check(restore() and get().json() == default_body(), "admin_plans_put_applies: restoring the defaults puts everything back")
+        check(restore() and plans_only(get().json()) == default_body(), "admin_plans_put_applies: restoring the defaults puts everything back")
 
         # --- admin_plans_put_invalid_422
         import copy
@@ -728,18 +741,21 @@ def api_checks():
         n = len(upd)
         mod_logs = [x for x in (c.get("/api/admin/logs", headers=SUP, params={"limit": 100}).json()) if x["admin_email"] == made["moderator"]]
         check(not any(x["action"] == "plans_update" for x in mod_logs), "admin_plans_logged: the moderator's refused PUT is not logged as an update")
-        put(b)  # unchanged values: still a save, still logged
+        # unchanged values: nothing changed, so no change row and no log entry (Round E, spec section 6: "A save that
+        # changes nothing writes no row"; the log line comes with the row)
+        r = put(b)
         r2 = c.get("/api/admin/logs", headers=SUP, params={"limit": 100})
-        check(len([x for x in r2.json() if x["admin_email"] == made["admin"] and x["action"] == "plans_update"]) == n + 1,
-              "admin_plans_logged: every accepted PUT writes one log entry")
+        check(r.status_code == 200 and r.json().get("change_id") is None
+              and len([x for x in r2.json() if x["admin_email"] == made["admin"] and x["action"] == "plans_update"]) == n,
+              "admin_plans_logged: a PUT that changes nothing answers change_id null and writes no log entry")
         r = put({**b, "plans": {**b["plans"], "free": {**b["plans"]["free"], "cost_cap_usd": -1}}})
         r2 = c.get("/api/admin/logs", headers=SUP, params={"limit": 100})
-        check(r.status_code == 422 and len([x for x in r2.json() if x["admin_email"] == made["admin"] and x["action"] == "plans_update"]) == n + 1,
+        check(r.status_code == 422 and len([x for x in r2.json() if x["admin_email"] == made["admin"] and x["action"] == "plans_update"]) == n,
               "admin_plans_logged: a rejected PUT is not logged")
     finally:
         try:
             ok = restore()
-            check(ok and get(MOD).json() == default_body(), "admin_plans: the defaults are restored through the admin API at the end")
+            check(ok and plans_only(get(MOD).json()) == default_body(), "admin_plans: the defaults are restored through the admin API at the end")
         finally:
             db.admins.delete_many({"email": {"$in": list(made.values())}})
             c.close()
@@ -845,7 +861,7 @@ def price_api_checks():
         return c.put("/api/admin/plans", headers=h or AD, json=body)
 
     def get():
-        return c.get("/api/admin/plans", headers=MOD).json()
+        return plans_only(c.get("/api/admin/plans", headers=MOD).json())
 
     def with_prices(plus=(None, None), pro=(None, None), free=(None, None)):
         body = default_body()
@@ -876,7 +892,7 @@ def price_api_checks():
         # --- set, read back (admin and app)
         body = with_prices(plus=(15000, 150000), pro=(30000, None))
         r = put(body)
-        check(r.status_code == 200 and r.json() == body, "admin_prices_put: PUT with prices returns them", f"{r.status_code} {r.text[:300]}")
+        check(r.status_code == 200 and plans_only(r.json()) == body, "admin_prices_put: PUT with prices returns them", f"{r.status_code} {r.text[:300]}")
         check(get() == body, "admin_prices_put: GET shows Plus 15000 / 150000 and Pro 30000 / none")
         check(app_prices() == {"free": {"monthly_mmk": None, "yearly_mmk": None},
                                "plus": {"monthly_mmk": 15000, "yearly_mmk": 150000},
@@ -984,6 +1000,8 @@ async def plans_checks():
         await plans_upgrade_request_checks.run(sys.modules[__name__])  # plan polish: upgrade requests; admin list shows the effective plan
         await plans_custom_insight_checks.run(sys.modules[__name__])  # custom insights: quota feature, table and data layer
     finally:
+        # The change history rows the suite's own admins wrote (every admin here comes from make_admins: t2plans-...).
+        __import__("pgcompat").get_db().sql("DELETE FROM settings_changes WHERE admin_email LIKE %s", "t2plans-%")
         await dispose_engine()
 
 

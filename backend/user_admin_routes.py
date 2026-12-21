@@ -199,9 +199,11 @@ async def message_user(body: MessageBody, user_id: str = Path(...),
     return {"devices": sent}
 
 
-async def send_person_message(admin: dict, user: dict, title: str, message: str, notification_type: str) -> int:
-    """Store a notice for the person, push it to their devices and log it; the number of devices reached. 409
-    `user_suspended` for a suspended person. Used by the single message route and the bulk action."""
+async def send_person_message(admin: dict, user: dict, title: str, message: str, notification_type: str, *,
+                              action: str = "user_message_sent", details: Optional[str] = None) -> int:
+    """Store a notice for the person, push it to their devices and log it (as `action`, with `details`, by default
+    "user_message_sent" with the title); the number of devices reached. 409 `user_suspended` for a suspended person.
+    Used by the single message route, the bulk action and the feedback reply."""
     if is_suspended(user):
         raise _conflict("user_suspended", "This person is suspended. Unsuspend them first.")
     user_id = user["_id"]
@@ -220,7 +222,7 @@ async def send_person_message(admin: dict, user: dict, title: str, message: str,
             await devices_db.delete_tokens(result.get("unregistered") or [])
     except Exception as e:
         logger.warning(f"Could not push the admin message: {e}")
-    await _log(admin, "user_message_sent", user, title)
+    await _log(admin, action, user, title if details is None else details)
     return sent
 
 
