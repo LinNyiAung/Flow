@@ -1206,9 +1206,27 @@ def section_logs():
         locked = len(_alogs(admin_email=lock_email, action="admin_locked_out"))
         r6 = c.post("/api/admin/login", json={"email": lock_email, "password": "bad-pass-1"})
         total = db.sql("SELECT count(*) AS n FROM admin_action_logs WHERE admin_email = %s", lock_email)[0]["n"]
-        check(codes == [401] * n and failed == n and locked == 1 and r6.status_code == 429 and total == n + 1,
-              "logs: the lockout is logged once and a refused attempt adds no row",
+        # (Small-leftovers MU-1: only the first failure of an (email, IP) pair per window gets a row, so the n failures
+        # write one failed row + the lockout row; before, this asserted failed == n and total == n + 1.)
+        check(codes == [401] * n and failed == 1 and locked == 1 and r6.status_code == 429 and total == 2,
+              "logs: the lockout is logged once, failures of one pair are capped, a refused attempt adds no row",
               f"{codes} failed {failed} locked {locked} 6th {r6.status_code} total {total}")
+        lrow = _alogs(admin_email=lock_email, action="admin_locked_out")[0]
+        check(f"{n - 1} more" in (lrow["details"] or "") and "bad-pass-1" not in (lrow["details"] or ""),
+              "logs: the lockout row counts the failures that were not written", str(lrow["details"]))
+        # the policy itself, per (email, IP): a different IP of the same address still logs; lockout at the same attempt
+        k1, k2 = (f"{PREFIX}cap-{uuid.uuid4().hex[:8]}@example.com", "10.1.1.1"), None
+        k2 = (k1[0], "10.1.1.2")
+        outs = [admin_routes._admin_record_failure(k1) for _ in range(n)]
+        other = admin_routes._admin_record_failure(k2)
+        check([o.log_row for o in outs] == [True] + [False] * (n - 1) and [o.locked_now for o in outs] == [False] * (n - 1) + [True]
+              and outs[-1].unlogged == n - 1,
+              "logs: one pair writes one failed row per window and still locks at the same attempt",
+              str(outs))
+        check(other.log_row and not other.locked_now and admin_routes._admin_is_locked(k1) and not admin_routes._admin_is_locked(k2),
+              "logs: a different IP of the same address still logs and is not locked", str(other))
+        admin_routes._admin_clear_failures(k1)
+        admin_routes._admin_clear_failures(k2)
 
         # feedback
         p = _person(c, made_users, "fb")

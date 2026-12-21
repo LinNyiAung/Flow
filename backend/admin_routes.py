@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, UTC
-from typing import Callable, Dict, List, Literal, Optional, Tuple
+from typing import Callable, Dict, List, Literal, NamedTuple, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request, status, Depends, Query, Path
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -135,6 +135,9 @@ ADMIN_LOCKOUT_MAX_ENTRIES = 10_000
 _LockKey = Tuple[str, str]  # (normalized email, client ip)
 _admin_failed_logins: Dict[_LockKey, List[float]] = {}
 _admin_locked_until: Dict[_LockKey, float] = {}
+# Audit-log cap: [when the last admin_login_failed row was written, failures since then that were not written], per key.
+# One row per (email, IP) per lockout window, so attack traffic on one pair cannot flood admin_action_logs.
+_admin_logged: Dict[_LockKey, List[float]] = {}
 _admin_lockout_lock = threading.Lock()
 
 
@@ -255,8 +258,10 @@ def _admin_purge_locked(now: float) -> None:
         del _admin_locked_until[key]
     for key in [k for k, ts in _admin_failed_logins.items() if not ts or now - ts[-1] >= ADMIN_LOCKOUT_SECONDS]:
         del _admin_failed_logins[key]
+    for key in [k for k, (at, _n) in _admin_logged.items() if now - at >= ADMIN_LOCKOUT_SECONDS]:
+        del _admin_logged[key]
     # Still too big: evict the oldest (dicts keep insertion order; refreshed keys move last).
-    for mapping in (_admin_failed_logins, _admin_locked_until):
+    for mapping in (_admin_failed_logins, _admin_locked_until, _admin_logged):
         overflow = len(mapping) - ADMIN_LOCKOUT_MAX_ENTRIES
         if overflow > 0:
             for key in list(mapping)[:overflow]:
@@ -275,13 +280,29 @@ def _admin_is_locked(key: _LockKey) -> bool:
         return False
 
 
-def _admin_record_failure(key: _LockKey) -> bool:
-    """Count a failed sign-in; True exactly when this one starts the lockout."""
+class _Failure(NamedTuple):
+    locked_now: bool  # this failure starts the lockout
+    log_row: bool     # write an admin_login_failed row (the first failure of this pair in the window)
+    unlogged: int     # failures of this pair since the last written row (for the lockout row's details)
+
+
+def _admin_record_failure(key: _LockKey) -> _Failure:
+    """Count a failed sign-in. The lockout still starts at the ADMIN_MAX_FAILED_LOGINS-th; only the first failure of a
+    (email, IP) pair per lockout window is written to the audit log, the rest are counted."""
     started = False
     now = time.monotonic()
     with _admin_lockout_lock:
         attempts = [t for t in _admin_failed_logins.pop(key, []) if now - t < ADMIN_LOCKOUT_SECONDS]
         attempts.append(now)
+        logged = _admin_logged.get(key)
+        if logged is None or now - logged[0] >= ADMIN_LOCKOUT_SECONDS:
+            _admin_logged.pop(key, None)
+            logged = _admin_logged[key] = [now, 0]
+            log_row = True
+        else:
+            logged[1] += 1
+            log_row = False
+        unlogged = int(logged[1])
         if len(attempts) >= ADMIN_MAX_FAILED_LOGINS:
             _admin_locked_until.pop(key, None)
             _admin_locked_until[key] = now + ADMIN_LOCKOUT_SECONDS
@@ -291,16 +312,18 @@ def _admin_record_failure(key: _LockKey) -> bool:
         if (
             len(_admin_failed_logins) > ADMIN_LOCKOUT_MAX_ENTRIES
             or len(_admin_locked_until) > ADMIN_LOCKOUT_MAX_ENTRIES
+            or len(_admin_logged) > ADMIN_LOCKOUT_MAX_ENTRIES
             or len(_admin_failed_logins) % 256 == 0
         ):
             _admin_purge_locked(now)
-    return started
+    return _Failure(started, log_row, unlogged)
 
 
 def _admin_clear_failures(key: _LockKey) -> None:
     with _admin_lockout_lock:
         _admin_failed_logins.pop(key, None)
         _admin_locked_until.pop(key, None)
+        _admin_logged.pop(key, None)
 
 
 # ==================== ADMIN AUTHENTICATION ====================
@@ -323,13 +346,15 @@ async def admin_login(credentials: AdminLogin, request: Request):
         or not admin.get("password")
         or not await run_in_threadpool(verify_password, credentials.password, admin["password"])
     ):
-        locked_now = _admin_record_failure(lock_key)
+        failure = _admin_record_failure(lock_key)
         who = admin["_id"] if admin else None
-        await log_admin_action(who, lock_key[0], "admin_login_failed",
-                               details="wrong password" if admin else "unknown address")
-        if locked_now:
+        if failure.log_row:
+            await log_admin_action(who, lock_key[0], "admin_login_failed",
+                                   details="wrong password" if admin else "unknown address")
+        if failure.locked_now:
+            more = f" ({failure.unlogged} more not logged one by one)" if failure.unlogged else ""
             await log_admin_action(who, lock_key[0], "admin_locked_out",
-                                   details=f"{ADMIN_MAX_FAILED_LOGINS} failed sign-ins")
+                                   details=f"{ADMIN_MAX_FAILED_LOGINS} failed sign-ins{more}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password"
