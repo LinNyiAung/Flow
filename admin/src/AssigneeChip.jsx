@@ -20,6 +20,9 @@ export const AssigneeChip = ({ item, adminId, assignees = [], writable, onAssign
   const assigned = item.assigned_to;
   const mine = isMine(item, adminId);
 
+  // A moderator can't assign, so an unassigned row has nothing to say to them.
+  if (!writable && !assigned) return null;
+
   const run = async (id) => {
     setBusy(true);
     try {

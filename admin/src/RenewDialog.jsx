@@ -75,7 +75,7 @@ export const RenewDialog = ({ token, person, offer, requestId, quoted, onClose, 
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-[13px] text-body">{asked}</span>
           {useTotal !== null && (
-            <Button size="sm" onClick={() => setAmount(String(useTotal))} disabled={busy}>{fillAmountLabel(useTotal)}</Button>
+            <Button size="sm" onClick={() => setAmount(String(useTotal))} disabled={busy}>{`${fillAmountLabel(useTotal)} (${offer.months} ${offer.months === 1 ? 'month' : 'months'})`}</Button>
           )}
         </div>
       )}

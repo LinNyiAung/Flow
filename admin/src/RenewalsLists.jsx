@@ -66,9 +66,8 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
   const [state, setState] = useState({ key: null, items: null, total: 0, monthly: null, error: null });
   const [more, setMore] = useState(NO_MORE);
   const [renewing, setRenewing] = useState(null);   // the row whose Renew dialog is open
-  const [bump, setBump] = useState(0);              // a renewal reads the list again
   const moreCtl = useRef(null);
-  const key = `${days}|${reloadKey}|${bump}`;
+  const key = `${days}|${reloadKey}`;
   const loading = state.key !== key;
   const loadingMore = more.key === key && more.busy;
   const moreError = more.key === key ? more.error : '';
@@ -192,8 +191,8 @@ export const EndingCard = ({ token, days, onDays, reloadKey, onOpenUser, onRetry
       {renewing && hasRenewOffer(renewing) && (
         <RenewDialog
           token={token} person={{ user_id: renewing.user_id, name: renewing.name }} offer={renewing.renew_as_before}
-          onClose={() => setRenewing(null)}
-          onDone={() => setBump((n) => n + 1)}
+          onClose={(arg) => { setRenewing(null); if (arg && arg.reload) onRetry(); }}   // a refusal: the page reads everything again
+          onDone={onRetry}   // a renewal changes the lists, the summary and the Didn't renew card: the page reloads them all
         />
       )}
     </Card>
