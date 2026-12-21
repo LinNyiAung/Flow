@@ -41,6 +41,7 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
   const [name, setName] = useState(user.name || '');
   const [currency, setCurrency] = useState(user.default_currency || 'usd');
   const [currencyList, setCurrencyList] = useState([]);
+  const [currencyLoadFailed, setCurrencyLoadFailed] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [msgTitle, setMsgTitle] = useState('');
   const [msgBody, setMsgBody] = useState('');
@@ -50,7 +51,7 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
 
   useEffect(() => {
     let alive = true;
-    getCurrencies().then((r) => { if (alive) setCurrencyList(r.items || []); }).catch(() => { /* the picker keeps the current one */ });
+    getCurrencies().then((r) => { if (alive) setCurrencyList(r.items || []); }).catch(() => { if (alive) setCurrencyLoadFailed(true); }); // the picker keeps the current one
     return () => { alive = false; };
   }, []);
 
@@ -275,7 +276,7 @@ export default function useUserActions({ token, user, onChanged, onDeleted }) {
     doSignOut,
     doResetCode,
     profile: {
-      name, setName, currency, setCurrency, currencyOptions, changed: profileChanged, nameInvalid, save: doProfile,
+      name, setName, currency, setCurrency, currencyOptions, currencyLoadFailed, changed: profileChanged, nameInvalid, save: doProfile,
     },
     modals,
   };

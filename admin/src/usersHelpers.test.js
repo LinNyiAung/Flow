@@ -101,5 +101,8 @@ describe('joinedParts, periodLength, names', () => {
     expect(languageName('fr')).toBe('FR');
     expect(currencyLabel({ code: 'mmk', name: 'Myanmar kyat', symbol: 'Ks' })).toBe('Myanmar kyat (Ks)');
     expect(currencyLabel({ code: 'mmk', name: '' })).toBe('MMK');
+    expect(currencyLabel({ code: 'thb', name: 'Thai Baht', symbol: '฿', active: false })).toBe('Thai Baht (฿) (switched off)');
+    expect(currencyLabel({ code: 'thb', name: '', active: false })).toBe('THB (switched off)');
+    expect(currencyLabel({ code: 'thb', name: 'Thai Baht', symbol: '฿', active: true })).toBe('Thai Baht (฿)');
   });
 });
