@@ -109,6 +109,10 @@ async def _resolve(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str, An
     return source, destination, book
 
 
+def _note(description: Optional[str]) -> Optional[str]:
+    return (description or "").strip() or None
+
+
 def _leg(index, keys: Dict[str, str], book_id: str, account_id: str, type_: str, *, move_id: str, when: datetime,
          note: Optional[str], amount: float, currency: str, now: datetime, member_id: Optional[str] = None,
          leg_id: Optional[str] = None) -> Dict[str, Any]:
@@ -169,7 +173,7 @@ async def write_own_move(person: dict, from_id: str, to_id: str, amount: float, 
     marks the book's AI data stale."""
     source, destination = await resolve_own(person, from_id, to_id)
     own, out_leg, in_leg = await _write_move(person, source, destination, None, index, amount=amount,
-                                             when=as_wall_clock(date), note=(description or "").strip() or None,
+                                             when=as_wall_clock(date), note=_note(description),
                                              now=datetime.now(UTC))
     return _result(own, out_leg, in_leg)
 
@@ -181,7 +185,7 @@ async def create_move(person: dict, from_id: str, to_id: str, amount: float, dat
     source, destination, _ = await _resolve(person, from_id, to_id)
     now = datetime.now(UTC)
     when = as_wall_clock(date)  # the local date and time, no timezone
-    note = (description or "").strip() or None
+    note = _note(description)
     index = await load_index()
 
     async with get_books_money_locks((source["book_id"], destination["book_id"])):
@@ -226,12 +230,16 @@ async def undo_move(person: dict, move_id: str) -> Dict[str, str]:
     legs = await transactions_db.move_legs(move_id)
     if len(legs) < 2:
         refuse(person, 409, "move_gone")
-    if move["kind"] == "family_wallet":
+    async def family_side(legs: List[Dict[str, Any]]) -> Tuple[Book, Dict[str, Any]]:
         book = await _family_book(person)
         family_leg = next((x for x in legs if x["book_id"] != person["personal_book_id"]), None)
         if book is None or family_leg is None or family_leg["book_id"] != book.id:
             refuse(person, 403, "not_allowed")  # a family the caller is no longer in
         require_writable(book)
+        return book, family_leg
+
+    if move["kind"] == "family_wallet":
+        await family_side(legs)
 
     async with get_books_money_locks(x["book_id"] for x in legs):  # one transaction: both legs or neither
         legs = await transactions_db.move_legs(move_id)
@@ -239,9 +247,10 @@ async def undo_move(person: dict, move_id: str) -> Dict[str, str]:
             refuse(person, 404, "move_not_found")  # undone meanwhile
         if len(legs) < 2:
             refuse(person, 409, "move_gone")
+        if move["kind"] == "family_wallet":  # the same membership and writable checks again, under the locks
+            book, leg = await family_side(legs)
         await transactions_db.delete_move(move_id)  # the move row; its legs go with it
         if move["kind"] == "family_wallet":  # the family's record of it, in the same transaction
-            leg = next(x for x in legs if x["book_id"] == book.id)
             title, snapshot = _move_snapshot(book, move_id, leg)
             await record_deletion(book.id, book.member["id"], "move", move_id, title, leg["amount"], leg["currency"],
                                   snapshot)
@@ -252,10 +261,6 @@ async def undo_move(person: dict, move_id: str) -> Dict[str, str]:
 
 
 # ---------------------------------------------------------------------------------------------- family payments
-def _note(description: Optional[str]) -> Optional[str]:
-    return (description or "").strip() or None
-
-
 async def _write_payment(created_by: str, move_id: str, source: Dict[str, Any], wallet: str, entry: Dict[str, Any],
                          ids: Tuple[Optional[str], Optional[str]] = (None, None)) -> None:
     """The money_moves row of a payment and its two legs (out of `source`, into the wallet `wallet`), written like the

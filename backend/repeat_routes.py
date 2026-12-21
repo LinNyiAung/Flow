@@ -6,6 +6,7 @@ Who may act: changing needs a writable book, `can_change_entry` on the repeat an
 member's own account (moves.repeat_payer), that member; a stopped repeat can't be changed. Stopping needs
 `can_change_entry` only (the repair rule: it works in a read-only family too). Refusals are HTTPException(status, {"code", "message"}) with the message
 repeat_<code>_msg in the caller's language."""
+import logging
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
@@ -31,6 +32,7 @@ from sql.categories import load_index
 from tz_utils import as_calendar_date, as_wall_clock, local_today
 from user_zones import book_zone
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/repeats", tags=["repeats"])
 
 RepeatId = Path(min_length=1, max_length=128)
@@ -114,7 +116,12 @@ async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
     """The book's repeats: the active ones by next copy (earliest first), then the stopped and ended ones by the day they
     stopped (latest first; those with no date last)."""
     people = await _people(book)
-    items = [await _response(book, doc, people) for doc in await repeats_db.list_repeats(book.id)]
+    items = []
+    for doc in await repeats_db.list_repeats(book.id):
+        try:
+            items.append(await _response(book, doc, people))
+        except Exception:  # noqa: BLE001  (a malformed stored schedule: leave it out rather than fail the whole list)
+            logger.exception(f"Repeat {doc['_id']}: stored schedule can't be read, left out of the list")
     active = sorted((i for i in items if i.status == "active"), key=lambda i: (i.next_date is None, i.next_date or 0, i.id))
     done = [i for i in items if i.status != "active"]
     done.sort(key=lambda i: i.id)
