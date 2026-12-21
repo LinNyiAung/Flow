@@ -859,6 +859,17 @@ def section_routes():
         check(one.status_code == 200 and one.json() == b, "routes: GET /api/repeats/{id} is the list's item",
               (one.status_code, one.text[:200]))
 
+        # ---- RP-3: one repeat with a stored schedule that can't be read doesn't fail the whole list
+        H = start({"frequency": "daily"}, 70)
+        db.sql("UPDATE repeats SET day_of_month = 40 WHERE id = %s", H)  # no table check: the schedule won't validate
+        r = c.get("/api/repeats", headers=u["h"])
+        listed = [i["id"] for i in r.json().get("items", [])] if r.status_code == 200 else []
+        check(r.status_code == 200 and listed == [B, A, C, D, F, G],
+              "routes: a repeat whose stored schedule is unreadable is left out of the list (200), the others stay",
+              (r.status_code, r.text[:200], listed))
+        db.sql("DELETE FROM transactions WHERE repeat_id = %s", H)
+        db.sql("DELETE FROM repeats WHERE id = %s", H)
+
         # ---- not found
         gone = get(B, headers=other["h"])
         check(gone.status_code == 404 and _code(gone) == "not_found" and _msg(gone)

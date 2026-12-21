@@ -650,11 +650,33 @@ def section_rules():
         # ---- Review Focus 3: a repeat with no account to put its copy on is skipped, the run goes on
         db.sql("UPDATE accounts SET archived_at = now() WHERE book_id = %s AND currency = 'xts'", a["book"])
         db.sql("UPDATE repeats SET last_created_date = %s WHERE id = ANY(%s)", _month_back(today), [rep_x2, rep_mmk])
+        # CU-4/CU-5: the xts repeat is daily and three days behind: several copies are due, none can be placed
+        db.sql("UPDATE repeats SET frequency = 'daily', day_of_month = NULL, last_created_date = %s WHERE id = %s",
+               today - timedelta(days=3), rep_x2)
+        import logging
+        warned = []
+
+        class _Grab(logging.Handler):
+            def emit(self, record):
+                warned.append(record.getMessage())
+        rts_log = logging.getLogger("recurring_transaction_service")
+        grab, old_level = _Grab(level=logging.WARNING), rts_log.level
+        rts_log.addHandler(grab)
+        rts_log.setLevel(logging.WARNING)
         try:
             _run_job(a["book"])
             crashed = None
         except Exception as e:  # noqa: BLE001
             crashed = f"{type(e).__name__}: {e}"
+        finally:
+            rts_log.removeHandler(grab)
+            rts_log.setLevel(old_level)
+        check(len([w for w in warned if rep_x2 in w]) == 1,
+              "rules: CU-4/5: several missed copies of the unplaceable xts repeat give one warning in the run, not one "
+              "per copy", [w for w in warned if rep_x2 in w])
+        check(db.sql("SELECT last_created_date FROM repeats WHERE id = %s", rep_x2)[0]["last_created_date"]
+              == today - timedelta(days=3), "rules: CU-4/5: ... and its pointer stays where it was (copies back-fill "
+              "once an account exists)")
         check(crashed is None, "rules: Review Focus 3: the run with an unplaceable xts repeat does not crash", crashed)
         check(_count("SELECT count(*) AS n FROM transactions WHERE repeat_id = %s AND id <> %s", rep_x2, rep_x2) == 0,
               "rules: Review Focus 3: no copy is made for the xts repeat")
