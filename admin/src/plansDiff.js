@@ -41,7 +41,7 @@ export const planPriceLine = (plan, monthly) => {
  */
 export const planChanges = (before, after, features) => {
   const out = [];
-  // `key` is the server's change key when the field is a price ("pro.price_monthly_mmk"); other fields have none.
+  // `key` is the server's change key for a per-plan field ("pro.price_monthly_mmk", "pro.limits.chat"); contact and owner edits have none.
   const push = (group, label, from, to, key) => {
     if (from !== to) out.push({ group, label, from: from === '' ? '—' : from, to: to === '' ? '—' : to, ...(key ? { key } : {}) });
   };
@@ -51,16 +51,16 @@ export const planChanges = (before, after, features) => {
     const group = planLabel(plan);
     for (const feature of features) {
       if (a.limits[feature] && b.limits[feature]) {
-        push(group, featureLabel(feature), limitText(a.limits[feature]), limitText(b.limits[feature]));
+        push(group, featureLabel(feature), limitText(a.limits[feature]), limitText(b.limits[feature]), `${plan}.limits.${feature}`);
       }
     }
-    push(group, 'Monthly cost cap', `$${a.cost}`, `$${b.cost}`);
+    push(group, 'Monthly cost cap', `$${a.cost}`, `$${b.cost}`, `${plan}.cost_cap_usd`);
     if (plan !== 'free') {
       push(group, 'Monthly price (MMK)', a.monthly, b.monthly, `${plan}.price_monthly_mmk`);
       push(group, 'Yearly price (MMK)', a.yearly, b.yearly, `${plan}.price_yearly_mmk`);
     }
-    push(group, FAMILY_MEMBERS_LABEL, a.famMembers, b.famMembers);
-    push(group, FAMILY_PLACEHOLDERS_LABEL, a.famPlaceholders, b.famPlaceholders);
+    push(group, FAMILY_MEMBERS_LABEL, a.famMembers, b.famMembers, `${plan}.family_max_members`);
+    push(group, FAMILY_PLACEHOLDERS_LABEL, a.famPlaceholders, b.famPlaceholders, `${plan}.family_max_placeholders`);
   }
   push('Contact', 'English', before.contact.en, after.contact.en);
   push('Contact', 'Myanmar', before.contact.my, after.contact.my);

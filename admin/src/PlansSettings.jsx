@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, AlertTriangle, Check, ChevronDown, Lock } from 'lucide-react';
 import {
-  errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans, undoPlanChange,
+  errorMessage, formatErrorDetail, canWrite, ApiError, getPlans, updatePlans, undoPlanChange, getPlanSchedules,
 } from './api';
 import {
   PLANS, FEATURES, PLAN_TONE, planLabel, featureLabel, FAMILY_MEMBERS_LABEL, FAMILY_PLACEHOLDERS_LABEL,
@@ -16,6 +16,9 @@ import SettingsChanges, { StaleNotice } from './SettingsChanges';
 import {
   withBase, baseOf, undoUntil, undoErrorText, changedSinceSave, touchesPrice,
 } from './changesShared';
+import PlanSchedules from './PlanSchedules';
+import ScheduleChangeDialog from './ScheduleChangeDialog';
+import { handEditWarning } from './schedulesShared';
 
 const MAX_CONTACT_LENGTH = 500;
 const MAX_PRICE_MMK = 1000000000;
@@ -287,6 +290,9 @@ const PlansSettings = ({ token, adminRole }) => {
   const [message, setMessage] = useState(null);   // { errors, stale }
   const [base, setBase] = useState(null);         // head_change_id of the answer the values on screen came from
   const [changesKey, setChangesKey] = useState(0); // bumped to reload the Changes card
+  const [schedules, setSchedules] = useState(null);   // null until loaded
+  const [schedulesError, setSchedulesError] = useState(null);
+  const [scheduling, setScheduling] = useState(false); // the Schedule dialog is open
   const askConfirm = useConfirm();
   const notify = useNotify();
 
@@ -304,14 +310,27 @@ const PlansSettings = ({ token, adminRole }) => {
     }
   }, [token]);
 
+  const fetchSchedules = useCallback(async () => {
+    try {
+      const data = await getPlanSchedules(token);
+      setSchedules(data.items);
+      setSchedulesError(null);
+    } catch (err) {
+      setSchedulesError(errorMessage(err, 'Could not load the scheduled changes.'));
+    }
+  }, [token]);
+
   useEffect(() => {
     fetchPlans();
-  }, [fetchPlans]);
+    fetchSchedules();
+  }, [fetchPlans, fetchSchedules]);
 
   const reload = () => {
     setLoading(true);
     setMessage(null);
+    setScheduling(false);
     fetchPlans();
+    fetchSchedules();
     setChangesKey((k) => k + 1);
   };
 
@@ -344,6 +363,26 @@ const PlansSettings = ({ token, adminRole }) => {
   const discard = () => {
     setDraft(toDraft(saved));
     setMessage(null);
+  };
+
+  // A schedule was created: the edited values were not saved, so the draft goes; the values, their base, the schedules
+  // and the change list are read again.
+  const scheduled = (schedule) => {
+    setScheduling(false);
+    setMessage(null);
+    setDraft(toDraft(saved));
+    notify('success', `Scheduled \u201c${schedule?.name ?? ''}\u201d.`);
+    fetchPlans();
+    fetchSchedules();
+    setChangesKey((k) => k + 1);
+  };
+
+  // After Cancel or End now (worked or refused). A running End now changes the values, so it is only offered with no
+  // edits on the page; with edits the values and their base are left alone (a save would be refused as out of date).
+  const scheduleChanged = () => {
+    fetchSchedules();
+    setChangesKey((k) => k + 1);
+    if (!dirtyRef.current) fetchPlans();
   };
 
   // The Undo on the "Saved Plans" toast: puts the change back, then shows what is true now (values, base and list).
@@ -396,7 +435,9 @@ const PlansSettings = ({ token, adminRole }) => {
   };
 
   // A price edit always goes through the review: money keeps a confirmation.
-  const saveNow = () => (touchesPrice(changes) ? handleReview() : save());
+  // A running schedule's field edited by hand also goes through the review, which says it won't go back by itself.
+  const handWarning = handEditWarning(changes, schedules);
+  const saveNow = () => (touchesPrice(changes) || handWarning ? handleReview() : save());
 
   const handleReview = async () => {
     const count = `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
@@ -405,6 +446,7 @@ const PlansSettings = ({ token, adminRole }) => {
       message: (
         <>
           <div>People get the new limits and prices within about a minute.</div>
+          {handWarning && <div className="mt-2 text-gold font-semibold">{handWarning}</div>}
           <ul className="list-none m-0 mt-3 p-0 flex flex-col gap-1.5">
             {changes.map((c) => (
               <li key={`${c.group}|${c.label}`} className="break-words text-[13px]">
@@ -462,6 +504,14 @@ const PlansSettings = ({ token, adminRole }) => {
                 className="h-9 px-3.5 rounded-full border border-toast-accent bg-transparent text-toast-accent text-sm font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-toast-accent"
               >
                 Review
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduling(true)}
+                disabled={busy || problems.length > 0}
+                className="h-9 px-3.5 rounded-full border border-toast-accent bg-transparent text-toast-accent text-sm font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-toast-accent"
+              >
+                Schedule…
               </button>
             </UnsavedBar>
           )}
@@ -652,7 +702,29 @@ const PlansSettings = ({ token, adminRole }) => {
             reloadKey={changesKey}
             locked={changes.length > 0}
             onUndone={() => { setMessage(null); fetchPlans(); }}
-          />
+          >
+            <PlanSchedules
+              token={token}
+              role={adminRole}
+              schedules={schedules}
+              error={schedulesError}
+              locked={changes.length > 0}
+              onRetry={fetchSchedules}
+              onChanged={scheduleChanged}
+            />
+          </SettingsChanges>
+
+          {scheduling && (
+            <ScheduleChangeDialog
+              token={token}
+              role={adminRole}
+              changes={changes}
+              body={withBase(toBody(draft), base)}
+              onClose={() => setScheduling(false)}
+              onScheduled={scheduled}
+              onReload={reload}
+            />
+          )}
         </>
       )}
     </div>

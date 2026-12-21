@@ -193,6 +193,30 @@ export const getPlanChanges = (token, skip, limit, signal) =>
 export const undoPlanChange = (token, id) =>
   apiRequest(`/api/admin/plans/changes/${enc(id)}/undo`, { token, method: 'POST' });
 
+// ─── Scheduled plan changes ───────────────────────────────────────────────────
+/**
+ * { items: [{ id, name, items: [{ key, value }], before, starts_at, ends_at, last_day, has_price, status, error, ... }] }:
+ * scheduled and running schedules, and those that finished in the last 90 days. Moderators can read it.
+ * status: scheduled | running | done (started, no end) | ended | cancelled | missed | failed.
+ */
+export const getPlanSchedules = (token, signal) => apiRequest('/api/admin/plans/schedules', { token, signal });
+
+/**
+ * Schedules the fields the edited form changes. body: the whole Plans form (as updatePlans) plus `name`, `starts_at` (an ISO
+ * time with its +06:30 offset) and `last_day` (a date or null); base_change_id is ALWAYS sent (null too, which is checked).
+ * Resolves to the schedule. 409 `changed_since` / `schedule_overlap`; 422 (dates, `not_schedulable`, `no_changes`); 403 `price_needs_super_admin`.
+ */
+export const createPlanSchedule = (token, body) =>
+  apiRequest('/api/admin/plans/schedules', { token, method: 'POST', body: { ...body, base_change_id: body.base_change_id ?? null } });
+
+/** Cancels a schedule that has not started. 409 `not_scheduled`; 403 `price_needs_super_admin` for a price. */
+export const cancelPlanSchedule = (token, id) =>
+  apiRequest(`/api/admin/plans/schedules/${enc(id)}/cancel`, { token, method: 'POST' });
+
+/** Ends a running schedule at once. 409 `not_running`; 422 with a reason (it stays running); 403 `price_needs_super_admin` for a price. */
+export const endPlanScheduleNow = (token, id) =>
+  apiRequest(`/api/admin/plans/schedules/${enc(id)}/end-now`, { token, method: 'POST' });
+
 // ─── App control ──────────────────────────────────────────────────────────────
 /** { settings, switches: [{ key, name_en }], head_change_id }. */
 export const getAppControl = (token) => apiRequest('/api/admin/app-control', { token });
