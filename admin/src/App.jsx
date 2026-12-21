@@ -43,6 +43,8 @@ const Currencies = lazy(() => import('./Currencies'));
 const Jobs = lazy(() => import('./Jobs'));
 const ServerHealth = lazy(() => import('./ServerHealth'));
 const Alerts = lazy(() => import('./Alerts'));
+const Funnel = lazy(() => import('./Funnel'));
+const Renewals = lazy(() => import('./Renewals'));
 
 const PageLoading = () => (
   <div aria-busy="true" aria-label="Loading page" className="flex flex-col gap-4">
@@ -581,6 +583,25 @@ const Dashboard = ({ token, admin, onLogout, onUpdateAdmin, onTokenRotated, them
         {activeTab === 'jobs' && isSuper && <Suspense fallback={<PageLoading />}><Jobs token={token} /></Suspense>}
         {activeTab === 'health' && isSuper && <Suspense fallback={<PageLoading />}><ServerHealth token={token} onNavigate={handleNavClick} /></Suspense>}
         {activeTab === 'alerts' && isSuper && <Suspense fallback={<PageLoading />}><Alerts token={token} adminEmail={admin.email} /></Suspense>}
+
+        {/* Growth: Sign-up funnel and Renewals & conversion (every role) */}
+        {activeTab === 'funnel' && <Suspense fallback={<PageLoading />}><Funnel token={token} adminRole={admin.role} /></Suspense>}
+        {/* Renewals stays mounted (hidden) while a person opened from it is shown, so the window, loaded rows and numbers are kept. */}
+        {activeTab === 'renewals' && (
+          <div className={selectedUser ? 'hidden' : undefined}>
+            <Suspense fallback={<PageLoading />}>
+              <Renewals token={token} adminRole={admin.role} onOpenUser={(id) => openUserById(id, 'renewals')} onNavigate={handleNavClick} refreshSignal={refreshKey} />
+            </Suspense>
+          </div>
+        )}
+        {activeTab === 'renewals' && selectedUser && (
+          <UserDetail key={selectedUser.id} token={token} user={selectedUser} adminRole={admin.role} backLabel="Renewals"
+            onClose={() => setSelectedUser(null)}
+            onListChanged={reload}
+            onRefresh={() => refreshUser(selectedUser.id)}
+            onOpenFamily={openFamily}
+            onDeleted={() => { reload(); setSelectedUser(null); }} />
+        )}
 
         {/* Broadcast Tab */}
         {activeTab === 'broadcast' && <Broadcast token={token} writable={writable} />}

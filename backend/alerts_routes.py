@@ -17,6 +17,7 @@ GET /summary-preview: today's daily summary as it would be sent (daily_summary.p
 Logged: alert_settings_changed (what changed; nothing when nothing did), alert_email_choice_changed ("alert emails on",
 "summary emails off"), alert_test_sent (each channel's result).
 """
+import logging
 import time
 from typing import Any, Dict, List, Optional
 
@@ -31,6 +32,8 @@ import telegram_alerts
 from admin_utils import log_admin_action, require_super_admin
 from sql import admins as admins_db
 from sql import alerts as alerts_db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/alerts", tags=["admin", "alerts"])
 
@@ -97,7 +100,10 @@ async def put_alerts(body: Dict[str, Any] = Body(...), current_admin: dict = Dep
     lines = await alert_settings.save(cfg)
     # A rule saved off: its open problems close quietly now, so Open problems and the Overview stop counting them
     # before the next check.
-    await alert_rules.close_switched_off(cfg)
+    try:
+        await alert_rules.close_switched_off(cfg)
+    except Exception:
+        logger.exception("Closing switched-off alerts failed; the next check closes them")
     if lines:
         details = "; ".join(lines)
         if len(details) > MAX_LOG_DETAILS:

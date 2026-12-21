@@ -570,7 +570,8 @@ def section_fix():
         regen = lambda h, u=qid: c.post(f"/api/admin/users/{u}/fix/regenerate-insight", headers=h)
         acc = c.post("/api/accounts", headers=q["h"], json={"name": "A1", "kind": "cash", "currency": "usd",
                                                             "opening_balance": 0}).json()["id"]
-        today = datetime.now(UTC).date()
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("Asia/Yangon")).date()  # the app's weeks are Yangon weeks, not UTC ones
         wed = today - timedelta(days=today.weekday()) - timedelta(days=7) + timedelta(days=2)
         db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
                "VALUES (%s, %s, 'outflow', (SELECT id FROM categories LIMIT 1), 12, 'usd', %s, %s)",

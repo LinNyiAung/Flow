@@ -311,6 +311,21 @@ export const getMoneyRates = (token, signal) => apiRequest(`${MONEY}/rates`, { t
 export const setRate = (token, mmkPerUsd, fromMonth) =>
   apiRequest(`${MONEY}/rates`, { token, method: 'POST', body: { mmk_per_usd: mmkPerUsd, from_month: fromMonth } });
 
+/**
+ * Profit per plan for a month ('YYYY-MM'; omitted = this month): { month, so_far, at, rate: { mmk_per_usd, from_month } | null,
+ * rows: [{ plan: free|trial|plus|pro, people, money_in_mmk, ai_cost_usd, ai_cost_mmk, bills_mmk, profit_mmk,
+ * ai_cost_per_person_usd, profit_per_person_mmk }], unlinked: { ai_cost_usd, ai_cost_mmk }, totals }. Every *_mmk cost and
+ * profit is null without a rate. Here bills_mmk is ALL the month's bills in kyat (dollar bills converted), not the
+ * Money summary's kyat-only bills. Super admin only.
+ */
+export const getPerPlan = (token, month, signal) => apiRequest(`${MONEY}/per-plan`, { token, params: { month }, signal });
+
+/** Every change to a month's rate, newest first: { items: [{ id, from_month, mmk_per_usd, previous_mmk_per_usd, admin_email, admin_name, changed_at, before_history }] }. */
+export const getRateChanges = (token, month, signal) => apiRequest(`${MONEY}/rates/changes`, { token, params: { month }, signal });
+
+/** The month's bookkeeping CSV ('YYYY-MM'; 422 month_in_future). Logged as `bookkeeping_exported`. Super admin only. */
+export const downloadBookkeeping = (token, month) => downloadCsv(token, `${MONEY}/bookkeeping.csv`, { month });
+
 // ─── Overview trends ──────────────────────────────────────────────────────────
 /**
  * days: 30 | 90. Resolves to { days, signups: [{date 'YYYY-MM-DD', count}], active: [{date, count}], signups_total,
@@ -491,12 +506,12 @@ export const bulkUsers = (token, body) => apiRequest('/api/admin/users/bulk', { 
 export const countUsers = (token, params, signal) => apiRequest('/api/admin/users/count', { token, params, signal });
 
 /**
- * The CSV of the people the list shows (params: the list's filters and `sort`). A direct fetch, not apiRequest: the
- * body is read as a blob so the file keeps its byte order mark. Resolves to { blob, filename, truncated } where
- * `truncated` is true when more than 10,000 people matched (the server sends `X-Truncated: 1`).
+ * A CSV file from any export route (`path`, with its query `params`). A direct fetch, not apiRequest: the body is
+ * read as a blob so the file keeps its byte order mark. Resolves to { blob, filename, truncated } where `truncated`
+ * is true when the server cut the file (it sends `X-Truncated: 1`).
  */
-export async function downloadUsersCsv(token, params) {
-  const res = await fetch(buildUrl('/api/admin/users/export.csv', params), { headers: { Authorization: `Bearer ${token}` } });
+export async function downloadCsv(token, path, params) {
+  const res = await fetch(buildUrl(path, params), { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) {
     let detail = null;
     try { detail = (await res.json())?.detail ?? null; } catch { /* not JSON */ }
@@ -512,6 +527,40 @@ export async function downloadUsersCsv(token, params) {
     truncated: res.headers.get('X-Truncated') === '1',
   };
 }
+
+/** The CSV of the people the list shows (params: the list's filters and `sort`); cut at 10,000 people. */
+export const downloadUsersCsv = (token, params) => downloadCsv(token, '/api/admin/users/export.csv', params);
+
+// ─── Growth ───────────────────────────────────────────────────────────────────
+/**
+ * The sign-up funnel for a month ('YYYY-MM'; omitted = the server's last full month): { month, today, steps: [{ id,
+ * count, counted }], previous: { month, steps }, first_entry_median_minutes, weeks: [{ week_start, people, shares }] }.
+ * Moderators and up. 422 detail {code: 'month_in_future'} for a month that has not started.
+ */
+export const getFunnel = (token, month, signal) => apiRequest('/api/admin/growth/funnel', { token, params: { month }, signal });
+
+/** The funnel as a CSV file (super admin only). Logged as `funnel_exported`. */
+export const downloadFunnelCsv = (token, month) => downloadCsv(token, '/api/admin/growth/funnel.csv', { month });
+
+/**
+ * Renewals and conversion for a month ('YYYY-MM'; omitted = the server's last full month): { month, grace_days,
+ * renewal: { due, renewed, waiting, lapsed, rate }, renewal_previous, trial_to_paid: { from, to, joined, trial, asked,
+ * paid, paid_after_asking, trials_running, rate, previous_rate }, trial_days, ending_7d: { count, monthly_mmk },
+ * back_on_free_30d, paid_over_time: { history_start, months: [{ month, plus, pro, so_far }] }, reminders: { month,
+ * ends_soon_days, rows: [{ kind, sent, renewed, lapsed }] } }. Moderators and up; monthly_mmk is null unless a super admin.
+ */
+export const getRenewals = (token, month, signal) => apiRequest('/api/admin/growth/renewals', { token, params: { month }, signal });
+
+/** Paid plans ending in the next `days` (7, 14 or 30) days: { items: [{ user_id, name, email, plan, ends_at, days_left, status, monthly_mmk }], total, monthly_mmk }. */
+export const getEnding = (token, days, skip, limit, signal) =>
+  apiRequest('/api/admin/growth/ending', { token, params: { days, skip, limit }, signal });
+
+/** People back on Free in the last `days` days: { items: [{ user_id, name, email, was_on, ended_at, paid_months }], total }. */
+export const getLapsed = (token, days, skip, limit, signal) =>
+  apiRequest('/api/admin/growth/lapsed', { token, params: { days, skip, limit }, signal });
+
+/** The ending (`list` 'ending', days 7/14/30) or lapsed (`list` 'lapsed') list as a CSV file (super admin only). Logged as `renewals_exported`. */
+export const downloadRenewalsCsv = (token, list, days) => downloadCsv(token, '/api/admin/growth/renewals.csv', { list, days });
 
 // ─── Admin accounts (super admin)─────────────────────────────────────────────
 /** role: 'super_admin' | 'admin' | 'moderator'. Resolves to the updated admin; 400 own_role, 409 last_super_admin. */

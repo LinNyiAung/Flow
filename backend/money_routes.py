@@ -10,9 +10,12 @@ from typing import Annotated, Any, Dict, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
+import money_bookkeeping as bookkeeping
+import money_per_plan
 from admin_utils import log_admin_action, require_admin_or_super, require_super_admin
 from money_periods import add_months, build_summary, month_label, month_start_of
 from money_pricing import MAX_AMOUNT_MMK, list_price_mmk, quote_payment
+from month_query import month_bounds, parse_month
 from sql import money as money_db
 from sql import users as users_db
 from sql.db import transaction
@@ -67,6 +70,41 @@ async def summary(admin: dict = Depends(require_super_admin)):
                            await money_db.list_bills(), await money_db.list_rates())
     result["estimated_rows"] = await money_db.count_estimated()   # lets the panel offer "Re-price estimates"
     return result
+
+
+# ----------------------------------------------------------------------------------------------------------- per plan
+@router.get("/per-plan")
+async def per_plan(month: Optional[str] = Query(None), admin: dict = Depends(require_super_admin)):
+    """Profit per plan for a Yangon month (default this month; spec section 4): people counted at the month's end (the
+    next month's start; now for this month), money in, AI cost, a share of the bills and profit, per plan."""
+    now = datetime.now(UTC)
+    current = month_start_of(now)
+    chosen = parse_month(month, now, "current")
+    start, end = month_bounds(chosen)
+    at = now if chosen == current else end
+    return money_per_plan.per_plan(chosen, current, at, await money_db.people_by_plan_at(at),
+                                   await money_db.money_in_by_plan(start, end),
+                                   await money_db.ai_cost_by_plan(start, end), await money_db.list_bills(),
+                                   await money_db.list_rates())
+
+
+# -------------------------------------------------------------------------------------------------------- bookkeeping
+@router.get("/bookkeeping.csv")
+async def bookkeeping_csv(month: Optional[str] = Query(None), admin: dict = Depends(require_super_admin)):
+    """A Yangon month's bookkeeping file for the accountant (default the last full month; this month "so far"; spec
+    section 6): payments, bills, AI cost and totals, with no name, email or person id (R13). Logged as
+    bookkeeping_exported."""
+    now = datetime.now(UTC)
+    current = month_start_of(now)
+    chosen = parse_month(month, now, "last")
+    start, end = month_bounds(chosen)
+    body = bookkeeping.bookkeeping_csv(chosen, current, now, await money_db.payments_between(start, end),
+                                       await money_db.list_bills(), await money_db.ai_cost_by_provider(start, end),
+                                       await money_db.list_rates())
+    await _log(admin, "bookkeeping_exported", month_label(chosen) + (" (so far)" if chosen == current else ""))
+    return Response(content=body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{bookkeeping.bookkeeping_filename(chosen)}"',
+                             "Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------------------------------------- payments
@@ -243,18 +281,41 @@ class RateBody(BaseModel):
         return v
 
 
-def _rate_json(r: Dict[str, Any]) -> Dict[str, Any]:
+def _rate_answer(r: Dict[str, Any]) -> Dict[str, Any]:
+    """What POST /rates answers (unchanged)."""
     return {"id": r["id"], "mmk_per_usd": float(r["mmk_per_usd"]), "from_month": month_label(r["from_month"])}
+
+
+def _rate_json(r: Dict[str, Any]) -> Dict[str, Any]:
+    """A row of GET /rates: the answer's keys, who set it (email, and name while that admin exists), when, and how many
+    saved changes its month has."""
+    return {**_rate_answer(r), "set_by": r["set_by"], "set_by_name": r["set_by_name"], "set_at": r["created_at"],
+            "changes": int(r["changes"])}
+
+
+def _change_json(c: Dict[str, Any]) -> Dict[str, Any]:
+    previous = c["previous_mmk_per_usd"]
+    return {"id": c["id"], "from_month": month_label(c["from_month"]), "mmk_per_usd": float(c["mmk_per_usd"]),
+            "previous_mmk_per_usd": float(previous) if previous is not None else None,
+            "admin_email": c["admin_email"], "admin_name": c["admin_name"], "changed_at": c["changed_at"],
+            "before_history": c["before_history"]}
 
 
 @router.get("/rates")
 async def list_rates(admin: dict = Depends(require_super_admin)):
-    return [_rate_json(r) for r in await money_db.list_rates()]
+    return [_rate_json(r) for r in await money_db.list_rates_with_names()]
+
+
+@router.get("/rates/changes")
+async def rate_changes(month: Optional[Month] = Query(None), admin: dict = Depends(require_super_admin)):
+    """Every saved change of a rate (of one month, or of all), newest first, at most 100."""
+    rows = await money_db.rate_changes(_to_date(month) if month else None, limit=100)
+    return {"items": [_change_json(c) for c in rows]}
 
 
 @router.post("/rates")
 async def set_rate(body: RateBody, admin: dict = Depends(require_super_admin)):
     month = _to_date(body.from_month) if body.from_month else month_start_of(datetime.now(UTC))
-    row = await money_db.set_rate(body.mmk_per_usd, month, admin["email"])
+    row, _change = await money_db.set_rate(body.mmk_per_usd, month, admin["_id"], admin["email"])
     await _log(admin, "exchange_rate_set", f"{body.mmk_per_usd.normalize():f} Ks per dollar from {month_label(month)}")
-    return _rate_json(row)
+    return _rate_answer(row)

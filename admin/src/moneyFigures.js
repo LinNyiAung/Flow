@@ -1,6 +1,9 @@
 // Pure helpers for the Money page: the "Last 12 months" card summed from the months list, the chart scale, and the
 // words that depend on the figures. No React here, so they are easy to test.
 
+import { fmtUsd } from './numbers';
+import { fmtDayMonth } from './yangonTime';
+
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -93,6 +96,66 @@ export const barTitle = (m, hasRate, monthLabel) => {
   const profit = num(m.profit_mmk);
   return `${base}, costs ${millionsText(m.costs_mmk)}, ${profit < 0 ? 'loss' : 'profit'} ${millionsText(Math.abs(profit))}`;
 };
+
+// ─── Per plan, rate history, bookkeeping ────────────────────────────────────────
+
+export const PLAN_ROW_LABELS = { free: 'Free', trial: 'Free trial', plus: 'Plus', pro: 'Pro' };
+
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** AI dollars per person: "$0.258" under $1 (three decimals), else "$12.50"; "—" when there is no figure. */
+export const perPersonUsd = (v) => {
+  if (!isNum(v)) return '\u2014';
+  return Math.abs(v) < 1 ? `$${v.toFixed(3)}` : fmtUsd(v);
+};
+
+/** The note under the per-plan table. The first sentence needs a rate and at least one free person. */
+export function perPlanNote(data) {
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const free = rows.find((r) => r.plan === 'free');
+  const name = monthName(data?.month);
+  const when = data?.so_far === false && name ? `in ${name}` : 'this month';
+  const parts = [];
+  if (data?.rate && free && num(free.people) > 0 && num(free.ai_cost_mmk) > 0) {
+    const each = Math.round(free.ai_cost_mmk / free.people);
+    parts.push(`Free people cost about ${each.toLocaleString('en-US')} Ks each in AI ${when}.`);
+  }
+  parts.push('Bills are shared out by number of people. People are counted on the last day of the month (today for this month); gifts count on their plan. Rows are rounded separately.');
+  return parts.join(' ');
+}
+
+/** "set 1 Dec by Lin Nyi Aung" (the email when the admin is gone). */
+export const rateSetText = (rate) => {
+  const who = rate?.set_by_name || rate?.set_by || '';
+  const day = fmtDayMonth(rate?.set_at);
+  return who ? `set ${day} by ${who}` : `set ${day}`;
+};
+
+/** "Changed 3 times"; '' unless the month changed more than once. */
+export const changesText = (n) => (Number(n) > 1 ? `Changed ${Number(n)} times` : '');
+
+/** This month in Yangon, as [year, month]. */
+const yangonYm = (now) => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Yangon', year: 'numeric', month: '2-digit' }).formatToParts(now);
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value);
+  return [get('year'), get('month')];
+};
+
+const ymString = (index) => `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+
+/** The 24 months the bookkeeping file can be made for, this month first (marked "so far"). */
+export function bookkeepingMonths(now = new Date()) {
+  const [y, m] = yangonYm(now);
+  const start = y * 12 + (m - 1);
+  return Array.from({ length: 24 }, (_, i) => {
+    const value = ymString(start - i);
+    const label = `${monthName(value)} ${value.slice(0, 4)}${i === 0 ? ' (so far)' : ''}`;
+    return { value, label };
+  });
+}
+
+/** Last month (the accountant's usual month), as 'YYYY-MM'. */
+export const defaultBookkeepingMonth = (now = new Date()) => bookkeepingMonths(now)[1].value;
 
 /** The new-rate box as a problem text, or null when it is fine: kyat per $1, more than 0, under 1,000,000, at most 4 decimals. */
 export const rateProblem = (text) => {

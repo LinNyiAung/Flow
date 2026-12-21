@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import MoneyBills from './MoneyBills';
+import MoneyBookkeeping from './MoneyBookkeeping';
 import MoneyChart from './MoneyChart';
+import MoneyPerPlan from './MoneyPerPlan';
 import MoneyPayments from './MoneyPayments';
 import MoneyRate from './MoneyRate';
 import { getMoneySummary, fmtKs } from './api';
@@ -115,9 +117,11 @@ export default function Money({ token }) {
               <MoneyRate token={token} rate={summary.rate} onDone={changed} refresh={refresh} />
             </div>
           </div>
+          <MoneyPerPlan token={token} refresh={refresh + attempt} />
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(400px,100%),1fr))] gap-4 items-start">
             <MoneyBills token={token} onChanged={changed} refresh={refresh} />
             <MoneyPayments token={token} estimatedRows={num(summary.estimated_rows)} onChanged={changed} refresh={refresh} />
+            <MoneyBookkeeping token={token} />
           </div>
         </>
       )}

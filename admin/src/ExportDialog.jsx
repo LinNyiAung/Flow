@@ -1,22 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { countUsers, downloadUsersCsv, errorMessage } from './api';
+import { saveBlob } from './download';
 import { Button, Modal, NoteBar, Skeleton } from './kit';
 import { EXPORT_COLUMNS, MAX_EXPORT_ROWS, exportFilterLines, listFilterParams, peopleCount, tagsById } from './people';
 import { useNotify } from './ui';
-
-/** Saves `blob` as `filename` through a short-lived object URL. */
-const saveBlob = (blob, filename) => {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000); // some browsers cancel a download whose link is revoked at once
-};
 
 /**
  * "Download users as CSV" (DialogExport): what the list is filtered by, how many people match, the columns, and

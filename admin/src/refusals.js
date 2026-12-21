@@ -40,6 +40,8 @@ export const REFUSAL_TEXT = {
   no_changes: 'Nothing was changed.',
   bad_value: 'That field can\'t be empty.',
   bad_order: 'The list changed while you were ordering it. Reload and try again.',
+  // Growth and Money
+  month_in_future: "That month hasn't started yet.",
   // Background jobs and mail (the tests and alerts have their own codes: `too_soon` above is another refusal)
   job_not_found: 'That job no longer exists.',
   job_not_runnable: 'This job only runs on its own schedule.',

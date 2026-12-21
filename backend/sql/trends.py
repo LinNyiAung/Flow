@@ -20,32 +20,32 @@ def today_in_app_zone(now: datetime) -> date:
     return now.astimezone(_ZONE).date()
 
 
-def _day_of(column):
+def day_of(column):
     """The Yangon calendar day of a timestamp column."""
     return cast(func.timezone(DEFAULT_APP_TIMEZONE, column), Date)
 
 
-def _start_instant(day: date) -> datetime:
+def start_instant(day: date) -> datetime:
     """The moment `day` begins in Yangon (aware), so a range filter on the raw column can use its index."""
     return datetime(day.year, day.month, day.day, tzinfo=_ZONE)
 
 
 def _active_pairs(first_day: date):
     """Subquery of distinct (day, user_id) pairs of activity from `first_day` on."""
-    start = _start_instant(first_day)
-    tx = (select(_day_of(transactions.c.created_at).label("day"), books.c.person_id.label("user_id"))
+    start = start_instant(first_day)
+    tx = (select(day_of(transactions.c.created_at).label("day"), books.c.person_id.label("user_id"))
           .select_from(transactions.join(books, books.c.id == transactions.c.book_id))
           .where(transactions.c.created_at >= start, books.c.person_id.isnot(None)))
-    chat = (select(_day_of(chat_messages.c.timestamp).label("day"), chat_sessions.c.user_id.label("user_id"))
+    chat = (select(day_of(chat_messages.c.timestamp).label("day"), chat_sessions.c.user_id.label("user_id"))
             .select_from(chat_messages.join(chat_sessions, chat_sessions.c.id == chat_messages.c.session_id))
             .where(chat_messages.c.timestamp >= start, chat_messages.c.role == "user"))
     return union(tx, chat).subquery("pairs")  # UNION de-duplicates the pairs
 
 
 async def signups_by_day(first_day: date) -> Dict[date, int]:
-    day = _day_of(users.c.created_at)
+    day = day_of(users.c.created_at)
     rows = await fetch_all(select(day.label("day"), func.count().label("n"))
-                           .where(users.c.created_at >= _start_instant(first_day)).group_by(day))
+                           .where(users.c.created_at >= start_instant(first_day)).group_by(day))
     return {r["day"]: r["n"] for r in rows}
 
 
