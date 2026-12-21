@@ -535,20 +535,22 @@ async def _alerts_robustness(c, made, budget_alerts):
     check(waiting, "alerts: lock: a check waits while a limit edit holds the budget's row")
     check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 0 and not _alert_rows(bid),
           "alerts: lock: and then reads the new limit (8.5%) and sends nothing", (n, _alert_rows(bid)))
-    # the real route, at the same moment as a check: raising the limit of an alerted line never sends a second notice
+    # the real route, at the same moment as a check: each limit change re-arms the alert and the notice goes out
+    # exactly once per change (85 spent stays at 80% or more of every limit used: 85/101 .. 85/103)
     u = _alert_person(c, made, "Lock2")
     r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Lock2")
     bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
     _entry(u["book"], u["acc"], GROC, 85, _noon(start))
     await budget_alerts.check_book(u["book"])
-    for limit in (200, 300, 400):
+    for round_, limit in enumerate((101, 102, 103), start=2):
         put, n = await asyncio.gather(
             asyncio.to_thread(c.put, f"/api/budgets/{bid}", headers=u["h"], json={
                 "category_budgets": [{"category_id": groc, "allocated_amount": limit}], "total_budget": 1000}),
             budget_alerts.check_book(u["book"]))
-        check(put.status_code == 200 and _notices(u["id"], bid, "budget_threshold") == 1,
-              f"alerts: lock: a PUT raising the limit to {limit} at the same moment as a check sends no second notice",
-              (put.status_code, n, _notices(u["id"], bid, "budget_threshold")))
+        await budget_alerts.check_book(u["book"])  # whatever the race left due
+        check(put.status_code == 200 and _notices(u["id"], bid, "budget_threshold") == round_,
+              f"alerts: lock: a PUT changing the limit to {limit} at the same moment as a check gives exactly one new "
+              f"notice (total {round_})", (put.status_code, n, _notices(u["id"], bid, "budget_threshold")))
 
     # ---- BF-2: a send that fails leaves no claim; the next check sends the notice
     u = _alert_person(c, made, "Fail")
@@ -570,6 +572,45 @@ async def _alerts_robustness(c, made, budget_alerts):
     check(n == 1 and _notices(u["id"], bid, "budget_threshold", label_groc) == 1 and _alert_rows(bid) == {(groc, 80)},
           "alerts: failed send: the next check sends the notice, once", (n, _alert_rows(bid)))
 
+    # ---- BF-2 (once per level): 80 sent, then the 100 send fails: the 80 claim stays, 80 never sends again, 100 retries
+    u = _alert_person(c, made, "Levels")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Levels")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    e85 = _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _alert_rows(bid) == {(groc, 80)}, "alerts: levels: 85% sends the 80 notice", (n, _alert_rows(bid)))
+    _entry(u["book"], u["acc"], GROC, 20, _noon(start))  # 105%
+    budget_alerts.send_budget_alert = boom
+    try:
+        n = await budget_alerts.check_book(u["book"])
+    finally:
+        budget_alerts.send_budget_alert = real_send
+    check(n == 0 and _alert_rows(bid) == {(groc, 80)},
+          "alerts: levels: the 100 send fails: only the 100 claim is released, the 80 row sent earlier stays",
+          (n, _alert_rows(bid)))
+    db.sql("DELETE FROM transactions WHERE id = %s", e85)  # drops to 20%... back up to 85 below
+    _entry(u["book"], u["acc"], GROC, 65, _noon(start))  # 85% again
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 1,
+          "alerts: levels: back at 85% the 80 notice does not go out a second time", (n, _alert_rows(bid)))
+    _entry(u["book"], u["acc"], GROC, 20, _noon(start))  # 105% again
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _notices(u["id"], bid, "budget_exceeded") == 1 and _alert_rows(bid) == {(groc, 80), (groc, 100)},
+          "alerts: levels: the 100 notice retries and is sent once", (n, _alert_rows(bid)))
+
+    # ---- one failing background check cannot skip the one queued after it (transaction_routes._isolated)
+    import transaction_routes
+    ran = []
+
+    async def failing():
+        raise RuntimeError("boom")
+
+    async def after():
+        ran.append("after")
+    await transaction_routes._isolated(failing)
+    await transaction_routes._isolated(after)
+    check(ran == ["after"], "alerts: a failing background task is logged and swallowed (the next one still runs)", ran)
+
     # ---- BF-6: one budget that fails to send does not stop the other budget of the book
     u = _alert_person(c, made, "Two")
     first = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Two A").json()["id"]
@@ -577,8 +618,12 @@ async def _alerts_robustness(c, made, budget_alerts):
     start = _som(u["book"])
     _entry(u["book"], u["acc"], GROC, 85, _noon(start))
 
+    # the newest budget is checked first: that is the one that fails, so the older one shows it goes on
+    newest = db.sql("SELECT id FROM budgets WHERE book_id = %s ORDER BY created_at DESC, id LIMIT 1", u["book"])[0]["id"]
+    first, second = (second, first) if newest == second else (first, second)  # first: the failing (newest) one
+
     async def boom_first(book_id, budget, level, label):
-        if budget["name"] == "Two A":
+        if budget["_id"] == first:
             raise RuntimeError("boom")
         return await real_send(book_id, budget, level, label)
     budget_alerts.send_budget_alert = boom_first

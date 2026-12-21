@@ -62,6 +62,15 @@ from finite_utils import finite_amount_or_none, is_finite_number
 logger = logging.getLogger(__name__)
 
 
+async def _isolated(func, *args, **kwargs):
+    """A background task that logs its failure instead of raising: Starlette stops a request's background tasks at the
+    first exception, so one failing check must not skip the ones queued after it."""
+    try:
+        await func(*args, **kwargs)
+    except Exception:
+        logger.exception("Background task %s failed", getattr(func, "__name__", func))
+
+
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 
 
@@ -828,7 +837,7 @@ async def create_transaction(
             user_profile = None
 
         background_tasks.add_task(
-            check_large_transaction,
+            _isolated, check_large_transaction,
             book_id=book.id,
             transaction=new_transaction,
             user_spending_profile=user_profile
@@ -836,7 +845,7 @@ async def create_transaction(
     except Exception as e:
         print(f"Error checking large transaction: {e}")
 
-    background_tasks.add_task(budget_alerts.check_book, book.id, transaction_data.currency)
+    background_tasks.add_task(_isolated, budget_alerts.check_book, book.id, transaction_data.currency)
 
     return await _respond(book, new_transaction)
 

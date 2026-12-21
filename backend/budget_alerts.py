@@ -7,7 +7,7 @@ Key: (budget, line, level). line is the line's category id, or '' for the whole 
 sent. A notice goes out only when its row was newly inserted, so two checks at the same moment send one.
 """
 import logging
-from typing import Any, Dict, Iterable, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from budget_categories import allocation_key, allocation_label
 from notification_service import send_budget_alert
@@ -22,15 +22,18 @@ logger = logging.getLogger(__name__)
 TOTAL = ""  # the `line` of the whole budget
 
 
-async def _claim(budget_id: str, line: str, percentage: float) -> Optional[int]:
-    """Record what the percentage calls for on one line (or the whole budget): the level to send (80 or 100), or None
-    when nothing is due or it was recorded before."""
+async def _claim(budget_id: str, line: str, percentage: float) -> Tuple[Optional[int], List[int]]:
+    """Record what the percentage calls for on one line (or the whole budget): (the level to send (80 or 100) or None
+    when nothing is due or it was recorded before, the levels whose rows this call inserted: what to release if the
+    send fails; an 80 sent earlier is never among them)."""
     if percentage < 80:
-        return None
-    got_80 = await alerts_db.claim(budget_id, line, 80)
+        return None, []
+    inserted = [80] if await alerts_db.claim(budget_id, line, 80) else []
     if percentage < 100:
-        return 80 if got_80 else None
-    return 100 if await alerts_db.claim(budget_id, line, 100) else None
+        return (80 if inserted else None), inserted
+    if not await alerts_db.claim(budget_id, line, 100):
+        return None, inserted
+    return 100, inserted + [100]
 
 
 def _is_due(budget: Dict[str, Any]) -> bool:
@@ -42,7 +45,7 @@ async def _check_budget(book_id: str, budget_id: str, tz, today) -> int:
     limit edit (which holds the same lock to clear the alerts and write the limits) can't fall between the reading and
     the claiming. The notices are sent after the lock is released; one that fails to send has its claim released, so a
     later check sends it."""
-    claimed = []  # (line, level, label, budget)
+    claimed = []  # (line, level to send, label, the levels this check inserted)
     async with transaction():
         if not await budgets_db.lock_budget(budget_id):
             return 0
@@ -51,20 +54,21 @@ async def _check_budget(book_id: str, budget_id: str, tz, today) -> int:
             return 0
         lines = [(allocation_key(x), x["percentage_used"], allocation_label(x)) for x in fresh["category_budgets"]]
         for line, percentage, label in lines + [(TOTAL, fresh["percentage_used"], None)]:
-            level = await _claim(budget_id, line, percentage)
+            level, inserted = await _claim(budget_id, line, percentage)
             if level is not None:
-                claimed.append((line, level, label))
+                claimed.append((line, level, label, inserted))
     sent = 0
-    failure = None
-    for line, level, label in claimed:
+    for line, level, label, inserted in claimed:
         try:
             await send_budget_alert(book_id, fresh, level, label)
             sent += 1
-        except Exception as e:
-            await alerts_db.clear(budget_id, [line])  # not sent: forget it, so the next check sends it
-            failure = failure or e
-    if failure is not None:
-        raise failure
+        except Exception:
+            logger.exception("Budget alert %s%% of budget %s (line %r) was not sent", level, budget_id, line)
+            try:
+                for lvl in inserted:  # not sent: forget what this check recorded (only that), so a later check sends it
+                    await alerts_db.release(budget_id, line, lvl)
+            except Exception:
+                logger.exception("Could not release the alert claim of budget %s (line %r)", budget_id, line)
     return sent
 
 

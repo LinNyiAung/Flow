@@ -285,7 +285,7 @@ def _put_returns_each_lines_spent(c, create, P):
     # Entries (SQL): Groceries 120 and Restaurants 30. The main line (all of Food) counts 150, the sub line 120.
     acct = c.post("/api/accounts", headers=P["h"],
                   json={"name": "BC cash", "kind": "cash", "currency": "usd", "opening_balance": 0}).json()["id"]
-    when = datetime.now(UTC).replace(day=2, hour=12, minute=0, second=0, microsecond=0, tzinfo=None)
+    when = _som(P["book"]).replace(day=2, hour=12, tzinfo=None)  # the budget's month: the book's, not UTC's
     for key, amount in ((K_SUB1, 120), ("outflow:food_daily_living/restaurants", 30)):
         db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
                "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = %s), %s, 'usd', %s, %s)",
@@ -512,7 +512,7 @@ def _rollover_keeps_sub(c, P):
 
     # A last-month parent, created with auto-create off (so the server never rolls it over itself), then switched on
     # and completed in the database; the auto-create runs in-process.
-    last = (datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)).replace(day=1)
+    last = (_som(P["book"]) - timedelta(days=1)).replace(day=1)
     lines = [{"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100},
              {"main_category": MAIN1, "sub_category": None, "allocated_amount": 300},
              {"main_category": MAIN2, "sub_category": SUB2, "allocated_amount": 50}]
