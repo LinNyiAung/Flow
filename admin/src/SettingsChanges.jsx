@@ -48,7 +48,7 @@ export const StaleNotice = ({ text, onReload }) => (text ? (
  * to reload its values and its base after an undo. `nameOf(switchKey)` gives App control's switch names. `children`
  * show above the card (Plans puts its schedules there).
  */
-const SettingsChanges = ({ token, area, writable, reloadKey = 0, onUndone, nameOf, children }) => {
+const SettingsChanges = ({ token, area, writable, locked = false, reloadKey = 0, onUndone, nameOf, children }) => {
   const config = AREAS[area];
   const askConfirm = useConfirm();
   const notify = useNotify();
@@ -62,8 +62,7 @@ const SettingsChanges = ({ token, area, writable, reloadKey = 0, onUndone, nameO
   const shown = useRef(0);   // rows on screen, so a reload keeps them
   shown.current = items.length;
 
-  // Moderators see no kyat anywhere in this card; the amounts stay with the roles that see money.
-  const ctx = { kyat: writable, switchName: nameOf };
+  const ctx = { switchName: nameOf };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,7 +127,7 @@ const SettingsChanges = ({ token, area, writable, reloadKey = 0, onUndone, nameO
     if (done) {
       notify('success', 'Undone.');
       reloadList();
-      if (onUndone) onUndone();
+      if (onUndone) onUndone(change);
     }
   };
 
@@ -168,7 +167,9 @@ const SettingsChanges = ({ token, area, writable, reloadKey = 0, onUndone, nameO
                     {c.undone_by && <span className="text-xs text-muted">{undoneText(c.undone_by)}</span>}
                   </div>
                   <div className="md:justify-self-end">
-                    {writable && c.can_undo && <Button size="sm" onClick={() => undo(c)}>Undo</Button>}
+                    {writable && c.can_undo && (
+                      <Button size="sm" onClick={() => undo(c)} disabled={locked} title={locked ? 'Save or discard your edits first' : undefined}>Undo</Button>
+                    )}
                   </div>
                 </li>
               );
@@ -179,6 +180,9 @@ const SettingsChanges = ({ token, area, writable, reloadKey = 0, onUndone, nameO
           <div className="flex justify-center">
             <Button onClick={loadMore} busy={more}>Load more ({fmtCount(total - items.length)} left)</Button>
           </div>
+        )}
+        {locked && writable && items.some((c) => c.can_undo) && (
+          <p className="m-0 text-xs leading-normal text-muted">Save or discard your edits first, then you can undo a change.</p>
         )}
         {loaded && !error && <p className="m-0 text-xs leading-normal text-muted">{historyNote(historyStart)}</p>}
       </Card>

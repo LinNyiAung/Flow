@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertTriangle, Check, Plus, ShieldAlert } from 'lucide-react';
 import { getAppControl, updateAppControl, undoAppControlChange, errorMessage, canWrite } from './api';
 import { ConfirmDialog, useNotify } from './ui';
@@ -189,6 +189,9 @@ const AppControl = ({ token, adminRole }) => {
     [savedDraft, draft],
   );
 
+  const dirtyRef = useRef(false);   // for the Undo on a toast, which outlives the render that made it
+  dirtyRef.current = dirty;
+
   const setSwitch = (key, value) => setDraft((d) => ({ ...d, switches: { ...d.switches, [key]: value } }));
   const setMaintenance = (patch) => setDraft((d) => ({ ...d, maintenance: { ...d.maintenance, ...patch } }));
 
@@ -238,8 +241,14 @@ const AppControl = ({ token, adminRole }) => {
 
   // The Undo on the "Saved" toast: puts the change back, then shows what is true now (values, base and list).
   const undoSave = async (changeId) => {
+    // Never replace a draft the person has started typing since the save.
+    if (dirtyRef.current) {
+      notify('info', 'Save or discard your edits first, then undo from the Changes card.');
+      return;
+    }
     try {
       await undoAppControlChange(token, changeId);
+      setMessage(null);   // the values are fresh, so a "someone saved" notice no longer applies
       notify('success', 'Undone.');
     } catch (err) {
       notify('error', undoErrorText(err, { switchName: nameOf }));
@@ -449,7 +458,13 @@ const AppControl = ({ token, adminRole }) => {
           writable={writable}
           reloadKey={changesKey}
           nameOf={nameOf}
-          onUndone={() => { fetchSettings(); setAnnouncementsKey((k) => k + 1); }}
+          locked={dirty}
+          onUndone={(change) => {
+            // An announcement change touches only the announcements: the switches and maintenance draft stay as they are.
+            if (change?.area === 'announcements') { setAnnouncementsKey((k) => k + 1); return; }
+            setMessage(null);
+            fetchSettings();
+          }}
         />
       )}
       {confirming && (

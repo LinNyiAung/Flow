@@ -65,13 +65,13 @@ export const REFUSAL_TEXT = {
   nothing_to_undo: 'This change has nothing left to undo.',
   schedule_overlap: 'Another schedule changes the same thing at that time.',
   not_schedulable: 'Only limits, cost caps, prices and family sizes can be scheduled.',
-  price_needs_super_admin: 'Only a super admin can schedule a price change.',
+  price_needs_super_admin: 'Only a super admin can change or undo a price.',
   not_scheduled: 'That schedule already started or was cancelled.',
   not_running: 'That schedule is not running.',
 };
 
 // These carry more than our sentence can (which rule is wrong, who changed it and when): the server's own message wins.
-const SERVER_TEXT_WINS = new Set(['invalid_rules', 'changed_since']);
+const SERVER_TEXT_WINS = new Set(['invalid_rules', 'changed_since', 'price_needs_super_admin']);
 
 /** The text for a refusal code, with `fallback` (usually the server's own message) for one we don't know. */
 export const refusalText = (code, fallback = 'Something went wrong') => REFUSAL_TEXT[code] || fallback;

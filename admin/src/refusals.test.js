@@ -26,6 +26,10 @@ describe('Round E refusals', () => {
     expect(actionErrorMessage({ detail: { code: 'changed_since', message: 'Someone saved Plans since you opened it (Su, 10:31).' } })).toBe('Someone saved Plans since you opened it (Su, 10:31).');
     expect(actionErrorMessage({ detail: { code: 'changed_since' } })).toBe('Someone changed this since you opened it. Reload, then make your change again.');
   });
+  it('shows the server sentence for a price refusal, and a neutral one without it', () => {
+    expect(actionErrorMessage({ detail: { code: 'price_needs_super_admin', message: 'Only a super admin can undo a price change.' } })).toBe('Only a super admin can undo a price change.');
+    expect(actionErrorMessage({ detail: { code: 'price_needs_super_admin' } })).toBe('Only a super admin can change or undo a price.');
+  });
   it('turns a 409 detail into the sentence', () => {
     expect(actionErrorMessage({ detail: { code: 'request_already_handled' }, message: 'x' })).toBe('That request was already handled.');
     expect(actionErrorMessage({ detail: { code: 'nothing_here' }, message: 'Plain message' })).toBe('Plain message');

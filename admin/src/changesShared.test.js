@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   changeLines, undoneText, changedSinceText, whoText, historyNote, changedSinceSave, undoErrorText,
-  withBase, baseOf, undoUntil, mergePage, UNDO_SECONDS,
+  withBase, baseOf, undoUntil, mergePage, UNDO_SECONDS, touchesPrice, mayOfferUndo,
 } from './changesShared';
 
 const plans = (items) => ({ area: 'plans', items });
@@ -23,10 +23,6 @@ describe('changeLines, Plans', () => {
   it('says a price was not set', () => {
     const c = plans([{ key: 'plus.price_yearly_mmk', before: null, after: 50000 }]);
     expect(changeLines(c)).toEqual(['Plus \u00b7 Yearly price not set \u2192 50,000 Ks']);
-  });
-  it('leaves the kyat out for a role that does not see kyat', () => {
-    const c = plans([{ key: 'pro.price_monthly_mmk', before: 9000, after: 7500 }]);
-    expect(changeLines(c, { kyat: false })).toEqual(['Pro \u00b7 Monthly price changed']);
   });
   it('shows a cost cap in dollars', () => {
     expect(changeLines(plans([{ key: 'plus.cost_cap_usd', before: 1, after: 2 }]))).toEqual(['Plus \u00b7 Cost cap $1 \u2192 $2']);
@@ -115,10 +111,6 @@ describe('changedSinceText', () => {
       + 'Voice was changed again (now switched off). Change it by hand.',
     );
   });
-  it('hides kyat for a role that does not see kyat', () => {
-    const f = [{ key: 'pro.price_monthly_mmk', now: 8000, changed_by: 'Su', changed_at: '2026-12-03T04:00:00Z' }];
-    expect(changedSinceText(f, { kyat: false })).toBe('Pro monthly price was changed again on 3 Dec by Su. Change it by hand.');
-  });
   it('is empty without fields', () => expect(changedSinceText([])).toBe(''));
 });
 
@@ -168,6 +160,24 @@ describe('the base of a save', () => {
   it('gives an Undo window of 10 seconds', () => {
     expect(UNDO_SECONDS).toBe(10);
     expect(undoUntil(1000)).toBe(11000);
+  });
+});
+
+describe('price changes and Undo', () => {
+  it('finds a price by its key, not its label', () => {
+    expect(touchesPrice([{ key: 'pro.price_monthly_mmk' }])).toBe(true);
+    expect(touchesPrice([{ key: 'plus.cost_cap_usd' }, { key: 'plus.price_yearly_mmk' }])).toBe(true);
+    expect(touchesPrice([{ key: 'pro.limits.chat', label: 'Monthly price (MMK)' }, { label: 'Price list' }])).toBe(false);
+    expect(touchesPrice([])).toBe(false);
+    expect(touchesPrice(undefined)).toBe(false);
+  });
+  it('offers the toast Undo for a price change only to a super admin', () => {
+    const price = [{ key: 'pro.price_monthly_mmk' }];
+    const other = [{ key: 'pro.limits.chat' }];
+    expect(mayOfferUndo(price, 'admin')).toBe(false);
+    expect(mayOfferUndo(price, 'super_admin')).toBe(true);
+    expect(mayOfferUndo(other, 'admin')).toBe(true);
+    expect(mayOfferUndo(other, 'moderator')).toBe(false);
   });
 });
 

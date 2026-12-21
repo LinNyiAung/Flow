@@ -14,7 +14,7 @@ import { planChanges, changesSummary, planPriceLine, MODE_LABELS, OWNER_KEYS } f
 import { PlanLimitPicker } from './PlanLimitPicker';
 import SettingsChanges, { StaleNotice } from './SettingsChanges';
 import {
-  withBase, baseOf, undoUntil, undoErrorText, changedSinceSave,
+  withBase, baseOf, undoUntil, undoErrorText, changedSinceSave, touchesPrice,
 } from './changesShared';
 
 const MAX_CONTACT_LENGTH = 500;
@@ -329,6 +329,9 @@ const PlansSettings = ({ token, adminRole }) => {
     [saved, draft, features],
   );
 
+  const dirtyRef = useRef(false);   // for the Undo on a toast, which outlives the render that made it
+  dirtyRef.current = changes.length > 0;
+
   const setLimit = (plan, feature, lim) => setDraft((d) => ({
     ...d,
     plans: { ...d.plans, [plan]: { ...d.plans[plan], limits: { ...d.plans[plan].limits, [feature]: lim } } },
@@ -345,11 +348,17 @@ const PlansSettings = ({ token, adminRole }) => {
 
   // The Undo on the "Saved Plans" toast: puts the change back, then shows what is true now (values, base and list).
   const undoSave = async (changeId) => {
+    // Never replace a draft the person has started typing since the save.
+    if (dirtyRef.current) {
+      notify('info', 'Save or discard your edits first, then undo from the Changes card.');
+      return;
+    }
     try {
       await undoPlanChange(token, changeId);
+      setMessage(null);   // the values are fresh, so a "someone saved" notice no longer applies
       notify('success', 'Undone.');
     } catch (err) {
-      notify('error', undoErrorText(err, { kyat: writable }));
+      notify('error', undoErrorText(err));
     }
     fetchPlans();
     setChangesKey((k) => k + 1);
@@ -358,6 +367,7 @@ const PlansSettings = ({ token, adminRole }) => {
   // Saves the draft. Never throws: a refusal is shown on the page and the draft stays as it is (nothing is merged or
   // retried). The base is always sent (null too): it is the head of the answer these values came from.
   const save = async () => {
+    const savedPrice = touchesPrice(changes);   // by the diff's keys, as they were when this save began
     setBusy(true);
     setMessage(null);
     try {
@@ -366,8 +376,10 @@ const PlansSettings = ({ token, adminRole }) => {
       setDraft(toDraft(res));
       setBase(baseOf(res));   // read under the lock, so it matches the values just saved
       setChangesKey((k) => k + 1);
-      if (res.change_id) notify('success', 'Saved Plans', { action: { label: 'Undo', onClick: () => undoSave(res.change_id) }, until: undoUntil() });
-      else notify('info', 'Nothing was changed.');
+      if (!res.change_id) notify('info', 'Nothing was changed.');
+      // Undoing a price needs a super admin (the server refuses anyone else), so no Undo is offered for one.
+      else if (savedPrice && adminRole !== 'super_admin') notify('success', 'Saved Plans');
+      else notify('success', 'Saved Plans', { action: { label: 'Undo', onClick: () => undoSave(res.change_id) }, until: undoUntil() });
       return true;
     } catch (err) {
       const stale = changedSinceSave(err);
@@ -384,8 +396,7 @@ const PlansSettings = ({ token, adminRole }) => {
   };
 
   // A price edit always goes through the review: money keeps a confirmation.
-  const priceChanged = changes.some((c) => /price/i.test(c.label));
-  const saveNow = () => (priceChanged ? handleReview() : save());
+  const saveNow = () => (touchesPrice(changes) ? handleReview() : save());
 
   const handleReview = async () => {
     const count = `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
@@ -639,7 +650,8 @@ const PlansSettings = ({ token, adminRole }) => {
             area="plans"
             writable={writable}
             reloadKey={changesKey}
-            onUndone={fetchPlans}
+            locked={changes.length > 0}
+            onUndone={() => { setMessage(null); fetchPlans(); }}
           />
         </>
       )}

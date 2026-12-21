@@ -41,8 +41,9 @@ export const planPriceLine = (plan, monthly) => {
  */
 export const planChanges = (before, after, features) => {
   const out = [];
-  const push = (group, label, from, to) => {
-    if (from !== to) out.push({ group, label, from: from === '' ? '—' : from, to: to === '' ? '—' : to });
+  // `key` is the server's change key when the field is a price ("pro.price_monthly_mmk"); other fields have none.
+  const push = (group, label, from, to, key) => {
+    if (from !== to) out.push({ group, label, from: from === '' ? '—' : from, to: to === '' ? '—' : to, ...(key ? { key } : {}) });
   };
   for (const plan of PLANS) {
     const a = before.plans[plan];
@@ -55,8 +56,8 @@ export const planChanges = (before, after, features) => {
     }
     push(group, 'Monthly cost cap', `$${a.cost}`, `$${b.cost}`);
     if (plan !== 'free') {
-      push(group, 'Monthly price (MMK)', a.monthly, b.monthly);
-      push(group, 'Yearly price (MMK)', a.yearly, b.yearly);
+      push(group, 'Monthly price (MMK)', a.monthly, b.monthly, `${plan}.price_monthly_mmk`);
+      push(group, 'Yearly price (MMK)', a.yearly, b.yearly, `${plan}.price_yearly_mmk`);
     }
     push(group, FAMILY_MEMBERS_LABEL, a.famMembers, b.famMembers);
     push(group, FAMILY_PLACEHOLDERS_LABEL, a.famPlaceholders, b.famPlaceholders);

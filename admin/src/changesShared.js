@@ -57,7 +57,6 @@ const planKey = (key) => {
 /** One line for one item; null when an item has nothing to say (a message already covered by another item). */
 const lineFor = (item, ctx) => {
   const { key, before, after } = item;
-  const showKyat = !ctx || ctx.kyat !== false;
   const pk = planKey(key);
   if (pk) {
     const head = planLabel(pk.plan);
@@ -65,7 +64,7 @@ const lineFor = (item, ctx) => {
     if (pk.field === 'cost_cap_usd') return `${head} \u00b7 Cost cap $${before} \u2192 $${after}`;
     if (pk.field === 'price_monthly_mmk' || pk.field === 'price_yearly_mmk') {
       const label = pk.field === 'price_monthly_mmk' ? 'Monthly price' : 'Yearly price';
-      return showKyat ? `${head} \u00b7 ${label} ${priceChange(before, after)}` : `${head} \u00b7 ${label} changed`;
+      return `${head} \u00b7 ${label} ${priceChange(before, after)}`;
     }
     if (pk.field === 'family_max_members') return `${head} \u00b7 ${FAMILY_MEMBERS_LABEL.replace(' (max)', '')} ${before} \u2192 ${after}`;
     if (pk.field === 'family_max_placeholders') return `${head} \u00b7 ${FAMILY_PLACEHOLDERS_LABEL.replace(' (max)', '')} ${before} \u2192 ${after}`;
@@ -96,7 +95,7 @@ const lineFor = (item, ctx) => {
 
 /**
  * The lines of one change, one per field, in plain English ("Pro \u00b7 Chat 500 \u2192 600 a month", "Voice switched back on").
- * `ctx`: { switchName(key) -> the name on the App control page, kyat: false hides amounts in kyat }. A message in both
+ * `ctx`: { switchName(key) -> the name on the App control page }. A message in both
  * languages is one line.
  */
 export const changeLines = (change, ctx = {}) => {
@@ -145,14 +144,13 @@ const fieldName = (key, ctx) => {
 };
 
 /** What a field holds now, for the plain-English sentence; null when it is not worth saying (texts, lists). */
-const nowText = (key, value, ctx) => {
+const nowText = (key, value) => {
   if (value === undefined) return null;
   const pk = planKey(key);
   if (pk) {
     if (pk.field === 'limits') return value ? limitText(value) : null;
     if (pk.field === 'cost_cap_usd') return value == null ? null : `$${value}`;
     if (pk.field === 'price_monthly_mmk' || pk.field === 'price_yearly_mmk') {
-      if (ctx && ctx.kyat === false) return null;
       return value == null ? 'not set' : ks(value);
     }
     if (pk.field === 'family_max_members' || pk.field === 'family_max_placeholders') return value == null ? null : String(value);
@@ -169,7 +167,7 @@ const nowText = (key, value, ctx) => {
 export const changedSinceText = (fields, ctx = {}) => (fields ?? []).map((f) => {
   const when = f.changed_at ? ` on ${fmtDayMonth(f.changed_at)}` : '';
   const who = f.changed_by ? ` by ${f.changed_by}` : '';
-  const now = nowText(f.key, f.now, ctx);
+  const now = nowText(f.key, f.now);
   return `${fieldName(f.key, ctx)} was changed again${when}${who}${now ? ` (now ${now})` : ''}. Change it by hand.`;
 }).join(' ');
 
@@ -196,6 +194,12 @@ export const withBase = (body, base) => ({ ...body, base_change_id: base ?? null
 
 /** The base a page keeps: the head_change_id of the same answer that carries the values on screen (a GET or a PUT). */
 export const baseOf = (answer) => answer?.head_change_id ?? null;
+
+/** Whether change items (each with the server's `key`) include a plan price. Decided by key, never by a label. */
+export const touchesPrice = (items) => (items ?? []).some((it) => /\.price_(monthly|yearly)_mmk$/.test(it?.key ?? ''));
+
+/** Whether this role can undo a change with these items: a price needs a super admin (as the server decides), anything else an admin up. */
+export const mayOfferUndo = (items, role) => (touchesPrice(items) ? role === 'super_admin' : role === 'admin' || role === 'super_admin');
 
 /** When the Undo button on a "Saved" toast stops (ms). */
 export const undoUntil = (now = Date.now()) => now + UNDO_SECONDS * 1000;
