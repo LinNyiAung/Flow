@@ -15,7 +15,7 @@ const AmountBox = ({ id, code, label, value, disabled, invalid, onChange, suffix
 };
 
 /** One setting: label, note, "Default / Allowed" line on the left; the box (with its unit inside) and "Use default" on the right. */
-const TunableField = ({ setting: s, draft, onChange, disabled, readOnly, error, serverNow, changed, canReset, onUseDefault, symbols }) => {
+const TunableField = ({ setting: s, draft, onChange, disabled, readOnly, error, serverNow, changed, canReset, onUseDefault }) => {
   const id = `tunable-${s.key}`;
   const invalid = !!error;
 
@@ -25,7 +25,7 @@ const TunableField = ({ setting: s, draft, onChange, disabled, readOnly, error, 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(136px,1fr))] gap-3 flex-1 min-w-0">
         {currenciesOf(s).map(({ code: c }) => (
           <AmountBox key={c} id={`${id}-${c}`} code={c} label={`${s.label}, ${c.toUpperCase()}`} value={draft[c] ?? ''}
-            disabled={disabled} invalid={invalid} suffix={unitSuffix(s, c, symbols)} onChange={(v) => onChange({ ...draft, [c]: v })} />
+            disabled={disabled} invalid={invalid} suffix={unitSuffix(s, c)} onChange={(v) => onChange({ ...draft, [c]: v })} />
         ))}
       </div>
     );
@@ -59,7 +59,7 @@ const TunableField = ({ setting: s, draft, onChange, disabled, readOnly, error, 
         </div>
         {s.note && <span className="text-[13px] leading-normal text-muted">{s.note}</span>}
         <span className="text-xs text-muted">
-          Default: <b className="font-bold text-body">{formatValue(s, s.default, symbols)}</b> · Allowed: {allowedText(s, symbols)}
+          Default: <b className="font-bold text-body">{formatValue(s, s.default)}</b> · Allowed: {allowedText(s)}
         </span>
       </div>
       <div className="flex-[1_1_300px] max-w-[440px] min-w-0 flex flex-col gap-2">

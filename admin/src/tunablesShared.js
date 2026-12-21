@@ -40,25 +40,11 @@ export const fmtClock = (hhmm) => {
   return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
 };
 
-/**
- * { code: symbol } from the server's currency list (items of /api/currencies); {} for anything else. Used to name the
- * unit of an amount.
- */
-export const symbolsOf = (items) => Object.fromEntries(
-  (Array.isArray(items) ? items : []).filter((c) => c && c.code && c.symbol).map((c) => [String(c.code).toLowerCase(), String(c.symbol)]),
-);
-
-/** The word for a currency's unit: its sign from the list when that is letters ("Ks"), otherwise the code in capitals ("USD", "THB"). */
-export const currencyUnit = (code, symbols) => {
-  const symbol = symbols?.[code];
-  return symbol && /^\p{L}+$/u.test(symbol) ? symbol : code.toUpperCase();
-};
-
 /** The word drawn inside a box: "days", "x" for a multiplier, or the currency ("Ks", "USD", "THB"). */
-export const unitSuffix = (s, code, symbols) => {
+export const unitSuffix = (s, code) => {
   if (s.kind === 'days') return 'days';
   if (s.kind === 'number') return '×';
-  if (s.kind === 'amounts' && code) return currencyUnit(code, symbols);
+  if (s.kind === 'amounts' && code) return code === 'mmk' ? 'Ks' : code.toUpperCase();
   return null;
 };
 
@@ -104,10 +90,10 @@ export const parseDraft = (s, draft) => {
 const num = (n) => Number(n).toLocaleString('en-US');
 
 /** A value as readable text. */
-export const formatValue = (s, value, symbols) => {
+export const formatValue = (s, value) => {
   if (s.kind === 'day_list') return value.join(', ');
   if (s.kind === 'amounts') {
-    return currenciesOf(s).filter(({ code }) => code in value).map(({ code }) => `${unitSuffix(s, code, symbols)} ${num(value[code])}`).join(' / ');
+    return currenciesOf(s).filter(({ code }) => code in value).map(({ code }) => `${unitSuffix(s, code)} ${num(value[code])}`).join(' / ');
   }
   if (s.kind === 'days') return `${value} ${value === 1 ? 'day' : 'days'}`;
   if (s.kind === 'number') return `${value}×`;
@@ -116,14 +102,14 @@ export const formatValue = (s, value, symbols) => {
 };
 
 /** The allowed range as readable text. */
-export const allowedText = (s, symbols) => {
+export const allowedText = (s) => {
   if (s.kind === 'days') return `Whole days, ${s.min} to ${s.max}`;
   if (s.kind === 'day_list') return `1 to 4 different whole days, each ${s.min} to ${s.max}`;
   if (s.kind === 'number') return `${s.min} to ${s.max}`;
   if (s.kind === 'amounts') {
     const capped = currenciesOf(s).filter((c) => c.max != null);
     if (capped.length === 0) return 'Above 0';
-    return `Above 0, at most ${currenciesOf(s).map((c) => `${unitSuffix(s, c.code, symbols)} ${c.max == null ? 'no cap' : num(c.max)}`).join(' / ')}`;
+    return `Above 0, at most ${currenciesOf(s).map((c) => `${unitSuffix(s, c.code)} ${c.max == null ? 'no cap' : num(c.max)}`).join(' / ')}`;
   }
   return `${fmtClock(s.min)} to ${fmtClock(s.max)}, in 15-minute steps`;
 };

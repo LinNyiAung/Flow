@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, AlertCircle, CheckCircle } from 'lucide-react';
-import { getTunables, getCurrencies, updateTunables, errorMessage, canWrite, ApiError } from './api';
+import { getTunables, updateTunables, errorMessage, canWrite, ApiError } from './api';
 import { ConfirmDialog } from './ui';
 import { Button, Card, ErrorState, PageHeader, Skeleton, UnsavedBar } from './kit';
 import TunableField from './TunableField';
-import { toDraft, parseDraft, sameSetting, formatValue, symbolsOf } from './tunablesShared';
+import { toDraft, parseDraft, sameSetting, formatValue } from './tunablesShared';
 
 const GROUP_ORDER = ['Trial and plans', 'Reminders', 'Unusual spending', 'Family', 'Job times'];
 const GROUP_NOTES = {
@@ -29,7 +29,6 @@ const Tunables = ({ token, adminRole }) => {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reloading, setReloading] = useState(false);
-  const [symbols, setSymbols] = useState({});     // code -> sign from the currency list, for the units of amounts
   const [showServer, setShowServer] = useState(false); // after a Reload with edits: show the server's values beside them
 
   const fetchAll = useCallback(async () => {
@@ -51,13 +50,6 @@ const Tunables = ({ token, adminRole }) => {
   useEffect(() => {
     fetchAll();
   }, [fetchAll]);
-
-  // The currency signs only name the units; if the list can't be read the units show the codes.
-  useEffect(() => {
-    let alive = true;
-    getCurrencies().then((r) => { if (alive) setSymbols(symbolsOf(r.items)); }).catch(() => { /* units fall back to codes */ });
-    return () => { alive = false; };
-  }, []);
 
   // One entry per setting: what the box holds, what it parses to, whether it is edited or differs from the default.
   const rows = useMemo(() => settings.map((s) => {
@@ -229,9 +221,9 @@ const Tunables = ({ token, adminRole }) => {
           <div>
             {g.items.map((r) => (
               <TunableField key={r.s.key} setting={r.s} draft={r.draft} disabled={!writable || busy} readOnly={!writable}
-                onChange={(v) => setDraft(r.s.key, v)} symbols={symbols}
+                onChange={(v) => setDraft(r.s.key, v)}
                 error={(r.s.key in drafts && r.parsed.error) || serverErrors[r.s.key] || null}
-                serverNow={showServer && r.edited ? formatValue(r.s, r.s.value, symbols) : null}
+                serverNow={showServer && r.edited ? formatValue(r.s, r.s.value) : null}
                 changed={r.changed} canReset={writable && r.changed}
                 onUseDefault={() => setDraft(r.s.key, toDraft(r.s, r.s.default))} />
             ))}
@@ -252,7 +244,7 @@ const Tunables = ({ token, adminRole }) => {
               {edits.map((r) => (
                 <li key={r.s.key} className="break-words">
                   <span className="font-bold text-ink">{r.s.label}:</span>{' '}
-                  {formatValue(r.s, r.s.value, symbols)} <span className="text-muted">&rarr;</span> {formatValue(r.s, r.parsed.value, symbols)}
+                  {formatValue(r.s, r.s.value)} <span className="text-muted">&rarr;</span> {formatValue(r.s, r.parsed.value)}
                 </li>
               ))}
             </ul>

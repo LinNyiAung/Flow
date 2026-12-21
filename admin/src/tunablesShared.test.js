@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedText, currencyUnit, fmtClock, formatValue, groupDigits, parseDraft, symbolsOf, unitSuffix } from './tunablesShared';
+import { allowedText, fmtClock, formatValue, groupDigits, parseDraft, unitSuffix } from './tunablesShared';
 
 const amounts = { key: 'm', kind: 'amounts', currencies: [{ code: 'mmk', max: 100000000 }, { code: 'usd', max: null }] };
 
@@ -26,30 +26,12 @@ describe('groupDigits', () => {
   });
 });
 
-const signs = symbolsOf([
-  { code: 'MMK', symbol: 'Ks' }, { code: 'USD', symbol: '$' }, { code: 'THB', symbol: '฿' }, { code: 'XXX', symbol: '' }, null,
-]);
-
-describe('symbolsOf and currencyUnit', () => {
-  it('maps lowercase codes to signs and skips entries without one', () => {
-    expect(signs).toEqual({ mmk: 'Ks', usd: '$', thb: '฿' });
-    expect(symbolsOf(undefined)).toEqual({});
-  });
-  it('uses a letters sign from the list, else the code in capitals', () => {
-    expect(currencyUnit('mmk', signs)).toBe('Ks');
-    expect(currencyUnit('usd', signs)).toBe('USD');
-    expect(currencyUnit('thb', signs)).toBe('THB');
-    expect(currencyUnit('mmk')).toBe('MMK');
-    expect(currencyUnit('rs', { rs: 'Rs' })).toBe('Rs');
-  });
-});
-
 describe('unitSuffix', () => {
   it('picks the unit of each kind', () => {
     expect(unitSuffix({ kind: 'days' })).toBe('days');
     expect(unitSuffix({ kind: 'number' })).toBe('×');
-    expect(unitSuffix({ kind: 'amounts' }, 'mmk', signs)).toBe('Ks');
-    expect(unitSuffix({ kind: 'amounts' }, 'thb', signs)).toBe('THB');
+    expect(unitSuffix({ kind: 'amounts' }, 'mmk')).toBe('Ks');
+    expect(unitSuffix({ kind: 'amounts' }, 'thb')).toBe('THB');
     expect(unitSuffix({ kind: 'day_list' })).toBe(null);
   });
 });
@@ -72,8 +54,8 @@ describe('formatValue and allowedText', () => {
   it('writes times, multipliers and amounts the way the page shows them', () => {
     expect(formatValue({ kind: 'time' }, '09:00')).toBe('9:00 AM');
     expect(formatValue({ kind: 'number' }, 1.5)).toBe('1.5×');
-    expect(formatValue(amounts, { mmk: 100000, usd: 100 }, signs)).toBe('Ks 100,000 / USD 100');
+    expect(formatValue(amounts, { mmk: 100000, usd: 100 })).toBe('Ks 100,000 / USD 100');
     expect(allowedText({ kind: 'time', min: '07:00', max: '21:00' })).toBe('7:00 AM to 9:00 PM, in 15-minute steps');
-    expect(allowedText(amounts, signs)).toBe('Above 0, at most Ks 100,000,000 / USD no cap');
+    expect(allowedText(amounts)).toBe('Above 0, at most Ks 100,000,000 / USD no cap');
   });
 });
