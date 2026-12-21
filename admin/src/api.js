@@ -745,9 +745,24 @@ export const deleteAppVersion = (token, versionId) =>
 export const getBroadcasts = (token, skip, limit, signal) =>
   apiRequest('/api/admin/broadcasts', { token, params: { skip, limit }, signal });
 
-/** body: { title, message, notification_type, target_users, send_at } with send_at an ISO string carrying an offset. */
+/**
+ * body: { title, message, notification_type, target_users | group_id, send_at } with send_at an ISO string carrying an
+ * offset. With group_id (a saved group) target_users is ignored and the group's rules are copied into the row.
+ */
 export const scheduleBroadcast = (token, body) =>
   apiRequest('/api/admin/broadcasts', { token, method: 'POST', body });
+
+/**
+ * Send now, held for 10 seconds (Undo = cancelBroadcast before then). body: { title, message, notification_type,
+ * target_users | group_id }. 202 resolves to the row plus { undo_until (ISO), audience (people at hold time) }; 400
+ * when nobody is in the audience; 404 `group_not_found`. The server has no idempotency key: never send twice.
+ */
+export const sendBroadcastHeld = (token, body) =>
+  apiRequest('/api/admin/broadcasts/send', { token, method: 'POST', body });
+
+/** Sends the notice only to the app account that uses the admin's own email. body: { title, message, notification_type }. Resolves to { devices }; 409 `no_app_account`, 429 `too_many_tests`. */
+export const sendTestBroadcast = (token, body) =>
+  apiRequest('/api/admin/broadcasts/test', { token, method: 'POST', body });
 
 export const cancelBroadcast = (token, id) =>
   apiRequest(`/api/admin/broadcasts/${enc(id)}/cancel`, { token, method: 'POST' });

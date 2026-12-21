@@ -26,7 +26,7 @@ function ScheduledRow({ row, writable, onCancel }) {
       <div className="min-w-0 flex-1 basis-[200px]">
         <div className="text-sm font-bold text-ink break-words min-w-0">{row.title}</div>
         <div className="text-[13px] text-muted mt-0.5 break-words">
-          {targetLabel(row.target)} &middot; {fmtYangonSchedule(row.send_at)} &middot; by {row.created_by_email}
+          {targetLabel(row)} &middot; {fmtYangonSchedule(row.send_at)} &middot; by {row.created_by_email}
         </div>
         <div className="text-xs text-muted mt-0.5">{typeLabel(row.notification_type)}</div>
       </div>
@@ -58,7 +58,7 @@ function HistoryDetails({ row }) {
 }
 
 const whenOf = (row) => (row.status === 'sent' ? row.sent_at : row.send_at || row.created_at);
-const toOf = (row) => (row.status === 'sent' ? `${targetLabel(row.target)} \u00B7 ${fmtCount(row.total_users)}` : targetLabel(row.target));
+const toOf = (row) => (row.status === 'sent' ? `${targetLabel(row)} \u00B7 ${fmtCount(row.total_users)}` : targetLabel(row));
 
 /** The title as a button: it opens and closes the row's details. Every status except Sent also shows its badge. */
 function TitleToggle({ row, open, onToggle }) {
@@ -163,7 +163,7 @@ export default function BroadcastHistory({ token, writable, refreshKey, onChange
   const cancel = async (row) => {
     const ok = await askConfirm({
       title: 'Cancel this broadcast?',
-      message: `\u201C${row.title}\u201D to ${targetLabel(row.target)} on ${fmtYangonSchedule(row.send_at)} (Yangon time) will not be sent. You can schedule it again later.`,
+      message: `\u201C${row.title}\u201D to ${targetLabel(row)} on ${fmtYangonSchedule(row.send_at)} (Yangon time) will not be sent. You can schedule it again later.`,
       confirmLabel: 'Cancel broadcast',
       cancelLabel: 'Keep it',
       tone: 'danger',
