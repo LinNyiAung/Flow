@@ -445,6 +445,8 @@ local_job_runs = Table(
     Column("done_at", TS),  # the run finished; NULL: running, or left by a process that died (sql.local_job_runs)
 )
 Index("ix_local_job_runs_done_at", local_job_runs.c.done_at)  # Background jobs' "Done in 24 h" (done_since)
+# The tick's claimed_since and forget_before filter on local_date alone (the primary key leads with job).
+Index("ix_local_job_runs_local_date", local_job_runs.c.local_date)
 
 insights = Table(
     "insights", metadata,
