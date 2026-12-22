@@ -148,6 +148,7 @@ NOTIFICATION_TRANSLATIONS = {
         "family_invalid_book_msg": "Unknown book. Choose Personal or Family.",
         "family_invalid_month_msg": "That month can't be shown. Choose a month between 1900 and 2999.",
         "family_invalid_for_whom_msg": "Choose who it's for from the family's current members.",
+        # Accounts (accounts.errors.refuse; keys account_<code>_msg).
         "account_account_name_invalid_msg": "An account name needs 1 to 40 characters.",
         "account_account_name_taken_msg": "You already have an account with that name in this currency.",
         "account_account_kind_invalid_msg": "Choose cash, mobile wallet, bank or other as the account type.",
@@ -327,6 +328,7 @@ NOTIFICATION_TRANSLATIONS = {
         "family_invalid_book_msg": "မသိသော စာရင်းဖြစ်ပါသည်။ ကိုယ်ပိုင်စာရင်း သို့မဟုတ် မိသားစုစာရင်းကို ရွေးပါ။",
         "family_invalid_month_msg": "ထိုလကို ပြသ၍ မရပါ။ ၁၉၀၀ မှ ၂၉၉၉ အတွင်းရှိ လတစ်လကို ရွေးပါ။",
         "family_invalid_for_whom_msg": "မည်သူ့အတွက်လဲဆိုတာကို မိသားစု၏ လက်ရှိအဖွဲ့ဝင်များထဲမှ ရွေးပါ။",
+        # Accounts (accounts.errors.refuse; keys account_<code>_msg).
         "account_account_name_invalid_msg": "အကောင့်အမည်သည် စာလုံး ၁ လုံးမှ ၄၀ အထိ ရှိရပါမည်။",
         "account_account_name_taken_msg": "ဤငွေကြေးဖြင့် ထိုအမည်ရှိသော အကောင့်တစ်ခု ရှိပြီးသားဖြစ်ပါသည်။",
         "account_account_kind_invalid_msg": "အကောင့်အမျိုးအစားကို ငွေသား၊ မိုဘိုင်းပိုက်ဆံအိတ်၊ ဘဏ် သို့မဟုတ် အခြား ထဲမှ ရွေးပါ။",

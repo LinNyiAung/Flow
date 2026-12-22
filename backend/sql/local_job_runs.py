@@ -49,12 +49,14 @@ async def release(job: str, subject_id: str, local_date: date) -> None:
     await execute(delete(r).where(_key(job, subject_id, local_date)))
 
 
-async def claimed_since(first: date) -> Set[Tuple[str, str, date]]:
-    """Every live claim (job, subject_id, local_date) on or after `first`, done or still running (a tick skips these
-    without trying to claim). A stale unfinished claim is left out, so the tick tries to take it over."""
-    rows = await fetch_all(select(r.c.job, r.c.subject_id, r.c.local_date)
-                           .where(r.c.local_date >= first, ~_stale()))
-    return {(row["job"], row["subject_id"], row["local_date"]) for row in rows}
+async def claimed_for(job: str, local_dates: Set[date]) -> Set[Tuple[str, date]]:
+    """Every live claim (subject_id, local_date) of this job on these local dates, done or still running (a tick skips
+    these without trying to claim). A stale unfinished claim is left out, so the tick tries to take it over."""
+    if not local_dates:
+        return set()
+    rows = await fetch_all(select(r.c.subject_id, r.c.local_date)
+                           .where(r.c.job == job, r.c.local_date.in_(sorted(local_dates)), ~_stale()))
+    return {(row["subject_id"], row["local_date"]) for row in rows}
 
 
 async def done_since(since: datetime) -> Dict[str, int]:

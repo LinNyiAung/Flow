@@ -324,6 +324,22 @@ void main() {
       expect(result, 'open');
     });
 
+    testWidgets('after a refusal the button works again and a second tap sends a second POST', (tester) async {
+      _moveAnswer = () => _json({
+            'detail': {'code': 'account_archived', 'message': 'That account is archived.'}
+          }, 409);
+      await _pump(tester, const MoveMoneyScreen());
+      await _choose(tester, MoveMoneyScreen.fromKey, 'a');
+      await _choose(tester, MoveMoneyScreen.toKey, 'b');
+      await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), '10');
+      await tester.pump();
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+      expect(find.text('That account is archived.'), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(MoveMoneyScreen.submitKey)).onPressed, isNotNull);
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+      expect(_requests.where((r) => r.method == 'POST' && r.url.path.contains('move')).length, 2);
+    });
+
     testWidgets('only archived accounts: the screen says to add an account', (tester) async {
       _accounts = [_acct('o', 'Old bank', 'mmk', archived: true, kind: 'bank')];
       await _pump(tester, const MoveMoneyScreen());

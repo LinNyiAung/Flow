@@ -281,6 +281,12 @@ async def update_budget(budget_id: str, fields: Dict[str, Any], *, book_id: str,
     return updated
 
 
+async def lock_budget(budget_id: str) -> bool:
+    """SELECT ... FOR UPDATE on the budget row (inside transaction()); False when there is no such budget. Serialises a
+    limit edit with the alert check (budget_alerts), until the transaction ends."""
+    return await fetch_value(select(b.c.id).where(b.c.id == budget_id).with_for_update()) is not None
+
+
 async def delete_budget(budget_id: str, book_id: str) -> int:
     """Delete a budget (its allocations cascade; a parent's rolled_over_to pointing at it is cleared)."""
     return await execute(delete(b).where(b.c.id == budget_id, b.c.book_id == book_id))

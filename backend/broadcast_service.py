@@ -17,9 +17,9 @@ from starlette.concurrency import run_in_threadpool
 import saved_groups
 from admin_utils import log_admin_action
 from firebase_service import send_fcm_to_multiple
-from notification_service import should_send_notification
 from sql import broadcasts as broadcasts_db
 from sql import devices as devices_db
+from sql import notification_prefs as prefs_db
 from sql import notifications as notifications_db
 from sql import users as users_db
 from subscription_service import active_paid_filter, active_plan_filter, effectively_free_filter
@@ -66,8 +66,9 @@ async def deliver(title: str, message: str, notification_type: str, target: str,
 
     Returns {"total_users", "notifications_sent", "fcm_sent", "fcm_failed"}; with nobody in the audience,
     total_users is 0 and nothing is sent."""
-    users = await users_db.list_fields([], *audience_conditions(target, group_rules, now))
-    total_users = len(users)
+    # The audience and each person's wish for this type of notice, in one query (not one preferences read each).
+    audience = await prefs_db.audience_wants(notification_type, audience_conditions(target, group_rules, now))
+    total_users = len(audience)
 
     if total_users == 0:
         return {"total_users": 0, "notifications_sent": 0, "fcm_sent": 0, "fcm_failed": 0}
@@ -76,10 +77,8 @@ async def deliver(title: str, message: str, notification_type: str, target: str,
     recipients = []
     pending_docs = []
 
-    for user in users:
-        user_id = user["_id"]
-
-        if not await should_send_notification(user_id, notification_type):
+    for user_id, wants in audience:
+        if not wants:
             continue
 
         pending_docs.append({

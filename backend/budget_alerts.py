@@ -6,46 +6,97 @@ Key: (budget, line, level). line is the line's category id, or '' for the whole 
 80 alert is recorded and `budget_threshold` is sent; at 100% or more both are recorded and only `budget_exceeded` is
 sent. A notice goes out only when its row was newly inserted, so two checks at the same moment send one.
 """
-from typing import Any, Dict, Optional, Sequence
+import logging
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from budget_categories import allocation_key, allocation_label
 from notification_service import send_budget_alert
 from sql import budget_alerts as alerts_db
 from sql import budgets as budgets_db
-from tz_utils import local_today
+from sql.db import transaction
+from tz_utils import as_calendar_date, local_today
 from user_zones import book_zone
+
+logger = logging.getLogger(__name__)
 
 TOTAL = ""  # the `line` of the whole budget
 
 
-async def _alert(book_id: str, budget: Dict[str, Any], line: str, percentage: float, label: Optional[str]) -> int:
-    """Record and send what the percentage calls for on one line (or the whole budget); the number of notices sent."""
+async def _claim(budget_id: str, line: str, percentage: float) -> Tuple[Optional[int], List[int]]:
+    """Record what the percentage calls for on one line (or the whole budget): (the level to send (80 or 100) or None
+    when nothing is due or it was recorded before, the levels whose rows this call inserted: what to release if the
+    send fails; an 80 sent earlier is never among them)."""
     if percentage < 80:
-        return 0
-    budget_id = budget["_id"]
-    got_80 = await alerts_db.claim(budget_id, line, 80)
+        return None, []
+    inserted = [80] if await alerts_db.claim(budget_id, line, 80) else []
     if percentage < 100:
-        if not got_80:
-            return 0
-        await send_budget_alert(book_id, budget, 80, label)
-        return 1
+        return (80 if inserted else None), inserted
     if not await alerts_db.claim(budget_id, line, 100):
-        return 0
-    await send_budget_alert(book_id, budget, 100, label)
-    return 1
+        return None, inserted
+    return 100, inserted + [100]
+
+
+def _is_due(budget: Dict[str, Any]) -> bool:
+    return budget["percentage_used"] >= 80 or any(x["percentage_used"] >= 80 for x in budget["category_budgets"])
+
+
+async def _check_budget(book_id: str, budget_id: str, tz, today) -> int:
+    """One budget's alerts. The claims are made under the budget's row lock, on figures read after taking it, so a
+    limit edit (which holds the same lock to clear the alerts and write the limits) can't fall between the reading and
+    the claiming. The notices are sent after the lock is released; one that fails to send has its claim released, so a
+    later check sends it."""
+    claimed = []  # (line, level to send, label, the levels this check inserted)
+    async with transaction():
+        if not await budgets_db.lock_budget(budget_id):
+            return 0
+        fresh = await budgets_db.get_budget(budget_id, book_id, tz=tz)
+        if not fresh or not as_calendar_date(fresh["start_date"]) <= today <= as_calendar_date(fresh["end_date"]):
+            return 0
+        lines = [(allocation_key(x), x["percentage_used"], allocation_label(x)) for x in fresh["category_budgets"]]
+        for line, percentage, label in lines + [(TOTAL, fresh["percentage_used"], None)]:
+            level, inserted = await _claim(budget_id, line, percentage)
+            if level is not None:
+                claimed.append((line, level, label, inserted))
+    sent = 0
+    for line, level, label, inserted in claimed:
+        try:
+            await send_budget_alert(book_id, fresh, level, label)
+            sent += 1
+        except Exception:
+            logger.exception("Budget alert %s%% of budget %s (line %r) was not sent", level, budget_id, line)
+            for lvl in inserted:  # not sent: forget what this check recorded (only that), so a later check sends it
+                try:  # each on its own: one that fails must not keep the other claimed
+                    await alerts_db.release(budget_id, line, lvl)
+                except Exception:
+                    logger.exception("Could not release the %s%% alert claim of budget %s (line %r)", lvl, budget_id, line)
+    return sent
 
 
 async def check_book(book_id: str, currency: Optional[str] = None) -> int:
     """Send the alerts that are due for the book's budgets running today (on the book's day; of one currency when given);
-    the number of notices sent. A finished or upcoming budget is not checked. A line with no limit (K0) never alerts."""
+    the number of notices sent. A finished or upcoming budget is not checked. A line with no limit (K0) never alerts.
+    Each budget is checked on its own: one that fails is logged and the others are still checked."""
     tz = await book_zone(book_id)
     today = local_today(tz)
     sent = 0
     for budget in await budgets_db.budgets_overlapping(book_id, today, today, currency, tz=tz):
-        for line in budget["category_budgets"]:
-            sent += await _alert(book_id, budget, allocation_key(line), line["percentage_used"], allocation_label(line))
-        sent += await _alert(book_id, budget, TOTAL, budget["percentage_used"], None)
+        if not _is_due(budget):
+            continue
+        try:
+            sent += await _check_budget(book_id, budget["_id"], tz, today)
+        except Exception:
+            logger.exception("Budget alert check of budget %s failed", budget.get("_id"))
     return sent
+
+
+async def check_currencies(book_id: str, currencies: Iterable[str]) -> None:
+    """check_book for each of the currencies (a background task after an entry edit): one that fails is logged and the
+    others are still checked."""
+    for currency in dict.fromkeys(currencies):
+        try:
+            await check_book(book_id, currency)
+        except Exception:
+            logger.exception("Budget alert check of book %s (%s) failed", book_id, currency)
 
 
 async def reset_for_edit(budget_id: str, old_lines: Sequence[Dict[str, Any]], new_lines: Sequence[Dict[str, Any]],

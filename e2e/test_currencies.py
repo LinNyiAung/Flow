@@ -20,6 +20,7 @@ Every section that inserts the test currency `xts` removes it (and what uses it)
 """
 import asyncio
 import os
+import re
 import sys
 import time
 import uuid
@@ -280,6 +281,20 @@ def _helpers():
         finally:
             currencies_db.all_rows = real
         check(raised and cl.codes() == ("xts",), "helpers: a failing load keeps the current list", cl.codes())
+
+        async def empty():
+            return []
+        cl._set([cl.CurrencyInfo("xts", "X", "Test Currency", None, 2, 9, True, ())])
+        currencies_db.all_rows = empty
+        try:
+            try:
+                asyncio.run(cl.load())
+                empty_codes = cl.codes()
+            except Exception as exc:  # noqa: BLE001 - a load that raises on an empty table is a BUG line, not a crash
+                empty_codes = f"raised {exc!r}"
+        finally:
+            currencies_db.all_rows = real
+        check(empty_codes == ("xts",), "helpers: an empty currency table keeps the current list", empty_codes)
     finally:
         cl._set(saved)
     check(cl.CurrencyNotAvailable("xts").code == "xts", "helpers: CurrencyNotAvailable carries its code")
@@ -650,11 +665,33 @@ def section_rules():
         # ---- Review Focus 3: a repeat with no account to put its copy on is skipped, the run goes on
         db.sql("UPDATE accounts SET archived_at = now() WHERE book_id = %s AND currency = 'xts'", a["book"])
         db.sql("UPDATE repeats SET last_created_date = %s WHERE id = ANY(%s)", _month_back(today), [rep_x2, rep_mmk])
+        # CU-4/CU-5: the xts repeat is daily and three days behind: several copies are due, none can be placed
+        db.sql("UPDATE repeats SET frequency = 'daily', day_of_month = NULL, last_created_date = %s WHERE id = %s",
+               today - timedelta(days=3), rep_x2)
+        import logging
+        warned = []
+
+        class _Grab(logging.Handler):
+            def emit(self, record):
+                warned.append(record.getMessage())
+        rts_log = logging.getLogger("recurring_transaction_service")
+        grab, old_level = _Grab(level=logging.WARNING), rts_log.level
+        rts_log.addHandler(grab)
+        rts_log.setLevel(logging.WARNING)
         try:
             _run_job(a["book"])
             crashed = None
         except Exception as e:  # noqa: BLE001
             crashed = f"{type(e).__name__}: {e}"
+        finally:
+            rts_log.removeHandler(grab)
+            rts_log.setLevel(old_level)
+        check(len([w for w in warned if rep_x2 in w]) == 1,
+              "rules: CU-4/5: several missed copies of the unplaceable xts repeat give one warning in the run, not one "
+              "per copy", [w for w in warned if rep_x2 in w])
+        check(db.sql("SELECT last_created_date FROM repeats WHERE id = %s", rep_x2)[0]["last_created_date"]
+              == today - timedelta(days=3), "rules: CU-4/5: ... and its pointer stays where it was (copies back-fill "
+              "once an account exists)")
         check(crashed is None, "rules: Review Focus 3: the run with an unplaceable xts repeat does not crash", crashed)
         check(_count("SELECT count(*) AS n FROM transactions WHERE repeat_id = %s AND id <> %s", rep_x2, rep_x2) == 0,
               "rules: Review Focus 3: no copy is made for the xts repeat")
@@ -693,7 +730,8 @@ def section_rules():
 
 
 # ---------------------------------------------------------------------------------------------------------- guard
-GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"USD" if']
+GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"USD" if',
+                  '== "usd"', "== 'usd'", '== "thb"', "== 'thb'", '== "MMK"', '== "USD"']
 GUARD_SKIP_FILES = {"currency_list.py", "generate_mock_data.py",  # the list itself; the mock-data script
                     "admin_routes.py"}  # business money (with money_*.py, plans/, sql/money.py, sql/plans.py)
 GUARD_SKIP_DIRS = {"plans", "alembic"}
@@ -714,8 +752,9 @@ def section_guard():
         scanned += 1
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
+                squeezed = re.sub(r"\s+", "", line).lower().replace("'", '"')  # case-, space- and quote-insensitive
                 for pat in GUARD_PATTERNS:
-                    if pat in line:
+                    if pat in line or re.sub(r"\s+", "", pat).lower().replace("'", '"') in squeezed:
                         hits.append(f"{rel}:{n}: {line.strip()[:90]}")
                         break
     check(scanned > 40, "guard: the scan reads the backend's modules", scanned)

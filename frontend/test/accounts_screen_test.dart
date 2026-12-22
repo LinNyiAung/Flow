@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
+import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/screens/accounts/account_edit_sheet.dart';
 import 'package:frontend/screens/accounts/accounts_screen.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/api_service.dart';
@@ -17,6 +19,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final List<http.Request> requests = [];
 bool _deleteRefused = false;
+int _failGetsFrom = 0; // GETs of /api/accounts from this count on fail (0 = never)
+int _getCount = 0;
+bool _bArchived = false;
+double _openingA = 1000.0;
 List<Map<String, dynamic>>? _wallets;
 
 http.Response _json(Object? body, [int status = 200]) =>
@@ -66,13 +72,19 @@ void main() {
     requests.clear();
     _deleteRefused = false;
     _wallets = null;
+    _failGetsFrom = 0;
+    _getCount = 0;
+    _bArchived = false;
+    _openingA = 1000.0;
     ApiService.httpClientOverride = MockClient((request) async {
       requests.add(request);
       if (request.method == 'GET' && request.url.path == '/api/accounts') {
+        _getCount++;
+        if (_failGetsFrom != 0 && _getCount >= _failGetsFrom) return _json({'detail': 'down'}, 500);
         return _json({
           'accounts': [
-            acct('a', 'Cash', 'mmk', 1000),
-            acct('b', 'KBZPay', 'mmk', -250, position: 1, kind: 'mobile_wallet'),
+            {...acct('a', 'Cash', 'mmk', 1000), 'opening_balance': _openingA},
+            acct('b', 'KBZPay', 'mmk', -250, position: 1, kind: 'mobile_wallet', archived: _bArchived),
             acct('c', 'Old bank', 'mmk', 70, position: 2, archived: true, kind: 'bank'),
           ],
           'last_used': {},
@@ -83,6 +95,17 @@ void main() {
         return _json({
           'detail': {'code': 'account_has_entries', 'message': 'This account has entries.'}
         }, 409);
+      }
+      if (request.method == 'POST' && request.url.path == '/api/accounts/b/archive') {
+        _bArchived = true;
+        return _json(acct('b', 'KBZPay', 'mmk', -250, archived: true));
+      }
+      if (request.method == 'POST' && request.url.path == '/api/accounts/b/restore') {
+        _bArchived = false;
+        return _json(acct('b', 'KBZPay', 'mmk', -250));
+      }
+      if (request.method == 'PATCH' && request.url.path == '/api/accounts/a') {
+        return _json(acct('a', 'Cash', 'mmk', 1000));
       }
       if (request.url.path == '/api/accounts/w1/set-balance') {
         return _json({'account': acct('w1', 'Family wallet', 'mmk', 900, kind: 'family_wallet'), 'correction': null});
@@ -147,6 +170,99 @@ void main() {
     await tester.tap(find.text('Delete').last);
     await tester.pumpAndSettle();
     expect(find.text('This account has entries.'), findsOneWidget);
+  });
+
+  testWidgets('Archive posts /archive, reloads, and the row moves under the archived header', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.byIcon(Icons.more_vert).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archive'));
+    await tester.pumpAndSettle();
+    expect(requests.singleWhere((r) => r.method == 'POST').url.path, '/api/accounts/b/archive');
+    expect(requests.where((r) => r.method == 'GET' && r.url.path == '/api/accounts').length, 2);
+    expect(find.text('KBZPay'), findsNothing);
+    expect(find.text('Archived (2)'), findsOneWidget);
+    await tester.tap(find.text('Archived (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('KBZPay'), findsOneWidget);
+  });
+
+  testWidgets('Restore posts /restore and the row leaves the archived section', (tester) async {
+    _bArchived = true;
+    await _pump(tester);
+    await tester.tap(find.text('Archived (2)'));
+    await tester.pumpAndSettle();
+    // Rows in order: Cash (active), then the archived KBZPay and Old bank.
+    await tester.tap(find.byIcon(Icons.more_vert).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore'));
+    await tester.pumpAndSettle();
+    expect(requests.singleWhere((r) => r.method == 'POST').url.path, '/api/accounts/b/restore');
+    expect(find.text('Archived (1)'), findsOneWidget);
+  });
+
+  testWidgets('a failed reload with accounts on screen shows a banner, and Try again reloads', (tester) async {
+    _failGetsFrom = 2;
+    await _pump(tester);
+    expect(find.byKey(const ValueKey('accounts-reload-error')), findsNothing);
+    await tester.tap(find.byIcon(Icons.more_vert).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archive'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('accounts-reload-error')), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+    expect(find.text('Cash'), findsOneWidget, reason: 'the old list stays');
+    expect(find.text(AppLocalizations(const Locale('en')).accountsReloadFailed), findsOneWidget);
+    expect(find.textContaining('down'), findsNothing, reason: 'no raw error text');
+    _failGetsFrom = 0;
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('accounts-reload-error')), findsNothing);
+  });
+
+  testWidgets('the edit sheet shows a kyat opening balance without ".0" and saves the typed figures', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.byIcon(Icons.more_vert).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit account'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountEditSheet), findsOneWidget);
+    final fields = find.descendant(of: find.byType(AccountEditSheet), matching: find.byType(TextField));
+    expect(tester.widget<TextField>(fields.at(1)).controller!.text, '1000');
+    await tester.enterText(fields.at(0), 'Wallet');
+    await tester.enterText(fields.at(1), '2,500');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final patch = requests.singleWhere((r) => r.method == 'PATCH');
+    expect(patch.url.path, '/api/accounts/a');
+    final body = jsonDecode(patch.body) as Map<String, dynamic>;
+    expect(body['name'], 'Wallet');
+    expect(body['opening_balance'], 2500);
+  });
+
+  testWidgets('a stored 1000.5 kyat opening shows as 1000.5 and a rename-only save does not send it', (tester) async {
+    _openingA = 1000.5;
+    await _pump(tester);
+    await tester.tap(find.byIcon(Icons.more_vert).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit account'));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(of: find.byType(AccountEditSheet), matching: find.byType(TextField));
+    expect(tester.widget<TextField>(fields.at(1)).controller!.text, '1000.5');
+    await tester.enterText(fields.at(0), 'Renamed');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final body = jsonDecode(requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
+    expect(body['name'], 'Renamed');
+    expect(body.containsKey('opening_balance'), isFalse);
+  });
+
+  test('openingBalanceText follows the currency decimals, ungrouped', () {
+    expect(openingBalanceText(1000, Currency.mmk), '1000');
+    expect(openingBalanceText(12.5, Currency.usd), '12.50');
+    expect(openingBalanceText(12.34, Currency.usd), '12.34');
+    expect(openingBalanceText(1000.5, Currency.mmk), '1000.5');
+    expect(openingBalanceText(1234567, Currency.mmk), '1234567');
   });
 
   testWidgets('the Move money button opens the move screen', (tester) async {

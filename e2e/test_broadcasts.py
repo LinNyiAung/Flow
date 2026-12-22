@@ -141,6 +141,32 @@ def section_send_now():
         check(r.status_code == 200 and quiet["id"] not in got and person["id"] in got,
               "send_now: a person with system_broadcast turned off gets no notice, another person does",
               f"{r.status_code} {r.text[:150]}")
+
+        # (Small-leftovers MU-5: the preferences are read in one query now; these pin the per-person answers.)
+        other = _person(c, made_users, "othertype")   # a different type off: still wanted
+        empty = _person(c, made_users, "emptymap")    # an empty map: the defaults, wanted
+        on = _person(c, made_users, "explicit")       # explicitly true: wanted
+        for who, prefs in ((other, '{"goal_progress": false}'), (empty, '{}'), (on, '{"system_broadcast": true}')):
+            db.sql("DELETE FROM notification_preferences WHERE user_id = %s", who["id"])
+            db.sql("INSERT INTO notification_preferences (user_id, preferences, created_at, updated_at) "
+                   "VALUES (%s, %s::jsonb, now(), now())", who["id"], prefs)
+        title = _title()
+        r = c.post(SEND, headers=h, json={"title": title, "message": "hello", "target_users": "all",
+                                          "notification_type": "system_broadcast"})
+        j = r.json() if r.status_code == 200 else {}
+        got = [g["user_id"] for g in db.sql("SELECT user_id FROM notifications WHERE title = %s", title)]
+        check(r.status_code == 200 and {other["id"], empty["id"], on["id"], person["id"]} <= set(got)
+              and quiet["id"] not in got and away["id"] not in got and len(got) == len(set(got)),
+              "send_now: another type off, an empty map, an explicit true and no row all get it, once each",
+              f"{r.status_code} {len(got)}")
+        # sent to everyone wanting it; total_users counts the audience including the person who opted out
+        wanting = db.sql("SELECT count(*) AS n FROM users u LEFT JOIN notification_preferences p ON p.user_id = u.id "
+                         "WHERE u.suspended_at IS NULL AND u.deleted_at IS NULL "
+                         "AND coalesce(p.preferences -> 'system_broadcast', 'true'::jsonb) <> 'false'::jsonb")[0]["n"]
+        audience = db.sql("SELECT count(*) AS n FROM users WHERE suspended_at IS NULL AND deleted_at IS NULL")[0]["n"]
+        check(j.get("notifications_sent") == wanting == len(got) and j.get("total_users") == audience,
+              "send_now: notices sent = the audience that wants it, total_users = the whole audience",
+              f"{j} wanting {wanting} audience {audience}")
     finally:
         db.sql("DELETE FROM notification_preferences WHERE user_id = ANY(%s)", made_users or ["none"])
         _cleanup(made_users, made_admins)

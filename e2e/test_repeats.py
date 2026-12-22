@@ -859,6 +859,33 @@ def section_routes():
         check(one.status_code == 200 and one.json() == b, "routes: GET /api/repeats/{id} is the list's item",
               (one.status_code, one.text[:200]))
 
+        # ---- RP-3: one repeat with a stored schedule that can't be read doesn't fail the whole list
+        H = start({"frequency": "daily"}, 70)
+        db.sql("UPDATE repeats SET day_of_month = 40 WHERE id = %s", H)  # no table check: the schedule won't validate
+        r = c.get("/api/repeats", headers=u["h"])
+        listed = [i["id"] for i in r.json().get("items", [])] if r.status_code == 200 else []
+        check(r.status_code == 200 and listed == [B, A, C, D, F, G],
+              "routes: a repeat whose stored schedule is unreadable is left out of the list (200), the others stay",
+              (r.status_code, r.text[:200], listed))
+        # ... but only that: any other error (the database's, say) fails the list instead of hiding a repeat (in-process)
+        import repeat_routes
+        from families.book import Book
+        real_response = repeat_routes._response
+
+        async def broken(*_a, **_k):
+            raise RuntimeError("boom")
+        repeat_routes._response = broken
+        try:
+            got = run(repeat_routes.list_repeats(Book.personal({"_id": u["id"], "personal_book_id": book})))
+        except RuntimeError as e:
+            got = str(e)
+        finally:
+            repeat_routes._response = real_response
+        check(got == "boom", "routes: an error that isn't an unreadable schedule fails the list instead of leaving the "
+              "repeat out (in-process)", got)
+        db.sql("DELETE FROM transactions WHERE repeat_id = %s", H)
+        db.sql("DELETE FROM repeats WHERE id = %s", H)
+
         # ---- not found
         gone = get(B, headers=other["h"])
         check(gone.status_code == 404 and _code(gone) == "not_found" and _msg(gone)
@@ -1076,6 +1103,76 @@ def section_routes():
         rw = row(RW)
         check(r.status_code == 200 and rw["payer_user_id"] is None and rw["pay_from_account_id"] is None,
               "routes: choosing the wallet clears the payer and the pay-from account", (r.status_code, r.text[:200], rw))
+
+        # ---- RP-2: the setter switches a repeat between the wallet and their own account, checked as an entry's
+        # account is (accounts.entries: their own, not archived, in its currency); only future copies follow
+        old = c.post("/api/accounts", headers=member["h"], json={"name": "Old", "kind": "cash", "currency": "usd",
+                                                                 "opening_balance": 0}).json()["id"]
+        c.post(f"/api/accounts/{old}/archive", headers=member["h"])
+        kmmk = c.post("/api/accounts", headers=member["h"], json={"name": "KBZ MMK", "kind": "mobile_wallet",
+                                                                  "currency": "mmk", "opening_balance": 0}).json()["id"]
+        for acct, status_, code, what in ((ocash, 422, "account_invalid", "someone else's account"),
+                                          (old, 422, "account_archived", "an archived account of their own"),
+                                          (kmmk, 422, "account_currency_mismatch",
+                                           "their own account in another currency")):
+            r = patch(RW, {"account_id": acct}, mh)
+            rw = row(RW)
+            check(r.status_code == status_ and _code(r) == code and rw["payer_user_id"] is None
+                  and rw["pay_from_account_id"] is None,
+                  f"routes: RP-2: the setter naming {what} is {status_} {code} and the repeat stays on the wallet",
+                  (r.status_code, r.text[:200], rw))
+        r = patch(RA, {"account_id": kbz}, mh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RA)["payer_user_id"] is None,
+              "routes: RP-2: a member naming their own account on someone else's repeat is 403 not_allowed",
+              (r.status_code, r.text[:200]))
+        # set: the next copy is paid from KBZPay; the copy made before the switch is left as it was
+        before = {x["id"]: x["paid_by_move_id"] for x in _entries_of(RW)}
+        r = patch(RW, {"account_id": kbz}, mh)
+        check(r.status_code == 200 and row(RW)["payer_user_id"] == member["id"] and row(RW)["pay_from_account_id"] == kbz
+              and before == {RW: None},
+              "routes: RP-2: setup, the setter switches their wallet repeat to KBZPay (its first entry was wallet-paid)",
+              (r.status_code, r.text[:200], before))
+        run(_job(fbook, ftomorrow))
+        c1 = _tx(f"{RW}:{ftomorrow:%Y%m%d}")
+        out1 = db.sql("SELECT account_id, amount FROM transactions WHERE move_id = %s AND type = 'outflow'",
+                      f"{RW}:{ftomorrow:%Y%m%d}:move")
+        check(bool(c1) and c1["paid_by_move_id"] == f"{c1['id']}:move" and out1 and out1[0]["account_id"] == kbz
+              and out1[0]["amount"] == Decimal(8) and _tx(RW)["paid_by_move_id"] is None,
+              "routes: RP-2: the next copy is paid from KBZPay; the entry made before the switch is unchanged",
+              (c1, out1, _tx(RW)))
+        # switch back: the next copy is wallet-only; the copy paid from KBZPay keeps its payment
+        r = patch(RW, {"account_id": "family_wallet"}, mh)
+        fd2 = ftomorrow + timedelta(days=1)
+        run(_job(fbook, fd2))
+        c2 = _tx(f"{RW}:{fd2:%Y%m%d}")
+        check(r.status_code == 200 and r.json()["paid_from_account_id"] is None and bool(c2)
+              and c2["paid_by_move_id"] is None and _tx(c1["id"])["paid_by_move_id"] == f"{c1['id']}:move"
+              and db.sql("SELECT 1 FROM money_moves WHERE id = %s", f"{c1['id']}:move"),
+              "routes: RP-2: switched back to the wallet, the next copy is wallet-only and the copy KBZPay paid keeps "
+              "its payment", (r.status_code, r.text[:200], c2, _tx(c1["id"]) if c1 else None))
+        # only spending is paid for: an income repeat can't be paid from the setter's own account
+        RI = start({"frequency": "daily"}, 9, when=_noon(ftoday), headers=mh, type="inflow",
+                   category_id=_cat(SALARY)["id"])
+        r, ri = patch(RI, {"account_id": kbz}, mh), row(RI)
+        check(r.status_code == 422 and _code(r) == "account_invalid" and ri and ri["type"] == "inflow"
+              and ri["payer_user_id"] is None and ri["pay_from_account_id"] is None,
+              "routes: RP-2: the setter naming their own account on an income repeat is 422 account_invalid and the "
+              "repeat stays on the wallet", (r.status_code, r.text[:200], ri))
+        # a new currency on a repeat paid from the setter's own account needs an account in it, in the same change
+        RC = start({"frequency": "daily"}, 7, when=_noon(ftoday), headers=mh, account_id=kbz)
+        check(row(RC) and row(RC)["pay_from_account_id"] == kbz,
+              "routes: RP-2: setup, another repeat paid from KBZPay", row(RC))
+        r, rc = patch(RC, {"currency": "mmk"}, mh), row(RC)
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch" and rc and rc["currency"] == "usd"
+              and rc["pay_from_account_id"] == kbz,
+              "routes: RP-2: changing only the currency of a repeat paid from their own account is 422 "
+              "account_currency_mismatch and changes nothing", (r.status_code, r.text[:200], rc))
+        r, rc = patch(RC, {"currency": "mmk", "account_id": kmmk}, mh), row(RC)
+        check(r.status_code == 200 and r.json()["currency"] == "mmk" and r.json()["paid_from_account_id"] == kmmk
+              and rc["payer_user_id"] == member["id"] and rc["pay_from_account_id"] == kmmk,
+              "routes: RP-2: the same change naming their own account in the new currency is 200 and pays from it",
+              (r.status_code, r.text[:200], rc))
+        db.sql("UPDATE repeats SET status = 'stopped' WHERE id = ANY(%s)", [x for x in (RI, RC) if x])  # no more copies
 
         # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may not stop it while M is active
         RP = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh, account_id=kbz)

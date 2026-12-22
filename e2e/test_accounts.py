@@ -431,6 +431,15 @@ def _bal(c, u, account_id):
     return next(a["balance"] for a in _listed(c, u)["accounts"] if a["id"] == account_id)
 
 
+def _stale(book):
+    """Ko Toe Pwar's cached view of the book is marked out of date."""
+    return db.sql("SELECT ai_data_stale FROM books WHERE id = %s", book)[0]["ai_data_stale"]
+
+
+def _clear_stale(book):
+    db.sql("UPDATE books SET ai_data_stale = false WHERE id = %s", book)
+
+
 def section_crud():
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
@@ -519,6 +528,24 @@ def section_crud():
         check(r.status_code == 200 and r.json()["currency"] == "thb",
               "crud: an unused account may change currency", (r.status_code, r.text))
 
+        # T2-W-stale: every change to an account marks Ko Toe Pwar's view of the book out of date
+        steps = []
+        _clear_stale(u["book"])
+        spare = _acct(c, u, "Spare", "cash", "thb", 0).json()
+        steps.append(("create", _stale(u["book"])))
+        for label, call in (
+                ("edit", lambda: c.patch(f"/api/accounts/{spare['id']}", headers=u["h"], json={"name": "Spare 2"})),
+                ("reorder", lambda: c.put("/api/accounts/order", headers=u["h"],
+                                          json={"ids": [a["id"] for a in _listed(c, u)["accounts"]]})),
+                ("archive", lambda: c.post(f"/api/accounts/{spare['id']}/archive", headers=u["h"])),
+                ("restore", lambda: c.post(f"/api/accounts/{spare['id']}/restore", headers=u["h"])),
+                ("delete", lambda: c.delete(f"/api/accounts/{spare['id']}", headers=u["h"]))):
+            _clear_stale(u["book"])
+            r = call()
+            steps.append((label, r.status_code == 200 and _stale(u["book"])))
+        check(all(ok for _, ok in steps), "crud: create, edit, reorder, archive, restore and delete each mark the "
+              "book's AI data stale", steps)
+
         # someone else's account, an unknown id, and the family wallet id
         routes = [("patch", "", {"name": "Mine"}), ("post", "/archive", None), ("post", "/restore", None),
                   ("delete", "", None), ("post", "/set-balance", {"balance": 5}), ("get", "/history", None)]
@@ -604,8 +631,12 @@ def section_correction():
         check(row and row[0]["account_id"] == kbz["id"] and row[0]["key"] == "outflow:other_adjustments/correction_adjustment"
               and row[0]["move_id"] is None and row[0]["added_by_member_id"] is None,
               "correction: it is on the account, in the outflow correction category, not a move", row)
-        check(abs((datetime.fromisoformat(corr["date"]).replace(tzinfo=None) - datetime.now(UTC).replace(tzinfo=None)).total_seconds())
-              < 14 * 3600, "correction: its date is now (in the book's zone)", corr.get("date"))
+        from tz_utils import zone_for
+        zone = zone_for(db.sql("SELECT timezone FROM users WHERE id = %s", u["id"])[0]["timezone"])
+        local_now = datetime.now(zone).replace(tzinfo=None)  # the person's wall clock, as the date column stores it
+        check(abs((datetime.fromisoformat(corr["date"]).replace(tzinfo=None) - local_now).total_seconds()) < 300,
+              "correction: its date is now on the person's own clock (within five minutes)",
+              (corr.get("date"), local_now))
         r = c.post(path, headers=u["h"], json={"balance": 35000.25})
         corr = r.json().get("correction") or {} if r.status_code == 200 else {}
         row = db.sql("SELECT c.key FROM transactions t JOIN categories c ON c.id = t.category_id WHERE t.id = %s",
@@ -629,9 +660,11 @@ def section_correction():
         check(out == 20000 + 35250.25 and inn == 5000.25,
               "correction: corrections count in the month's spending totals (outflows 20,000 + 35,250.25)", (out, inn))
         c.post(f"/api/accounts/{kbz['id']}/archive", headers=u["h"])
+        _clear_stale(u["book"])
         r = c.post(path, headers=u["h"], json={"balance": 0})
         check(r.status_code == 200 and r.json()["account"]["balance"] == 0,
               "correction: an archived account can be corrected", (r.status_code, r.text[:200]))
+        check(_stale(u["book"]), "correction: a correction marks the book's AI data stale (T2-W-stale)")
 
         # ---- the family wallet
         r = c.post("/api/family", headers=u["h"], json={"name": f"Corr fam {tag}"})
@@ -739,6 +772,20 @@ def section_history():
         r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"before": "garbage!"})
         check(r.status_code == 422 and _code(r) == "account_cursor_invalid", "history: a bad cursor is 422",
               (r.status_code, r.text[:200]))
+        # T2-N4: a cursor that is well formed but has the wrong timezone shape is 422, not a driver error (500)
+        import base64
+        import json as _json
+
+        def cursor(day, created):
+            return base64.urlsafe_b64encode(_json.dumps([day, created, str(uuid.uuid4())]).encode()).decode()
+        stamp = "2026-11-02T09:00:00"
+        for label, bad in (("an aware date", cursor(stamp + "+06:30", stamp + "+00:00")),
+                           ("a naive created_at", cursor(stamp, stamp)),
+                           ("not a list", base64.urlsafe_b64encode(b'"x"').decode()),
+                           ("a short list", base64.urlsafe_b64encode(b'["a"]').decode())):
+            r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"before": bad})
+            check(r.status_code == 422 and _code(r) == "account_cursor_invalid",
+                  f"history: a cursor with {label} is 422 account_cursor_invalid", (r.status_code, r.text[:200]))
         r = c.get(f"/api/accounts/{acc['id']}/history", headers=u["h"], params={"limit": 0})
         check(r.status_code == 422, "history: limit 0 is 422")
         r = c.get(f"/api/accounts/{usd['id']}/history", headers=u["h"])
@@ -1070,6 +1117,35 @@ def section_entries():
             check(r.status_code == 422 and _code(r) == "account_currency_mismatch" and _on(fe) == usd_wallet,
                   "entries: ... and a MMK account for a USD family entry is 422 account_currency_mismatch",
                   (r.status_code, r.text[:200]))
+            # T3-R3a: naming the entry's current wallet while changing the currency lands on the new currency's wallet
+            r = c.put(f"/api/transactions/{fe}", headers=fh, json={"account_id": usd_wallet, "currency": "mmk"})
+            back = _on(fe)
+            check(r.status_code == 200 and back == wallet and back != usd_wallet,
+                  "entries: an edit naming the current (USD) wallet and the currency MMK puts the entry on the MMK "
+                  "wallet", (r.status_code, r.text[:200], back))
+            # T3-R3b: another family's wallet is never usable, on create or on edit
+            r = c.post("/api/family", headers=other["h"], json={"name": f"Other fam {tag}"})
+            fam2 = db.sql("SELECT f.id, b.id AS book FROM families f JOIN books b ON b.family_id = f.id "
+                          "JOIN family_members m ON m.family_id = f.id WHERE m.user_id = %s AND m.status = 'active'",
+                          other["id"])
+            if not fam2:
+                check(False, "entries: setup, another person's family", f"{r.status_code} {r.text[:200]}")
+            else:
+                families.append(fam2[0]["id"])
+                ofu = {"id": other["id"], "h": {**other["h"], "X-Book": "family"}, "book": fam2[0]["book"]}
+                other_wallet = _on(_post(c, ofu, amount=5).json()["id"])
+                count = lambda: db.sql("SELECT count(*) AS n FROM transactions WHERE account_id = %s", other_wallet)[0]["n"]
+                total = db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s", fam[0]["book"])[0]["n"]
+                r = _post(c, fu, other_wallet, amount=1)
+                check(r.status_code == 422 and _code(r) == "account_invalid",
+                      "entries: a family entry naming another family's wallet is 422 account_invalid",
+                      (r.status_code, r.text[:200]))
+                r = c.put(f"/api/transactions/{fe}", headers=fh, json={"account_id": other_wallet})
+                check(r.status_code == 422 and _code(r) == "account_invalid" and _on(fe) == wallet,
+                      "entries: ... and so is an edit naming it", (r.status_code, r.text[:200]))
+                check(count() == 1 and db.sql("SELECT count(*) AS n FROM transactions WHERE book_id = %s",
+                                              fam[0]["book"])[0]["n"] == total,
+                      "entries: ... and nothing was written to either family")
 
         # ---- repeating entries: the occurrences carry the parent's account
         from datetime import timedelta
@@ -1304,6 +1380,70 @@ def section_moves():
               "moves: both legs are still there")
         r = c.delete(f"/api/moves/{mv['move_id']}", headers=u["h"])
         check(r.status_code == 200, "moves: ... and the move itself undoes", f"{r.status_code}")
+
+        # ---- undo by a member who has left the family, and in a read-only family (T4-S6)
+        mem = _person(c, tag, made, name="Mover")
+        mem_member = str(uuid.uuid4())
+        db.sql("INSERT INTO family_members (id, family_id, user_id, display_name, kind, role) VALUES "
+               "(%s, %s, %s, 'Mover', 'account', 'member')", mem_member, families[-1], mem["id"])
+        mem_acct = _acct(c, mem, "MoverCash", "cash", "mmk", 5000).json()
+        mine = _move(c, mem, mem_acct["id"], "family_wallet", 100).json().get("move_id")
+        db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", mem_member)
+        r = c.delete(f"/api/moves/{mine}", headers=mem["h"])
+        check(r.status_code == 403 and _code(r) == "not_allowed"
+              and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mine)) == 2,
+              "moves: undo by a member who has left the family is 403 not_allowed; both legs stay",
+              f"{r.status_code} {r.text[:200]}")
+        db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", mem_member)
+        set_plan_sql(u["id"], "free")  # the owner's plan ends: the family is read-only
+        r = c.delete(f"/api/moves/{mine}", headers=mem["h"])
+        check(r.status_code == 403 and _code(r) == "family_read_only"
+              and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mine)) == 2,
+              "moves: undo in a read-only family is 403 family_read_only; both legs stay",
+              f"{r.status_code} {r.text[:200]}")
+        set_plan_sql(u["id"], "plus", in_days(30))
+
+        # ---- T4-S4: the removal (or the plan ending) lands while the undo waits for the locks: refused there too
+        import moves
+        from contextlib import asynccontextmanager
+        person = {"_id": mem["id"], "personal_book_id": mem["book"], "language": "en", "name": "Mover"}
+        real_locks = moves.get_books_money_locks
+
+        def undo_racing(change):
+            @asynccontextmanager
+            async def locks(book_ids):
+                change()  # lands after the checks before the locks, before the ones under them
+                async with real_locks(book_ids):
+                    yield
+
+            async def run():
+                moves.get_books_money_locks = locks
+                try:
+                    await moves.undo_move(person, mine)
+                    return None
+                except moves.HTTPException as e:
+                    return e.status_code, (e.detail or {}).get("code")
+                finally:
+                    moves.get_books_money_locks = real_locks
+            return _backend_async(run)
+
+        got = undo_racing(lambda: db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s",
+                                         mem_member))
+        check(got == (403, "not_allowed") and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mine)) == 2
+              and not db.sql("SELECT 1 FROM book_deletions WHERE item_id = %s", mine),
+              "moves: a member removed while their undo waits for the locks is refused (403 not_allowed): both legs "
+              "stay, no deletion is recorded", got)
+        db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", mem_member)
+        got = undo_racing(lambda: set_plan_sql(u["id"], "free"))
+        check(got == (403, "family_read_only") and len(db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mine)) == 2
+              and not db.sql("SELECT 1 FROM book_deletions WHERE item_id = %s", mine),
+              "moves: a family turned read-only while an undo waits for the locks is refused (403 family_read_only)",
+              got)
+        set_plan_sql(u["id"], "plus", in_days(30))
+        got = undo_racing(lambda: None)
+        check(got is None and not db.sql("SELECT 1 FROM transactions WHERE move_id = %s", mine)
+              and len(db.sql("SELECT 1 FROM book_deletions WHERE item_id = %s", mine)) == 1,
+              "moves: with nothing changed the same undo goes through and records the deletion", got)
 
         # ---- the family is deleted after the move
         gone = _move(c, u, kbz["id"], mmk_w, 50).json()["move_id"]
@@ -1598,6 +1738,22 @@ def section_family_payment():
                   "(the paid-bill guard) and changes nothing", (r.status_code, r.text[:200], row4))
         db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", pm)
         c.delete(f"/api/transactions/{e4['id']}", headers=fh)  # back to KBZPay 9,800 for what follows
+        # T5-minor-7: after the payer left, an admin's currency edit of their paid bill moves only the entry (to the
+        # USD wallet); the payment's two legs stay in MMK, and KBZPay is unchanged.
+        e5 = _fpost(fh, c, kbz["id"], amount=40).json()
+        db.sql("UPDATE family_members SET status = 'former', left_at = now() WHERE id = %s", pm)
+        r = c.put(f"/api/transactions/{e5['id']}", headers=oh, json={"currency": "usd"})
+        legs5 = _legs_of(e5["paid_by_move_id"])
+        check(r.status_code == 200 and _on(e5["id"]) == usd_wallet and r.json()["currency"] == "usd"
+              and legs5["outflow"]["account_id"] == kbz["id"] and legs5["inflow"]["account_id"] == wallet
+              and all(x["currency"] == "mmk" and x["amount"] == 40 for x in legs5.values())
+              and _bal(c, payer, kbz["id"]) == 9760,
+              "family_payment: after the payer left, an admin's currency edit moves the bill to the USD wallet; both "
+              "legs stay MMK and unchanged, KBZPay unchanged", (r.status_code, r.text[:200], legs5))
+        db.sql("UPDATE family_members SET status = 'active', left_at = NULL WHERE id = %s", pm)
+        c.delete(f"/api/transactions/{e5['id']}", headers=fh)
+        check(_bal(c, payer, kbz["id"]) == 9800, "family_payment: ... and the payer deleting that bill restores KBZPay",
+              _bal(c, payer, kbz["id"]))
         e3 = _fpost(fh, c, kbz["id"], amount=120).json()
         r = c.delete(f"/api/transactions/{e3['id']}", headers=fh)
         check(r.status_code == 200 and not db.sql("SELECT 1 FROM transactions WHERE id = %s", e3["id"])

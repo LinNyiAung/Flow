@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, UTC
-from typing import Callable, Dict, List, Literal, Optional, Tuple
+from typing import Callable, Dict, List, Literal, NamedTuple, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request, status, Depends, Query, Path
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -111,12 +111,12 @@ def _to_aware_utc(dt: Optional[datetime]) -> Optional[datetime]:
 
 async def _plan_counts(now: datetime, *conditions) -> Dict[str, int]:
     """Users per plan right now, with any extra conditions: free (incl. expired paid plans), plus, pro, paid (plus+pro)."""
-    return {
-        "free": await users_db.count_users(effectively_free_filter(now), *conditions),
-        "plus": await users_db.count_users(active_plan_filter("plus", now), *conditions),
-        "pro": await users_db.count_users(active_plan_filter("pro", now), *conditions),
-        "paid": await users_db.count_users(active_paid_filter(now), *conditions),
-    }
+    return await users_db.count_users_by({
+        "free": effectively_free_filter(now),
+        "plus": active_plan_filter("plus", now),
+        "pro": active_plan_filter("pro", now),
+        "paid": active_paid_filter(now),
+    }, *conditions)
 
 
 async def _find_admin_by_email(email: str) -> Optional[dict]:
@@ -135,6 +135,9 @@ ADMIN_LOCKOUT_MAX_ENTRIES = 10_000
 _LockKey = Tuple[str, str]  # (normalized email, client ip)
 _admin_failed_logins: Dict[_LockKey, List[float]] = {}
 _admin_locked_until: Dict[_LockKey, float] = {}
+# Audit-log cap: [when the last admin_login_failed row was written, failures since then that were not written], per key.
+# One row per (email, IP) per lockout window, so attack traffic on one pair cannot flood admin_action_logs.
+_admin_logged: Dict[_LockKey, List[float]] = {}
 _admin_lockout_lock = threading.Lock()
 
 
@@ -255,8 +258,11 @@ def _admin_purge_locked(now: float) -> None:
         del _admin_locked_until[key]
     for key in [k for k, ts in _admin_failed_logins.items() if not ts or now - ts[-1] >= ADMIN_LOCKOUT_SECONDS]:
         del _admin_failed_logins[key]
+    # (An entry still holding failures that no row has reported yet stays until the next write reports them.)
+    for key in [k for k, (at, n) in _admin_logged.items() if n == 0 and now - at >= ADMIN_LOCKOUT_SECONDS]:
+        del _admin_logged[key]
     # Still too big: evict the oldest (dicts keep insertion order; refreshed keys move last).
-    for mapping in (_admin_failed_logins, _admin_locked_until):
+    for mapping in (_admin_failed_logins, _admin_locked_until, _admin_logged):
         overflow = len(mapping) - ADMIN_LOCKOUT_MAX_ENTRIES
         if overflow > 0:
             for key in list(mapping)[:overflow]:
@@ -275,32 +281,57 @@ def _admin_is_locked(key: _LockKey) -> bool:
         return False
 
 
-def _admin_record_failure(key: _LockKey) -> bool:
-    """Count a failed sign-in; True exactly when this one starts the lockout."""
+class _Failure(NamedTuple):
+    locked_now: bool   # this failure starts the lockout
+    log_row: bool      # write an admin_login_failed row (the first failure of this pair in the window)
+    carried: int       # earlier failures of this pair that no row reported: they go in the failed row's details
+    lock_unlogged: int  # the same for the lockout row's details (exact: counted once, then reset)
+
+
+def _admin_record_failure(key: _LockKey) -> _Failure:
+    """Count a failed sign-in. The lockout still starts at the ADMIN_MAX_FAILED_LOGINS-th; only the first failure of a
+    (email, IP) pair per lockout window is written to the audit log. The others are counted in _admin_logged[key][1]
+    and reported by the next row written for the pair (the next window's failed row, the lockout row or a good
+    sign-in's row), then reset, so none is lost or counted twice."""
     started = False
+    carried = lock_unlogged = 0
     now = time.monotonic()
     with _admin_lockout_lock:
         attempts = [t for t in _admin_failed_logins.pop(key, []) if now - t < ADMIN_LOCKOUT_SECONDS]
         attempts.append(now)
+        logged = _admin_logged.get(key)
+        if logged is None or now - logged[0] >= ADMIN_LOCKOUT_SECONDS:
+            carried = int(logged[1]) if logged else 0
+            _admin_logged.pop(key, None)
+            logged = _admin_logged[key] = [now, 0]
+            log_row = True
+        else:
+            logged[1] += 1
+            log_row = False
         if len(attempts) >= ADMIN_MAX_FAILED_LOGINS:
             _admin_locked_until.pop(key, None)
             _admin_locked_until[key] = now + ADMIN_LOCKOUT_SECONDS
             started = True
+            lock_unlogged, logged[1] = int(logged[1]), 0  # the lockout row reports them
         else:
             _admin_failed_logins[key] = attempts  # re-inserted -> newest
         if (
             len(_admin_failed_logins) > ADMIN_LOCKOUT_MAX_ENTRIES
             or len(_admin_locked_until) > ADMIN_LOCKOUT_MAX_ENTRIES
+            or len(_admin_logged) > ADMIN_LOCKOUT_MAX_ENTRIES
             or len(_admin_failed_logins) % 256 == 0
         ):
             _admin_purge_locked(now)
-    return started
+    return _Failure(started, log_row, carried, lock_unlogged)
 
 
-def _admin_clear_failures(key: _LockKey) -> None:
+def _admin_clear_failures(key: _LockKey) -> int:
+    """Forget the pair's failures (a good sign-in, an unlock); returns the failures no row had reported yet."""
     with _admin_lockout_lock:
         _admin_failed_logins.pop(key, None)
         _admin_locked_until.pop(key, None)
+        logged = _admin_logged.pop(key, None)
+        return int(logged[1]) if logged else 0
 
 
 # ==================== ADMIN AUTHENTICATION ====================
@@ -323,23 +354,27 @@ async def admin_login(credentials: AdminLogin, request: Request):
         or not admin.get("password")
         or not await run_in_threadpool(verify_password, credentials.password, admin["password"])
     ):
-        locked_now = _admin_record_failure(lock_key)
+        failure = _admin_record_failure(lock_key)
         who = admin["_id"] if admin else None
-        await log_admin_action(who, lock_key[0], "admin_login_failed",
-                               details="wrong password" if admin else "unknown address")
-        if locked_now:
+        if failure.log_row:
+            earlier = f" ({failure.carried} earlier not logged one by one)" if failure.carried else ""
+            await log_admin_action(who, lock_key[0], "admin_login_failed",
+                                   details=("wrong password" if admin else "unknown address") + earlier)
+        if failure.locked_now:
+            more = f" ({failure.lock_unlogged} more not logged one by one)" if failure.lock_unlogged else ""
             await log_admin_action(who, lock_key[0], "admin_locked_out",
-                                   details=f"{ADMIN_MAX_FAILED_LOGINS} failed sign-ins")
+                                   details=f"{ADMIN_MAX_FAILED_LOGINS} failed sign-ins{more}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password"
         )
 
-    _admin_clear_failures(lock_key)
+    unlogged = _admin_clear_failures(lock_key)
 
     login_time = datetime.now(UTC)
     await admins_db.set_last_login(admin["_id"], login_time)
-    await log_admin_action(admin["_id"], lock_key[0], "admin_login")
+    await log_admin_action(admin["_id"], lock_key[0], "admin_login",
+                           details=f"{unlogged} failed sign-ins before this one not logged one by one" if unlogged else None)
 
     access_token = create_admin_access_token(
         data=admin_token_claims(admin),
@@ -413,10 +448,12 @@ async def admin_forgot_password_reset(body: AdminForgotReset, request: Request):
     admin = await admin_reset.reset_admin_password(body.email, body.code, body.new_password)
     if not admin:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The code is wrong or has expired.")
-    await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="admin_password_reset",
-                           details="via emailed code")
     # The usual reason to reset is several failed sign-ins: lift the requester's own lockout so the new password works.
-    _admin_clear_failures(_admin_lock_key(admin["email"], request))
+    # The failures no row has reported yet go into this one, so none is lost.
+    unlogged = _admin_clear_failures(_admin_lock_key(admin["email"], request))
+    earlier = f"; {unlogged} failed sign-ins before this not logged one by one" if unlogged else ""
+    await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="admin_password_reset",
+                           details="via emailed code" + earlier)
     return {"message": "Password changed. Sign in with your new password."}
 
 
@@ -1547,28 +1584,27 @@ def _usage_response(record: dict) -> AIUsageResponse:
     )
 
 
-def _feature_stats(results: list, features: tuple) -> Dict:
+def _feature_stats(results: list, features: tuple, unique_totals: Dict[str, int]) -> Dict:
     """The per-feature and total stats of ai_usage_db.feature_stats' rows: requests, tokens, cost, unique_users (the
-    distinct people) and unique_books (the distinct family books whose own spend it was)."""
+    distinct people) and unique_books (the distinct family books whose own spend it was); the total's two counts are
+    `unique_totals` (ai_usage_db.feature_unique_totals: distinct over all the features together)."""
     blank = {"requests": 0, "tokens": 0, "cost": 0.0, "unique_users": 0, "unique_books": 0}
     stats = {f: dict(blank) for f in features}
-    total = dict(blank, unique_users=set(), unique_books=set())
+    total = dict(blank)
     for result in results:
         feature = result["feature_type"]
         stats[feature] = {
             "requests": result["total_requests"],
             "tokens": result["total_tokens"],
             "cost": round(result["total_cost"], 4),
-            "unique_users": len(result["user_ids"]),
-            "unique_books": len(result["book_ids"]),
+            "unique_users": result["unique_users"],
+            "unique_books": result["unique_books"],
         }
         total["requests"] += result["total_requests"]
         total["tokens"] += result["total_tokens"]
         total["cost"] += result["total_cost"]
-        total["unique_users"].update(result["user_ids"])
-        total["unique_books"].update(result["book_ids"])
-    total["unique_users"] = len(total["unique_users"])
-    total["unique_books"] = len(total["unique_books"])
+    total["unique_users"] = unique_totals["unique_users"]
+    total["unique_books"] = unique_totals["unique_books"]
     total["cost"] = round(total["cost"], 4)
     stats["total"] = total
     return stats
@@ -1584,7 +1620,8 @@ async def get_budget_ai_usage_stats(
     """Get AI usage statistics specifically for budget features"""
     try:
         features = ("budget_suggestion", "budget_auto_create")
-        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features)
+        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features,
+                              await ai_usage_db.feature_unique_totals(features, start_date, end_date))
 
     except Exception as e:
         print(f"Error getting budget AI usage stats: {str(e)}")
@@ -1606,7 +1643,8 @@ async def get_transaction_extraction_ai_usage_stats(
     """Get AI usage statistics specifically for transaction extraction features"""
     try:
         features = ("transaction_text_extraction", "transaction_image_extraction", "transaction_audio_transcription")
-        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features)
+        return _feature_stats(await ai_usage_db.feature_stats(features, start_date, end_date), features,
+                              await ai_usage_db.feature_unique_totals(features, start_date, end_date))
 
     except Exception as e:
         print(f"Error getting transaction extraction AI usage stats: {str(e)}")

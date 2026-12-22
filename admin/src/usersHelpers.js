@@ -99,10 +99,13 @@ export const languageName = (code) => {
   return LANGUAGES[key] || key.toUpperCase();
 };
 
-/** "Myanmar kyat (Ks)" for a currency of the server's list; its code in capitals when it has no name. */
+/**
+ * "Myanmar kyat (Ks)" for a currency of the server's list; its code in capitals when it has no name. A switched-off
+ * currency (a person can still have one as their default) gets " (switched off)" after it.
+ */
 export const currencyLabel = (c) => {
   if (!c) return '';
   const code = String(c.code || '').toUpperCase();
-  if (!c.name) return code;
-  return c.symbol ? `${c.name} (${c.symbol})` : c.name;
+  const base = !c.name ? code : c.symbol ? `${c.name} (${c.symbol})` : c.name;
+  return c.active === false ? `${base} (switched off)` : base;
 };

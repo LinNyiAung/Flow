@@ -596,7 +596,16 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         ? '${localizations.amountSetAsideForGoals.replaceAll('{amount}', formatMoney(allocated, currency))} · $totalText'
         : totalText;
 
+    // In the personal book the balance opens the accounts it is made of.
+    final opensAccounts = !showsFamilyBook(context);
     final hero = HeroCard(
+      onTap: opensAccounts
+          ? () async {
+              await Navigator.pushNamed(context, '/accounts');
+              // A move made there changed balances and entries.
+              if (mounted) _refreshData();
+            }
+          : null,
       label: localizations.availableToSpend,
       value: formatMoney(available, currency),
       supporting: supporting,
@@ -641,17 +650,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         ),
       ],
     );
-    // In the personal book the balance opens the accounts it is made of.
-    if (showsFamilyBook(context)) return hero;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () async {
-        await Navigator.pushNamed(context, '/accounts');
-        // A move made there changed balances and entries.
-        if (mounted) _refreshData();
-      },
-      child: hero,
-    );
+    if (!opensAccounts) return hero;
+    return Semantics(button: true, label: AppLocalizations.of(context).accountsTitle, child: hero);
   }
 
   // Budgets preview: the two active budgets closest to (or over) their cap,

@@ -95,8 +95,7 @@ OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl"
 PREFIX = "wfl-"
 PW = "secret123"
 YANGON = timezone(timedelta(hours=6, minutes=30))
-HEAD = "b3f7d1e9a5c2"  # the round's migration
-BEFORE_ROUND = "a2e6c9f4d7b1"  # the revision it revises
+BEFORE_ROUND = "a2e6c9f4d7b1"  # the revision the round's migration revises (later migrations may sit on top of it)
 
 
 def check(ok, name, detail=""):
@@ -483,8 +482,10 @@ def _schema_migration(person):
     """The real migration: a 'waiting' feedback and a sent group broadcast, down to the revision before (the new tables
     and columns go, the feedback is 'pending', the broadcast is gone, the old checks are back), up to head (all back),
     down and up once more. Whatever happens, the database is left at head."""
+    from plans_subscription_checks import head_revision
+    HEAD = head_revision()
     at_head = _revision()
-    check(at_head == HEAD, "schema: the e2e database is at the round's revision", str(at_head))
+    check(at_head == HEAD, "schema: the e2e database is at head", str(at_head))
     if at_head != HEAD:
         return
     fid = _feedback(person["id"], status="waiting")
@@ -2101,6 +2102,16 @@ def _groups_crud(c, made, sh, adm_h, mod_h, sid, aid, ctx):
     item3 = _g_item(c, mod_h, gid) or {}
     check(item3.get("count") == len(want14), "groups: the list's count still holds the suspended person (as the Users "
           "list does)", f"{item3.get('count')} want {len(want14)}")
+    # (Small-leftovers MU-4) The list counts every group in one pass; each must equal the single-group count that
+    # POST /preview gives for the same rules (the per-group path the list used before).
+    listed = c.get(GROUPS_URL, headers=mod_h).json().get("items", [])
+    diffs = []
+    for g in listed:
+        pv = c.post(f"{GROUPS_URL}/preview", headers=sh, json={"rules": g["rules"]})
+        if pv.status_code != 200 or pv.json().get("count") != g["count"]:
+            diffs.append((g["name"], g["count"], pv.status_code, pv.text[:60]))
+    check(listed and not diffs, "groups: the list's one-pass counts equal each group's own preview count",
+          str(diffs[:3]))
     # The 51st group.
     total = db.sql("SELECT count(*) AS n FROM saved_groups")[0]["n"]
     ours = db.sql("SELECT count(*) AS n FROM saved_groups WHERE lower(name) LIKE %s", PREFIX + "%")[0]["n"]

@@ -241,7 +241,7 @@ class TransactionExtraction(BaseModel):
     reasoning: Optional[str] = None
     # "move": money moved between two of the person's own accounts (type and categories are then ""). The ids are the
     # accounts the AI named, when they match one of theirs; always null in a family book, which never lists accounts.
-    kind: str = "entry"
+    kind: _Literal["entry", "move"] = "entry"
     account_id: Optional[str] = None
     to_account_id: Optional[str] = None
 

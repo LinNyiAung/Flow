@@ -1206,9 +1206,77 @@ def section_logs():
         locked = len(_alogs(admin_email=lock_email, action="admin_locked_out"))
         r6 = c.post("/api/admin/login", json={"email": lock_email, "password": "bad-pass-1"})
         total = db.sql("SELECT count(*) AS n FROM admin_action_logs WHERE admin_email = %s", lock_email)[0]["n"]
-        check(codes == [401] * n and failed == n and locked == 1 and r6.status_code == 429 and total == n + 1,
-              "logs: the lockout is logged once and a refused attempt adds no row",
+        # (Small-leftovers MU-1: only the first failure of an (email, IP) pair per window gets a row, so the n failures
+        # write one failed row + the lockout row; before, this asserted failed == n and total == n + 1.)
+        check(codes == [401] * n and failed == 1 and locked == 1 and r6.status_code == 429 and total == 2,
+              "logs: the lockout is logged once, failures of one pair are capped, a refused attempt adds no row",
               f"{codes} failed {failed} locked {locked} 6th {r6.status_code} total {total}")
+        lrow = _alogs(admin_email=lock_email, action="admin_locked_out")[0]
+        check(f"{n - 1} more" in (lrow["details"] or "") and "bad-pass-1" not in (lrow["details"] or ""),
+              "logs: the lockout row counts the failures that were not written", str(lrow["details"]))
+        # the policy itself, per (email, IP): a different IP of the same address still logs; lockout at the same attempt
+        k1, k2 = (f"{PREFIX}cap-{uuid.uuid4().hex[:8]}@example.com", "10.1.1.1"), None
+        k2 = (k1[0], "10.1.1.2")
+        outs = [admin_routes._admin_record_failure(k1) for _ in range(n)]
+        other = admin_routes._admin_record_failure(k2)
+        check([o.log_row for o in outs] == [True] + [False] * (n - 1) and [o.locked_now for o in outs] == [False] * (n - 1) + [True]
+              and outs[-1].lock_unlogged == n - 1,
+              "logs: one pair writes one failed row per window and still locks at the same attempt",
+              str(outs))
+        check(other.log_row and not other.locked_now and admin_routes._admin_is_locked(k1) and not admin_routes._admin_is_locked(k2),
+              "logs: a different IP of the same address still logs and is not locked", str(other))
+        admin_routes._admin_clear_failures(k1)
+        admin_routes._admin_clear_failures(k2)
+
+        # Fix round 1 (I-1): failures no row reported are carried, not lost. A fake clock rolls the window.
+        import time as _time
+        real, clock = _time.monotonic, [1000.0]
+        _time.monotonic = lambda: clock[0]
+        try:
+            k3 = (f"{PREFIX}roll-{uuid.uuid4().hex[:8]}@example.com", "10.2.2.2")
+            seen = []
+            for at in (0, 300, 600, 901):  # below the lockout threshold; the 4th is in a new window
+                clock[0] = 1000.0 + at
+                seen.append(admin_routes._admin_record_failure(k3))
+            check([o.log_row for o in seen] == [True, False, False, True] and seen[3].carried == 2
+                  and not any(o.locked_now for o in seen),
+                  "logs: a window that rolls over without a lockout hands its unwritten failures to the next failed row",
+                  str(seen))
+            clock[0] = 1000.0 + 905  # the carried count was reported once: the next failures do not repeat it
+            nxt = admin_routes._admin_record_failure(k3)
+            clock[0] = 1000.0 + 1900  # next window again: only the one suppressed at 905 is carried
+            later = admin_routes._admin_record_failure(k3)
+            check(not nxt.log_row and later.log_row and later.carried == 1,
+                  "logs: a count is reported once, then starts again from zero", f"{nxt} {later}")
+            # a lockout that follows reports exactly the failures not yet reported (no earlier ones counted twice)
+            k4 = (f"{PREFIX}roll2-{uuid.uuid4().hex[:8]}@example.com", "10.3.3.3")
+            outs4 = []
+            for at in (0, 100, 200, 300, 901, 950):
+                clock[0] = 1000.0 + at
+                outs4.append(admin_routes._admin_record_failure(k4))
+            lock = [o for o in outs4 if o.locked_now]
+            check(len(lock) == 1 and outs4[4].carried == 3 and lock[0].lock_unlogged == 1,
+                  "logs: a lockout row counts only the failures nobody reported yet", str(outs4))
+            # a good sign-in reports the pending count
+            k5 = (f"{PREFIX}roll3-{uuid.uuid4().hex[:8]}@example.com", "10.4.4.4")
+            for at in (0, 10, 20):
+                clock[0] = 1000.0 + at
+                admin_routes._admin_record_failure(k5)
+            check(admin_routes._admin_clear_failures(k5) == 2 and admin_routes._admin_clear_failures(k5) == 0,
+                  "logs: a good sign-in takes the pending count once")
+            for k in (k3, k4):
+                admin_routes._admin_clear_failures(k)
+        finally:
+            _time.monotonic = real
+        # and over HTTP: wrong, wrong, wrong, then right -> the sign-in row carries the 2 unwritten failures
+        m_email = db.sql("SELECT email FROM admins WHERE id = %s", mid)[0]["email"]
+        for _ in range(3):
+            c.post("/api/admin/login", json={"email": m_email, "password": "bad-pass-2"})
+        r = c.post("/api/admin/login", json={"email": m_email, "password": "ua-admin-pass-1"})
+        rows = _alogs(admin_email=m_email, action="admin_login")
+        check(r.status_code == 200 and len(_alogs(admin_email=m_email, action="admin_login_failed")) == 1
+              and "2 failed sign-ins before this one" in (rows[-1]["details"] or ""),
+              "logs: a good sign-in after unwritten failures says how many", str(rows[-1]["details"]))
 
         # feedback
         p = _person(c, made_users, "fb")

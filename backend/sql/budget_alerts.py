@@ -16,6 +16,11 @@ async def claim(budget_id: str, line: str, level: int) -> bool:
     return await execute(stmt) > 0
 
 
+async def release(budget_id: str, line: str, level: int) -> None:
+    """Forget one alert (this level of this line only), so it can be claimed and sent again."""
+    await execute(delete(al).where(al.c.budget_id == budget_id, al.c.line == line, al.c.level == level))
+
+
 async def clear(budget_id: str, lines: Sequence[str]) -> None:
     """Forget the alerts of these lines ('' is the whole budget), so they can be sent again."""
     if lines:

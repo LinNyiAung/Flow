@@ -192,7 +192,8 @@ async def set_balance(user: dict, account_id: str, balance: float,
                       background_tasks: BackgroundTasks) -> Tuple[Book, Dict[str, Any], Optional[Dict[str, Any]]]:
     """Make the account's balance `balance` by writing the difference as a correction entry (an outflow when the app
     showed too much, an inflow when too little; none when equal). Own account, or the family wallet when the family
-    is writable for the caller. Returns the book, the account doc and the entry (None when nothing changed)."""
+    is writable for the caller. An archived account may be corrected too (to empty it). Returns the book, the account
+    doc and the entry (None when nothing changed)."""
     account, book = await _reachable(user, account_id)
     if book.is_family:
         require_writable(book)
@@ -231,9 +232,13 @@ def encode_cursor(doc: Dict[str, Any]) -> str:
 def _decode_cursor(user: dict, cursor: str) -> Tuple[datetime, datetime, str]:
     try:
         day, created, entry_id = json.loads(base64.urlsafe_b64decode(cursor.encode()))
-        return datetime.fromisoformat(day), datetime.fromisoformat(created), str(entry_id)
+        day, created = datetime.fromisoformat(day), datetime.fromisoformat(created)
     except (ValueError, TypeError):
         refuse(user, 422, "account_cursor_invalid")
+    # The date column is a naive wall clock and created_at is timestamptz: anything else would fail in the driver.
+    if day.tzinfo is not None or created.tzinfo is None:
+        refuse(user, 422, "account_cursor_invalid")
+    return day, created, str(entry_id)
 
 
 async def history(user: dict, account_id: str, limit: int,

@@ -214,8 +214,19 @@ async def list_logs(skip: int, limit: int, admin_email: Optional[str] = None, ac
     return rows_to_docs(await fetch_all(stmt))
 
 
+async def _distinct_actions() -> List[Dict[str, Any]]:
+    """Every distinct action in the log, in order: the same rows as SELECT DISTINCT action ... ORDER BY action, found by
+    hopping from one action to the next on the (action, timestamp) index instead of reading every row."""
+    log = admin_action_logs.alias("log")
+    first = select(func.min(admin_action_logs.c.action).label("action")).cte("actions", recursive=True)
+    next_one = select(select(func.min(log.c.action)).where(log.c.action > first.c.action).scalar_subquery()
+                      ).where(first.c.action.is_not(None))
+    actions = first.union_all(next_one)
+    return await fetch_all(select(actions.c.action).where(actions.c.action.is_not(None)).order_by(actions.c.action))
+
+
 async def log_filter_choices() -> Dict[str, List[str]]:
-    actions = await fetch_all(select(admin_action_logs.c.action).distinct().order_by(admin_action_logs.c.action))
+    actions = await _distinct_actions()
     # Real admins, plus "system" (the hourly purge logs with admin_id null): the address of a failed sign-in by nobody
     # (admin_id null, any other e-mail) stays out of the dropdown.
     emails = await fetch_all(select(func.lower(admin_action_logs.c.admin_email).label("email")).distinct()

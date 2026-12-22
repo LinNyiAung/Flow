@@ -17,6 +17,7 @@ Sections:
 """
 import os
 import sys
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -188,17 +189,25 @@ def _lines(body):
             for x in (body or {}).get("category_budgets") or []]
 
 
+def _som(book):
+    """Midnight (UTC-marked) of the first of the month on the book's own calendar: the server decides active/upcoming on
+    the book's day, which near a month boundary is not the test machine's day."""
+    from tz_utils import local_today, zone_for
+    rows = db.sql("SELECT u.timezone FROM books b JOIN users u ON u.id = b.person_id WHERE b.id = %s", book)
+    first = local_today(zone_for(rows[0]["timezone"] if rows else None)).replace(day=1)
+    return datetime(first.year, first.month, 1, tzinfo=UTC)
+
+
 def section_api():
     import httpx
 
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:8]
     made = []
-    som = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     def create(lines, total=150, name="BC"):
         return c.post("/api/budgets", headers=P["h"], json={
-            "name": name, "period": "monthly", "start_date": som.isoformat(), "currency": "usd",
+            "name": name, "period": "monthly", "start_date": _som(P["book"]).isoformat(), "currency": "usd",
             "total_budget": total, "category_budgets": lines})
 
     try:
@@ -277,7 +286,7 @@ def _put_returns_each_lines_spent(c, create, P):
     # Entries (SQL): Groceries 120 and Restaurants 30. The main line (all of Food) counts 150, the sub line 120.
     acct = c.post("/api/accounts", headers=P["h"],
                   json={"name": "BC cash", "kind": "cash", "currency": "usd", "opening_balance": 0}).json()["id"]
-    when = datetime.now(UTC).replace(day=2, hour=12, minute=0, second=0, microsecond=0, tzinfo=None)
+    when = _som(P["book"]).replace(day=2, hour=12, tzinfo=None)  # the budget's month: the book's, not UTC's
     for key, amount in ((K_SUB1, 120), ("outflow:food_daily_living/restaurants", 30)):
         db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id) "
                "VALUES (%s, %s, 'outflow', (SELECT id FROM categories WHERE key = %s), %s, 'usd', %s, %s)",
@@ -308,8 +317,6 @@ def section_parity():
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:8]
     made = []
-    now = datetime.now(UTC)
-    som = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     other1, other2 = "Restaurants", "Taxi"  # another seeded sub of MAIN1 / MAIN2
     lines = [{"main_category": MAIN1, "sub_category": None, "allocated_amount": 300},
              {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100},
@@ -320,11 +327,13 @@ def section_parity():
         P = _register(c, tag, made, "Parity")
         if P is None:
             return
+        som = _som(P["book"])
 
         def tx(main, sub, amount):
             r = c.post("/api/transactions", headers=P["h"], json={
                 "type": "outflow", "main_category": main, "sub_category": sub, "amount": amount, "currency": "usd",
-                "date": now.isoformat(), "description": "bc parity"})
+                "date": som.replace(hour=12, tzinfo=None).isoformat(),  # the budget's month: the book's, not UTC's
+                "description": "bc parity"})
             check(r.status_code == 200, f"parity: outflow {main}/{sub} {amount} is added", (r.status_code, r.text[:200]))
 
         name = "BC parity"
@@ -370,9 +379,16 @@ def section_parity():
         label = f"'{MAIN1} - {SUB1}'"
         from notification_service import translate
         want_msg = translate("budget_exceeded_msg", "en", label=label, budget_name=name)
-        notes = db.sql("SELECT message FROM notifications WHERE budget_id = %s AND type = 'budget_exceeded' "
-                       "ORDER BY created_at DESC", bid)
-        msg = notes[0]["message"] if notes else None
+        # The entry POST queues a background check and /refresh runs one too: whichever claims the alert first sends,
+        # and the other returns at once, so the notice can land a moment after /refresh answers. Poll, bounded.
+        msg = None
+        for _ in range(100):  # up to 10 s; a notice that never arrives still fails the check below
+            notes = db.sql("SELECT message FROM notifications WHERE budget_id = %s AND type = 'budget_exceeded' "
+                           "ORDER BY created_at DESC", bid)
+            msg = notes[0]["message"] if notes else None
+            if msg is not None:
+                break
+            time.sleep(0.1)
         check(msg is not None and label in msg and msg == want_msg,
               "sub alert text: the sub line's exceeded notice names it 'Main - Sub', in today's exact text",
               (msg, want_msg))
@@ -504,7 +520,7 @@ def _rollover_keeps_sub(c, P):
 
     # A last-month parent, created with auto-create off (so the server never rolls it over itself), then switched on
     # and completed in the database; the auto-create runs in-process.
-    last = (datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)).replace(day=1)
+    last = (_som(P["book"]) - timedelta(days=1)).replace(day=1)
     lines = [{"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100},
              {"main_category": MAIN1, "sub_category": None, "allocated_amount": 300},
              {"main_category": MAIN2, "sub_category": SUB2, "allocated_amount": 50}]

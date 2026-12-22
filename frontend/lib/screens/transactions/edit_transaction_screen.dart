@@ -294,6 +294,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       if (key == '⌫') {
         if (_amountText.isNotEmpty) {
           _amountText = _amountText.substring(0, _amountText.length - 1);
+          // No dot is left behind in a currency without decimals (kyat),
+          // where an older amount may still carry some.
+          if (_selectedCurrency.decimals == 0 && _amountText.endsWith('.')) {
+            _amountText = _amountText.substring(0, _amountText.length - 1);
+          }
         }
       } else if (key == '.') {
         if (_selectedCurrency.decimals > 0 && !_amountText.contains('.')) {
@@ -343,19 +348,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     return s;
   }
 
-  /// A stored [amount] as typed text: the currency's decimals at least, two at
-  /// most, trailing zeros beyond the currency's decimals trimmed. Keeps the
-  /// value as it was saved (an older build allowed cents on kyat).
-  String _formatStoredAmount(double amount, Currency currency) {
-    var s = amount.toStringAsFixed(2);
-    var frac = s.length - s.indexOf('.') - 1;
-    while (frac > currency.decimals && s.endsWith('0')) {
-      s = s.substring(0, s.length - 1);
-      frac--;
-    }
-    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
-    return s;
-  }
+  String _formatStoredAmount(double amount, Currency currency) => formatStoredAmount(amount, currency);
 
   String _dateRowLabel() {
     return AppDates.full(context, _selectedDate);
@@ -594,7 +587,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       if (t.paidByMoveId != null && t.paidFromAccountId == null && t.addedBy != null) {
         return Padding(padding: const EdgeInsets.only(top: 14), child: PaidByLine(name: memberRefName(l, t.addedBy!, family)));
       }
-      if (!canChange || !_mayPickFamilyAccount()) return const SizedBox.shrink();
+      if (!canChange || !_mayPickFamilyAccount()) {
+        // Someone else's entry on the wallet: show where it was paid from.
+        if (t.paidFromAccountId == null && t.paidByMoveId == null) {
+          return Padding(padding: const EdgeInsets.only(top: 14), child: WalletLine(label: label));
+        }
+        return const SizedBox.shrink();
+      }
     }
     return Padding(
       padding: const EdgeInsets.only(top: 14),

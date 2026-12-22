@@ -90,8 +90,8 @@ const Tunables = ({ token, adminRole }) => {
       const data = await updateTunables(token, { values, version });
       setSettings(data.settings);
       setVersion(data.version);
-      // The save response can carry only the stored overrides (a blank currency left out); a fresh read returns the
-      // merged values, so a blank box shows the default it fell back to and nothing stays "unsaved".
+      // A fresh read returns the merged values (the server merges them into the save response too); if it fails the
+      // save response stays, so a blank box still shows the default it fell back to.
       try {
         const fresh = await getTunables(token);
         setSettings(fresh.settings);

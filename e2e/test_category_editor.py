@@ -742,9 +742,10 @@ def drafts():
     want = {**want, **cash_withdrawal}  # at head the database has every default, and Cash Withdrawal hidden
     with_transfer = {k: [dict(m) for m in v] for k, v in DEFAULT_TREE.items()}
     for type_ in with_transfer:
-        with_transfer[type_].append({"name_my": TRANSFER_MAIN_NAME_MY, "subs": [{"name_my": TRANSFER_SUB_NAME_MY}]})
+        with_transfer[type_].append({"name_my": TRANSFER_MAIN_NAME_MY, "subs": [{"name_my": TRANSFER_SUB_NAME_MY},
+                                                                       {"name_my": cd.OWN_MOVE_SUB_NAME_MY}]})
     problems = _rule_problems(with_transfer)
-    check(not problems, "drafts: the Myanmar drafts follow the name rules (with the transfer categories)", problems)
+    check(not problems, "drafts: the Myanmar drafts follow the name rules (with the transfer categories and the own-move sub)", problems)
     doc_path = os.path.join(ROOT, "docs", "category-names-my-review.md")
     doc = open(doc_path, encoding="utf-8").read() if os.path.exists(doc_path) else ""
     rows = {}

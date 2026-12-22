@@ -38,13 +38,9 @@ def _sum_if(condition, column):
     return func.coalesce(func.sum(case((condition, column), else_=0)), 0)
 
 
-_ID_LISTS = ("user_ids", "book_ids")
-
-
 def _f(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Decimal sums -> float; NULL sums -> 0; NULL id lists (no rows matched the aggregate's filter) -> []."""
-    return {k: (list(v or []) if k in _ID_LISTS else
-                float(v) if hasattr(v, "is_finite") else (0 if v is None and k not in ("user_id", "book_id") else v))
+    """Decimal sums -> float; NULL sums -> 0."""
+    return {k: (float(v) if hasattr(v, "is_finite") else (0 if v is None and k not in ("user_id", "book_id") else v))
             for k, v in row.items()}
 
 
@@ -212,15 +208,32 @@ async def book_detail(book_id: str, feature_type: Optional[str] = None, limit: i
     return await _detail(and_(c.book_id == book_id, c.user_id.is_(None)), feature_type, limit)
 
 
+def _unique_people():
+    return func.count(distinct(c.user_id))  # NULL (a book's own or a deleted family's spend) is not counted
+
+
+def _unique_books():
+    return func.count(distinct(c.book_id)).filter(c.user_id.is_(None), c.book_id.is_not(None))
+
+
 async def feature_stats(features: Iterable[str], start: Optional[datetime], end: Optional[datetime]) -> List[Dict[str, Any]]:
-    """Per feature type: requests, tokens, cost, the distinct people (user_ids) and the distinct family books whose own
-    spend it was (book_ids). A deleted family's rows count in the totals but in neither list."""
+    """Per feature type: requests, tokens, cost, how many distinct people (unique_users) and distinct family books whose
+    own spend it was (unique_books). A deleted family's rows count in the totals but in neither."""
     stmt = _window(select(
         c.feature_type,
         func.count().label("total_requests"),
         func.coalesce(func.sum(c.total_tokens), 0).label("total_tokens"),
         func.coalesce(func.sum(c.estimated_cost_usd), 0).label("total_cost"),
-        func.array_agg(distinct(c.user_id)).filter(c.user_id.is_not(None)).label("user_ids"),
-        func.array_agg(distinct(c.book_id)).filter(c.user_id.is_(None), c.book_id.is_not(None)).label("book_ids"),
+        _unique_people().label("unique_users"),
+        _unique_books().label("unique_books"),
     ).where(c.feature_type.in_(list(features))), start, end).group_by(c.feature_type)
     return [_f(r) for r in await fetch_all(stmt)]
+
+
+async def feature_unique_totals(features: Iterable[str], start: Optional[datetime],
+                                end: Optional[datetime]) -> Dict[str, int]:
+    """{unique_users, unique_books}: the distinct people and distinct family books over all of `features` together (a
+    person who used two features counts once)."""
+    row = await fetch_one(_window(select(_unique_people().label("unique_users"), _unique_books().label("unique_books"))
+                                  .where(c.feature_type.in_(list(features))), start, end))
+    return {"unique_users": int(row["unique_users"]), "unique_books": int(row["unique_books"])}

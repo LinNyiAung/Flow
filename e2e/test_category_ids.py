@@ -842,12 +842,17 @@ def section_extraction():
 
 
 # --------------------------------------------------------------------------------------------------------- budgets
-def _som():
-    return datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+def _som(user):
+    """Midnight of the first of the month on the user's book's own calendar (the server decides active/upcoming on the
+    book's day, which near a month boundary is not the test machine's day)."""
+    from tz_utils import local_today, zone_for
+    rows = db.sql("SELECT u.timezone FROM books b JOIN users u ON u.id = b.person_id WHERE b.id = %s", user["book"])
+    first = local_today(zone_for(rows[0]["timezone"] if rows else None)).replace(day=1)
+    return datetime(first.year, first.month, 1)
 
 
 def _post_budget(c, user, lines, total=1000, name="CI budget", start=None, **extra):
-    body = {"name": name, "period": "monthly", "start_date": (start or _som()).isoformat(), "currency": "usd",
+    body = {"name": name, "period": "monthly", "start_date": (start or _som(user)).isoformat(), "currency": "usd",
             "total_budget": total, "category_budgets": lines} | extra
     return c.post("/api/budgets", headers=user["h"], json=body)
 
@@ -1084,7 +1089,7 @@ def section_budgets():
             renamed.clear()
 
         # ---- rollover copies line ids to the next budget (also after the main is renamed)
-        last = (_som() - timedelta(days=1)).replace(day=1)
+        last = (_som(u) - timedelta(days=1)).replace(day=1)
         r = _post_budget(c, u, [
             {"category_id": food["id"], "allocated_amount": 300}, {"category_id": groc["id"], "allocated_amount": 100},
             {"category_id": fuel["id"], "allocated_amount": 50}], total=350, name="CI roll", start=last)

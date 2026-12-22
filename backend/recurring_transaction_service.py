@@ -320,10 +320,13 @@ async def _process_repeat(
                         await families_db.set_beneficiaries(new_id, for_whom)
         except currency_list.CurrencyNotAvailable:
             # The currency is switched off and the repeat has no account left in it to put a copy on (no new account
-            # is opened in a switched-off currency). Skip this copy; the repeat stays active and the run goes on.
+            # is opened in a switched-off currency). Make no copy and leave the pointer: the copies are made once an
+            # account exists, unless the repeat reaches its end date in this run; then it is marked ended and those
+            # copies are not made. Every later date of this run would fail the same way, so stop here: one warning per
+            # repeat per run.
             logger.warning(f"Repeat {repeat['_id']}: no copy made, currency {repeat['currency']} is not available "
                            f"and the repeat has no usable account in it")
-            continue
+            break
         if inserted:
             created += 1
             last_new_id = new_id

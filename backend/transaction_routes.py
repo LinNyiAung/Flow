@@ -62,6 +62,15 @@ from finite_utils import finite_amount_or_none, is_finite_number
 logger = logging.getLogger(__name__)
 
 
+async def _isolated(func, *args, **kwargs):
+    """A background task that logs its failure instead of raising: Starlette stops a request's background tasks at the
+    first exception, so one failing check must not skip the ones queued after it."""
+    try:
+        await func(*args, **kwargs)
+    except Exception:
+        logger.exception("Background task %s failed", getattr(func, "__name__", func))
+
+
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 
 
@@ -127,8 +136,9 @@ async def _build_extraction(
     accounts: the person's usable (not archived) accounts in a personal book, [] when they have none; None in a family
     book, which lists no accounts: the result is then always an entry with no account, even when the model answered
     "move". allow_move=False (a receipt, which is always an entry) does the same for a personal book, keeping the
-    accounts so the one it was paid with is matched. In a personal book a "move" (money between two of their own accounts) has no type or category, and the
-    account names the model gave are matched to the accounts in the item's currency (null when none matches).
+    accounts so the one it was paid with is matched. In a personal book a "move" (money between two of their own
+    accounts) has no type or category, and the account names the model gave are matched to the accounts in the item's
+    currency (null when none matches).
     """
     if not isinstance(data, dict):
         return None
@@ -697,7 +707,7 @@ def _not_a_move_leg(book: Book, transaction: dict, code: str = "move_not_editabl
 _ENTRY_LOCK_TRIES = 3  # how often a delete starts over when the bill's payment needs a lock it did not take
 
 
-def _money_locks(book: Book, payment: Optional[dict]):
+def _money_locks(book: Book, payment: Any):
     """The money lock(s) for changing an entry: its book's, and for a bill its caller paid from their own account also
     their personal book's (the payment's out-leg is there), all in one transaction."""
     if payment:
@@ -827,7 +837,7 @@ async def create_transaction(
             user_profile = None
 
         background_tasks.add_task(
-            check_large_transaction,
+            _isolated, check_large_transaction,
             book_id=book.id,
             transaction=new_transaction,
             user_spending_profile=user_profile
@@ -835,7 +845,7 @@ async def create_transaction(
     except Exception as e:
         print(f"Error checking large transaction: {e}")
 
-    background_tasks.add_task(budget_alerts.check_book, book.id, transaction_data.currency)
+    background_tasks.add_task(_isolated, budget_alerts.check_book, book.id, transaction_data.currency)
 
     return await _respond(book, new_transaction)
 
@@ -1052,8 +1062,8 @@ async def update_transaction(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
 
     # The alerts due in the new currency, and in the old one when it changed
-    for budget_currency in dict.fromkeys((new_currency, transaction.get("currency", "usd"))):
-        background_tasks.add_task(budget_alerts.check_book, book.id, budget_currency)
+    # (one task: each currency is checked on its own, so a failure in the first doesn't skip the second)
+    background_tasks.add_task(budget_alerts.check_currencies, book.id, (new_currency, transaction.get("currency", "usd")))
 
     return await _respond(book, updated_transaction)
 

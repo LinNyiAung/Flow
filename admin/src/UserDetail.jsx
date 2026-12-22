@@ -514,7 +514,8 @@ const UserDetail = ({ token, user, adminRole, backLabel = 'Users', onClose, onLi
                   <Button size="sm" icon={Mail} onClick={actions.openEmail} className="mb-1">Correct sign-in email</Button>
                 </div>
               )}
-              <SelectField label="Default currency" value={profile.currency} onChange={(e) => profile.setCurrency(e.target.value)}>
+              <SelectField label="Default currency" value={profile.currency} onChange={(e) => profile.setCurrency(e.target.value)}
+                hint={profile.currencyLoadFailed ? "Couldn't load the currency list. Reload to change it." : undefined}>
                 {profile.currencyOptions.map((c) => (
                   <option key={c.code} value={c.code}>{currencyLabel(c)}</option>
                 ))}

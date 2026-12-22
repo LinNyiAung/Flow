@@ -454,11 +454,15 @@ async def update_budget(
             update_data["auto_create_with_ai"] = budget_data.auto_create_with_ai
 
         # A changed limit (a line's, or the total) re-arms its 80%/100% alerts; this is before the new lines are written
-        await budget_alerts.reset_for_edit(
-            budget_id, budget["category_budgets"], update_data.get("category_budgets", budget["category_budgets"]),
-            budget["total_budget"], update_data.get("total_budget", budget["total_budget"]))
-
-        await budgets_db.update_budget(budget_id, update_data, book_id=book.id)
+        # and the clearing and the write are one transaction under the budget's row lock, shared with the alert check
+        async with db_transaction():
+            if not await budgets_db.lock_budget(budget_id):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found")
+            current = await budgets_db.get_budget(budget_id, book.id) or budget  # as it is under the lock
+            await budget_alerts.reset_for_edit(
+                budget_id, current["category_budgets"], update_data.get("category_budgets", current["category_budgets"]),
+                current["total_budget"], update_data.get("total_budget", current["total_budget"]))
+            await budgets_db.update_budget(budget_id, update_data, book_id=book.id)
 
         # A new or lowered limit may make an alert due; the edit is saved, so a failure here is only logged
         try:

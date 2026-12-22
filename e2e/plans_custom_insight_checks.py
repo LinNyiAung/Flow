@@ -23,6 +23,13 @@ BASE = "http://127.0.0.1:8765"
 BEFORE_CUSTOM = "a7d3e5c91f20"  # the revision this feature's migration revises
 
 
+def _stuck_now():
+    """A `now` 25 minutes ahead, for fail_stuck_reports(now=...): the report rows keep their real created_at, so the
+    stub server's own 5-minute sweeper (which uses the real clock) never sees them as stuck and cannot sweep them
+    before the test's sweep does. Passing the row itself back-dated 25 minutes raced with that sweeper."""
+    return datetime.now(UTC) + timedelta(minutes=25)
+
+
 # ---------------------------------------------------------------- migration
 def migration_checks(t):
     check = t.check
@@ -812,7 +819,7 @@ async def generation_checks(t, h):
         check(h.set_plan(uid, "pro"), "generation_setup: back on Pro")
 
         # ---- cancelled: left pending for the sweeper
-        await cis.fail_stuck_reports()  # stuck rows left by earlier runs, so the counts below are exact
+        await cis.fail_stuck_reports(now=_stuck_now())  # every pending row left by earlier checks or runs, so the counts below are exact
         h.set_used(uid, 0)
         rid5 = await pending(preset="budgets_goals")
         entered = asyncio.Event()
@@ -834,9 +841,7 @@ async def generation_checks(t, h):
               "run_report_cancelled_left_pending: cancellation is re-raised, the row stays pending, nothing given back")
 
         # ---- the sweeper fails it; a late run_report changes nothing
-        with t.connect() as conn:
-            conn.execute("UPDATE custom_insights SET created_at = now() - interval '25 minutes' WHERE id = %s", (rid5,))
-        swept = await cis.fail_stuck_reports()
+        swept = await cis.fail_stuck_reports(now=_stuck_now())
         got = await ci.get(rid5, None)
         check(swept == 1 and h.used(uid) == 0 and got["status"] == "failed"
               and [n["type"] for n in notes_for(uid, rid5)] == ["custom_insight_failed"],
@@ -859,9 +864,7 @@ async def generation_checks(t, h):
         cis.run_insight_model = slow
         task = cis.start_report(rid6)
         await asyncio.wait_for(entered.wait(), 30)
-        with t.connect() as conn:
-            conn.execute("UPDATE custom_insights SET created_at = now() - interval '25 minutes' WHERE id = %s", (rid6,))
-        swept = await cis.fail_stuck_reports()
+        swept = await cis.fail_stuck_reports(now=_stuck_now())
         release.set()
         late = await asyncio.wait_for(task, 30)
         cis.run_insight_model = real_model
@@ -869,7 +872,7 @@ async def generation_checks(t, h):
               and [n["type"] for n in notes_for(uid, rid6)] == ["custom_insight_failed"],
               "sweeper_race_late_answer_dropped: the answer arriving after the sweep is dropped; given back and notified once",
               (swept, late, h.used(uid), notes_for(uid, rid6)))
-        check(await cis.fail_stuck_reports() == 0, "sweeper_idempotent")
+        check(await cis.fail_stuck_reports(now=_stuck_now()) == 0, "sweeper_idempotent: sweeping again takes nothing (failed rows are not failed twice)")
 
         # ---- the sweeper keeps going when one row's follow-up fails
         uid2, _ = h.register("gen2")
@@ -877,8 +880,6 @@ async def generation_checks(t, h):
         h.set_used(uid, 0)
         h.set_used(uid2, 0)
         stuck = [await pending(preset="where_to_save"), await pending(preset="where_to_save", owner=uid2)]
-        with t.connect() as conn:
-            conn.execute("UPDATE custom_insights SET created_at = now() - interval '25 minutes' WHERE id = ANY(%s)", (stuck,))
         real_notify, broken = cis.notify_custom_insight_failed, []
 
         async def notify_once_broken(*a, **k):
@@ -888,7 +889,7 @@ async def generation_checks(t, h):
             return await real_notify(*a, **k)
         cis.notify_custom_insight_failed = notify_once_broken
         try:
-            swept = await cis.fail_stuck_reports()
+            swept = await cis.fail_stuck_reports(now=_stuck_now())
         except Exception as exc:  # noqa: BLE001
             swept = repr(exc)
         finally:
@@ -905,10 +906,9 @@ async def generation_checks(t, h):
         good = await pending(preset="where_to_save")
         bad = await pending(preset="where_to_save", owner=uid2)
         with t.connect() as conn:
-            conn.execute("UPDATE custom_insights SET created_at = now() - interval '25 minutes' WHERE id = ANY(%s)", ([good, bad],))
             conn.execute("""UPDATE custom_insights SET counter_keys = '[["insight_custom", "month", "not-a-day"]]' WHERE id = %s""", (bad,))
         h.set_used(uid2, 1)
-        swept = await cis.fail_stuck_reports()
+        swept = await cis.fail_stuck_reports(now=_stuck_now())
         statuses = [(await ci.get(r, None))["status"] for r in (good, bad)]
         check(swept == 2 and statuses == ["failed", "failed"] and h.used(uid) == 0 and h.used(uid2) == 1
               and [len(notes_for(uid, good)), len(notes_for(uid2, bad))] == [1, 1],
@@ -936,12 +936,10 @@ async def generation_checks(t, h):
               and not notes_for(uid, rid7),
               "finish_and_give_back_atomic: stopped while giving back, the refused status is rolled back too: the row "
               "is still pending, still counted, not notified", (stop, (await ci.get(rid7, None))["status"], h.used(uid)))
-        await cis.fail_stuck_reports()  # nothing else stuck, so the counts below are exact
-        with t.connect() as conn:
-            conn.execute("UPDATE custom_insights SET created_at = now() - interval '25 minutes' WHERE id = %s", (rid7,))
+        await cis.fail_stuck_reports()  # real clock: the fresh pending rid7 must not be swept before it is stuck (the pre-sweep above clears the rest)
         plans_db.decrement_counters = stopped
         try:
-            await cis.fail_stuck_reports()
+            await cis.fail_stuck_reports(now=_stuck_now())
             stop = "returned"
         except asyncio.CancelledError:
             stop = "cancelled"
@@ -951,7 +949,7 @@ async def generation_checks(t, h):
               and not notes_for(uid, rid7),
               "sweeper_fail_and_give_back_atomic: stopped while giving back, the sweep is rolled back: still pending, "
               "still counted, not notified", (stop, (await ci.get(rid7, None))["status"], h.used(uid)))
-        swept = await cis.fail_stuck_reports()
+        swept = await cis.fail_stuck_reports(now=_stuck_now())
         check(swept == 1 and (await ci.get(rid7, None))["status"] == "failed" and h.used(uid) == 0
               and [n["type"] for n in notes_for(uid, rid7)] == ["custom_insight_failed"],
               "sweeper_after_stop_gives_back_once: the next sweep fails it, gives the use back and notifies once",

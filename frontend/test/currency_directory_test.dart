@@ -56,7 +56,9 @@ void main() {
   test('refresh brings the new list, keeps a saved copy and formats by decimals', () async {
     CurrencyDirectory.loader = () async => _four();
     var bumps = 0;
-    CurrencyDirectory.changes.addListener(() => bumps++);
+    void listener() => bumps++;
+    CurrencyDirectory.changes.addListener(listener);
+    addTearDown(() => CurrencyDirectory.changes.removeListener(listener));
     await CurrencyDirectory.refresh();
 
     expect(CurrencyDirectory.all.length, 4);

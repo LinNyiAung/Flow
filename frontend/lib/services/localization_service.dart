@@ -798,6 +798,7 @@ class AppLocalizations {
       'repeatNowStopped': 'Repeat stopped',
       'repeatUpdated': 'Repeat updated',
       'repeatSeeEntries': 'Entries it made',
+      'repeatCopiesOf': 'Copies of {name}',
       'doneLabel': 'Done',
       'offLabel': 'Off',
       'egExchangeRateHint': 'e.g., 3000',
@@ -1445,6 +1446,7 @@ class AppLocalizations {
       'signupsClosedTitle': 'Sign-ups are closed for now',
       'accountsTitle': 'Accounts',
       'accountsEmpty': 'No accounts yet. Add your cash, wallets or bank accounts to see what each holds.',
+      'accountsReloadFailed': 'Could not refresh your accounts. The figures shown may be out of date.',
       'accountAdd': 'Add account',
       'accountEdit': 'Edit account',
       'accountName': 'Account name',
@@ -1483,6 +1485,7 @@ class AppLocalizations {
       'moveNeedsAccounts': 'Add an account first to move money.',
       'voiceMoveChooseAccounts': 'Choose both accounts for each money move, or untick it, before saving.',
       'voiceMoveNeedsTwoAccounts': 'Moving money needs two accounts in the same currency. Untick the move to save the rest.',
+      'voiceMoveAccountsLoadFailed': "Couldn't load your accounts.",
     },
     'my': {
       // Home Screen
@@ -2177,6 +2180,7 @@ class AppLocalizations {
       'repeatNowStopped': 'ထပ်တလဲလဲကို ရပ်လိုက်ပါပြီ',
       'repeatUpdated': 'ထပ်တလဲလဲကို ပြင်ပြီးပါပြီ',
       'repeatSeeEntries': 'ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
+      'repeatCopiesOf': '"{name}" မှ ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
       'doneLabel': 'ပြီးပါပြီ',
       'offLabel': 'ပိတ်ထားသည်',
       'egExchangeRateHint': 'ဥပမာ၊ ၃၀၀၀',
@@ -2827,6 +2831,7 @@ class AppLocalizations {
       'signupsClosedTitle': 'အကောင့်သစ်ဖွင့်ခြင်းကို ယာယီရပ်ထားပါသည်',
       'accountsTitle': 'အကောင့်များ',
       'accountsEmpty': 'အကောင့် မရှိသေးပါ။ ကိုယ့်ငွေသား၊ ပိုက်ဆံအိတ်၊ ဘဏ်အကောင့်တွေကို ထည့်ပြီး တစ်ခုချင်း ဘယ်လောက်ရှိလဲ ကြည့်နိုင်ပါတယ်။',
+      'accountsReloadFailed': 'အကောင့်တွေကို ပြန်လည်မရယူနိုင်ပါ။ ပြထားတဲ့ ပမာဏတွေ အဟောင်း ဖြစ်နေနိုင်ပါတယ်။',
       'accountAdd': 'အကောင့်ထည့်ရန်',
       'accountEdit': 'အကောင့်ပြင်ရန်',
       'accountName': 'အကောင့်အမည်',
@@ -2865,6 +2870,7 @@ class AppLocalizations {
       'moveNeedsAccounts': 'ငွေရွှေ့ရန် အကောင့်တစ်ခု အရင်ထည့်ပါ။',
       'voiceMoveChooseAccounts': 'ငွေရွှေ့မှုတစ်ခုချင်းစီအတွက် အကောင့်နှစ်ခုလုံးကို ရွေးပါ၊ ဒါမှမဟုတ် အမှန်ခြစ်ကို ဖြုတ်ပြီးမှ သိမ်းပါ။',
       'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
+      'voiceMoveAccountsLoadFailed': 'အကောင့်တွေကို မရယူနိုင်ပါ။',
     }
   };
 
@@ -3253,6 +3259,7 @@ class AppLocalizations {
   String get signupsClosedTitle => translate('signupsClosedTitle');
   String get accountsTitle => translate('accountsTitle');
   String get accountsEmpty => translate('accountsEmpty');
+  String get accountsReloadFailed => translate('accountsReloadFailed');
   String get accountAdd => translate('accountAdd');
   String get accountEdit => translate('accountEdit');
   String get accountName => translate('accountName');
@@ -3640,6 +3647,7 @@ class AppLocalizations {
   String get repeatNowStopped => translate('repeatNowStopped');
   String get repeatUpdated => translate('repeatUpdated');
   String get repeatSeeEntries => translate('repeatSeeEntries');
+  String repeatCopiesOf(String name) => translate('repeatCopiesOf').replaceAll('{name}', name);
   String get doneLabel => translate('doneLabel');
   String get offLabel => translate('offLabel');
   String get egExchangeRateHint => translate('egExchangeRateHint');
@@ -4390,6 +4398,7 @@ class AppLocalizations {
   String get moveNeedsAccounts => translate('moveNeedsAccounts');
   String get voiceMoveChooseAccounts => translate('voiceMoveChooseAccounts');
   String get voiceMoveNeedsTwoAccounts => translate('voiceMoveNeedsTwoAccounts');
+  String get voiceMoveAccountsLoadFailed => translate('voiceMoveAccountsLoadFailed');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

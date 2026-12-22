@@ -114,8 +114,16 @@ def _line(resp, category_key):
     return next((x for x in resp["category_budgets"] if x["category_id"] == cid), None)
 
 
+def _som(book):
+    """The first of the month on the book's own calendar (the server decides active/upcoming on the book's day, which
+    near a month boundary is not the test machine's day)."""
+    from tz_utils import local_today, zone_for
+    rows = db.sql("SELECT u.timezone FROM books b JOIN users u ON u.id = b.person_id WHERE b.id = %s", book)
+    return local_today(zone_for(rows[0]["timezone"] if rows else None)).replace(day=1)
+
+
 def _create(c, u, lines, total, name="Figures", currency="usd"):
-    som = datetime.now().replace(day=1).date()
+    som = _som(u["book"])
     body = {"name": name, "period": "monthly", "start_date": som.isoformat(), "currency": currency,
             "total_budget": total, "category_budgets": lines}
     return c.post("/api/budgets", headers=u["h"], json=body)
@@ -130,7 +138,7 @@ def section_read_figures():
         usd1, usd2, mmk = _account(c, u, "usd", "U1"), _account(c, u, "usd", "U2"), _account(c, u, "mmk", "M1")
         food, groc, transport = _cat(FOOD)["id"], _cat(GROC)["id"], _cat(TRANSPORT)["id"]
         # a move between own accounts, whose out leg (an outflow with move_id) must count for nothing
-        som = datetime.now().replace(day=1).date()
+        som = _som(u["book"])
         mid = datetime.combine(som + timedelta(days=1), time(12, 0))
         mv = c.post("/api/moves", headers=u["h"], json={"from_account_id": usd1, "to_account_id": usd2, "amount": 9,
                                                         "date": mid.isoformat()})
@@ -482,11 +490,196 @@ async def _alerts_async():
         n = await budget_alerts.check_book(u["book"])
         check(n == 0 and not _alert_rows(zero), "alerts: a K0 line with spending sends no percentage alert", n)
 
+        # ---- robustness: the edit lock, a failed send, one failing check not stopping the others
+        await _alerts_robustness(c, made, budget_alerts)
+
         # ---- the migration seeds the table from the stored percentages
         await _alerts_migration(c, made, budget_alerts)
     finally:
         _cleanup(made)
         await dispose_engine()
+
+
+async def _alerts_robustness(c, made, budget_alerts):
+    """BF-1 (a limit edit and the alert check share the budget's row lock), BF-2 (a send that fails releases its
+    claim), BF-6 (a failing budget or currency does not stop the rest)."""
+    from sqlalchemy import text
+    from sql import budgets as budgets_db
+    from sql.db import execute, transaction
+    groc = _cat(GROC)["id"]
+    label_groc = "Food & Daily Living - Groceries"
+
+    # ---- BF-1: an edit in flight (limit raised, not yet committed) holds the row; a check at that moment waits for it
+    # and then reads the new limit, so it sends nothing. Without the lock it would read the old limit and send.
+    u = _alert_person(c, made, "Lock")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Lock")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+    locked, release = asyncio.Event(), asyncio.Event()
+
+    async def edit_in_flight():
+        async with transaction():
+            await budgets_db.lock_budget(bid)
+            await execute(text("UPDATE budget_allocations SET allocated_amount = 1000 WHERE budget_id = :b").bindparams(b=bid))
+            locked.set()
+            await release.wait()
+
+    editing = asyncio.create_task(edit_in_flight())
+    await asyncio.wait_for(locked.wait(), 10)
+    checking = asyncio.create_task(budget_alerts.check_book(u["book"]))
+    await asyncio.sleep(1.0)
+    waiting = not checking.done()
+    release.set()
+    await editing
+    n = await checking
+    check(waiting, "alerts: lock: a check waits while a limit edit holds the budget's row")
+    check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 0 and not _alert_rows(bid),
+          "alerts: lock: and then reads the new limit (8.5%) and sends nothing", (n, _alert_rows(bid)))
+    # the real route, at the same moment as a check: each limit change re-arms the alert and the notice goes out
+    # exactly once per change (85 spent stays at 80% or more of every limit used: 85/101 .. 85/103)
+    u = _alert_person(c, made, "Lock2")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Lock2")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+    await budget_alerts.check_book(u["book"])
+    for round_, limit in enumerate((101, 102, 103), start=2):
+        put, n = await asyncio.gather(
+            asyncio.to_thread(c.put, f"/api/budgets/{bid}", headers=u["h"], json={
+                "category_budgets": [{"category_id": groc, "allocated_amount": limit}], "total_budget": 1000}),
+            budget_alerts.check_book(u["book"]))
+        await budget_alerts.check_book(u["book"])  # whatever the race left due
+        check(put.status_code == 200 and _notices(u["id"], bid, "budget_threshold") == round_,
+              f"alerts: lock: a PUT changing the limit to {limit} at the same moment as a check gives exactly one new "
+              f"notice (total {round_})", (put.status_code, n, _notices(u["id"], bid, "budget_threshold")))
+
+    # ---- BF-2: a send that fails leaves no claim; the next check sends the notice
+    u = _alert_person(c, made, "Fail")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Fail")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+    real_send = budget_alerts.send_budget_alert
+
+    async def boom(*a, **k):
+        raise RuntimeError("boom")
+    budget_alerts.send_budget_alert = boom
+    try:
+        n = await budget_alerts.check_book(u["book"])
+    finally:
+        budget_alerts.send_budget_alert = real_send
+    check(n == 0 and not _alert_rows(bid) and _notices(u["id"], bid, "budget_threshold") == 0,
+          "alerts: failed send: a send that raises sends nothing and leaves no claimed row", (n, _alert_rows(bid)))
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _notices(u["id"], bid, "budget_threshold", label_groc) == 1 and _alert_rows(bid) == {(groc, 80)},
+          "alerts: failed send: the next check sends the notice, once", (n, _alert_rows(bid)))
+
+    # ---- BF-2 (once per level): 80 sent, then the 100 send fails: the 80 claim stays, 80 never sends again, 100 retries
+    u = _alert_person(c, made, "Levels")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Levels")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    e85 = _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _alert_rows(bid) == {(groc, 80)}, "alerts: levels: 85% sends the 80 notice", (n, _alert_rows(bid)))
+    _entry(u["book"], u["acc"], GROC, 20, _noon(start))  # 105%
+    budget_alerts.send_budget_alert = boom
+    try:
+        n = await budget_alerts.check_book(u["book"])
+    finally:
+        budget_alerts.send_budget_alert = real_send
+    check(n == 0 and _alert_rows(bid) == {(groc, 80)},
+          "alerts: levels: the 100 send fails: only the 100 claim is released, the 80 row sent earlier stays",
+          (n, _alert_rows(bid)))
+    db.sql("DELETE FROM transactions WHERE id = %s", e85)  # drops to 20%... back up to 85 below
+    _entry(u["book"], u["acc"], GROC, 65, _noon(start))  # 85% again
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 0 and _notices(u["id"], bid, "budget_threshold") == 1,
+          "alerts: levels: back at 85% the 80 notice does not go out a second time", (n, _alert_rows(bid)))
+    _entry(u["book"], u["acc"], GROC, 20, _noon(start))  # 105% again
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _notices(u["id"], bid, "budget_exceeded") == 1 and _alert_rows(bid) == {(groc, 80), (groc, 100)},
+          "alerts: levels: the 100 notice retries and is sent once", (n, _alert_rows(bid)))
+
+    # ---- both levels claimed at once and the send fails: a release that fails for one level doesn't keep the other claimed
+    u = _alert_person(c, made, "Release")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Release")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    _entry(u["book"], u["acc"], GROC, 105, _noon(start))
+    real_release, released = budget_alerts.alerts_db.release, []
+
+    async def release_fails_first(budget_id, line, level):
+        released.append(level)
+        if len(released) == 1:
+            raise RuntimeError("boom")
+        await real_release(budget_id, line, level)
+    budget_alerts.send_budget_alert = boom
+    budget_alerts.alerts_db.release = release_fails_first
+    try:
+        n = await budget_alerts.check_book(u["book"])
+    finally:
+        budget_alerts.send_budget_alert = real_send
+        budget_alerts.alerts_db.release = real_release
+    check(n == 0 and _alert_rows(bid) == {(groc, 80)},
+          "alerts: release: the 80 release fails, the 100 claim is still released", (n, released, _alert_rows(bid)))
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _notices(u["id"], bid, "budget_exceeded") == 1 and _notices(u["id"], bid, "budget_threshold") == 0,
+          "alerts: release: the next check sends the 100 notice, once", (n, _alert_rows(bid)))
+
+    # ---- one failing background check cannot skip the one queued after it (transaction_routes._isolated)
+    import transaction_routes
+    ran = []
+
+    async def failing():
+        raise RuntimeError("boom")
+
+    async def after():
+        ran.append("after")
+    await transaction_routes._isolated(failing)
+    await transaction_routes._isolated(after)
+    check(ran == ["after"], "alerts: a failing background task is logged and swallowed (the next one still runs)", ran)
+
+    # ---- BF-6: one budget that fails to send does not stop the other budget of the book
+    u = _alert_person(c, made, "Two")
+    first = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Two A").json()["id"]
+    second = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Two B").json()["id"]
+    start = _som(u["book"])
+    _entry(u["book"], u["acc"], GROC, 85, _noon(start))
+
+    # the newest budget is checked first: that is the one that fails, so the older one shows it goes on
+    newest = db.sql("SELECT id FROM budgets WHERE book_id = %s ORDER BY created_at DESC, id LIMIT 1", u["book"])[0]["id"]
+    first, second = (second, first) if newest == second else (first, second)  # first: the failing (newest) one
+
+    async def boom_first(book_id, budget, level, label):
+        if budget["_id"] == first:
+            raise RuntimeError("boom")
+        return await real_send(book_id, budget, level, label)
+    budget_alerts.send_budget_alert = boom_first
+    try:
+        n = await budget_alerts.check_book(u["book"])
+    finally:
+        budget_alerts.send_budget_alert = real_send
+    check(n == 1 and _notices(u["id"], second, "budget_threshold") == 1 and not _alert_rows(first),
+          "alerts: one budget failing to send does not stop the next budget's notice (and its claim is released)",
+          (n, _alert_rows(first), _alert_rows(second)))
+
+    # ---- BF-6: check_currencies: the first currency's check raises, the second is still checked
+    u = _alert_person(c, made, "Cur")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Cur mmk", currency="mmk")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    _entry(u["book"], u["acc"], GROC, 85, _noon(start), currency="mmk")
+    real_check, seen = budget_alerts.check_book, []
+
+    async def flaky(book_id, currency=None):
+        seen.append(currency)
+        if currency == "usd":
+            raise RuntimeError("boom")
+        return await real_check(book_id, currency)
+    budget_alerts.check_book = flaky
+    try:
+        await budget_alerts.check_currencies(u["book"], ("usd", "mmk", "usd"))
+    finally:
+        budget_alerts.check_book = real_check
+    check(seen == ["usd", "mmk"] and _notices(u["id"], bid, "budget_threshold") == 1,
+          "alerts: check_currencies: the first currency raising does not skip the second (each once), whose notice is sent",
+          (seen, _notices(u["id"], bid, "budget_threshold")))
 
 
 async def _alerts_migration(c, made, budget_alerts):
@@ -712,6 +905,33 @@ async def _no_recount_async():
               "no_recount: started: a second run sends nothing more",
               (_notices(u["id"], sid, "budget_now_active"), _notices(u["id"], sid, "budget_threshold")))
 
+        # ---- the daily job carries on when its alert check fails (BF-10)
+        u = _alert_person(c, made, "Guard")
+        gid = f"bf-guard-{uuid.uuid4().hex[:6]}"
+        _window_budget(u["book"], gid, "Guard starts", today, today + timedelta(days=6), [(_cat(GROC)["id"], 100)],
+                       1000, status="upcoming", is_active=False, started_notified=False)
+        _entry(u["book"], u["acc"], GROC, 85, _noon(today))
+        import budget_alerts
+        real_check = budget_alerts.check_book
+
+        async def boom(*a, **k):
+            raise RuntimeError("boom")
+        budget_alerts.check_book = boom
+        try:
+            await ns.budget_now_active_for_book(u["book"], today, tz)
+            returned = True
+        except Exception as e:
+            returned = repr(e)
+        finally:
+            budget_alerts.check_book = real_check
+        check(returned is True and _notices(u["id"], gid, "budget_now_active") == 1
+              and _notices(u["id"], gid, "budget_threshold") == 0,
+              "no_recount: guard: a failing daily alert check is swallowed; the job returns and the budget_now_active "
+              "notice is still sent", (returned, _notices(u["id"], gid, "budget_now_active")))
+        n = await real_check(u["book"])
+        check(n == 1 and _notices(u["id"], gid, "budget_threshold", label) == 1,
+              "no_recount: guard: and the next check sends the alert the failed one left", n)
+
         # ---- a finished auto-create budget: a read does not roll it over, the budget_rollovers job does
         u = _alert_person(c, made, "Roll")
         rid = f"bf-roll-{uuid.uuid4().hex[:6]}"
@@ -799,7 +1019,7 @@ def section_migration_drop():
         _hold_jobs(u["id"], u["book"])
         acc = _account(c, u, "usd", "D1")
         food, groc, transport = _cat(FOOD)["id"], _cat(GROC)["id"], _cat(TRANSPORT)["id"]
-        som = datetime.now().replace(day=1).date()
+        som = _som(u["book"])
         mid = datetime.combine(som + timedelta(days=1), time(12, 0))
         lines = [{"category_id": food, "allocated_amount": 100}, {"category_id": groc, "allocated_amount": 70}]
         fresh = _create(c, u, lines, 200, name="Fresh").json()["id"]

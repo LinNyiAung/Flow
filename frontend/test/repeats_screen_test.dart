@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
+import 'package:frontend/models/transaction.dart';
+import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -18,6 +20,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_opener.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -154,8 +157,8 @@ Future<void> _pumpList(WidgetTester tester, {FamilyProvider? family}) async {
 }
 
 /// Opens the repeat from the list, the way a person does.
-Future<void> _openFromList(WidgetTester tester, String text) async {
-  await _pumpList(tester);
+Future<void> _openFromList(WidgetTester tester, String text, {FamilyProvider? family}) async {
+  await _pumpList(tester, family: family);
   await tester.tap(find.text(text));
   await tester.pumpAndSettle();
 }
@@ -368,6 +371,129 @@ void main() {
       expect(jsonDecode(patch.body), {'currency': 'mmk'});
     });
 
+    group('family book: what the copies are paid from (RP-2)', () {
+      const aye = {'member_id': 'm1', 'display_name': 'Aye'};
+      FamilyProvider meAye() => FamilyProvider()
+        ..debugApply(const FamilyOverview(
+          family: Family(id: 'f1', name: 'Home'),
+          myMemberId: 'm1',
+          members: [
+            FamilyMember(id: 'm1', displayName: 'Aye', kind: 'account', role: 'member', isMe: true),
+            FamilyMember(id: 'm2', displayName: 'Mya', kind: 'account', role: 'owner'),
+          ],
+        ));
+
+      Future<void> pickAccount(WidgetTester tester, String id) async {
+        await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey));
+        await tester.tap(find.byKey(AccountPickerField.fieldKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(AccountPickerField.choiceKey(id)));
+        await tester.pumpAndSettle();
+      }
+
+      Map<String, dynamic> patchBody() =>
+          jsonDecode(requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
+
+      testWidgets('who set it up sees the Family wallet and switches to their own account', (tester) async {
+        _accounts = [account('kbz', 'usd'), account('k-mmk', 'mmk')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        final field = find.byKey(AccountPickerField.fieldKey);
+        expect(find.descendant(of: field, matching: find.text(en.accountFamilyWallet)), findsOneWidget);
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        expect(find.byKey(AccountPickerField.choiceKey('k-mmk')), findsNothing, reason: 'only the repeat\'s currency');
+        Navigator.of(tester.element(find.byKey(AccountPickerField.choiceKey('kbz')))).pop();
+        await tester.pumpAndSettle();
+        await pickAccount(tester, 'kbz');
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'account_id': 'kbz'});
+      });
+
+      testWidgets('the payer sees their own account and switches back to the Family wallet', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd', paidFromAccountId: 'kbz')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        final field = find.byKey(AccountPickerField.fieldKey);
+        expect(find.descendant(of: field, matching: find.text('Cash usd')), findsOneWidget);
+        expect(tester.widget<AppBarSaveButton>(find.byKey(const ValueKey('repeat-save'))).onPressed, isNull,
+            reason: 'opening on their own account is no change');
+        await pickAccount(tester, familyWalletId);
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'account_id': familyWalletId});
+      });
+
+      testWidgets('picking the account it already has leaves nothing to save', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await pickAccount(tester, 'kbz');
+        await pickAccount(tester, familyWalletId);
+        expect(tester.widget<AppBarSaveButton>(find.byKey(const ValueKey('repeat-save'))).onPressed, isNull);
+      });
+
+      testWidgets('an own account picked, then a new currency: only the currency is sent (the wallet in it)',
+          (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await pickAccount(tester, 'kbz');
+        await pickCurrency(tester, mmk);
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'currency': 'mmk'});
+      });
+
+      testWidgets('paid from their own account, only the amount changed: no account is sent', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd', paidFromAccountId: 'kbz')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await tester.tap(find.byKey(const ValueKey('repeat-amount')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '350');
+        await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'amount': 350});
+      });
+
+      testWidgets('a new currency, then their own account in it: both are sent', (tester) async {
+        _accounts = [account('kbz', 'usd'), account('k-mmk', 'mmk')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await pickCurrency(tester, mmk);
+        await pickAccount(tester, 'k-mmk');
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'currency': 'mmk', 'account_id': 'k-mmk'});
+      });
+
+      testWidgets('an income repeat offers only the Family wallet', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [
+          {...repeat('r1', addedBy: aye, accountId: 'w-usd'), 'type': 'inflow'}
+        ];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey));
+        await tester.tap(find.byKey(AccountPickerField.fieldKey));
+        await tester.pumpAndSettle();
+        expect(find.byKey(AccountPickerField.choiceKey(familyWalletId)), findsOneWidget);
+        expect(find.byKey(AccountPickerField.choiceKey('kbz')), findsNothing);
+      });
+
+      testWidgets('someone else\'s repeat has no account field, even where it can be changed', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [
+          repeat('r1', addedBy: {'member_id': 'm2', 'display_name': 'Mya'}, accountId: 'w-usd'),
+        ];
+        await _openFromList(tester, 'Rent', family: meAye());
+        expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
+      });
+    });
+
     testWidgets('picking another category sends category_id only', (tester) async {
       _repeats = [repeat('r1')];
       await _openFromList(tester, 'Rent');
@@ -405,6 +531,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       final list = tester.widget<TransactionsListScreen>(find.byType(TransactionsListScreen));
       expect(list.initialRepeatId, 'r1');
+      expect(list.initialRepeatName, 'Rent');
     });
   });
 
@@ -434,6 +561,65 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('entries-repeats')));
       await tester.pumpAndSettle();
       expect(find.text('repeats page'), findsOneWidget);
+    });
+
+    Future<void> pumpEntries(WidgetTester tester, Widget screen, String lang) async {
+      tester.view.physicalSize = const Size(360 * 3, 640 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_app(screen, lang: lang));
+      await tester.pumpAndSettle();
+    }
+
+    for (final lang in ['en', 'my']) {
+      testWidgets('$lang 360x640 with filters: the Repeats button is 48 dp and nothing overflows', (tester) async {
+        final l = AppLocalizations(Locale(lang));
+        await pumpEntries(
+          tester,
+          TransactionsListScreen(
+            initialType: TransactionType.outflow,
+            initialStartDate: DateTime(2026, 11, 1),
+            initialEndDate: DateTime(2026, 11, 30),
+            initialCurrency: Currency.mmk,
+            initialRepeatId: 'r1',
+            initialRepeatName: 'A repeat with a very long note that cannot fit on one line of a small phone',
+          ),
+          lang,
+        );
+        expect(tester.takeException(), isNull);
+        final size = tester.getSize(find.byKey(const ValueKey('entries-repeats')));
+        expect(size.width, greaterThanOrEqualTo(48));
+        expect(size.height, greaterThanOrEqualTo(48));
+        expect(tester.getRect(find.byKey(const ValueKey('entries-repeats'))).right, lessThanOrEqualTo(360));
+        final chip = find.byKey(const ValueKey('entries-repeat-filter'));
+        expect(tester.getRect(chip).left, greaterThanOrEqualTo(0));
+        expect(tester.getRect(chip).right, lessThanOrEqualTo(360));
+        // The name is shortened, so the words that say what the filter is stay.
+        final label = find.descendant(of: chip, matching: find.text(l.repeatCopiesOf('A repeat with a very\u2026')));
+        expect(label, findsOneWidget);
+        expect(tester.widget<Text>(label).maxLines, 2);
+        expect(tester.getSize(label).height, greaterThan(30), reason: 'it wraps onto a second line');
+        expect(find.byTooltip(l.clearAllFiltersButton), findsOneWidget);
+      });
+    }
+
+    testWidgets("a repeat's copies say so, and removing the chip lists everything again", (tester) async {
+      await pumpEntries(tester, const TransactionsListScreen(initialRepeatId: 'r1', initialRepeatName: 'Rent'), 'en');
+      expect(find.text(en.repeatCopiesOf('Rent')), findsOneWidget);
+      expect(requests.lastWhere((r) => r.url.path == '/api/transactions').url.queryParameters['repeat_id'], 'r1');
+
+      await tester.tap(find.byTooltip(en.clear));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('entries-repeat-filter')), findsNothing);
+      expect(find.byTooltip(en.clearAllFiltersButton), findsNothing);
+      expect(
+          requests.lastWhere((r) => r.url.path == '/api/transactions').url.queryParameters.containsKey('repeat_id'),
+          isFalse);
+    });
+
+    testWidgets('the unfiltered list has no repeat chip', (tester) async {
+      await pumpEntries(tester, const TransactionsListScreen(), 'en');
+      expect(find.byKey(const ValueKey('entries-repeat-filter')), findsNothing);
     });
 
     testWidgets('an ended notice for a repeat that is gone falls back to the entries', (tester) async {

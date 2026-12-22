@@ -52,6 +52,10 @@ class _RepeatScreenState extends State<RepeatScreen> {
   String? _subCategoryMy;
   String? _accountId;
   bool _accountChanged = false;
+
+  /// Family book: what the copies are paid from, as the form holds it: one of
+  /// my own accounts, or [familyWalletId] (see [_openingPayFrom]).
+  late String _payFrom;
   late String _note;
   late List<String> _forWhom;
   late RecurrenceConfig _schedule;
@@ -76,6 +80,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
     _subCategoryMy = repeat.subCategoryMy;
     _accountId = repeat.accountId;
     _accountChanged = false;
+    _payFrom = _openingPayFrom;
     _note = repeat.note ?? '';
     _forWhom = repeat.forWhom;
     _schedule = repeat.schedule;
@@ -87,6 +92,20 @@ class _RepeatScreenState extends State<RepeatScreen> {
 
   bool get _familyBook => showsFamilyBook(context, listen: false) || _repeat.addedBy != null;
 
+  /// Family book: my own account when I pay the copies (the response's
+  /// `account_id` is the wallet; sending it back would drop the payment), else
+  /// the family wallet. As the family entry form opens.
+  String get _openingPayFrom => _repeat.paidFromAccountId ?? familyWalletId;
+
+  /// Whether I may choose what a family repeat's copies are paid from, as on a
+  /// family entry: I pay them from my own account, or I set it up (the server
+  /// lets only the one who set a repeat up be its payer).
+  bool _mayPickFamilyAccount() {
+    if (_repeat.paidFromAccountId != null) return true;
+    final me = Provider.of<FamilyProvider?>(context, listen: false)?.me?.id;
+    return me != null && _repeat.addedBy?.memberId == me;
+  }
+
   String _scheduleJson(RecurrenceConfig c) => jsonEncode(c.toJson());
 
   /// Only the fields that differ from the repeat, as `RepeatUpdate` keys.
@@ -95,6 +114,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
         if (_currency != _repeat.currency) 'currency': _currency.code,
         if (_categoryId != null && _categoryId != _repeat.categoryId) 'category_id': _categoryId,
         if (_accountChanged) 'account_id': _accountId,
+        // Family book: my own account makes me the payer of the next copies;
+        // the wallet ('family_wallet') takes the payment away.
+        if (_familyBook && _payFrom != _openingPayFrom) 'account_id': _payFrom,
         if (_note != (_repeat.note ?? '')) 'description': _note.isEmpty ? null : _note,
         if (!_sameIds(_forWhom, _repeat.forWhom)) 'for_whom': _forWhom,
         if (_scheduleJson(_schedule) != _scheduleJson(_repeat.schedule)) 'schedule': _schedule.toJson(),
@@ -229,11 +251,13 @@ class _RepeatScreenState extends State<RepeatScreen> {
       _currency = picked;
       // The account was in the old currency: the default one in the new
       // currency (sent as no account), or the repeat's own when back to its
-      // currency. A family book has no account field: the server moves the
-      // repeat to the wallet in the new currency (or refuses a paid one).
+      // currency. Family book: an own account picked in the old currency falls
+      // back to the wallet (sent as no account: the server moves the repeat to
+      // the wallet in the new currency); a paid one can't change currency here.
       final back = picked == _repeat.currency;
       _accountId = back ? _repeat.accountId : null;
       _accountChanged = !back && !_familyBook;
+      _payFrom = back ? _openingPayFrom : familyWalletId;
     });
   }
 
@@ -387,8 +411,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
                     label: l.currency,
                     value: '${_currency.symbol} ${_currency.displayCode}',
                     // A repeat paid from the payer's own account stays in that
-                    // account's currency (the server refuses a change, and this
-                    // screen has no family account picker).
+                    // account's currency (the server refuses a change without
+                    // an account in the new one): the payer switches it to the
+                    // wallet first.
                     onTap: _repeat.paidFromAccountId == null ? _pickCurrency : null,
                   ),
                 _FieldRow(
@@ -399,18 +424,22 @@ class _RepeatScreenState extends State<RepeatScreen> {
                       main: _mainCategory, mainMy: _mainCategoryMy, sub: _subCategory, subMy: _subCategoryMy),
                   onTap: editable ? _pickCategory : null,
                 ),
-                if (editable && !_familyBook)
+                if (editable && (!_familyBook || _mayPickFamilyAccount()))
                   Padding(
                     padding: const EdgeInsets.all(12),
                     child: AccountPickerField(
                       currency: _currency,
-                      isFamilyBook: false,
-                      selectedId: _accountId,
+                      isFamilyBook: _familyBook,
+                      selectedId: _familyBook ? _payFrom : _accountId,
                       isIncome: _repeat.type == TransactionType.inflow,
                       label: _repeat.type == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom,
                       onChanged: (id) => setState(() {
-                        _accountId = id;
-                        _accountChanged = id != _repeat.accountId;
+                        if (_familyBook) {
+                          _payFrom = id;
+                        } else {
+                          _accountId = id;
+                          _accountChanged = id != _repeat.accountId;
+                        }
                       }),
                     ),
                   ),
@@ -453,7 +482,10 @@ class _RepeatScreenState extends State<RepeatScreen> {
               label: l.repeatSeeEntries,
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute<void>(builder: (_) => TransactionsListScreen(initialRepeatId: _repeat.id)),
+                MaterialPageRoute<void>(builder: (_) => TransactionsListScreen(
+                  initialRepeatId: _repeat.id,
+                  initialRepeatName: repeatTitle(context, _repeat),
+                )),
               ),
               chevron: true,
             ),
