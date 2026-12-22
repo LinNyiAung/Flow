@@ -123,17 +123,23 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
             Container(
               width: 40,
               height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
               decoration: BoxDecoration(
                 color: isSelected ? scheme.primaryContainer : scheme.secondaryContainer,
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
-              child: Text(
-                currency.symbol,
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: isSelected ? scheme.onPrimaryContainer : scheme.primary,
+              // Large text shrinks to stay inside the circle.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  currency.symbol,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: isSelected ? scheme.onPrimaryContainer : scheme.primary,
+                  ),
                 ),
               ),
             ),
