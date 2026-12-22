@@ -18,6 +18,12 @@ enum VoiceMoveProblem {
 
   /// The money's currency has fewer than two accounts to move between.
   needsTwoAccounts,
+
+  /// The accounts aren't read yet: blocks saving, with nothing to say.
+  accountsLoading,
+
+  /// The accounts couldn't be read.
+  accountsUnavailable,
 }
 
 /// The accounts a move in [item]'s currency can go between: the person's
@@ -38,14 +44,21 @@ List<Account> voiceMoveAccounts(AccountProvider? provider, ExtractedTransactionD
 
 /// Null when the move can be saved.
 VoiceMoveProblem? voiceMoveProblem(AccountProvider? provider, ExtractedTransactionData item) {
-  if (voiceMoveAccounts(provider, item).length < 2) return VoiceMoveProblem.needsTwoAccounts;
+  if (voiceMoveAccounts(provider, item).length < 2) {
+    // Too few is only known once the accounts are read (as in Move money).
+    if (provider != null && !provider.loaded) {
+      return provider.error == null ? VoiceMoveProblem.accountsLoading : VoiceMoveProblem.accountsUnavailable;
+    }
+    return VoiceMoveProblem.needsTwoAccounts;
+  }
   final sides = voiceMoveSides(provider, item);
   return sides.from == null || sides.to == null ? VoiceMoveProblem.chooseAccounts : null;
 }
 
 /// The message under the list for the first blocked move, or null.
 String? voiceMoveMessage(AppLocalizations l, VoiceMoveProblem? problem) => switch (problem) {
-      null => null,
+      null || VoiceMoveProblem.accountsLoading => null,
+      VoiceMoveProblem.accountsUnavailable => l.voiceMoveAccountsLoadFailed,
       VoiceMoveProblem.chooseAccounts => l.voiceMoveChooseAccounts,
       VoiceMoveProblem.needsTwoAccounts => l.voiceMoveNeedsTwoAccounts,
     };
@@ -64,12 +77,14 @@ class VoiceMoveCard extends StatelessWidget {
     required this.onAmount,
     required this.onFrom,
     required this.onTo,
+    required this.onDate,
   });
 
   static Key cardKey(int index) => ValueKey('voice-move-$index');
   static Key fromKey(int index) => ValueKey('voice-move-from-$index');
   static Key toKey(int index) => ValueKey('voice-move-to-$index');
   static Key tickKey(int index) => ValueKey('voice-move-tick-$index');
+  static Key dateKey(int index) => ValueKey('voice-move-date-$index');
 
   /// The item's place in the list (the keys carry it).
   final int index;
@@ -80,6 +95,7 @@ class VoiceMoveCard extends StatelessWidget {
   final VoidCallback onAmount;
   final ValueChanged<String> onFrom;
   final ValueChanged<String> onTo;
+  final VoidCallback onDate;
 
   Future<void> _pick(BuildContext context, List<Account> choices, String? current, ValueChanged<String> onPicked) async {
     final picked = await showModalBottomSheet<String>(
@@ -222,11 +238,25 @@ class VoiceMoveCard extends StatelessWidget {
               const SizedBox(height: 8),
               _side(context, VoiceMoveCard.toKey(index), l.moveTo, to,
                   () => _pick(context, [for (final a in accounts) if (a.id != from?.id) a], to?.id, onTo)),
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  AppDates.full(context, item.date),
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+              // Tap to correct a misheard date: a saved move can't be edited.
+              InkWell(
+                key: VoiceMoveCard.dateKey(index),
+                onTap: busy ? null : onDate,
+                borderRadius: BorderRadius.circular(8),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    children: [
+                      Icon(Icons.event_rounded, size: 16, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          AppDates.full(context, item.date),
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],

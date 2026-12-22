@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/plan_status.dart';
@@ -367,6 +368,25 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     });
   }
 
+  /// Correct a move's date (the entry cards' picker and range).
+  Future<void> _pickMoveDate(int index) async {
+    final data = _extractedData;
+    if (data == null || index >= data.transactions.length) return;
+    final bounds = DatePickerBounds.clamped(
+      initialDate: data.transactions[index].date,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: bounds.initialDate,
+      firstDate: bounds.firstDate,
+      lastDate: bounds.lastDate,
+    );
+    if (picked == null || !mounted || !identical(_extractedData, data)) return;
+    _updateItem(index, (m) => m.copyWith(date: picked));
+  }
+
   /// Correct item [index] in the full entry form (type, category, date,
   /// currency, note, amount, for whom). Its Save brings the corrected item
   /// back, ticked; closing it changes nothing.
@@ -396,9 +416,9 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
       return;
     }
-    final blocked = voiceMoveMessage(AppLocalizations.of(context), _moveProblem(listen: false));
-    if (blocked != null) {
-      setState(() => _error = blocked);
+    final problem = _moveProblem(listen: false);
+    if (problem != null) {
+      setState(() => _error = voiceMoveMessage(AppLocalizations.of(context), problem));
       return;
     }
 
@@ -722,7 +742,8 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     final data = _extractedData!;
     final selectedCount = _selected.where((s) => s).length;
     final missingAmount = _selectedTransactions.any((t) => t.needsAmount);
-    final moveMessage = voiceMoveMessage(localizations, _moveProblem());
+    final moveProblem = _moveProblem();
+    final moveMessage = voiceMoveMessage(localizations, moveProblem);
     final family = Provider.of<FamilyProvider?>(context);
 
     return Column(
@@ -819,6 +840,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                       toAccountId: m.toAccountId == id ? null : m.toAccountId,
                     )),
                 onTo: (id) => _updateItem(index, (m) => m.copyWith(toAccountId: id)),
+                onDate: () => _pickMoveDate(index),
               );
             }
             final isInflow = t.type == TransactionType.inflow;
@@ -1017,12 +1039,19 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
             moveMessage,
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
           ),
+          if (moveProblem == VoiceMoveProblem.accountsUnavailable)
+            TextButton.icon(
+              key: const ValueKey('voice-accounts-retry'),
+              onPressed: () => Provider.of<AccountProvider?>(context, listen: false)?.load(),
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(localizations.tryAgain),
+            ),
           SizedBox(height: 8),
         ],
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: (_isSaving || selectedCount == 0 || missingAmount || moveMessage != null) ? null : _saveAllTransactions,
+            onPressed: (_isSaving || selectedCount == 0 || missingAmount || moveProblem != null) ? null : _saveAllTransactions,
             child: _isSaving
                 ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : Text(localizations.saveTransactionButton),

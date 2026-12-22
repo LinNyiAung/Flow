@@ -798,6 +798,7 @@ class AppLocalizations {
       'repeatNowStopped': 'Repeat stopped',
       'repeatUpdated': 'Repeat updated',
       'repeatSeeEntries': 'Entries it made',
+      'repeatCopiesOf': 'Copies of {name}',
       'doneLabel': 'Done',
       'offLabel': 'Off',
       'egExchangeRateHint': 'e.g., 3000',
@@ -1484,6 +1485,7 @@ class AppLocalizations {
       'moveNeedsAccounts': 'Add an account first to move money.',
       'voiceMoveChooseAccounts': 'Choose both accounts for each money move, or untick it, before saving.',
       'voiceMoveNeedsTwoAccounts': 'Moving money needs two accounts in the same currency. Untick the move to save the rest.',
+      'voiceMoveAccountsLoadFailed': "Couldn't load your accounts.",
     },
     'my': {
       // Home Screen
@@ -2178,6 +2180,7 @@ class AppLocalizations {
       'repeatNowStopped': 'ထပ်တလဲလဲကို ရပ်လိုက်ပါပြီ',
       'repeatUpdated': 'ထပ်တလဲလဲကို ပြင်ပြီးပါပြီ',
       'repeatSeeEntries': 'ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
+      'repeatCopiesOf': '"{name}" မှ ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
       'doneLabel': 'ပြီးပါပြီ',
       'offLabel': 'ပိတ်ထားသည်',
       'egExchangeRateHint': 'ဥပမာ၊ ၃၀၀၀',
@@ -2867,6 +2870,7 @@ class AppLocalizations {
       'moveNeedsAccounts': 'ငွေရွှေ့ရန် အကောင့်တစ်ခု အရင်ထည့်ပါ။',
       'voiceMoveChooseAccounts': 'ငွေရွှေ့မှုတစ်ခုချင်းစီအတွက် အကောင့်နှစ်ခုလုံးကို ရွေးပါ၊ ဒါမှမဟုတ် အမှန်ခြစ်ကို ဖြုတ်ပြီးမှ သိမ်းပါ။',
       'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
+      'voiceMoveAccountsLoadFailed': 'အကောင့်တွေကို မရယူနိုင်ပါ။',
     }
   };
 
@@ -3643,6 +3647,7 @@ class AppLocalizations {
   String get repeatNowStopped => translate('repeatNowStopped');
   String get repeatUpdated => translate('repeatUpdated');
   String get repeatSeeEntries => translate('repeatSeeEntries');
+  String repeatCopiesOf(String name) => translate('repeatCopiesOf').replaceAll('{name}', name);
   String get doneLabel => translate('doneLabel');
   String get offLabel => translate('offLabel');
   String get egExchangeRateHint => translate('egExchangeRateHint');
@@ -4393,6 +4398,7 @@ class AppLocalizations {
   String get moveNeedsAccounts => translate('moveNeedsAccounts');
   String get voiceMoveChooseAccounts => translate('voiceMoveChooseAccounts');
   String get voiceMoveNeedsTwoAccounts => translate('voiceMoveNeedsTwoAccounts');
+  String get voiceMoveAccountsLoadFailed => translate('voiceMoveAccountsLoadFailed');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

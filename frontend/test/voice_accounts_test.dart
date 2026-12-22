@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 final List<http.Request> _requests = [];
 late List<Map<String, dynamic>> _accounts;
 bool _batchFails = false;
+bool _accountsFail = false;
 late ThemeData _light;
 
 final _en = AppLocalizations(const Locale('en'));
@@ -51,6 +52,7 @@ Map<String, dynamic> _acct(String id, String name, String currency, {int positio
 http.Response _answer(http.Request request) {
   final path = request.url.path;
   if (path == '/api/accounts' && request.method == 'GET') {
+    if (_accountsFail) return _json({'detail': 'down'}, 500);
     return _json({'accounts': _accounts, 'last_used': {'mmk': 'b'}, 'family_wallet': null});
   }
   if (path == '/api/transactions/batch-create') {
@@ -211,6 +213,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
     _requests.clear();
     _batchFails = false;
+    _accountsFail = false;
     _accounts = [
       _acct('a', 'Cash', 'mmk'),
       _acct('b', 'KBZPay', 'mmk', position: 1),
@@ -270,6 +273,37 @@ void main() {
       final body = _batchBody();
       expect(body['transactions'], hasLength(1));
       expect(body['moves'], isEmpty, reason: 'an unticked move is not sent');
+    });
+
+    testWidgets("accounts that couldn't be read say so, not that two are needed, and can be retried",
+        (tester) async {
+      _accountsFail = true;
+      await _pump(tester, _voice([_move(50000, from: 'b', to: 'a')]));
+      expect(find.text(_en.voiceMoveNeedsTwoAccounts), findsNothing);
+      expect(find.text(_en.voiceMoveAccountsLoadFailed), findsOneWidget);
+      expect(_saveEnabled(tester), isFalse);
+
+      _accountsFail = false;
+      await _tap(tester, find.byKey(const ValueKey('voice-accounts-retry')));
+      expect(find.text(_en.voiceMoveAccountsLoadFailed), findsNothing);
+      expect(_saveEnabled(tester), isTrue);
+    });
+
+    test('while the accounts are loading a move is blocked without a message', () {
+      final problem = voiceMoveProblem(AccountProvider(), _move(50000, from: 'b', to: 'a'));
+      expect(problem, VoiceMoveProblem.accountsLoading);
+      expect(voiceMoveMessage(_en, problem), isNull);
+    });
+
+    testWidgets("a move's date can be corrected before saving", (tester) async {
+      await _pump(tester, _voice([_move(50000, from: 'b', to: 'a')]));
+      await _tap(tester, find.byKey(VoiceMoveCard.dateKey(0)));
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      await _tap(tester, find.text('7'));
+      await _tap(tester, find.text('OK'));
+
+      await _tap(tester, _save);
+      expect((_batchBody()['moves'] as List).single['date'], startsWith('2026-11-07'));
     });
 
     test('the selected total counts entries only, never moves', () {

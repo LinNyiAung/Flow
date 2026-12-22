@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
+import 'package:frontend/models/transaction.dart';
+import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -405,6 +407,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       final list = tester.widget<TransactionsListScreen>(find.byType(TransactionsListScreen));
       expect(list.initialRepeatId, 'r1');
+      expect(list.initialRepeatName, 'Rent');
     });
   });
 
@@ -434,6 +437,58 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('entries-repeats')));
       await tester.pumpAndSettle();
       expect(find.text('repeats page'), findsOneWidget);
+    });
+
+    Future<void> pumpEntries(WidgetTester tester, Widget screen, String lang) async {
+      tester.view.physicalSize = const Size(360 * 3, 640 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_app(screen, lang: lang));
+      await tester.pumpAndSettle();
+    }
+
+    for (final lang in ['en', 'my']) {
+      testWidgets('$lang 360x640 with filters: the Repeats button is 48 dp and nothing overflows', (tester) async {
+        final l = AppLocalizations(Locale(lang));
+        await pumpEntries(
+          tester,
+          TransactionsListScreen(
+            initialType: TransactionType.outflow,
+            initialStartDate: DateTime(2026, 11, 1),
+            initialEndDate: DateTime(2026, 11, 30),
+            initialCurrency: Currency.mmk,
+            initialRepeatId: 'r1',
+            initialRepeatName: 'A repeat with a very long note that cannot fit on one line of a small phone',
+          ),
+          lang,
+        );
+        expect(tester.takeException(), isNull);
+        final size = tester.getSize(find.byKey(const ValueKey('entries-repeats')));
+        expect(size.width, greaterThanOrEqualTo(48));
+        expect(size.height, greaterThanOrEqualTo(48));
+        expect(tester.getRect(find.byKey(const ValueKey('entries-repeats'))).right, lessThanOrEqualTo(360));
+        expect(tester.getRect(find.byKey(const ValueKey('entries-repeat-filter'))).right, lessThanOrEqualTo(360));
+        expect(find.byTooltip(l.clearAllFiltersButton), findsOneWidget);
+      });
+    }
+
+    testWidgets("a repeat's copies say so, and removing the chip lists everything again", (tester) async {
+      await pumpEntries(tester, const TransactionsListScreen(initialRepeatId: 'r1', initialRepeatName: 'Rent'), 'en');
+      expect(find.text(en.repeatCopiesOf('Rent')), findsOneWidget);
+      expect(requests.lastWhere((r) => r.url.path == '/api/transactions').url.queryParameters['repeat_id'], 'r1');
+
+      await tester.tap(find.byTooltip(en.clear));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('entries-repeat-filter')), findsNothing);
+      expect(find.byTooltip(en.clearAllFiltersButton), findsNothing);
+      expect(
+          requests.lastWhere((r) => r.url.path == '/api/transactions').url.queryParameters.containsKey('repeat_id'),
+          isFalse);
+    });
+
+    testWidgets('the unfiltered list has no repeat chip', (tester) async {
+      await pumpEntries(tester, const TransactionsListScreen(), 'en');
+      expect(find.byKey(const ValueKey('entries-repeat-filter')), findsNothing);
     });
 
     testWidgets('an ended notice for a repeat that is gone falls back to the entries', (tester) async {

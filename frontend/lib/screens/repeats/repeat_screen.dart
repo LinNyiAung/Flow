@@ -453,7 +453,10 @@ class _RepeatScreenState extends State<RepeatScreen> {
               label: l.repeatSeeEntries,
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute<void>(builder: (_) => TransactionsListScreen(initialRepeatId: _repeat.id)),
+                MaterialPageRoute<void>(builder: (_) => TransactionsListScreen(
+                  initialRepeatId: _repeat.id,
+                  initialRepeatName: repeatTitle(context, _repeat),
+                )),
               ),
               chevron: true,
             ),

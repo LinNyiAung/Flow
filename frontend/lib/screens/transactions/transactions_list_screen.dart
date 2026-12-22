@@ -50,6 +50,7 @@ class TransactionsListScreen extends StatefulWidget {
     this.initialEndDate,
     this.initialCurrency,
     this.initialRepeatId,
+    this.initialRepeatName,
   });
 
   /// Filters to start with (e.g. one day's spending from Home's Spending
@@ -59,8 +60,12 @@ class TransactionsListScreen extends StatefulWidget {
   final DateTime? initialEndDate;
   final Currency? initialCurrency;
 
-  /// Shows only the entries of this repeat; kept while paging.
+  /// Shows only the entries of this repeat; kept while paging, until the
+  /// person removes the filter's chip.
   final String? initialRepeatId;
+
+  /// What the chip calls the repeat.
+  final String? initialRepeatName;
 
   @override
   _TransactionsListScreenState createState() => _TransactionsListScreenState();
@@ -81,6 +86,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   bool _hasMoreData = true;
 
   Currency? _selectedCurrency;
+  String? _repeatId;
 
   // The (filtered) list is kept local to this screen: writing it into the
   // shared TransactionProvider made Home's Recent list / pace chart show
@@ -99,6 +105,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     _selectedStartDate = widget.initialStartDate;
     _selectedEndDate = widget.initialEndDate;
     _selectedCurrency = widget.initialCurrency;
+    _repeatId = widget.initialRepeatId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _fetchTransactionsWithFilter();
     });
@@ -130,7 +137,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         startDate: _apiStartDate,
         endDate: _apiEndDate,
         currency: _selectedCurrency,
-        repeatId: widget.initialRepeatId,
+        repeatId: _repeatId,
         limit: limit,
         skip: 0,
       );
@@ -181,7 +188,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         startDate: _apiStartDate,
         endDate: _apiEndDate,
         currency: _selectedCurrency,
-        repeatId: widget.initialRepeatId,
+        repeatId: _repeatId,
         limit: _currentLimit,
         skip: 0,
       );
@@ -250,7 +257,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       _selectedStartDate = null;
       _selectedEndDate = null;
       _selectedCurrency = null;
+      _repeatId = null;
     });
+    _fetchTransactionsWithFilter();
+  }
+
+  void _clearRepeatFilter() {
+    setState(() => _repeatId = null);
     _fetchTransactionsWithFilter();
   }
 
@@ -372,7 +385,8 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     final transactions = _transactions;
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final hasActiveFilters = _selectedFilterType != null || _selectedStartDate != null || _selectedCurrency != null;
+    final hasActiveFilters = _selectedFilterType != null || _selectedStartDate != null ||
+        _selectedCurrency != null || _repeatId != null;
 
     return Scaffold(
       key: _scaffoldKey,
@@ -386,21 +400,10 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         actions: [
-          if (hasActiveFilters)
-            IconButton(
-              icon: Icon(Icons.filter_alt_off_rounded),
-              tooltip: localizations.clearAllFiltersButton,
-              onPressed: _clearAllFilters,
-            ),
           IconButton(
             key: const ValueKey('entries-repeats'),
             icon: Icon(Icons.repeat_rounded),
             tooltip: localizations.repeatsTitle,
-            style: IconButton.styleFrom(
-              padding: EdgeInsets.zero,
-              minimumSize: Size(32, 40),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
             onPressed: () => Navigator.pushNamed(context, '/repeats'),
           ),
           Consumer<NotificationProvider>(
@@ -440,7 +443,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       ),
       body: Column(
         children: [
-          _buildFilterBar(),
+          _buildFilterBar(hasActiveFilters),
           _buildCountRow(transactions, localizations, scheme),
           Expanded(
             child: RefreshIndicator(
@@ -507,7 +510,8 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     );
   }
 
-  Widget _buildFilterBar() {
+  Widget _buildFilterBar(bool hasActiveFilters) {
+    final localizations = AppLocalizations.of(context);
     // Wraps onto a second line when the chips don't fit (e.g. Myanmar at
     // 360 px), so the currency filter is never off the edge.
     return Padding(
@@ -517,13 +521,39 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         child: Wrap(
           spacing: 8,
           runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (_repeatId != null) _repeatFilterChip(),
             _typeFilterChip(),
             _dateChip(),
             _currencyFilterChip(),
+            // Here rather than in the app bar, which has no room for it at
+            // 360 wide next to full-size buttons.
+            if (hasActiveFilters)
+              IconButton(
+                icon: Icon(Icons.filter_alt_off_rounded),
+                tooltip: localizations.clearAllFiltersButton,
+                onPressed: _clearAllFilters,
+              ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Says that only one repeat's copies are listed.
+  Widget _repeatFilterChip() {
+    final localizations = AppLocalizations.of(context);
+    final name = widget.initialRepeatName;
+    return InputChip(
+      key: const ValueKey('entries-repeat-filter'),
+      avatar: const Icon(Icons.repeat_rounded, size: 16),
+      label: Text(
+        name == null ? localizations.partOfRepeat : localizations.repeatCopiesOf(name),
+        overflow: TextOverflow.ellipsis,
+      ),
+      onDeleted: _clearRepeatFilter,
+      deleteButtonTooltipMessage: localizations.clear,
     );
   }
 
