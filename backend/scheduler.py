@@ -178,13 +178,13 @@ def start_scheduler():
         max_instances=1,
     )
 
-    # Delete job records older than 14 days, alert events resolved over 90 days ago and all but the newest 50 server
-    # starts, daily at 03:25 (default zone).
+    # Delete job records older than 14 days, alert events resolved over 90 days ago, all but the newest 50 server starts,
+    # notifications older than 183 days and failed admin sign-ins older than 365, daily at 03:25 (default zone).
     scheduler.add_job(
         tidy_records,
         trigger=CronTrigger(timezone=app_tz, hour=3, minute=25),
         id="tidy_records",
-        name="Tidy old job records and alerts",
+        name="Tidy old job records, alerts, notifications and failed sign-ins",
         replace_existing=True,
         misfire_grace_time=6 * 3600,
         coalesce=True,

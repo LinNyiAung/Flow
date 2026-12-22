@@ -3,7 +3,7 @@ import logging
 from datetime import date, datetime
 from typing import Any, Dict, Iterable, List, Optional, Union
 
-from sqlalchemy import and_, delete, exists as sql_exists, func, insert, or_, select, update
+from sqlalchemy import and_, delete, exists as sql_exists, func, insert, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from sql.db import execute, fetch_all, fetch_value, transaction, write_returning
@@ -21,6 +21,20 @@ FOREIGN_KEY_VIOLATION = "23503"  # PostgreSQL SQLSTATE
 SUBJECT_LINKS = ("goal_id", "budget_id", "transaction_id", "repeat_id", "custom_insight_id", "family_invite_id",
                  "family_id")
 LINKS = (*SUBJECT_LINKS, "book_id")
+
+# The notices that are also the app's memory of having sent them: {type: its subject link}. The job that sends one first
+# looks for an earlier one of the same goal or budget, however old (`exists` with no `since`,
+# `approaching_reminder_exists`), so `prune` keeps it while that goal or budget exists: without it the person would get
+# the message again. Once the subject is deleted its link is NULL, nothing can match the notice, and it goes like any
+# other. budget_started counts for notify_budget_now_active_once, which looks for either type.
+# Every other check looks back 7 days at most. A new one that looks back further than tidy.KEEP_NOTIFICATIONS needs its
+# type here.
+KEPT_WHILE_SUBJECT_EXISTS = {
+    "goal_approaching_date": "goal_id",
+    "budget_ending_soon": "budget_id",
+    "budget_now_active": "budget_id",
+    "budget_started": "budget_id",
+}
 
 
 def _row(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -113,6 +127,13 @@ async def delete_notification(user_id: str, notification_id: str) -> int:
     return await execute(delete(n).where(n.c.id == notification_id, n.c.user_id == user_id))
 
 
+async def prune(before: datetime) -> int:
+    """Delete the notices created before `before`, read or not, but the ones a job still looks up before it sends
+    (KEPT_WHILE_SUBJECT_EXISTS); how many."""
+    kept = or_(*(and_(n.c.type == kind, n.c[link].is_not(None)) for kind, link in KEPT_WHILE_SUBJECT_EXISTS.items()))
+    return await execute(delete(n).where(n.c.created_at < before, not_(kept)))
+
+
 async def unread_count(user_id: str) -> int:
     return await fetch_value(select(func.count()).select_from(n).where(n.c.user_id == user_id, n.c.is_read.is_(False)))
 
@@ -134,7 +155,9 @@ async def exists(user_id: Union[str, Iterable[str]], types: Union[str, Iterable[
                  since: Optional[datetime] = None, no_subject: bool = False) -> bool:
     """De-duplication check: a notification of these type(s) exists for the user, or for any of the users given,
     optionally linked to this goal / budget / transaction / repeat / custom insight / invite / family / book, or with no
-    subject link at all (no_subject), with this category and/or label and this currency, created at or after `since`."""
+    subject link at all (no_subject), with this category and/or label and this currency, created at or after `since`.
+    The daily tidy deletes old notices: a check with no `since`, or a long one, needs its types in
+    KEPT_WHILE_SUBJECT_EXISTS."""
     type_list = [types] if isinstance(types, str) else list(types)
     conds = [_owner(user_id), n.c.type.in_(type_list)]
     links = {"goal_id": goal_id, "budget_id": budget_id, "transaction_id": transaction_id,
