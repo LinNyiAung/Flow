@@ -30,7 +30,17 @@ class Repeat {
 
   /// Who set it up (family book); null in a personal book.
   final FamilyMemberRef? addedBy;
+
+  /// My own account that pays the copies; null for anyone but the payer.
   final String? paidFromAccountId;
+
+  /// Whose own account pays the next copies (every member of the family gets
+  /// the name); null when nobody's does right now, and from an older server.
+  final FamilyMemberRef? paidBy;
+
+  /// The payer only: [paidFromAccountId] is archived, so the family wallet
+  /// pays until it is restored or another account is chosen.
+  final bool paidFromArchived;
   final RecurrenceConfig schedule;
   final DateTime? startsAt;
   final String status;
@@ -60,6 +70,8 @@ class Repeat {
     this.forWhom = const [],
     this.addedBy,
     this.paidFromAccountId,
+    this.paidBy,
+    this.paidFromArchived = false,
     required this.schedule,
     this.startsAt,
     required this.status,
@@ -91,6 +103,8 @@ class Repeat {
         forWhom: [for (final id in (json['for_whom'] as List? ?? const [])) id as String],
         addedBy: FamilyMemberRef.tryParse(json['added_by']),
         paidFromAccountId: json['paid_from_account_id'] as String?,
+        paidBy: FamilyMemberRef.tryParse(json['paid_by']),
+        paidFromArchived: json['paid_from_archived'] == true,
         schedule: RecurrenceConfig.fromJson(Map<String, dynamic>.from(json['schedule'] as Map)),
         startsAt: parseWallClockOrNull(json['starts_at']),
         status: (json['status'] ?? statusActive) as String,
