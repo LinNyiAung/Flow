@@ -767,7 +767,7 @@ def section_rules():
 
 
 # ---------------------------------------------------------------------------------------------------------- guard
-GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"USD" if',
+GUARD_PATTERNS = ['"฿"', "'฿'", '== "mmk"', "== 'mmk'", '"K" if', '"Ks" if', '"USD" if',
                   '== "usd"', "== 'usd'", '== "thb"', "== 'thb'", '== "MMK"', '== "USD"']
 GUARD_SKIP_FILES = {"currency_list.py", "generate_mock_data.py",  # the list itself; the mock-data script
                     "admin_routes.py"}  # business money (with money_*.py, plans/, sql/money.py, sql/plans.py)

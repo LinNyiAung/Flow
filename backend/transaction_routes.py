@@ -303,7 +303,7 @@ def _amount_rules() -> str:
 
 
 def _currency_words() -> str:
-    """'Use "mmk" for K, ks, kyat, kyats, ကျပ် or MMK; "usd" for ...': each currency's sign, aliases and code, from the list."""
+    """'Use "mmk" for Ks, k, kyat, kyats, ကျပ် or MMK; "usd" for ...': each currency's sign, aliases and code, from the list."""
     parts = []
     for info in currency_list.all():
         words: List[str] = []
@@ -755,12 +755,14 @@ async def _ensure_goal_allocations_covered(book_id: str, old_tx: dict, new_value
         new_available = to_cents(balance.get("available_balance", 0)) + delta
         if new_available < 0:
             cur = currency.upper()
+            negative, held, short = (currency_list.format_amount(value, currency)
+                                     for value in (new_available, allocated, -new_available))
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     f"This change would make your available {cur} balance negative "
-                    f"({cur} {new_available:.2f}) because {cur} {allocated:.2f} is allocated to goals. "
-                    f"Please withdraw at least {cur} {-new_available:.2f} from your goals first."
+                    f"({negative}) because {held} is allocated to goals. "
+                    f"Please withdraw at least {short} from your goals first."
                 )
             )
 

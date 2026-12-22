@@ -395,6 +395,40 @@ def _message(r):
     return detail.get("message") if isinstance(detail, dict) else detail
 
 
+def _refusal_texts(c, register):
+    """The goal refusals and the covered-goals refusal write amounts as the app does, in kyat and in dollars."""
+    for label, currency, shown, none in (("Kyat", "mmk", "Ks1,000", "Ks0"), ("Dollar", "usd", "$1,000.00", "$0.00")):
+        P = register(label)
+        if P is None:
+            continue
+        r = c.post("/api/transactions", headers=P["h"], json={
+            "type": "inflow", "main_category": "Employment Income", "sub_category": "Salary", "amount": 1000,
+            "currency": currency, "date": datetime.now(UTC).isoformat(), "description": "salary"})
+        income = r.json().get("id") if r.status_code == 200 else None
+        full = _goal(c, P["h"], "All of it", 1500, initial=1000, currency=currency).get("id")
+
+        def refusal(response):
+            return (response.status_code, _message(response))
+
+        got = refusal(c.delete(f"/api/transactions/{income}", headers=P["h"]))
+        cur = currency.upper()
+        want = (400, f"This change would make your available {cur} balance negative (-{shown}) because {shown} is "
+                     f"allocated to goals. Please withdraw at least {shown} from your goals first.")
+        check(got == want, f"refusal texts: {currency}: deleting the income the goal needs", got)
+        for name, response, message in (
+                ("adding more than is available", c.post(f"/api/goals/{full}/contribute", headers=P["h"],
+                 json={"amount": 100}), f"Insufficient balance. Available for goals: {none}"),
+                ("a new goal with more than is available", c.post("/api/goals", headers=P["h"], json={
+                 "name": "More", "target_amount": 1500, "goal_type": "savings", "currency": currency,
+                 "initial_contribution": 100}), f"Insufficient balance. Available for goals: {none}"),
+                ("adding past the target", c.post(f"/api/goals/{full}/contribute", headers=P["h"], json={"amount": 1000}),
+                 f"Cannot exceed target amount. Maximum you can add: {shown.replace('1,000', '500')}"),
+                ("taking out more than it holds", c.post(f"/api/goals/{full}/contribute", headers=P["h"],
+                 json={"amount": -1001}), f"Cannot reduce more than current amount: {shown}")):
+            got = refusal(response)
+            check(got == (400, message), f"refusal texts: {currency}: {name}", got)
+
+
 def section_money():
     import httpx
 
@@ -437,6 +471,8 @@ def section_money():
         listed = {g["id"]: g["current_amount"] for g in c.get("/api/goals", headers=A["h"]).json()}
         check(listed == {gid: 60.0, g2.get("id"): 0.0, g0.get("id"): 0.0}, "contribute: GET /api/goals holds 60, 0 and 0", listed)
 
+        _refusal_texts(c, register)
+
         # ---- refusals write no entry and keep their status and message
         g4 = _goal(c, A["h"], "Done", 10, initial=10)
         check(g4.get("status") == "achieved", "refusals: a goal created at its target is achieved", g4)
@@ -444,9 +480,9 @@ def section_money():
         check(available == 1000 - 60 - 10, "refusals: available is 930 before the refusals", available)
         g3 = _goal(c, A["h"], "Big", 100000)
         refusals = (
-            ("over target", gid, 441, 400, "Cannot exceed target amount. Maximum you can add: USD 440.00"),
-            ("insufficient balance", g3.get("id"), 5000, 400, "Insufficient balance. Available for goals: USD 930.00"),
-            ("below zero", gid, -61, 400, "Cannot reduce more than current amount: USD 60.00"),
+            ("over target", gid, 441, 400, "Cannot exceed target amount. Maximum you can add: $440.00"),
+            ("insufficient balance", g3.get("id"), 5000, 400, "Insufficient balance. Available for goals: $930.00"),
+            ("below zero", gid, -61, 400, "Cannot reduce more than current amount: $60.00"),
             ("zero amount", gid, 0, 422, "Contribution amount must not be zero"),
             ("achieved goal", g4.get("id"), 1, 400, "Cannot add funds to an achieved goal"),
         )
@@ -564,7 +600,7 @@ def section_money():
                 th.join()
             codes = sorted(r.status_code for r in results.values())
             refused = [r for r in results.values() if r.status_code == 400]
-            check(codes == [200, 400] and _message(refused[0]) == "Insufficient balance. Available for goals: USD 0.00",
+            check(codes == [200, 400] and _message(refused[0]) == "Insufficient balance. Available for goals: $0.00",
                   "concurrency: two parallel +100 adds -> exactly one 200 and one 400 \"Insufficient balance\"",
                   [(r.status_code, r.text[:160]) for r in results.values()])
             totals = {g["id"]: g["current_amount"] for g in c.get("/api/goals", headers=R["h"]).json()}
