@@ -20,6 +20,7 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_opener.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -156,8 +157,8 @@ Future<void> _pumpList(WidgetTester tester, {FamilyProvider? family}) async {
 }
 
 /// Opens the repeat from the list, the way a person does.
-Future<void> _openFromList(WidgetTester tester, String text) async {
-  await _pumpList(tester);
+Future<void> _openFromList(WidgetTester tester, String text, {FamilyProvider? family}) async {
+  await _pumpList(tester, family: family);
   await tester.tap(find.text(text));
   await tester.pumpAndSettle();
 }
@@ -368,6 +369,104 @@ void main() {
       await tester.pumpAndSettle();
       final patch = requests.singleWhere((r) => r.method == 'PATCH');
       expect(jsonDecode(patch.body), {'currency': 'mmk'});
+    });
+
+    group('family book: what the copies are paid from (RP-2)', () {
+      const aye = {'member_id': 'm1', 'display_name': 'Aye'};
+      FamilyProvider meAye() => FamilyProvider()
+        ..debugApply(const FamilyOverview(
+          family: Family(id: 'f1', name: 'Home'),
+          myMemberId: 'm1',
+          members: [
+            FamilyMember(id: 'm1', displayName: 'Aye', kind: 'account', role: 'member', isMe: true),
+            FamilyMember(id: 'm2', displayName: 'Mya', kind: 'account', role: 'owner'),
+          ],
+        ));
+
+      Future<void> pickAccount(WidgetTester tester, String id) async {
+        await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey));
+        await tester.tap(find.byKey(AccountPickerField.fieldKey));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(AccountPickerField.choiceKey(id)));
+        await tester.pumpAndSettle();
+      }
+
+      Map<String, dynamic> patchBody() =>
+          jsonDecode(requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
+
+      testWidgets('who set it up sees the Family wallet and switches to their own account', (tester) async {
+        _accounts = [account('kbz', 'usd'), account('k-mmk', 'mmk')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        final field = find.byKey(AccountPickerField.fieldKey);
+        expect(find.descendant(of: field, matching: find.text(en.accountFamilyWallet)), findsOneWidget);
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        expect(find.byKey(AccountPickerField.choiceKey('k-mmk')), findsNothing, reason: 'only the repeat\'s currency');
+        Navigator.of(tester.element(find.byKey(AccountPickerField.choiceKey('kbz')))).pop();
+        await tester.pumpAndSettle();
+        await pickAccount(tester, 'kbz');
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'account_id': 'kbz'});
+      });
+
+      testWidgets('the payer sees their own account and switches back to the Family wallet', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd', paidFromAccountId: 'kbz')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        final field = find.byKey(AccountPickerField.fieldKey);
+        expect(find.descendant(of: field, matching: find.text('Cash usd')), findsOneWidget);
+        expect(tester.widget<AppBarSaveButton>(find.byKey(const ValueKey('repeat-save'))).onPressed, isNull,
+            reason: 'opening on their own account is no change');
+        await pickAccount(tester, familyWalletId);
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'account_id': familyWalletId});
+      });
+
+      testWidgets('picking the account it already has leaves nothing to save', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await pickAccount(tester, 'kbz');
+        await pickAccount(tester, familyWalletId);
+        expect(tester.widget<AppBarSaveButton>(find.byKey(const ValueKey('repeat-save'))).onPressed, isNull);
+      });
+
+      testWidgets('an own account picked, then a new currency: only the currency is sent (the wallet in it)',
+          (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await pickAccount(tester, 'kbz');
+        await pickCurrency(tester, mmk);
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'currency': 'mmk'});
+      });
+
+      testWidgets('an income repeat offers only the Family wallet', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [
+          {...repeat('r1', addedBy: aye, accountId: 'w-usd'), 'type': 'inflow'}
+        ];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey));
+        await tester.tap(find.byKey(AccountPickerField.fieldKey));
+        await tester.pumpAndSettle();
+        expect(find.byKey(AccountPickerField.choiceKey(familyWalletId)), findsOneWidget);
+        expect(find.byKey(AccountPickerField.choiceKey('kbz')), findsNothing);
+      });
+
+      testWidgets('someone else\'s repeat has no account field, even where it can be changed', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [
+          repeat('r1', addedBy: {'member_id': 'm2', 'display_name': 'Mya'}, accountId: 'w-usd'),
+        ];
+        await _openFromList(tester, 'Rent', family: meAye());
+        expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
+      });
     });
 
     testWidgets('picking another category sends category_id only', (tester) async {
