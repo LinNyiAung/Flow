@@ -448,10 +448,12 @@ async def admin_forgot_password_reset(body: AdminForgotReset, request: Request):
     admin = await admin_reset.reset_admin_password(body.email, body.code, body.new_password)
     if not admin:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The code is wrong or has expired.")
-    await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="admin_password_reset",
-                           details="via emailed code")
     # The usual reason to reset is several failed sign-ins: lift the requester's own lockout so the new password works.
-    _admin_clear_failures(_admin_lock_key(admin["email"], request))
+    # The failures no row has reported yet go into this one, so none is lost.
+    unlogged = _admin_clear_failures(_admin_lock_key(admin["email"], request))
+    earlier = f"; {unlogged} failed sign-ins before this not logged one by one" if unlogged else ""
+    await log_admin_action(admin_id=admin["_id"], admin_email=admin["email"], action="admin_password_reset",
+                           details="via emailed code" + earlier)
     return {"message": "Password changed. Sign in with your new password."}
 
 

@@ -867,6 +867,22 @@ def section_routes():
         check(r.status_code == 200 and listed == [B, A, C, D, F, G],
               "routes: a repeat whose stored schedule is unreadable is left out of the list (200), the others stay",
               (r.status_code, r.text[:200], listed))
+        # ... but only that: any other error (the database's, say) fails the list instead of hiding a repeat (in-process)
+        import repeat_routes
+        from families.book import Book
+        real_response = repeat_routes._response
+
+        async def broken(*_a, **_k):
+            raise RuntimeError("boom")
+        repeat_routes._response = broken
+        try:
+            got = run(repeat_routes.list_repeats(Book.personal({"_id": u["id"], "personal_book_id": book})))
+        except RuntimeError as e:
+            got = str(e)
+        finally:
+            repeat_routes._response = real_response
+        check(got == "boom", "routes: an error that isn't an unreadable schedule fails the list instead of leaving the "
+              "repeat out (in-process)", got)
         db.sql("DELETE FROM transactions WHERE repeat_id = %s", H)
         db.sql("DELETE FROM repeats WHERE id = %s", H)
 
@@ -1134,6 +1150,29 @@ def section_routes():
               and db.sql("SELECT 1 FROM money_moves WHERE id = %s", f"{c1['id']}:move"),
               "routes: RP-2: switched back to the wallet, the next copy is wallet-only and the copy KBZPay paid keeps "
               "its payment", (r.status_code, r.text[:200], c2, _tx(c1["id"]) if c1 else None))
+        # only spending is paid for: an income repeat can't be paid from the setter's own account
+        RI = start({"frequency": "daily"}, 9, when=_noon(ftoday), headers=mh, type="inflow",
+                   category_id=_cat(SALARY)["id"])
+        r, ri = patch(RI, {"account_id": kbz}, mh), row(RI)
+        check(r.status_code == 422 and _code(r) == "account_invalid" and ri and ri["type"] == "inflow"
+              and ri["payer_user_id"] is None and ri["pay_from_account_id"] is None,
+              "routes: RP-2: the setter naming their own account on an income repeat is 422 account_invalid and the "
+              "repeat stays on the wallet", (r.status_code, r.text[:200], ri))
+        # a new currency on a repeat paid from the setter's own account needs an account in it, in the same change
+        RC = start({"frequency": "daily"}, 7, when=_noon(ftoday), headers=mh, account_id=kbz)
+        check(row(RC) and row(RC)["pay_from_account_id"] == kbz,
+              "routes: RP-2: setup, another repeat paid from KBZPay", row(RC))
+        r, rc = patch(RC, {"currency": "mmk"}, mh), row(RC)
+        check(r.status_code == 422 and _code(r) == "account_currency_mismatch" and rc and rc["currency"] == "usd"
+              and rc["pay_from_account_id"] == kbz,
+              "routes: RP-2: changing only the currency of a repeat paid from their own account is 422 "
+              "account_currency_mismatch and changes nothing", (r.status_code, r.text[:200], rc))
+        r, rc = patch(RC, {"currency": "mmk", "account_id": kmmk}, mh), row(RC)
+        check(r.status_code == 200 and r.json()["currency"] == "mmk" and r.json()["paid_from_account_id"] == kmmk
+              and rc["payer_user_id"] == member["id"] and rc["pay_from_account_id"] == kmmk,
+              "routes: RP-2: the same change naming their own account in the new currency is 200 and pays from it",
+              (r.status_code, r.text[:200], rc))
+        db.sql("UPDATE repeats SET status = 'stopped' WHERE id = ANY(%s)", [x for x in (RI, RC) if x])  # no more copies
 
         # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may not stop it while M is active
         RP = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh, account_id=kbz)

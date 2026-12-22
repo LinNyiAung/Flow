@@ -598,6 +598,31 @@ async def _alerts_robustness(c, made, budget_alerts):
     check(n == 1 and _notices(u["id"], bid, "budget_exceeded") == 1 and _alert_rows(bid) == {(groc, 80), (groc, 100)},
           "alerts: levels: the 100 notice retries and is sent once", (n, _alert_rows(bid)))
 
+    # ---- both levels claimed at once and the send fails: a release that fails for one level doesn't keep the other claimed
+    u = _alert_person(c, made, "Release")
+    r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Release")
+    bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
+    _entry(u["book"], u["acc"], GROC, 105, _noon(start))
+    real_release, released = budget_alerts.alerts_db.release, []
+
+    async def release_fails_first(budget_id, line, level):
+        released.append(level)
+        if len(released) == 1:
+            raise RuntimeError("boom")
+        await real_release(budget_id, line, level)
+    budget_alerts.send_budget_alert = boom
+    budget_alerts.alerts_db.release = release_fails_first
+    try:
+        n = await budget_alerts.check_book(u["book"])
+    finally:
+        budget_alerts.send_budget_alert = real_send
+        budget_alerts.alerts_db.release = real_release
+    check(n == 0 and _alert_rows(bid) == {(groc, 80)},
+          "alerts: release: the 80 release fails, the 100 claim is still released", (n, released, _alert_rows(bid)))
+    n = await budget_alerts.check_book(u["book"])
+    check(n == 1 and _notices(u["id"], bid, "budget_exceeded") == 1 and _notices(u["id"], bid, "budget_threshold") == 0,
+          "alerts: release: the next check sends the 100 notice, once", (n, _alert_rows(bid)))
+
     # ---- one failing background check cannot skip the one queued after it (transaction_routes._isolated)
     import transaction_routes
     ran = []

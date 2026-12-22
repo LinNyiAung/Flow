@@ -68,8 +68,9 @@ async def funnel_steps(start: datetime, end: datetime, now: datetime) -> List[Di
                .where(books.c.person_id == cohort.c.id)),
         exists(select(1).select_from(goals.join(books, books.c.id == goals.c.book_id))
                .where(books.c.person_id == cohort.c.id)))))
-    # Week 1 reads only the first 7 days of each person's activity: nothing at or after the latest sign-up + 7 days.
-    pairs = _active_pairs_for(ids, start, end + timedelta(days=7))
+    # Week 1 needs only the first 7 days of each person's activity. The read stops a day later than that: this bound is
+    # exact hours, the per-person filter below adds calendar days in the database's time zone. The filter decides.
+    pairs = _active_pairs_for(ids, start, end + timedelta(days=8))
     joined = pairs.join(cohort, cohort.c.id == pairs.c.user_id)
     week1 = await _ids(select(pairs.c.user_id).select_from(joined)
                        .where(pairs.c.happened >= cohort.c.created_at,
@@ -122,7 +123,8 @@ async def week_groups(starts: List[date], now: datetime) -> List[Dict]:
         people = (await fetch_one(select(func.count().label("n")).select_from(cohort)))["n"]
         shares: List[Optional[float]] = [None] * 4
         if people:
-            pairs = _active_pairs_for(select(cohort.c.id), start, end + timedelta(days=28))  # the weeks read end at sign-up + 28 days
+            # The weeks end at sign-up + 28 days; the read stops a day later (see funnel_steps), the filters decide.
+            pairs = _active_pairs_for(select(cohort.c.id), start, end + timedelta(days=29))
             created = cohort.c.created_at
             filters = [func.count(distinct(pairs.c.user_id)).filter(
                 (pairs.c.happened >= created + timedelta(days=7 * (k - 1)))

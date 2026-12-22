@@ -254,8 +254,15 @@ def section_reset():
         row = _reset_row(aid_p)
         check(row.get("otp_hash") is not None and not row["attempts"],
               "reset: the password checks left the code and its attempt count alone")
+        # failed sign-ins the log has not reported yet (only the first of a run gets its own row) go into the reset's row
+        for _ in range(3):
+            c.post("/api/admin/login", json={"email": email_p, "password": "not-the-password"})
         r = _reset(c, email_p, code_p)
         check(r.status_code == 200, "reset: the same code then works with good passwords", f"{r.status_code} {r.text[:200]}")
+        logs, failed = _logs("admin_password_reset", email_p), _logs("admin_login_failed", email_p)
+        check(len(failed) == 1 and [x["details"] for x in logs]
+              == ["via emailed code; 2 failed sign-ins before this not logged one by one"],
+              "reset: three wrong sign-ins, one logged: the reset's row reports the other 2", f"{failed} {logs}")
 
         # ---- an admin and a person sharing one address
         shared = f"{PREFIX}shared-{uuid.uuid4().hex[:8]}@example.com"

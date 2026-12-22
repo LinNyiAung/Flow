@@ -64,11 +64,11 @@ async def _check_budget(book_id: str, budget_id: str, tz, today) -> int:
             sent += 1
         except Exception:
             logger.exception("Budget alert %s%% of budget %s (line %r) was not sent", level, budget_id, line)
-            try:
-                for lvl in inserted:  # not sent: forget what this check recorded (only that), so a later check sends it
+            for lvl in inserted:  # not sent: forget what this check recorded (only that), so a later check sends it
+                try:  # each on its own: one that fails must not keep the other claimed
                     await alerts_db.release(budget_id, line, lvl)
-            except Exception:
-                logger.exception("Could not release the alert claim of budget %s (line %r)", budget_id, line)
+                except Exception:
+                    logger.exception("Could not release the %s%% alert claim of budget %s (line %r)", lvl, budget_id, line)
     return sent
 
 

@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Path
+from pydantic import ValidationError
 
 from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
@@ -120,7 +121,7 @@ async def list_repeats(book: Book = Depends(get_book)) -> Dict[str, Any]:
     for doc in await repeats_db.list_repeats(book.id):
         try:
             items.append(await _response(book, doc, people))
-        except Exception:  # noqa: BLE001  (a malformed stored schedule: leave it out rather than fail the whole list)
+        except ValidationError:  # a malformed stored schedule: leave it out rather than fail the whole list
             logger.exception(f"Repeat {doc['_id']}: stored schedule can't be read, left out of the list")
     active = sorted((i for i in items if i.status == "active"), key=lambda i: (i.next_date is None, i.next_date or 0, i.id))
     done = [i for i in items if i.status != "active"]
