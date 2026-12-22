@@ -663,6 +663,19 @@ void main() {
           expect(saveAction(tester), isNull);
         });
 
+        testWidgets('$lang: my account is archived: the wallet picked, then a new currency and back, is still sent',
+            (tester) async {
+          _accounts = [kbz(archived: true), account('k-mmk', 'mmk')];
+          _repeats = [mine(archived: true)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickAccount(tester, familyWalletId);
+          await pickCurrency(tester, toMmk);
+          await pickCurrency(tester, toUsd);
+          expect(inField(l.accountFamilyWallet), findsOneWidget);
+          await save(tester);
+          expect(patchBody(), {'account_id': familyWalletId});
+        });
+
         testWidgets('$lang: a repeat of mine already on the Family wallet: tapping the wallet is no change',
             (tester) async {
           _accounts = [kbz()];
