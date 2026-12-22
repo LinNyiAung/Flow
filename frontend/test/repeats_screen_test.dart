@@ -200,7 +200,7 @@ void main() {
       expect(find.textContaining(en.repeatNextOn(AppDates.fullIn(DateTime(2027, 1, 1), locale: 'en'))),
           findsOneWidget);
       expect(find.textContaining('Monthly on the 1st'), findsNWidgets(3));
-      expect(find.text('K300,000'), findsOneWidget);
+      expect(find.text('Ks300,000'), findsOneWidget);
     });
 
     testWidgets('the note is the name when there is one', (tester) async {
@@ -305,7 +305,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    const mmk = 'K - Myanmar Kyat (MMK)';
+    const mmk = 'Ks - Myanmar Kyat (MMK)';
     const usd = '\$ - US Dollar (USD)';
 
     testWidgets('personal book: a currency change sends the currency and the account in it the picker shows',

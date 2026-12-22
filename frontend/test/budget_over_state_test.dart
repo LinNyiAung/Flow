@@ -181,20 +181,20 @@ void main() {
     });
   });
 
-  // Kyat shows whole kyat: an excess that rounds to K0 isn't "over".
-  group('kyat over by less than K0.50', () {
+  // Kyat shows whole kyat: an excess that rounds to Ks0 isn't "over".
+  group('kyat over by less than Ks0.50', () {
     Budget kyat(double spent) => _budget(60, [_cat('Food & Dining', 60, spent)], currency: Currency.mmk);
 
-    testWidgets('list card: no "Over by K0", no EXCEEDED', (tester) async {
+    testWidgets('list card: no "Over by Ks0", no EXCEEDED', (tester) async {
       await _pumpList(tester, kyat(60.40));
       expect(find.textContaining('Over by'), findsNothing);
       expect(find.text('EXCEEDED'), findsNothing);
       expect(find.textContaining('CATEGOR'), findsNothing);
       expect(find.text('ACTIVE'), findsOneWidget);
-      expect(find.text('Remaining K0'), findsOneWidget);
+      expect(find.text('Remaining Ks0'), findsOneWidget);
     });
 
-    testWidgets('detail: no banner, no "Over by K0", no EXCEEDED pill', (tester) async {
+    testWidgets('detail: no banner, no "Over by Ks0", no EXCEEDED pill', (tester) async {
       await _pumpDetail(tester, kyat(60.40));
       expect(find.textContaining('Over by'), findsNothing);
       expect(find.text('Budget Exceeded'), findsNothing);
@@ -202,9 +202,9 @@ void main() {
       expect(find.text('EXCEEDED'), findsNothing);
     });
 
-    testWidgets('K0.60 over shows as over by K1', (tester) async {
+    testWidgets('Ks0.60 over shows as over by Ks1', (tester) async {
       await _pumpDetail(tester, kyat(60.60));
-      expect(find.text('Over by K1'), findsNWidgets(2)); // hero and the category
+      expect(find.text('Over by Ks1'), findsNWidgets(2)); // hero and the category
       expect(find.text('Budget Exceeded'), findsOneWidget);
     });
   });

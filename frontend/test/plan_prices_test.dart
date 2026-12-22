@@ -105,12 +105,12 @@ void main() {
     });
 
     test('prices are written K and whole kyat with thousands separators', () {
-      expect(formatPlanPrice(15000), 'K15,000');
-      expect(formatPlanPrice(500), 'K500');
-      expect(formatPlanPrice(1000000000), 'K1,000,000,000');
+      expect(formatPlanPrice(15000), 'Ks15,000');
+      expect(formatPlanPrice(500), 'Ks500');
+      expect(formatPlanPrice(1000000000), 'Ks1,000,000,000');
       final en = AppLocalizations(const Locale('en'));
-      expect(upgradeYearlyText(en, _plusPrice), 'or K150,000 / year · save 17%');
-      expect(upgradeYearlyText(en, const PlanPrice(monthlyMmk: 10000, yearlyMmk: 120000)), 'or K120,000 / year');
+      expect(upgradeYearlyText(en, _plusPrice), 'or Ks150,000 / year · save 17%');
+      expect(upgradeYearlyText(en, const PlanPrice(monthlyMmk: 10000, yearlyMmk: 120000)), 'or Ks120,000 / year');
       expect(upgradeYearlyText(en, _proPrice), isNull);
     });
   });
@@ -146,9 +146,9 @@ void main() {
     testWidgets('each upgrade card shows its price above the button', (tester) async {
       await openScreen(tester, _status(prices: {Plan.plus: _plusPrice, Plan.pro: _proPrice}));
 
-      expect(text(tester, 'upgrade-price-plus'), 'K15,000 / month');
-      expect(text(tester, 'upgrade-price-yearly-plus'), 'or K150,000 / year · save 17%');
-      expect(text(tester, 'upgrade-price-pro'), 'K30,000 / month');
+      expect(text(tester, 'upgrade-price-plus'), 'Ks15,000 / month');
+      expect(text(tester, 'upgrade-price-yearly-plus'), 'or Ks150,000 / year · save 17%');
+      expect(text(tester, 'upgrade-price-pro'), 'Ks30,000 / month');
       expect(find.byKey(const Key('upgrade-price-yearly-pro')), findsNothing);
       // Above the button.
       expect(tester.getTopLeft(find.byKey(const Key('upgrade-price-plus'))).dy,
@@ -162,7 +162,7 @@ void main() {
       expect(find.byKey(const Key('upgrade-price-pro')), findsNothing);
       expect(find.text('Price'), findsNothing);
       expect(find.byKey(const Key('plan-price-free')), findsNothing);
-      expect(find.textContaining(RegExp(r'K\d')), findsNothing);
+      expect(find.textContaining(RegExp(r'Ks\d')), findsNothing);
       // The table is unchanged: one "per week" (Free chat), two "per month".
       expect(find.text('per week'), findsOneWidget);
       expect(find.text('per month'), findsNWidgets(2));
@@ -171,7 +171,7 @@ void main() {
     testWidgets('a Free price is never shown, even if the server sent one', (tester) async {
       await openScreen(tester, _status(prices: {Plan.free: const PlanPrice(monthlyMmk: 999)}));
       expect(find.text('Price'), findsNothing);
-      expect(find.textContaining('K999'), findsNothing);
+      expect(find.textContaining('Ks999'), findsNothing);
     });
 
     testWidgets('the table starts with a Price row: Free, the monthly price, or a dash', (tester) async {
@@ -179,7 +179,7 @@ void main() {
 
       expect(find.text('Price'), findsOneWidget);
       expect(text(tester, 'plan-price-free'), 'Free');
-      expect(text(tester, 'plan-price-plus'), 'K15,000');
+      expect(text(tester, 'plan-price-plus'), 'Ks15,000');
       expect(find.byKey(const Key('plan-price-pro')), findsNothing); // Pro has no price: the dash
       // The Price row comes before the first feature row.
       expect(tester.getTopLeft(find.text('Price')).dy, lessThan(tester.getTopLeft(find.text('Ko Toe Pwar chat')).dy));
@@ -208,7 +208,7 @@ void main() {
         final price = tester.getRect(find.byKey(const Key('plan-price-pro')));
         final tableRect = tester.getRect(find.byKey(const Key('plan-comparison-table')));
         expect(price.right, lessThanOrEqualTo(tableRect.right));
-        expect(text(tester, 'plan-price-pro'), 'K1,000,000,000');
+        expect(text(tester, 'plan-price-pro'), 'Ks1,000,000,000');
       });
     }
 
@@ -226,8 +226,8 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('request-plus')));
       await tester.tap(find.byKey(const Key('request-plus')));
       await tester.pumpAndSettle();
-      expect(find.text('Monthly · K15,000'), findsOneWidget);
-      expect(find.text('Yearly · K150,000 · save 17%'), findsOneWidget);
+      expect(find.text('Monthly · Ks15,000'), findsOneWidget);
+      expect(find.text('Yearly · Ks150,000 · save 17%'), findsOneWidget);
       // Monthly is picked by default; the rest of the dialog is as before.
       expect(picked(tester, 'month'), isTrue);
       expect(picked(tester, 'year'), isFalse);
@@ -247,7 +247,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('upgrade-billing-month')), findsOneWidget);
       expect(find.byKey(const Key('upgrade-billing-year')), findsNothing);
-      expect(find.text('Monthly · K30,000'), findsOneWidget);
+      expect(find.text('Monthly · Ks30,000'), findsOneWidget);
       await tester.tap(find.byKey(const Key('upgrade-request-send')));
       await tester.pumpAndSettle();
       expect(sent.last, (Plan.pro, PlanBilling.month));
@@ -276,11 +276,11 @@ void main() {
 
     testWidgets('a yearly price that saves nothing shows no "save"', (tester) async {
       await openScreen(tester, _status(prices: {Plan.plus: const PlanPrice(monthlyMmk: 10000, yearlyMmk: 120000)}));
-      expect(text(tester, 'upgrade-price-yearly-plus'), 'or K120,000 / year');
+      expect(text(tester, 'upgrade-price-yearly-plus'), 'or Ks120,000 / year');
       await tester.ensureVisible(find.byKey(const Key('request-plus')));
       await tester.tap(find.byKey(const Key('request-plus')));
       await tester.pumpAndSettle();
-      expect(find.text('Yearly · K120,000'), findsOneWidget);
+      expect(find.text('Yearly · Ks120,000'), findsOneWidget);
       expect(find.textContaining(RegExp(r'save \d')), findsNothing);
     });
 
@@ -304,15 +304,15 @@ void main() {
 
     testWidgets('the prices and the choice read in Myanmar', (tester) async {
       await openScreen(tester, _status(prices: {Plan.plus: _plusPrice}), locale: const Locale('my'));
-      expect(text(tester, 'upgrade-price-plus'), 'K15,000 / တစ်လ');
-      expect(text(tester, 'upgrade-price-yearly-plus'), 'သို့မဟုတ် K150,000 / တစ်နှစ် · 17% သက်သာ');
+      expect(text(tester, 'upgrade-price-plus'), 'Ks15,000 / တစ်လ');
+      expect(text(tester, 'upgrade-price-yearly-plus'), 'သို့မဟုတ် Ks150,000 / တစ်နှစ် · 17% သက်သာ');
       expect(find.text('စျေးနှုန်း'), findsOneWidget);
       expect(text(tester, 'plan-price-free'), 'အခမဲ့');
       await tester.ensureVisible(find.byKey(const Key('request-plus')));
       await tester.tap(find.byKey(const Key('request-plus')));
       await tester.pumpAndSettle();
-      expect(find.text('လစဉ် · K15,000'), findsOneWidget);
-      expect(find.text('နှစ်စဉ် · K150,000 · 17% သက်သာ'), findsOneWidget);
+      expect(find.text('လစဉ် · Ks15,000'), findsOneWidget);
+      expect(find.text('နှစ်စဉ် · Ks150,000 · 17% သက်သာ'), findsOneWidget);
     });
   });
 
@@ -322,12 +322,12 @@ void main() {
     final getters = <String Function(AppLocalizations)>[
       (l) => l.planPriceRow,
       (l) => l.planPriceFree,
-      (l) => l.planPriceMonthly('K1'),
-      (l) => l.planPriceYearlyOr('K1'),
+      (l) => l.planPriceMonthly('Ks1'),
+      (l) => l.planPriceYearlyOr('Ks1'),
       (l) => l.planPriceSave(17),
       (l) => l.upgradeBillingLabel,
-      (l) => l.upgradeBillingMonthly('K1'),
-      (l) => l.upgradeBillingYearly('K1'),
+      (l) => l.upgradeBillingMonthly('Ks1'),
+      (l) => l.upgradeBillingYearly('Ks1'),
       (l) => l.upgradeRequestPriceChanged,
     ];
     final myanmar = RegExp('[က-႟]');

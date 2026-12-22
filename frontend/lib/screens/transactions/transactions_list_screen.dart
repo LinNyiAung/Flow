@@ -30,8 +30,8 @@ import 'package:frontend/utils/category_names.dart';
 import '../transactions/edit_transaction_screen.dart';
 import '../transactions/add_transaction_screen.dart'; // Make sure to import this
 
-/// The count line's net total ("+$29.50", "-K9,999") for the entries in
-/// [currency]. An amount that rounds to zero shows no sign ("K0"). Transfers
+/// The count line's net total ("+$29.50", "-Ks9,999") for the entries in
+/// [currency]. An amount that rounds to zero shows no sign ("Ks0"). Transfers
 /// between wallets are not income or spending, so they are left out.
 String transactionsNetTotal(List<Transaction> transactions, Currency currency) {
   double net = 0;

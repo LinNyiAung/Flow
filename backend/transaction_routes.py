@@ -177,7 +177,7 @@ async def _build_extraction(
         confidence = min(confidence, 0.5)
 
     # A currency the app doesn't record (e.g. a 25 SGD receipt): its number must not be saved as the book's currency
-    # (25 SGD as K25). Like a missing amount: dropped from a list, or left for the person to enter.
+    # (25 SGD as Ks25). Like a missing amount: dropped from a list, or left for the person to enter.
     if amount and _named_currency(data.get("currency")) is None:
         if not keep_invalid_amount:
             logger.info(f"AI extraction: dropping item in an unsupported currency: {data.get('currency')!r}")

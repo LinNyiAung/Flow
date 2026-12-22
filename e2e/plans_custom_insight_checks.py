@@ -606,7 +606,7 @@ async def generation_checks(t, h):
         p = cis.custom_system_prompt()
         heads = [p.find(x) for x in ("## Summary", "## What I found", "## What to do next")]
         check(-1 not in heads and heads == sorted(heads) and "[[NOT_FINANCE]]" in p and "450" in p and "English" in p
-              and "table" in p.lower() and "$1,234.50 (USD)" in p and "K1,234 (MMK)" in p,
+              and "table" in p.lower() and "$1,234.50 (USD)" in p and "Ks1,235 (MMK)" in p,
               "custom_prompt: fixed outline in order, the off-topic marker, 450 words, English, no tables, money format")
         goal = {"currency": "usd", "status": "active", "name": "Trip", "current_amount": 50.0, "target_amount": 200.0}
         budget = {"currency": "usd", "name": "Food", "period": "monthly", "percentage_used": 50.0, "total_spent": 100.0,
@@ -1236,7 +1236,7 @@ async def route_checks(t, h):
         from custom_insight_routes import GOALS_BUDGETS_PRESET
 
         def budget_row(uid, start_day, end_day):
-            """A budget with one K100 Food & Daily Living line."""
+            """A budget with one Ks100 Food & Daily Living line."""
             bid = str(uuid.uuid4())
             with t.connect() as conn:
                 conn.execute("INSERT INTO budgets (id, book_id, name, period, start_date, end_date, total_budget) "
@@ -1261,7 +1261,7 @@ async def route_checks(t, h):
                 conn.execute("UPDATE goals SET updated_at = now() WHERE id = %s", (gid,))
 
         def spend_after_range(hd, bid):
-            """An entry of K7 five days after the report's range, inside the budget; True when the budget's spend (read
+            """An entry of Ks7 five days after the report's range, inside the budget; True when the budget's spend (read
             through the API) moved by those 7."""
             before = c.get(f"/api/budgets/{bid}", headers=hd).json()["total_spent"]
             h.add_tx(hd, "outflow", 7, today + timedelta(days=5))

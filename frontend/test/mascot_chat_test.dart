@@ -51,7 +51,7 @@ Future<void> _open(WidgetTester tester, ChatProvider chat, {String lang = 'en', 
 Future<ChatProvider> _answered(WidgetTester tester) async {
   final chat = ChatProvider(
     streamer: ({required message, chatHistory, responseStyle, mode = ChatMode.standard, onMeta}) =>
-        Stream<String>.fromIterable(['You spent **K412,000** on food.']),
+        Stream<String>.fromIterable(['You spent **Ks412,000** on food.']),
   );
   await chat.sendMessage('How much did I spend on food?');
   await tester.pump(const Duration(milliseconds: 50));

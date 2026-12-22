@@ -123,17 +123,17 @@ void main() {
     await _pump(tester);
     expect(find.text('Cash'), findsOneWidget);
     expect(find.text('KBZPay'), findsOneWidget);
-    expect(find.text('K1,000'), findsOneWidget);
-    expect(find.text('-K250'), findsOneWidget);
+    expect(find.text('Ks1,000'), findsOneWidget);
+    expect(find.text('-Ks250'), findsOneWidget);
     // Total of all three, archived included: 1000 - 250 + 70.
-    expect(find.text('K820'), findsOneWidget);
+    expect(find.text('Ks820'), findsOneWidget);
   });
 
   testWidgets('a negative balance is in the error colour', (tester) async {
     await _pump(tester);
     final scheme = Theme.of(tester.element(find.text('Cash'))).colorScheme;
-    expect(tester.widget<Text>(find.text('-K250')).style!.color, scheme.error);
-    expect(tester.widget<Text>(find.text('K1,000')).style!.color, isNot(scheme.error));
+    expect(tester.widget<Text>(find.text('-Ks250')).style!.color, scheme.error);
+    expect(tester.widget<Text>(find.text('Ks1,000')).style!.color, isNot(scheme.error));
   });
 
   testWidgets('the archived section starts collapsed and opens on tap', (tester) async {

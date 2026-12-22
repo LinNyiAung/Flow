@@ -694,7 +694,7 @@ async def check_goal_notifications(book_id: str, goal_id: str, old_progress: flo
                 )
 
 async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str):
-    """Check for milestone amounts (every $1000 or 1M K)"""
+    """Check for milestone amounts (every $1000 or 1M Ks)"""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"

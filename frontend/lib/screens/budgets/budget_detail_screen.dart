@@ -733,7 +733,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
     final scheme = Theme.of(context).colorScheme;
     // Spent above the cap by an amount that shows (whole kyat for MMK):
     // "Over by $X" and EXCEEDED in the error colour instead of a negative
-    // "Remaining", and never "Over by K0".
+    // "Remaining", and never "Over by Ks0".
     final overCap = catBudget.isOverIn(_budget.currency);
     final statusColor = overCap
         ? scheme.error

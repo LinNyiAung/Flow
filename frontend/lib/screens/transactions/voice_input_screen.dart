@@ -35,7 +35,7 @@ import 'package:intl/intl.dart';
 /// The "Selected total" line: inflows minus outflows of the entries in
 /// [selected]. A move is not spending or income, so it never counts.
 ///
-/// In one currency it's the app's money format ("-K5,700", "+$15.50").
+/// In one currency it's the app's money format ("-Ks5,700", "+$15.50").
 /// Mixed currencies can't share a symbol, so it's the plain number
 /// ("+15.50"), with no sign once it rounds to zero ("0.00", not "-0.00").
 String voiceSelectedTotal(List<ExtractedTransactionData> selected) {

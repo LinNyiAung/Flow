@@ -42,9 +42,10 @@ failures = 0
 BASE = "http://127.0.0.1:8765"
 
 REV_BEFORE = "d7f1b3a5e9c2"  # the revision the currencies migration revises
+REV_BEFORE_KS = "c8d2e5f1a7b3"  # the revision the kyat-sign migration revises
 GROC = "outflow:food_daily_living/groceries"
 SEED_ROWS = [
-    ("mmk", "K", "Myanmar Kyat", "မြန်မာကျပ်", 0, 1, True, ["k", "ks", "kyat", "kyats", "ကျပ်"]),
+    ("mmk", "Ks", "Myanmar Kyat", "မြန်မာကျပ်", 0, 1, True, ["k", "ks", "kyat", "kyats", "ကျပ်"]),
     ("usd", "$", "US Dollar", "အမေရိကန်ဒေါ်လာ", 2, 2, True, ["$", "us$", "dollar", "dollars"]),
     ("thb", "฿", "Thai Baht", "ထိုင်းဘတ်", 2, 3, True, ["฿", "baht", "บาท"]),
 ]
@@ -204,6 +205,35 @@ def _notice_currencies():
         db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
+def _kyat_sign():
+    """The migration that renames the seeded kyat sign: 'K' becomes 'Ks', a sign changed by hand stays, and the
+    downgrade turns 'Ks' back into 'K'."""
+    import test_plans as t  # noqa: E402
+
+    def symbol():
+        return db.sql("SELECT symbol FROM currencies WHERE code = 'mmk'")[0]["symbol"]
+
+    def move(direction, revision):
+        ok, out = t.alembic(direction, revision)
+        check(ok, f"kyat sign: {direction} to {revision}", out)
+
+    try:
+        move("downgrade", REV_BEFORE_KS)
+        db.sql("UPDATE currencies SET symbol = 'K' WHERE code = 'mmk'")
+        move("upgrade", "head")
+        check(symbol() == "Ks", "kyat sign: the upgrade turns 'K' into 'Ks'", symbol())
+        move("downgrade", REV_BEFORE_KS)
+        check(symbol() == "K", "kyat sign: the downgrade turns 'Ks' back into 'K'", symbol())
+        db.sql("UPDATE currencies SET symbol = 'MMK' WHERE code = 'mmk'")
+        move("upgrade", "head")
+        check(symbol() == "MMK", "kyat sign: the upgrade leaves a sign changed by hand", symbol())
+        move("downgrade", REV_BEFORE_KS)
+        check(symbol() == "MMK", "kyat sign: the downgrade leaves a sign changed by hand", symbol())
+    finally:
+        t.alembic("upgrade", "head")
+        db.sql("UPDATE currencies SET symbol = 'Ks' WHERE code = 'mmk'")
+
+
 def _endpoint():
     r = _get_list()
     body = r.json() if r.status_code == 200 else {}
@@ -240,9 +270,15 @@ def _reload():
 
 def _helpers():
     import currency_list as cl
-    check(cl.format_amount(1000, "mmk") == "K1,000", "helpers: 1000 kyat is K1,000", cl.format_amount(1000, "mmk"))
+    check(cl.format_amount(1000, "mmk") == "Ks1,000", "helpers: 1000 kyat is Ks1,000", cl.format_amount(1000, "mmk"))
     check(cl.format_amount(12.5, "usd") == "$12.50", "helpers: 12.5 dollars is $12.50", cl.format_amount(12.5, "usd"))
-    check(cl.format_amount(-1000, "mmk") == "-K1,000", "helpers: a negative is -K1,000", cl.format_amount(-1000, "mmk"))
+    check(cl.format_amount(-1000, "mmk") == "-Ks1,000", "helpers: a negative is -Ks1,000", cl.format_amount(-1000, "mmk"))
+    # an exact half is shown rounded up (away from zero, as the app does), and no sign on a rounded-away amount
+    for amount, code, want in ((1000.5, "mmk", "Ks1,001"), (1001.5, "mmk", "Ks1,002"), (-1000.5, "mmk", "-Ks1,001"),
+                               (0.4, "mmk", "Ks0"), (-0.4, "mmk", "Ks0"), (Decimal("2.5"), "mmk", "Ks3"),
+                               (2.675, "usd", "$2.68"), (-2.675, "usd", "-$2.68")):
+        got = cl.format_amount(amount, code)
+        check(got == want, f"helpers: {amount} {code} shows as {want}", got)
     check(cl.format_amount(300, "thb", with_code=True) == "฿300.00 (THB)", "helpers: with the code",
           cl.format_amount(300, "thb", with_code=True))
     check(cl.format_amount(1000, "zzz") == "1,000.00", "helpers: an unknown code has no symbol and 2 decimals",
@@ -250,7 +286,7 @@ def _helpers():
     check(cl.round_amount(1000.6, "mmk") == 1001.0, "helpers: kyat round to whole", cl.round_amount(1000.6, "mmk"))
     check(cl.alias_map()["ks"] == "mmk" and cl.alias_map()["บาท"] == "thb" and cl.alias_map()["usd"] == "usd",
           "helpers: aliases and codes map to their code")
-    check(cl.prompt_list() == '"mmk" (K), "usd" ($), "thb" (฿)', "helpers: the prompt list", cl.prompt_list())
+    check(cl.prompt_list() == '"mmk" (Ks), "usd" ($), "thb" (฿)', "helpers: the prompt list", cl.prompt_list())
     check(cl.name("mmk", "my") == "မြန်မာကျပ်" and cl.name("mmk") == "Myanmar Kyat" and cl.name("zzz") == "ZZZ",
           "helpers: names in both languages, the code when unknown")
     check(cl.is_active("usd") and not cl.is_active("zzz") and cl.get("THB").code == "thb" and cl.decimals("zzz") == 2
@@ -262,7 +298,7 @@ def _helpers():
         check(cl.get("thb") is None and cl.codes() == ("xts",), "helpers: a loaded list replaces the built-ins")
         cl._reset()
         check(cl.get("thb").symbol == "฿" and cl.codes() == ("mmk", "usd", "thb")
-              and cl.format_amount(1000, "mmk") == "K1,000",
+              and cl.format_amount(1000, "mmk") == "Ks1,000",
               "helpers: before the first load the built-in list answers")
 
         import sql.currencies as currencies_db
@@ -304,6 +340,7 @@ def section_list():
     _migration()
     _downgrade_with_data()
     _notice_currencies()
+    _kyat_sign()
     _endpoint()
     _reload()
     _helpers()
@@ -797,15 +834,15 @@ def section_text():
                 time.sleep(1)
             return []
 
-        # ---- a large kyat expense: K150,000, not 150,000 K
+        # ---- a large kyat expense: Ks150,000, not 150,000 Ks
         for _ in range(5):  # a spending profile first: the bar is the larger of the setting and a multiple of the average
             post({"amount": 1000, "currency": "mmk"})
         r = post({"amount": 150000, "currency": "mmk"})
         got = wait_notice("large_transaction")
-        check(r.status_code == 200 and len(got) == 1 and "K150,000" in got[0] and "150,000 K" not in got[0],
-              "text: a large kyat expense's notice shows K150,000", (r.status_code, got))
+        check(r.status_code == 200 and len(got) == 1 and "Ks150,000" in got[0] and "150,000 K" not in got[0],
+              "text: a large kyat expense's notice shows Ks150,000", (r.status_code, got))
 
-        # ---- the repeat's "created" notice: K5,000 (no .00 for kyat)
+        # ---- the repeat's "created" notice: Ks5,000 (no .00 for kyat)
         acct = c.post("/api/accounts", headers=a["h"], json={"name": "Kyat T", "kind": "cash", "currency": "mmk",
                                                               "opening_balance": 0}).json().get("id")
         start = datetime.combine(today, dtime(10, 30))
@@ -817,8 +854,8 @@ def section_text():
         db.sql("UPDATE repeats SET last_created_date = %s WHERE id = %s", _month_back(today), rep)
         _run_job(a["book"])
         got = notices("recurring_transaction_created")
-        check(len(got) == 1 and "K5,000 " in got[0] and "5,000.00" not in got[0] and "5000.00" not in got[0],
-              "text: a kyat repeat's created notice shows K5,000", got)
+        check(len(got) == 1 and "Ks5,000 " in got[0] and "5,000.00" not in got[0] and "5000.00" not in got[0],
+              "text: a kyat repeat's created notice shows Ks5,000", got)
 
         # ---- the reader's names for currencies come from the list
         async def named():
@@ -832,14 +869,14 @@ def section_text():
         check(ks == "mmk" and sgd is None and baht == "thb" and blank == "" and usd == "usd",
               "text: _named_currency reads the list's aliases (Ks -> mmk, SGD -> None)", (ks, sgd, baht, blank, usd))
         check(not old, "text: the reader's own alias table is gone")
-        check('"mmk" (K), "usd" ($), "thb" (฿)' in rules and "no decimals" not in rules,
+        check('"mmk" (Ks), "usd" ($), "thb" (฿)' in rules and "no decimals" not in rules,
               "text: the reader's currency sentence is built from the list", rules[:200])
 
         # ---- an amount in an AI context is in the one format: kyat has no .00 (weekly/custom share this block)
         import insights_service as isv
         goal = {"name": "G", "status": "active", "current_amount": 1000, "target_amount": 5000, "currency": "mmk"}
         ctx = isv.goals_budgets_context([goal, {**goal, "currency": "usd", "name": "U"}], [])
-        check("G: K1,000 / K5,000 (" in ctx and ".00" not in ctx.split("USD")[0] and "U: $1,000.00 / $5,000.00" in ctx,
+        check("G: Ks1,000 / Ks5,000 (" in ctx and ".00" not in ctx.split("USD")[0] and "U: $1,000.00 / $5,000.00" in ctx,
               "text: a kyat amount in an insight context has no .00 (a dollar amount has cents)", ctx)
 
         # ---- the family breakdown rounds at the currency's decimals (xts: 3)

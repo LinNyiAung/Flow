@@ -17,12 +17,12 @@ Transaction _t(TransactionType type, double amount, Currency currency) => Transa
     );
 
 void main() {
-  test('a kyat net that rounds to zero shows "K0", not "-K0"', () {
+  test('a kyat net that rounds to zero shows "Ks0", not "-Ks0"', () {
     final list = [
       _t(TransactionType.inflow, 1000, Currency.mmk),
       _t(TransactionType.outflow, 1000.3, Currency.mmk),
     ];
-    expect(transactionsNetTotal(list, Currency.mmk), 'K0');
+    expect(transactionsNetTotal(list, Currency.mmk), 'Ks0');
   });
 
   test('a dollar float residue shows "\$0.00", not "-\$0.00"', () {
@@ -41,6 +41,6 @@ void main() {
       _t(TransactionType.outflow, 9999, Currency.mmk),
     ];
     expect(transactionsNetTotal(list, Currency.usd), r'+$29.50');
-    expect(transactionsNetTotal(list, Currency.mmk), '-K9,999');
+    expect(transactionsNetTotal(list, Currency.mmk), '-Ks9,999');
   });
 }

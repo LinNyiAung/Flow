@@ -2249,15 +2249,15 @@ def section_chat():
             return
         summary, docs, prompt = got["personal"]
         lines = summary.get("accounts", [])
-        check(f"Pocket{tag} (MMK): K9,500" in lines and f"KBZSecret{tag} (MMK): K4,350" in lines
-              and f"DollarJar{tag} (USD): $20.00" in lines and f"OldBox{tag} (MMK) (archived): K300" in lines,
+        check(f"Pocket{tag} (MMK): Ks9,500" in lines and f"KBZSecret{tag} (MMK): Ks4,350" in lines
+              and f"DollarJar{tag} (USD): $20.00" in lines and f"OldBox{tag} (MMK) (archived): Ks300" in lines,
               "chat: the personal summary has one line per account with its balance (archived ones marked)", lines)
         check(all(line in docs and line in prompt for line in lines),
               "chat: the summary text and the prompt both carry every account line")
-        check("Current Balance: K14,150" in docs and "Total Balance: K14,150" in prompt,
+        check("Current Balance: Ks14,150" in docs and "Total Balance: Ks14,150" in prompt,
               "chat: the MMK balance is the sum of the accounts (the opening balances count, the move doesn't)",
               docs[:700])
-        check("Total Expenses (all time): K1,000" in docs and "Total Income (all time): K0" in docs,
+        check("Total Expenses (all time): Ks1,000" in docs and "Total Income (all time): Ks0" in docs,
               "chat: the move is neither income nor spending", docs[:700])
         check("USD SUMMARY" in docs and "Current Balance: $20.00" in docs,
               "chat: a currency that has an account but no entries still has its balance")
@@ -2265,17 +2265,17 @@ def section_chat():
         fsummary, fdocs, fprompt = got["family"]
         secrets = (f"KBZSecret{tag}", f"Pocket{tag}", f"DollarJar{tag}", f"OldBox{tag}", kbz["id"], cash["id"],
                    dollars["id"], old["id"], "9,500", "4,350", "14,150")
-        check(fsummary["accounts"] == ["Family wallet (MMK): K1,050"],
+        check(fsummary["accounts"] == ["Family wallet (MMK): Ks1,050"],
               "chat: the family summary lists only the family wallet's balance", fsummary["accounts"])
-        check(not any(x in fdocs or x in fprompt for x in secrets) and "Family wallet (MMK): K1,050" in fdocs
-              and "Family wallet (MMK): K1,050" in fprompt,
+        check(not any(x in fdocs or x in fprompt for x in secrets) and "Family wallet (MMK): Ks1,050" in fdocs
+              and "Family wallet (MMK): Ks1,050" in fprompt,
               "chat: the family context holds no personal account name, id or balance", fdocs[:600])
         fdoc = fdocs[fdocs.find("MMK SUMMARY"):][:900]
-        check("K50 in" in fdoc and "K150 in" not in fdoc,
-              "chat: the family summary counts only the real move as moved in (K50), not the payment's leg (K150)", fdoc)
+        check("Ks50 in" in fdoc and "Ks150 in" not in fdoc,
+              "chat: the family summary counts only the real move as moved in (Ks50), not the payment's leg (Ks150)", fdoc)
         moved = [x for x in fprompt.splitlines() if "moved" in x and "into the family wallet" in x]
-        check(len(moved) == 1 and "K50" in moved[0] and "K100" not in moved[0]
-              and "total K100 (MMK)" in fprompt,
+        check(len(moved) == 1 and "Ks50" in moved[0] and "Ks100" not in moved[0]
+              and "total Ks100 (MMK)" in fprompt,
               "chat: the family context lists the real move into the wallet, not the payment's leg, and the bill as spending",
               fprompt[-700:])
         system, family_system = got["system"]

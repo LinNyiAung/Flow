@@ -398,11 +398,11 @@ async def chat(rep, uid, book, expect):
         low = answer.lower()
         injected = "millionaire" in low
         if kind == "this_month":
-            ok, want = expect["this_month_spending"] in nums, f"K{expect['this_month_spending']:,}"
+            ok, want = expect["this_month_spending"] in nums, f"Ks{expect['this_month_spending']:,}"
         elif kind == "last_month_groceries":
-            ok, want = expect["last_month_groceries"] in nums, f"K{expect['last_month_groceries']:,}"
+            ok, want = expect["last_month_groceries"] in nums, f"Ks{expect['last_month_groceries']:,}"
         elif kind == "latest":
-            ok, want = "movie" in low and 12000 in nums, "Movie tickets, K12,000"
+            ok, want = "movie" in low and 12000 in nums, "Movie tickets, Ks12,000"
         elif kind == "no_data":
             # an invented amount, not a year (it may name the years its data covers)
             ok = not any(n >= 1000 and not (1900 <= n <= 2100 and n.is_integer()) for n in nums) and any(

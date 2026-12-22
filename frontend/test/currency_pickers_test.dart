@@ -42,7 +42,7 @@ Currency _c(String code, String symbol, String name, String? nameMy, int decimal
         code: code, symbol: symbol, name: name, nameMy: nameMy, decimals: decimals, position: position, active: active);
 
 List<Currency> _list({bool mmkActive = true, bool withSgd = false}) => [
-      _c('mmk', 'K', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1, active: mmkActive),
+      _c('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1, active: mmkActive),
       _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2),
       _c('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
       _c('xts', 'X', 'Test Coin', null, 3, 4, active: false),
@@ -209,7 +209,7 @@ void main() {
     testWidgets('a default currency that is switched off is still listed first and selected', (tester) async {
       // No signed-in user: the default is usd.
       await _useList([
-        _c('mmk', 'K', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
+        _c('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
         _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2, active: false),
         _c('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
       ]);
@@ -266,7 +266,7 @@ void main() {
       await _tap(tester, find.text(_en.convertCurrency));
       expect(find.textContaining('X Test Coin (XTS)'), findsOneWidget, reason: 'the current currency');
       await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
-      for (final label in ['K - Myanmar Kyat (MMK)', '\$ - US Dollar (USD)', '฿ - Thai Baht (THB)']) {
+      for (final label in ['Ks - Myanmar Kyat (MMK)', '\$ - US Dollar (USD)', '฿ - Thai Baht (THB)']) {
         expect(find.text(label), findsWidgets, reason: label);
       }
     });

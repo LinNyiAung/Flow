@@ -8,7 +8,7 @@ import 'package:frontend/utils/money.dart';
 /// The most top-spending categories a card lists.
 const int customInsightMaxTopCategories = 5;
 
-/// "$1,250.00", "-K500": the amount as [formatMoney] shows it (no symbol and
+/// "$1,250.00", "-Ks500": the amount as [formatMoney] shows it (no symbol and
 /// two decimals for a currency the app doesn't know).
 String customInsightMoney(String currency, double amount) =>
     formatMoney(amount, Currency.fromString(currency));

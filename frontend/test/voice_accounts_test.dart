@@ -340,7 +340,7 @@ void main() {
     });
 
     test('the selected total counts entries only, never moves', () {
-      expect(voiceSelectedTotal([_entry(4500), _move(50000, from: 'b', to: 'a')]), '-K4,500');
+      expect(voiceSelectedTotal([_entry(4500), _move(50000, from: 'b', to: 'a')]), '-Ks4,500');
       expect(voiceSelectedTotal([_move(50000, from: 'b', to: 'a')]), '0.00');
     });
 

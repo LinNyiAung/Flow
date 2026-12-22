@@ -4,9 +4,9 @@ import 'package:frontend/utils/money.dart';
 
 void main() {
   test('kyat is always whole kyat', () {
-    expect(formatMoney(90150.26, Currency.mmk), 'K90,150');
-    expect(formatMoney(300000, Currency.mmk), 'K300,000');
-    expect(formatMoney(15000, Currency.mmk), 'K15,000');
+    expect(formatMoney(90150.26, Currency.mmk), 'Ks90,150');
+    expect(formatMoney(300000, Currency.mmk), 'Ks300,000');
+    expect(formatMoney(15000, Currency.mmk), 'Ks15,000');
   });
 
   test('dollars and baht keep two decimals', () {
@@ -18,13 +18,13 @@ void main() {
   test('the minus goes before the symbol', () {
     expect(formatMoney(-46.84, Currency.usd), r'-$46.84');
     expect(formatMoney(-640, Currency.usd), r'-$640.00');
-    expect(formatMoney(-43434.95, Currency.mmk), '-K43,435');
+    expect(formatMoney(-43434.95, Currency.mmk), '-Ks43,435');
     expect(formatMoney(-12.5, Currency.thb), '-฿12.50');
   });
 
   test('no minus when the amount rounds to zero', () {
     expect(formatMoney(-0.004, Currency.usd), r'$0.00');
-    expect(formatMoney(-0.4, Currency.mmk), 'K0');
+    expect(formatMoney(-0.4, Currency.mmk), 'Ks0');
   });
 
   test('showPlus marks positive amounts only', () {
@@ -35,10 +35,10 @@ void main() {
 
   test('showPlus adds no plus when the amount rounds to zero', () {
     expect(formatMoney(0.004, Currency.usd, showPlus: true), r'$0.00');
-    expect(formatMoney(0.3, Currency.mmk, showPlus: true), 'K0');
-    expect(formatMoney(-0.3, Currency.mmk, showPlus: true), 'K0');
+    expect(formatMoney(0.3, Currency.mmk, showPlus: true), 'Ks0');
+    expect(formatMoney(-0.3, Currency.mmk, showPlus: true), 'Ks0');
     expect(formatMoney(-0.000001, Currency.usd, showPlus: true), r'$0.00');
-    expect(formatMoney(0.6, Currency.mmk, showPlus: true), '+K1');
+    expect(formatMoney(0.6, Currency.mmk, showPlus: true), '+Ks1');
   });
 
   test('the number alone, for layouts that draw the symbol', () {

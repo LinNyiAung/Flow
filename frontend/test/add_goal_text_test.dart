@@ -49,8 +49,8 @@ Future<void> _pump(WidgetTester tester, Locale locale) async {
 void main() {
   test('"left after this goal" in both languages', () {
     expect(AppLocalizations(const Locale('en')).leftAfterThisGoal(r'$5.00'), r'$5.00 left after this goal');
-    final my = AppLocalizations(const Locale('my')).leftAfterThisGoal('K5');
-    expect(my, contains('K5'));
+    final my = AppLocalizations(const Locale('my')).leftAfterThisGoal('Ks5');
+    expect(my, contains('Ks5'));
     expect(my, isNot(contains('left')));
   });
 
