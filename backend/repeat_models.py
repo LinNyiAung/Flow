@@ -37,6 +37,10 @@ class RepeatResponse(BaseModel):
     for_whom: List[str] = []
     added_by: Optional[AddedBy] = None
     paid_from_account_id: Optional[str] = None  # the caller's own account that pays it; the payer only
+    # Whose own account pays the next copies, for every member of the family; None when nobody's does right now
+    # (moves.repeat_payer) and in a personal book. Which account it is stays the payer's alone.
+    paid_by: Optional[AddedBy] = None
+    paid_from_archived: bool = False  # the payer only: paid_from_account_id is archived, so the wallet pays for now
     schedule: RecurrenceConfig
     starts_at: WallClock
     status: str  # active, stopped or ended

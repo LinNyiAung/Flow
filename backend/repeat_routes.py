@@ -59,14 +59,21 @@ def _next_date(repeat: Dict[str, Any]):
     return nxt.date() if nxt else None
 
 
-async def _is_payer_blocked(book: Book, repeat: Dict[str, Any]) -> bool:
-    """True when the repeat's copies are still paid from a member's own account (moves.repeat_payer: the payer is still
-    the active member who set it up and the account is still usable) and the caller isn't that member. Once the payment
-    can't happen (the payer left, the account was deleted or archived) the lock is gone: copies come from the wallet."""
-    if not repeat.get("payer_user_id"):
-        return False
-    paid = await repeat_payer(repeat)
+def _is_payer_blocked(book: Book, paid: Optional[Tuple[Dict[str, Any], str]]) -> bool:
+    """True when the repeat's copies are still paid from a member's own account (`paid`, its moves.repeat_payer: the
+    payer is still the active member who set it up and the account is still usable) and the caller isn't that member.
+    Once the payment can't happen (the payer left, the account was deleted or archived) the lock is gone: copies come
+    from the wallet."""
     return paid is not None and paid[1] != book.person["_id"]
+
+
+async def _is_paid_from_archived(repeat: Dict[str, Any], paid: Optional[Tuple[Dict[str, Any], str]]) -> bool:
+    """True when the account named to pay the repeat is archived. The account is read only when nobody's own account
+    pays right now (`paid`, its moves.repeat_payer, is None): one that pays isn't archived."""
+    if paid is not None or not repeat.get("pay_from_account_id"):
+        return False
+    account = await accounts_db.get_account(repeat["pay_from_account_id"])
+    return account is not None and account["archived_at"] is not None
 
 
 def _can_change(book: Book, repeat: Dict[str, Any], payer_blocked: bool, active_ids: Set[str]) -> bool:
@@ -91,18 +98,23 @@ async def _people(book: Book) -> Tuple[Dict[str, str], Set[str]]:
 async def _response(book: Book, repeat: Dict[str, Any], people: Tuple[Dict[str, str], Set[str]]) -> RepeatResponse:
     names, active_ids = people
     added = repeat.get("added_by_member_id")
-    payer_blocked = await _is_payer_blocked(book, repeat)
+    added_by = AddedBy(member_id=added, display_name=names[added]) if added in names else None
+    paid = await repeat_payer(repeat)
+    is_payer = repeat.get("payer_user_id") == book.person["_id"]
     return RepeatResponse(
         id=repeat["_id"], book_id=repeat["book_id"], type=repeat["type"], category_id=repeat["category_id"],
         main_category=repeat["main_category"], sub_category=repeat["sub_category"],
         main_category_my=repeat.get("main_category_my"), sub_category_my=repeat.get("sub_category_my"),
         amount=repeat["amount"], currency=repeat["currency"], account_id=repeat.get("account_id"),
         description=repeat.get("description"), for_whom=list(repeat.get("for_whom") or []),
-        added_by=AddedBy(member_id=added, display_name=names[added]) if added in names else None,
-        paid_from_account_id=repeat.get("pay_from_account_id") if repeat.get("payer_user_id") == book.person["_id"] else None,
+        added_by=added_by,
+        paid_from_account_id=repeat.get("pay_from_account_id") if is_payer else None,
+        paid_by=added_by if paid else None,  # the payer is always the member who set the repeat up
+        paid_from_archived=is_payer and await _is_paid_from_archived(repeat, paid),
         schedule=RecurrenceConfig(**repeat["config"]), starts_at=repeat["starts_at"], status=repeat["status"],
         stopped_on=repeat.get("stopped_on"), next_date=_next_date(repeat),
-        can_change=_can_change(book, repeat, payer_blocked, active_ids), can_stop=_can_stop(book, repeat, active_ids))
+        can_change=_can_change(book, repeat, _is_payer_blocked(book, paid), active_ids),
+        can_stop=_can_stop(book, repeat, active_ids))
 
 
 async def _get(book: Book, repeat_id: str) -> Dict[str, Any]:
@@ -171,7 +183,7 @@ async def update_repeat(body: RepeatUpdate, repeat_id: str = RepeatId, book: Boo
     require_writable(book)
     repeat = await _get(book, repeat_id)
     await require_change_entry(book, repeat)
-    if await _is_payer_blocked(book, repeat):
+    if _is_payer_blocked(book, await repeat_payer(repeat)):
         _refuse(book.person, 403, "payer_only")
     if repeat["status"] == "stopped":
         _refuse(book.person, 409, "stopped")
