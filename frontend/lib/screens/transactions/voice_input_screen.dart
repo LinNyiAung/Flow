@@ -57,6 +57,16 @@ final _mixedTotalFormat = NumberFormat('#,##0.00', 'en_US');
 /// The AI's confidence an item needs to start ticked; below it the person ticks it after checking it.
 const double minPreselectedConfidence = 0.5;
 
+/// A reading as the screen takes it in: a move can't be dated after today (as
+/// in Move money), so one heard with a later date is today's. Entries keep theirs.
+MultipleExtractedTransactions _withoutFutureMoves(MultipleExtractedTransactions data) {
+  final now = DateTime.now();
+  final tomorrow = DateTime(now.year, now.month, now.day + 1);
+  return data.copyWith(transactions: [
+    for (final t in data.transactions) t.isMove && !t.date.isBefore(tomorrow) ? t.copyWith(date: now) : t,
+  ]);
+}
+
 class VoiceInputScreen extends StatefulWidget {
   const VoiceInputScreen({super.key, this.book, this.initialExtraction});
 
@@ -116,7 +126,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     );
     final initial = widget.initialExtraction;
     if (initial != null) {
-      _extractedData = initial;
+      _extractedData = _withoutFutureMoves(initial);
       _selected = [for (final t in initial.transactions) t.confidence >= minPreselectedConfidence];
       _loadAccounts();
       return;
@@ -284,7 +294,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       if (!mounted || !identical(_extraction, extraction)) return;
 
       setState(() {
-        _extractedData = extractedData;
+        _extractedData = _withoutFutureMoves(extractedData);
         // An item the AI is unsure of starts unticked: the person ticks it after checking it.
         _selected = [for (final t in extractedData.transactions) t.confidence >= minPreselectedConfidence];
         _isProcessing = false;
@@ -368,14 +378,14 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     });
   }
 
-  /// Correct a move's date (the entry cards' picker and range).
+  /// Correct a move's date (Move money's picker and range).
   Future<void> _pickMoveDate(int index) async {
     final data = _extractedData;
     if (data == null || index >= data.transactions.length) return;
     final bounds = DatePickerBounds.clamped(
       initialDate: data.transactions[index].date,
       firstDate: DateTime(2000),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      lastDate: DateTime.now(),
     );
     final picked = await showDatePicker(
       context: context,
