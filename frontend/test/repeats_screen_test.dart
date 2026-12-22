@@ -111,7 +111,13 @@ void _installApi() {
       if (match.group(2) != null) {
         _repeats[index] = {..._repeats[index], 'status': 'stopped', 'stopped_on': '2026-12-14', 'next_date': null, 'can_stop': false};
       } else if (request.method == 'PATCH') {
-        _repeats[index] = {..._repeats[index], ...jsonDecode(request.body) as Map<String, dynamic>};
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        _repeats[index] = {
+          ..._repeats[index],
+          ...body,
+          // Choosing the wallet takes the payment away, as on the server.
+          if (body['account_id'] == familyWalletId) ...{'paid_from_account_id': null, 'paid_from_archived': false},
+        };
       }
       return _json(_repeats[index]);
     }
@@ -500,86 +506,171 @@ void main() {
           paidBy: archived ? null : aye,
           paidFromArchived: archived);
 
-      testWidgets('paid from my own account: a new currency selects my account last used in it; one save sends both',
-          (tester) async {
-        _accounts = [kbz(), account('k-mmk', 'mmk'), {...account('w-mmk', 'mmk'), 'name': 'WavePay'}];
-        _lastUsed = {'mmk': 'w-mmk'};
-        _repeats = [mine()];
-        await _openFromList(tester, 'Rent', family: meAye());
-        await pickCurrency(tester, mmk);
-        expect(inField('WavePay'), findsOneWidget, reason: 'the choice shows before saving');
-        await save(tester);
-        expect(patchBody(), {'currency': 'mmk', 'account_id': 'w-mmk'});
-      });
-
-      testWidgets('... never an archived one: the first of mine that is not', (tester) async {
-        _accounts = [kbz(), {...account('old', 'mmk'), 'archived': true}, account('k-mmk', 'mmk')];
-        _lastUsed = {'mmk': 'old'};
-        _repeats = [mine()];
-        await _openFromList(tester, 'Rent', family: meAye());
-        await pickCurrency(tester, mmk);
-        expect(inField('Cash mmk'), findsOneWidget);
-        await save(tester);
-        expect(patchBody(), {'currency': 'mmk', 'account_id': 'k-mmk'});
-      });
-
-      testWidgets('... with no account of mine in it, the Family wallet is selected and shown', (tester) async {
-        _accounts = [kbz()];
-        _repeats = [mine()];
-        await _openFromList(tester, 'Rent', family: meAye());
-        expect(inField('KBZPay'), findsOneWidget);
-        await pickCurrency(tester, mmk);
-        expect(inField(en.accountFamilyWallet), findsOneWidget, reason: 'the wallet shows before saving');
-        await save(tester);
-        expect(patchBody(), {'currency': 'mmk', 'account_id': familyWalletId});
-      });
-
-      testWidgets('... and back to its own currency: my account again, nothing to save', (tester) async {
-        for (final accounts in [
-          [kbz(), account('k-mmk', 'mmk')],
-          [kbz()],
-        ]) {
-          _accounts = accounts;
-          _repeats = [mine()];
-          await _openFromList(tester, 'Rent', family: meAye());
-          await pickCurrency(tester, mmk);
-          expect(saveAction(tester), isNotNull);
-          await pickCurrency(tester, usd);
-          expect(inField('KBZPay'), findsOneWidget);
-          expect(saveAction(tester), isNull);
-          await tester.pumpWidget(const SizedBox());
-        }
-      });
-
-      testWidgets('... after I chose the Family wallet myself, the wallet stays', (tester) async {
-        _accounts = [kbz(), account('k-mmk', 'mmk')];
-        _repeats = [mine()];
-        await _openFromList(tester, 'Rent', family: meAye());
-        await pickAccount(tester, familyWalletId);
-        await pickCurrency(tester, mmk);
-        expect(inField(en.accountFamilyWallet), findsOneWidget);
-        await save(tester);
-        expect(patchBody(), {'currency': 'mmk', 'account_id': familyWalletId});
-      });
-
-      testWidgets('... while my accounts cannot be read the currency stays, and says why', (tester) async {
-        _accounts = [kbz(), account('k-mmk', 'mmk')];
-        _accountsFail = true;
-        _repeats = [mine()];
-        await _openFromList(tester, 'Rent', family: meAye());
-        await pickCurrency(tester, mmk);
-        expect(find.text(en.voiceMoveAccountsLoadFailed), findsOneWidget);
-        expect(saveAction(tester), isNull, reason: 'the wallet is never chosen without showing it');
-        // They can be read now: picking it again reads them and selects my account.
-        _accountsFail = false;
-        await pickCurrency(tester, mmk);
-        expect(inField('Cash mmk'), findsOneWidget);
-        await save(tester);
-        expect(patchBody(), {'currency': 'mmk', 'account_id': 'k-mmk'});
-      });
-
       for (final lang in ['en', 'my']) {
         final l = AppLocalizations(Locale(lang));
+        // The rows of the currency list, in this language.
+        final toMmk = lang == 'en' ? mmk : 'Ks - ${Currency.mmk.labelFor(lang)}';
+        final toUsd = lang == 'en' ? usd : '\$ - ${Currency.usd.labelFor(lang)}';
+
+        testWidgets('$lang: paid from my own account: a new currency selects my account last used in it; one save sends both',
+            (tester) async {
+          _accounts = [kbz(), account('k-mmk', 'mmk'), {...account('w-mmk', 'mmk'), 'name': 'WavePay'}];
+          _lastUsed = {'mmk': 'w-mmk'};
+          _repeats = [mine()];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickCurrency(tester, toMmk);
+          expect(inField('WavePay'), findsOneWidget, reason: 'the choice shows before saving');
+          await save(tester);
+          expect(patchBody(), {'currency': 'mmk', 'account_id': 'w-mmk'});
+        });
+
+        testWidgets('$lang: ... never an archived one: the first of mine that is not', (tester) async {
+          _accounts = [kbz(), {...account('old', 'mmk'), 'archived': true}, account('k-mmk', 'mmk')];
+          _lastUsed = {'mmk': 'old'};
+          _repeats = [mine()];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickCurrency(tester, toMmk);
+          expect(inField('Cash mmk'), findsOneWidget);
+          await save(tester);
+          expect(patchBody(), {'currency': 'mmk', 'account_id': 'k-mmk'});
+        });
+
+        testWidgets('$lang: ... with no account of mine in it, the Family wallet is selected and shown', (tester) async {
+          _accounts = [kbz()];
+          _repeats = [mine()];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          expect(inField('KBZPay'), findsOneWidget);
+          await pickCurrency(tester, toMmk);
+          expect(inField(l.accountFamilyWallet), findsOneWidget, reason: 'the wallet shows before saving');
+          await save(tester);
+          expect(patchBody(), {'currency': 'mmk', 'account_id': familyWalletId});
+        });
+
+        testWidgets('$lang: ... and back to its own currency: my account again, nothing to save', (tester) async {
+          for (final accounts in [
+            [kbz(), account('k-mmk', 'mmk')],
+            [kbz()],
+          ]) {
+            _accounts = accounts;
+            _repeats = [mine()];
+            await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+            await pickCurrency(tester, toMmk);
+            expect(saveAction(tester), isNotNull);
+            await pickCurrency(tester, toUsd);
+            expect(inField('KBZPay'), findsOneWidget);
+            expect(saveAction(tester), isNull);
+            await tester.pumpWidget(const SizedBox());
+          }
+        });
+
+        testWidgets('$lang: ... after I chose the Family wallet myself, the wallet stays', (tester) async {
+          _accounts = [kbz(), account('k-mmk', 'mmk')];
+          _repeats = [mine()];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickAccount(tester, familyWalletId);
+          await pickCurrency(tester, toMmk);
+          expect(inField(l.accountFamilyWallet), findsOneWidget);
+          await save(tester);
+          expect(patchBody(), {'currency': 'mmk', 'account_id': familyWalletId});
+        });
+
+        testWidgets('$lang: ... while my accounts cannot be read the currency stays, and says why', (tester) async {
+          _accounts = [kbz(), account('k-mmk', 'mmk')];
+          _accountsFail = true;
+          _repeats = [mine()];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickCurrency(tester, toMmk);
+          expect(find.text(l.voiceMoveAccountsLoadFailed), findsOneWidget);
+          expect(saveAction(tester), isNull, reason: 'the wallet is never chosen without showing it');
+          // They can be read now: picking it again reads them and selects my account.
+          _accountsFail = false;
+          await pickCurrency(tester, toMmk);
+          expect(inField('Cash mmk'), findsOneWidget);
+          await save(tester);
+          expect(patchBody(), {'currency': 'mmk', 'account_id': 'k-mmk'});
+        });
+
+        testWidgets('$lang: my account is archived: picking another of mine sends it; the archived one is not offered',
+            (tester) async {
+          _accounts = [kbz(archived: true), account('cash', 'usd')];
+          _repeats = [mine(archived: true)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await tester.tap(find.byKey(AccountPickerField.fieldKey));
+          await tester.pumpAndSettle();
+          expect(find.byKey(AccountPickerField.choiceKey('kbz')), findsNothing);
+          await tester.tap(find.byKey(AccountPickerField.choiceKey('cash')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('repeat-account-archived')), findsNothing);
+          await save(tester);
+          expect(patchBody(), {'account_id': 'cash'});
+        });
+
+        testWidgets('$lang: my account is archived: a new currency is one save too, paid from the Family wallet as it is now',
+            (tester) async {
+          _accounts = [kbz(archived: true), account('k-mmk', 'mmk')];
+          _repeats = [mine(archived: true)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickCurrency(tester, toMmk);
+          expect(inField(l.accountFamilyWallet), findsOneWidget);
+          await pickCurrency(tester, toUsd);
+          expect(saveAction(tester), isNull);
+          await pickCurrency(tester, toMmk);
+          await save(tester);
+          // Named even though the field did not change: the server needs an account in the new currency.
+          expect(patchBody(), {'currency': 'mmk', 'account_id': familyWalletId});
+        });
+
+        testWidgets('$lang: my account is archived: tapping the Family wallet it already shows keeps the repeat there',
+            (tester) async {
+          _accounts = [kbz(archived: true)];
+          _repeats = [mine(archived: true)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          final notice = find.byKey(const ValueKey('repeat-account-archived'));
+          expect(inField(l.accountFamilyWallet), findsOneWidget);
+          expect(notice, findsOneWidget);
+          expect(saveAction(tester), isNull);
+          await pickAccount(tester, familyWalletId);
+          expect(inField(l.accountFamilyWallet), findsOneWidget);
+          expect(notice, findsNothing, reason: 'the choice was taken');
+          await save(tester);
+          expect(patchBody(), {'account_id': familyWalletId});
+          expect(saveAction(tester), isNull, reason: 'saved: nothing left to save');
+          expect(notice, findsNothing);
+        });
+
+        testWidgets('$lang: my account is archived: another of mine, then the Family wallet, counts as picking the wallet',
+            (tester) async {
+          _accounts = [kbz(archived: true), account('cash', 'usd')];
+          _repeats = [mine(archived: true)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickAccount(tester, 'cash');
+          await pickAccount(tester, familyWalletId);
+          expect(find.byKey(const ValueKey('repeat-account-archived')), findsNothing);
+          await save(tester);
+          expect(patchBody(), {'account_id': familyWalletId});
+        });
+
+        testWidgets('$lang: my account is archived: the wallet picked but not saved, then opened again: nothing to save',
+            (tester) async {
+          _accounts = [kbz(archived: true)];
+          _repeats = [mine(archived: true)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickAccount(tester, familyWalletId);
+          expect(saveAction(tester), isNotNull);
+          await tester.pumpWidget(const SizedBox());
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          expect(find.byKey(const ValueKey('repeat-account-archived')), findsOneWidget);
+          expect(saveAction(tester), isNull);
+        });
+
+        testWidgets('$lang: a repeat of mine already on the Family wallet: tapping the wallet is no change',
+            (tester) async {
+          _accounts = [kbz()];
+          _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd', paidFromArchived: false)];
+          await _openFromList(tester, 'Rent', family: meAye(), lang: lang, width: 360);
+          await pickAccount(tester, familyWalletId);
+          expect(saveAction(tester), isNull);
+        });
 
         void fits(WidgetTester tester, Finder text) {
           final paragraph = tester.renderObject<RenderParagraph>(
@@ -662,36 +753,6 @@ void main() {
             'KBZPay is archived, so this is now paid from the Family wallet.');
         expect(en.repeatPaidFromArchived(null),
             'The account is archived, so this is now paid from the Family wallet.');
-      });
-
-      testWidgets('my account is archived: picking another of mine sends it; the archived one is not offered',
-          (tester) async {
-        _accounts = [kbz(archived: true), account('cash', 'usd')];
-        _repeats = [mine(archived: true)];
-        await _openFromList(tester, 'Rent', family: meAye());
-        await tester.tap(find.byKey(AccountPickerField.fieldKey));
-        await tester.pumpAndSettle();
-        expect(find.byKey(AccountPickerField.choiceKey('kbz')), findsNothing);
-        await tester.tap(find.byKey(AccountPickerField.choiceKey('cash')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('repeat-account-archived')), findsNothing);
-        await save(tester);
-        expect(patchBody(), {'account_id': 'cash'});
-      });
-
-      testWidgets('my account is archived: a new currency is one save too, paid from the Family wallet as it is now',
-          (tester) async {
-        _accounts = [kbz(archived: true), account('k-mmk', 'mmk')];
-        _repeats = [mine(archived: true)];
-        await _openFromList(tester, 'Rent', family: meAye());
-        await pickCurrency(tester, mmk);
-        expect(inField(en.accountFamilyWallet), findsOneWidget);
-        await pickCurrency(tester, usd);
-        expect(saveAction(tester), isNull);
-        await pickCurrency(tester, mmk);
-        await save(tester);
-        // Named even though the field did not change: the server needs an account in the new currency.
-        expect(patchBody(), {'currency': 'mmk', 'account_id': familyWalletId});
       });
 
       testWidgets('who pays, where I cannot change it (a stopped repeat of mine): the line, as there is no field',

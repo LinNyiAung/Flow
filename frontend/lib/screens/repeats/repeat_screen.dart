@@ -58,7 +58,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
   /// my own accounts, or [familyWalletId] (see [_openingPayFrom]).
   late String _payFrom;
 
-  /// Whether I chose the family wallet myself: a new currency then stays on it.
+  /// Whether I chose the family wallet myself: a new currency then stays on it,
+  /// and it is sent even where the field already showed it (my account is
+  /// archived), so that restoring the account doesn't make it pay again.
   bool _walletPicked = false;
   late String _note;
   late List<String> _forWhom;
@@ -129,11 +131,12 @@ class _RepeatScreenState extends State<RepeatScreen> {
         if (_categoryId != null && _categoryId != _repeat.categoryId) 'category_id': _categoryId,
         if (_accountChanged) 'account_id': _accountId,
         // Family book: my own account makes me the payer of the next copies;
-        // the wallet ('family_wallet') takes the payment away. A new currency
-        // on a repeat with an account of mine always names what pays: the
-        // server refuses it otherwise.
+        // the wallet ('family_wallet') takes the payment away. On a repeat with
+        // an account of mine the wallet picked by hand is always sent, and so is
+        // what pays in a new currency (the server refuses it otherwise).
         if (_familyBook &&
-            (_payFrom != _openingPayFrom || (_repeat.paidFromAccountId != null && _currency != _repeat.currency)))
+            (_payFrom != _openingPayFrom ||
+                (_repeat.paidFromAccountId != null && (_walletPicked || _currency != _repeat.currency))))
           'account_id': _payFrom,
         if (_note != (_repeat.note ?? '')) 'description': _note.isEmpty ? null : _note,
         if (!_sameIds(_forWhom, _repeat.forWhom)) 'for_whom': _forWhom,
@@ -491,7 +494,8 @@ class _RepeatScreenState extends State<RepeatScreen> {
                       }),
                     ),
                   ),
-                if (picksAccount && _repeat.paidFromArchived && _payFrom == familyWalletId)
+                // Until I choose what pays: the field then shows my choice.
+                if (picksAccount && _repeat.paidFromArchived && _payFrom == familyWalletId && !_walletPicked)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
                     child: Row(
