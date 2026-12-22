@@ -1,17 +1,19 @@
 """Many-users speed rewrites, part B (small leftovers, Task 6): every rewrite is checked against the code it replaced.
 
 The old queries are copied into this file (OLD_*) and run on the same seeded data as the new ones, so a figure that
-moved shows as a difference. No stub server is needed (it runs backend code in-process against the test database).
+moved shows as a difference. The rewrites run in-process against the test database, but the stub server must be up: most
+sections create their people over HTTP.
 
 Sections (named on the command line, all by default):
   plancounts -- admin_routes._plan_counts (one query) against one count_users per plan, with and without a condition.
   funnel     -- sql.growth.funnel_steps on the March 2002 cohort of test_admin_growth (A-G): the exact counts, and the old
-                implementation's answer at three `now`s.
+                implementation's answer at four `now`s.
   weeks      -- sql.growth.week_groups against the old implementation (weeks 1-4 of the same cohort).
-  lapsed     -- sql.growth.lapsed (list and count) against the old DISTINCT ON over every paid period, on seeded people
-                (one whose older paid period ended in the window but whose latest ended before it).
-  paidtime   -- sql.growth.paid_counts_at (one query) against one query per instant, with a repeated instant, none, and
-                instants before any history.
+  lapsed     -- sql.growth.lapsed (list and count) against the old DISTINCT ON over every paid period, on nine seeded
+                people (one whose older paid period ended in the window but whose latest ended before it, one held
+                account, two whose periods end at the same instant).
+  paidtime   -- sql.growth.paid_counts_at (one query) against one query per instant, with a repeated instant, none, an
+                instant exactly on a period's end, and instants before any history.
   features   -- ai_usage feature_stats + feature_unique_totals against the old array_agg answer, per feature and in total
                 (a person on two features, a family book, a deleted family's rows, a window).
   actions    -- sql.admins._distinct_actions against SELECT DISTINCT action ... ORDER BY action.
@@ -237,10 +239,10 @@ async def old_lapsed(since, now, skip, limit):
 
 
 def _seed_periods(c, made):
-    """Seven people with periods relative to now; returns {label: person}."""
+    """Nine people with periods relative to now; returns {label: person}."""
     now = datetime.now(UTC)
     d = lambda n: now - timedelta(days=n)  # noqa: E731
-    P = {k: G._person(c, made, "lp" + k, verified=False) for k in ("l1", "l2", "l3", "l4", "l5", "l6", "l7")}
+    P = {k: G._person(c, made, "lp" + k, verified=False) for k in ("l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9")}
     G._closed(P["l1"]["id"], "plus", "admin", d(70), d(10), payment_amount=15000)         # lapsed 10 days ago
     G._closed(P["l2"]["id"], "pro", "admin", d(200), d(100), payment_amount=27000)        # ended before the window
     G._closed(P["l3"]["id"], "plus", "admin", d(100), d(20), payment_amount=15000)
@@ -252,6 +254,9 @@ def _seed_periods(c, made):
     G._closed(P["l6"]["id"], "plus", "admin", d(90), d(10), payment_amount=15000)
     G._period(P["l6"]["id"], "plus", "trial", d(2), now + timedelta(days=5))               # a trial covers now: not lapsed
     G._closed(P["l7"]["id"], "pro", "admin", d(50), d(12), payment_amount=27000)
+    G._closed(P["l8"]["id"], "plus", "admin", d(70), d(10), payment_amount=15000)         # like l1, but a held account
+    db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", P["l8"]["id"])
+    G._closed(P["l9"]["id"], "plus", "admin", d(70), d(10), payment_amount=15000)         # ends at l1's very instant
     return P
 
 
@@ -274,8 +279,8 @@ def section_lapsed():
                   f"{len(new[0])}/{new[1]} vs {len(old[0])}/{old[1]}")
             if since_days == 60:
                 got = sorted(mine[r["user_id"]] for r in new[0] if r["user_id"] in mine)
-                check(got == ["l1", "l4", "l7"], "lapsed: of the seven only l1, l4 and l7 are back on Free (last 60 days)",
-                      str(got))
+                check(got == ["l1", "l4", "l7", "l9"],
+                      "lapsed: of the nine only l1, l4, l7 and l9 are back on Free (last 60 days)", str(got))
 
         async def paged():
             return await growth_db.lapsed(now - timedelta(days=60), now, 1, 2), await old_lapsed(now - timedelta(days=60), now, 1, 2)
@@ -309,11 +314,13 @@ def section_paidtime():
     c = httpx.Client(base_url=BASE, timeout=60)
     made = []
     try:
-        _seed_periods(c, made)
+        P = _seed_periods(c, made)
         from sql import growth as growth_db
         now = datetime.now(UTC)
         instants = [now - timedelta(days=n) for n in (0, 5, 15, 30, 65, 90, 150, 250, 5000)]
         instants.insert(3, instants[1])                      # a repeated instant keeps its place
+        l1_end = db.sql("SELECT ended_at FROM plan_periods WHERE user_id = %s", P["l1"]["id"])[0]["ended_at"]
+        instants.append(l1_end)                              # exactly on a period's end
         instants.append(datetime(1999, 1, 1, tzinfo=UTC))    # before any history
 
         async def both():
@@ -335,8 +342,8 @@ def section_paidtime():
                 paid_period(pp), _current_account(pp), covers(pp, t), pp.c.user_id.in_(made)))
             return row["n"]
         n_now, n_30 = _run(lambda: mine_at(now)), _run(lambda: mine_at(now - timedelta(days=30)))
-        check((n_now, n_30) == (1, 5), "paidtime: of the seven, 1 is paid now and 5 were 30 days ago (a gift and a trial "
-              "never count)", f"{(n_now, n_30)}")
+        check((n_now, n_30) == (1, 6), "paidtime: of the nine, 1 is paid now and 6 were 30 days ago (a gift, a trial and "
+              "a held account never count)", f"{(n_now, n_30)}")
     except Exception as e:  # noqa: BLE001
         check(False, "paidtime: a step runs", repr(e)[:300])
     finally:
@@ -397,7 +404,6 @@ def section_features():
                          "AND created_at >= %s AND created_at <= %s", G.AI_MODEL, f, start, end) for f in features}
         per, total = _old_feature_shape(raw)
         got = {r["feature_type"]: (r["unique_users"], r["unique_books"]) for r in rows if r["feature_type"] in per}
-        mine = [r for r in rows if r["feature_type"] in per]
         # other suites' rows have other models: only compare the features' people and books of this suite's rows
         only_mine = db.sql("SELECT count(*) AS n FROM ai_usage WHERE model_name <> %s AND created_at >= %s AND "
                            "created_at <= %s AND feature_type = ANY(%s)", G.AI_MODEL, start, end, list(features))[0]["n"]
@@ -416,7 +422,6 @@ def section_features():
               and stats["budget_suggestion"]["requests"] == 5 and stats["budget_auto_create"]["unique_users"] == 1
               and set(stats) == set(features) | {"total"},
               "features: the route's answer shape (requests 7, tokens 700, cost 0.7, keys) is unchanged", str(stats))
-        del mine
     except Exception as e:  # noqa: BLE001
         check(False, "features: a step runs", repr(e)[:300])
     finally:
@@ -449,13 +454,12 @@ def section_actions():
     finally:
         if ids:
             db.sql("DELETE FROM admin_action_logs WHERE id = ANY(%s)", ids)
-        # an empty log is the edge: the real DB always has rows here, so it is checked on a filtered copy instead
 
 
 # ---------------------------------------------------------------------------------------------------------- claims
 def section_claims():
     job, other = "grw_job_" + uuid.uuid4().hex[:6], "grw_other_" + uuid.uuid4().hex[:6]
-    today = date(2009, 3, 10)
+    today = datetime.now(UTC).date()  # the stub's scheduler deletes claims older than 7 days every 15 minutes
     try:
         from sql import local_job_runs as runs_db
         rows = [(job, "s-done", today, "now()", "now()"),

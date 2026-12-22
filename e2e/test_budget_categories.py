@@ -317,7 +317,6 @@ def section_parity():
     c = httpx.Client(base_url=BASE, timeout=60)
     tag = uuid.uuid4().hex[:8]
     made = []
-    now = datetime.now(UTC)
     other1, other2 = "Restaurants", "Taxi"  # another seeded sub of MAIN1 / MAIN2
     lines = [{"main_category": MAIN1, "sub_category": None, "allocated_amount": 300},
              {"main_category": MAIN1, "sub_category": SUB1, "allocated_amount": 100},
@@ -333,7 +332,8 @@ def section_parity():
         def tx(main, sub, amount):
             r = c.post("/api/transactions", headers=P["h"], json={
                 "type": "outflow", "main_category": main, "sub_category": sub, "amount": amount, "currency": "usd",
-                "date": now.isoformat(), "description": "bc parity"})
+                "date": som.replace(hour=12, tzinfo=None).isoformat(),  # the budget's month: the book's, not UTC's
+                "description": "bc parity"})
             check(r.status_code == 200, f"parity: outflow {main}/{sub} {amount} is added", (r.status_code, r.text[:200]))
 
         name = "BC parity"

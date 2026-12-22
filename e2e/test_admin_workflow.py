@@ -95,8 +95,7 @@ OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outbox.jsonl"
 PREFIX = "wfl-"
 PW = "secret123"
 YANGON = timezone(timedelta(hours=6, minutes=30))
-ROUND_REVISION = "b3f7d1e9a5c2"  # the round's migration (later migrations may sit on top of it)
-BEFORE_ROUND = "a2e6c9f4d7b1"  # the revision it revises
+BEFORE_ROUND = "a2e6c9f4d7b1"  # the revision the round's migration revises (later migrations may sit on top of it)
 
 
 def check(ok, name, detail=""):
