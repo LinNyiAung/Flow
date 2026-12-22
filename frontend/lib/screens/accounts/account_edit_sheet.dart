@@ -5,16 +5,17 @@ import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:provider/provider.dart';
 
 /// Parses a typed amount ("1,500.50", "-20"); null when it is not a number.
 double? parseAccountAmount(String text) => double.tryParse(text.trim().replaceAll(',', ''));
 
-/// An opening balance as typed into the edit field: the currency's decimals,
-/// no grouping ("1000" for kyat, "12.50" for dollars; never "1000.0").
-String openingBalanceText(double value, Currency currency) =>
-    value.toStringAsFixed(currency.decimals < 0 ? 0 : currency.decimals);
+/// An opening balance as typed into the edit field: the currency's decimals at
+/// least, two at most, no grouping ("1000" for kyat, "12.50" for dollars,
+/// "1000.5" if that is what was stored; never "1000.0").
+String openingBalanceText(double value, Currency currency) => formatStoredAmount(value, currency);
 
 IconData accountKindIcon(String kind) => switch (kind) {
       'cash' => Icons.payments_outlined,
@@ -53,6 +54,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
       text: widget.account == null || widget.account!.openingBalance == 0
           ? ''
           : openingBalanceText(widget.account!.openingBalance, widget.account!.currencyEnum));
+  late final String _initialOpening;
   late String _kind = widget.account?.kind ?? 'cash';
   // A new account starts in a currency that can be chosen: the one asked for
   // (or kyat), else the first active one.
@@ -60,6 +62,12 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
       widget.account?.currencyEnum ?? CurrencyDirectory.startingCurrency(widget.currency ?? Currency.mmk);
   bool _saving = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialOpening = _opening.text;
+  }
 
   @override
   void dispose() {
@@ -70,7 +78,10 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
 
   Future<void> _save() async {
     final l = AppLocalizations.of(context);
-    final opening = _opening.text.trim().isEmpty ? 0.0 : parseAccountAmount(_opening.text);
+    // An opening balance the person did not touch is sent exactly as stored.
+    final stored = widget.account?.openingBalance;
+    final untouched = stored != null && _opening.text == _initialOpening;
+    final opening = untouched ? stored : (_opening.text.trim().isEmpty ? 0.0 : parseAccountAmount(_opening.text));
     if (opening == null) {
       setState(() => _error = l.pleaseEnterAValidAmount);
       return;

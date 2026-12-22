@@ -22,6 +22,7 @@ bool _deleteRefused = false;
 int _failGetsFrom = 0; // GETs of /api/accounts from this count on fail (0 = never)
 int _getCount = 0;
 bool _bArchived = false;
+double _openingA = 1000.0;
 List<Map<String, dynamic>>? _wallets;
 
 http.Response _json(Object? body, [int status = 200]) =>
@@ -74,6 +75,7 @@ void main() {
     _failGetsFrom = 0;
     _getCount = 0;
     _bArchived = false;
+    _openingA = 1000.0;
     ApiService.httpClientOverride = MockClient((request) async {
       requests.add(request);
       if (request.method == 'GET' && request.url.path == '/api/accounts') {
@@ -81,7 +83,7 @@ void main() {
         if (_failGetsFrom != 0 && _getCount >= _failGetsFrom) return _json({'detail': 'down'}, 500);
         return _json({
           'accounts': [
-            {...acct('a', 'Cash', 'mmk', 1000), 'opening_balance': 1000.0},
+            {...acct('a', 'Cash', 'mmk', 1000), 'opening_balance': _openingA},
             acct('b', 'KBZPay', 'mmk', -250, position: 1, kind: 'mobile_wallet', archived: _bArchived),
             acct('c', 'Old bank', 'mmk', 70, position: 2, archived: true, kind: 'bank'),
           ],
@@ -210,6 +212,8 @@ void main() {
     expect(find.byKey(const ValueKey('accounts-reload-error')), findsOneWidget);
     expect(find.text('Try Again'), findsOneWidget);
     expect(find.text('Cash'), findsOneWidget, reason: 'the old list stays');
+    expect(find.text(AppLocalizations(const Locale('en')).accountsReloadFailed), findsOneWidget);
+    expect(find.textContaining('down'), findsNothing, reason: 'no raw error text');
     _failGetsFrom = 0;
     await tester.tap(find.text('Try Again'));
     await tester.pumpAndSettle();
@@ -236,9 +240,28 @@ void main() {
     expect(body['opening_balance'], 2500);
   });
 
+  testWidgets('a stored 1000.5 kyat opening shows as 1000.5 and a rename-only save sends it unchanged', (tester) async {
+    _openingA = 1000.5;
+    await _pump(tester);
+    await tester.tap(find.byIcon(Icons.more_vert).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit account'));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(of: find.byType(AccountEditSheet), matching: find.byType(TextField));
+    expect(tester.widget<TextField>(fields.at(1)).controller!.text, '1000.5');
+    await tester.enterText(fields.at(0), 'Renamed');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final body = jsonDecode(requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
+    expect(body['name'], 'Renamed');
+    expect(body['opening_balance'], 1000.5);
+  });
+
   test('openingBalanceText follows the currency decimals, ungrouped', () {
     expect(openingBalanceText(1000, Currency.mmk), '1000');
     expect(openingBalanceText(12.5, Currency.usd), '12.50');
+    expect(openingBalanceText(12.34, Currency.usd), '12.34');
+    expect(openingBalanceText(1000.5, Currency.mmk), '1000.5');
     expect(openingBalanceText(1234567, Currency.mmk), '1234567');
   });
 

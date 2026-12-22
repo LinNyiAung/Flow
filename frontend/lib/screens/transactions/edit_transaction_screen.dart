@@ -343,19 +343,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     return s;
   }
 
-  /// A stored [amount] as typed text: the currency's decimals at least, two at
-  /// most, trailing zeros beyond the currency's decimals trimmed. Keeps the
-  /// value as it was saved (an older build allowed cents on kyat).
-  String _formatStoredAmount(double amount, Currency currency) {
-    var s = amount.toStringAsFixed(2);
-    var frac = s.length - s.indexOf('.') - 1;
-    while (frac > currency.decimals && s.endsWith('0')) {
-      s = s.substring(0, s.length - 1);
-      frac--;
-    }
-    if (s.endsWith('.')) s = s.substring(0, s.length - 1);
-    return s;
-  }
+  String _formatStoredAmount(double amount, Currency currency) => formatStoredAmount(amount, currency);
 
   String _dateRowLabel() {
     return AppDates.full(context, _selectedDate);

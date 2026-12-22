@@ -16,6 +16,7 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/hero_card.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -29,17 +30,24 @@ class _FakeTransactions extends TransactionProvider {
   List<Transaction> get weekOutflows => const [];
   @override
   Balance? get balance => Balance(
-        currency: Currency.mmk,
-        balance: 2500000,
-        availableBalance: 2000000,
-        allocatedToGoals: 500000,
-        totalInflow: 3000000,
-        totalOutflow: 500000,
-      );
+    currency: Currency.mmk,
+    balance: 2500000,
+    availableBalance: 2000000,
+    allocatedToGoals: 500000,
+    totalInflow: 3000000,
+    totalOutflow: 500000,
+  );
   @override
   bool get isLoading => false;
   @override
-  Future<void> fetchTransactions({int? limit, int? skip, TransactionType? type, DateTime? startDate, DateTime? endDate, Currency? currency}) async {}
+  Future<void> fetchTransactions({
+    int? limit,
+    int? skip,
+    TransactionType? type,
+    DateTime? startDate,
+    DateTime? endDate,
+    Currency? currency,
+  }) async {}
   @override
   Future<void> fetchWeekSpending({DateTime? today}) async {}
   @override
@@ -58,7 +66,11 @@ class _FakeBudgets extends BudgetProvider {
   @override
   bool get isLoading => false;
   @override
-  Future<void> fetchBudgets({bool activeOnly = false, BudgetPeriod? period, Currency? currency}) async {}
+  Future<void> fetchBudgets({
+    bool activeOnly = false,
+    BudgetPeriod? period,
+    Currency? currency,
+  }) async {}
   @override
   Future<void> fetchMultiCurrencySummary() async {}
 }
@@ -73,7 +85,10 @@ class _FakeGoals extends GoalProvider {
   @override
   bool get isLoading => false;
   @override
-  Future<void> fetchGoals({GoalStatus? statusFilter, Currency? currency}) async {}
+  Future<void> fetchGoals({
+    GoalStatus? statusFilter,
+    Currency? currency,
+  }) async {}
   @override
   Future<void> fetchSummary({Currency? currency}) async {}
   @override
@@ -150,40 +165,59 @@ class _FamilyBook extends BookModeProvider {
   bool get isFamily => true;
 }
 
-Future<_FakeTransactions> _pumpHome(WidgetTester tester, {bool family = false}) async {
+Future<_FakeTransactions> _pumpHome(
+  WidgetTester tester, {
+  bool family = false,
+}) async {
   tester.view.physicalSize = const Size(390 * 3, 2600 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   final tx = _FakeTransactions([_salary()]);
-  await tester.pumpWidget(MultiProvider(
-    providers: [
-      ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
-      ChangeNotifierProvider<TransactionProvider>.value(value: tx),
-      ChangeNotifierProvider<BudgetProvider>(create: (_) => _FakeBudgets([_budget()])),
-      ChangeNotifierProvider<GoalProvider>(create: (_) => _FakeGoals([_goal()])),
-      ChangeNotifierProvider<ChatProvider>(create: (_) => _FakeChat()),
-      ChangeNotifierProvider<InsightProvider>(create: (_) => InsightProvider()),
-      ChangeNotifierProvider<NotificationProvider>(create: (_) => _FakeNotifications()),
-      ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
-      if (family) ChangeNotifierProvider<BookModeProvider>(create: (_) => _FamilyBook()),
-    ],
-    child: MaterialApp(
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+        ChangeNotifierProvider<TransactionProvider>.value(value: tx),
+        ChangeNotifierProvider<BudgetProvider>(
+          create: (_) => _FakeBudgets([_budget()]),
+        ),
+        ChangeNotifierProvider<GoalProvider>(
+          create: (_) => _FakeGoals([_goal()]),
+        ),
+        ChangeNotifierProvider<ChatProvider>(create: (_) => _FakeChat()),
+        ChangeNotifierProvider<InsightProvider>(
+          create: (_) => InsightProvider(),
+        ),
+        ChangeNotifierProvider<NotificationProvider>(
+          create: (_) => _FakeNotifications(),
+        ),
+        ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+        if (family)
+          ChangeNotifierProvider<BookModeProvider>(
+            create: (_) => _FamilyBook(),
+          ),
       ],
-      supportedLocales: const [Locale('en'), Locale('my')],
-      routes: {
-        '/accounts': (context) => Scaffold(
-              appBar: AppBar(title: const Text('Accounts page')),
-              body: TextButton(onPressed: () => Navigator.pop(context), child: const Text('back')),
+      child: MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('en'), Locale('my')],
+        routes: {
+          '/accounts': (context) => Scaffold(
+            appBar: AppBar(title: const Text('Accounts page')),
+            body: TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('back'),
             ),
-      },
-      home: const HomeScreen(),
+          ),
+        },
+        home: const HomeScreen(),
+      ),
     ),
-  ));
+  );
   await tester.pumpAndSettle();
   return tx;
 }
@@ -191,30 +225,72 @@ Future<_FakeTransactions> _pumpHome(WidgetTester tester, {bool family = false}) 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('Personal: the balance is a button that opens /accounts and Home refreshes on return', (tester) async {
-    final semantics = tester.ensureSemantics();
-    final tx = await _pumpHome(tester);
-    final hero = find.bySemanticsLabel(RegExp('Accounts'));
-    expect(hero, findsOneWidget);
-    expect(find.ancestor(of: find.textContaining('2,500,000').first, matching: find.byType(InkWell)), findsWidgets);
-    final before = tx.balanceFetches;
-    await tester.tap(hero);
-    await tester.pumpAndSettle();
-    expect(find.text('Accounts page'), findsOneWidget);
-    await tester.tap(find.text('back'));
+  testWidgets(
+    'Personal: the balance is a button that opens /accounts and Home refreshes on return',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final tx = await _pumpHome(tester);
+      try {
+        final hero = find.bySemanticsLabel(RegExp('Accounts'));
+        expect(hero, findsOneWidget);
+        expect(
+          find.ancestor(
+            of: find.textContaining('2,500,000').first,
+            matching: find.byType(InkWell),
+          ),
+          findsWidgets,
+        );
+        // The press ink is drawn above the card's fill: the InkWell's Material is the card itself.
+        final material = tester.widget<Material>(
+          find
+              .ancestor(
+                of: find.byType(InkWell),
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        expect(
+          material.color,
+          Theme.of(tester.element(hero)).colorScheme.primaryContainer,
+        );
+        expect(material.borderRadius, BorderRadius.circular(24));
+        expect(
+          tester.widget<InkWell>(find.byType(InkWell).first).borderRadius,
+          BorderRadius.circular(24),
+        );
+        // The currency chip inside the card keeps its own tap.
+    await tester.tap(find.descendant(
+        of: find.byType(HeroCard), matching: find.byIcon(Icons.expand_more_rounded)));
     await tester.pumpAndSettle();
     expect(find.text('Accounts page'), findsNothing);
-    expect(tx.balanceFetches, greaterThan(before), reason: 'balances are fetched again after returning');
-    semantics.dispose();
-  });
+    final before = tx.balanceFetches;
+        await tester.tap(hero);
+        await tester.pumpAndSettle();
+        expect(find.text('Accounts page'), findsOneWidget);
+        await tester.tap(find.text('back'));
+        await tester.pumpAndSettle();
+        expect(find.text('Accounts page'), findsNothing);
+        expect(
+          tx.balanceFetches,
+          greaterThan(before),
+          reason: 'balances are fetched again after returning',
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 
   testWidgets('Family: the balance does nothing', (tester) async {
     final semantics = tester.ensureSemantics();
-    await _pumpHome(tester, family: true);
-    expect(find.bySemanticsLabel(RegExp('Accounts')), findsNothing);
-    await tester.tap(find.textContaining('2,500,000').first);
-    await tester.pumpAndSettle();
-    expect(find.text('Accounts page'), findsNothing);
-    semantics.dispose();
+    try {
+      await _pumpHome(tester, family: true);
+      expect(find.bySemanticsLabel(RegExp('Accounts')), findsNothing);
+      await tester.tap(find.textContaining('2,500,000').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Accounts page'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
   });
 }

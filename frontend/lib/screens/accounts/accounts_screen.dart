@@ -185,7 +185,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
         children: [
           Icon(Icons.error_outline_rounded, size: 18, color: scheme.error),
           const SizedBox(width: 8),
-          Expanded(child: Text(provider.error!, style: TextStyle(color: scheme.error))),
+          Expanded(
+            child: Text(l.accountsReloadFailed,
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.error)),
+          ),
           TextButton(onPressed: provider.load, child: Text(l.tryAgain)),
         ],
       ),

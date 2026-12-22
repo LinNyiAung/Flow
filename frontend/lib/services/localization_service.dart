@@ -1445,6 +1445,7 @@ class AppLocalizations {
       'signupsClosedTitle': 'Sign-ups are closed for now',
       'accountsTitle': 'Accounts',
       'accountsEmpty': 'No accounts yet. Add your cash, wallets or bank accounts to see what each holds.',
+      'accountsReloadFailed': 'Could not refresh your accounts. The figures shown may be out of date.',
       'accountAdd': 'Add account',
       'accountEdit': 'Edit account',
       'accountName': 'Account name',
@@ -2827,6 +2828,7 @@ class AppLocalizations {
       'signupsClosedTitle': 'အကောင့်သစ်ဖွင့်ခြင်းကို ယာယီရပ်ထားပါသည်',
       'accountsTitle': 'အကောင့်များ',
       'accountsEmpty': 'အကောင့် မရှိသေးပါ။ ကိုယ့်ငွေသား၊ ပိုက်ဆံအိတ်၊ ဘဏ်အကောင့်တွေကို ထည့်ပြီး တစ်ခုချင်း ဘယ်လောက်ရှိလဲ ကြည့်နိုင်ပါတယ်။',
+      'accountsReloadFailed': 'အကောင့်တွေကို ပြန်လည်မရယူနိုင်ပါ။ ပြထားတဲ့ ပမာဏတွေ အဟောင်း ဖြစ်နေနိုင်ပါတယ်။',
       'accountAdd': 'အကောင့်ထည့်ရန်',
       'accountEdit': 'အကောင့်ပြင်ရန်',
       'accountName': 'အကောင့်အမည်',
@@ -3253,6 +3255,7 @@ class AppLocalizations {
   String get signupsClosedTitle => translate('signupsClosedTitle');
   String get accountsTitle => translate('accountsTitle');
   String get accountsEmpty => translate('accountsEmpty');
+  String get accountsReloadFailed => translate('accountsReloadFailed');
   String get accountAdd => translate('accountAdd');
   String get accountEdit => translate('accountEdit');
   String get accountName => translate('accountName');

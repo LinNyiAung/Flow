@@ -477,11 +477,9 @@ void main() {
       expect(find.byKey(WalletLine.lineKey), findsOneWidget);
       expect(find.text('${_en.accountPaidFrom}: ${_en.accountFamilyWallet}'), findsOneWidget);
       expect(find.byKey(AccountPickerField.fieldKey), findsNothing);
+      // Nothing was changed, so nothing is saved: no account can be sent either.
       await save(tester);
-      final sent = _sent('PUT', '/api/transactions/t1');
-      if (sent.isNotEmpty) {
-        expect((jsonDecode(sent.single.body) as Map).containsKey('account_id'), isFalse);
-      }
+      expect(_sent('PUT', '/api/transactions/t1'), isEmpty);
     });
   });
 

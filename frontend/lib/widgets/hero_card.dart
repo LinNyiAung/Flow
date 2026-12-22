@@ -15,6 +15,7 @@ class HeroCard extends StatelessWidget {
     this.stats,
     this.onLabelTap,
     this.footer,
+    this.onTap,
   });
 
   final String label;
@@ -27,6 +28,9 @@ class HeroCard extends StatelessWidget {
   final List<Widget>? stats;
   final VoidCallback? onLabelTap;
 
+  /// Makes the whole card tappable, with the press ink drawn above the fill.
+  final VoidCallback? onTap;
+
   /// Optional content rendered inside the card below the stats (or below
   /// [supporting] if there are none) — e.g. a progress bar for the figure
   /// above. Kept inside the tonal card so it visibly belongs to it, rather
@@ -37,13 +41,10 @@ class HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
+    final radius = BorderRadius.circular(24);
+    final content = Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(24),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -101,6 +102,13 @@ class HeroCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+    // A Material (not a decorated box) is the fill, so the ink shows above it.
+    return Material(
+      color: scheme.primaryContainer,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: onTap, borderRadius: radius, child: content),
     );
   }
 

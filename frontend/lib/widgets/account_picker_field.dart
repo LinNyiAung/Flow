@@ -304,8 +304,6 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
   }
 }
 
-/// A read-only line for an entry a family member paid from their own account:
-/// "Paid by Aye". The account itself is theirs alone and never shown.
 /// A read-only "Paid from: Family wallet" line, for another member's entry
 /// whose account the person may not change.
 class WalletLine extends StatelessWidget {
@@ -342,6 +340,8 @@ class WalletLine extends StatelessWidget {
   }
 }
 
+/// A read-only line for an entry a family member paid from their own account:
+/// "Paid by Aye". The account itself is theirs alone and never shown.
 class PaidByLine extends StatelessWidget {
   const PaidByLine({super.key, required this.name});
 
