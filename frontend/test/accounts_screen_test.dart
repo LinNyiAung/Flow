@@ -240,7 +240,7 @@ void main() {
     expect(body['opening_balance'], 2500);
   });
 
-  testWidgets('a stored 1000.5 kyat opening shows as 1000.5 and a rename-only save sends it unchanged', (tester) async {
+  testWidgets('a stored 1000.5 kyat opening shows as 1000.5 and a rename-only save does not send it', (tester) async {
     _openingA = 1000.5;
     await _pump(tester);
     await tester.tap(find.byIcon(Icons.more_vert).first);
@@ -254,7 +254,7 @@ void main() {
     await tester.pumpAndSettle();
     final body = jsonDecode(requests.singleWhere((r) => r.method == 'PATCH').body) as Map<String, dynamic>;
     expect(body['name'], 'Renamed');
-    expect(body['opening_balance'], 1000.5);
+    expect(body.containsKey('opening_balance'), isFalse);
   });
 
   test('openingBalanceText follows the currency decimals, ungrouped', () {

@@ -295,6 +295,39 @@ void main() {
       expect(voiceMoveMessage(_en, problem), isNull);
     });
 
+    testWidgets('while the accounts load the move is calm: a spinner on Save, no red fields, nothing to tap',
+        (tester) async {
+      final held = Completer<http.Response>();
+      ApiService.httpClientOverride = MockClient((request) async {
+        _requests.add(request);
+        if (request.url.path == '/api/accounts' && request.method == 'GET') return held.future;
+        return _answer(request);
+      });
+      await _pump(tester, _voice([_move(50000, from: 'b', to: 'a')]));
+      final spinner = find.descendant(of: _save, matching: find.byType(CircularProgressIndicator));
+      final scheme = _light.colorScheme;
+      Color borderOf(Key key) {
+        final box = tester.widget<Container>(find.descendant(of: find.byKey(key), matching: find.byType(Container)).first);
+        return ((box.decoration! as BoxDecoration).border! as Border).top.color;
+      }
+
+      expect(_saveEnabled(tester), isFalse);
+      expect(spinner, findsOneWidget);
+      expect(find.text(_en.moveChooseAccount), findsNothing);
+      for (final key in [VoiceMoveCard.fromKey(0), VoiceMoveCard.toKey(0)]) {
+        expect(borderOf(key), scheme.outline);
+        await _tap(tester, find.byKey(key));
+        expect(find.byType(BottomSheet), findsNothing);
+      }
+
+      held.complete(_json({'accounts': _accounts, 'last_used': {'mmk': 'b'}, 'family_wallet': null}));
+      await _settle(tester);
+      expect(find.descendant(of: find.byKey(VoiceMoveCard.fromKey(0)), matching: find.text('KBZPay')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(VoiceMoveCard.toKey(0)), matching: find.text('Cash')), findsOneWidget);
+      expect(spinner, findsNothing);
+      expect(_saveEnabled(tester), isTrue);
+    });
+
     testWidgets("a move's date can be corrected before saving", (tester) async {
       await _pump(tester, _voice([_move(50000, from: 'b', to: 'a')]));
       await _tap(tester, find.byKey(VoiceMoveCard.dateKey(0)));

@@ -187,7 +187,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(l.accountsReloadFailed,
-                maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.error)),
+                maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.error)),
           ),
           TextButton(onPressed: provider.load, child: Text(l.tryAgain)),
         ],

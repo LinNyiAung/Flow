@@ -78,11 +78,12 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
 
   Future<void> _save() async {
     final l = AppLocalizations.of(context);
-    // An opening balance the person did not touch is sent exactly as stored.
-    final stored = widget.account?.openingBalance;
-    final untouched = stored != null && _opening.text == _initialOpening;
-    final opening = untouched ? stored : (_opening.text.trim().isEmpty ? 0.0 : parseAccountAmount(_opening.text));
-    if (opening == null) {
+    // An opening balance the person did not touch is not sent: the stored one
+    // stays, also when it was changed on another device since.
+    final untouched = widget.account != null && _opening.text == _initialOpening;
+    final opening =
+        untouched ? null : (_opening.text.trim().isEmpty ? 0.0 : parseAccountAmount(_opening.text));
+    if (opening == null && !untouched) {
       setState(() => _error = l.pleaseEnterAValidAmount);
       return;
     }
@@ -95,7 +96,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
     try {
       final account = widget.account;
       if (account == null) {
-        await provider.create(name: _name.text, kind: _kind, currency: _currency, openingBalance: opening);
+        await provider.create(name: _name.text, kind: _kind, currency: _currency, openingBalance: opening!);
       } else {
         await provider.update(account.id, name: _name.text, kind: _kind, openingBalance: opening);
       }

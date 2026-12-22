@@ -541,15 +541,18 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     );
   }
 
-  /// Says that only one repeat's copies are listed.
+  /// Says that only one repeat's copies are listed. A long name is shortened,
+  /// not cut off with the rest: in Myanmar the words that say so come after it.
   Widget _repeatFilterChip() {
     final localizations = AppLocalizations.of(context);
-    final name = widget.initialRepeatName;
+    final full = widget.initialRepeatName;
+    final name = full == null || full.characters.length <= 20 ? full : '${full.characters.take(20)}\u2026';
     return InputChip(
       key: const ValueKey('entries-repeat-filter'),
       avatar: const Icon(Icons.repeat_rounded, size: 16),
       label: Text(
         name == null ? localizations.partOfRepeat : localizations.repeatCopiesOf(name),
+        maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
       onDeleted: _clearRepeatFilter,

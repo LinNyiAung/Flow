@@ -241,13 +241,14 @@ void main() {
           findsWidgets,
         );
         // The press ink is drawn above the card's fill: the InkWell's Material is the card itself.
+        final ink = find
+            .descendant(
+              of: find.byType(HeroCard),
+              matching: find.byType(InkWell),
+            )
+            .first;
         final material = tester.widget<Material>(
-          find
-              .ancestor(
-                of: find.byType(InkWell),
-                matching: find.byType(Material),
-              )
-              .first,
+          find.ancestor(of: ink, matching: find.byType(Material)).first,
         );
         expect(
           material.color,
@@ -255,15 +256,19 @@ void main() {
         );
         expect(material.borderRadius, BorderRadius.circular(24));
         expect(
-          tester.widget<InkWell>(find.byType(InkWell).first).borderRadius,
+          tester.widget<InkWell>(ink).borderRadius,
           BorderRadius.circular(24),
         );
         // The currency chip inside the card keeps its own tap.
-    await tester.tap(find.descendant(
-        of: find.byType(HeroCard), matching: find.byIcon(Icons.expand_more_rounded)));
-    await tester.pumpAndSettle();
-    expect(find.text('Accounts page'), findsNothing);
-    final before = tx.balanceFetches;
+        await tester.tap(
+          find.descendant(
+            of: find.byType(HeroCard),
+            matching: find.byIcon(Icons.expand_more_rounded),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Accounts page'), findsNothing);
+        final before = tx.balanceFetches;
         await tester.tap(hero);
         await tester.pumpAndSettle();
         expect(find.text('Accounts page'), findsOneWidget);

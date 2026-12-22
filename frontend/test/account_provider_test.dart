@@ -130,6 +130,37 @@ void main() {
     expect(a.lastUsedAt, isNotNull);
   });
 
+  test('a load that a newer one replaced completes only when the newer one has', () async {
+    await AccountProvider().load(); // warms the request headers so the calls go out in order
+    final first = Completer<http.Response>();
+    final second = Completer<http.Response>();
+    var n = 0;
+    ApiService.httpClientOverride = MockClient((request) => (n++ == 0 ? first : second).future);
+    final p = AccountProvider();
+    var firstDone = false;
+    final f1 = p.load().then((_) => firstDone = true);
+    final f2 = p.load();
+    await Future<void>.delayed(const Duration(milliseconds: 100)); // both requests are out
+    expect(n, 2);
+    first.complete(_json({
+      'accounts': [acct('o', 'Older', 'mmk', 1)],
+      'last_used': {},
+      'family_wallet': null,
+    }));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(firstDone, isFalse, reason: 'nothing is applied yet, so a caller must keep waiting');
+    expect(p.loaded, isFalse);
+    second.complete(_json({
+      'accounts': [acct('n', 'Newer', 'mmk', 2)],
+      'last_used': {},
+      'family_wallet': null,
+    }));
+    await f1.timeout(const Duration(seconds: 5));
+    expect(p.loaded, isTrue);
+    expect([for (final a in p.accounts) a.id], ['n']);
+    await f2;
+  });
+
   test('two loads answered out of order: the provider keeps the later call\'s data', () async {
     await AccountProvider().load(); // warms the request headers so the calls go out in order
     final first = Completer<http.Response>();

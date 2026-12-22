@@ -446,6 +446,31 @@ void main() {
         expect(patchBody(), {'currency': 'mmk'});
       });
 
+      testWidgets('paid from their own account, only the amount changed: no account is sent', (tester) async {
+        _accounts = [account('kbz', 'usd')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd', paidFromAccountId: 'kbz')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await tester.tap(find.byKey(const ValueKey('repeat-amount')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '350');
+        await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'amount': 350});
+      });
+
+      testWidgets('a new currency, then their own account in it: both are sent', (tester) async {
+        _accounts = [account('kbz', 'usd'), account('k-mmk', 'mmk')];
+        _repeats = [repeat('r1', addedBy: aye, accountId: 'w-usd')];
+        await _openFromList(tester, 'Rent', family: meAye());
+        await pickCurrency(tester, mmk);
+        await pickAccount(tester, 'k-mmk');
+        await tester.tap(find.byKey(const ValueKey('repeat-save')));
+        await tester.pumpAndSettle();
+        expect(patchBody(), {'currency': 'mmk', 'account_id': 'k-mmk'});
+      });
+
       testWidgets('an income repeat offers only the Family wallet', (tester) async {
         _accounts = [account('kbz', 'usd')];
         _repeats = [
@@ -566,7 +591,14 @@ void main() {
         expect(size.width, greaterThanOrEqualTo(48));
         expect(size.height, greaterThanOrEqualTo(48));
         expect(tester.getRect(find.byKey(const ValueKey('entries-repeats'))).right, lessThanOrEqualTo(360));
-        expect(tester.getRect(find.byKey(const ValueKey('entries-repeat-filter'))).right, lessThanOrEqualTo(360));
+        final chip = find.byKey(const ValueKey('entries-repeat-filter'));
+        expect(tester.getRect(chip).left, greaterThanOrEqualTo(0));
+        expect(tester.getRect(chip).right, lessThanOrEqualTo(360));
+        // The name is shortened, so the words that say what the filter is stay.
+        final label = find.descendant(of: chip, matching: find.text(l.repeatCopiesOf('A repeat with a very\u2026')));
+        expect(label, findsOneWidget);
+        expect(tester.widget<Text>(label).maxLines, 2);
+        expect(tester.getSize(label).height, greaterThan(30), reason: 'it wraps onto a second line');
         expect(find.byTooltip(l.clearAllFiltersButton), findsOneWidget);
       });
     }

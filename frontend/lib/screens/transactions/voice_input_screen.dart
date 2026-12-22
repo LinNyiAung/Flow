@@ -1054,7 +1054,20 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
             onPressed: (_isSaving || selectedCount == 0 || missingAmount || moveProblem != null) ? null : _saveAllTransactions,
             child: _isSaving
                 ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : Text(localizations.saveTransactionButton),
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (moveProblem == VoiceMoveProblem.accountsLoading) ...[
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Flexible(child: Text(localizations.saveTransactionButton)),
+                    ],
+                  ),
           ),
         ),
         SizedBox(height: 8),

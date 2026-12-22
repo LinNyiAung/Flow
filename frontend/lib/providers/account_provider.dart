@@ -26,6 +26,9 @@ class AccountProvider extends ChangeNotifier {
   /// slow older answer can't overwrite a newer list.
   int _loadSeq = 0;
 
+  /// The newest [load]: one it replaced waits for it.
+  Future<void>? _latestLoad;
+
   /// Every account, archived ones included, in position order.
   List<Account> get accounts => _accounts;
 
@@ -54,19 +57,30 @@ class AccountProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> load() async {
-    final generation = _generation;
+  /// Reads the accounts. When a newer call replaces this one, this one is done
+  /// only when that one is: whoever awaited it then sees the newest answer.
+  Future<void> load() {
     final seq = ++_loadSeq;
+    final loading = _load(seq);
+    // Not when a listener has already started a newer one.
+    if (seq == _loadSeq) _latestLoad = loading;
+    return loading;
+  }
+
+  Future<void> _load(int seq) async {
+    final generation = _generation;
     _loading = true;
     _error = null;
     notifyListeners();
     try {
       final overview = await ApiService.getAccounts();
-      if (generation != _generation || seq != _loadSeq) return;
+      if (generation != _generation) return;
+      if (seq != _loadSeq) return _latestLoad!;
       _apply(overview);
       _loaded = true;
     } catch (e) {
-      if (generation != _generation || seq != _loadSeq) return;
+      if (generation != _generation) return;
+      if (seq != _loadSeq) return _latestLoad!;
       _error = e.toString().replaceAll('Exception: ', '');
     }
     _loading = false;

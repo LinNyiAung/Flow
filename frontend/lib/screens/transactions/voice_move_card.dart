@@ -123,18 +123,22 @@ class VoiceMoveCard extends StatelessWidget {
     if (picked != null) onPicked(picked);
   }
 
-  Widget _side(BuildContext context, Key key, String label, Account? account, VoidCallback onTap) {
+  /// [loading]: the accounts aren't read yet, so a missing [account] is no
+  /// mistake and there is nothing to choose from.
+  Widget _side(BuildContext context, Key key, String label, Account? account, VoidCallback onTap,
+      {required bool loading}) {
     final scheme = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
+    final missing = account == null && !loading;
     return InkWell(
       key: key,
-      onTap: busy ? null : onTap,
+      onTap: busy || loading ? null : onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: account == null ? scheme.error : scheme.outline),
+          border: Border.all(color: missing ? scheme.error : scheme.outline),
         ),
         child: Row(
           children: [
@@ -146,13 +150,13 @@ class VoiceMoveCard extends StatelessWidget {
                 children: [
                   Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant)),
                   Text(
-                    account?.name ?? l.moveChooseAccount,
+                    account?.name ?? (loading ? '' : l.moveChooseAccount),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      color: account == null ? scheme.error : null,
+                      color: missing ? scheme.error : null,
                     ),
                   ),
                 ],
@@ -175,6 +179,7 @@ class VoiceMoveCard extends StatelessWidget {
     Account? named(String? id) => accounts.where((a) => a.id == id).firstOrNull;
     final from = named(sides.from);
     final to = named(sides.to);
+    final loading = provider != null && !provider.loaded;
     final color = scheme.primary;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -234,10 +239,12 @@ class VoiceMoveCard extends StatelessWidget {
             if (isOn) ...[
               const SizedBox(height: 10),
               _side(context, VoiceMoveCard.fromKey(index), l.moveFrom, from,
-                  () => _pick(context, accounts, from?.id, onFrom)),
+                  () => _pick(context, accounts, from?.id, onFrom),
+                  loading: loading),
               const SizedBox(height: 8),
               _side(context, VoiceMoveCard.toKey(index), l.moveTo, to,
-                  () => _pick(context, [for (final a in accounts) if (a.id != from?.id) a], to?.id, onTo)),
+                  () => _pick(context, [for (final a in accounts) if (a.id != from?.id) a], to?.id, onTo),
+                  loading: loading),
               // Tap to correct a misheard date: a saved move can't be edited.
               InkWell(
                 key: VoiceMoveCard.dateKey(index),
