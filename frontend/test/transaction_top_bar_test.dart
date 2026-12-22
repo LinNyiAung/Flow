@@ -7,6 +7,7 @@ import 'package:frontend/models/family.dart';
 import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
@@ -283,6 +284,25 @@ void main() {
       expect(find.text('12.50'), findsWidgets);
     });
 
+    testWidgets('backspace on a kyat amount with decimals leaves no dot behind', (tester) async {
+      final transactions = _FakeTransactions();
+      await _pump(
+        tester,
+        (_) => EditTransactionScreen(transaction: entry(42153.7, Currency.mmk)),
+        locale: const Locale('en'),
+        size: const Size(390, 2000),
+        transactions: transactions,
+      );
+      await tester.ensureVisible(find.byIcon(Icons.backspace_rounded));
+      await tester.tap(find.byIcon(Icons.backspace_rounded));
+      await tester.pump();
+      expect(find.text('42,153'), findsWidgets);
+      expect(find.text('42,153.'), findsNothing);
+      await tester.tap(_inBar(find.text(en.save)));
+      await tester.pumpAndSettle();
+      expect(transactions.updates, [42153]);
+    });
+
     testWidgets('a changed amount is sent', (tester) async {
       final transactions = _FakeTransactions();
       await _pump(
@@ -408,6 +428,33 @@ void main() {
       expect(r.bottom, lessThanOrEqualTo(600));
       expect(result, 'not popped');
       expect(_inBar(find.text(en.save)), findsOneWidget);
+    });
+
+    testWidgets('backspace on a kyat draft with decimals leaves no dot behind', (tester) async {
+      await _pump(
+        tester,
+        (_) => AddTransactionScreen(
+          draft: ExtractedTransactionData(
+            type: TransactionType.outflow,
+            mainCategory: 'Food & Daily Living',
+            subCategory: 'Restaurants',
+            date: DateTime(2026, 11, 10),
+            amount: 42153.7,
+            currency: Currency.mmk,
+            confidence: 0.9,
+          ),
+          categoriesLoader: (_) async => [
+            Category(mainCategory: 'Food & Daily Living', subCategories: ['Restaurants']),
+          ],
+        ),
+        locale: const Locale('en'),
+        size: const Size(390, 2000),
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('keypad-⌫')));
+      await tester.tap(find.byKey(const ValueKey('keypad-⌫')));
+      await tester.pump();
+      expect(find.text('42,153'), findsWidgets);
+      expect(find.text('42,153.'), findsNothing);
     });
 
     for (final locale in const [Locale('my'), Locale('en')]) {

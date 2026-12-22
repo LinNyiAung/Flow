@@ -294,6 +294,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       if (key == '⌫') {
         if (_amountText.isNotEmpty) {
           _amountText = _amountText.substring(0, _amountText.length - 1);
+          // No dot is left behind in a currency without decimals (kyat),
+          // where an older amount may still carry some.
+          if (_selectedCurrency.decimals == 0 && _amountText.endsWith('.')) {
+            _amountText = _amountText.substring(0, _amountText.length - 1);
+          }
         }
       } else if (key == '.') {
         if (_selectedCurrency.decimals > 0 && !_amountText.contains('.')) {
