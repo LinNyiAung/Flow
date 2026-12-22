@@ -1088,6 +1088,53 @@ def section_routes():
         check(r.status_code == 200 and rw["payer_user_id"] is None and rw["pay_from_account_id"] is None,
               "routes: choosing the wallet clears the payer and the pay-from account", (r.status_code, r.text[:200], rw))
 
+        # ---- RP-2: the setter switches a repeat between the wallet and their own account, checked as an entry's
+        # account is (accounts.entries: their own, not archived, in its currency); only future copies follow
+        old = c.post("/api/accounts", headers=member["h"], json={"name": "Old", "kind": "cash", "currency": "usd",
+                                                                 "opening_balance": 0}).json()["id"]
+        c.post(f"/api/accounts/{old}/archive", headers=member["h"])
+        kmmk = c.post("/api/accounts", headers=member["h"], json={"name": "KBZ MMK", "kind": "mobile_wallet",
+                                                                  "currency": "mmk", "opening_balance": 0}).json()["id"]
+        for acct, status_, code, what in ((ocash, 422, "account_invalid", "someone else's account"),
+                                          (old, 422, "account_archived", "an archived account of their own"),
+                                          (kmmk, 422, "account_currency_mismatch",
+                                           "their own account in another currency")):
+            r = patch(RW, {"account_id": acct}, mh)
+            rw = row(RW)
+            check(r.status_code == status_ and _code(r) == code and rw["payer_user_id"] is None
+                  and rw["pay_from_account_id"] is None,
+                  f"routes: RP-2: the setter naming {what} is {status_} {code} and the repeat stays on the wallet",
+                  (r.status_code, r.text[:200], rw))
+        r = patch(RA, {"account_id": kbz}, mh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RA)["payer_user_id"] is None,
+              "routes: RP-2: a member naming their own account on someone else's repeat is 403 not_allowed",
+              (r.status_code, r.text[:200]))
+        # set: the next copy is paid from KBZPay; the copy made before the switch is left as it was
+        before = {x["id"]: x["paid_by_move_id"] for x in _entries_of(RW)}
+        r = patch(RW, {"account_id": kbz}, mh)
+        check(r.status_code == 200 and row(RW)["payer_user_id"] == member["id"] and row(RW)["pay_from_account_id"] == kbz
+              and before == {RW: None},
+              "routes: RP-2: setup, the setter switches their wallet repeat to KBZPay (its first entry was wallet-paid)",
+              (r.status_code, r.text[:200], before))
+        run(_job(fbook, ftomorrow))
+        c1 = _tx(f"{RW}:{ftomorrow:%Y%m%d}")
+        out1 = db.sql("SELECT account_id, amount FROM transactions WHERE move_id = %s AND type = 'outflow'",
+                      f"{RW}:{ftomorrow:%Y%m%d}:move")
+        check(bool(c1) and c1["paid_by_move_id"] == f"{c1['id']}:move" and out1 and out1[0]["account_id"] == kbz
+              and out1[0]["amount"] == Decimal(8) and _tx(RW)["paid_by_move_id"] is None,
+              "routes: RP-2: the next copy is paid from KBZPay; the entry made before the switch is unchanged",
+              (c1, out1, _tx(RW)))
+        # switch back: the next copy is wallet-only; the copy paid from KBZPay keeps its payment
+        r = patch(RW, {"account_id": "family_wallet"}, mh)
+        fd2 = ftomorrow + timedelta(days=1)
+        run(_job(fbook, fd2))
+        c2 = _tx(f"{RW}:{fd2:%Y%m%d}")
+        check(r.status_code == 200 and r.json()["paid_from_account_id"] is None and bool(c2)
+              and c2["paid_by_move_id"] is None and _tx(c1["id"])["paid_by_move_id"] == f"{c1['id']}:move"
+              and db.sql("SELECT 1 FROM money_moves WHERE id = %s", f"{c1['id']}:move"),
+              "routes: RP-2: switched back to the wallet, the next copy is wallet-only and the copy KBZPay paid keeps "
+              "its payment", (r.status_code, r.text[:200], c2, _tx(c1["id"]) if c1 else None))
+
         # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may not stop it while M is active
         RP = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh, account_id=kbz)
         check(row(RP) and row(RP)["payer_user_id"] == member["id"] and row(RP)["pay_from_account_id"] == kbz,
