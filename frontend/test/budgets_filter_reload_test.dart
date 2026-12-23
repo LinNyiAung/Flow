@@ -153,7 +153,8 @@ void main() {
     await _chooseDollars(tester);
     await _visitAccounts(tester);
     expect(_reads, [
-      {'active_only': 'true', 'currency': Currency.usd.code}
+      {'active_only': 'true', 'currency': Currency.usd.code},
+      {'active_only': 'true'}, // Home's own list, which the currency must not narrow
     ]);
   });
 

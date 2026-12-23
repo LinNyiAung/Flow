@@ -1,0 +1,472 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/budget.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/budget_provider.dart';
+import 'package:frontend/providers/chat_provider.dart';
+import 'package:frontend/providers/goal_provider.dart';
+import 'package:frontend/providers/insight_provider.dart';
+import 'package:frontend/providers/notification_provider.dart';
+import 'package:frontend/providers/plan_provider.dart';
+import 'package:frontend/providers/theme_provider.dart';
+import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/budgets/budget_detail_screen.dart';
+import 'package:frontend/screens/budgets/budgets_screen.dart';
+import 'package:frontend/screens/home/home_screen.dart';
+import 'package:frontend/screens/settings/settings_screen.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// What Home shows of the budgets does not depend on the Budgets page's
+/// filter, and the page's own list always matches its chips.
+
+String _day(DateTime d) => d.toIso8601String().substring(0, 10);
+
+Map<String, dynamic> _budget(String name, String currency, {double spent = 10, bool running = true}) {
+  final now = DateTime.now();
+  final start = running ? now.subtract(const Duration(days: 5)) : now.subtract(const Duration(days: 60));
+  return {
+    'id': name,
+    'book_id': 'u1',
+    'name': name,
+    'period': 'monthly',
+    'start_date': _day(start),
+    'end_date': _day(start.add(const Duration(days: 25))),
+    'category_budgets': [],
+    'total_budget': 100,
+    'total_spent': spent,
+    'remaining_budget': 100 - spent,
+    'percentage_used': spent,
+    'status': running ? 'active' : 'completed',
+    'is_active': running,
+    'created_at': now.toIso8601String(),
+    'updated_at': now.toIso8601String(),
+    'currency': currency,
+  };
+}
+
+/// The budgets the server holds.
+late List<Map<String, dynamic>> _stored;
+
+/// The query of every budget list read, in order.
+final _reads = <Map<String, String>>[];
+
+/// Every budget list read fails while true.
+bool _offline = false;
+
+/// Holds back the next list read with this query until it completes.
+final _gates = <(Map<String, String>, Completer<void>)>[];
+
+Completer<void> _holdNext(Map<String, String> query) {
+  final gate = Completer<void>();
+  _gates.add((query, gate));
+  return gate;
+}
+
+const _active = {'active_only': 'true'};
+const _all = {'active_only': 'false'};
+const _dollars = {'active_only': 'true', 'currency': 'usd'};
+
+http.Response _answer(Object body) =>
+    http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+
+final _mock = MockClient((request) async {
+  final path = request.url.path;
+  if (path == '/api/budgets' && request.method == 'GET') {
+    final q = request.url.queryParameters;
+    _reads.add(q);
+    final answer = _offline
+        ? http.Response('{}', 500)
+        : _answer([
+            for (final b in _stored)
+              if ((q['active_only'] != 'true' || b['is_active'] == true) &&
+                  (q['currency'] == null || b['currency'] == q['currency']))
+                b
+          ]);
+    final held = _gates.indexWhere((g) => g.$1.toString() == q.toString());
+    if (held != -1) await _gates.removeAt(held).$2.future;
+    return answer;
+  }
+  if (path == '/api/budgets' && request.method == 'POST') {
+    final sent = jsonDecode(request.body) as Map<String, dynamic>;
+    final made = _budget(sent['name'], sent['currency']);
+    _stored.insert(0, made);
+    return _answer(made);
+  }
+  if (path == '/api/budgets/summary/all-currencies') {
+    return _answer({
+      'total_budgets': _stored.length,
+      'active_budgets': 0,
+      'completed_budgets': 0,
+      'exceeded_budgets': 0,
+      'upcoming_budgets': 0,
+      'currency_summaries': [],
+    });
+  }
+  if (path == '/api/accounts') return _answer({'accounts': []});
+  final one = RegExp(r'^/api/budgets/([^/]+)(/refresh)?$').firstMatch(path);
+  final at = one == null ? -1 : _stored.indexWhere((b) => b['id'] == Uri.decodeComponent(one[1]!));
+  if (at == -1) return http.Response('{}', 404);
+  if (request.method == 'DELETE') _stored.removeAt(at);
+  if (request.method == 'PUT') _stored[at] = {..._stored[at], ...jsonDecode(request.body) as Map<String, dynamic>};
+  return _answer(request.method == 'DELETE' ? {} : _stored[at]);
+});
+
+List<String> _names(Iterable<Budget> budgets) => [for (final b in budgets) b.name];
+
+final _l = AppLocalizations(const Locale('en'));
+final _navigator = GlobalKey<NavigatorState>();
+
+/// Home, with its first read done.
+Future<BudgetProvider> _pump(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(400 * 3, 2600 * 3);
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
+  final budgets = BudgetProvider();
+  await tester.pumpWidget(MultiProvider(
+    providers: [
+      ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+      ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+      ChangeNotifierProvider<TransactionProvider>(create: (_) => TransactionProvider()),
+      ChangeNotifierProvider<GoalProvider>(create: (_) => GoalProvider()),
+      ChangeNotifierProvider<ChatProvider>(create: (_) => ChatProvider()),
+      ChangeNotifierProvider<InsightProvider>(create: (_) => InsightProvider()),
+      ChangeNotifierProvider<NotificationProvider>(create: (_) => NotificationProvider()),
+      ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+      ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
+      ChangeNotifierProvider<BudgetProvider>.value(value: budgets),
+    ],
+    child: MaterialApp(
+      navigatorKey: _navigator,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en'), Locale('my')],
+      routes: {
+        '/budgets': (_) => BudgetsScreen(),
+        '/settings': (_) => SettingsScreen(),
+        '/accounts': (_) => const Scaffold(body: Text('Accounts page')),
+      },
+      home: const HomeScreen(),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  return budgets;
+}
+
+Future<void> _open(WidgetTester tester, String route) async {
+  _navigator.currentState!.pushNamed(route);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _back(WidgetTester tester) async {
+  _navigator.currentState!.pop();
+  await tester.pumpAndSettle();
+}
+
+/// The chip named [chip] (the summary card and the badges say "Active" too).
+Future<void> _choose(WidgetTester tester, String chip) async {
+  await tester.tap(find.descendant(of: find.byType(AnimatedContainer), matching: find.text(chip)));
+  await tester.pump();
+}
+
+Future<void> _chooseDollars(WidgetTester tester) async {
+  await tester.tap(find.text(_l.allCurrencies));
+  await tester.pumpAndSettle();
+  await tester.tap(find.textContaining('${Currency.usd.symbol} ${Currency.usd.displayCode} ·'));
+  await tester.pump();
+}
+
+/// [name] on [screen], under other screens or not.
+Finder _on(Type screen, String name) =>
+    find.descendant(of: find.byType(screen, skipOffstage: false), matching: find.text(name, skipOffstage: false), skipOffstage: false);
+
+void _expectHome({List<String> shows = const [], List<String> not = const []}) {
+  for (final n in shows) {
+    expect(_on(HomeScreen, n), findsOneWidget, reason: 'Home shows $n');
+  }
+  for (final n in not) {
+    expect(_on(HomeScreen, n), findsNothing, reason: 'Home does not show $n');
+  }
+}
+
+void _expectPage({List<String> shows = const [], List<String> not = const []}) {
+  for (final n in shows) {
+    expect(_on(BudgetsScreen, n), findsOneWidget, reason: 'the Budgets page shows $n');
+  }
+  for (final n in not) {
+    expect(_on(BudgetsScreen, n), findsNothing, reason: 'the Budgets page does not show $n');
+  }
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({'access_token': 'tok'});
+    ApiService.httpClientOverride = _mock;
+    _stored = [_budget('Food', 'mmk'), _budget('Trip', 'usd'), _budget('Old', 'usd', running: false)];
+    _reads.clear();
+    _gates.clear();
+    _offline = false;
+  });
+  tearDown(() => ApiService.httpClientOverride = null);
+
+  group('Home', () {
+    testWidgets('keeps its budgets while the Budgets page is filtered and after leaving it', (tester) async {
+      await _pump(tester);
+      _expectHome(shows: ['Food', 'Trip']);
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Trip'], not: ['Food']);
+      _expectHome(shows: ['Food', 'Trip']);
+      _offline = true; // nothing can be read again
+      await _back(tester);
+      _expectHome(shows: ['Food', 'Trip'], not: ['Old']);
+    });
+
+    testWidgets('keeps its insight about a budget over its cap', (tester) async {
+      _stored[0] = _budget('Food', 'mmk', spent: 130);
+      await _pump(tester);
+      expect(find.textContaining('Food', skipOffstage: false), findsNWidgets(2), reason: 'the preview and the insight');
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      await _back(tester);
+      expect(find.textContaining('Food', skipOffstage: false), findsNWidgets(2));
+    });
+
+    testWidgets('a filtered answer landing after the page is closed changes nothing', (tester) async {
+      final budgets = await _pump(tester);
+      await _open(tester, '/budgets');
+      final gate = _holdNext(_dollars);
+      await _chooseDollars(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      _navigator.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      gate.complete();
+      await tester.pumpAndSettle();
+      _expectHome(shows: ['Food', 'Trip']);
+      expect(_names(budgets.budgets), ['Food', 'Trip']);
+      expect(budgets.isLoading, isFalse);
+    });
+
+    testWidgets('is read again too after Settings > Accounts over a filtered page', (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      await _open(tester, '/settings');
+      await tester.tap(find.byKey(SettingsScreen.accountsRowKey));
+      await tester.pumpAndSettle();
+      _reads.clear();
+      _stored.insert(0, _budget('New kyat', 'mmk'));
+      await _back(tester);
+      expect(_reads, [_dollars, _active]);
+      _expectHome(shows: ['New kyat']);
+      await _back(tester);
+      _expectPage(shows: ['Trip'], not: ['Food', 'New kyat']);
+    });
+  });
+
+  group('the Budgets page', () {
+    testWidgets('no filter: one read serves both', (tester) async {
+      await _pump(tester);
+      _reads.clear();
+      _stored.insert(0, _budget('New kyat', 'mmk'));
+      await _open(tester, '/budgets');
+      expect(_reads, [_active]);
+      _expectPage(shows: ['New kyat', 'Food', 'Trip'], not: ['Old']);
+      await _back(tester);
+      _expectHome(shows: ['New kyat']);
+    });
+
+    testWidgets('"All": one read serves both, and Home shows only the active ones', (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      _reads.clear();
+      await _choose(tester, _l.filterChipAll);
+      await tester.pumpAndSettle();
+      expect(_reads, [_all]);
+      _expectPage(shows: ['Food', 'Trip', 'Old']);
+      _expectHome(shows: ['Food', 'Trip'], not: ['Old']);
+      await _back(tester);
+      _expectHome(shows: ['Food', 'Trip'], not: ['Old']);
+    });
+
+    testWidgets("Home's own read landing late does not replace a filtered list", (tester) async {
+      final gate = _holdNext(_active);
+      final budgets = await _pump(tester);
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Trip'], not: ['Food']);
+      gate.complete();
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Trip'], not: ['Food']);
+      expect(_names(budgets.activeBudgets), ['Food', 'Trip']);
+    });
+
+    testWidgets("Home's read landing first does not end the wait for the page's own", (tester) async {
+      final home = _holdNext(_active);
+      final budgets = await _pump(tester);
+      await _open(tester, '/budgets');
+      final page = _holdNext(_dollars);
+      await _chooseDollars(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      home.complete();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(budgets.isLoading, isTrue);
+      _expectPage(not: ['Food']);
+      page.complete();
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Trip'], not: ['Food']);
+    });
+
+    testWidgets('answers in the wrong order: the chips decide', (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      final all = _holdNext(_all);
+      await _choose(tester, _l.filterChipAll);
+      await _choose(tester, _l.active);
+      await tester.pump(const Duration(milliseconds: 200));
+      all.complete();
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Food', 'Trip'], not: ['Old']);
+    });
+
+    testWidgets('a read that fails after a chip leaves no budget the chips rule out', (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      _offline = true;
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Trip'], not: ['Food']);
+    });
+
+    testWidgets("opening a budget's details keeps the filter", (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      _reads.clear();
+      await tester.tap(find.text('Trip'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BudgetDetailScreen), findsOneWidget);
+      expect(_reads, [_dollars, _active]);
+      await _back(tester);
+      _expectPage(shows: ['Trip'], not: ['Food', 'Old']);
+      _expectHome(shows: ['Food', 'Trip']);
+    });
+
+    testWidgets("opening a budget's details from the unfiltered list reads once and keeps ended ones out",
+        (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      _reads.clear();
+      await tester.tap(find.text('Trip'));
+      await tester.pumpAndSettle();
+      expect(_reads, [_active]);
+      await _back(tester);
+      _expectPage(shows: ['Food', 'Trip'], not: ['Old']);
+    });
+
+    testWidgets('a second Budgets page closed: the first shows its own chips again', (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      await _choose(tester, _l.filterChipAll);
+      await tester.pumpAndSettle();
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      await _back(tester);
+      _expectPage(shows: ['Food', 'Trip', 'Old']);
+    });
+
+    testWidgets('opened again after a filter, with no network: the active budgets', (tester) async {
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      await _back(tester);
+      _offline = true;
+      await _open(tester, '/budgets');
+      _expectPage(shows: ['Food', 'Trip'], not: ['Old']);
+    });
+  });
+
+  group('a changed budget reaches both lists while the page is filtered', () {
+    late BudgetProvider budgets;
+    setUp(() async {
+      budgets = BudgetProvider();
+      await budgets.fetchBudgets(activeOnly: true);
+      budgets.showView(Object(), activeOnly: true, currency: Currency.usd);
+      await budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+      expect(_names(budgets.budgets), ['Trip']);
+    });
+
+    Future<void> create(String name, Currency currency) => budgets.createBudget(
+          name: name,
+          period: BudgetPeriod.monthly,
+          startDate: DateTime.now(),
+          categoryBudgets: [],
+          totalBudget: 100,
+          currency: currency,
+        );
+
+    test('created', () async {
+      await create('Second trip', Currency.usd);
+      expect(_names(budgets.budgets), ['Second trip', 'Trip']);
+      expect(_names(budgets.activeBudgets), ['Second trip', 'Food', 'Trip']);
+    });
+
+    test('created in another currency: not in the filtered list', () async {
+      await create('Rent', Currency.mmk);
+      expect(_names(budgets.budgets), ['Trip']);
+      expect(_names(budgets.activeBudgets), ['Rent', 'Food', 'Trip']);
+    });
+
+    test('changed', () async {
+      await budgets.updateBudget(budgetId: 'Trip', name: 'Holiday');
+      expect(_names(budgets.budgets), ['Holiday']);
+      expect(_names(budgets.activeBudgets), ['Food', 'Holiday']);
+    });
+
+    test('deleted', () async {
+      await budgets.deleteBudget('Trip');
+      expect(budgets.budgets, isEmpty);
+      expect(_names(budgets.activeBudgets), ['Food']);
+    });
+  });
+
+  test('reset() clears both lists and drops the answers still on their way', () async {
+    final budgets = BudgetProvider();
+    await budgets.fetchBudgets(activeOnly: true);
+    budgets.showView(Object(), activeOnly: true, currency: Currency.usd);
+    final page = _holdNext(_dollars), home = _holdNext(_active);
+    final reading = budgets.reload();
+    budgets.reset();
+    expect(budgets.budgets, isEmpty);
+    expect(budgets.activeBudgets, isEmpty);
+    expect(budgets.isLoading, isFalse);
+    page.complete();
+    home.complete();
+    await reading;
+    expect(budgets.budgets, isEmpty);
+    expect(budgets.activeBudgets, isEmpty);
+    expect(budgets.isLoading, isFalse);
+  });
+}

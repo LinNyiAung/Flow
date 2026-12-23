@@ -1,30 +1,49 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:frontend/models/user.dart';  // NEW: import Currency
 import '../models/budget.dart';
 import '../services/api_service.dart';
 
+/// What the chips of a Budgets screen choose.
+typedef _Filter = ({bool activeOnly, Currency? currency});
+
 class BudgetProvider with ChangeNotifier {
+  /// What Home reads, and a Budgets screen before a chip is touched.
+  static const _Filter _unfiltered = (activeOnly: true, currency: null);
+
+  /// The book's budgets as last read in every currency, for Home. A Budgets
+  /// screen's currency never narrows it; ended ones may be in it (after "All").
+  List<Budget> _bookBudgets = [];
+
+  /// What the open Budgets screen lists: only budgets its chips allow.
   List<Budget> _budgets = [];
   BudgetSummary? _summary;
   bool _isLoading = false;
   String? _error;
   bool _errorReported = false;
-  Currency? _selectedCurrency;  // NEW: track selected currency for filtering
   MultiCurrencyBudgetSummary? _multiCurrencySummary;
 
   /// Bumped on [reset]; responses for an older session are discarded.
   int _generation = 0;
 
   /// The filter each open Budgets screen shows, the last one read last.
-  final Map<Object, ({bool activeOnly, Currency? currency})> _views = {};
+  final Map<Object, _Filter> _views = {};
+
+  /// Bumped by each read for the open Budgets screen; the last one ends
+  /// [isLoading], whatever else lands meanwhile.
+  int _screenRead = 0;
+
+  /// The filter [_budgets] goes by.
+  _Filter get _filter => _views.isEmpty ? _unfiltered : _views.values.last;
 
   /// Clears all per-user state (called on logout / user switch).
   void reset() {
     _generation++;
+    _bookBudgets = [];
     _budgets = [];
     _summary = null;
     _multiCurrencySummary = null;
-    _selectedCurrency = null;
     _isLoading = false;
     _error = null;
     _planLimit = null;
@@ -34,18 +53,44 @@ class BudgetProvider with ChangeNotifier {
 
   /// [screen] lists the budgets with this filter, until [closeView].
   void showView(Object screen, {required bool activeOnly, Currency? currency}) {
+    final before = _filter;
     _views.remove(screen);
     _views[screen] = (activeOnly: activeOnly, currency: currency);
+    if (_filter != before) _listKnown();
   }
 
-  void closeView(Object screen) => _views.remove(screen);
+  /// [screen] is gone. A Budgets screen still open under it gets its own list
+  /// back.
+  void closeView(Object screen) {
+    final before = _filter;
+    _views.remove(screen);
+    if (_filter == before) return;
+    _listKnown();
+    // Not now: a screen being disposed can't have others rebuilt.
+    scheduleMicrotask(() {
+      if (_views.isNotEmpty) reload();
+    });
+  }
 
-  /// Reads the list again for a screen that changed budget figures elsewhere:
-  /// with the filter of the open Budgets screen, so the list still matches its
-  /// chips; the active budgets when none is open.
+  static bool _allows(_Filter filter, Budget budget) =>
+      (!filter.activeOnly || budget.isActive) && (filter.currency == null || filter.currency == budget.currency);
+
+  /// The filter changed: until its own read is back (or if that fails), lists
+  /// the budgets already known that it allows.
+  void _listKnown() {
+    final filter = _filter;
+    _budgets = _bookBudgets.where((b) => _allows(filter, b)).toList();
+  }
+
+  /// Reads the budgets again for a screen that changed their figures
+  /// elsewhere: the open Budgets screen's list with its own filter, and Home's
+  /// too when that read leaves some out.
   Future<void> reload() {
-    final view = _views.isEmpty ? null : _views.values.last;
-    return fetchBudgets(activeOnly: view?.activeOnly ?? true, currency: view?.currency);
+    final filter = _filter;
+    return Future.wait([
+      fetchBudgets(activeOnly: filter.activeOnly, currency: filter.currency),
+      if (filter.currency != null) fetchBudgets(activeOnly: true),
+    ]);
   }
 
   /// Set when the last AI suggestion request was refused by the plan (locked,
@@ -53,6 +98,7 @@ class BudgetProvider with ChangeNotifier {
   PlanLimitException? _planLimit;
   PlanLimitException? get planLimit => _planLimit;
 
+  /// The Budgets screen's list, narrowed by its chips.
   List<Budget> get budgets => _budgets;
   BudgetSummary? get summary => _summary;
   bool get isLoading => _isLoading;
@@ -61,19 +107,13 @@ class BudgetProvider with ChangeNotifier {
   /// The last error is one the app already reported itself (a Family-mode
   /// `no_family`): a screen must not show it again.
   bool get errorReported => _errorReported;
-  Currency? get selectedCurrency => _selectedCurrency;  // NEW
   MultiCurrencyBudgetSummary? get multiCurrencySummary => _multiCurrencySummary;
 
-  List<Budget> get activeBudgets => _budgets
+  /// Every active budget of the book, for Home: never narrowed by the Budgets
+  /// screen's chips.
+  List<Budget> get activeBudgets => _bookBudgets
       .where((b) => b.isActive && b.status == BudgetStatus.active)
       .toList();
-  List<Budget> get upcomingBudgets => _budgets
-      .where((b) => b.isUpcoming || b.status == BudgetStatus.upcoming)
-      .toList();
-  List<Budget> get completedBudgets =>
-      _budgets.where((b) => b.status == BudgetStatus.completed).toList();
-  List<Budget> get exceededBudgets =>
-      _budgets.where((b) => b.status == BudgetStatus.exceeded).toList();
 
   void _setLoading(bool loading) {
     _isLoading = loading;
@@ -91,12 +131,6 @@ class BudgetProvider with ChangeNotifier {
   void _setErrorFrom(Object e) {
     _errorReported = e is ApiException && e.reported;
     _error = e.toString().replaceAll('Exception: ', '');
-    notifyListeners();
-  }
-
-  // NEW: Set selected currency for filtering
-  void setSelectedCurrency(Currency currency) {
-    _selectedCurrency = currency;
     notifyListeners();
   }
 
@@ -175,7 +209,8 @@ class BudgetProvider with ChangeNotifier {
         currency: currency,  // NEW
       );
 
-      _budgets.insert(0, budget);
+      _bookBudgets.insert(0, budget);
+      if (_allows(_filter, budget)) _budgets.insert(0, budget);
       await fetchSummary(currency: currency);  // NEW: fetch summary for this currency
       _setLoading(false);
       return true;
@@ -186,13 +221,23 @@ class BudgetProvider with ChangeNotifier {
     }
   }
 
+  /// Reads the budget list. The answer goes to Home's list when it covers
+  /// every currency, and to the open Budgets screen's when its chips (as they
+  /// are by then) ask for exactly this; often to both.
   Future<void> fetchBudgets({
     bool activeOnly = false,
     BudgetPeriod? period,
     Currency? currency,  // NEW - optional filter
   }) async {
-    _setLoading(true);
-    _setError(null);
+    final _Filter filter = (activeOnly: activeOnly, currency: currency);
+    bool forScreen() => period == null && filter == _filter;
+    // A read for Home alone shows no spinner or error on the Budgets screen.
+    int? read;
+    if (forScreen()) {
+      read = ++_screenRead;
+      _setLoading(true);
+      _setError(null);
+    }
     final gen = _generation;
 
     try {
@@ -202,13 +247,14 @@ class BudgetProvider with ChangeNotifier {
         currency: currency,  // NEW
       );
       if (gen != _generation) return;
-      _budgets = result;
-      _setLoading(false);
+      if (period == null && currency == null) _bookBudgets = result;
+      if (forScreen()) _budgets = [...result];
     } catch (e) {
       if (gen != _generation) return;
-      _setErrorFrom(e);
-      _setLoading(false);
+      if (read == _screenRead) _setErrorFrom(e);
     }
+    if (read == _screenRead) _isLoading = false;
+    notifyListeners();
   }
 
   Future<void> fetchSummary({Currency? currency}) async {  // NEW: add currency parameter
@@ -255,9 +301,9 @@ class BudgetProvider with ChangeNotifier {
         autoCreateWithAi: autoCreateWithAi,
       );
 
-      final index = _budgets.indexWhere((b) => b.id == budgetId);
-      if (index != -1) {
-        _budgets[index] = updatedBudget;
+      for (final list in [_bookBudgets, _budgets]) {
+        final index = list.indexWhere((b) => b.id == budgetId);
+        if (index != -1) list[index] = updatedBudget;
       }
 
       await fetchSummary(currency: updatedBudget.currency);  // NEW: use budget's currency
@@ -276,10 +322,10 @@ class BudgetProvider with ChangeNotifier {
 
     try {
       // Get the budget's currency before deleting. The budget may not be in
-      // the cached list (e.g. opened from a notification or a filtered
-      // list) — then fall back to the selected currency / default summary.
+      // the cached lists (e.g. opened from a notification) — then the
+      // default summary.
       Currency? budgetCurrency;
-      for (final b in _budgets) {
+      for (final b in [..._budgets, ..._bookBudgets]) {
         if (b.id == budgetId) {
           budgetCurrency = b.currency;
           break;
@@ -287,9 +333,10 @@ class BudgetProvider with ChangeNotifier {
       }
 
       await ApiService.deleteBudget(budgetId);
+      _bookBudgets.removeWhere((b) => b.id == budgetId);
       _budgets.removeWhere((b) => b.id == budgetId);
 
-      await fetchSummary(currency: budgetCurrency ?? _selectedCurrency);
+      await fetchSummary(currency: budgetCurrency);
       _setLoading(false);
       return true;
     } catch (e) {
@@ -302,7 +349,7 @@ class BudgetProvider with ChangeNotifier {
   Future<void> refreshBudget(String budgetId) async {
     try {
       await ApiService.refreshBudget(budgetId);
-      await fetchBudgets(currency: _selectedCurrency);  // NEW: refresh with selected currency
+      await reload();
     } catch (e) {
       print("Error refreshing budget: $e");
     }
