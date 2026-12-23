@@ -36,9 +36,13 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
   /// summary before then means "not loaded yet", not "no budgets".
   bool _loadedOnce = false;
 
+  /// Kept for [dispose], where it can't be looked up.
+  late final BudgetProvider _budgets;
+
   @override
   void initState() {
     super.initState();
+    _budgets = Provider.of<BudgetProvider>(context, listen: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       setState(() {
         _selectedCurrency = null;
@@ -47,15 +51,21 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
     });
   }
 
+  @override
+  void dispose() {
+    _budgets.closeView(this);
+    super.dispose();
+  }
+
   Future<void> _refreshData() async {
-    final budgetProvider = Provider.of<BudgetProvider>(context, listen: false);
+    _budgets.showView(this, activeOnly: _activeOnly, currency: _selectedCurrency);
     try {
       await Future.wait([
-        budgetProvider.fetchBudgets(
+        _budgets.fetchBudgets(
           activeOnly: _activeOnly,
           currency: _selectedCurrency,
         ),
-        budgetProvider.fetchMultiCurrencySummary(),
+        _budgets.fetchMultiCurrencySummary(),
       ]);
     } finally {
       if (mounted && !_loadedOnce) setState(() => _loadedOnce = true);

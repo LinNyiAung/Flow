@@ -15,10 +15,10 @@ import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
@@ -359,111 +359,94 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
                           const SizedBox(height: 16),
                           SizedBox(
                             height: 220,
-                            child: BarChart(
-                              // BarChartData is a plain object rebuilt fresh
-                              // on every build() (no custom == ), so
-                              // fl_chart's default implicit animation treats
-                              // every rebuild — including the ones from just
-                              // touching a bar — as "new data" and re-runs a
-                              // 150ms tween. That's animation work on every
-                              // interaction for a chart that never actually
-                              // needs to animate between states.
-                              swapAnimationDuration: Duration.zero,
-                              BarChartData(
-                                alignment: BarChartAlignment.spaceAround,
-                                maxY: _chartAxis(timeSeriesData).maxY,
-                                barTouchData: BarTouchData(
-                                  touchCallback: (FlTouchEvent event, barTouchResponse) {
-                                    setState(() {
-                                      if (!event.isInterestedForInteractions ||
-                                          barTouchResponse == null ||
-                                          barTouchResponse.spot == null) {
-                                        _touchedBarIndex = -1;
-                                        return;
-                                      }
-                                      _touchedBarIndex = barTouchResponse.spot!.touchedBarGroupIndex;
-                                    });
-                                  },
-                                  touchTooltipData: BarTouchTooltipData(
-                                    getTooltipColor: (group) => scheme.primary,
-                                    getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                                      final label = ChartBuckets.tooltipLabel(timeSeriesData.keys.toList()[group.x.toInt()], _timeSeriesBucket, locale: dateLocaleOf(context));
-                                      return BarTooltipItem(
-                                        '$label\n${formatMoney(rod.toY, _selectedCurrency ?? Currency.usd)}',
-                                        AppTheme.money(12, weight: FontWeight.w700, color: scheme.onPrimary),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                titlesData: FlTitlesData(
-                                  show: true,
-                                  bottomTitles: AxisTitles(
-                                    sideTitles: SideTitles(
-                                      showTitles: true,
-                                      getTitlesWidget: (value, meta) {
-                                        final keys = timeSeriesData.keys.toList();
-                                        if (value.toInt() >= 0 && value.toInt() < keys.length) {
-                                          return Padding(
-                                            padding: const EdgeInsets.only(top: 8.0),
-                                            child: Text(
-                                              ChartBuckets.axisLabel(keys[value.toInt()], _timeSeriesBucket, locale: dateLocaleOf(context)),
-                                              style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
-                                              textAlign: TextAlign.center,
-                                            ),
-                                          );
+                            child: LayoutBuilder(builder: (context, constraints) {
+                              final leftTitles = moneyAxisTitles(
+                                  context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.usd);
+                              return BarChart(
+                                // BarChartData is a plain object rebuilt fresh
+                                // on every build() (no custom == ), so
+                                // fl_chart's default implicit animation treats
+                                // every rebuild — including the ones from just
+                                // touching a bar — as "new data" and re-runs a
+                                // 150ms tween. That's animation work on every
+                                // interaction for a chart that never actually
+                                // needs to animate between states.
+                                swapAnimationDuration: Duration.zero,
+                                BarChartData(
+                                  alignment: BarChartAlignment.spaceAround,
+                                  maxY: _chartAxis(timeSeriesData).maxY,
+                                  barTouchData: BarTouchData(
+                                    touchCallback: (FlTouchEvent event, barTouchResponse) {
+                                      setState(() {
+                                        if (!event.isInterestedForInteractions ||
+                                            barTouchResponse == null ||
+                                            barTouchResponse.spot == null) {
+                                          _touchedBarIndex = -1;
+                                          return;
                                         }
-                                        return const Text('');
-                                      },
-                                      reservedSize: _timeSeriesBucket == ChartBucket.dayWithWeekday ? 40 : 30,
-                                    ),
-                                  ),
-                                  leftTitles: AxisTitles(
-                                    sideTitles: SideTitles(
-                                      showTitles: true,
-                                      // One label per gridline, up to a round top
-                                      // (see niceAxis), so labels never crowd.
-                                      interval: _chartAxis(timeSeriesData).interval,
-                                      getTitlesWidget: (value, meta) {
-                                        // Full "Ks936,000.00" doesn't fit the
-                                        // reserved width and wraps mid-number
-                                        // ("Ks936,00" / "0.00"). A compact,
-                                        // symbol-free label ("936K") is both
-                                        // narrower and the normal convention
-                                        // for repeated axis gridlines.
-                                        return Text(
-                                          _compactAxisLabel(value),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.visible,
-                                          style: AppTheme.money(10, weight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                                        _touchedBarIndex = barTouchResponse.spot!.touchedBarGroupIndex;
+                                      });
+                                    },
+                                    touchTooltipData: BarTouchTooltipData(
+                                      getTooltipColor: (group) => scheme.primary,
+                                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                                        final label = ChartBuckets.tooltipLabel(timeSeriesData.keys.toList()[group.x.toInt()], _timeSeriesBucket, locale: dateLocaleOf(context));
+                                        return BarTooltipItem(
+                                          '$label\n${formatMoney(rod.toY, _selectedCurrency ?? Currency.usd)}',
+                                          AppTheme.money(12, weight: FontWeight.w700, color: scheme.onPrimary),
                                         );
                                       },
-                                      reservedSize: 40,
                                     ),
                                   ),
-                                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                  titlesData: FlTitlesData(
+                                    show: true,
+                                    bottomTitles: AxisTitles(
+                                      sideTitles: SideTitles(
+                                        showTitles: true,
+                                        getTitlesWidget: (value, meta) {
+                                          final keys = timeSeriesData.keys.toList();
+                                          if (value.toInt() >= 0 && value.toInt() < keys.length) {
+                                            return Padding(
+                                              padding: const EdgeInsets.only(top: 8.0),
+                                              child: Text(
+                                                ChartBuckets.axisLabel(keys[value.toInt()], _timeSeriesBucket, locale: dateLocaleOf(context)),
+                                                style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+                                                textAlign: TextAlign.center,
+                                              ),
+                                            );
+                                          }
+                                          return const Text('');
+                                        },
+                                        reservedSize: _timeSeriesBucket == ChartBucket.dayWithWeekday ? 40 : 30,
+                                      ),
+                                    ),
+                                    leftTitles: leftTitles,
+                                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                  ),
+                                  gridData: FlGridData(
+                                    show: true,
+                                    drawVerticalLine: false,
+                                    // Was a flat `50` — fine for values in the
+                                    // tens/hundreds, catastrophic for money
+                                    // values in the hundreds of thousands
+                                    // (fl_chart tried to draw one gridline
+                                    // every 50 units across a range like
+                                    // 0–1,100,000: tens of thousands of
+                                    // gridlines, every frame). Scaled to the
+                                    // actual axis range instead, targeting
+                                    // ~5 gridlines regardless of magnitude.
+                                    horizontalInterval: _chartAxis(timeSeriesData).interval,
+                                    getDrawingHorizontalLine: (value) {
+                                      return FlLine(color: scheme.outlineVariant, strokeWidth: 1);
+                                    },
+                                  ),
+                                  borderData: FlBorderData(show: false),
+                                  barGroups: _buildBarChartGroups(
+                                      timeSeriesData, constraints.maxWidth - leftTitles.sideTitles.reservedSize),
                                 ),
-                                gridData: FlGridData(
-                                  show: true,
-                                  drawVerticalLine: false,
-                                  // Was a flat `50` — fine for values in the
-                                  // tens/hundreds, catastrophic for money
-                                  // values in the hundreds of thousands
-                                  // (fl_chart tried to draw one gridline
-                                  // every 50 units across a range like
-                                  // 0–1,100,000: tens of thousands of
-                                  // gridlines, every frame). Scaled to the
-                                  // actual axis range instead, targeting
-                                  // ~5 gridlines regardless of magnitude.
-                                  horizontalInterval: _chartAxis(timeSeriesData).interval,
-                                  getDrawingHorizontalLine: (value) {
-                                    return FlLine(color: scheme.outlineVariant, strokeWidth: 1);
-                                  },
-                                ),
-                                borderData: FlBorderData(show: false),
-                                barGroups: _buildBarChartGroups(timeSeriesData),
-                              ),
-                            ),
+                              );
+                            }),
                           ),
                         ],
                       ),
@@ -789,12 +772,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
   ChartAxis _chartAxis(Map<String, double> data) =>
       niceAxis(data.isEmpty ? 0 : data.values.reduce((a, b) => a > b ? a : b));
 
-  String _compactAxisLabel(double value) {
-    if (value == 0) return '0';
-    return NumberFormat.compact().format(value);
-  }
-
-  List<BarChartGroupData> _buildBarChartGroups(Map<String, double> data) {
+  List<BarChartGroupData> _buildBarChartGroups(Map<String, double> data, double plotWidth) {
     final scheme = Theme.of(context).colorScheme;
     List<String> keys = data.keys.toList();
     // Mockup's "Six months in" bars are muted (var(--s-container)) except
@@ -811,7 +789,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
           BarChartRodData(
             toY: data[keys[i]]!,
             color: isPeak ? _accentColor(context) : scheme.secondaryContainer,
-            width: isTouched ? 18 : 16,
+            width: barWidth(plotWidth, keys.length, touched: isTouched),
             borderRadius: BorderRadius.circular(4),
           ),
         ],
