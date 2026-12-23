@@ -153,7 +153,7 @@ void main() {
 
     test('Personal to Family mid-conversation: chat_history has no Personal turn, and the book is family',
         () async {
-      await answer('How much did I spend on my rent?', 'You spent K500,000.');
+      await answer('How much did I spend on my rent?', 'You spent Ks500,000.');
       expect(chat.messages, hasLength(2));
 
       await books.setMode(BookMode.family);
@@ -168,7 +168,7 @@ void main() {
 
     test('Family back to Personal: the family turns stay out too', () async {
       await books.setMode(BookMode.family);
-      await answer('What did we spend on the kids?', 'K90,000.');
+      await answer('What did we spend on the kids?', 'Ks90,000.');
       await books.setMode(BookMode.personal);
       await chat.sendMessage('And me?');
       expect(streamer.sent.last.book, BookMode.personal);
@@ -181,7 +181,7 @@ void main() {
       late.add('You spe');
 
       await books.setMode(BookMode.family);
-      late.add('nt K500,000 on rent.'); // arrives after the switch
+      late.add('nt Ks500,000 on rent.'); // arrives after the switch
       await late.close();
       await Future<void>.delayed(Duration.zero);
 

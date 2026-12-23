@@ -243,7 +243,7 @@ class BookVectorStoreCache:
 
 
 def _money(currency: str, amount: float) -> str:
-    """e.g. "$250.00 (USD)", "K30,000 (MMK)" (the currency's own decimals)."""
+    """e.g. "$250.00 (USD)", "Ks30,000 (MMK)" (the currency's own decimals)."""
     return currency_list.format_amount(amount, currency, with_code=True)
 
 
@@ -270,8 +270,8 @@ def chat_context(core: List[Document], found: List[Document]) -> str:
 
 
 def _budget_line(currency: str, budget: Dict) -> str:
-    """One running budget for the chat's overview: "Food (Nov 01 to Nov 30, 2026): K120,000 (MMK) spent of
-    K150,000 (MMK), 80.0%, K30,000 (MMK) left" (+ "EXCEEDED" / "high usage")."""
+    """One running budget for the chat's overview: "Food (Nov 01 to Nov 30, 2026): Ks120,000 (MMK) spent of
+    Ks150,000 (MMK), 80.0%, Ks30,000 (MMK) left" (+ "EXCEEDED" / "high usage")."""
     spent, total = budget.get("total_spent", 0) or 0, budget.get("total_budget", 0) or 0
     pct = spent / total * 100 if total > 0 else 0
     start, end = as_calendar_date(budget.get("start_date")), as_calendar_date(budget.get("end_date"))

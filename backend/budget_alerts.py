@@ -74,7 +74,7 @@ async def _check_budget(book_id: str, budget_id: str, tz, today) -> int:
 
 async def check_book(book_id: str, currency: Optional[str] = None) -> int:
     """Send the alerts that are due for the book's budgets running today (on the book's day; of one currency when given);
-    the number of notices sent. A finished or upcoming budget is not checked. A line with no limit (K0) never alerts.
+    the number of notices sent. A finished or upcoming budget is not checked. A line with no limit (Ks0) never alerts.
     Each budget is checked on its own: one that fails is logged and the others are still checked."""
     tz = await book_zone(book_id)
     today = local_today(tz)

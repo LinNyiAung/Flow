@@ -6,6 +6,7 @@ import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/repeat.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/repeat_provider.dart';
 import 'package:frontend/screens/repeats/repeats_screen.dart';
@@ -56,6 +57,11 @@ class _RepeatScreenState extends State<RepeatScreen> {
   /// Family book: what the copies are paid from, as the form holds it: one of
   /// my own accounts, or [familyWalletId] (see [_openingPayFrom]).
   late String _payFrom;
+
+  /// Whether I chose the family wallet myself: a new currency then stays on it,
+  /// and it is sent even where the field already showed it (my account is
+  /// archived), so that restoring the account doesn't make it pay again.
+  bool _walletPicked = false;
   late String _note;
   late List<String> _forWhom;
   late RecurrenceConfig _schedule;
@@ -81,6 +87,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
     _accountId = repeat.accountId;
     _accountChanged = false;
     _payFrom = _openingPayFrom;
+    _walletPicked = false;
     _note = repeat.note ?? '';
     _forWhom = repeat.forWhom;
     _schedule = repeat.schedule;
@@ -94,8 +101,10 @@ class _RepeatScreenState extends State<RepeatScreen> {
 
   /// Family book: my own account when I pay the copies (the response's
   /// `account_id` is the wallet; sending it back would drop the payment), else
-  /// the family wallet. As the family entry form opens.
-  String get _openingPayFrom => _repeat.paidFromAccountId ?? familyWalletId;
+  /// the family wallet: also while my account is archived, as the wallet pays
+  /// then. As the family entry form opens.
+  String get _openingPayFrom =>
+      _repeat.paidFromArchived ? familyWalletId : _repeat.paidFromAccountId ?? familyWalletId;
 
   /// Whether I may choose what a family repeat's copies are paid from, as on a
   /// family entry: I pay them from my own account, or I set it up (the server
@@ -104,6 +113,13 @@ class _RepeatScreenState extends State<RepeatScreen> {
     if (_repeat.paidFromAccountId != null) return true;
     final me = Provider.of<FamilyProvider?>(context, listen: false)?.me?.id;
     return me != null && _repeat.addedBy?.memberId == me;
+  }
+
+  /// The name of my account that pays the repeat; null when the app doesn't
+  /// have it (accounts not read, or no longer there).
+  String? _payingAccountName(BuildContext context) {
+    final id = _repeat.paidFromAccountId;
+    return id == null ? null : Provider.of<AccountProvider?>(context)?.byId(id)?.name;
   }
 
   String _scheduleJson(RecurrenceConfig c) => jsonEncode(c.toJson());
@@ -115,8 +131,13 @@ class _RepeatScreenState extends State<RepeatScreen> {
         if (_categoryId != null && _categoryId != _repeat.categoryId) 'category_id': _categoryId,
         if (_accountChanged) 'account_id': _accountId,
         // Family book: my own account makes me the payer of the next copies;
-        // the wallet ('family_wallet') takes the payment away.
-        if (_familyBook && _payFrom != _openingPayFrom) 'account_id': _payFrom,
+        // the wallet ('family_wallet') takes the payment away. On a repeat with
+        // an account of mine the wallet picked by hand is always sent, and so is
+        // what pays in a new currency (the server refuses it otherwise).
+        if (_familyBook &&
+            (_payFrom != _openingPayFrom ||
+                (_repeat.paidFromAccountId != null && (_walletPicked || _currency != _repeat.currency))))
+          'account_id': _payFrom,
         if (_note != (_repeat.note ?? '')) 'description': _note.isEmpty ? null : _note,
         if (!_sameIds(_forWhom, _repeat.forWhom)) 'for_whom': _forWhom,
         if (_scheduleJson(_schedule) != _scheduleJson(_repeat.schedule)) 'schedule': _schedule.toJson(),
@@ -247,18 +268,39 @@ class _RepeatScreenState extends State<RepeatScreen> {
       ),
     );
     if (picked == null || picked == _currency || !mounted) return;
+    final back = picked == _repeat.currency;
+    final payFrom = await _payFromIn(picked, back: back);
+    if (payFrom == null || !mounted) return;
     setState(() {
       _currency = picked;
       // The account was in the old currency: the default one in the new
       // currency (sent as no account), or the repeat's own when back to its
-      // currency. Family book: an own account picked in the old currency falls
-      // back to the wallet (sent as no account: the server moves the repeat to
-      // the wallet in the new currency); a paid one can't change currency here.
-      final back = picked == _repeat.currency;
+      // currency.
       _accountId = back ? _repeat.accountId : null;
       _accountChanged = !back && !_familyBook;
-      _payFrom = back ? _openingPayFrom : familyWalletId;
+      _payFrom = payFrom;
     });
+  }
+
+  /// Family book: what pays once the currency is [currency], shown in the
+  /// account field before saving. The repeat's own again when [back] to its
+  /// currency. When I pay it from my own account, my default account in the new
+  /// currency (the personal entry form's rule), so I stay the payer; the family
+  /// wallet when I have none, chose the wallet myself, or it was on the wallet.
+  /// Null (after saying why) when my accounts can't be read: the wallet would
+  /// take my payment away without the field showing it.
+  Future<String?> _payFromIn(Currency currency, {required bool back}) async {
+    if (!_familyBook || _walletPicked) return familyWalletId;
+    if (back) return _openingPayFrom;
+    if (_openingPayFrom == familyWalletId) return familyWalletId;
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
+    if (accounts != null && !accounts.loaded) await accounts.load();
+    if (!mounted) return null;
+    if (accounts == null || !accounts.loaded) {
+      _say(AppLocalizations.of(context).voiceMoveAccountsLoadFailed);
+      return null;
+    }
+    return accounts.defaultFor(currency.code)?.id ?? familyWalletId;
   }
 
   Future<void> _pickCategory() async {
@@ -355,6 +397,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
     final scheme = Theme.of(context).colorScheme;
     final family = Provider.of<FamilyProvider?>(context);
     final editable = _editable;
+    final picksAccount = editable && (!_familyBook || _mayPickFamilyAccount());
+    // Who pays, unless it is me and the account field says so.
+    final paidBy = picksAccount && _repeat.paidFromAccountId != null ? null : _repeat.paidBy;
     final statusLine = repeatStatusLine(context, _repeat);
     final scheduleText = [
       repeatScheduleText(_schedule, l),
@@ -393,6 +438,15 @@ class _RepeatScreenState extends State<RepeatScreen> {
                 style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
               ),
             ),
+          if (paidBy != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                l.accountPaidBy(memberRefName(l, paidBy, family)),
+                key: const ValueKey('repeat-paid-by'),
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              ),
+            ),
           Card(
             margin: EdgeInsets.zero,
             child: Column(
@@ -410,11 +464,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
                     icon: Icons.currency_exchange_rounded,
                     label: l.currency,
                     value: '${_currency.symbol} ${_currency.displayCode}',
-                    // A repeat paid from the payer's own account stays in that
-                    // account's currency (the server refuses a change without
-                    // an account in the new one): the payer switches it to the
-                    // wallet first.
-                    onTap: _repeat.paidFromAccountId == null ? _pickCurrency : null,
+                    onTap: _pickCurrency,
                   ),
                 _FieldRow(
                   key: const ValueKey('repeat-category'),
@@ -424,7 +474,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
                       main: _mainCategory, mainMy: _mainCategoryMy, sub: _subCategory, subMy: _subCategoryMy),
                   onTap: editable ? _pickCategory : null,
                 ),
-                if (editable && (!_familyBook || _mayPickFamilyAccount()))
+                if (picksAccount)
                   Padding(
                     padding: const EdgeInsets.all(12),
                     child: AccountPickerField(
@@ -436,11 +486,32 @@ class _RepeatScreenState extends State<RepeatScreen> {
                       onChanged: (id) => setState(() {
                         if (_familyBook) {
                           _payFrom = id;
+                          _walletPicked = id == familyWalletId;
                         } else {
                           _accountId = id;
                           _accountChanged = id != _repeat.accountId;
                         }
                       }),
+                    ),
+                  ),
+                // Until I choose what pays: the field then shows my choice.
+                if (picksAccount && _repeat.paidFromArchived && _payFrom == familyWalletId && !_walletPicked)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                    child: Row(
+                      key: const ValueKey('repeat-account-archived'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.info_outline_rounded, size: 18, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 10),
+                        // Wraps; never cut short.
+                        Expanded(
+                          child: Text(
+                            l.repeatPaidFromArchived(_payingAccountName(context)),
+                            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 _FieldRow(

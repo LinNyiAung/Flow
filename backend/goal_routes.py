@@ -110,7 +110,7 @@ async def create_goal(
             if initial > available_balance:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Insufficient balance. Available for goals: {goal_data.currency.upper()} {available_balance:.2f}"
+                    detail=f"Insufficient balance. Available for goals: {currency_list.format_amount(available_balance, goal_data.currency)}"
                 )
 
         now = datetime.now(UTC)
@@ -324,7 +324,7 @@ async def contribute_to_goal(
                 max_can_add = max(target - original, Decimal("0"))
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Cannot exceed target amount. Maximum you can add: {goal_currency.upper()} {max_can_add:.2f}"
+                    detail=f"Cannot exceed target amount. Maximum you can add: {currency_list.format_amount(max_can_add, goal_currency)}"
                 )
 
             # Re-read balance inside the lock
@@ -334,13 +334,13 @@ async def contribute_to_goal(
             if amount > available_balance:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Insufficient balance. Available for goals: {goal_currency.upper()} {available_balance:.2f}"
+                    detail=f"Insufficient balance. Available for goals: {currency_list.format_amount(available_balance, goal_currency)}"
                 )
 
         if amount < 0 and -amount > original:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot reduce more than current amount: {goal_currency.upper()} {original:.2f}"
+                detail=f"Cannot reduce more than current amount: {currency_list.format_amount(original, goal_currency)}"
             )
 
         new_amount = _money(new_total)

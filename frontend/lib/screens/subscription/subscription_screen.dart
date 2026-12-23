@@ -490,7 +490,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     );
   }
 
-  /// "K15,000 / month" and, with a yearly price, "or K150,000 / year · save
+  /// "Ks15,000 / month" and, with a yearly price, "or Ks150,000 / year · save
   /// 17%", for above the upgrade button; nothing when [price] has no monthly price.
   List<Widget> _priceLines(BuildContext context, Plan plan, PlanPrice price, AppLocalizations l) {
     final monthly = price.monthlyMmk;
@@ -581,9 +581,9 @@ String upgradeButtonLabel(AppLocalizations l, Plan plan,
   return l.upgradeRequestButton(name);
 }
 
-/// A price in kyat as the app shows it: "K15,000" (no decimals; Western
+/// A price in kyat as the app shows it: "Ks15,000" (no decimals; Western
 /// digits in Myanmar too, like the amounts elsewhere in the app).
-String formatPlanPrice(int mmk) => 'K${NumberFormat('#,##0', 'en').format(mmk)}';
+String formatPlanPrice(int mmk) => 'Ks${NumberFormat('#,##0', 'en').format(mmk)}';
 
 /// " · save 17%" when the yearly price saves something, else "".
 String _saveSuffix(AppLocalizations l, PlanPrice price) {
@@ -591,7 +591,7 @@ String _saveSuffix(AppLocalizations l, PlanPrice price) {
   return save != null && save > 0 ? ' · ${l.planPriceSave(save)}' : '';
 }
 
-/// "or K150,000 / year · save 17%" under the monthly price; null without a
+/// "or Ks150,000 / year · save 17%" under the monthly price; null without a
 /// yearly price.
 String? upgradeYearlyText(AppLocalizations l, PlanPrice price) {
   final yearly = price.yearlyMmk;
@@ -978,7 +978,7 @@ class PlanComparisonTable extends StatelessWidget {
     );
   }
 
-  /// The monthly price ("K15,000" over "per month"), shrunk to fit a narrow
+  /// The monthly price ("Ks15,000" over "per month"), shrunk to fit a narrow
   /// column; "Free" for Free; the dash for a paid plan without a price.
   Widget _priceCell(AppLocalizations l, ColorScheme scheme, Plan plan) {
     final valueStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: scheme.onSurface);

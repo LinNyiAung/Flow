@@ -112,7 +112,8 @@ JOBS: List[CatalogJob] = [
     CatalogJob("purge_held_accounts", "Remove accounts held for 30 days", "Hourly at :50", False, 1,
                _count("removed")),
     CatalogJob("stale_devices", "Delete stale devices", "Daily at 3:15 AM", True, 1, _count("removed")),
-    CatalogJob("tidy_records", "Tidy old job records and alerts", "Daily at 3:25 AM", True, 1, _count("removed")),
+    CatalogJob("tidy_records", "Tidy old job records, alerts, notifications and failed sign-ins", "Daily at 3:25 AM",
+               True, 1, _count("removed")),
     CatalogJob("alert_checks", "Check for problems and send alerts", "Every 5 minutes", True, 3, _alert_checks),
     CatalogJob("plan_schedules", "Start and end scheduled plan changes", "Every minute", True, 3, _schedules),
 ]

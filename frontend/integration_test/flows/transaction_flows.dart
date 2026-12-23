@@ -292,7 +292,7 @@ void transactionFlows() {
       await tap(find.textContaining('MMK · '));
       await settle(2500);
       final mmk = rowAmounts();
-      check(mmk.isNotEmpty && mmk.every((a) => a.startsWith('-K')),
+      check(mmk.isNotEmpty && mmk.every((a) => a.startsWith('-Ks')),
           'Outflow+MMK filter shows other rows: ${mmk.take(10)}');
       step('clear all filters');
       await tap(find.byTooltip(L.clearAllFiltersButton));

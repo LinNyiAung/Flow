@@ -52,7 +52,7 @@ class Currency {
   // The three built-ins: defaults and the fallback until the list loads.
   // Defaults only; never branch on them.
   static const Currency mmk =
-      Currency(code: 'mmk', symbol: 'K', name: 'Myanmar Kyat', nameMy: 'မြန်မာကျပ်', decimals: 0, position: 1);
+      Currency(code: 'mmk', symbol: 'Ks', name: 'Myanmar Kyat', nameMy: 'မြန်မာကျပ်', decimals: 0, position: 1);
   static const Currency usd =
       Currency(code: 'usd', symbol: '\$', name: 'US Dollar', nameMy: 'အမေရိကန်ဒေါ်လာ', decimals: 2, position: 2);
   static const Currency thb =

@@ -653,7 +653,6 @@ class BudgetAnalyzer:
         """Generate basic budget suggestions without AI: main-only lines, found by id (the defaults by their keys)."""
         categories = []
         reasoning_parts = []
-        symbol = currency_list.symbol(currency)
         # With include_categories, only those categories' mains (a request that names none of ours asks for nothing).
         asked_mains = {index.main_of(c).id for c in _asked_ids(index, include_categories)}
 
@@ -726,9 +725,9 @@ class BudgetAnalyzer:
                     is_exceeded=False
                 ))
 
-                places = currency_list.decimals(currency)  # as the amount itself
                 reasoning_parts.append(
-                    f"{main.name}: {symbol}{amount:,.{places}f} (based on {symbol}{monthly_avg:,.{places}f}/month average, {stats['variability']} variability)"
+                    f"{main.name}: {currency_list.format_amount(amount, currency)} (based on "
+                    f"{currency_list.format_amount(monthly_avg, currency)}/month average, {stats['variability']} variability)"
                 )
 
         reasoning = "Budget suggestions:\n" + "\n".join(reasoning_parts)

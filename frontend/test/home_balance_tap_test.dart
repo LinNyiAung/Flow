@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/budget.dart';
@@ -15,8 +18,11 @@ import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/home/home_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -222,6 +228,65 @@ Future<_FakeTransactions> _pumpHome(
   return tx;
 }
 
+/// The round badge around the first [symbol] text, and that text.
+(Finder, Finder) _badge(String symbol) {
+  final circle = find.byWidgetPredicate((w) {
+    final decoration = w is Container ? w.decoration : null;
+    return decoration is BoxDecoration && decoration.shape == BoxShape.circle;
+  });
+  final text = find.descendant(of: circle, matching: find.text(symbol));
+  return (find.ancestor(of: text, matching: circle), text);
+}
+
+/// [symbol] is on one line and inside its round badge, clear of its edge.
+void _expectInBadge(WidgetTester tester, String symbol) {
+  final (badge, text) = _badge(symbol);
+  final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)));
+  final rows = {
+    for (final b in paragraph.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: symbol.length))) b.top
+  };
+  expect(rows, hasLength(1), reason: 'on one line');
+  final circle = tester.getRect(badge);
+  final sign = tester.getRect(text); // as drawn, scaling included
+  expect(sign.left, greaterThan(circle.left + 1));
+  expect(sign.right, lessThan(circle.right - 1));
+  expect(sign.top, greaterThan(circle.top + 1));
+  expect(sign.bottom, lessThan(circle.bottom - 1));
+  expect((sign.center - circle.center).distance, lessThan(0.01), reason: 'centred');
+}
+
+/// [symbol] is drawn at [size], in the middle of its round badge of [badgeSize].
+void _expectOwnSize(WidgetTester tester, String symbol, {required double badgeSize, required Size size}) {
+  final (badge, text) = _badge(symbol);
+  final sign = tester.getRect(text);
+  expect(tester.getSize(badge), Size.square(badgeSize));
+  expect(sign.width, moreOrLessEquals(size.width, epsilon: 0.05));
+  expect(sign.height, moreOrLessEquals(size.height, epsilon: 0.05));
+  expect((sign.center - tester.getCenter(badge)).distance, lessThan(0.01), reason: 'centred');
+}
+
+/// Opens "All Currency Balances" from the currency chip on the balance card.
+Future<void> _openBalances(WidgetTester tester) async {
+  ApiService.httpClientOverride = MockClient((request) async => http.Response(
+        jsonEncode(request.url.path == '/api/dashboard/balance'
+            ? {
+                'balances': {
+                  'mmk': {'currency': 'mmk', 'balance': 2500000, 'available_balance': 2500000},
+                },
+              }
+            : {}),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      ));
+  addTearDown(() => ApiService.httpClientOverride = null);
+  await _pumpHome(tester);
+  await tester.tap(
+    find.descendant(of: find.byType(HeroCard), matching: find.byIcon(Icons.expand_more_rounded)),
+  );
+  await tester.pumpAndSettle();
+  expect(find.text(AppLocalizations(const Locale('en')).allCurrencyBalances), findsOneWidget);
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -285,6 +350,27 @@ void main() {
       }
     },
   );
+
+  for (final scale in [2.0, 3.12]) {
+    testWidgets('All Currency Balances: at text scale $scale the sign "Ks" stays on one line, inside its round badge',
+        (tester) async {
+      await _openBalances(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      _expectInBadge(tester, 'Ks');
+    });
+  }
+
+  testWidgets('All Currency Balances: at normal text size the sign is drawn at its own size, centred, still read out',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _openBalances(tester);
+    // Font size 14 x 0.8 on a 390 dp screen; in the test font a letter is as wide as that, plus the theme's spacing.
+    _expectOwnSize(tester, 'Ks', badgeSize: 32, size: const Size(22.9, 16));
+    expect(tester.getSemantics(_badge('Ks').$2).label, 'Ks');
+    semantics.dispose();
+  });
 
   testWidgets('Family: the balance does nothing', (tester) async {
     final semantics = tester.ensureSemantics();

@@ -497,9 +497,9 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                                       // (see niceAxis), so labels never crowd.
                                       interval: _chartAxis(timeSeriesData).interval,
                                       getTitlesWidget: (value, meta) {
-                                        // Full "K936,000.00" doesn't fit the
+                                        // Full "Ks936,000.00" doesn't fit the
                                         // reserved width and wraps mid-number
-                                        // ("K936,00" / "0.00"). A compact,
+                                        // ("Ks936,00" / "0.00"). A compact,
                                         // symbol-free label ("936K") is both
                                         // narrower and the normal convention
                                         // for repeated axis gridlines.

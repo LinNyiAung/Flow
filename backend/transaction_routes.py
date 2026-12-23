@@ -177,7 +177,7 @@ async def _build_extraction(
         confidence = min(confidence, 0.5)
 
     # A currency the app doesn't record (e.g. a 25 SGD receipt): its number must not be saved as the book's currency
-    # (25 SGD as K25). Like a missing amount: dropped from a list, or left for the person to enter.
+    # (25 SGD as Ks25). Like a missing amount: dropped from a list, or left for the person to enter.
     if amount and _named_currency(data.get("currency")) is None:
         if not keep_invalid_amount:
             logger.info(f"AI extraction: dropping item in an unsupported currency: {data.get('currency')!r}")
@@ -303,7 +303,7 @@ def _amount_rules() -> str:
 
 
 def _currency_words() -> str:
-    """'Use "mmk" for K, ks, kyat, kyats, ကျပ် or MMK; "usd" for ...': each currency's sign, aliases and code, from the list."""
+    """'Use "mmk" for Ks, k, kyat, kyats, ကျပ် or MMK; "usd" for ...': each currency's sign, aliases and code, from the list."""
     parts = []
     for info in currency_list.all():
         words: List[str] = []
@@ -755,12 +755,14 @@ async def _ensure_goal_allocations_covered(book_id: str, old_tx: dict, new_value
         new_available = to_cents(balance.get("available_balance", 0)) + delta
         if new_available < 0:
             cur = currency.upper()
+            negative, held, short = (currency_list.format_amount(value, currency)
+                                     for value in (new_available, allocated, -new_available))
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     f"This change would make your available {cur} balance negative "
-                    f"({cur} {new_available:.2f}) because {cur} {allocated:.2f} is allocated to goals. "
-                    f"Please withdraw at least {cur} {-new_available:.2f} from your goals first."
+                    f"({negative}) because {held} is allocated to goals. "
+                    f"Please withdraw at least {short} from your goals first."
                 )
             )
 

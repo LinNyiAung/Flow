@@ -21,7 +21,7 @@ void main() {
         _e(TransactionType.outflow, 4500, Currency.mmk),
         _e(TransactionType.outflow, 1200.4, Currency.mmk),
       ]),
-      '-K5,700',
+      '-Ks5,700',
     );
     expect(
       voiceSelectedTotal([
@@ -38,7 +38,7 @@ void main() {
         _e(TransactionType.inflow, 1000, Currency.mmk),
         _e(TransactionType.outflow, 1000.3, Currency.mmk),
       ]),
-      'K0',
+      'Ks0',
     );
   });
 

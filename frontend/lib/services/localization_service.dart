@@ -799,6 +799,8 @@ class AppLocalizations {
       'repeatUpdated': 'Repeat updated',
       'repeatSeeEntries': 'Entries it made',
       'repeatCopiesOf': 'Copies of {name}',
+      'repeatPaidFromArchived': '{account} is archived, so this is now paid from the Family wallet.',
+      'repeatPaidFromArchivedUnnamed': 'The account is archived, so this is now paid from the Family wallet.',
       'doneLabel': 'Done',
       'offLabel': 'Off',
       'egExchangeRateHint': 'e.g., 3000',
@@ -2181,6 +2183,8 @@ class AppLocalizations {
       'repeatUpdated': 'ထပ်တလဲလဲကို ပြင်ပြီးပါပြီ',
       'repeatSeeEntries': 'ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
       'repeatCopiesOf': '"{name}" မှ ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
+      'repeatPaidFromArchived': '{account} ကို သိမ်းထားသောကြောင့် ယခု မိသားစု ပိုက်ဆံအိတ်မှ ပေးချေပါသည်။',
+      'repeatPaidFromArchivedUnnamed': 'အကောင့်ကို သိမ်းထားသောကြောင့် ယခု မိသားစု ပိုက်ဆံအိတ်မှ ပေးချေပါသည်။',
       'doneLabel': 'ပြီးပါပြီ',
       'offLabel': 'ပိတ်ထားသည်',
       'egExchangeRateHint': 'ဥပမာ၊ ၃၀၀၀',
@@ -3648,6 +3652,12 @@ class AppLocalizations {
   String get repeatUpdated => translate('repeatUpdated');
   String get repeatSeeEntries => translate('repeatSeeEntries');
   String repeatCopiesOf(String name) => translate('repeatCopiesOf').replaceAll('{name}', name);
+
+  /// My account that pays a family repeat is archived; [account] is its name,
+  /// null when the app doesn't have it.
+  String repeatPaidFromArchived(String? account) => account == null
+      ? translate('repeatPaidFromArchivedUnnamed')
+      : translate('repeatPaidFromArchived').replaceAll('{account}', account);
   String get doneLabel => translate('doneLabel');
   String get offLabel => translate('offLabel');
   String get egExchangeRateHint => translate('egExchangeRateHint');

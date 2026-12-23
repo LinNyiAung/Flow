@@ -16,7 +16,7 @@ Sections:
     the stub's tick held for its people and books.
 
   routes -- Task 3: the repeats API (list, get, change, stop) in a personal book and a family book: order, next date,
-    who may change or stop (Review Focus 4), the payer rule (Review Focus 2), no back-fill, ended repeats brought back,
+    who may change or stop (Review Focus 4), the payer rule (Review Focus 2), who is said to pay, no back-fill, ended repeats brought back,
     the deleted-account and placeholder edge cases. Runs the job in-process, like job_and_writes.
 
   drop -- Task 4: the old recurrence columns are gone. At head `transactions` has no recurrence_ column and no
@@ -1174,6 +1174,101 @@ def section_routes():
               (r.status_code, r.text[:200], rc))
         db.sql("UPDATE repeats SET status = 'stopped' WHERE id = ANY(%s)", [x for x in (RI, RC) if x])  # no more copies
 
+        # ---- who pays the next copies: paid_by (a name) for the whole family, the account for the payer alone, and
+        # paid_from_archived for the payer when that account is archived
+        secret = f"Hidden purse {tag}"
+        purse = c.post("/api/accounts", headers=member["h"], json={"name": secret, "kind": "mobile_wallet",
+                                                                   "currency": "usd", "opening_balance": 4321}).json()["id"]
+        RB = start({"frequency": "daily"}, 6, when=_noon(ftoday), headers=mh, account_id=purse)
+        by_member = {"member_id": mm, "display_name": "Member"}
+
+        def seen(rid):
+            """The repeat as the payer and as the owner read it (one GET and the list agree), and the owner's raw texts."""
+            mine, theirs = get(rid, mh), get(rid, oh)
+            lm, lo = (c.get("/api/repeats", headers=h) for h in (mh, oh))
+            same = all(one.status_code == 200 and lst.status_code == 200
+                       and next((i for i in lst.json()["items"] if i["id"] == rid), None) == one.json()
+                       for one, lst in ((mine, lm), (theirs, lo)))
+            return mine.json(), theirs.json(), theirs.text + lo.text, same
+
+        def private(text):
+            return purse not in text and secret not in text and "4321" not in text
+
+        g, o, text, same = seen(RB)
+        check(same and g.get("paid_by") == by_member and o.get("paid_by") == by_member
+              and g.get("paid_from_archived") is False and o.get("paid_from_archived") is False,
+              "routes: paid_by names the payer to the payer and to another member (one repeat and the list), "
+              "paid_from_archived is false", (same, g, o))
+        check(g.get("paid_from_account_id") == purse and o.get("paid_from_account_id") is None and private(text),
+              "routes: another member's answers have neither the payer's account id, its name nor its balance", o)
+        r = c.post(f"/api/accounts/{purse}/archive", headers=member["h"])
+        g, o, text, same = seen(RB)
+        check(r.status_code == 200 and same and "paid_by" in g and g["paid_by"] is None and "paid_by" in o
+              and o["paid_by"] is None and g.get("paid_from_archived") is True and o.get("paid_from_archived") is False
+              and g.get("paid_from_account_id") == purse and private(text),
+              "routes: with the account archived paid_by is null for everyone; only the payer has paid_from_archived true",
+              (r.status_code, same, g, o))
+        run(_job(fbook, ftomorrow))
+        cb = _tx(f"{RB}:{ftomorrow:%Y%m%d}")
+        check(bool(cb) and cb["paid_by_move_id"] is None, "routes: ... and its next copy has no payment", cb)
+        r = patch(RB, {"amount": 7}, mh)
+        rb = row(RB)
+        check(r.status_code == 200 and r.json().get("paid_from_archived") is True and r.json().get("paid_by") is None
+              and rb["amount"] == Decimal(7) and rb["payer_user_id"] == member["id"] and rb["pay_from_account_id"] == purse,
+              "routes: the payer changes only the amount while the account is archived: 200, the payment is left as set",
+              (r.status_code, r.text[:300], rb))
+        r = c.post(f"/api/accounts/{purse}/restore", headers=member["h"])
+        g, o, text, same = seen(RB)
+        check(r.status_code == 200 and same and g.get("paid_by") == by_member and o.get("paid_by") == by_member
+              and g.get("paid_from_archived") is False and g.get("paid_from_account_id") == purse and private(text),
+              "routes: once the account is restored paid_by is back for everyone and paid_from_archived is false",
+              (r.status_code, same, g, o))
+        # the reads behind it: who pays is worked out once per repeat, one more account read only for the archived one
+        import moves
+        from families.book import get_book
+        c.post(f"/api/accounts/{purse}/archive", headers=member["h"])
+        payer_reads, account_reads = [], []
+        real_member, real_account = moves.families_db.active_member_user_id, moves.accounts_db.get_account
+
+        async def count_member(book_id, member_id):
+            payer_reads.append(member_id)
+            return await real_member(book_id, member_id)
+
+        async def count_account(account_id):
+            account_reads.append(account_id)
+            return await real_account(account_id)
+        moves.families_db.active_member_user_id, moves.accounts_db.get_account = count_member, count_account
+        try:
+            got = {}
+            for who in (member, owner):
+                payer_reads.clear()
+                account_reads.clear()
+                in_family = run(get_book({"_id": who["id"], "personal_book_id": who["book"]}, "family"))
+                run(repeat_routes.list_repeats(in_family))
+                got[who["id"]] = (len(payer_reads), len(account_reads), account_reads.count(purse))
+        finally:
+            moves.families_db.active_member_user_id, moves.accounts_db.get_account = real_member, real_account
+        paid = db.sql("SELECT id FROM repeats WHERE book_id = %s AND payer_user_id IS NOT NULL AND pay_from_account_id "
+                      "IS NOT NULL", fbook)
+        check(got == {member["id"]: (len(paid), len(paid) + 1, 2), owner["id"]: (len(paid), len(paid), 1)},
+              "routes: the list works out who pays once per paid repeat, plus one account read for the payer's archived "
+              "account (in-process)", (got, len(paid)))
+        # paid from the wallet, and in a personal book: nobody's own account pays
+        g, o, _, same = seen(RW)
+        p = get(B).json()
+        check(same and all("paid_by" in x and x["paid_by"] is None and x.get("paid_from_archived") is False
+                           for x in (g, o, p)),
+              "routes: a repeat paid from the wallet, and one in a personal book: paid_by null, paid_from_archived false",
+              (same, g, o, p))
+        # a new currency in one save, also while the account is archived: the wallet named with it takes the payment away
+        r = patch(RB, {"currency": "mmk", "account_id": "family_wallet"}, mh)
+        rb = row(RB)
+        check(r.status_code == 200 and r.json()["currency"] == "mmk" and r.json().get("paid_from_archived") is False
+              and r.json().get("paid_by") is None and rb["pay_from_account_id"] is None and rb["payer_user_id"] is None,
+              "routes: the payer moves a repeat to a new currency and the wallet in one save, with the account archived",
+              (r.status_code, r.text[:300], rb))
+        db.sql("UPDATE repeats SET status = 'stopped' WHERE id = %s", RB)  # no more copies
+
         # ---- Review Focus 2: a paid repeat. M pays from KBZPay; only M changes it; an admin may not stop it while M is active
         RP = start({"frequency": "daily"}, 12, when=_noon(ftoday), headers=mh, account_id=kbz)
         check(row(RP) and row(RP)["payer_user_id"] == member["id"] and row(RP)["pay_from_account_id"] == kbz,
@@ -1244,6 +1339,8 @@ def section_routes():
               and rl["payer_user_id"] is None and rl["pay_from_account_id"] is None,
               "routes: once the payer has left, an admin's GET has can_change and can_stop true and PATCH is 200, "
               "clearing the payer and the pay-from account", (lr.status_code, g, r.status_code, r.text[:200], rl))
+        check("paid_by" in g and g["paid_by"] is None and g.get("paid_from_archived") is False,
+              "routes: once the payer has left, nobody's own account pays: paid_by is null", g)
         listed = {i["id"]: i for i in c.get("/api/repeats", headers=oh).json().get("items", [])}
         check(listed.get(RL, {}).get("can_change") is True and listed.get(RL, {}).get("can_stop") is True
               and listed.get(RD, {}).get("can_change") is False and listed.get(RD, {}).get("can_stop") is False,

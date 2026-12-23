@@ -201,8 +201,8 @@ class Budget {
 /// categories is; those read very differently ("16% used" yet "EXCEEDED").
 ///
 /// "Over" here is at the currency's display precision ([isOverCap]): whole
-/// kyat for MMK, cents otherwise. A kyat budget K0.40 over shows as within
-/// cap ("Remaining K0"), never "Over by K0".
+/// kyat for MMK, cents otherwise. A kyat budget Ks0.40 over shows as within
+/// cap ("Remaining Ks0"), never "Over by Ks0".
 extension BudgetOverState on Budget {
   /// Total spent above the total budget by an amount that shows.
   bool get isTotalOver => isOverCap(totalSpent, totalBudget, currency);

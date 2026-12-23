@@ -90,7 +90,7 @@ void homeFlows() {
           'All Currency Balances sheet does not list MMK and THB');
       await back();
 
-      for (final c in [('Myanmar Kyat (MMK)', 'MMK', 'K'), ('Thai Baht (THB)', 'THB', '฿'), ('US Dollar (USD)', 'USD', r'$')]) {
+      for (final c in [('Myanmar Kyat (MMK)', 'MMK', 'Ks'), ('Thai Baht (THB)', 'THB', '฿'), ('US Dollar (USD)', 'USD', r'$')]) {
         await setDefaultCurrency(c.$1);
         step('home shows ${c.$2}');
         await waitFor(find.byType(HomeScreen));

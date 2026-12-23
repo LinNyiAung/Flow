@@ -1472,17 +1472,23 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                                 Container(
                                   width: 32,
                                   height: 32,
+                                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
                                     color: scheme.primaryContainer,
                                     shape: BoxShape.circle,
                                   ),
-                                  child: Text(
-                                    currency.symbol,
-                                    style: TextStyle(
-                                      fontSize: responsive.fs14,
-                                      fontWeight: FontWeight.w700,
-                                      color: scheme.onPrimaryContainer,
+                                  // Large text shrinks to stay inside the circle.
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      currency.symbol,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: responsive.fs14,
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.onPrimaryContainer,
+                                      ),
                                     ),
                                   ),
                                 ),

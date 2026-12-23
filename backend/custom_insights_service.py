@@ -227,7 +227,7 @@ _CONTROL_RUN = re.compile(r"\s*[\x00-\x1f\x7f-\x9f  ]+\s*")  # newlines, tab
 
 
 def _money(code: str, amount: float) -> str:
-    """$1,234.50, K1,235 (the currency's own decimals), and -$50.00 for a negative amount (the sign before the symbol)."""
+    """$1,234.50, Ks1,235 (the currency's own decimals), and -$50.00 for a negative amount (the sign before the symbol)."""
     return currency_list.format_amount(amount, code)
 
 

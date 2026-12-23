@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/budget.dart';
@@ -42,7 +43,7 @@ Currency _c(String code, String symbol, String name, String? nameMy, int decimal
         code: code, symbol: symbol, name: name, nameMy: nameMy, decimals: decimals, position: position, active: active);
 
 List<Currency> _list({bool mmkActive = true, bool withSgd = false}) => [
-      _c('mmk', 'K', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1, active: mmkActive),
+      _c('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1, active: mmkActive),
       _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2),
       _c('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
       _c('xts', 'X', 'Test Coin', null, 3, 4, active: false),
@@ -128,6 +129,43 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// The round badge around the first [symbol] text, and that text.
+(Finder, Finder) _badge(String symbol) {
+  final circle = find.byWidgetPredicate((w) {
+    final decoration = w is Container ? w.decoration : null;
+    return decoration is BoxDecoration && decoration.shape == BoxShape.circle;
+  });
+  final text = find.descendant(of: circle, matching: find.text(symbol));
+  return (find.ancestor(of: text, matching: circle), text);
+}
+
+/// [symbol] is on one line and inside its round badge, clear of its edge.
+void _expectInBadge(WidgetTester tester, String symbol) {
+  final (badge, text) = _badge(symbol);
+  final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)));
+  final rows = {
+    for (final b in paragraph.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: symbol.length))) b.top
+  };
+  expect(rows, hasLength(1), reason: 'on one line');
+  final circle = tester.getRect(badge);
+  final sign = tester.getRect(text); // as drawn, scaling included
+  expect(sign.left, greaterThan(circle.left + 1));
+  expect(sign.right, lessThan(circle.right - 1));
+  expect(sign.top, greaterThan(circle.top + 1));
+  expect(sign.bottom, lessThan(circle.bottom - 1));
+  expect((sign.center - circle.center).distance, lessThan(0.01), reason: 'centred');
+}
+
+/// [symbol] is drawn at [size], in the middle of its round badge of [badgeSize].
+void _expectOwnSize(WidgetTester tester, String symbol, {required double badgeSize, required Size size}) {
+  final (badge, text) = _badge(symbol);
+  final sign = tester.getRect(text);
+  expect(tester.getSize(badge), Size.square(badgeSize));
+  expect(sign.width, moreOrLessEquals(size.width, epsilon: 0.05));
+  expect(sign.height, moreOrLessEquals(size.height, epsilon: 0.05));
+  expect((sign.center - tester.getCenter(badge)).distance, lessThan(0.01), reason: 'centred');
+}
+
 /// The codes of the add-goal currency chips, in order.
 List<String> _goalChips(WidgetTester tester) => tester
     .widgetList<ChoiceChip>(find.byType(ChoiceChip))
@@ -209,7 +247,7 @@ void main() {
     testWidgets('a default currency that is switched off is still listed first and selected', (tester) async {
       // No signed-in user: the default is usd.
       await _useList([
-        _c('mmk', 'K', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
+        _c('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
         _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2, active: false),
         _c('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
       ]);
@@ -226,6 +264,26 @@ void main() {
       await _pump(tester, CurrencySettingsScreen(), locale: const Locale('my'));
       expect(find.text('မြန်မာကျပ် (MMK)'), findsOneWidget);
       expect(find.text('အမေရိကန်ဒေါ်လာ (USD)'), findsOneWidget);
+    });
+
+    for (final scale in [2.0, 3.12]) {
+      testWidgets('at text scale $scale the sign "Ks" stays on one line, inside its round badge', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await _useList(_list());
+        await _pump(tester, CurrencySettingsScreen());
+        _expectInBadge(tester, 'Ks');
+      });
+    }
+
+    testWidgets('at normal text size the sign is drawn at its own size, centred, and is still read out', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _useList(_list());
+      await _pump(tester, CurrencySettingsScreen());
+      // In the test font a letter is as wide as the font size (17), plus the theme's spacing.
+      _expectOwnSize(tester, 'Ks', badgeSize: 40, size: const Size(34.5, 24));
+      expect(tester.getSemantics(_badge('Ks').$2).label, 'Ks\nMyanmar Kyat (MMK)\nKs');
+      semantics.dispose();
     });
   });
 
@@ -266,7 +324,7 @@ void main() {
       await _tap(tester, find.text(_en.convertCurrency));
       expect(find.textContaining('X Test Coin (XTS)'), findsOneWidget, reason: 'the current currency');
       await _tap(tester, find.byType(DropdownButtonFormField<Currency>));
-      for (final label in ['K - Myanmar Kyat (MMK)', '\$ - US Dollar (USD)', '฿ - Thai Baht (THB)']) {
+      for (final label in ['Ks - Myanmar Kyat (MMK)', '\$ - US Dollar (USD)', '฿ - Thai Baht (THB)']) {
         expect(find.text(label), findsWidgets, reason: label);
       }
     });

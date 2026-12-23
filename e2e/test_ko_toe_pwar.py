@@ -341,13 +341,13 @@ def section_try():
 
     # the sample book is made-up text: no real person in it
     ctx, wk = persona_try.SAMPLE_CHAT_CONTEXT, persona_try.SAMPLE_WEEKLY_CONTEXT
-    check("K845,000" in ctx and "New phone" in ctx and "K262,500" in ctx and "K1,200,000" in ctx,
+    check("Ks845,000" in ctx and "New phone" in ctx and "Ks262,500" in ctx and "Ks1,200,000" in ctx,
           "try: the sample chat book has the made-up figures")
-    check("K845,000" in wk and "New phone" in wk and "Food" in wk, "try: the sample week has the made-up figures")
+    check("Ks845,000" in wk and "New phone" in wk and "Food" in wk, "try: the sample week has the made-up figures")
     # the sample chat book adds up: all-time income minus expenses is the total balance
     import re
     kv = {m[0]: int(m[1].replace(",", "")) for m in re.findall(
-        r"(Total Balance|Income \(all time\)|Expenses \(all time\)): K([\d,]+)\.00", ctx)}
+        r"(Total Balance|Income \(all time\)|Expenses \(all time\)): Ks([\d,]+)\.00", ctx)}
     check(len(kv) == 3 and kv["Income (all time)"] - kv["Expenses (all time)"] == kv["Total Balance"],
           "try: the sample chat book's income minus expenses equals its total balance", kv)
 
@@ -405,7 +405,7 @@ def section_try():
     p = seen.get("prompt")
     check(out == "fake answer" and seen.get("feature") == "chat", "try: try_chat returns the answer text", out)
     check(p is not None and "🐘 YOUR PERSONALITY:\nPX" in p.system and "🗣️ HOW YOU SPEAK MYANMAR:\nMY" in p.system
-          and "How am I doing?" in p.user and "K845,000" in p.user,
+          and "How am I doing?" in p.user and "Ks845,000" in p.user,
           "try: try_chat sends the drafts in the system prompt and the sample book + question as the user part")
     check(seen["kw"].get("user_id") is None and seen["kw"].get("unowned") is True,
           "try: try_chat runs with user_id=None, unowned=True", seen["kw"])

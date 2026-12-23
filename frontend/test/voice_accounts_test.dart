@@ -19,6 +19,7 @@ import 'package:frontend/screens/transactions/voice_move_card.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -85,24 +86,24 @@ http.Response _answer(http.Request request) {
 }
 
 ExtractedTransactionData _entry(double amount,
-        {String? accountId, Currency currency = Currency.mmk, TransactionType type = TransactionType.outflow}) =>
+        {String? accountId, Currency currency = Currency.mmk, TransactionType type = TransactionType.outflow, DateTime? date}) =>
     ExtractedTransactionData(
       type: type,
       mainCategory: 'Food',
       subCategory: 'Lunch',
-      date: DateTime(2026, 11, 10),
+      date: date ?? DateTime(2026, 11, 10),
       amount: amount,
       currency: currency,
       confidence: 0.9,
       accountId: accountId,
     );
 
-ExtractedTransactionData _move(double amount, {String? from, String? to, Currency currency = Currency.mmk}) =>
+ExtractedTransactionData _move(double amount, {String? from, String? to, Currency currency = Currency.mmk, DateTime? date}) =>
     ExtractedTransactionData(
       type: TransactionType.outflow,
       mainCategory: '',
       subCategory: '',
-      date: DateTime(2026, 11, 10),
+      date: date ?? DateTime(2026, 11, 10),
       amount: amount,
       currency: currency,
       confidence: 0.9,
@@ -183,6 +184,23 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 Finder get _save => find.widgetWithText(FilledButton, _en.saveTransactionButton);
 
 bool _saveEnabled(WidgetTester tester) => tester.widget<FilledButton>(_save).onPressed != null;
+
+/// The calendar day [days] from today, at [hour]:[minute].
+DateTime _day(int days, [int hour = 12, int minute = 0]) {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, now.day + days, hour, minute);
+}
+
+/// The calendar day of a sent date, as `yyyy-mm-dd`.
+String _iso(Object? date) => '$date'.substring(0, 10);
+
+/// The text of the date row on move card [index].
+String _cardDate(WidgetTester tester, int index) => tester
+    .widget<Text>(find.descendant(of: find.byKey(VoiceMoveCard.dateKey(index)), matching: find.byType(Text)))
+    .data!;
+
+String _shown(WidgetTester tester, DateTime date) =>
+    AppDates.full(tester.element(find.byKey(VoiceMoveCard.dateKey(0))), date);
 
 Map<String, dynamic> _batchBody() {
   final sent = _requests.where((r) => r.url.path == '/api/transactions/batch-create').single;
@@ -339,8 +357,37 @@ void main() {
       expect((_batchBody()['moves'] as List).single['date'], startsWith('2026-11-07'));
     });
 
+    testWidgets("a move's date picker ends today, as in Move money", (tester) async {
+      await _pump(tester, _voice([_move(50000, from: 'b', to: 'a', date: _day(0, 23, 59))]));
+      await _tap(tester, find.byKey(VoiceMoveCard.dateKey(0)));
+      final picker = tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+      expect(picker.lastDate, _day(0, 0));
+      expect(picker.initialDate, _day(0, 0));
+    });
+
+    testWidgets('a move heard with a future date shows today and is saved with today', (tester) async {
+      await _pump(tester, _voice([_move(50000, from: 'b', to: 'a', date: _day(1, 0))]));
+      expect(_cardDate(tester, 0), _shown(tester, _day(0)));
+
+      await _tap(tester, _save);
+      expect(_iso((_batchBody()['moves'] as List).single['date']), _iso(_day(0).toIso8601String()));
+    });
+
+    testWidgets("a past move and a future entry keep the date they were heard with", (tester) async {
+      await _pump(tester, _voice([
+        _move(50000, from: 'b', to: 'a', date: _day(-1)),
+        _entry(4500, accountId: 'a', date: _day(1)),
+      ]));
+      expect(_cardDate(tester, 0), _shown(tester, _day(-1)));
+
+      await _tap(tester, _save);
+      final body = _batchBody();
+      expect(_iso((body['moves'] as List).single['date']), _iso(_day(-1).toIso8601String()));
+      expect(_iso((body['transactions'] as List).single['date']), _iso(_day(1).toIso8601String()));
+    });
+
     test('the selected total counts entries only, never moves', () {
-      expect(voiceSelectedTotal([_entry(4500), _move(50000, from: 'b', to: 'a')]), '-K4,500');
+      expect(voiceSelectedTotal([_entry(4500), _move(50000, from: 'b', to: 'a')]), '-Ks4,500');
       expect(voiceSelectedTotal([_move(50000, from: 'b', to: 'a')]), '0.00');
     });
 

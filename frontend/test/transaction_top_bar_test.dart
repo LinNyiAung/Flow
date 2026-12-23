@@ -258,7 +258,7 @@ void main() {
       expect(transactions.updates, [-1]);
     });
 
-    testWidgets('a K0.40 entry pre-fills 0.4 and saves without retyping', (tester) async {
+    testWidgets('a Ks0.40 entry pre-fills 0.4 and saves without retyping', (tester) async {
       final transactions = _FakeTransactions();
       await _pump(
         tester,

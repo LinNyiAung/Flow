@@ -44,7 +44,7 @@ Future<void> analyticsTour(Type screen, String drawerLabel, {required bool pie})
   await tap(find.textContaining('MMK · ').last);
   await waitAny([find.byType(BarChart), find.text(L.noDataAvailable)], timeout: const Duration(seconds: 30));
   await settle(1000);
-  check(hasTextContaining('K'), '$drawerLabel: MMK totals not shown after currency switch');
+  check(hasTextContaining('Ks'), '$drawerLabel: MMK totals not shown after currency switch');
   step('$drawerLabel currency THB');
   await tap(find.byIcon(Icons.expand_more_rounded).first);
   await tap(find.textContaining('THB · ').last);

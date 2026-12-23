@@ -10,6 +10,7 @@ or change things check `is_active` and refuse with `CurrencyNotAvailable`.
 import asyncio
 import logging
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -27,9 +28,9 @@ class CurrencyInfo:
     aliases: Tuple[str, ...]
 
 
-# The seed rows of the migration, used until the first successful load.
+# The seed rows as the migrations leave them, used until the first successful load.
 BUILT_IN: Tuple[CurrencyInfo, ...] = (
-    CurrencyInfo("mmk", "K", "Myanmar Kyat", "မြန်မာကျပ်", 0, 1, True, ("k", "ks", "kyat", "kyats", "ကျပ်")),
+    CurrencyInfo("mmk", "Ks", "Myanmar Kyat", "မြန်မာကျပ်", 0, 1, True, ("k", "ks", "kyat", "kyats", "ကျပ်")),
     CurrencyInfo("usd", "$", "US Dollar", "အမေရိကန်ဒေါ်လာ", 2, 2, True, ("$", "us$", "dollar", "dollars")),
     CurrencyInfo("thb", "฿", "Thai Baht", "ထိုင်းဘတ်", 2, 3, True, ("฿", "baht", "บาท")),
 )
@@ -143,9 +144,11 @@ def round_amount(amount: float, code: Optional[str]) -> float:
 
 def format_amount(amount: float, code: Optional[str], *, with_code: bool = False) -> str:
     """The one amount format: symbol, then the number with thousands commas and the currency's decimals
-    (K1,000, $12.50, ฿300.00); a negative is -K1,000; an unknown code has no symbol and 2 decimals; with the code:
-    K1,000 (MMK)."""
-    number = f"{abs(amount):,.{decimals(code)}f}"
+    (Ks1,000, $12.50, ฿300.00); a negative is -Ks1,000; an unknown code has no symbol and 2 decimals; with the code:
+    Ks1,000 (MMK). An exact half is shown rounded up (away from zero), as the app does; the amount itself is unchanged."""
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP  # formatting a Decimal rounds by the context; a float would round half to even
+        number = f"{Decimal(str(abs(amount))):,.{decimals(code)}f}"
     sign = "-" if amount < 0 and any(ch in "123456789" for ch in number) else ""
     text = f"{sign}{symbol(code)}{number}"
     return f"{text} ({display_code(code)})" if with_code else text
@@ -162,7 +165,7 @@ def alias_map() -> Dict[str, str]:
 
 
 def prompt_list() -> str:
-    """For the readers' prompts: '"mmk" (K), "usd" ($), "thb" (฿)'. Every currency is listed, switched off or not."""
+    """For the readers' prompts: '"mmk" (Ks), "usd" ($), "thb" (฿)'. Every currency is listed, switched off or not."""
     return ", ".join(f'"{i.code}" ({i.symbol})' for i in _items)
 
 
@@ -172,17 +175,17 @@ def codes_text() -> str:
 
 
 def signs_text() -> str:
-    """For prompts: 'USD uses "$", MMK uses "K", THB uses "฿"'."""
+    """For prompts: 'USD uses "$", MMK uses "Ks", THB uses "฿"'."""
     return ", ".join(f'{display_code(i.code)} uses "{i.symbol}"' for i in _items)
 
 
 def signs_and_codes_text() -> str:
-    """For prompts: 'K, MMK, $, USD, ฿, THB' (each currency's sign, then its code)."""
+    """For prompts: 'Ks, MMK, $, USD, ฿, THB' (each currency's sign, then its code)."""
     return ", ".join(f"{i.symbol}, {display_code(i.code)}" for i in _items)
 
 
 def examples(amount: float = 30000) -> List[str]:
-    """For prompts: one amount in each currency with its code, in the one format: ['K30,000 (MMK)', '$30,000.00 (USD)', ...]."""
+    """For prompts: one amount in each currency with its code, in the one format: ['Ks30,000 (MMK)', '$30,000.00 (USD)', ...]."""
     return [format_amount(amount, i.code, with_code=True) for i in _items]
 
 

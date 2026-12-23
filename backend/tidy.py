@@ -1,17 +1,23 @@
-"""The daily tidy of the running-the-app records (scheduled as tidy_records, 03:25 in the default zone): job runs
-older than 14 days, alert events resolved over 90 days ago, and every server start but the newest 50 (spec ruling R27).
-Nothing about a person is touched."""
+"""The daily tidy (scheduled as tidy_records, 03:25 in the default zone). It deletes, for good:
+- the running-the-app records: job runs older than 14 days, alert events resolved over 90 days ago, and every server
+  start but the newest 50 (spec ruling R27);
+- people's in-app notifications older than 183 days, read or not, except the ones a job still looks up so as not to send
+  the same message twice (sql.notifications.KEPT_WHILE_SUBJECT_EXISTS);
+- failed admin sign-ins older than 365 days. Every other row of the admin activity log is the audit trail and stays.
+Nothing else about a person is touched."""
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import delete
 
-from sql import job_runs, server_starts
+from sql import job_runs, notifications, server_starts
 from sql.db import execute
-from sql.tables import alert_events
+from sql.tables import admin_action_logs, alert_events
 
 KEEP_RUNS = timedelta(days=14)
 KEEP_RESOLVED_ALERTS = timedelta(days=90)
+KEEP_NOTIFICATIONS = timedelta(days=183)
+KEEP_FAILED_SIGN_INS = timedelta(days=365)
 
 
 async def tidy_records(now: Optional[datetime] = None) -> int:
@@ -20,4 +26,8 @@ async def tidy_records(now: Optional[datetime] = None) -> int:
     deleted = await job_runs.prune(now - KEEP_RUNS)
     deleted += await execute(delete(alert_events).where(alert_events.c.resolved_at < now - KEEP_RESOLVED_ALERTS))
     deleted += await server_starts.prune_beyond(server_starts.KEEP)
+    deleted += await notifications.prune(now - KEEP_NOTIFICATIONS)
+    deleted += await execute(delete(admin_action_logs).where(
+        admin_action_logs.c.action == "admin_login_failed",
+        admin_action_logs.c.timestamp < now - KEEP_FAILED_SIGN_INS))
     return deleted

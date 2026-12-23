@@ -853,9 +853,9 @@ class _AiChatScreenState extends State<AiChatScreen>
       if (lastAssistant != null && lastUser != null) break;
     }
     final fallbackQuestion = localizations.fallbackQuestionTighterMonth;
-    const fallbackAnswerHead = 'Restaurants. K134,000 this month against K92,000 last month.';
+    const fallbackAnswerHead = 'Restaurants. Ks134,000 this month against Ks92,000 last month.';
     const fallbackAnswerRest =
-        'Nine late-evening orders account for K42,000 of it, and two of them fall on Thursdays after 9pm — the same pattern as August.';
+        'Nine late-evening orders account for Ks42,000 of it, and two of them fall on Thursdays after 9pm — the same pattern as August.';
 
     final questionText = lastUser?.content ?? fallbackQuestion;
     final answerHead = lastAssistant != null ? _firstLine(lastAssistant.content) : fallbackAnswerHead;

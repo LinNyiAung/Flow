@@ -20,7 +20,7 @@ Map<String, dynamic> _item(String code, String symbol, String name, String? name
     };
 
 final _fourItems = [
-  _item('mmk', 'K', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
+  _item('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
   _item('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2),
   _item('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
   _item('xts', 'X', 'Test Coin', null, 3, 4, active: false),
@@ -40,7 +40,7 @@ void main() {
   });
 
   test('formatting follows the currency', () {
-    expect(formatMoney(1000, Currency.fromString('mmk')), 'K1,000');
+    expect(formatMoney(1000, Currency.fromString('mmk')), 'Ks1,000');
     expect(formatMoney(12.5, Currency.fromString('usd')), '\$12.50');
   });
 
@@ -104,6 +104,6 @@ void main() {
     });
     expect(n.label, 'Food');
     expect(n.categoryId, 'c1');
-    expect(n.getCurrencySymbol(), 'K');
+    expect(n.getCurrencySymbol(), 'Ks');
   });
 }

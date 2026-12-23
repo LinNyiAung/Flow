@@ -4,7 +4,8 @@ Sections (named on the command line, all by default):
   records -- every scheduled job run is recorded (job_runs) by the scheduler's listener: the migration's tables and
     checks; submitted / executed / error / manual / max instances / missed events; a failing record write never
     raises; the catalogue's describers and that it matches the scheduler's jobs; the local tick's failures
-    (TickResult); runs cut by a restart; the tidy job; and the stub's own every-minute job recorded end to end.
+    (TickResult); runs cut by a restart; the tidy job (old job records, alerts, notifications but the ones a job still
+    reads before it sends, failed admin sign-ins); and the stub's own every-minute job recorded end to end.
   jobs -- the Background jobs routes (super admin only): the job list with each job's last run, next run and 24 h
     counts, the server facts and the people's local jobs; a job's runs; Run now (202, recorded manual with the admin,
     logged, the schedule resumes; refused 409 for the purge and the insight tick, while running or already asked; 404
@@ -547,10 +548,10 @@ def _records_catalogue():
           and cat.get("due_broadcasts", ("", ""))[1] == "Every minute"
           and cat.get("expire_paid_plans", ("", ""))[1] == "Hourly at :05"
           and cat.get("stale_devices", ("", ""))[1] == "Daily at 3:15 AM"
-          and cat.get("tidy_records", ("",))[0] == "Tidy old job records and alerts",
+          and cat.get("tidy_records", ("",))[0] == "Tidy old job records, alerts, notifications and failed sign-ins",
           "records: the catalogue carries the design's plain names and schedules", str(cat))
     check(out["by_id"] is True, "records: by_id finds a job and answers None for an unknown id")
-    check(out["tidy"] and out["tidy"][:6] == (True, "Tidy old job records and alerts", 6 * 3600, True, 1, True)
+    check(out["tidy"] and out["tidy"][:6] == (True, "Tidy old job records, alerts, notifications and failed sign-ins", 6 * 3600, True, 1, True)
           and "Yangon" in out["tidy"][6],
           "records: tidy_records is scheduled daily at 03:25 Yangon, 6 h grace, coalesced, one at a time",
           str(out["tidy"]))
@@ -665,6 +666,139 @@ def _records_interrupted_and_tidy():
     check(starts <= 50, "records: tidy_records keeps at most the newest 50 server starts", str(starts))
 
 
+def _records_tidy_people(c, made):
+    """tidy_records on people's notifications (183 days) and failed admin sign-ins (365 days). A notice that a job looks
+    up with no time limit before it sends stays while its goal or budget exists, and that job stays quiet after the tidy."""
+    p = _person(c, made, "tidy")
+    book = db.sql("SELECT id FROM books WHERE person_id = %s AND kind = 'personal'", p["id"])[0]["id"]
+    now = datetime.now(UTC)
+    today = now.date()
+    due = today + timedelta(days=5)  # inside the default 7-day goal reminder
+    goals = {}
+    for key in ("sent", "control"):
+        r = c.post("/api/goals", headers=p["h"], json={
+            "name": f"Tidy {key}", "target_amount": 1000, "goal_type": "savings", "currency": "usd",
+            "target_date": due.isoformat()})
+        goals[key] = r.json().get("id")
+    budgets = {}
+    for key, start, end in (("ending_sent", -5, 2), ("ending_control", -5, 2), ("active_sent", 0, 20),
+                            ("started_sent", 0, 20), ("active_control", 0, 20)):
+        budgets[key] = f"ops-tidy-{key}-{uuid.uuid4().hex[:8]}"
+        db.sql("INSERT INTO budgets (id, book_id, name, period, currency, start_date, end_date, total_budget, "
+               "started_notified) VALUES (%s, %s, %s, 'custom', 'usd', %s, %s, 50, %s)", budgets[key], book, key,
+               today + timedelta(days=start), today + timedelta(days=end), key.startswith("ending"))
+
+    def notice(kind, days, read=False, **cols):
+        nid = str(uuid.uuid4())
+        row = {"id": nid, "user_id": p["id"], "type": kind, "title": "t", "message": "m", "is_read": read,
+               "created_at": now - timedelta(days=days), **cols}
+        db.sql(f"INSERT INTO notifications ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})", *row.values())
+        return nid
+
+    goal_key = {"goal_id": goals["sent"], "reminder_threshold": 7, "reminder_target_date": due, "book_id": book}
+    old, young, kept = {}, {}, {}
+    for read in (False, True):
+        old[f"broadcast read={read}"] = notice("system_broadcast", 184, read)
+        young[f"broadcast read={read}"] = notice("system_broadcast", 182, read)
+    # A subject that still exists saves nothing by itself: these types are never looked up before a send, or only over
+    # days (unusual spending, payment reminder) or minutes (large transaction, insights).
+    for kind, cols in (("goal_achieved", {"goal_id": goals["sent"]}), ("goal_progress", {"goal_id": goals["sent"]}),
+                       ("budget_threshold", {"budget_id": budgets["ending_sent"]}),
+                       ("budget_exceeded", {"budget_id": budgets["ending_sent"]}),
+                       ("budget_auto_created", {"budget_id": budgets["ending_sent"]}),
+                       ("unusual_spending", {"book_id": book}), ("payment_reminder", {"label": "rent", "book_id": book}),
+                       ("large_transaction", {"book_id": book}), ("weekly_insights_generated", {"book_id": book})):
+        old[kind] = notice(kind, 184, **cols)
+        young[kind] = notice(kind, 182, **cols)
+    for days in (184, 1500):
+        kept[f"goal {days}"] = notice("goal_approaching_date", days, True, **goal_key)
+        kept[f"ending {days}"] = notice("budget_ending_soon", days, True, budget_id=budgets["ending_sent"])
+        kept[f"active {days}"] = notice("budget_now_active", days, True, budget_id=budgets["active_sent"])
+        kept[f"started {days}"] = notice("budget_started", days, True, budget_id=budgets["started_sent"])
+    for kind in ("goal_approaching_date", "budget_ending_soon", "budget_now_active", "budget_started"):
+        old[f"{kind}, subject deleted"] = notice(kind, 184)  # the link is SET NULL when the goal or budget goes
+        young[f"{kind}, subject deleted"] = notice(kind, 182)
+
+    from sql import admins as admins_db
+    mail = f"{PREFIX}tidy-{uuid.uuid4().hex[:8]}@example.com"
+
+    def log(action, days, admin_id=None):
+        lid = str(uuid.uuid4())
+        db.sql("INSERT INTO admin_action_logs (id, admin_id, admin_email, action, timestamp) VALUES (%s, %s, %s, %s, %s)",
+               lid, admin_id, mail, action, now - timedelta(days=days))
+        return lid
+    old_logs = {log("admin_login_failed", 366), log("admin_login_failed", 366, "ops-tidy-admin")}
+    kept_logs = {log("admin_login_failed", 364), log("admin_login_failed", 364, "ops-tidy-admin")}
+    others = [a for a in admins_db.SIGN_IN_ACTIONS if a != "admin_login_failed"] + [
+        "deleted_user", "user_held", "users_exported", "user_message_sent", "job_run_now", "settings_changed"]
+    for action in others:
+        kept_logs |= {log(action, 366), log(action, 3000)}
+
+    async def tidy_now():
+        import tidy
+        return await tidy.tidy_records(now)
+
+    async def send_again():
+        """What each protected notice is there to stop: the local jobs that send them, run after the tidy."""
+        import notification_service as ns
+        stubenv.patch_loaded_modules()
+        await ns.goal_deadline_reminders_for_person(p["id"], today, UTC)
+        await ns.budget_ending_reminders_for_person(p["id"], today, UTC)
+        await ns.budget_now_active_for_book(book, today, UTC)
+
+    async def drift():
+        import notification_service as ns
+        from sql import notifications as ndb
+        return ndb.KEPT_WHILE_SUBJECT_EXISTS, {t: ns.NOTIFICATION_LINKS[t] for t in ndb.KEPT_WHILE_SUBJECT_EXISTS}
+
+    def left():
+        return {r["id"] for r in db.sql("SELECT id FROM notifications WHERE user_id = %s", p["id"])}
+
+    def names(group, ids):
+        return sorted(k for k, v in group.items() if v in ids)
+
+    def count(column, value, *kinds):
+        return db.sql(f"SELECT count(*) AS n FROM notifications WHERE user_id = %s AND {column} = %s AND type = ANY(%s)",
+                      p["id"], value, list(kinds))[0]["n"]
+    try:
+        first = _backend_async(tidy_now)
+        ids = left()
+        logs = {r["id"] for r in db.sql("SELECT id FROM admin_action_logs WHERE admin_email = %s", mail)}
+        second = _backend_async(tidy_now)
+        check(not names(old, ids),
+              "records: tidy_records deletes notifications 184 days old, read or not", str(names(old, ids)))
+        check(names(young, ids) == sorted(young), "records: tidy_records keeps notifications 182 days old",
+              str(sorted(set(young) - set(names(young, ids)))))
+        check(names(kept, ids) == sorted(kept),
+              "records: tidy_records keeps, at any age, the notice of a goal or budget that still exists when a job looks "
+              "for it with no time limit", str(sorted(set(kept) - set(names(kept, ids)))))
+        check(not old_logs & logs, "records: tidy_records deletes failed admin sign-ins 366 days old",
+              f"{len(old_logs & logs)} left")
+        check(kept_logs <= logs, "records: tidy_records keeps failed sign-ins 364 days old and every other logged action "
+              "at any age", f"{len(kept_logs - logs)} deleted")
+        check(isinstance(first, int) and first >= len(old) + len(old_logs) and second == 0,
+              "records: tidy_records counts what it deleted; a second run deletes 0", f"{first} then {second}")
+        _backend_async(send_again)
+        got = (count("goal_id", goals["sent"], "goal_approaching_date"),
+               count("budget_id", budgets["ending_sent"], "budget_ending_soon"),
+               count("budget_id", budgets["active_sent"], "budget_now_active", "budget_started"),
+               count("budget_id", budgets["started_sent"], "budget_now_active", "budget_started"))
+        check(got == (2, 2, 2, 2), "records: after the tidy the goal, ending-soon and now-active jobs do not send again",
+              str(got))
+        got = (count("goal_id", goals["control"], "goal_approaching_date"),
+               count("budget_id", budgets["ending_control"], "budget_ending_soon"),
+               count("budget_id", budgets["active_control"], "budget_now_active", "budget_started"))
+        check(got == (1, 1, 1), "records: (control) the same jobs do send for a goal and budgets never told about",
+              str(got))
+        protected, links = _backend_async(drift)
+        check(dict(protected) == links, "records: the protected notices name the subject link their type uses",
+              str((protected, links)))
+    except Exception as e:  # noqa: BLE001
+        check(False, "records: tidy_records over notifications and sign-ins runs in-process", repr(e)[:300])
+    finally:
+        db.sql("DELETE FROM admin_action_logs WHERE admin_email = %s", mail)
+
+
 def _records_server_start():
     import subprocess
     head = None
@@ -742,6 +876,7 @@ def section_records():
         _records_catalogue()
         _records_tick(c, made_users)
         _records_interrupted_and_tidy()
+        _records_tidy_people(c, made_users)
         _records_server_start()
         _records_live()
     finally:
@@ -966,7 +1101,7 @@ def _jobs_run_now(c, sh, sid):
           "jobs: the run is recorded within 30 s: trigger manual, by the super admin, finished",
           str(rows)[:300])
     logs = db.sql("SELECT details FROM admin_action_logs WHERE admin_id = %s AND action = 'job_run_now'", sid)
-    check(len(logs) == 1 and logs[0]["details"] == "Tidy old job records and alerts",
+    check(len(logs) == 1 and logs[0]["details"] == "Tidy old job records, alerts, notifications and failed sign-ins",
           "jobs: one job_run_now log row naming the job", str(logs))
     body = c.get(JOBS_URL, headers=sh).json()
     tidy = next((j for j in body.get("jobs") or [] if j.get("id") == "tidy_records"), {})

@@ -26,15 +26,15 @@ SAMPLE_CHAT_CONTEXT = """User Profile:
     💰 BALANCES BY CURRENCY:
 
 MMK:
-  Total Balance: K1,555,000.00
-  💎 Allocated to Goals: K600,000.00
-  ✨ Available Balance: K955,000.00
-  📊 Food budget (monthly): K262,500.00 of K300,000.00 spent (87%)
-  📈 Income (all time): K2,400,000.00
-  📉 Expenses (all time): K845,000.00
+  Total Balance: Ks1,555,000.00
+  💎 Allocated to Goals: Ks600,000.00
+  ✨ Available Balance: Ks955,000.00
+  📊 Food budget (monthly): Ks262,500.00 of Ks300,000.00 spent (87%)
+  📈 Income (all time): Ks2,400,000.00
+  📉 Expenses (all time): Ks845,000.00
 
 📅 THIS MONTH:
-  MMK: Income K1,200,000.00, Expenses K845,000.00
+  MMK: Income Ks1,200,000.00, Expenses Ks845,000.00
 
 🎯 GOALS BY CURRENCY:
   MMK: 1 active, 0 achieved
@@ -47,17 +47,17 @@ MMK:
     ╚══════════════════════════════════════════════════╝
 
     MMK Goals:
-      - New phone: K600,000.00 / K1,500,000.00 (40.0%)
+      - New phone: Ks600,000.00 / Ks1,500,000.00 (40.0%)
 
     MMK Budgets:
       ⚠️ Food (monthly):
-         Total: K262,500.00 / K300,000.00 (87.5%)
+         Total: Ks262,500.00 / Ks300,000.00 (87.5%)
 
     MMK Spending by category this month:
-      - Food: K262,500.00
-      - Transport: K180,000.00
-      - Rent: K300,000.00
-      - Other: K102,500.00
+      - Food: Ks262,500.00
+      - Transport: Ks180,000.00
+      - Rent: Ks300,000.00
+      - Other: Ks102,500.00
 """
 
 SAMPLE_WEEKLY_CONTEXT = """USER: Sample
@@ -70,35 +70,35 @@ REPORT PERIOD (last week): the Monday-to-Sunday week before today
 Total Transactions: 14
 
 MMK:
-  Income: K1,200,000.00
-  Expenses: K845,000.00
-  Net: K355,000.00
+  Income: Ks1,200,000.00
+  Expenses: Ks845,000.00
+  Net: Ks355,000.00
   Transactions: 14
 
   Top Spending Categories:
-    - Rent: K300,000.00
-    - Food: K262,500.00
-    - Transport: K180,000.00
+    - Rent: Ks300,000.00
+    - Food: Ks262,500.00
+    - Transport: Ks180,000.00
 
 
 === WEEK BEFORE LAST COMPARISON ===
 
 MMK:
-  Income: K1,200,000.00 → K1,200,000.00 (the same as the week before)
-  Expenses: K910,000.00 → K845,000.00 (down 7.1% from the week before)
+  Income: Ks1,200,000.00 → Ks1,200,000.00 (the same as the week before)
+  Expenses: Ks910,000.00 → Ks845,000.00 (down 7.1% from the week before)
 
 
 === FINANCIAL GOALS STATUS ===
 
 MMK Goals:
-  - New phone: K600,000.00 / K1,500,000.00 (40.0%)
+  - New phone: Ks600,000.00 / Ks1,500,000.00 (40.0%)
 
 
 === BUDGETS DURING LAST WEEK ===
 
 MMK Budgets:
   ⚠️ Food (monthly):
-     Total: K262,500.00 / K300,000.00 (87.5%)
+     Total: Ks262,500.00 / Ks300,000.00 (87.5%)
 
 
 Generate a comprehensive weekly financial insight report based on the above data."""

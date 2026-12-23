@@ -68,8 +68,8 @@
 
   // ---------------------------------------------------------------- prices (GET /api/plan/public)
 
-  /** "K15,000", like the app's formatPlanPrice. */
-  const formatPrice = (mmk) => 'K' + Math.round(mmk).toLocaleString('en-US');
+  /** "Ks15,000", like the app's formatPlanPrice. */
+  const formatPrice = (mmk) => 'Ks' + Math.round(mmk).toLocaleString('en-US');
 
   /** A whole number of kyat above 0, else null (not set). */
   function positiveInt(value) {

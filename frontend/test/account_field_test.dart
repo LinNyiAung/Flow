@@ -180,7 +180,7 @@ String _fieldName(WidgetTester tester) {
   return texts.last;
 }
 
-Future<void> _mmk(WidgetTester tester) => _tap(tester, find.text('K MMK'));
+Future<void> _mmk(WidgetTester tester) => _tap(tester, find.text('Ks MMK'));
 
 /// Picks the quick-pick category, types 12 and taps Save.
 Future<void> _fillAndSave(WidgetTester tester) async {
