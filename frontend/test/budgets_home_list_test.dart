@@ -78,6 +78,12 @@ Completer<void> _holdNext(Map<String, String> query) {
   return gate;
 }
 
+/// Holds back the answer to the next new budget, which the server has by then.
+Completer<void>? _holdPost;
+
+/// The status the server gives a new budget.
+BudgetStatus? _newStatus;
+
 const _active = {'active_only': 'true'};
 const _all = {'active_only': 'false'};
 const _dollars = {'active_only': 'true', 'currency': 'usd'};
@@ -104,8 +110,9 @@ final _mock = MockClient((request) async {
   }
   if (path == '/api/budgets' && request.method == 'POST') {
     final sent = jsonDecode(request.body) as Map<String, dynamic>;
-    final made = _budget(sent['name'], sent['currency']);
+    final made = _budget(sent['name'], sent['currency'], status: _newStatus);
     _stored.insert(0, made);
+    await _holdPost?.future;
     return _answer(made);
   }
   if (path == '/api/budgets/summary/all-currencies') {
@@ -225,6 +232,8 @@ void main() {
     _reads.clear();
     _gates.clear();
     _offline = false;
+    _holdPost = null;
+    _newStatus = null;
   });
   tearDown(() => ApiService.httpClientOverride = null);
 
@@ -503,6 +512,233 @@ void main() {
       await budgets.deleteBudget('Trip');
       expect(budgets.budgets, isEmpty);
       expect(_names(budgets.activeBudgets), ['Food']);
+    });
+  });
+
+  group('answers in the wrong order:', () {
+    late BudgetProvider budgets;
+    late Object page;
+
+    double spent(Iterable<Budget> list, String name) => list.firstWhere((b) => b.name == name).totalSpent;
+    void spend(String name, double amount) {
+      final i = _stored.indexWhere((b) => b['name'] == name);
+      _stored[i] = _budget(name, _stored[i]['currency'], spent: amount);
+    }
+
+    Future<void> create(String name, Currency currency) => budgets.createBudget(
+          name: name,
+          period: BudgetPeriod.monthly,
+          startDate: DateTime.now(),
+          categoryBudgets: [],
+          totalBudget: 100,
+          currency: currency,
+        );
+
+    /// The Budgets page is open on dollars; both lists are read.
+    setUp(() async {
+      budgets = BudgetProvider();
+      page = Object();
+      await budgets.fetchBudgets(activeOnly: true);
+      budgets.showView(page, activeOnly: true, currency: Currency.usd);
+      await budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+      _reads.clear();
+    });
+
+    test("an older one does not replace Home's newer figures", () async {
+      final late = _holdNext(_active);
+      final first = budgets.reload();
+      await pumpEventQueue();
+      spend('Food', 95);
+      await budgets.reload();
+      expect(spent(budgets.activeBudgets, 'Food'), 95);
+      late.complete();
+      await first;
+      expect(spent(budgets.activeBudgets, 'Food'), 95);
+      expect(_reads, [_dollars, _active, _dollars, _active], reason: 'nothing to read again');
+    });
+
+    test("an older one does not replace the page's newer figures", () async {
+      final late = _holdNext(_dollars);
+      final first = budgets.reload();
+      await pumpEventQueue();
+      spend('Trip', 95);
+      await budgets.reload();
+      late.complete();
+      await first;
+      expect(spent(budgets.budgets, 'Trip'), 95);
+      expect(budgets.isLoading, isFalse);
+      expect(_reads, hasLength(4));
+    });
+
+    test("one from before a chip was changed and changed back does not either", () async {
+      final late = _holdNext(_dollars);
+      final first = budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+      await pumpEventQueue();
+      spend('Trip', 95);
+      budgets.showView(page, activeOnly: true);
+      await budgets.fetchBudgets(activeOnly: true);
+      budgets.showView(page, activeOnly: true, currency: Currency.usd);
+      expect(spent(budgets.budgets, 'Trip'), 95);
+      late.complete();
+      await first;
+      expect(spent(budgets.budgets, 'Trip'), 95);
+    });
+
+    // A change the server confirmed while both reads were on their way: their
+    // answers are from before it.
+    Future<void> changeDuringReads(Future<void> Function() change) async {
+      final page = _holdNext(_dollars), home = _holdNext(_active);
+      final reading = budgets.reload();
+      await pumpEventQueue();
+      await change();
+      spend('Food', 60); // only a new read can know this
+      _reads.clear();
+      page.complete();
+      home.complete();
+      await reading;
+      expect(_reads, [_dollars, _active], reason: 'each list is read again, once');
+      expect(spent(budgets.activeBudgets, 'Food'), 60);
+      expect(budgets.isLoading, isFalse);
+    }
+
+    test('a deleted budget does not come back', () async {
+      await changeDuringReads(() => budgets.deleteBudget('Trip'));
+      expect(budgets.budgets, isEmpty);
+      expect(_names(budgets.activeBudgets), ['Food']);
+    });
+
+    test('a new budget stays', () async {
+      await changeDuringReads(() => create('Second trip', Currency.usd));
+      expect(_names(budgets.budgets), ['Second trip', 'Trip']);
+      expect(_names(budgets.activeBudgets), ['Second trip', 'Food', 'Trip']);
+    });
+
+    test('a changed budget keeps its change', () async {
+      await changeDuringReads(() => budgets.updateBudget(budgetId: 'Trip', name: 'Holiday'));
+      expect(_names(budgets.budgets), ['Holiday']);
+      expect(_names(budgets.activeBudgets), ['Food', 'Holiday']);
+    });
+
+    test('several reads outdated by one change are read again once', () async {
+      final gates = [for (var i = 0; i < 3; i++) _holdNext(_active)];
+      final reading = [for (var i = 0; i < 3; i++) budgets.fetchBudgets(activeOnly: true)];
+      await pumpEventQueue();
+      await budgets.deleteBudget('Trip');
+      _reads.clear();
+      for (final gate in gates) {
+        gate.complete();
+      }
+      await Future.wait(reading);
+      expect(_reads, [_active]);
+      expect(_names(budgets.activeBudgets), ['Food']);
+    });
+
+    test('a read begun after the change is enough', () async {
+      final late = _holdNext(_active);
+      final first = budgets.fetchBudgets(activeOnly: true);
+      await pumpEventQueue();
+      await budgets.deleteBudget('Trip');
+      await budgets.fetchBudgets(activeOnly: true);
+      _reads.clear();
+      late.complete();
+      await first;
+      expect(_reads, isEmpty);
+      expect(_names(budgets.activeBudgets), ['Food']);
+    });
+
+    test('a new budget that a read already brought is not listed twice', () async {
+      // The server has it, and its answer to the read overtakes the one to the
+      // request that made it.
+      final made = _holdPost = Completer<void>();
+      final creating = create('Second trip', Currency.usd);
+      await pumpEventQueue();
+      await budgets.reload();
+      expect(_names(budgets.budgets), ['Second trip', 'Trip']);
+      made.complete();
+      await creating;
+      expect(_names(budgets.budgets), ['Second trip', 'Trip']);
+      expect(_names(budgets.activeBudgets), ['Second trip', 'Food', 'Trip']);
+    });
+
+    test('a budget made before another person signed in does not reach their lists', () async {
+      final made = _holdPost = Completer<void>();
+      final creating = create('Second trip', Currency.usd);
+      await pumpEventQueue();
+      budgets.reset();
+      made.complete();
+      await creating;
+      expect(budgets.budgets, isEmpty);
+      expect(budgets.activeBudgets, isEmpty);
+    });
+
+    testWidgets('a budget deleted from its details while Home is still being read stays away', (tester) async {
+      final provider = await _pump(tester);
+      await _open(tester, '/budgets');
+      await _chooseDollars(tester);
+      await tester.pumpAndSettle();
+      final home = _holdNext(_active);
+      // Not pumpAndSettle: it would wait for the held answer until it times out.
+      Future<void> settle() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await tester.tap(find.text('Trip'));
+      await settle();
+      expect(find.byType(BudgetDetailScreen), findsOneWidget);
+      expect(_gates, isEmpty, reason: "Home's read is on its way");
+      await provider.deleteBudget('Trip');
+      _navigator.currentState!.pop();
+      await settle();
+      home.complete();
+      await tester.pumpAndSettle();
+      await _back(tester);
+      _expectHome(shows: ['Food'], not: ['Trip']);
+    });
+  });
+
+  group('the open page', () {
+    late BudgetProvider budgets;
+    setUp(() async {
+      budgets = BudgetProvider();
+      budgets.showView(Object(), activeOnly: true, currency: Currency.usd);
+      await budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+    });
+
+    test('on "Active" does not list a new budget that begins later', () async {
+      _newStatus = BudgetStatus.upcoming;
+      await budgets.createBudget(
+        name: 'Next trip',
+        period: BudgetPeriod.monthly,
+        startDate: DateTime.now().add(const Duration(days: 10)),
+        categoryBudgets: [],
+        totalBudget: 100,
+        currency: Currency.usd,
+      );
+      expect(_names(budgets.budgets), ['Trip']);
+      expect(budgets.activeBudgets, isEmpty);
+    });
+
+    test("does not hear of an error in Home's read", () async {
+      _offline = true;
+      await budgets.fetchBudgets(activeOnly: true);
+      expect(budgets.error, isNull);
+      await budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+      expect(budgets.error, isNotNull, reason: 'its own is shown');
+    });
+
+    test('does not hear of an error in a read it has since repeated', () async {
+      _offline = true;
+      final late = _holdNext(_dollars);
+      final first = budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+      await pumpEventQueue();
+      _offline = false;
+      await budgets.fetchBudgets(activeOnly: true, currency: Currency.usd);
+      late.complete();
+      await first;
+      expect(budgets.error, isNull);
+      expect(_names(budgets.budgets), ['Trip']);
     });
   });
 

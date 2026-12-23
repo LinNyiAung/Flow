@@ -30,8 +30,21 @@ class BudgetProvider with ChangeNotifier {
   /// The filter each open Budgets screen shows, the last one read last.
   final Map<Object, _Filter> _views = {};
 
-  /// Bumped by each read for the open Budgets screen; the last one ends
-  /// [isLoading], whatever else lands meanwhile.
+  // Answers can land in another order than they were asked for. List reads and
+  // the changes made here are numbered as they come, so that an older answer
+  // never replaces newer budgets.
+  int _lastNumber = 0;
+
+  /// The last create, update or delete: a read from before it may not know it.
+  int _lastChange = 0;
+
+  /// The reads [_bookBudgets] and [_budgets] are from.
+  int _bookFrom = 0;
+  int _screenFrom = 0;
+
+  /// The last read begun for Home's list, and for the open Budgets screen's;
+  /// the latter ends [isLoading], whatever else lands meanwhile.
+  int _bookRead = 0;
   int _screenRead = 0;
 
   /// The filter [_budgets] goes by.
@@ -80,6 +93,14 @@ class BudgetProvider with ChangeNotifier {
   void _listKnown() {
     final filter = _filter;
     _budgets = _bookBudgets.where((b) => _allows(filter, b)).toList();
+    _screenFrom = _bookFrom;
+  }
+
+  /// Makes a change the server confirmed in Home's list and in the screen's.
+  void _change(void Function(List<Budget> list) change) {
+    _lastChange = ++_lastNumber;
+    change(_bookBudgets);
+    change(_budgets);
   }
 
   /// Reads the budgets again for a screen that changed their figures
@@ -192,6 +213,7 @@ class BudgetProvider with ChangeNotifier {
   }) async {
     _setLoading(true);
     _setError(null);
+    final gen = _generation;
 
     try {
       final budget = await ApiService.createBudget(
@@ -207,8 +229,12 @@ class BudgetProvider with ChangeNotifier {
         currency: currency,  // NEW
       );
 
-      _bookBudgets.insert(0, budget);
-      if (_allows(_filter, budget)) _budgets.insert(0, budget);
+      if (gen != _generation) return true;
+      _change((list) {
+        // A read may have brought it already.
+        list.removeWhere((b) => b.id == budget.id);
+        if (identical(list, _bookBudgets) || _allows(_filter, budget)) list.insert(0, budget);
+      });
       await fetchSummary(currency: currency);  // NEW: fetch summary for this currency
       _setLoading(false);
       return true;
@@ -221,22 +247,27 @@ class BudgetProvider with ChangeNotifier {
 
   /// Reads the budget list. The answer goes to Home's list when it covers
   /// every currency, and to the open Budgets screen's when its chips (as they
-  /// are by then) ask for exactly this; often to both.
+  /// are by then) ask for exactly this; often to both. An answer older than
+  /// what a list shows is dropped, and one from before a change made here is
+  /// asked for again.
   Future<void> fetchBudgets({
     bool activeOnly = false,
     BudgetPeriod? period,
     Currency? currency,  // NEW - optional filter
   }) async {
     final _Filter filter = (activeOnly: activeOnly, currency: currency);
+    final forHome = period == null && currency == null;
     bool forScreen() => period == null && filter == _filter;
+    final read = ++_lastNumber;
+    if (forHome) _bookRead = read;
     // A read for Home alone shows no spinner or error on the Budgets screen.
-    int? read;
     if (forScreen()) {
-      read = ++_screenRead;
+      _screenRead = read;
       _setLoading(true);
       _setError(null);
     }
     final gen = _generation;
+    var again = false;
 
     try {
       final result = await ApiService.getBudgets(
@@ -245,14 +276,26 @@ class BudgetProvider with ChangeNotifier {
         currency: currency,  // NEW
       );
       if (gen != _generation) return;
-      if (period == null && currency == null) _bookBudgets = result;
-      if (forScreen()) _budgets = [...result];
+      if (read < _lastChange) {
+        // Unless a read begun since the change is to bring it.
+        again = (forHome && _bookRead < _lastChange) || (forScreen() && _screenRead < _lastChange);
+      } else {
+        if (forHome && read > _bookFrom) {
+          _bookBudgets = result;
+          _bookFrom = read;
+        }
+        if (forScreen() && read > _screenFrom) {
+          _budgets = [...result];
+          _screenFrom = read;
+        }
+      }
     } catch (e) {
       if (gen != _generation) return;
       if (read == _screenRead) _setErrorFrom(e);
     }
     if (read == _screenRead) _isLoading = false;
     notifyListeners();
+    if (again) await fetchBudgets(activeOnly: activeOnly, period: period, currency: currency);
   }
 
   Future<void> fetchSummary({Currency? currency}) async {  // NEW: add currency parameter
@@ -287,6 +330,7 @@ class BudgetProvider with ChangeNotifier {
   }) async {
     _setLoading(true);
     _setError(null);
+    final gen = _generation;
 
     try {
       final updatedBudget = await ApiService.updateBudget(
@@ -299,10 +343,11 @@ class BudgetProvider with ChangeNotifier {
         autoCreateWithAi: autoCreateWithAi,
       );
 
-      for (final list in [_bookBudgets, _budgets]) {
+      if (gen != _generation) return true;
+      _change((list) {
         final index = list.indexWhere((b) => b.id == budgetId);
         if (index != -1) list[index] = updatedBudget;
-      }
+      });
 
       await fetchSummary(currency: updatedBudget.currency);  // NEW: use budget's currency
       _setLoading(false);
@@ -317,6 +362,7 @@ class BudgetProvider with ChangeNotifier {
   Future<bool> deleteBudget(String budgetId) async {
     _setLoading(true);
     _setError(null);
+    final gen = _generation;
 
     try {
       // Get the budget's currency before deleting. The budget may not be in
@@ -331,8 +377,8 @@ class BudgetProvider with ChangeNotifier {
       }
 
       await ApiService.deleteBudget(budgetId);
-      _bookBudgets.removeWhere((b) => b.id == budgetId);
-      _budgets.removeWhere((b) => b.id == budgetId);
+      if (gen != _generation) return true;
+      _change((list) => list.removeWhere((b) => b.id == budgetId));
 
       await fetchSummary(currency: budgetCurrency);
       _setLoading(false);
