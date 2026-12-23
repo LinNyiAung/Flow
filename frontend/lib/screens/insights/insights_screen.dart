@@ -11,7 +11,6 @@ import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
-import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -23,6 +22,7 @@ import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/widgets/insight_markdown.dart';
 import 'package:frontend/widgets/insight_notes.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
 import '../../models/insight.dart';
@@ -188,31 +188,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         ),
         title: BookAppBarTitle(localizations.aiInsights, routeName: '/insights'),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Consumer<NotificationProvider>(
-              builder: (context, notificationProvider, child) {
-                return IconButton(
-                  icon: Badge(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    textColor: Colors.white,
-                    isLabelVisible: notificationProvider.unreadCount > 0,
-                    label: Text(
-                      notificationProvider.unreadCount > 9
-                          ? '9+'
-                          : '${notificationProvider.unreadCount}',
-                    ),
-                    child: const Icon(Icons.notifications_rounded),
-                  ),
-                  onPressed: () {
-                    Navigator.pushNamed(context, '/notifications').then((_) {
-                      notificationProvider.fetchUnreadCount();
-                    });
-                  },
-                );
-              },
-            ),
-          ),
+          const NotificationBell(),
         ],
       ),
       body: insightProvider.insightType == _customType

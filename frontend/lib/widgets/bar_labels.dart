@@ -9,15 +9,19 @@ import 'package:frontend/widgets/money_axis.dart';
 
 /// The names under the bars of a chart inside a card, at the person's text
 /// size: the row is as high as they need, and where neighbours would run into
-/// each other only every second (third…) bar is named.
+/// each other only every second (third…) bar is named, counted from the last:
+/// the newest is always named.
 class BarLabels {
   BarLabels(this._context, this.labels, {required this.normalHeight})
       : _style = TextStyle(fontSize: 10, color: Theme.of(_context).colorScheme.onSurfaceVariant);
 
   static const double _gapAbove = 8;
 
-  /// The least space between two names.
-  static const double _between = 1;
+  /// The least space between two names: with less they read as one word.
+  static const double _between = 4;
+
+  /// How far the last name may reach past the plot, into the card's padding.
+  static const double _overhang = 12;
 
   final BuildContext _context;
   final List<String> labels;
@@ -38,29 +42,38 @@ class BarLabels {
 
   /// The axis under a plot [plotWidth] wide, its bars evenly spread.
   AxisTitles titles(double plotWidth) {
-    final step = _step(plotWidth / labels.length);
+    final step = _step(plotWidth);
     return AxisTitles(
       sideTitles: SideTitles(
         showTitles: true,
         reservedSize: height,
         getTitlesWidget: (value, meta) {
           final i = value.toInt();
-          if (i < 0 || i >= labels.length || i % step != 0) return const SizedBox.shrink();
-          return Padding(
+          if (i < 0 || i >= labels.length || (labels.length - 1 - i) % step != 0) return const SizedBox.shrink();
+          final name = Padding(
             padding: const EdgeInsets.only(top: _gapAbove),
             child: Text(labels[i], style: _style, textAlign: TextAlign.center),
           );
+          final aside = _middle(i, plotWidth) - _barMiddle(i, plotWidth);
+          return aside == 0 ? name : Transform.translate(offset: Offset(aside, 0), child: name);
         },
       ),
     );
   }
 
-  /// Every how many bars, [slot] apart, a name fits.
-  int _step(double slot) {
+  double _barMiddle(int i, double plotWidth) => plotWidth * (i + 0.5) / labels.length;
+
+  /// The middle of name [i]: under its bar, unless it would leave the card.
+  double _middle(int i, double plotWidth) =>
+      math.min(_barMiddle(i, plotWidth), plotWidth + _overhang - _size(i).width / 2);
+
+  /// Every how many bars a name fits.
+  int _step(double plotWidth) {
     for (var step = 1; step < labels.length; step++) {
       var fits = true;
-      for (var i = 0; fits && i + step < labels.length; i += step) {
-        fits = (_size(i).width + _size(i + step).width) / 2 + _between <= step * slot;
+      for (var i = labels.length - 1; fits && i >= step; i -= step) {
+        fits = (_size(i).width + _size(i - step).width) / 2 + _between <=
+            _middle(i, plotWidth) - _middle(i - step, plotWidth);
       }
       if (fits) return step;
     }

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
@@ -9,7 +7,6 @@ import 'package:frontend/utils/date_locale.dart';
 import 'package:frontend/widgets/bar_labels.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/models/user.dart';
-import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/utils/category_names.dart';
@@ -19,6 +16,7 @@ import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/money_axis.dart';
+import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:provider/provider.dart';
@@ -255,31 +253,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         actions: [
-          Consumer<NotificationProvider>(
-            builder: (context, notificationProvider, child) {
-              final unread = notificationProvider.unreadCount;
-              // The count grows to the right with the text size: that much
-              // more room (two characters) keeps it on the screen.
-              final growth = unread > 0 ? 2 * (MediaQuery.textScalerOf(context).scale(11) - 11) : 0.0;
-              return Padding(
-                padding: EdgeInsets.only(right: 8 + math.max(0, growth)),
-                child: IconButton(
-                  icon: Badge(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    textColor: Colors.white,
-                    isLabelVisible: unread > 0,
-                    label: Text(unread > 9 ? '9+' : '$unread'),
-                    child: const Icon(Icons.notifications_rounded),
-                  ),
-                  onPressed: () {
-                    Navigator.pushNamed(context, '/notifications').then((_) {
-                      notificationProvider.fetchUnreadCount();
-                    });
-                  },
-                ),
-              );
-            },
-          ),
+          const NotificationBell(),
         ],
       ),
       body: RefreshIndicator(

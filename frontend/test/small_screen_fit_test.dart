@@ -23,6 +23,7 @@ import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
 import 'package:frontend/screens/home/home_screen.dart';
+import 'package:frontend/screens/insights/insights_screen.dart';
 import 'package:frontend/screens/settings/settings_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -34,8 +35,8 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Settings, the two analytics screens and Home's budgets on narrow phones and
-/// with large text: nothing overflows, no text is squeezed or pushed off the screen, and
-/// no money figure is cut.
+/// with large text: nothing overflows, no text is squeezed or pushed off the
+/// screen, and no money figure is cut or broken over lines.
 ///
 /// English is drawn in the test font, whose letters are all as wide as they
 /// are high (wider than Manrope's), Myanmar in the app's own font.
@@ -125,7 +126,7 @@ final _server = MockClient((request) async => http.Response(
       headers: {'content-type': 'application/json; charset=utf-8'},
     ));
 
-/// Large kyat figures in every month of last year, under long names.
+/// Large kyat figures in every month of last year, and today, under long names.
 Future<List<Transaction>> _bigYear({
   int limit = 50,
   int skip = 0,
@@ -134,7 +135,7 @@ Future<List<Transaction>> _bigYear({
   DateTime? endDate,
   Currency? currency,
 }) async {
-  final year = DateTime.now().year - 1;
+  final now = DateTime.now();
   const names = [
     'Employment income and allowances from abroad',
     'Transportation',
@@ -142,19 +143,23 @@ Future<List<Transaction>> _bigYear({
     'Health & Personal Care',
   ];
   return [
-    for (var month = 1; month <= 12; month++)
+    for (final (n, day) in [
+      for (var month = 1; month <= 12; month++) DateTime(now.year - 1, month, 1, 12),
+      DateTime(now.year, now.month, now.day, 12),
+    ].indexed)
       for (final (i, name) in names.indexed)
         Transaction(
-          id: '$month-$i',
+          id: '$n-$i',
           bookId: 'u1',
           type: type!,
           mainCategory: name,
           subCategory: 'Other',
-          date: DateTime(year, month, 1 + i, 12),
-          amount: 98765432.0 - 20000000 * i + month,
+          // Last year's on four days in a row.
+          date: n == 12 ? day : DateTime(day.year, day.month, 1 + i, 12),
+          amount: 98765432.0 - 20000000 * i + n + 1,
           currency: currency!,
-          createdAt: DateTime(year),
-          updatedAt: DateTime(year),
+          createdAt: day,
+          updatedAt: day,
         ),
   ];
 }
@@ -253,6 +258,11 @@ bool _scrollsSideways(RenderObject object) {
   return false;
 }
 
+/// Where the lines of [p] are drawn on the screen.
+Iterable<Rect> _lines(RenderParagraph p) => p
+    .getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: p.text.toPlainText().length))
+    .map((box) => MatrixUtils.transformRect(p.getTransformTo(null), box.toRect()));
+
 /// Adds to [_problems] every text that is laid out now and does not fit.
 void _look(WidgetTester tester) {
   final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
@@ -267,6 +277,9 @@ void _look(WidgetTester tester) {
       _problems.add('"$name" is wider than its box');
     }
     if (RegExp(r'Ks\d').hasMatch(text) && p.didExceedMaxLines) _problems.add('"$name" is cut');
+    if (RegExp(r'^[+-]?Ks[\d,.]+$').hasMatch(text) && {for (final line in _lines(p)) line.top.round()}.length > 1) {
+      _problems.add('"$name" is broken over lines');
+    }
     final rect = MatrixUtils.transformRect(p.getTransformTo(null), Offset.zero & p.size);
     if ((rect.left < -0.5 || rect.right > width + 0.5) && !_scrollsSideways(p)) {
       _problems.add('"$name" leaves the screen');
@@ -274,19 +287,26 @@ void _look(WidgetTester tester) {
   }
 }
 
-/// The names under a chart's bars don't run over each other, nor over the
-/// figures beside the bars.
+/// The names under a chart's bars have a space between them and don't run over
+/// the figures beside the bars, and the last bar has its name.
 void _lookAtBarNames(WidgetTester tester) {
   final drawn = [
     for (final p in _paragraphs(tester.renderObject(find.byType(BarChart))))
       if (p.text.toPlainText().isNotEmpty)
-        for (final line in p.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: p.text.toPlainText().length)))
-          (p, MatrixUtils.transformRect(p.getTransformTo(null), line.toRect()))
+        for (final line in _lines(p)) (p, line)
   ];
+  final chart = tester.widget<BarChart>(find.byType(BarChart)).data;
+  final area = tester.getRect(find.byType(BarChart));
+  final left = area.left + chart.titlesData.leftTitles.sideTitles.reservedSize;
+  final lastBar = area.right - (area.right - left) / chart.barGroups.length / 2;
+  if (!drawn.any((d) => d.$2.left < lastBar && d.$2.right > lastBar)) _problems.add('the last bar has no name');
+
+  bool isName(RenderParagraph p) => !p.text.toPlainText().startsWith('Ks');
   for (final (i, (one, here)) in drawn.indexed) {
     for (final (other, there) in drawn.skip(i + 1)) {
-      if (one != other && here.deflate(0.5).overlaps(there)) {
-        _problems.add('"${one.text.toPlainText()}" and "${other.text.toPlainText()}" in the chart run over each other');
+      final space = isName(one) && isName(other) ? 3.5 : -0.5;
+      if (one != other && Rect.fromLTRB(here.left - space, here.top + 0.5, here.right + space, here.bottom - 0.5).overlaps(there)) {
+        _problems.add('"${one.text.toPlainText()}" and "${other.text.toPlainText()}" in the chart run into each other');
         return;
       }
     }
@@ -447,6 +467,16 @@ void main() {
           _expectNoProblems();
         });
 
+        testWidgets('the count on the bell of the insights page ($at)', (tester) async {
+          await _show(tester, InsightsScreen(), phone: phone, scale: scale, language: language, then: () async {
+            expect(find.text('9+'), findsOneWidget);
+            _look(tester);
+          });
+          // The rest of that page is not looked at here.
+          _problems.removeWhere((problem) => !problem.contains('9+'));
+          _expectNoProblems();
+        });
+
         for (final outflow in [true, false]) {
           final name = outflow ? 'Outflow' : 'Inflow';
           Widget screen(TransactionLoader loader) => outflow
@@ -469,11 +499,13 @@ void main() {
               for (final (label, day) in [(l.startDate, 1), (l.endDateNoOp, 2)]) {
                 await _tap(tester, find.text(label), before: () => _collecting = false);
                 await tester.tap(find.descendant(of: find.byType(DatePickerDialog), matching: find.byType(TextButton)).last);
-                await tester.pumpAndSettle();
+                // From here the page is built with the new date.
                 _collecting = true;
+                await tester.pumpAndSettle();
                 expect(find.text(l.select), findsNWidgets(2 - day));
               }
               await _lookThrough(tester);
+              _lookAtBarNames(tester);
             });
             _expectNoProblems();
           });

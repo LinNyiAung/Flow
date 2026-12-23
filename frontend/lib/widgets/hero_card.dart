@@ -20,7 +20,7 @@ class HeroCard extends StatelessWidget {
 
   final String label;
 
-  /// The big figure. Null for an empty state: then [supporting] (e.g. "No
+  /// The big figure, on one line: smaller when it is wider than the card. Null for an empty state: then [supporting] (e.g. "No
   /// budgets yet") becomes the main line instead of a bare "0".
   final String? value;
   final Widget? labelTrailing;
@@ -67,9 +67,14 @@ class HeroCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           if (value != null)
-            Text(
-              value!,
-              style: AppTheme.money(40, weight: FontWeight.w800, color: scheme.onPrimaryContainer),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                value!,
+                maxLines: 1,
+                style: AppTheme.money(40, weight: FontWeight.w800, color: scheme.onPrimaryContainer),
+              ),
             )
           else if (supporting != null)
             Text(
