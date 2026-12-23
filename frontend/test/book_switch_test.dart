@@ -685,6 +685,8 @@ void main() {
     });
   });
 
+  // Widget tests for their clock: a retry comes when the test lets the time
+  // pass, however slow the machine is.
   group('a failed family request is not "no family"', () {
     late BookModeProvider books;
     late FamilyProvider family;
@@ -708,7 +710,7 @@ void main() {
 
     int familyCalls() => _requests.where((r) => r.url.path == '/api/family').length;
 
-    test('a 502 at sign-in keeps the remembered Family, retries, and applies it once the family answers', () async {
+    testWidgets('a 502 at sign-in keeps the remembered Family, retries, and applies it once the family answers', (tester) async {
       var failing = true;
       _respond = (r) async {
         if (r.url.path == '/api/family') {
@@ -718,14 +720,13 @@ void main() {
       };
       await _run(() async {
         session.signedIn('a');
-        await pumpEventQueue();
+        await tester.pump();
         expect(books.mode, BookMode.personal);
         expect(family.loaded, isFalse);
         expect(familyCalls(), 1);
 
         failing = false;
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        await pumpEventQueue();
+        await tester.pump(const Duration(milliseconds: 120));
       });
       expect(familyCalls(), 2, reason: 'one retry, then no more once the family is known');
       expect(books.mode, BookMode.family);
@@ -733,7 +734,7 @@ void main() {
       expect(prefs.getString(BookModeProvider.prefsKeyFor('a')), 'family');
     });
 
-    test('a network error keeps retrying (with the last delay) until it works', () async {
+    testWidgets('a network error keeps retrying (with the last delay) until it works', (tester) async {
       var failuresLeft = 3;
       _respond = (r) async {
         if (r.url.path == '/api/family') {
@@ -747,38 +748,35 @@ void main() {
       };
       await _run(() async {
         session.signedIn('a');
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-        await pumpEventQueue();
+        await tester.pump(const Duration(milliseconds: 250));
       });
       expect(familyCalls(), 4);
       expect(books.mode, BookMode.family);
     });
 
-    test('a 200 without a "family" field is an error, not "no family": the remembered Family is kept', () async {
+    testWidgets('a 200 without a "family" field is an error, not "no family": the remembered Family is kept', (tester) async {
       var body = <String, dynamic>{};
       _respond = (r) async => r.url.path == '/api/family' ? _json(body) : _json([]);
       await _run(() async {
         session.signedIn('a');
-        await pumpEventQueue();
+        await tester.pump();
         expect(family.loaded, isFalse);
         expect(family.error, isNotNull);
         expect(books.mode, BookMode.personal);
 
         body = _overview();
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        await pumpEventQueue();
+        await tester.pump(const Duration(milliseconds: 120));
       });
       expect(books.mode, BookMode.family);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(BookModeProvider.prefsKeyFor('a')), 'family');
     });
 
-    test('a real {"family": null} answer drops the remembered Family and does not retry', () async {
+    testWidgets('a real {"family": null} answer drops the remembered Family and does not retry', (tester) async {
       _respond = (r) async => r.url.path == '/api/family' ? _json({'family': null}) : _json([]);
       await _run(() async {
         session.signedIn('a');
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        await pumpEventQueue();
+        await tester.pump(const Duration(milliseconds: 120));
       });
       expect(family.loaded, isTrue);
       expect(family.inFamily, isFalse);
@@ -786,7 +784,7 @@ void main() {
       expect(familyCalls(), 1);
     });
 
-    test('already in Family mode, a failed refresh keeps Family', () async {
+    testWidgets('already in Family mode, a failed refresh keeps Family', (tester) async {
       var failing = false;
       _respond = (r) async {
         if (r.url.path == '/api/family') {
@@ -796,25 +794,27 @@ void main() {
       };
       await _run(() async {
         session.signedIn('a');
-        await pumpEventQueue();
+        await tester.pump();
         expect(books.mode, BookMode.family);
 
         failing = true;
         await family.refresh();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
       });
       expect(family.inFamily, isTrue);
       expect(books.mode, BookMode.family);
       expect(familyCalls(), 2, reason: 'nothing to retry: the family is still known');
     });
 
-    test('logout cancels a pending retry', () async {
+    testWidgets('logout cancels a pending retry', (tester) async {
       _respond = (r) async => r.url.path == '/api/family' ? http.Response('down', 503) : _json([]);
       await _run(() async {
         session.signedIn('a');
-        await pumpEventQueue();
+        await tester.pump();
+        expect(family.error, isNotNull, reason: 'it failed, so a retry is waiting');
+        expect(familyCalls(), 1);
         session.reset();
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        await tester.pump(const Duration(milliseconds: 120));
       });
       expect(familyCalls(), 1);
     });
