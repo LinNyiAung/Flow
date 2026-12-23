@@ -25,6 +25,27 @@ String formatMoney(num amount, Currency currency, {bool showPlus = false}) {
 /// for layouts that draw the symbol themselves.
 String formatMoneyNumber(num amount, Currency currency) => _formatFor(currency).format(amount);
 
+/// A short figure for charts, where [formatMoney] doesn't fit: "Ks936K",
+/// "Ks1.25M", "$1.5K", "฿300". The sign comes first and a minus before it, as in
+/// [formatMoney]; K, M and B mean thousand, million and billion, the same in
+/// both app languages. Below a thousand it reads as [formatMoney] does, a
+/// whole amount without its zeros.
+String formatMoneyCompact(num amount, Currency currency) {
+  final rounded = double.parse(amount.abs().toStringAsFixed(currency.decimals));
+  final String number;
+  if (rounded >= 1000) {
+    number = _compact.format(rounded);
+  } else if (rounded == rounded.truncateToDouble()) {
+    number = rounded.toStringAsFixed(0);
+  } else {
+    number = formatMoneyNumber(rounded, currency);
+  }
+  final minus = amount < 0 && rounded != 0 ? '-' : '';
+  return '$minus${currency.symbol}$number';
+}
+
+final NumberFormat _compact = NumberFormat.compact(locale: 'en_US');
+
 /// Whether [amount] reads as zero once rounded for display: to the currency's
 /// decimals (from the currency list). So a rounded-away amount shows no sign ("-Ks0",
 /// "+$0.00"), and "over by" checks can ignore an excess too small to show.

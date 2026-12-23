@@ -14,9 +14,9 @@ import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
@@ -393,18 +393,26 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                                         sections: _buildPieChartSections(categoryData, totalSpending),
                                       ),
                                     ),
-                                    Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          _compactAmount(totalSpending),
-                                          style: AppTheme.money(15, weight: FontWeight.w800, color: scheme.onSurface),
+                                    // Scaled down when needed, to stay inside
+                                    // the round hole (68 across).
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 54, maxHeight: 40),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              formatMoneyCompact(totalSpending, _selectedCurrency ?? Currency.usd),
+                                              style: AppTheme.money(15, weight: FontWeight.w800, color: scheme.onSurface),
+                                            ),
+                                            Text(
+                                              localizations.spentLabel,
+                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                                            ),
+                                          ],
                                         ),
-                                        Text(
-                                          localizations.spentLabel,
-                                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                                        ),
-                                      ],
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -490,29 +498,8 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                                       reservedSize: _timeSeriesBucket == ChartBucket.dayWithWeekday ? 40 : 30,
                                     ),
                                   ),
-                                  leftTitles: AxisTitles(
-                                    sideTitles: SideTitles(
-                                      showTitles: true,
-                                      // One label per gridline, up to a round top
-                                      // (see niceAxis), so labels never crowd.
-                                      interval: _chartAxis(timeSeriesData).interval,
-                                      getTitlesWidget: (value, meta) {
-                                        // Full "Ks936,000.00" doesn't fit the
-                                        // reserved width and wraps mid-number
-                                        // ("Ks936,00" / "0.00"). A compact,
-                                        // symbol-free label ("936K") is both
-                                        // narrower and the normal convention
-                                        // for repeated axis gridlines.
-                                        return Text(
-                                          _compactAxisLabel(value),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.visible,
-                                          style: AppTheme.money(10, weight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                                        );
-                                      },
-                                      reservedSize: 40,
-                                    ),
-                                  ),
+                                  leftTitles: moneyAxisTitles(
+                                      context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.usd),
                                   topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                                   rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                                 ),
@@ -845,11 +832,6 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   ChartAxis _chartAxis(Map<String, double> data) =>
       niceAxis(data.isEmpty ? 0 : data.values.reduce((a, b) => a > b ? a : b));
 
-  String _compactAxisLabel(double value) {
-    if (value == 0) return '0';
-    return NumberFormat.compact().format(value);
-  }
-
   List<BarChartGroupData> _buildBarChartGroups(Map<String, double> data) {
     final scheme = Theme.of(context).colorScheme;
     List<String> keys = data.keys.toList();
@@ -873,12 +855,6 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
         ],
       );
     });
-  }
-
-  String _compactAmount(double value) {
-    if (value >= 1000000) return '${(value / 1000000).toStringAsFixed(1)}M';
-    if (value >= 1000) return '${(value / 1000).toStringAsFixed(1)}K';
-    return value.toStringAsFixed(0);
   }
 
   String _getPeriodLabel() {

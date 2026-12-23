@@ -15,10 +15,10 @@ import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:provider/provider.dart';
-import 'package:intl/intl.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
@@ -417,29 +417,8 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
                                       reservedSize: _timeSeriesBucket == ChartBucket.dayWithWeekday ? 40 : 30,
                                     ),
                                   ),
-                                  leftTitles: AxisTitles(
-                                    sideTitles: SideTitles(
-                                      showTitles: true,
-                                      // One label per gridline, up to a round top
-                                      // (see niceAxis), so labels never crowd.
-                                      interval: _chartAxis(timeSeriesData).interval,
-                                      getTitlesWidget: (value, meta) {
-                                        // Full "Ks936,000.00" doesn't fit the
-                                        // reserved width and wraps mid-number
-                                        // ("Ks936,00" / "0.00"). A compact,
-                                        // symbol-free label ("936K") is both
-                                        // narrower and the normal convention
-                                        // for repeated axis gridlines.
-                                        return Text(
-                                          _compactAxisLabel(value),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.visible,
-                                          style: AppTheme.money(10, weight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                                        );
-                                      },
-                                      reservedSize: 40,
-                                    ),
-                                  ),
+                                  leftTitles: moneyAxisTitles(
+                                      context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.usd),
                                   topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                                   rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                                 ),
@@ -788,11 +767,6 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
 
   ChartAxis _chartAxis(Map<String, double> data) =>
       niceAxis(data.isEmpty ? 0 : data.values.reduce((a, b) => a > b ? a : b));
-
-  String _compactAxisLabel(double value) {
-    if (value == 0) return '0';
-    return NumberFormat.compact().format(value);
-  }
 
   List<BarChartGroupData> _buildBarChartGroups(Map<String, double> data) {
     final scheme = Theme.of(context).colorScheme;
