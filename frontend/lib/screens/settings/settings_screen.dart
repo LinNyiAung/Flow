@@ -3,19 +3,26 @@ import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/screens/settings/change_password_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/book_currency.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/app_logo.dart';
 import 'package:frontend/widgets/plan_badge.dart';
 import 'package:provider/provider.dart';
+import '../../providers/account_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/budget_provider.dart';
 import '../../providers/family_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../providers/transaction_provider.dart';
 import '../../widgets/app_drawer.dart';
 import '../../providers/notification_provider.dart';
 import 'edit_profile_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
+  /// The Accounts row (above Currency).
+  static const Key accountsRowKey = ValueKey('settings-accounts');
+
   /// The Family row (between Account and Appearance).
   static const Key familyRowKey = ValueKey('settings-family');
 
@@ -25,6 +32,37 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  @override
+  void initState() {
+    super.initState();
+    // The Accounts row names the accounts. A failed load just leaves no names.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final accounts = Provider.of<AccountProvider?>(context, listen: false);
+      if (accounts != null && !accounts.loaded && !accounts.isLoading) accounts.load();
+    });
+  }
+
+  /// A move or a balance correction made on Accounts changes what Home shows,
+  /// and Home (under this screen) can't tell: read it again, as the screens
+  /// that open Accounts or a list do on return.
+  Future<void> _openAccounts() async {
+    await Navigator.pushNamed(context, '/accounts');
+    if (!mounted) return;
+    final transactions = Provider.of<TransactionProvider?>(context, listen: false);
+    final budgets = Provider.of<BudgetProvider?>(context, listen: false);
+    final currency = bookCurrency(context, listen: false);
+    await Future.wait([
+      if (transactions != null) ...[
+        transactions.fetchTransactions(limit: 30),
+        transactions.fetchWeekSpending(),
+        transactions.fetchBalance(currency: currency),
+      ],
+      // A correction is an entry too, so budget figures can change.
+      if (budgets != null) budgets.fetchBudgets(activeOnly: true),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -233,6 +271,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                   trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
                 ),
+                const Divider(),
+                Builder(builder: (context) {
+                  final accounts = Provider.of<AccountProvider?>(context);
+                  final names = [for (final a in accounts?.activeAccounts ?? const []) a.name].join(', ');
+                  return AppListRow(
+                    key: SettingsScreen.accountsRowKey,
+                    icon: Icons.account_balance_wallet_rounded,
+                    title: localizations.accountsTitle,
+                    subtitle: names.isEmpty ? null : names,
+                    onTap: _openAccounts,
+                    trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                  );
+                }),
                 const Divider(),
                 AppListRow(
                   icon: Icons.payments_rounded,

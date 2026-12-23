@@ -635,6 +635,28 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         ),
       ),
       onLabelTap: _showMultiCurrencyBottomSheet,
+      // Says that the card opens something. Not read out: the card's own
+      // screen reader label already says "Accounts".
+      footer: opensAccounts
+          ? ExcludeSemantics(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      localizations.accountsTitle,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: scheme.onPrimaryContainer),
+                ],
+              ),
+            )
+          : null,
       stats: [
         StatTile(
           icon: Icons.arrow_upward_rounded,
