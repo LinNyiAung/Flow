@@ -19,7 +19,6 @@ import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
-import 'package:provider/provider.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';

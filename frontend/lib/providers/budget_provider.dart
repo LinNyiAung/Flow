@@ -236,9 +236,10 @@ class BudgetProvider with ChangeNotifier {
         if (identical(list, _bookBudgets) || _allows(_filter, budget)) list.insert(0, budget);
       });
       await fetchSummary(currency: currency);  // NEW: fetch summary for this currency
-      _setLoading(false);
+      if (gen == _generation) _setLoading(false);
       return true;
     } catch (e) {
+      if (gen != _generation) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;
@@ -350,9 +351,10 @@ class BudgetProvider with ChangeNotifier {
       });
 
       await fetchSummary(currency: updatedBudget.currency);  // NEW: use budget's currency
-      _setLoading(false);
+      if (gen == _generation) _setLoading(false);
       return true;
     } catch (e) {
+      if (gen != _generation) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;
@@ -381,9 +383,10 @@ class BudgetProvider with ChangeNotifier {
       _change((list) => list.removeWhere((b) => b.id == budgetId));
 
       await fetchSummary(currency: budgetCurrency);
-      _setLoading(false);
+      if (gen == _generation) _setLoading(false);
       return true;
     } catch (e) {
+      if (gen != _generation) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;

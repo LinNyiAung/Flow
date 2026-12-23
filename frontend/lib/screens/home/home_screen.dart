@@ -1098,7 +1098,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     } else if (worst != null) {
       final over = (worst.percentageUsed - 100).toStringAsFixed(0);
       final daysLeft = worst.daysLeftOn(DateTime.now());
-      headline = daysLeft >= 0
+      // On the last days the days are left out: never "1 days to go".
+      headline = daysLeft > 1
           ? localizations.budgetOverCapWithDays
               .replaceAll('{name}', worst.name)
               .replaceAll('{percent}', over)

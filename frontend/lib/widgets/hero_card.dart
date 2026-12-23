@@ -20,8 +20,9 @@ class HeroCard extends StatelessWidget {
 
   final String label;
 
-  /// The big figure, on one line: smaller when it is wider than the card. Null for an empty state: then [supporting] (e.g. "No
-  /// budgets yet") becomes the main line instead of a bare "0".
+  /// The big figure, on one line: smaller when it is wider than the card.
+  /// Null for an empty state: then [supporting] (e.g. "No budgets yet")
+  /// becomes the main line instead of a bare "0".
   final String? value;
   final Widget? labelTrailing;
   final String? supporting;

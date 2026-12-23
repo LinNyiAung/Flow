@@ -9,8 +9,8 @@ import 'package:frontend/widgets/money_axis.dart';
 
 /// The names under the bars of a chart inside a card, at the person's text
 /// size: the row is as high as they need, and where neighbours would run into
-/// each other only every second (third…) bar is named, counted from the last:
-/// the newest is always named.
+/// each other only every second (third…) bar is named, counted from the last,
+/// which is always named.
 class BarLabels {
   BarLabels(this._context, this.labels, {required this.normalHeight})
       : _style = TextStyle(fontSize: 10, color: Theme.of(_context).colorScheme.onSurfaceVariant);

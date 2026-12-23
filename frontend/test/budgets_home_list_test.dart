@@ -34,12 +34,14 @@ String _day(DateTime d) => d.toIso8601String().substring(0, 10);
 
 /// A budget of 100 as the server sends it: one over its limit is `exceeded`
 /// while it runs, and `is_active` says only whether today is one of its days.
-Map<String, dynamic> _budget(String name, String currency, {double spent = 10, BudgetStatus? status}) {
+/// A running one ends in [daysLeft] days.
+Map<String, dynamic> _budget(String name, String currency,
+    {double spent = 10, BudgetStatus? status, int daysLeft = 20}) {
   status ??= spent > 100 ? BudgetStatus.exceeded : BudgetStatus.active;
   final running = status == BudgetStatus.active || status == BudgetStatus.exceeded;
   final now = DateTime.now();
   final start = now.add(Duration(
-      days: switch (status) { BudgetStatus.completed => -60, BudgetStatus.upcoming => 10, _ => -5 }));
+      days: switch (status) { BudgetStatus.completed => -60, BudgetStatus.upcoming => 10, _ => daysLeft - 25 }));
   return {
     'id': name,
     'book_id': 'u1',
@@ -280,6 +282,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<BudgetDetailScreen>(find.byType(BudgetDetailScreen)).budget.name, 'Food');
     });
+
+    for (final daysLeft in [0, 1]) {
+      testWidgets('over its limit with $daysLeft day(s) left: the insight leaves the days out', (tester) async {
+        _stored = [_budget('Food', 'mmk', spent: 130, daysLeft: daysLeft)];
+        await _pump(tester);
+        expect(find.text('Food is 30% over its cap.'), findsOneWidget);
+        expect(find.textContaining('days to go'), findsNothing);
+      });
+    }
 
     testWidgets('a budget with one category over its limit is still shown', (tester) async {
       _stored = [_budget('Food', 'mmk', spent: 40, status: BudgetStatus.exceeded)];
@@ -669,6 +680,22 @@ void main() {
       await creating;
       expect(budgets.budgets, isEmpty);
       expect(budgets.activeBudgets, isEmpty);
+    });
+
+    test('a change that fails after another person signed in does not touch what they see', () async {
+      final made = _holdPost = Completer<void>();
+      final creating = create('Second trip', Currency.usd);
+      await pumpEventQueue();
+      budgets.reset();
+      final theirs = _holdNext(_active);
+      final reading = budgets.reload();
+      made.completeError('down');
+      await creating;
+      expect(budgets.error, isNull);
+      expect(budgets.isLoading, isTrue, reason: 'their own read is still on its way');
+      theirs.complete();
+      await reading;
+      expect(budgets.isLoading, isFalse);
     });
 
     testWidgets('a budget deleted from its details while Home is still being read stays away', (tester) async {
