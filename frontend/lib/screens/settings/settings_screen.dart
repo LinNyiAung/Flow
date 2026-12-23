@@ -190,14 +190,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 color: authProvider.isPaid ? scheme.onTertiaryContainer : scheme.primary,
                               ),
                               const SizedBox(width: 5),
-                              Text(
-                                authProvider.isTrial
-                                    ? localizations.planTrialActive(localizations.planName(authProvider.plan))
-                                    : localizations.planNameLabel(localizations.planName(authProvider.plan)),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: authProvider.isPaid ? scheme.onTertiaryContainer : scheme.primary,
+                              // Wraps in the pill when the phone is narrow or the text large.
+                              Flexible(
+                                child: Text(
+                                  authProvider.isTrial
+                                      ? localizations.planTrialActive(localizations.planName(authProvider.plan))
+                                      : localizations.planNameLabel(localizations.planName(authProvider.plan)),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: authProvider.isPaid ? scheme.onTertiaryContainer : scheme.primary,
+                                  ),
                                 ),
                               ),
                             ],
@@ -417,10 +420,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           const SizedBox(height: 32),
 
-          // Logout Button
-          SizedBox(
-            width: double.infinity,
-            height: 52,
+          // Logout Button (higher when large text needs it)
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 52),
             child: OutlinedButton.icon(
               onPressed: () => _showLogoutDialog(context),
               icon: Icon(Icons.logout_rounded, color: scheme.error),
@@ -469,11 +471,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        // Large text on a small phone is higher than the screen.
+        scrollable: true,
         title: Row(
           children: [
             const AppLogo(size: 40),
             const SizedBox(width: 12),
-            Text(localizations.toePwar),
+            Flexible(child: Text(localizations.toePwar)),
           ],
         ),
         content: Column(

@@ -5,24 +5,33 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/money.dart';
 
+/// The size [text] is drawn at in a chart inside a card, at the person's text
+/// size.
+Size chartTextSize(BuildContext context, String text, TextStyle style) {
+  // What a Text inside the card draws with.
+  var drawn = Theme.of(context).textTheme.bodyMedium!.merge(style);
+  if (MediaQuery.boldTextOf(context)) drawn = drawn.copyWith(fontWeight: FontWeight.bold);
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: drawn),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final size = painter.size;
+  painter.dispose();
+  return size;
+}
+
 /// The value axis of a money bar chart inside a card: one short figure with
 /// the currency's sign per gridline ("Ks936K"), as wide as the longest of
 /// them needs at the person's text size, so none wraps or reaches the bars.
 AxisTitles moneyAxisTitles(BuildContext context, ChartAxis axis, Currency currency) {
-  final theme = Theme.of(context);
-  final style = AppTheme.money(10, weight: FontWeight.w600, color: theme.colorScheme.onSurfaceVariant);
-  // What a Text inside the card draws with, for measuring.
-  var drawn = theme.textTheme.bodyMedium!.merge(style);
-  if (MediaQuery.boldTextOf(context)) drawn = drawn.copyWith(fontWeight: FontWeight.bold);
-  final painter = TextPainter(textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context));
+  final style = AppTheme.money(10, weight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurfaceVariant);
   var widest = 0.0;
   final steps = (axis.maxY / axis.interval).round();
   for (var i = 0; i <= steps; i++) {
-    painter.text = TextSpan(text: formatMoneyCompact(i * axis.interval, currency), style: drawn);
-    painter.layout();
-    if (painter.width > widest) widest = painter.width;
+    final width = chartTextSize(context, formatMoneyCompact(i * axis.interval, currency), style).width;
+    if (width > widest) widest = width;
   }
-  painter.dispose();
 
   return AxisTitles(
     sideTitles: SideTitles(

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/chart_buckets.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_locale.dart';
+import 'package:frontend/widgets/bar_labels.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/notification_provider.dart';
@@ -230,6 +233,14 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
     final totalSpending = _totalSpending;
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final barLabels = BarLabels(
+      context,
+      [
+        for (final key in timeSeriesData.keys)
+          ChartBuckets.axisLabel(key, _timeSeriesBucket, locale: dateLocaleOf(context))
+      ],
+      normalHeight: _timeSeriesBucket == ChartBucket.dayWithWeekday ? 40 : 30,
+    );
 
     return Scaffold(
       key: _scaffoldKey,
@@ -243,16 +254,20 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Consumer<NotificationProvider>(
-              builder: (context, notificationProvider, child) {
-                return IconButton(
+          Consumer<NotificationProvider>(
+            builder: (context, notificationProvider, child) {
+              final unread = notificationProvider.unreadCount;
+              // The count grows to the right with the text size: that much
+              // more room (two characters) keeps it on the screen.
+              final growth = unread > 0 ? 2 * (MediaQuery.textScalerOf(context).scale(11) - 11) : 0.0;
+              return Padding(
+                padding: EdgeInsets.only(right: 8 + math.max(0, growth)),
+                child: IconButton(
                   icon: Badge(
                     backgroundColor: Theme.of(context).colorScheme.primary,
                     textColor: Colors.white,
-                    isLabelVisible: notificationProvider.unreadCount > 0,
-                    label: Text(notificationProvider.unreadCount > 9 ? '9+' : '${notificationProvider.unreadCount}'),
+                    isLabelVisible: unread > 0,
+                    label: Text(unread > 9 ? '9+' : '$unread'),
                     child: const Icon(Icons.notifications_rounded),
                   ),
                   onPressed: () {
@@ -260,9 +275,9 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                       notificationProvider.fetchUnreadCount();
                     });
                   },
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -332,22 +347,23 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  localizations.spendingByCategory,
-                                  style: Theme.of(context).textTheme.titleMedium,
-                                  overflow: TextOverflow.ellipsis,
+                          // The period goes under the title when both don't
+                          // fit on a line.
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(localizations.spendingByCategory, style: Theme.of(context).textTheme.titleMedium),
+                                Text(
+                                  _getPeriodLabel(),
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _accentColor(context)),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                _getPeriodLabel(),
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _accentColor(context)),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 18),
                           // Legend beside the donut when there's room for
@@ -447,10 +463,12 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                           Text(_getBarChartTitle(), style: Theme.of(context).textTheme.titleMedium),
                           const SizedBox(height: 16),
                           SizedBox(
-                            height: 220,
+                            // Names higher than usual don't cost the bars any height.
+                            height: 220 + barLabels.height - barLabels.normalHeight,
                             child: LayoutBuilder(builder: (context, constraints) {
                               final leftTitles = moneyAxisTitles(
                                   context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.usd);
+                              final plotWidth = constraints.maxWidth - leftTitles.sideTitles.reservedSize;
                               return BarChart(
                                 swapAnimationDuration: Duration.zero,
                                 BarChartData(
@@ -468,39 +486,19 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                                         _touchedBarIndex = barTouchResponse.spot!.touchedBarGroupIndex;
                                       });
                                     },
-                                    touchTooltipData: BarTouchTooltipData(
-                                      getTooltipColor: (group) => scheme.primary,
-                                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                                        final label = ChartBuckets.tooltipLabel(timeSeriesData.keys.toList()[group.x.toInt()], _timeSeriesBucket, locale: dateLocaleOf(context));
-                                        return BarTooltipItem(
-                                          '$label\n${formatMoney(rod.toY, _selectedCurrency ?? Currency.usd)}',
-                                          AppTheme.money(12, weight: FontWeight.w700, color: scheme.onPrimary),
-                                        );
-                                      },
+                                    touchTooltipData: barBubble(
+                                      context,
+                                      chartWidth: constraints.maxWidth,
+                                      values: timeSeriesData.values,
+                                      currency: _selectedCurrency ?? Currency.usd,
+                                      nameOf: (bar) => ChartBuckets.tooltipLabel(
+                                          timeSeriesData.keys.elementAt(bar), _timeSeriesBucket,
+                                          locale: dateLocaleOf(context)),
                                     ),
                                   ),
                                   titlesData: FlTitlesData(
                                     show: true,
-                                    bottomTitles: AxisTitles(
-                                      sideTitles: SideTitles(
-                                        showTitles: true,
-                                        getTitlesWidget: (value, meta) {
-                                          final keys = timeSeriesData.keys.toList();
-                                          if (value.toInt() >= 0 && value.toInt() < keys.length) {
-                                            return Padding(
-                                              padding: const EdgeInsets.only(top: 8.0),
-                                              child: Text(
-                                                ChartBuckets.axisLabel(keys[value.toInt()], _timeSeriesBucket, locale: dateLocaleOf(context)),
-                                                style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
-                                                textAlign: TextAlign.center,
-                                              ),
-                                            );
-                                          }
-                                          return const Text('');
-                                        },
-                                        reservedSize: _timeSeriesBucket == ChartBucket.dayWithWeekday ? 40 : 30,
-                                      ),
-                                    ),
+                                    bottomTitles: barLabels.titles(plotWidth),
                                     leftTitles: leftTitles,
                                     topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                                     rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -523,8 +521,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                                     },
                                   ),
                                   borderData: FlBorderData(show: false),
-                                  barGroups: _buildBarChartGroups(
-                                      timeSeriesData, constraints.maxWidth - leftTitles.sideTitles.reservedSize),
+                                  barGroups: _buildBarChartGroups(timeSeriesData, plotWidth),
                                 ),
                               );
                             }),
@@ -658,26 +655,29 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
 
     showAppBottomSheet<void>(
       context: context,
-      builder: (sheetContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(localizations.currency, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          for (final currency in CurrencyDirectory.all)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}'),
-              trailing: _selectedCurrency == currency
-                  ? Icon(Icons.check_circle_rounded, color: scheme.primary)
-                  : null,
-              onTap: () {
-                setState(() => _selectedCurrency = currency);
-                Navigator.pop(sheetContext);
-                _loadTransactions();
-              },
-            ),
-        ],
+      // Scrolls when large text or a long list is higher than the screen.
+      builder: (sheetContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(localizations.currency, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            for (final currency in CurrencyDirectory.all)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}'),
+                trailing: _selectedCurrency == currency
+                    ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                    : null,
+                onTap: () {
+                  setState(() => _selectedCurrency = currency);
+                  Navigator.pop(sheetContext);
+                  _loadTransactions();
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
