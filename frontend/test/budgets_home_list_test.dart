@@ -32,9 +32,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 String _day(DateTime d) => d.toIso8601String().substring(0, 10);
 
-Map<String, dynamic> _budget(String name, String currency, {double spent = 10, bool running = true}) {
+/// A budget of 100 as the server sends it: one over its limit is `exceeded`
+/// while it runs, and `is_active` says only whether today is one of its days.
+Map<String, dynamic> _budget(String name, String currency, {double spent = 10, BudgetStatus? status}) {
+  status ??= spent > 100 ? BudgetStatus.exceeded : BudgetStatus.active;
+  final running = status == BudgetStatus.active || status == BudgetStatus.exceeded;
   final now = DateTime.now();
-  final start = running ? now.subtract(const Duration(days: 5)) : now.subtract(const Duration(days: 60));
+  final start = now.add(Duration(
+      days: switch (status) { BudgetStatus.completed => -60, BudgetStatus.upcoming => 10, _ => -5 }));
   return {
     'id': name,
     'book_id': 'u1',
@@ -47,7 +52,7 @@ Map<String, dynamic> _budget(String name, String currency, {double spent = 10, b
     'total_spent': spent,
     'remaining_budget': 100 - spent,
     'percentage_used': spent,
-    'status': running ? 'active' : 'completed',
+    'status': status.name,
     'is_active': running,
     'created_at': now.toIso8601String(),
     'updated_at': now.toIso8601String(),
@@ -216,7 +221,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
     ApiService.httpClientOverride = _mock;
-    _stored = [_budget('Food', 'mmk'), _budget('Trip', 'usd'), _budget('Old', 'usd', running: false)];
+    _stored = [_budget('Food', 'mmk'), _budget('Trip', 'usd'), _budget('Old', 'usd', status: BudgetStatus.completed)];
     _reads.clear();
     _gates.clear();
     _offline = false;
@@ -246,6 +251,55 @@ void main() {
       await tester.pumpAndSettle();
       await _back(tester);
       expect(find.textContaining('Food', skipOffstage: false), findsNWidgets(2));
+    });
+
+    testWidgets('a budget over its limit comes first and gives the insight, which opens its details', (tester) async {
+      _stored = [
+        _budget('Rent', 'mmk', spent: 90),
+        _budget('Trip', 'usd', spent: 40),
+        _budget('Food', 'mmk', spent: 130),
+      ];
+      await _pump(tester);
+      _expectHome(shows: ['Food', 'Rent'], not: ['Trip']);
+      expect(tester.getTopLeft(_on(HomeScreen, 'Food')).dy, lessThan(tester.getTopLeft(_on(HomeScreen, 'Rent')).dy));
+      expect(find.text('130%'), findsOneWidget);
+      expect(find.textContaining('20 days remaining'), findsNWidgets(2));
+
+      final insight = find.text('Food is 30% over its cap with 20 days to go.');
+      expect(insight, findsOneWidget);
+      await tester.tap(insight);
+      await tester.pumpAndSettle();
+      expect(tester.widget<BudgetDetailScreen>(find.byType(BudgetDetailScreen)).budget.name, 'Food');
+    });
+
+    testWidgets('a budget with one category over its limit is still shown', (tester) async {
+      _stored = [_budget('Food', 'mmk', spent: 40, status: BudgetStatus.exceeded)];
+      await _pump(tester);
+      _expectHome(shows: ['Food']);
+      expect(find.textContaining('over its cap'), findsNothing, reason: 'its total is within the limit');
+    });
+
+    testWidgets('less than half a percent over: no insight about "0%"', (tester) async {
+      _stored = [_budget('Food', 'mmk', spent: 100.4)];
+      await _pump(tester);
+      _expectHome(shows: ['Food']);
+      expect(find.textContaining('over its cap'), findsNothing);
+    });
+
+    testWidgets('a budget that has not begun or has ended is never shown, over its limit or not', (tester) async {
+      _stored = [
+        _budget('Food', 'mmk'),
+        _budget('Soon', 'usd', status: BudgetStatus.upcoming),
+        _budget('Old', 'usd', spent: 130, status: BudgetStatus.completed),
+      ];
+      await _pump(tester);
+      await _open(tester, '/budgets');
+      await _choose(tester, _l.filterChipAll); // its answer has them all
+      await tester.pumpAndSettle();
+      _expectPage(shows: ['Food', 'Soon', 'Old']);
+      await _back(tester);
+      _expectHome(shows: ['Food'], not: ['Soon', 'Old']);
+      expect(find.textContaining('over its cap'), findsNothing);
     });
 
     testWidgets('a filtered answer landing after the page is closed changes nothing', (tester) async {

@@ -130,6 +130,10 @@ class Budget {
   /// first and the last day), so they are compared with the local now.
   bool get isUpcoming => DateTime.now().isBefore(startDate);
 
+  /// Whether the budget runs today, within its limits or over them: the
+  /// server says `exceeded` for a running budget that is over.
+  bool get isRunning => isActive && (status == BudgetStatus.active || status == BudgetStatus.exceeded);
+
   /// The first moment after the budget: it runs through the whole of its
   /// last day, [endDate].
   DateTime get endsAt => DateTime(endDate.year, endDate.month, endDate.day + 1);
@@ -147,10 +151,7 @@ class Budget {
   /// Budgets whose window already ended never count.
   bool countsTowardHealthScore(DateTime now) {
     if (!isActive || hasEndedAt(now)) return false;
-    if (status == BudgetStatus.active || status == BudgetStatus.exceeded) {
-      return true;
-    }
-    return !now.isBefore(startDate);
+    return isRunning || !now.isBefore(startDate);
   }
 
   bool get isAutoCreated => parentBudgetId != null;

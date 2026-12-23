@@ -109,11 +109,9 @@ class BudgetProvider with ChangeNotifier {
   bool get errorReported => _errorReported;
   MultiCurrencyBudgetSummary? get multiCurrencySummary => _multiCurrencySummary;
 
-  /// Every active budget of the book, for Home: never narrowed by the Budgets
-  /// screen's chips.
-  List<Budget> get activeBudgets => _bookBudgets
-      .where((b) => b.isActive && b.status == BudgetStatus.active)
-      .toList();
+  /// Every budget of the book that runs today, also one over its limit, for
+  /// Home: never narrowed by the Budgets screen's chips.
+  List<Budget> get activeBudgets => _bookBudgets.where((b) => b.isRunning).toList();
 
   void _setLoading(bool loading) {
     _isLoading = loading;

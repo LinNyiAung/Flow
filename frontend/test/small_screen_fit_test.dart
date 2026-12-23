@@ -12,10 +12,17 @@ import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/budget_provider.dart';
+import 'package:frontend/providers/chat_provider.dart';
+import 'package:frontend/providers/goal_provider.dart';
+import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
+import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/theme_provider.dart';
+import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
+import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/settings/settings_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -26,8 +33,8 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Settings and the two analytics screens on narrow phones and with large
-/// text: nothing overflows, no text is squeezed or pushed off the screen, and
+/// Settings, the two analytics screens and Home's budgets on narrow phones and
+/// with large text: nothing overflows, no text is squeezed or pushed off the screen, and
 /// no money figure is cut.
 ///
 /// English is drawn in the test font, whose letters are all as wide as they
@@ -72,8 +79,35 @@ class _Auth extends AuthProvider {
   Currency get defaultCurrency => Currency.mmk;
 }
 
-final _accounts = MockClient((request) async => http.Response(
-      jsonEncode({
+/// A budget over its limit and one near it.
+List<Map<String, dynamic>> _budgets() {
+  final now = DateTime.now();
+  String day(int fromToday) => now.add(Duration(days: fromToday)).toIso8601String().substring(0, 10);
+  return [
+    for (final (name, spent) in [('Food and daily living at home', 13456789.0), ('ကားခနှင့် ဆီဖိုး', 9876543.0)])
+      {
+        'id': name,
+        'book_id': 'u1',
+        'name': name,
+        'period': 'monthly',
+        'start_date': day(-5),
+        'end_date': day(20),
+        'category_budgets': [],
+        'total_budget': 10000000,
+        'total_spent': spent,
+        'remaining_budget': 10000000 - spent,
+        'percentage_used': spent / 100000,
+        'status': spent > 10000000 ? 'exceeded' : 'active',
+        'is_active': true,
+        'created_at': now.toIso8601String(),
+        'updated_at': now.toIso8601String(),
+        'currency': 'mmk',
+      }
+  ];
+}
+
+final _server = MockClient((request) async => http.Response(
+      jsonEncode(request.url.path == '/api/budgets' ? _budgets() : {
         'accounts': [
           for (final (i, name) in ['Cash at home', 'KBZPay', 'Savings at the bank', 'WavePay'].indexed)
             {
@@ -172,6 +206,12 @@ Future<void> _show(
         ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
         ChangeNotifierProvider<NotificationProvider>(create: (_) => _FakeNotifications()),
         ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
+        ChangeNotifierProvider<TransactionProvider>(create: (_) => TransactionProvider()),
+        ChangeNotifierProvider<BudgetProvider>(create: (_) => BudgetProvider()),
+        ChangeNotifierProvider<GoalProvider>(create: (_) => GoalProvider()),
+        ChangeNotifierProvider<ChatProvider>(create: (_) => ChatProvider()),
+        ChangeNotifierProvider<InsightProvider>(create: (_) => InsightProvider()),
+        ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
       ],
       child: MaterialApp(
         locale: Locale(language),
@@ -344,7 +384,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
-    ApiService.httpClientOverride = _accounts;
+    ApiService.httpClientOverride = _server;
     _problems.clear();
     _collecting = true;
   });
@@ -394,6 +434,15 @@ void main() {
             await tester.tap(find.text(l.dialogCancel));
             await tester.pumpAndSettle();
             expect(find.byType(BottomSheet), findsNothing);
+          });
+          _expectNoProblems();
+        });
+
+        testWidgets("Home's budgets, one over its limit ($at)", (tester) async {
+          await _show(tester, const HomeScreen(), phone: phone, scale: scale, language: language, then: () async {
+            await _lookThrough(tester);
+            final name = _budgets().first['name'] as String;
+            expect(find.textContaining(name, skipOffstage: false), findsNWidgets(2), reason: 'the preview and the insight');
           });
           _expectNoProblems();
         });
