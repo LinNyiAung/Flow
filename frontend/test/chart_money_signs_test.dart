@@ -50,8 +50,55 @@ Future<List<Transaction>> Function({
       ),
     ];
 
+/// One entry in each month of last year: twelve bars.
+Future<List<Transaction>> Function({
+  int limit,
+  int skip,
+  TransactionType? type,
+  DateTime? startDate,
+  DateTime? endDate,
+  Currency? currency,
+}) _yearLoader(double amount) => ({limit = 50, skip = 0, type, startDate, endDate, currency}) async => [
+      for (var month = 1; month <= 12; month++)
+        Transaction(
+          id: 't$month',
+          bookId: 'u1',
+          type: type!,
+          mainCategory: 'Food',
+          subCategory: 'Other',
+          date: DateTime(_now.year - 1, month, 1, 12),
+          amount: amount,
+          currency: currency!,
+          createdAt: _now,
+          updatedAt: _now,
+        ),
+    ];
+
+/// The space fl_chart leaves between neighbouring bars (`spaceAround`).
+double _barGap(WidgetTester tester) {
+  final data = tester.widget<BarChart>(find.byType(BarChart)).data;
+  final plot = tester.getSize(find.byType(BarChart)).width - data.titlesData.leftTitles.sideTitles.reservedSize;
+  final bars = data.barGroups.fold(0.0, (sum, group) => sum + group.barRods.single.width);
+  return (plot - bars) / data.barGroups.length;
+}
+
+List<double> _barWidths(WidgetTester tester) => [
+      for (final group in tester.widget<BarChart>(find.byType(BarChart)).data.barGroups) group.barRods.single.width
+    ];
+
+/// Holds a finger on the first bar (all twelve are as tall as each other).
+Future<TestGesture> _touchFirstBar(WidgetTester tester) async {
+  final rect = tester.getRect(find.byType(BarChart));
+  final left = rect.left +
+      tester.widget<BarChart>(find.byType(BarChart)).data.titlesData.leftTitles.sideTitles.reservedSize;
+  final gesture = await tester.startGesture(Offset(left + (rect.right - left) / 24, rect.center.dy));
+  await tester.pump(const Duration(milliseconds: 200));
+  return gesture;
+}
+
 Future<void> _pump(
   WidgetTester tester, {
+  bool wholeYear = false,
   required bool outflow,
   required Currency currency,
   required double amount,
@@ -87,8 +134,8 @@ Future<void> _pump(
         ],
         supportedLocales: const [Locale('en'), Locale('my')],
         home: outflow
-            ? OutflowAnalyticsScreen(transactionLoader: _loader(amount))
-            : InflowAnalyticsScreen(transactionLoader: _loader(amount)),
+            ? OutflowAnalyticsScreen(transactionLoader: (wholeYear ? _yearLoader : _loader)(amount))
+            : InflowAnalyticsScreen(transactionLoader: (wholeYear ? _yearLoader : _loader)(amount)),
       ),
     ));
     await tester.pumpAndSettle();
@@ -146,6 +193,34 @@ void _expectInRing(WidgetTester tester, String figure) {
 }
 
 void main() {
+  for (final outflow in [true, false]) {
+    final screen = outflow ? 'Outflow' : 'Inflow';
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('$screen, twelve months at 320 dp, text x$scale: the bars stay apart, touched too', (tester) async {
+        await _pump(tester,
+            outflow: outflow, currency: Currency.mmk, amount: 1250000, width: 320, scale: scale, wholeYear: true);
+        expect(find.text('Ks1M'), findsOneWidget);
+        expect(_barWidths(tester), hasLength(12));
+        expect(_barGap(tester), greaterThanOrEqualTo(2));
+        final untouched = _barWidths(tester).first;
+        final gesture = await _touchFirstBar(tester);
+        expect(_barWidths(tester).first, untouched + 2);
+        expect(_barGap(tester), greaterThanOrEqualTo(2));
+        await gesture.up();
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('$screen, twelve months at 400 dp: the bars are 16 wide, 18 when touched', (tester) async {
+      await _pump(tester, outflow: outflow, currency: Currency.mmk, amount: 1250000, width: 400, wholeYear: true);
+      expect(_barWidths(tester), List.filled(12, 16.0));
+      final gesture = await _touchFirstBar(tester);
+      expect(_barWidths(tester), [18.0, ...List.filled(11, 16.0)]);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  }
+
   for (final outflow in [true, false]) {
     final screen = outflow ? 'Outflow' : 'Inflow';
     for (final (currency, sign, amount, figure, top) in [

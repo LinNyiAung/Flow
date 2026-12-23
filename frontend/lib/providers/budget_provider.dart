@@ -15,6 +15,9 @@ class BudgetProvider with ChangeNotifier {
   /// Bumped on [reset]; responses for an older session are discarded.
   int _generation = 0;
 
+  /// The filter each open Budgets screen shows, the last one read last.
+  final Map<Object, ({bool activeOnly, Currency? currency})> _views = {};
+
   /// Clears all per-user state (called on logout / user switch).
   void reset() {
     _generation++;
@@ -25,7 +28,24 @@ class BudgetProvider with ChangeNotifier {
     _isLoading = false;
     _error = null;
     _planLimit = null;
+    _views.clear();
     notifyListeners();
+  }
+
+  /// [screen] lists the budgets with this filter, until [closeView].
+  void showView(Object screen, {required bool activeOnly, Currency? currency}) {
+    _views.remove(screen);
+    _views[screen] = (activeOnly: activeOnly, currency: currency);
+  }
+
+  void closeView(Object screen) => _views.remove(screen);
+
+  /// Reads the list again for a screen that changed budget figures elsewhere:
+  /// with the filter of the open Budgets screen, so the list still matches its
+  /// chips; the active budgets when none is open.
+  Future<void> reload() {
+    final view = _views.isEmpty ? null : _views.values.last;
+    return fetchBudgets(activeOnly: view?.activeOnly ?? true, currency: view?.currency);
   }
 
   /// Set when the last AI suggestion request was refused by the plan (locked,

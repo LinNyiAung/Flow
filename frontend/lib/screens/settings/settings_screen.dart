@@ -60,7 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         transactions.fetchBalance(currency: currency),
       ],
       // A correction is an entry too, so budget figures can change.
-      if (budgets != null) budgets.fetchBudgets(activeOnly: true),
+      if (budgets != null) budgets.reload(),
     ]);
   }
 

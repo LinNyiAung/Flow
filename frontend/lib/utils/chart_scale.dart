@@ -18,3 +18,11 @@ ChartAxis niceAxis(double peak, {int targetIntervals = 4}) {
   final maxY = (peak * 1.05 / interval).ceil() * interval;
   return (maxY: maxY, interval: interval);
 }
+
+/// The width of each of [count] bars spread evenly (`spaceAround`) over a plot
+/// [plotWidth] wide: 16, or 18 for the touched one, and narrower only where
+/// neighbours would otherwise touch or overlap (a narrow phone, large text).
+double barWidth(double plotWidth, int count, {required bool touched}) {
+  final normal = math.max(1.0, math.min(16.0, plotWidth / count - 3));
+  return touched ? normal + 2 : normal;
+}
