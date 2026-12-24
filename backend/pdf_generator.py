@@ -12,10 +12,40 @@ from xml.sax.saxutils import escape as _xml_escape
 import currency_list
 from report_models import FinancialReport
 
+ACCOUNT_KIND_NAMES = {"cash": "Cash", "mobile_wallet": "Mobile wallet", "bank": "Bank account",
+                      "other": "Other account"}
+
 
 def _p(text) -> str:
     """Escape user-supplied text for ReportLab Paragraph mini-markup (&, <, >)."""
     return _xml_escape("" if text is None else str(text))
+
+
+def _account_labels(accounts) -> list:
+    """What the table calls each account. The font has no Myanmar letters, so a name outside cp1252 is printed as the
+    account's kind, numbered when that label would otherwise stand for two accounts."""
+    names = []
+    for account in accounts:
+        name = "".join(ch for ch in " ".join(account.name.split()) if ch.isprintable())
+        try:
+            name.encode("cp1252")
+        except UnicodeEncodeError:
+            name = ""
+        names.append(name)
+    fallbacks = [ACCOUNT_KIND_NAMES.get(a.kind, "Other account") for a, name in zip(accounts, names) if not name]
+    taken = {name.lower() for name in names if name}
+    labels = []
+    for account, name in zip(accounts, names):
+        if not name:
+            kind = ACCOUNT_KIND_NAMES.get(account.kind, "Other account")
+            name, number = kind, 0
+            if fallbacks.count(kind) > 1 or kind.lower() in taken:
+                while name == kind or name.lower() in taken:
+                    number += 1
+                    name = f"{kind} {number}"
+            taken.add(name.lower())
+        labels.append(name)
+    return labels
 
 
 def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: tzinfo,
@@ -239,6 +269,48 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         elements.append(expense_table)
         elements.append(Spacer(1, 0.3*inch))
     
+    # By Account
+    if len(report.by_account) >= 2:
+        elements.append(Paragraph("By Account", heading_style))
+        name_style = ParagraphStyle('AccountName', parent=normal_style, fontSize=8, leading=10)
+        account_data = [['Account', 'Money in', 'Spent', 'Moved in', 'Moved out', 'End balance']]
+        for label, row in zip(_account_labels(report.by_account), report.by_account):
+            account_data.append([
+                Paragraph(_p(label), name_style),
+                money(row.income),
+                money(row.spending),
+                money(row.moved_in),
+                money(row.moved_out + row.paid_for_family),
+                money(row.end_balance)
+            ])
+
+        account_table = Table(account_data, colWidths=[1.45*inch] + [1.1*inch] * 5, repeatRows=1)
+        account_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#667eea')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 9),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#E8EAF6')),
+            ('GRID', (0, 0), (-1, -1), 1, colors.grey),
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        elements.append(account_table)
+
+        notes = []
+        if any(row.paid_for_family for row in report.by_account):
+            notes.append("Moved out includes what was paid for the family.")
+        if any(row.moved_in or row.moved_out or row.paid_for_family for row in report.by_account):
+            notes.append("Moving money between accounts is not income or spending.")
+        if notes:
+            elements.append(Spacer(1, 0.08*inch))
+            elements.append(Paragraph(" ".join(notes), name_style))
+        elements.append(Spacer(1, 0.3*inch))
+
     # Goals Progress
     if report.goals:
         goals_heading = Paragraph("Financial Goals Progress", heading_style)

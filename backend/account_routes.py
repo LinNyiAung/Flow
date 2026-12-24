@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from accounts import service
 from models import CurrencyCode, FiniteAmount
 from transaction_routes import _entry_people, _transaction_response
+from tz_utils import CalendarDate
 from utils import get_current_user
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
@@ -87,6 +88,15 @@ async def set_balance(body: BalanceSet, background_tasks: BackgroundTasks, accou
     if entry is not None:
         correction = _transaction_response(entry, await _entry_people(book, [entry])).model_dump(mode="json")
     return {"account": account, "correction": correction}
+
+
+@router.get("/{account_id}/analysis")
+async def account_analysis(account_id: str = AccountId, start_date: Optional[CalendarDate] = None,
+                           end_date: Optional[CalendarDate] = None,
+                           user: dict = Depends(get_current_user)) -> Dict[str, Any]:
+    """Income, spending, moves and balances of one of the caller's own accounts over the dates (both inclusive; neither
+    given: the current month). Not gated by plan."""
+    return await service.analysis(user, account_id, start_date, end_date)
 
 
 @router.get("/{account_id}/history")

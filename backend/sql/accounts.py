@@ -8,11 +8,11 @@ account in that currency, else the first by position, else a new "Cash" account;
 made here are race-safe: the insert does nothing on a unique-index conflict and the row is selected again.
 """
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import case, delete, exists, func, insert, select, text, tuple_, update
+from sqlalchemy import Date, case, cast, delete, exists, func, insert, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 import currency_list
@@ -113,6 +113,43 @@ async def account_balance(account_id: str) -> Decimal:
 
 async def has_entries(account_id: str) -> bool:
     return bool(await fetch_value(select(exists().where(t.c.account_id == account_id))))
+
+
+# ------------------------------------------------------------------ figures of a period
+async def period_figures(book_id: str, start: datetime, end: datetime) -> Dict[str, Dict[str, Any]]:
+    """{account id: figures of the inclusive naive window} for every account of the book, in one grouped query:
+    start_balance, income, spending, moved_in, moved_out, paid_for_family, end_balance (Decimal), income_count,
+    spending_count. Move legs are never income or spending; an outgoing family_payment leg is paid_for_family."""
+    inside = t.c.date.between(start, end)
+    entry, leg = inside & t.c.move_id.is_(None), inside & t.c.move_id.is_not(None)
+    money_in, money_out = t.c.type == "inflow", t.c.type == "outflow"
+    family_bill = func.coalesce(money_moves.c.kind, "") == "family_payment"
+
+    def total(condition, value=t.c.amount):
+        return func.coalesce(func.sum(value).filter(condition), 0)
+
+    stmt = (select(a.c.id.label("id"),
+                   (a.c.opening_balance + total(t.c.date < start, _signed())).label("start_balance"),
+                   total(entry & money_in).label("income"),
+                   total(entry & money_out).label("spending"),
+                   total(leg & money_in).label("moved_in"),
+                   total(leg & money_out & ~family_bill).label("moved_out"),
+                   total(leg & money_out & family_bill).label("paid_for_family"),
+                   (a.c.opening_balance + total(t.c.date <= end, _signed())).label("end_balance"),
+                   func.count(t.c.id).filter(entry & money_in).label("income_count"),
+                   func.count(t.c.id).filter(entry & money_out).label("spending_count"))
+            .select_from(a.outerjoin(t, t.c.account_id == a.c.id)
+                         .outerjoin(money_moves, money_moves.c.id == t.c.move_id))
+            .where(a.c.book_id == book_id).group_by(a.c.id))
+    return {row["id"]: {k: v for k, v in row.items() if k != "id"} for row in await fetch_all(stmt)}
+
+
+async def daily_changes(account_id: str, start: datetime, end: datetime) -> List[Tuple[date, Decimal]]:
+    """(day, the sum of the account's entries on it) for each day of the window that has an entry, oldest first."""
+    day = cast(t.c.date, Date)
+    stmt = (select(day.label("day"), func.sum(_signed()).label("change"))
+            .where(t.c.account_id == account_id, t.c.date.between(start, end)).group_by(day).order_by(day))
+    return [(row["day"], row["change"]) for row in await fetch_all(stmt)]
 
 
 # ------------------------------------------------------------------ writes

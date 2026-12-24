@@ -1776,9 +1776,9 @@ def section_transfers():
     def multi(u, family=False):
         r = c.post("/api/reports/generate-multi-currency", headers=H(u, family), json={"period": "custom", **window})
 
-        def strip(v):  # everything but the generation time
+        def strip(v):  # everything but the generation time and the accounts, which do show moves (by_account)
             if isinstance(v, dict):
-                return {k: strip(x) for k, x in v.items() if k != "generated_at"}
+                return {k: strip(x) for k, x in v.items() if k not in ("generated_at", "by_account")}
             return [strip(x) for x in v] if isinstance(v, list) else v
         return r.status_code, str(strip(r.json() if r.status_code == 200 else r.text))
 

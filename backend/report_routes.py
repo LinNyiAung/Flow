@@ -9,12 +9,13 @@ from families.book import Book, book_currency, get_book
 from plans import quota
 from pdf_generator import generate_financial_report_pdf
 from report_models import (
-    CategoryBreakdown, CurrencyReport, FinancialReport, GoalProgress, 
-    MultiCurrencyFinancialReport, ReportPeriod, ReportRequest
+    AccountBreakdown, CurrencyReport, FinancialReport, GoalProgress,
+    MultiCurrencyFinancialReport, ReportPeriod, ReportRequest, category_breakdown
 )
 from tz_utils import as_calendar_date, day_bounds, local_today
 from user_zones import user_zone
 
+from sql import accounts as accounts_db
 from sql import transactions as transactions_db
 from sql import goals as goals_db
 
@@ -61,22 +62,25 @@ def calculate_report_dates(
     return start, end
 
 
-def _breakdown(row, amount, count, total):
-    """One by-category item from a row carrying category_id, main_category_id and the current names"""
-    return CategoryBreakdown(
-        category=f"{row['main_category']} > {row['sub_category']}",
-        main_category=row["main_category"],
-        category_id=row["category_id"],
-        main_category_id=row["main_category_id"],
-        main_category_my=row.get("main_category_my"),
-        sub_category_my=row.get("sub_category_my"),
-        amount=amount,
-        percentage=(amount / total * 100) if total > 0 else 0,
-        transaction_count=count,
-    )
+async def _accounts_by_currency(book: Book, start_date, end_date) -> dict:
+    """{currency: by_account rows}: the accounts with any movement in the period or an end balance, in the person's
+    order. A family book has none: personal accounts are never shown there."""
+    if book.is_family:
+        return {}
+    figures = await accounts_db.period_figures(book.id, start_date, end_date)
+    result = {}
+    for account in await accounts_db.list_accounts(book.id):
+        f = figures.get(account["_id"])
+        if f is None or not any(f[key] for key in ("income_count", "spending_count", "moved_in", "moved_out",
+                                                   "paid_for_family", "end_balance")):
+            continue
+        result.setdefault(account["currency"], []).append(AccountBreakdown(
+            account_id=account["_id"], name=account["name"], kind=account["kind"],
+            archived=account["archived_at"] is not None, **{k: v for k, v in f.items() if k != "start_balance"}))
+    return result
 
 
-def generate_currency_report(transactions, currency, start_date, end_date):
+def generate_currency_report(transactions, currency, start_date, end_date, by_account=()):
     """Generate report for a specific currency"""
     inflows = [t for t in transactions if t["type"] == "inflow"]
     outflows = [t for t in transactions if t["type"] == "outflow"]
@@ -93,7 +97,7 @@ def generate_currency_report(transactions, currency, start_date, end_date):
         item["count"] += 1
 
     inflow_by_category = [
-        _breakdown(data["t"], data["amount"], data["count"], total_inflow)
+        category_breakdown(data["t"], data["amount"], data["count"], total_inflow)
         for data in inflow_categories.values()
     ]
     inflow_by_category.sort(key=lambda x: x.amount, reverse=True)
@@ -107,7 +111,7 @@ def generate_currency_report(transactions, currency, start_date, end_date):
         item["count"] += 1
 
     outflow_by_category = [
-        _breakdown(data["t"], data["amount"], data["count"], total_outflow)
+        category_breakdown(data["t"], data["amount"], data["count"], total_outflow)
         for data in outflow_categories.values()
     ]
     outflow_by_category.sort(key=lambda x: x.amount, reverse=True)
@@ -128,7 +132,8 @@ def generate_currency_report(transactions, currency, start_date, end_date):
         inflow_count=len(inflows),
         outflow_count=len(outflows),
         average_daily_inflow=avg_daily_inflow,
-        average_daily_outflow=avg_daily_outflow
+        average_daily_outflow=avg_daily_outflow,
+        by_account=list(by_account)
     )
 
 
@@ -170,6 +175,8 @@ async def generate_report(
             },
         }]
 
+        by_account = (await _accounts_by_currency(book, start_date, end_date)).get(currency, [])
+
         # Handle empty result
         if not result or not result[0]["totals"]:
             # [FIX] Async find
@@ -209,7 +216,8 @@ async def generate_report(
                 average_daily_inflow=0,
                 average_daily_outflow=0,
                 currency=currency,
-                generated_at=datetime.now(UTC)
+                generated_at=datetime.now(UTC),
+                by_account=by_account
             )
 
         # Extract aggregated data
@@ -224,12 +232,12 @@ async def generate_report(
 
         # Process inflow categories
         inflow_by_category = [
-            _breakdown(cat, cat["total"], cat["count"], total_inflow) for cat in data["inflow_categories"]
+            category_breakdown(cat, cat["total"], cat["count"], total_inflow) for cat in data["inflow_categories"]
         ]
 
         # Process outflow categories
         outflow_by_category = [
-            _breakdown(cat, cat["total"], cat["count"], total_outflow) for cat in data["outflow_categories"]
+            category_breakdown(cat, cat["total"], cat["count"], total_outflow) for cat in data["outflow_categories"]
         ]
 
         # Calculate daily averages
@@ -278,7 +286,8 @@ async def generate_report(
             average_daily_inflow=avg_daily_inflow,
             average_daily_outflow=avg_daily_outflow,
             currency=currency,
-            generated_at=datetime.now(UTC)
+            generated_at=datetime.now(UTC),
+            by_account=by_account
         )
 
         return report
@@ -322,9 +331,11 @@ async def generate_multi_currency_report(
             transactions_by_currency[currency].append(t)
 
         # Generate report for each currency
+        accounts = await _accounts_by_currency(book, start_date, end_date)
         currency_reports = []
         for currency_str, transactions in transactions_by_currency.items():
-            report = generate_currency_report(transactions, currency_str, start_date, end_date)
+            report = generate_currency_report(transactions, currency_str, start_date, end_date,
+                                              accounts.get(currency_str, []))
             currency_reports.append(report)
 
         # [FIX] Async fetch all goals
@@ -400,7 +411,9 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
             book.id, currency=currency, date_from=start_date, date_to=end_date, include_transfers=False
         )
 
-        currency_report = generate_currency_report(transactions, currency, start_date, end_date)
+        accounts = await _accounts_by_currency(book, start_date, end_date)
+        currency_report = generate_currency_report(transactions, currency, start_date, end_date,
+                                                   accounts.get(currency, []))
 
         # [FIX] Async fetch goals
         goals = await goals_db.list_goals(book.id, currency=currency)
@@ -442,7 +455,8 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
             average_daily_inflow=currency_report.average_daily_inflow,
             average_daily_outflow=currency_report.average_daily_outflow,
             currency=currency,
-            generated_at=datetime.now(UTC)
+            generated_at=datetime.now(UTC),
+            by_account=currency_report.by_account
         )
 
         # Generate PDF with its times in the person's zone
