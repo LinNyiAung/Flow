@@ -15,6 +15,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/by_account_card.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
@@ -816,6 +817,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
           ),
         ],
+        // Never in the family book, also not for a personal report still shown.
+        if (!_isFamilyMode && report.byAccount.length >= 2) ...[
+          const SizedBox(height: 20),
+          Column(
+            key: const ValueKey('report-by-account'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(localizations.accountByAccount, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: AccountFigures(accounts: report.byAccount, currency: report.currency),
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -1162,6 +1181,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ],
                 ),
               ],
+              if (!_isFamilyMode && currencyReport.byAccount.length >= 2)
+                Column(
+                  key: const ValueKey('report-by-account'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Divider(height: 24, indent: 0, endIndent: 0),
+                    Text(localizations.accountByAccount,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.accentFor(context))),
+                    const SizedBox(height: 8),
+                    AccountFigures(accounts: currencyReport.byAccount, currency: currency),
+                  ],
+                ),
             ],
           ),
         ),

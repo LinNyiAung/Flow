@@ -51,6 +51,49 @@ class CategoryBreakdown {
   }
 }
 
+/// One account's figures over a report's period. Moves and family bills are
+/// neither [income] nor [spending].
+class AccountBreakdown {
+  final String accountId;
+  final String name;
+  final double income;
+  final double spending;
+  final double movedIn;
+  final double movedOut;
+  final double paidForFamily;
+  final double endBalance;
+
+  const AccountBreakdown({
+    required this.accountId,
+    required this.name,
+    this.income = 0,
+    this.spending = 0,
+    this.movedIn = 0,
+    this.movedOut = 0,
+    this.paidForFamily = 0,
+    this.endBalance = 0,
+  });
+
+  factory AccountBreakdown.fromJson(Map<String, dynamic> json) {
+    double figure(String key) => (json[key] as num?)?.toDouble() ?? 0;
+    return AccountBreakdown(
+      accountId: json['account_id'] as String,
+      name: json['name'] as String,
+      income: figure('income'),
+      spending: figure('spending'),
+      movedIn: figure('moved_in'),
+      movedOut: figure('moved_out'),
+      paidForFamily: figure('paid_for_family'),
+      endBalance: figure('end_balance'),
+    );
+  }
+
+  /// Empty when the server sends none (an older one, or a family report).
+  static List<AccountBreakdown> listFrom(Object? json) => [
+        for (final a in (json as List? ?? const [])) AccountBreakdown.fromJson(Map<String, dynamic>.from(a as Map)),
+      ];
+}
+
 class FinancialReport {
   final ReportPeriod period;
   final DateTime startDate;
@@ -71,6 +114,7 @@ class FinancialReport {
   final double averageDailyOutflow;
   final DateTime generatedAt;
   final Currency currency; // NEW
+  final List<AccountBreakdown> byAccount;
 
   FinancialReport({
     required this.period,
@@ -92,6 +136,7 @@ class FinancialReport {
     required this.averageDailyOutflow,
     required this.generatedAt,
     required this.currency, // NEW
+    this.byAccount = const [],
   });
 
   factory FinancialReport.fromJson(Map<String, dynamic> json) {
@@ -121,6 +166,7 @@ class FinancialReport {
       averageDailyOutflow: json['average_daily_outflow'].toDouble(),
       generatedAt: parseInstant(json['generated_at']),
       currency: Currency.fromString(json['currency'] ?? 'usd'), // NEW
+      byAccount: AccountBreakdown.listFrom(json['by_account']),
     );
   }
 
@@ -186,6 +232,7 @@ class CurrencyReport {
   final int outflowCount;
   final double averageDailyInflow;
   final double averageDailyOutflow;
+  final List<AccountBreakdown> byAccount;
 
   CurrencyReport({
     required this.currency,
@@ -199,6 +246,7 @@ class CurrencyReport {
     required this.outflowCount,
     required this.averageDailyInflow,
     required this.averageDailyOutflow,
+    this.byAccount = const [],
   });
 
   factory CurrencyReport.fromJson(Map<String, dynamic> json) {
@@ -218,6 +266,7 @@ class CurrencyReport {
       outflowCount: json['outflow_count'],
       averageDailyInflow: json['average_daily_inflow'].toDouble(),
       averageDailyOutflow: json['average_daily_outflow'].toDouble(),
+      byAccount: AccountBreakdown.listFrom(json['by_account']),
     );
   }
 }

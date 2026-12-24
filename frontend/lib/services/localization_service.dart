@@ -1490,6 +1490,10 @@ class AppLocalizations {
       'accountPaidFrom': 'Paid from',
       'accountReceivedInto': 'Received into',
       'accountPaidBy': 'Paid by {name}',
+      'accountAll': 'All accounts',
+      'accountByAccount': 'By account',
+      'accountShareOfSpending': '{percent} of spending',
+      'accountShareOfIncome': '{percent} of income',
       'moveFrom': 'From',
       'moveTo': 'To',
       'moveChooseAccount': 'Choose an account',
@@ -2889,6 +2893,10 @@ class AppLocalizations {
       'accountPaidFrom': 'ပေးချေသည့်အကောင့်',
       'accountReceivedInto': 'ငွေဝင်သည့်အကောင့်',
       'accountPaidBy': '{name} မှ ပေးချေထားသည်',
+      'accountAll': 'အကောင့်အားလုံး',
+      'accountByAccount': 'အကောင့်အလိုက်',
+      'accountShareOfSpending': 'သုံးငွေ၏ {percent}',
+      'accountShareOfIncome': 'ဝင်ငွေ၏ {percent}',
       'moveFrom': 'ငွေထုတ်မည့်အကောင့်',
       'moveTo': 'ငွေလက်ခံမည့်အကောင့်',
       'moveChooseAccount': 'အကောင့် ရွေးပါ',
@@ -4432,6 +4440,10 @@ class AppLocalizations {
   // ---- Choosing an account, and moving money ----
   String get accountPaidFrom => translate('accountPaidFrom');
   String get accountReceivedInto => translate('accountReceivedInto');
+  String get accountAll => translate('accountAll');
+  String get accountByAccount => translate('accountByAccount');
+  String accountShareOfSpending(String percent) => translate('accountShareOfSpending').replaceAll('{percent}', percent);
+  String accountShareOfIncome(String percent) => translate('accountShareOfIncome').replaceAll('{percent}', percent);
 
   /// A family bill a member paid from their own account: "Paid by Aye".
   String accountPaidBy(String name) => translate('accountPaidBy').replaceAll('{name}', name);

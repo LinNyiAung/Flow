@@ -13,13 +13,16 @@ import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/widgets/account_filter.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/by_account_card.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:fl_chart/fl_chart.dart';
+import '../../models/account.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
 import '../../services/localization_service.dart';
@@ -43,14 +46,26 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
   TimePeriod _selectedPeriod = TimePeriod.monthly;
   DateTime? _customStartDate;
   DateTime? _customEndDate;
+
+  /// Every downloaded entry of the currency. [_filteredTransactions] are the
+  /// ones shown: those of the chosen account, or all of them.
+  List<Transaction> _allTransactions = [];
   List<Transaction> _filteredTransactions = [];
+
+  /// The chosen account; null for all accounts.
+  String? _accountId;
+
+  /// The amounts of [_allTransactions] by account id ('' for none).
+  Map<String, double> _amountByAccount = {};
+
   int _touchedBarIndex = -1;
   bool _isLoading = false;
 
   Currency? _selectedCurrency;
 
-  // Derived from _filteredTransactions, but only recomputed when that list
-  // actually changes (see _recomputeDerivedData) rather than on every
+  // Derived from _allTransactions and _accountId, but only recomputed when
+  // one of those actually changes (see
+  // _recomputeDerivedData) rather than on every
   // build() — build() used to call _getCategoryData/_getCategoryCounts/
   // _getTimeSeriesData directly, which re-walks every fetched transaction
   // (up to 10,000) on every rebuild, including the ones triggered just by
@@ -72,9 +87,19 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
   double _totalIncome = 0;
 
   void _recomputeDerivedData() {
+    _filteredTransactions = _accountId == null
+        ? _allTransactions
+        : [for (final t in _allTransactions) if (t.accountId == _accountId) t];
+    _amountByAccount = {};
+    for (final t in _allTransactions) {
+      _amountByAccount.update(t.accountId ?? '', (sum) => sum + t.amount, ifAbsent: () => t.amount);
+    }
     _categoryData = _getCategoryData();
     _categoryCounts = _getCategoryCounts();
-    _timeSeriesBucket = _bucketForPeriod;
+    // A custom period without both dates still shows the previous entries.
+    if (_selectedPeriod != TimePeriod.custom || (_customStartDate != null && _customEndDate != null)) {
+      _timeSeriesBucket = _bucketForPeriod;
+    }
     _timeSeriesData = _getTimeSeriesData();
     _totalIncome = _categoryData.values.fold(0.0, (sum, amount) => sum + amount);
   }
@@ -88,7 +113,32 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
         _selectedCurrency = bookCurrency(context, listen: false);
       });
       _loadTransactions();
+      loadFilterAccounts(context);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The book or the accounts changed: a chosen account may be gone.
+    final accounts = filterAccounts(context, _selectedCurrency);
+    if (_accountId != null && !accounts.any((a) => a.id == _accountId)) {
+      _accountId = null;
+      _recomputeDerivedData();
+    }
+  }
+
+  void _chooseAccount(String? id) {
+    setState(() {
+      _accountId = id;
+      _touchedBarIndex = -1;
+      _recomputeDerivedData();
+    });
+  }
+
+  Future<void> _refresh() async {
+    loadFilterAccounts(context);
+    await _loadTransactions();
   }
 
   Future<void> _loadTransactions() async {
@@ -133,7 +183,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
       if (!mounted) return;
 
       setState(() {
-        _filteredTransactions = transactions.where((t) {
+        _allTransactions = transactions.where((t) {
           // A move between accounts is not income.
           if (t.isMove) return false;
           if (_selectedPeriod == TimePeriod.custom &&
@@ -231,6 +281,9 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
     final totalIncome = _totalIncome;
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final accounts = filterAccounts(context, _selectedCurrency);
+    final accountRows =
+        _accountId == null ? accountAmounts(context, accounts, _amountByAccount) : const <AccountAmount>[];
     final barLabels = BarLabels(
       context,
       [
@@ -256,7 +309,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadTransactions,
+        onRefresh: _refresh,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
@@ -272,7 +325,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildPeriodSelector(),
+                _buildPeriodSelector(accounts),
               if (_selectedPeriod == TimePeriod.custom) ...[
                 const SizedBox(height: 16),
                 Row(
@@ -334,6 +387,17 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
                   ),
                   const SizedBox(height: 16),
                   _buildCompositionInsight(categoryData, totalIncome),
+                  const SizedBox(height: 16),
+                ],
+                if (accountRows.length >= 2) ...[
+                  ByAccountCard(
+                    title: localizations.accountReceivedInto,
+                    rows: accountRows,
+                    currency: _selectedCurrency ?? Currency.usd,
+                    color: AppTheme.accentFor(context),
+                    spokenShare: localizations.accountShareOfIncome,
+                    onSelected: _chooseAccount,
+                  ),
                   const SizedBox(height: 16),
                 ],
                 if (timeSeriesData.isNotEmpty)
@@ -587,7 +651,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
     );
   }
 
-  Widget _buildPeriodSelector() {
+  Widget _buildPeriodSelector(List<Account> accounts) {
     final localizations = AppLocalizations.of(context);
     // The period buttons stay one row (scrolling sideways when a language's
     // labels don't fit); the currency menu has its own line below, rather
@@ -602,7 +666,15 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
             _Segment(localizations.custom, TimePeriod.custom == _selectedPeriod, () => _selectPeriod(TimePeriod.custom)),
         ]),
         const SizedBox(height: 10),
-        _currencyFilterChip(),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _currencyFilterChip(),
+            if (accounts.isNotEmpty)
+              AccountFilterButton(accounts: accounts, selectedId: _accountId, onSelected: _chooseAccount),
+          ],
+        ),
       ],
     );
   }
@@ -659,7 +731,11 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
                     ? Icon(Icons.check_circle_rounded, color: scheme.primary)
                     : null,
                 onTap: () {
-                  setState(() => _selectedCurrency = currency);
+                  setState(() {
+                    if (currency != _selectedCurrency) _accountId = null;
+                    _selectedCurrency = currency;
+                    _recomputeDerivedData();
+                  });
                   Navigator.pop(sheetContext);
                   _loadTransactions();
                 },
@@ -682,7 +758,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen> with Cate
     // feel slow. Only Custom uses a different range, so only refetch when
     // there's no data yet or we're arriving from Custom; otherwise just
     // re-bucket the transactions already loaded.
-    if (_filteredTransactions.isEmpty || previousPeriod == TimePeriod.custom) {
+    if (_allTransactions.isEmpty || previousPeriod == TimePeriod.custom) {
       _loadTransactions();
     } else {
       setState(_recomputeDerivedData);
