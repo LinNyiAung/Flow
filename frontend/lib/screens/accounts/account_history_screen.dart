@@ -155,8 +155,8 @@ class _AccountHistoryScreenState extends State<AccountHistoryScreen> {
   bool _fitsBeside(String title, String date, Size amount, Size after) {
     final theme = Theme.of(context);
     final height = 56 + theme.visualDensity.baseSizeAdjustment.dy;
-    // Less the tile's padding.
-    final room = MediaQuery.sizeOf(context).width - 40;
+    // Less a notch and the tile's padding.
+    final room = MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal - 40;
     final titleWidth = chartTextSize(context, title, theme.textTheme.bodyLarge!).width;
     final dateWidth = chartTextSize(context, date, theme.textTheme.bodyMedium!).width;
     final needed = math.max(dateWidth, math.min(titleWidth, room / 2));

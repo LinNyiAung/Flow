@@ -64,29 +64,29 @@ class AccountFilterButton extends StatelessWidget {
 
   Widget _face(ColorScheme scheme, String label) {
     return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: scheme.outline),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.account_balance_wallet_rounded, size: 16, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
-              ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: scheme.outline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.account_balance_wallet_rounded, size: 16, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
             ),
-            const SizedBox(width: 2),
-            Icon(Icons.expand_more_rounded, size: 16, color: scheme.onSurfaceVariant),
-          ],
-        ),
-      );
+          ),
+          const SizedBox(width: 2),
+          Icon(Icons.expand_more_rounded, size: 16, color: scheme.onSurfaceVariant),
+        ],
+      ),
+    );
   }
 
   void _pick(BuildContext context) {

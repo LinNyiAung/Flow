@@ -19,7 +19,7 @@ Every entry already says which account it is on, but the app only shows each acc
 
 - **Moves are never income or spending.** They are shown apart, as moved in / moved out. A family bill paid from the person's own account (a move of kind `family_payment`) is shown apart again, as "Paid for family".
 - **The figures add up:** `start_balance + income + moved_in − spending − moved_out − paid_for_family = end_balance`, to the cent.
-- **Income and spending match the existing totals:** summed over a currency's accounts they equal the report's and the charts' totals for the same period. A balance correction therefore counts as income or spending, as it does today.
+- **Income and spending match the existing totals:** summed over a currency's accounts they equal the report's and the charts' totals for the same period (the charts, as before, end today: an entry dated in the future reaches them on its day). A balance correction therefore counts as income or spending, as it does today.
 - **Currencies are never added up or converted.**
 - **Privacy.** Personal accounts only, and only for their owner. In the family book there is no account figure of any kind: not on charts, reports, the PDF or insights, and no personal account name, id or balance may reach a family answer or a family AI prompt. The family wallet has no analysis.
 - **One account says nothing new.** By-account lists, the filter, the report section and the insight data appear only when the currency has at least two accounts to compare. An account's own page always has its analysis.
@@ -73,8 +73,8 @@ A "By Account" table after the expense breakdown, when `by_account` has at least
 
 - One helper builds the section for the weekly, monthly and custom context: per currency with at least two accounts to compare, one line per account with its end balance, income, spending with its share of the currency's spending, and moves and family bills when there are any. Amounts through `currency_list.format_amount`. At most 8 accounts per currency, those with the most spending first, then the largest balance; the rest are counted in one line.
 - Account names are the person's own text: they go through the same cleaning as the custom instruction, so a name cannot start a section or give an order.
-- The system prompts gain one optional section, "By account", used only when the data has the ACCOUNTS section: which accounts the spending came from and where the money was at the end of the period. Moves are not income or spending.
-- Custom insights store the figures they were written from: each currency item gains `accounts`, a list in the same shape (`[]` for a family book). Reports stored before this have no such key and still open, translate and retry.
+- The system prompts gain one optional section, "By account", used only when the data has the ACCOUNTS section: which accounts the spending came from and where the money was at the end of the period. Moves are not income or spending. A custom insight uses the figures only where they help answer what was asked.
+- Custom insights store the figures they were written from: each currency item gains `accounts`, a list in the same shape (`[]` for a family book; no key when the figures could not be read). An unchanged report is reused; its accounts are compared only when both sides have the key. Reports stored before this have no such key and still open, translate and retry.
 - A failure to read the account figures never stops an insight: it is logged and the section is left out.
 - Chat is unchanged.
 

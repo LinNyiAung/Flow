@@ -273,6 +273,15 @@ void main() {
     });
   }
 
+  testWidgets('the share bars have one length beside a notch', (tester) async {
+    _serveAccounts((currency: 'mmk', balances: [12500000, 45000, 350000]));
+    tester.view.padding = const FakeViewPadding(left: 59 * 3, right: 59 * 3);
+    await _pump(tester, const AccountsScreen(), width: 852);
+    final bars = [for (final bar in find.byType(ProgressMeter).evaluate()) bar.size!.width];
+    expect(bars, hasLength(3));
+    expect(bars, everyElement(closeTo(bars.first, 0.5)));
+  });
+
   testWidgets('a balance stays at the right when the name has room beside it', (tester) async {
     _serveAccounts((currency: 'mmk', balances: [12500000, 45000]), names: ['KBZPay', 'Cash']);
     await _pump(tester, const AccountsScreen(), width: 360);

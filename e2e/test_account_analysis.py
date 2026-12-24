@@ -602,6 +602,8 @@ def section_insights():
         r = c.post(f"/api/accounts/{ids['cash']}/archive", headers=u["h"])
         assert r.status_code == 200, r.text
         reused("an archived account")
+        _entry(u["book"], ids["kbz"], "outflow", 70, when=datetime(2025, 4, 2, 9, 0))
+        reused("an entry after the range")
         r = c.post(f"/api/accounts/{ids['cash']}/restore", headers=u["h"])
         assert r.status_code == 200, r.text
         r = _move(c, u, ids["kbz"], ids["cash"], 100, date="2025-03-20T10:00:00")

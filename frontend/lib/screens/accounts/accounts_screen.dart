@@ -346,8 +346,12 @@ class _AccountsScreenState extends State<AccountsScreen> {
   }
 
   /// The width of a row's texts with the balance under the name: the screen's
-  /// less the list's and the tile's gaps, the icon, the menu and the handle.
-  double _roomUnder(Account a) => MediaQuery.sizeOf(context).width - 32 - 24 - 16 - 16 - 48 - (a.archived ? 0 : 24);
+  /// less a notch, the list's and the tile's gaps, the icon, the menu and the
+  /// handle.
+  double _roomUnder(Account a) {
+    final screen = MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal;
+    return screen - 32 - 24 - 16 - 16 - 48 - (a.archived ? 0 : 24);
+  }
 
   double _balanceWidth(Account a) =>
       chartTextSize(context, formatMoney(a.balance, a.currencyEnum), _figureStyle()).width;
