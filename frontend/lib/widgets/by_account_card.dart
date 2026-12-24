@@ -99,10 +99,8 @@ class ByAccountCard extends StatelessWidget {
                     child: Column(
                       children: [
                         _line(
-                          Text(row.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          // In full: two names may differ only at the end.
+                          Text(row.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                           formatMoney(row.amount, currency),
                           AppTheme.money(14, weight: FontWeight.w700, color: scheme.onSurface),
                         ),

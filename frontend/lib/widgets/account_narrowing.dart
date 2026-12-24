@@ -25,6 +25,10 @@ mixin AccountNarrowing<T extends StatefulWidget> on State<T> {
 
   int _download = 0;
 
+  /// What [allEntries] are of: the currency, and the custom range (null for
+  /// the all-time one of Daily, Monthly and Yearly).
+  (Currency?, (DateTime, DateTime)?) _heldFor = (null, null);
+
   /// The currency the page shows.
   Currency? get pageCurrency;
 
@@ -41,6 +45,26 @@ mixin AccountNarrowing<T extends StatefulWidget> on State<T> {
       amountByAccount.update(t.accountId ?? '', (sum) => sum + t.amount, ifAbsent: () => t.amount);
     }
     return accountId == null ? allEntries : [for (final t in allEntries) if (t.accountId == accountId) t];
+  }
+
+  /// Entries of one currency or range are never shown under another: call when
+  /// a download is wanted, and the held ones are dropped if they are of
+  /// something else. Ones of the same are kept, so a failed refresh leaves the
+  /// page as it was. A custom period without both dates has no range yet.
+  void holdOnlyEntriesOf(Currency? currency, {required bool custom, DateTime? from, DateTime? to}) {
+    final range = !custom
+        ? null
+        : from != null && to != null
+            ? (DateUtils.dateOnly(from), DateUtils.dateOnly(to))
+            : _heldFor.$2;
+    final wanted = (currency, range);
+    if (wanted == _heldFor) return;
+    _heldFor = wanted;
+    setState(() {
+      allEntries = [];
+      clearTouches();
+      recomputeShown();
+    });
   }
 
   /// A number for a new download: only the newest one's answer is used.

@@ -119,6 +119,8 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
   Future<void> _refresh() => refreshWithAccounts(_loadTransactions);
 
   Future<void> _loadTransactions() async {
+    holdOnlyEntriesOf(_selectedCurrency,
+        custom: _selectedPeriod == TimePeriod.custom, from: _customStartDate, to: _customEndDate);
     final download = startDownload();
     setState(() => _isLoading = true);
 
@@ -713,7 +715,6 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
                   setState(() {
                     if (currency != _selectedCurrency) accountId = null;
                     _selectedCurrency = currency;
-                    _recomputeDerivedData();
                   });
                   Navigator.pop(sheetContext);
                   _loadTransactions();

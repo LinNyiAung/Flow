@@ -69,6 +69,10 @@ late int _accountCalls;
 Completer<void>? _accountGate;
 Completer<void>? _downloadGate;
 
+/// Whether downloads fail, and whether there is also a kyat entry of today.
+late bool _downloadFails;
+late bool _entryToday;
+
 final _server = MockClient((request) async {
   // The pages read other things too (the category icons).
   if (request.url.path != '/api/accounts') return http.Response('{}', 404);
@@ -115,7 +119,22 @@ Future<List<Transaction>> _loader({
   final gate = _downloadGate;
   _downloadGate = null;
   if (gate != null) await gate.future;
+  if (_downloadFails) throw Exception('no connection');
   return [
+    if (_entryToday && currency == Currency.mmk)
+      Transaction(
+        id: 'today',
+        bookId: 'u1',
+        type: type!,
+        mainCategory: 'Food',
+        subCategory: 'Other',
+        date: now,
+        amount: 50,
+        currency: currency!,
+        accountId: 'cash',
+        createdAt: now,
+        updatedAt: now,
+      ),
     for (final (i, m) in _moves.indexed)
       Transaction(
         id: 'm$i',
@@ -289,6 +308,8 @@ void main() {
     _downloads = 0;
     _accountGate = null;
     _downloadGate = null;
+    _downloadFails = false;
+    _entryToday = false;
   });
   tearDown(() => ApiService.httpClientOverride = null);
 
@@ -520,11 +541,97 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('$screen: a name in the list takes a second line before it is cut', (tester) async {
-      _served = [_account('cash', 'Savings for the house at the KBZ bank no'), _account('kbz', 'KBZPay')];
-      await _pump(tester, outflow: outflow, width: 320);
-      final name = _in(_row('cash'), 'Savings for the house at the KBZ bank no');
-      expect(tester.getSize(name).height, greaterThan(tester.getSize(_in(_row('kbz'), 'KBZPay')).height * 1.5));
+    testWidgets('$screen: long names in the list are shown in full', (tester) async {
+      // 40 characters each, different only at the end.
+      const names = ['Savings for the house at the KBZ bank 01', 'Savings for the house at the KBZ bank 02'];
+      _served = [_account('cash', names[0]), _account('kbz', names[1])];
+      await _pump(tester, outflow: outflow, width: 320, scale: 2);
+      for (final (id, name) in [('cash', names[0]), ('kbz', names[1])]) {
+        final text = _in(_row(id), name);
+        await tester.ensureVisible(text);
+        final drawn = tester.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)));
+        expect(drawn.didExceedMaxLines, isFalse, reason: name);
+        expect(drawn.size.height, greaterThanOrEqualTo(drawn.getMaxIntrinsicHeight(drawn.size.width) - 0.5),
+            reason: name);
+      }
+    });
+
+    testWidgets('$screen: after a failed currency change nothing of the old currency is shown', (tester) async {
+      await _pump(tester, outflow: outflow);
+      _downloadFails = true;
+      await _chooseCurrency(tester, 'USD');
+      expect(find.byType(SnackBar), findsOneWidget);
+      _expectHero(r'$0.00', '0', r'$0.00');
+      expect(find.byType(BarChart), findsNothing);
+      expect(_card, findsNothing);
+
+      // The next period tap reads them.
+      _downloadFails = false;
+      await _tap(tester, find.text('Yearly'));
+      expect(_downloads, 3);
+      _expectHero(r'$10.00', '2', r'$5.00');
+    });
+
+    testWidgets('$screen: a currency chosen before the Custom dates shows nothing of the old one', (tester) async {
+      await _pump(tester, outflow: outflow);
+      await _tap(tester, find.text('Custom'));
+      await _chooseCurrency(tester, 'USD');
+      _expectHero(r'$0.00', '0', r'$0.00');
+      expect(_downloads, 1);
+    });
+
+    testWidgets('$screen: a Custom range that fails to load shows nothing of all time', (tester) async {
+      await _pump(tester, outflow: outflow);
+      await _tap(tester, find.text('Custom'));
+      await _pickDate(tester, 'Start Date');
+      _downloadFails = true;
+      await _pickDate(tester, 'End Date');
+      _expectHero('Ks0', '0', 'Ks0');
+    });
+
+    testWidgets('$screen: Monthly that fails after Custom does not keep the range, and Yearly reads again',
+        (tester) async {
+      _entryToday = true;
+      await _pump(tester, outflow: outflow);
+      await _tap(tester, find.text('Custom'));
+      await _pickDate(tester, 'Start Date');
+      await _pickDate(tester, 'End Date');
+      _downloadFails = true;
+      await _tap(tester, find.text('Monthly'));
+      _expectHero('Ks0', '0', 'Ks0');
+      _downloadFails = false;
+      final before = _downloads;
+      await _tap(tester, find.text('Yearly'));
+      expect(_downloads, before + 1);
+      _expectHero('Ks5,250', '7', 'Ks750');
+    });
+
+    testWidgets('$screen: a failed refresh of the same currency and range keeps the figures', (tester) async {
+      _entryToday = true;
+      await _pump(tester, outflow: outflow);
+      _downloadFails = true;
+      await _refresh(tester);
+      expect(find.byType(SnackBar), findsOneWidget);
+      _expectHero('Ks5,250', '7', 'Ks750');
+
+      _downloadFails = false;
+      await _tap(tester, find.text('Custom'));
+      await _pickDate(tester, 'Start Date');
+      await _pickDate(tester, 'End Date');
+      final hero = find.descendant(of: find.byType(HeroCard), matching: find.byType(Text));
+      final shown = [for (final t in tester.widgetList<Text>(hero)) t.data];
+      _downloadFails = true;
+      await _refresh(tester);
+      expect([for (final t in tester.widgetList<Text>(hero)) t.data], shown);
+    });
+
+    testWidgets('$screen: Daily, Monthly and Yearly download nothing', (tester) async {
+      await _pump(tester, outflow: outflow);
+      for (final period in ['Daily', 'Yearly', 'Monthly']) {
+        await _tap(tester, find.text(period));
+        _expectHero('Ks5,200', '6', 'Ks867');
+      }
+      expect(_downloads, 1);
     });
 
     testWidgets('$screen: pull to refresh reads the accounts again, even during another read', (tester) async {
