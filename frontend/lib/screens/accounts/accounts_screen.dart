@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
@@ -289,9 +291,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
   Widget _row(AppLocalizations l, Account a, double? share, {required Key key, int? dragIndex}) {
     final scheme = Theme.of(context).colorScheme;
-    // Where the balance would leave the name too little room, it goes under it.
-    final figureWidth = chartTextSize(context, formatMoney(a.balance, a.currencyEnum), _figureStyle()).width;
-    final below = figureWidth > MediaQuery.sizeOf(context).width * 0.3;
+    final below = !_fitsBeside(a, share, draggable: dragIndex != null);
     final balance = _amount(a.balance, a.currencyEnum);
     return ListTile(
       key: key,
@@ -331,6 +331,23 @@ class _AccountsScreenState extends State<AccountsScreen> {
         ],
       ),
     );
+  }
+
+  /// Whether the balance fits at the right of the row. The name must keep what
+  /// it would have with the balance under it (half of that, for a name too long
+  /// even then), and the share line a bar beside its percentage.
+  bool _fitsBeside(Account a, double? share, {required bool draggable}) {
+    final text = Theme.of(context).textTheme;
+    // Less the list's and the tile's gaps, the icon, the menu and the handle.
+    final under = MediaQuery.sizeOf(context).width - 32 - 24 - 16 - 16 - 48 - (draggable ? 24 : 0);
+    final name = chartTextSize(context, a.name, text.bodyLarge!).width;
+    var needed = name <= under ? name : under / 2;
+    if (share != null) {
+      const bar = 32.0;
+      needed = math.max(needed, bar + 8 + chartTextSize(context, shareLabel(share), text.bodyMedium!).width);
+    }
+    final balance = chartTextSize(context, formatMoney(a.balance, a.currencyEnum), _figureStyle()).width;
+    return needed <= under - balance;
   }
 
   /// The account's part of the money in its currency.

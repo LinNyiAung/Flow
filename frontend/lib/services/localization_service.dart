@@ -4472,10 +4472,9 @@ class AppLocalizations {
   /// "April 2025", in this app language.
   String formatMonthYear(DateTime month) => DateFormat('MMMM y', dateLocaleFor(locale)).format(month);
 
-  /// "Apr", in this app language.
-  /// The year alone, in the app language's digits.
   String formatYear(DateTime when) => DateFormat('y', dateLocaleFor(locale)).format(when);
 
+  /// "Apr", in this app language.
   String formatShortMonth(DateTime month) => DateFormat('MMM', dateLocaleFor(locale)).format(month);
 
   /// [AppDates.range] in this app language ("1 Oct – 31 Oct 2026"), in the

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'package:frontend/screens/accounts/accounts_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/progress_meter.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -22,6 +24,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// The rows of the account page and the Accounts screen, with the app's theme:
 /// at every width and text size, and the colours in dark.
+///
+/// The repo has no Manrope files (`google_fonts` fetches them when the app
+/// runs, which tests switch off), so Latin text is drawn in the Flutter SDK's
+/// Roboto, or in Manrope when `MANROPE_DIR` names a folder holding
+/// `400.ttf` to `800.ttf`.
 
 late ThemeData _light;
 late ThemeData _dark;
@@ -104,8 +111,65 @@ Future<void> _pump(WidgetTester tester, Widget home,
 RenderParagraph _drawn(WidgetTester tester, Finder text) => tester.renderObject<RenderParagraph>(
     find.descendant(of: text, matching: find.byType(RichText), matchRoot: true));
 
+/// Registers Latin letters under the family names `google_fonts` asks for, in
+/// place of the test font, whose letters are all as wide as they are high.
+Future<void> _loadLatin() async {
+  final manrope = Platform.environment['MANROPE_DIR'];
+  final roboto = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+  for (final (weight, variant, standIn) in [
+    (400, 'regular', 'regular'),
+    (500, '500', 'medium'),
+    (600, '600', 'medium'),
+    (700, '700', 'bold'),
+    (800, '800', 'black'),
+  ]) {
+    final bytes = File(manrope == null ? '$roboto/roboto-$standIn.ttf' : '$manrope/$weight.ttf').readAsBytesSync();
+    await (FontLoader('Manrope_$variant')..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+  }
+}
+
+/// The accounts of one case: names and balances, all in one currency.
+typedef _Case = ({String currency, List<num> balances});
+
+const _longName = 'Savings for the house at the bank';
+const _names = ['AYA Bank', _longName, 'KBZPay'];
+
+const List<_Case> _cases = [
+  (currency: 'mmk', balances: [0, 12500000, 45000]),
+  (currency: 'usd', balances: [5.00, 29.69, 37.79]),
+  (currency: 'usd', balances: [1673.22, 5.00]),
+  (currency: 'usd', balances: [656.68, 1.00]),
+  (currency: 'mmk', balances: [12500000, 45000]),
+  (currency: 'mmk', balances: [1250000000000000, 350000]),
+];
+
+void _serveAccounts(_Case accounts, {List<String> names = _names}) {
+  ApiService.httpClientOverride = MockClient((request) async => _json({
+        'accounts': [
+          for (final (i, balance) in accounts.balances.indexed)
+            {
+              'id': 'a$i',
+              'name': names[i],
+              'kind': 'mobile_wallet',
+              'currency': accounts.currency,
+              'balance': balance,
+              'position': i,
+            }
+        ],
+      }));
+}
+
+/// The width a name has when the balance is under it: the screen less the
+/// list's and the tile's gaps, the icon, the menu and the drag handle.
+double _roomUnder(double width) => width - 32 - 24 - 16 - 16 - 48 - 24;
+
+/// The paragraph that reads [text] in the list of accounts.
+RenderParagraph _inRow(WidgetTester tester, String text) =>
+    _drawn(tester, find.descendant(of: find.byType(ListTile), matching: find.text(text)));
+
 void main() {
   setUpAll(() async {
+    await _loadLatin();
     GoogleFonts.config.allowRuntimeFetching = false;
     runZonedGuarded(() {
       _light = AppTheme.light;
@@ -169,11 +233,63 @@ void main() {
     expect(balance.left, greaterThan(tester.getRect(find.text('Acc 0')).right));
   });
 
+  for (final lang in ['en', 'my']) {
+    testWidgets('an account row fits at every size, $lang', (tester) async {
+      final problems = <String>[];
+      final report = FlutterError.onError;
+      var at = '';
+      FlutterError.onError = (details) => problems.add('$at: ${details.exceptionAsString().split('\n').first}');
+      try {
+        for (final accounts in _cases) {
+          _serveAccounts(accounts);
+          for (final width in [320.0, 360.0, 400.0]) {
+            for (var tenths = 10; tenths <= 20; tenths++) {
+              at = '${accounts.currency} ${accounts.balances.first}, ${width.toInt()} dp x${tenths / 10}';
+              await _pump(tester, const AccountsScreen(), width: width, scale: tenths / 10, lang: lang);
+              for (final (i, _) in accounts.balances.indexed) {
+                final name = _inRow(tester, _names[i]);
+                if (name.didExceedMaxLines && name.getMaxIntrinsicWidth(double.infinity) <= _roomUnder(width)) {
+                  problems.add('$at: "${_names[i]}" is cut though it fits with the balance under it');
+                }
+              }
+              for (final bar in find.byType(ProgressMeter).evaluate()) {
+                final drawn = bar.size!.width;
+                if (drawn < 24) problems.add('$at: a share bar is ${drawn.round()} wide');
+              }
+              for (final percent in find.textContaining('%').evaluate()) {
+                if (tester.getRect(find.byWidget(percent.widget)).right > width - 16) {
+                  problems.add('$at: a percentage leaves the row');
+                }
+              }
+            }
+          }
+        }
+      } finally {
+        FlutterError.onError = report;
+      }
+      expect(problems, isEmpty);
+    });
+  }
+
+  testWidgets('a balance stays at the right when the name has room beside it', (tester) async {
+    _serveAccounts((currency: 'mmk', balances: [12500000, 45000]), names: ['KBZPay', 'Cash']);
+    await _pump(tester, const AccountsScreen(), width: 360);
+    final balance = tester.getRect(find.text('Ks12,500,000').last);
+    expect(balance.left, greaterThan(tester.getRect(find.text('KBZPay')).right));
+  });
+
+  testWidgets('a long name that fits nowhere leaves a short balance at the right', (tester) async {
+    _serveAccounts((currency: 'mmk', balances: [500, 45000]), names: ['$_longName and then some more', 'Cash']);
+    await _pump(tester, const AccountsScreen(), width: 360);
+    final balance = tester.getRect(find.text('Ks500').last);
+    expect(balance.left, greaterThan(tester.getRect(find.textContaining(_longName)).right));
+  });
+
   testWidgets('every balance in the list is drawn alike, beside the name or under it', (tester) async {
-    _serve(balances: [500, 1250000000000]);
+    _serve(balances: [500, 1250000000000000]);
     await _pump(tester, const AccountsScreen(), width: 400);
     final beside = find.text('Ks500');
-    final under = find.text('Ks1,250,000,000,000').last;
+    final under = find.text('Ks1,250,000,000,000,000').last;
     expect(tester.getRect(beside).left, greaterThan(tester.getRect(find.text('Acc 0')).right));
     expect(tester.getRect(under).top, greaterThanOrEqualTo(tester.getRect(find.text('Acc 1')).bottom));
     final one = _drawn(tester, beside).text.style!;
