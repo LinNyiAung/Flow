@@ -1494,6 +1494,7 @@ class AppLocalizations {
       'accountByAccount': 'By account',
       'accountShareOfSpending': '{percent} of spending',
       'accountShareOfIncome': '{percent} of income',
+      'accountFilterSpoken': 'Account: {name}',
       'moveFrom': 'From',
       'moveTo': 'To',
       'moveChooseAccount': 'Choose an account',
@@ -2897,6 +2898,7 @@ class AppLocalizations {
       'accountByAccount': 'အကောင့်အလိုက်',
       'accountShareOfSpending': 'သုံးငွေ၏ {percent}',
       'accountShareOfIncome': 'ဝင်ငွေ၏ {percent}',
+      'accountFilterSpoken': 'အကောင့်: {name}',
       'moveFrom': 'ငွေထုတ်မည့်အကောင့်',
       'moveTo': 'ငွေလက်ခံမည့်အကောင့်',
       'moveChooseAccount': 'အကောင့် ရွေးပါ',
@@ -4442,6 +4444,7 @@ class AppLocalizations {
   String get accountReceivedInto => translate('accountReceivedInto');
   String get accountAll => translate('accountAll');
   String get accountByAccount => translate('accountByAccount');
+  String accountFilterSpoken(String name) => translate('accountFilterSpoken').replaceAll('{name}', name);
   String accountShareOfSpending(String percent) => translate('accountShareOfSpending').replaceAll('{percent}', percent);
   String accountShareOfIncome(String percent) => translate('accountShareOfIncome').replaceAll('{percent}', percent);
 

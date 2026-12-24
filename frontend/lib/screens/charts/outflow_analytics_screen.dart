@@ -13,6 +13,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/chart_scale.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/account_filter.dart';
+import 'package:frontend/widgets/account_narrowing.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/by_account_card.dart';
 import 'package:frontend/widgets/hero_card.dart';
@@ -39,7 +40,8 @@ class OutflowAnalyticsScreen extends StatefulWidget {
   _OutflowAnalyticsScreenState createState() => _OutflowAnalyticsScreenState();
 }
 
-class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
+class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
+    with AccountNarrowing {
   /// Below this card width the legend goes under the donut, so category
   /// names stay readable (e.g. 360 px phones).
   static const double _legendBesideMinWidth = 300;
@@ -49,16 +51,8 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   DateTime? _customStartDate;
   DateTime? _customEndDate;
 
-  /// Every downloaded entry of the currency. [_filteredTransactions] are the
-  /// ones shown: those of the chosen account, or all of them.
-  List<Transaction> _allTransactions = [];
+  /// The entries shown: [allEntries], or those of the chosen account.
   List<Transaction> _filteredTransactions = [];
-
-  /// The chosen account; null for all accounts.
-  String? _accountId;
-
-  /// The amounts of [_allTransactions] by account id ('' for none).
-  Map<String, double> _amountByAccount = {};
 
   int _touchedPieIndex = -1;
   int _touchedBarIndex = -1;
@@ -66,7 +60,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
 
   Currency? _selectedCurrency;
 
-  // Derived from _allTransactions and _accountId, but only recomputed when
+  // Derived from allEntries and accountId, but only recomputed when
   // one of those actually changes (see
   // _recomputeDerivedData) rather than on every
   // build() — build() used to call _getCategoryData/_getTimeSeriesData
@@ -89,13 +83,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   double _totalSpending = 0;
 
   void _recomputeDerivedData() {
-    _filteredTransactions = _accountId == null
-        ? _allTransactions
-        : [for (final t in _allTransactions) if (t.accountId == _accountId) t];
-    _amountByAccount = {};
-    for (final t in _allTransactions) {
-      _amountByAccount.update(t.accountId ?? '', (sum) => sum + t.amount, ifAbsent: () => t.amount);
-    }
+    _filteredTransactions = narrowedEntries();
     _categoryData = _getCategoryData();
     // A custom period without both dates still shows the previous entries.
     if (_selectedPeriod != TimePeriod.custom || (_customStartDate != null && _customEndDate != null)) {
@@ -119,31 +107,21 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // The book or the accounts changed: a chosen account may be gone.
-    final accounts = filterAccounts(context, _selectedCurrency);
-    if (_accountId != null && !accounts.any((a) => a.id == _accountId)) {
-      _accountId = null;
-      _recomputeDerivedData();
-    }
+  Currency? get pageCurrency => _selectedCurrency;
+
+  @override
+  void recomputeShown() => _recomputeDerivedData();
+
+  @override
+  void clearTouches() {
+    _touchedBarIndex = -1;
+    _touchedPieIndex = -1;
   }
 
-  void _chooseAccount(String? id) {
-    setState(() {
-      _accountId = id;
-      _touchedBarIndex = -1;
-      _touchedPieIndex = -1;
-      _recomputeDerivedData();
-    });
-  }
-
-  Future<void> _refresh() async {
-    loadFilterAccounts(context);
-    await _loadTransactions();
-  }
+  Future<void> _refresh() => refreshWithAccounts(_loadTransactions);
 
   Future<void> _loadTransactions() async {
+    final download = startDownload();
     setState(() => _isLoading = true);
 
     DateTime startDate;
@@ -182,10 +160,10 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
         currency: _selectedCurrency,
         limit: 10000,
       );
-      if (!mounted) return;
+      if (!mounted || !isNewestDownload(download)) return;
 
       setState(() {
-        _allTransactions = transactions.where((t) {
+        allEntries = transactions.where((t) {
           // A move between accounts is not spending.
           if (t.isMove) return false;
           if (_selectedPeriod == TimePeriod.custom &&
@@ -203,8 +181,9 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
         _recomputeDerivedData();
         _isLoading = false;
       });
+      readUnknownAccounts();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !isNewestDownload(download)) return;
       setState(() => _isLoading = false);
 
       {
@@ -283,7 +262,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
     final scheme = Theme.of(context).colorScheme;
     final accounts = filterAccounts(context, _selectedCurrency);
     final accountRows =
-        _accountId == null ? accountAmounts(context, accounts, _amountByAccount) : const <AccountAmount>[];
+        accountId == null ? accountAmounts(context, accounts, amountByAccount) : const <AccountAmount>[];
     final barLabels = BarLabels(
       context,
       [
@@ -487,7 +466,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                     currency: _selectedCurrency ?? Currency.usd,
                     color: scheme.error,
                     spokenShare: localizations.accountShareOfSpending,
-                    onSelected: _chooseAccount,
+                    onSelected: chooseAccount,
                   ),
                   const SizedBox(height: 16),
                 ],
@@ -658,7 +637,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
           children: [
             _currencyFilterChip(),
             if (accounts.isNotEmpty)
-              AccountFilterButton(accounts: accounts, selectedId: _accountId, onSelected: _chooseAccount),
+              AccountFilterButton(accounts: accounts, selectedId: accountId, onSelected: chooseAccount),
           ],
         ),
       ],
@@ -718,7 +697,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
                     : null,
                 onTap: () {
                   setState(() {
-                    if (currency != _selectedCurrency) _accountId = null;
+                    if (currency != _selectedCurrency) accountId = null;
                     _selectedCurrency = currency;
                     _recomputeDerivedData();
                   });
@@ -735,7 +714,11 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
   void _selectPeriod(TimePeriod period) {
     final previousPeriod = _selectedPeriod;
     setState(() => _selectedPeriod = period);
-    if (period == TimePeriod.custom) return; // wait for a date range to be picked
+    if (period == TimePeriod.custom) {
+      // Without both dates, wait for them to be picked.
+      if (_customStartDate != null && _customEndDate != null) _loadTransactions();
+      return;
+    }
 
     // Daily, Monthly and Yearly all fetch the exact same 2020-to-now range
     // (see _loadTransactions), so switching between them was re-fetching up
@@ -744,7 +727,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen> {
     // feel slow. Only Custom uses a different range, so only refetch when
     // there's no data yet or we're arriving from Custom; otherwise just
     // re-bucket the transactions already loaded.
-    if (_allTransactions.isEmpty || previousPeriod == TimePeriod.custom) {
+    if (allEntries.isEmpty || previousPeriod == TimePeriod.custom) {
       _loadTransactions();
     } else {
       setState(_recomputeDerivedData);

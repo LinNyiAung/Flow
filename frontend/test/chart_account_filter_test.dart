@@ -64,10 +64,16 @@ late List<Map<String, dynamic>> _served;
 late bool _serverDown;
 late int _accountCalls;
 
+/// Holds the answer of the account list, or of the next download, until
+/// completed.
+Completer<void>? _accountGate;
+Completer<void>? _downloadGate;
+
 final _server = MockClient((request) async {
   // The pages read other things too (the category icons).
   if (request.url.path != '/api/accounts') return http.Response('{}', 404);
   _accountCalls++;
+  await _accountGate?.future;
   if (_serverDown) return http.Response(jsonEncode({'detail': 'down'}), 500);
   return http.Response(jsonEncode({'accounts': _served}), 200,
       headers: {'content-type': 'application/json; charset=utf-8'});
@@ -86,8 +92,14 @@ const List<_Entry> _kyat = [
 
 const List<_Entry> _dollars = [('usd1', 'Food', 7, 0), ('usd2', 'Food', 3, 0)];
 
+/// Legs of a move of each kind, on accounts that have entries.
+const _moves = [('cash', 'own_accounts'), ('kbz', 'family_wallet'), ('cash', 'family_payment')];
+
 late List<_Entry> _mmkEntries;
 late int _downloads;
+
+/// The first day the latest download asked for.
+DateTime? _from;
 
 Future<List<Transaction>> _loader({
   int limit = 50,
@@ -98,8 +110,28 @@ Future<List<Transaction>> _loader({
   Currency? currency,
 }) async {
   _downloads++;
+  _from = startDate;
   final now = DateTime.now();
+  final gate = _downloadGate;
+  _downloadGate = null;
+  if (gate != null) await gate.future;
   return [
+    for (final (i, m) in _moves.indexed)
+      Transaction(
+        id: 'm$i',
+        bookId: 'u1',
+        type: type!,
+        mainCategory: 'Transfer',
+        subCategory: 'Other',
+        date: DateTime(now.year, now.month, 1, 12),
+        amount: 10000,
+        currency: currency!,
+        accountId: m.$1,
+        moveId: 'move$i',
+        moveKind: m.$2,
+        createdAt: now,
+        updatedAt: now,
+      ),
     for (final (i, e) in (currency == Currency.mmk ? _mmkEntries : _dollars).indexed)
       Transaction(
         id: 't$i',
@@ -118,6 +150,7 @@ Future<List<Transaction>> _loader({
 }
 
 late ThemeData _theme;
+late ThemeData _dark;
 
 Future<AccountProvider> _pump(
   WidgetTester tester, {
@@ -128,6 +161,7 @@ Future<AccountProvider> _pump(
   double width = 400,
   double scale = 1,
   String lang = 'en',
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = Size(width * 3, 2400 * 3);
   tester.view.devicePixelRatio = 3;
@@ -145,7 +179,7 @@ Future<AccountProvider> _pump(
     ],
     child: MaterialApp(
       locale: Locale(lang),
-      theme: _theme,
+      theme: theme ?? _theme,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -196,6 +230,31 @@ Future<void> _choose(WidgetTester tester, String? id) async {
   await _tap(tester, find.byKey(ValueKey('account-option-${id ?? 'all'}')));
 }
 
+/// An account list that was read before the page opens.
+Future<AccountProvider> _loaded(WidgetTester tester) async {
+  final accounts = AccountProvider();
+  await tester.runAsync(accounts.load);
+  _accountCalls = 0;
+  return accounts;
+}
+
+Future<void> _refresh(WidgetTester tester) async {
+  final done = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+  await tester.pumpAndSettle();
+  await done;
+}
+
+/// Picks today in the calendar behind the date card labelled [label].
+Future<void> _pickDate(WidgetTester tester, String label) async {
+  await _tap(tester, find.text(label));
+  await _tap(tester, find.descendant(of: find.byType(DatePickerDialog), matching: find.byType(TextButton)).last);
+}
+
+double _contrast(Color a, Color b) {
+  final one = a.computeLuminance(), other = b.computeLuminance();
+  return (one > other ? one + 0.05 : other + 0.05) / (one > other ? other + 0.05 : one + 0.05);
+}
+
 Future<void> _chooseCurrency(WidgetTester tester, String code) async {
   await _tap(tester, find.byIcon(Icons.currency_exchange_rounded));
   await _tap(tester, find.descendant(of: find.byType(BottomSheet), matching: find.textContaining(code)));
@@ -206,6 +265,7 @@ void main() {
     GoogleFonts.config.allowRuntimeFetching = false;
     runZonedGuarded(() {
       _theme = AppTheme.light;
+      _dark = AppTheme.dark;
       for (final weight in FontWeight.values) {
         AppTheme.money(28, weight: weight);
       }
@@ -227,6 +287,8 @@ void main() {
     _accountCalls = 0;
     _mmkEntries = _kyat;
     _downloads = 0;
+    _accountGate = null;
+    _downloadGate = null;
   });
   tearDown(() => ApiService.httpClientOverride = null);
 
@@ -368,12 +430,175 @@ void main() {
     });
 
     testWidgets('$screen: an account list already loaded is not read again', (tester) async {
-      final accounts = AccountProvider();
-      await tester.runAsync(accounts.load);
-      expect(_accountCalls, 1);
+      // Every entry's account is in the list.
+      _mmkEntries = const [('cash', 'Food', 1000, 0), (null, 'Food', 100, 0)];
+      final accounts = await _loaded(tester);
       await _pump(tester, outflow: outflow, accounts: accounts);
       expect(_button, findsOneWidget);
+      expect(_accountCalls, 0);
+    });
+
+    testWidgets('$screen: an account that is gone while the sheet is open cannot be chosen', (tester) async {
+      final accounts = await _pump(tester, outflow: outflow);
+      await _tap(tester, _button);
+      _served = [for (final a in _twoCurrencies) if (a['id'] != 'kbz') a];
+      await tester.runAsync(accounts.load);
+      await _tap(tester, find.byKey(const ValueKey('account-option-kbz')));
+      expect(_in(_button, 'All accounts'), findsOneWidget);
+      _expectHero('Ks5,200', '6', 'Ks867');
+      expect(_card, findsOneWidget);
+    });
+
+    testWidgets('$screen: the chosen row of the sheet can be read, light and dark', (tester) async {
+      for (final theme in [_theme, _dark]) {
+        await _pump(tester, outflow: outflow, theme: theme);
+        await _chooseCurrency(tester, 'USD');
+        await _choose(tester, 'usd2');
+        await _tap(tester, _button);
+        final row = find.byKey(const ValueKey('account-option-usd2'));
+        final sheet = theme.bottomSheetTheme.backgroundColor ?? theme.colorScheme.surface;
+        for (final text in ['Old dollars', 'Archived']) {
+          final colour = tester
+              .renderObject<RenderParagraph>(find.descendant(of: _in(row, text), matching: find.byType(RichText)))
+              .text
+              .style!
+              .color!;
+          expect(_contrast(colour, sheet), greaterThanOrEqualTo(4.5), reason: '$text, ${theme.brightness}');
+        }
+      }
+    });
+
+    testWidgets('$screen: a slower, older download does not replace a newer one', (tester) async {
+      await _pump(tester, outflow: outflow);
+      for (final fails in [false, true]) {
+        final held = Completer<void>();
+        _downloadGate = held;
+        // Dollars are still being read when kyat is chosen again. The spinner
+        // never settles, so the frames are stepped.
+        Future<void> step() async {
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        for (final code in ['USD', 'MMK']) {
+          await tester.tap(find.byIcon(Icons.currency_exchange_rounded));
+          await step();
+          await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.textContaining(code)));
+          await step();
+        }
+        await tester.pumpAndSettle();
+        _expectHero('Ks5,200', '6', 'Ks867');
+        fails ? held.completeError(Exception('old and gone')) : held.complete();
+        await tester.pumpAndSettle();
+        _expectHero('Ks5,200', '6', 'Ks867');
+        expect(find.byType(SnackBar), findsNothing);
+      }
+    });
+
+    testWidgets('$screen: back to Custom with both dates set loads that range', (tester) async {
+      await _pump(tester, outflow: outflow);
+      await _tap(tester, find.text('Custom'));
+      await _pickDate(tester, 'Start Date');
+      await _pickDate(tester, 'End Date');
+      await _tap(tester, find.text('Monthly'));
+      final before = _downloads;
+      final today = DateUtils.dateOnly(DateTime.now());
+      await _tap(tester, find.text('Custom'));
+      expect(_downloads, before + 1);
+      expect(_from, today);
+    });
+
+    testWidgets('$screen: the button says what it is and what is chosen', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _pump(tester, outflow: outflow);
+      for (final (id, label) in [(null, 'Account: All accounts'), ('kbz', 'Account: KBZPay')]) {
+        if (id != null) await _choose(tester, id);
+        final node = find.bySemanticsLabel(label);
+        expect(node, findsOneWidget);
+        expect(tester.getSemantics(node), containsSemantics(isButton: true, hasTapAction: true));
+      }
+      handle.dispose();
+    });
+
+    testWidgets('$screen: a name in the list takes a second line before it is cut', (tester) async {
+      _served = [_account('cash', 'Savings for the house at the KBZ bank no'), _account('kbz', 'KBZPay')];
+      await _pump(tester, outflow: outflow, width: 320);
+      final name = _in(_row('cash'), 'Savings for the house at the KBZ bank no');
+      expect(tester.getSize(name).height, greaterThan(tester.getSize(_in(_row('kbz'), 'KBZPay')).height * 1.5));
+    });
+
+    testWidgets('$screen: pull to refresh reads the accounts again, even during another read', (tester) async {
+      // Every entry's account is in the list.
+      _mmkEntries = const [('cash', 'Food', 1000, 0), ('kbz', 'Food', 500, 0)];
+      final accounts = await _pump(tester, outflow: outflow);
       expect(_accountCalls, 1);
+      _served = [..._twoCurrencies, _account('wave', 'WavePay')];
+      await _refresh(tester);
+      expect(_accountCalls, 2);
+      expect(_downloads, 2);
+      await _tap(tester, _button);
+      expect(find.byKey(const ValueKey('account-option-wave')), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('account-option-all')));
+
+      final held = Completer<void>();
+      _accountGate = held;
+      final running = accounts.load();
+      final done = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+      await tester.pump();
+      expect(_accountCalls, 4);
+      held.complete();
+      await tester.pumpAndSettle();
+      await running;
+      await done;
+    });
+
+    testWidgets('$screen: an entry on an account not in the list reads the list once', (tester) async {
+      // One account so far: the second was added somewhere else.
+      _served = [_account('cash', 'Cash')];
+      _mmkEntries = const [('cash', 'Food', 1000, 0), ('new', 'Food', 300, 0), ('ghost', 'Food', 100, 0)];
+      final accounts = await _loaded(tester);
+      // The dollar accounts too: their entries are read below.
+      _served = [_account('cash', 'Cash'), _account('new', 'New wallet'), ..._twoCurrencies.skip(3)];
+      await _pump(tester, outflow: outflow, accounts: accounts);
+      expect(_accountCalls, 1);
+      expect(_in(_row('new'), 'Ks300'), findsOneWidget);
+      expect(_in(_row('other'), 'Ks100'), findsOneWidget);
+
+      // "ghost" stays unknown, and is not asked about again.
+      await _chooseCurrency(tester, 'USD');
+      await _chooseCurrency(tester, 'MMK');
+      expect(_accountCalls, 1);
+
+      // Another unknown one is.
+      _mmkEntries = const [('cash', 'Food', 1000, 0), ('later', 'Food', 300, 0), ('ghost', 'Food', 100, 0)];
+      await _chooseCurrency(tester, 'USD');
+      await _chooseCurrency(tester, 'MMK');
+      expect(_accountCalls, 2);
+    });
+
+    testWidgets('$screen: "Other" stays while the list is read, and when that fails', (tester) async {
+      _mmkEntries = const [('cash', 'Food', 1000, 0), ('new', 'Food', 300, 0)];
+      final accounts = await _loaded(tester);
+      final held = Completer<void>();
+      _accountGate = held;
+      await _pump(tester, outflow: outflow, accounts: accounts);
+      expect(_accountCalls, 1);
+      expect(_in(_row('other'), 'Ks300'), findsOneWidget);
+      _serverDown = true;
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(_in(_row('other'), 'Ks300'), findsOneWidget);
+      await _choose(tester, 'cash');
+      _expectHero('Ks1,000', '1', 'Ks1,000');
+      expect(_accountCalls, 1);
+    });
+
+    testWidgets('$screen: the family book never reads the accounts', (tester) async {
+      final accounts = await _loaded(tester);
+      await _pump(tester, outflow: outflow, accounts: accounts, books: _Books(true));
+      await _refresh(tester);
+      expect(_downloads, 2);
+      expect(_accountCalls, 0);
     });
 
     for (final lang in ['en', 'my']) {
