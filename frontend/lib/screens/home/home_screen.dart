@@ -807,6 +807,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
               SizedBox(height: responsive.sp6),
               ProgressMeter(value: budget.percentageUsed / 100, overrideColor: ink),
               SizedBox(height: responsive.sp4),
+              // Wraps: "…" would cut the amounts on a narrow phone.
               Text(
                 '${localizations.amountOfTotal(budget.displayTotalSpent, budget.displayTotalBudget)}'
                 '${daysRemaining >= 0 ? ' · ${localizations.daysRemainingCount(daysRemaining)}' : ''}',
@@ -815,8 +816,6 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                   fontWeight: FontWeight.w500,
                   color: scheme.onSurfaceVariant,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
@@ -1085,7 +1084,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
 
     final overCap = [...budgetProvider.activeBudgets]
       ..sort((a, b) => b.percentageUsed.compareTo(a.percentageUsed));
-    final worst = overCap.isNotEmpty && overCap.first.percentageUsed > 100 ? overCap.first : null;
+    // Over by an amount that shows: never "0% over its cap".
+    final worst = overCap.isNotEmpty && (overCap.first.percentageUsed - 100).round() > 0 ? overCap.first : null;
     final cachedInsight = insightProvider.insight;
 
     final String headline;
@@ -1098,7 +1098,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     } else if (worst != null) {
       final over = (worst.percentageUsed - 100).toStringAsFixed(0);
       final daysLeft = worst.daysLeftOn(DateTime.now());
-      headline = daysLeft >= 0
+      // On the last days the days are left out: never "1 days to go".
+      headline = daysLeft > 1
           ? localizations.budgetOverCapWithDays
               .replaceAll('{name}', worst.name)
               .replaceAll('{percent}', over)
