@@ -1898,6 +1898,18 @@ class ApiService {
               headers: h, body: jsonEncode({'balance': balance})),
           'Failed to set the balance'));
 
+  /// One account's figures from [startDate] to [endDate], both included.
+  static Future<AccountAnalysis> getAccountAnalysis(String id,
+          {required DateTime startDate, required DateTime endDate}) async =>
+      AccountAnalysis.fromJson(await _accountCall(
+          (h) => _client.get(
+              Uri.parse('$baseUrl/api/accounts/$id/analysis').replace(queryParameters: {
+                'start_date': toCalendarDateString(startDate),
+                'end_date': toCalendarDateString(endDate),
+              }),
+              headers: h),
+          'Failed to load the account figures'));
+
   // Repeats. Refusals (`not_found`, `stopped`, `payer_only`,
   // `schedule_incomplete`) carry the server's message, like the accounts.
 

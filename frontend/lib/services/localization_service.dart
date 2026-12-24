@@ -1475,6 +1475,18 @@ class AppLocalizations {
       'accountBalanceAfter': 'Balance {amount}',
       'accountLoadMore': 'Load more',
       'accountDragToReorder': 'Drag to reorder',
+      'accountMoneyIn': 'Money in',
+      'accountSpent': 'Spent',
+      'accountMovedIn': 'Moved in',
+      'accountMovedOut': 'Moved out',
+      'accountPaidForFamily': 'Paid for family',
+      'accountStartBalance': 'Start balance',
+      'accountEndBalance': 'End balance',
+      'accountMostSpentOn': 'Most spent on',
+      'accountPreviousPeriod': 'Previous period',
+      'accountNextPeriod': 'Next period',
+      'accountBalanceTrend': 'Balance went from {start} to {end}',
+      'accountShareSpoken': '{percent} of your {currency} money',
       'accountPaidFrom': 'Paid from',
       'accountReceivedInto': 'Received into',
       'accountPaidBy': 'Paid by {name}',
@@ -2862,6 +2874,18 @@ class AppLocalizations {
       'accountBalanceAfter': 'လက်ကျန် {amount}',
       'accountLoadMore': 'ထပ်ကြည့်ရန်',
       'accountDragToReorder': 'ဆွဲ၍ အစီအစဉ်ပြောင်းရန်',
+      'accountMoneyIn': 'ဝင်ငွေ',
+      'accountSpent': 'သုံးငွေ',
+      'accountMovedIn': 'ရွှေ့ဝင်ငွေ',
+      'accountMovedOut': 'ရွှေ့ထွက်ငွေ',
+      'accountPaidForFamily': 'မိသားစုအတွက် ပေးချေငွေ',
+      'accountStartBalance': 'အစ လက်ကျန်',
+      'accountEndBalance': 'အဆုံး လက်ကျန်',
+      'accountMostSpentOn': 'အသုံးအများဆုံး',
+      'accountPreviousPeriod': 'ယခင်ကာလ',
+      'accountNextPeriod': 'နောက်ကာလ',
+      'accountBalanceTrend': 'လက်ကျန်ငွေ {start} မှ {end} သို့ ပြောင်းသွားသည်',
+      'accountShareSpoken': '{currency} ငွေ စုစုပေါင်း၏ {percent}',
       'accountPaidFrom': 'ပေးချေသည့်အကောင့်',
       'accountReceivedInto': 'ငွေဝင်သည့်အကောင့်',
       'accountPaidBy': '{name} မှ ပေးချေထားသည်',
@@ -3283,6 +3307,20 @@ class AppLocalizations {
   String get accountHistoryEmpty => translate('accountHistoryEmpty');
   String get accountLoadMore => translate('accountLoadMore');
   String get accountDragToReorder => translate('accountDragToReorder');
+  String get accountMoneyIn => translate('accountMoneyIn');
+  String get accountSpent => translate('accountSpent');
+  String get accountMovedIn => translate('accountMovedIn');
+  String get accountMovedOut => translate('accountMovedOut');
+  String get accountPaidForFamily => translate('accountPaidForFamily');
+  String get accountStartBalance => translate('accountStartBalance');
+  String get accountEndBalance => translate('accountEndBalance');
+  String get accountMostSpentOn => translate('accountMostSpentOn');
+  String get accountPreviousPeriod => translate('accountPreviousPeriod');
+  String get accountNextPeriod => translate('accountNextPeriod');
+  String accountBalanceTrend(String start, String end) =>
+      translate('accountBalanceTrend').replaceAll('{start}', start).replaceAll('{end}', end);
+  String accountShareSpoken(String percent, String currency) =>
+      translate('accountShareSpoken').replaceAll('{percent}', percent).replaceAll('{currency}', currency);
   String accountKindName(String kind) => translate('accountKind_$kind');
   String accountArchivedSection(int n) => translate('accountArchivedSection').replaceAll('{n}', '$n');
   String accountHistoryTitle(String name) => translate('accountHistoryTitle').replaceAll('{name}', name);

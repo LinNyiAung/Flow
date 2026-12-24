@@ -8,6 +8,8 @@ import 'package:frontend/screens/accounts/account_history_screen.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/widgets/money_axis.dart';
+import 'package:frontend/widgets/progress_meter.dart';
 import 'package:provider/provider.dart';
 
 /// The person's accounts with their balances: a total per currency, the
@@ -113,6 +115,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final archived = provider.archivedAccounts;
     final totals = provider.totals();
     final wallets = provider.familyWallet ?? const <FamilyWalletBalance>[];
+    final shares = balanceShares(provider.accounts);
     return Scaffold(
       appBar: AppBar(
         title: Text(l.accountsTitle),
@@ -156,7 +159,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                   },
                   children: [
                     for (var i = 0; i < active.length; i++)
-                      _row(l, active[i], key: ValueKey(active[i].id), dragIndex: i),
+                      _row(l, active[i], shares[active[i].id], key: ValueKey(active[i].id), dragIndex: i),
                   ],
                 ),
                 if (archived.isNotEmpty) ...[
@@ -168,7 +171,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                     trailing: Icon(_showArchived ? Icons.expand_less_rounded : Icons.expand_more_rounded),
                     onTap: () => setState(() => _showArchived = !_showArchived),
                   ),
-                  if (_showArchived) for (final a in archived) _row(l, a, key: ValueKey(a.id)),
+                  if (_showArchived) for (final a in archived) _row(l, a, shares[a.id], key: ValueKey(a.id)),
                 ],
               ],
             ),
@@ -236,22 +239,22 @@ class _AccountsScreenState extends State<AccountsScreen> {
             for (final e in totals.entries)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(e.key.toUpperCase(), style: label),
-                    _amount(e.value, Currency.fromString(e.key), size: 18, weight: FontWeight.w700),
-                  ],
+                child: _labelled(
+                  Text(e.key.toUpperCase(), style: label),
+                  _amount(e.value, Currency.fromString(e.key), size: 18, weight: FontWeight.w700),
                 ),
               ),
             for (final w in wallets)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(child: Text('${l.accountFamilyWallet} (${w.currency.toUpperCase()})', style: label)),
-                    _amount(w.balance, w.currencyEnum, size: 14),
+                    Expanded(
+                      child: _labelled(
+                        Text('${l.accountFamilyWallet} (${w.currency.toUpperCase()})', style: label),
+                        _amount(w.balance, w.currencyEnum, size: 14),
+                      ),
+                    ),
                     if (canWrite)
                       PopupMenuButton<_Action>(
                         key: AccountsScreen.walletMenuKey(w.id),
@@ -269,19 +272,44 @@ class _AccountsScreenState extends State<AccountsScreen> {
     );
   }
 
-  Widget _row(AppLocalizations l, Account a, {required Key key, int? dragIndex}) {
+  /// A label and its figure on one line; the figure drops to the next when
+  /// both don't fit (a narrow phone, large text).
+  Widget _labelled(Widget label, Widget figure) => SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [label, FittedBox(fit: BoxFit.scaleDown, child: figure)],
+        ),
+      );
+
+  Widget _row(AppLocalizations l, Account a, double? share, {required Key key, int? dragIndex}) {
     final scheme = Theme.of(context).colorScheme;
+    // Where the balance would leave the name too little room, it goes under it.
+    final figureWidth = chartTextSize(
+            context, formatMoney(a.balance, a.currencyEnum), const TextStyle(fontWeight: FontWeight.w600))
+        .width;
+    final below = figureWidth > MediaQuery.sizeOf(context).width * 0.3;
+    final balance = _amount(a.balance, a.currencyEnum);
     return ListTile(
       key: key,
       contentPadding: EdgeInsets.zero,
       leading: Icon(accountKindIcon(a.kind), color: scheme.primary),
       title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text('${l.accountKindName(a.kind)} · ${a.currency.toUpperCase()}'),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (below) FittedBox(fit: BoxFit.scaleDown, child: balance),
+          Text('${l.accountKindName(a.kind)} · ${a.currency.toUpperCase()}'),
+          if (share != null) _shareLine(l, a, share),
+        ],
+      ),
       onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => AccountHistoryScreen(account: a))),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _amount(a.balance, a.currencyEnum),
+          if (!below) balance,
           PopupMenuButton<_Action>(
             onSelected: (action) => _onAction(action, a),
             itemBuilder: (_) => [
@@ -299,6 +327,21 @@ class _AccountsScreenState extends State<AccountsScreen> {
               index: dragIndex,
               child: Tooltip(message: l.accountDragToReorder, child: const Icon(Icons.drag_handle_rounded)),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// The account's part of the money in its currency.
+  Widget _shareLine(AppLocalizations l, Account a, double share) {
+    final percent = shareLabel(share);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Expanded(child: ExcludeSemantics(child: ProgressMeter(value: share))),
+          const SizedBox(width: 8),
+          Text(percent, semanticsLabel: l.accountShareSpoken(percent, a.currency.toUpperCase())),
         ],
       ),
     );
