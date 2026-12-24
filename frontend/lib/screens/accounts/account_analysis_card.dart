@@ -116,7 +116,7 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
               ),
               Expanded(
                 child: Text(
-                  _yearly ? '${_month.year}' : l.formatMonthYear(_month),
+                  _yearly ? l.formatYear(_month) : l.formatMonthYear(_month),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
@@ -197,7 +197,7 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
         label, value, value < 0 && !roundsToZero(value, currency) ? scheme.error : scheme.onSurface);
 
     return [
-      line(l.accountMoneyIn, figures.income, scheme.primary),
+      line(l.accountMoneyIn, figures.income, AppTheme.accentFor(context)),
       line(l.accountSpent, figures.spending, scheme.error),
       for (final (label, value) in [
         (l.accountMovedIn, figures.movedIn),
@@ -205,7 +205,8 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
         (l.accountPaidForFamily, figures.paidForFamily),
       ])
         if (!roundsToZero(value, currency)) line(label, value, scheme.onSurface),
-      const Divider(height: 24),
+      // Not the theme's indent, which is for lists with icons.
+      const Divider(height: 24, indent: 0, endIndent: 0),
       balance(l.accountStartBalance, figures.startBalance),
       balance(l.accountEndBalance, figures.endBalance),
       if (figures.balancePoints.length >= 2) _chart(l, figures, currency),
@@ -228,7 +229,7 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
             ),
           ),
           const SizedBox(height: 7),
-          ProgressMeter(value: category.percentage / 100, overrideColor: scheme.error),
+          ExcludeSemantics(child: ProgressMeter(value: category.percentage / 100, overrideColor: scheme.error)),
           const SizedBox(height: 5),
           Text(
             '${shareLabel(category.percentage / 100)} ${l.ofTotal}',
@@ -283,7 +284,7 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
                 lineBarsData: [
                   LineChartBarData(
                     spots: [for (var i = 0; i < points.length; i++) FlSpot(i.toDouble(), points[i].balance)],
-                    color: scheme.primary,
+                    color: AppTheme.accentFor(context),
                     barWidth: 2,
                     dotData: const FlDotData(show: false),
                   ),

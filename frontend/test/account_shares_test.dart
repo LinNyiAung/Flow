@@ -54,4 +54,11 @@ void main() {
     expect(shareLabel(0.0001), '<1%');
     expect(shareLabel(0), '0%');
   });
+
+  test('a share just short of all reads ">99%", never "100%"', () {
+    expect(shareLabel(0.996), '>99%');
+    expect(shareLabel(0.99999), '>99%');
+    expect(shareLabel(0.994), '99%');
+    expect(shareLabel(1), '100%');
+  });
 }

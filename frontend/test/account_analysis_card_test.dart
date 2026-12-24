@@ -330,6 +330,67 @@ void main() {
     expect(find.text('Ks111'), findsNothing);
   });
 
+  testWidgets('a late failure of an older request does not replace newer figures', (tester) async {
+    final answers = <Completer<Map<String, dynamic>>>[];
+    final loader = _Loader((_) => (answers..add(Completer())).last.future);
+    _size(tester, 390, 1400);
+    await tester.pumpWidget(_app(Scaffold(
+      body: SingleChildScrollView(child: AccountAnalysisCard(accountId: 'a', currency: 'mmk', loader: loader.call)),
+    )));
+    await tester.pump();
+    await tester.tap(_previous);
+    await tester.pump();
+
+    // The older one fails while the newer is still on its way.
+    answers[0].completeError(Exception('Too late'));
+    // Not pumpAndSettle: the spinner is still turning.
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Too late'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    answers[1].complete(_figures(income: 222));
+    await tester.pumpAndSettle();
+    expect(find.text('Ks222'), findsOneWidget);
+  });
+
+  testWidgets('the year is in Myanmar digits in Myanmar', (tester) async {
+    await _card(tester, _Loader(), lang: 'my');
+    await tester.tap(find.text('နှစ်'));
+    await tester.pumpAndSettle();
+    final year = DateFormat('y', 'my').format(_now);
+    expect(year, isNot('${_now.year}'));
+    expect(find.text(year), findsOneWidget);
+    expect(find.text('${_now.year}'), findsNothing);
+  });
+
+  testWidgets("the divider spans the card's content", (tester) async {
+    await _card(tester, _Loader());
+    final divider = tester.widget<Divider>(find.byType(Divider));
+    expect((divider.indent, divider.endIndent), (0, 0));
+  });
+
+  testWidgets('a screen reader gets no percentage from the category bars', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _card(tester, _Loader((_) async => _figures(categories: [_category(150, 50)], points: const [])));
+    final read = <String>[];
+    void visit(SemanticsNode node) {
+      final data = node.getSemanticsData();
+      read.addAll([data.label, data.value].where((text) => text.isNotEmpty));
+      node.visitChildren((child) {
+        visit(child);
+        return true;
+      });
+    }
+
+    visit(tester.binding.rootPipelineOwner.semanticsOwner?.rootSemanticsNode ??
+        tester.getSemantics(find.byType(Scaffold)));
+    expect(read.where((text) => RegExp(r'^\d+%?$').hasMatch(text.trim())), isEmpty);
+    for (final text in ['Food > Lunch', 'Ks150', '50% of total']) {
+      expect(read.any((r) => r.contains(text)), isTrue, reason: text);
+    }
+    semantics.dispose();
+  });
+
   testWidgets('the request names both dates', (tester) async {
     final urls = <Uri>[];
     ApiService.httpClientOverride = MockClient((request) async {
@@ -381,6 +442,26 @@ void main() {
       expect(find.byType(AccountAnalysisCard), findsOneWidget);
       expect(find.text('Money in'), findsOneWidget);
       expect(find.text('No entries on this account yet', skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets('the entries are there while the analysis is still loading', (tester) async {
+      final analysis = Completer<http.Response>();
+      ApiService.httpClientOverride = MockClient((request) async => request.url.path.endsWith('/analysis')
+          ? analysis.future
+          : _json({'items': [_entry(0)], 'next': null}));
+      _size(tester, 390, 800);
+      await tester.pumpWidget(_app(AccountHistoryScreen(account: _account)));
+      // Not pumpAndSettle: the card's spinner is still turning.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('Entry 0'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Money in'), findsNothing);
+
+      analysis.complete(_json(_figures()));
+      await tester.pumpAndSettle();
+      expect(find.text('Money in'), findsOneWidget);
     });
 
     testWidgets('a failed analysis does not hide the entries', (tester) async {

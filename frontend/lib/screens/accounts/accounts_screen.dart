@@ -213,11 +213,14 @@ class _AccountsScreenState extends State<AccountsScreen> {
     );
   }
 
-  Text _amount(double value, Currency currency, {double? size, FontWeight? weight}) => Text(
+  /// Spelled out in full, so a figure looks the same wherever it is put and is
+  /// measured as it is drawn.
+  TextStyle _figureStyle({double size = 14, FontWeight weight = FontWeight.w600}) =>
+      Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: size, fontWeight: weight);
+
+  Text _amount(double value, Currency currency, {double size = 14, FontWeight weight = FontWeight.w600}) => Text(
         formatMoney(value, currency),
-        style: TextStyle(
-          fontSize: size,
-          fontWeight: weight ?? FontWeight.w600,
+        style: _figureStyle(size: size, weight: weight).copyWith(
           color: value < 0 && !roundsToZero(value, currency)
               ? Theme.of(context).colorScheme.error
               : Theme.of(context).colorScheme.onSurface,
@@ -287,9 +290,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
   Widget _row(AppLocalizations l, Account a, double? share, {required Key key, int? dragIndex}) {
     final scheme = Theme.of(context).colorScheme;
     // Where the balance would leave the name too little room, it goes under it.
-    final figureWidth = chartTextSize(
-            context, formatMoney(a.balance, a.currencyEnum), const TextStyle(fontWeight: FontWeight.w600))
-        .width;
+    final figureWidth = chartTextSize(context, formatMoney(a.balance, a.currencyEnum), _figureStyle()).width;
     final below = figureWidth > MediaQuery.sizeOf(context).width * 0.3;
     final balance = _amount(a.balance, a.currencyEnum);
     return ListTile(

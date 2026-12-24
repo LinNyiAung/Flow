@@ -76,8 +76,13 @@ Map<String, double> balanceShares(Iterable<Account> accounts) {
   return {for (final amounts in byCurrency.values) ...amountShares(amounts, atLeast: 2)};
 }
 
-/// A share in whole percent; "<1%" for one above zero but under one percent.
-String shareLabel(double share) => share > 0 && share < 0.01 ? '<1%' : '${(share * 100).round()}%';
+/// A share in whole percent. A part never reads as nothing or as everything:
+/// "<1%" under one percent, ">99%" when it would round up to 100%.
+String shareLabel(double share) {
+  if (share > 0 && share < 0.01) return '<1%';
+  final percent = (share * 100).round();
+  return share < 1 && percent == 100 ? '>99%' : '$percent%';
+}
 
 /// The balance at the end of [date].
 class BalancePoint {

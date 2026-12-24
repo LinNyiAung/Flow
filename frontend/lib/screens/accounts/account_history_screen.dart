@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/transaction.dart';
@@ -5,6 +7,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/screens/accounts/account_analysis_card.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/money_axis.dart';
 
@@ -108,41 +111,55 @@ class _AccountHistoryScreenState extends State<AccountHistoryScreen> {
   }
 
   Widget _entry(AppLocalizations l, AccountHistoryItem item, Currency currency, bool my) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final inflow = item.entry.type == TransactionType.inflow;
     final amount = formatMoney(inflow ? item.entry.amount : -item.entry.amount, currency, showPlus: true);
     final after = l.accountBalanceAfter(formatMoney(item.runningBalance, currency));
-    const afterStyle = TextStyle(fontSize: 12);
-    // Where the figures would leave the title too little room, they go under it.
-    final below = chartTextSize(context, after, afterStyle).width > MediaQuery.sizeOf(context).width * 0.45;
+    final title = _title(item.entry, my);
+    final date = l.formatPlanDate(item.entry.date);
+    // Spelled out in full, so they are measured as they are drawn.
+    final small = theme.textTheme.labelSmall!;
+    final amountStyle = small.copyWith(
+        fontWeight: FontWeight.w600, color: inflow ? AppTheme.accentFor(context) : scheme.error);
+    final afterStyle =
+        small.copyWith(fontSize: 12, color: item.runningBalance < 0 ? scheme.error : scheme.onSurfaceVariant);
+    final beside = _fitsBeside(
+      title,
+      date,
+      chartTextSize(context, amount, amountStyle),
+      chartTextSize(context, after, afterStyle),
+    );
     final figures = [
-      FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          amount,
-          style: TextStyle(fontWeight: FontWeight.w600, color: inflow ? scheme.primary : scheme.error),
-        ),
-      ),
-      Text(
-        after,
-        style: afterStyle.copyWith(color: item.runningBalance < 0 ? scheme.error : scheme.onSurfaceVariant),
-      ),
+      FittedBox(fit: BoxFit.scaleDown, child: Text(amount, style: amountStyle)),
+      Text(after, style: afterStyle),
     ];
     return ListTile(
-      title: Text(_title(item.entry, my), maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: below
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: beside
+          ? Text(date)
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(date), ...figures]),
+      trailing: beside
           ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [Text(l.formatPlanDate(item.entry.date)), ...figures],
-            )
-          : Text(l.formatPlanDate(item.entry.date)),
-      trailing: below
-          ? null
-          : Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: figures,
-            ),
+            )
+          : null,
     );
+  }
+
+  /// Whether the two figures fit at the right of the tile, a slot of a fixed
+  /// height, and leave the date its line and the title its width (or half the
+  /// tile, for a long one).
+  bool _fitsBeside(String title, String date, Size amount, Size after) {
+    final theme = Theme.of(context);
+    final height = 56 + theme.visualDensity.baseSizeAdjustment.dy;
+    // Less the tile's padding.
+    final room = MediaQuery.sizeOf(context).width - 40;
+    final titleWidth = chartTextSize(context, title, theme.textTheme.bodyLarge!).width;
+    final dateWidth = chartTextSize(context, date, theme.textTheme.bodyMedium!).width;
+    final needed = math.max(dateWidth, math.min(titleWidth, room / 2));
+    return amount.height + after.height <= height && needed + 16 + math.max(amount.width, after.width) <= room;
   }
 }
