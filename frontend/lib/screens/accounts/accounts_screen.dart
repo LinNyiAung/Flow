@@ -118,6 +118,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final totals = provider.totals();
     final wallets = provider.familyWallet ?? const <FamilyWalletBalance>[];
     final shares = balanceShares(provider.accounts);
+    final barWidth = _barWidth([...active, if (_showArchived) ...archived], shares);
     return Scaffold(
       appBar: AppBar(
         title: Text(l.accountsTitle),
@@ -161,7 +162,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                   },
                   children: [
                     for (var i = 0; i < active.length; i++)
-                      _row(l, active[i], shares[active[i].id], key: ValueKey(active[i].id), dragIndex: i),
+                      _row(l, active[i], shares[active[i].id], barWidth, key: ValueKey(active[i].id), dragIndex: i),
                   ],
                 ),
                 if (archived.isNotEmpty) ...[
@@ -173,7 +174,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                     trailing: Icon(_showArchived ? Icons.expand_less_rounded : Icons.expand_more_rounded),
                     onTap: () => setState(() => _showArchived = !_showArchived),
                   ),
-                  if (_showArchived) for (final a in archived) _row(l, a, shares[a.id], key: ValueKey(a.id)),
+                  if (_showArchived) for (final a in archived) _row(l, a, shares[a.id], barWidth, key: ValueKey(a.id)),
                 ],
               ],
             ),
@@ -289,9 +290,9 @@ class _AccountsScreenState extends State<AccountsScreen> {
         ),
       );
 
-  Widget _row(AppLocalizations l, Account a, double? share, {required Key key, int? dragIndex}) {
+  Widget _row(AppLocalizations l, Account a, double? share, double barWidth, {required Key key, int? dragIndex}) {
     final scheme = Theme.of(context).colorScheme;
-    final below = !_fitsBeside(a, share, draggable: dragIndex != null);
+    final below = !_fitsBeside(a, share);
     final balance = _amount(a.balance, a.currencyEnum);
     return ListTile(
       key: key,
@@ -303,7 +304,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
         children: [
           if (below) FittedBox(fit: BoxFit.scaleDown, child: balance),
           Text('${l.accountKindName(a.kind)} · ${a.currency.toUpperCase()}'),
-          if (share != null) _shareLine(l, a, share),
+          if (share != null) _shareLine(l, a, share, barWidth),
         ],
       ),
       onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => AccountHistoryScreen(account: a))),
@@ -336,28 +337,47 @@ class _AccountsScreenState extends State<AccountsScreen> {
   /// Whether the balance fits at the right of the row. The name must keep what
   /// it would have with the balance under it (half of that, for a name too long
   /// even then), and the share line a bar beside its percentage.
-  bool _fitsBeside(Account a, double? share, {required bool draggable}) {
-    final text = Theme.of(context).textTheme;
-    // Less the list's and the tile's gaps, the icon, the menu and the handle.
-    final under = MediaQuery.sizeOf(context).width - 32 - 24 - 16 - 16 - 48 - (draggable ? 24 : 0);
-    final name = chartTextSize(context, a.name, text.bodyLarge!).width;
+  bool _fitsBeside(Account a, double? share) {
+    final under = _roomUnder(a);
+    final name = chartTextSize(context, a.name, Theme.of(context).textTheme.bodyLarge!).width;
     var needed = name <= under ? name : under / 2;
-    if (share != null) {
-      const bar = 32.0;
-      needed = math.max(needed, bar + 8 + chartTextSize(context, shareLabel(share), text.bodyMedium!).width);
+    if (share != null) needed = math.max(needed, 32 + 8 + _percentWidth(share));
+    return needed <= under - _balanceWidth(a);
+  }
+
+  /// The width of a row's texts with the balance under the name: the screen's
+  /// less the list's and the tile's gaps, the icon, the menu and the handle.
+  double _roomUnder(Account a) => MediaQuery.sizeOf(context).width - 32 - 24 - 16 - 16 - 48 - (a.archived ? 0 : 24);
+
+  double _balanceWidth(Account a) =>
+      chartTextSize(context, formatMoney(a.balance, a.currencyEnum), _figureStyle()).width;
+
+  double _percentWidth(double share) =>
+      chartTextSize(context, shareLabel(share), Theme.of(context).textTheme.bodyMedium!).width;
+
+  /// One length for every share bar, so they can be compared: what the row with
+  /// the least room has.
+  double _barWidth(List<Account> shown, Map<String, double> shares) {
+    var width = double.infinity;
+    for (final a in shown) {
+      final share = shares[a.id];
+      if (share == null) continue;
+      final texts = _roomUnder(a) - (_fitsBeside(a, share) ? _balanceWidth(a) : 0);
+      width = math.min(width, texts - 8 - _percentWidth(share));
     }
-    final balance = chartTextSize(context, formatMoney(a.balance, a.currencyEnum), _figureStyle()).width;
-    return needed <= under - balance;
+    return width;
   }
 
   /// The account's part of the money in its currency.
-  Widget _shareLine(AppLocalizations l, Account a, double share) {
+  Widget _shareLine(AppLocalizations l, Account a, double share, double barWidth) {
     final percent = shareLabel(share);
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
         children: [
-          Expanded(child: ExcludeSemantics(child: ProgressMeter(value: share))),
+          Flexible(
+            child: SizedBox(width: barWidth, child: ExcludeSemantics(child: ProgressMeter(value: share))),
+          ),
           const SizedBox(width: 8),
           Text(percent, semanticsLabel: l.accountShareSpoken(percent, a.currency.toUpperCase())),
         ],

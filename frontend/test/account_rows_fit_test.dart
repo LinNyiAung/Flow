@@ -252,9 +252,11 @@ void main() {
                   problems.add('$at: "${_names[i]}" is cut though it fits with the balance under it');
                 }
               }
-              for (final bar in find.byType(ProgressMeter).evaluate()) {
-                final drawn = bar.size!.width;
+              final bars = [for (final bar in find.byType(ProgressMeter).evaluate()) bar.size!.width];
+              for (final drawn in bars) {
                 if (drawn < 24) problems.add('$at: a share bar is ${drawn.round()} wide');
+                // Bars of different lengths could not be compared.
+                if ((drawn - bars.first).abs() > 0.5) problems.add('$at: the share bars are $bars wide');
               }
               for (final percent in find.textContaining('%').evaluate()) {
                 if (tester.getRect(find.byWidget(percent.widget)).right > width - 16) {
