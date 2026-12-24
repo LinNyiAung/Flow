@@ -24,6 +24,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import time
 
 BACKEND = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend")
@@ -55,8 +56,12 @@ os.environ.update({
 })
 
 
+_outbox_lock = threading.Lock()
+
+
 def record(kind, **payload):
-    with open(OUTBOX, "a", encoding="utf-8") as f:
+    # One at a time: messages sent from several threads at once would overwrite each other's line.
+    with _outbox_lock, open(OUTBOX, "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": kind, **payload}, default=str) + "\n")
 
 
