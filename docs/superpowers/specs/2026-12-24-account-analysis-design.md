@@ -73,7 +73,7 @@ A "By Account" table after the expense breakdown, when `by_account` has at least
 
 - One helper builds the section for the weekly, monthly and custom context: per currency with at least two accounts to compare, one line per account with its end balance, income, spending with its share of the currency's spending, and moves and family bills when there are any. Amounts through `currency_list.format_amount`. At most 8 accounts per currency, those with the most spending first, then the largest balance; the rest are counted in one line.
 - Account names are the person's own text: they go through the same cleaning as the custom instruction, so a name cannot start a section or give an order.
-- The system prompts gain one optional section, "By account", used only when the data has the ACCOUNTS section: which accounts the spending came from and where the money is now. Moves are not income or spending.
+- The system prompts gain one optional section, "By account", used only when the data has the ACCOUNTS section: which accounts the spending came from and where the money was at the end of the period. Moves are not income or spending.
 - Custom insights store the figures they were written from: each currency item gains `accounts`, a list in the same shape (`[]` for a family book). Reports stored before this have no such key and still open, translate and retry.
 - A failure to read the account figures never stops an insight: it is logged and the section is left out.
 - Chat is unchanged.

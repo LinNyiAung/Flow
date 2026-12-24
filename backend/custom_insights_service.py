@@ -179,14 +179,16 @@ async def compute_figures(book_id: str, start: date, end: date) -> dict:
             # The snapshot keeps the names as they are now (stored text is not renamed later)
             top.append({"main_category": item["main_category"], "sub_category": item["sub_category"],
                         "amount": float(item["amount"])})
-        currencies.append({
+        item = {
             "currency": code, "income": income, "spending": spending, "net": round(income - spending, 2),
             "transactions": int(s["count"]), "top_categories": top,
             "previous_income": prev_income, "previous_spending": prev_spending,
             "income_change_pct": _change_pct(income, prev_income),
             "spending_change_pct": _change_pct(spending, prev_spending),
-            "accounts": accounts.get(code, []),
-        })
+        }
+        if accounts is not None:  # unreadable: no key, so a later reuse check does not take it for "no accounts"
+            item["accounts"] = accounts.get(code, [])
+        currencies.append(item)
     return {"previous_start": prev_start.isoformat(), "previous_end": prev_end.isoformat(), "currencies": currencies}
 
 
@@ -197,15 +199,18 @@ def _accounts_text(figures: dict) -> str:
 
 def same_figures(stored: dict | None, now: dict) -> bool:
     """True when a report's stored figures would tell the AI what `now` would: equal apart from the accounts, and with
-    the same ACCOUNTS section. A report stored before accounts has no such key and is not stale for that alone."""
+    the same ACCOUNTS section. The sections are compared only when both sides have accounts: not for a report stored
+    before accounts, nor when they could not be read (then or now)."""
     if not stored:
         return False
 
     def rest(figures):
         return {**figures, "currencies": [{k: v for k, v in c.items() if k != "accounts"}
                                           for c in figures.get("currencies") or []]}
-    had_accounts = any("accounts" in c for c in stored.get("currencies") or [])
-    return rest(stored) == rest(now) and (not had_accounts or _accounts_text(stored) == _accounts_text(now))
+    def has_accounts(figures):
+        return any("accounts" in c for c in figures.get("currencies") or [])
+    both = has_accounts(stored) and has_accounts(now)
+    return rest(stored) == rest(now) and (not both or _accounts_text(stored) == _accounts_text(now))
 
 
 # ---------------------------------------------------------------- prompt and context
@@ -230,7 +235,7 @@ OUTLINE (always use these three headings, in this order, with or without an inst
 ## What I found
 ## What to do next
 With an instruction, answer it inside this outline. Without one, write the full insight for the period.
-With ACCOUNTS data, say in What I found which accounts the spending came from and where the money is now; moves are not income or spending.
+With ACCOUNTS data, use the account figures only where they help answer what was asked; without an instruction, say in What I found which accounts the spending came from and where the money was at the end of the period. Moves are not income or spending.
 
 FORMAT:
 - Use Markdown headings, bullet lists and **bold** only. No tables, code, links or images.

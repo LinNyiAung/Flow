@@ -591,19 +591,19 @@ def prompt_safe(text: str) -> str:
 MAX_CONTEXT_ACCOUNTS = 8  # per currency
 
 
-async def insight_accounts(book_id: str, start, end) -> dict:
+async def insight_accounts(book_id: str, start, end) -> Optional[dict]:
     """{currency: rows in AccountBreakdown's shape, as dicts} of the book's accounts over the window (a family book:
-    none). A failure to read them is logged and gives none: it never stops an insight."""
+    {}). None when they cannot be read: that is logged, and it never stops an insight."""
     try:
         found = await accounts_by_currency(book_id, start, end)
     except Exception:  # noqa: BLE001
         logger.exception(f"Could not read the account figures of book {book_id}; the insight leaves them out")
-        return {}
+        return None
     return {currency: [row.model_dump() for row in rows] for currency, rows in found.items()}
 
 
 def accounts_context(accounts: dict) -> str:
-    """The ACCOUNTS section of an insight context (weekly, monthly, custom) from insight_accounts' shape; "" when no
+    """The ACCOUNTS section of an insight context (weekly, monthly, custom) from insight_accounts' dict; "" when no
     currency has two accounts to compare. Per currency at most MAX_CONTEXT_ACCOUNTS, the most spending first, then the
     largest balance; the rest are counted."""
     context = ""
@@ -615,7 +615,8 @@ def accounts_context(accounts: dict) -> str:
             return currency_list.format_amount(amount, currency)
         spent = sum(r["spending"] for r in rows)
         context += f"\n{currency_list.display_code(currency)}:\n"
-        ordered = sorted(rows, key=lambda r: (-r["spending"], -r["end_balance"]))
+        # The id last: a tie must not follow the person's own order, or reordering would change the text.
+        ordered = sorted(rows, key=lambda r: (-r["spending"], -r["end_balance"], r["account_id"]))
         for r in ordered[:MAX_CONTEXT_ACCOUNTS]:
             context += (f"  - {prompt_safe(r['name'])}: balance {money(r['end_balance'])}, "
                         f"income {money(r['income'])}, spending {money(r['spending'])}")
@@ -670,7 +671,7 @@ SECTIONS (each only when the data has something for it):
 1. **📊 Summary**: income, spending, net and number of transactions, per currency.
 2. **📈 Compared with the week before**: the changes as given in the comparison.
 3. **💰 Where the money went**: the top spending categories as given.
-4. **🏦 By account** (only with ACCOUNTS data): which accounts the spending came from and where the money is now. Moves
+4. **🏦 By account** (only with ACCOUNTS data): which accounts the spending came from and where the money was at the end of the period. Moves
    are not income or spending.
 5. **📊 Budgets**: each budget listed under BUDGETS DURING ..., with its own days, spent and allocated as given.
 6. **🎯 Goals**: each goal's saved amount, target and progress as given (the data has no contributions or dates, so
@@ -974,7 +975,7 @@ CRITICAL RULES:
 2. Keep financial terms clear and understandable in Myanmar
 3. Copy every number, percentage, date and amount exactly as written, in the same digits (don't convert them to
    Myanmar digits), with its currency sign or code unchanged ({currency_list.signs_and_codes_text()}). Keep names of goals,
-   budgets, categories and people as written.
+   budgets, categories, accounts and people as written.
 4. Keep emojis exactly as they are
 5. Maintain the same structure and sections
 6. Output ONLY the translation, with no preamble or commentary
@@ -1385,7 +1386,7 @@ SECTIONS (each only when the data has something for it):
 1. **📊 Summary**: income, spending, net and number of transactions, per currency.
 2. **📈 Compared with the month before**: the changes as given in the comparison.
 3. **💰 Where the money went**: the top spending categories as given.
-4. **🏦 By account** (only with ACCOUNTS data): which accounts the spending came from and where the money is now. Moves
+4. **🏦 By account** (only with ACCOUNTS data): which accounts the spending came from and where the money was at the end of the period. Moves
    are not income or spending.
 5. **📊 Budgets**: each budget listed under BUDGETS DURING ..., with its own days, spent and allocated as given.
 6. **🎯 Goals**: each goal's saved amount, target and progress as given (the data has no contributions or dates, so
