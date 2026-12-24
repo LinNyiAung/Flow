@@ -625,6 +625,28 @@ void main() {
       expect([for (final t in tester.widgetList<Text>(hero)) t.data], shown);
     });
 
+    testWidgets('$screen: another period during a download does not start a second one', (tester) async {
+      await _pump(tester, outflow: outflow);
+      final held = Completer<void>();
+      _downloadGate = held;
+      // The spinner never settles.
+      Future<void> step() async {
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await tester.tap(find.byIcon(Icons.currency_exchange_rounded));
+      await step();
+      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.textContaining('USD')));
+      await step();
+      await tester.tap(find.text('Yearly'));
+      await step();
+      expect(_downloads, 2);
+      held.complete();
+      await tester.pumpAndSettle();
+      _expectHero(r'$10.00', '2', r'$5.00');
+    });
+
     testWidgets('$screen: Daily, Monthly and Yearly download nothing', (tester) async {
       await _pump(tester, outflow: outflow);
       for (final period in ['Daily', 'Yearly', 'Monthly']) {

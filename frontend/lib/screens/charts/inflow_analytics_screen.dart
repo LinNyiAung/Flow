@@ -742,7 +742,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
     // feel slow. Only Custom uses a different range, so only refetch when
     // there's no data yet or we're arriving from Custom; otherwise just
     // re-bucket the transactions already loaded.
-    if (allEntries.isEmpty || previousPeriod == TimePeriod.custom) {
+    if ((allEntries.isEmpty && !_isLoading) || previousPeriod == TimePeriod.custom) {
       _loadTransactions();
     } else {
       setState(_recomputeDerivedData);
