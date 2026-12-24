@@ -24,11 +24,11 @@ Size chartTextSize(BuildContext context, String text, TextStyle style) {
 /// The value axis of a money bar chart inside a card: one short figure with
 /// the currency's sign per gridline ("Ks936K"), as wide as the longest of
 /// them needs at the person's text size, so none wraps or reaches the bars.
-AxisTitles moneyAxisTitles(BuildContext context, ChartAxis axis, Currency currency) {
+AxisTitles moneyAxisTitles(BuildContext context, ChartAxis axis, Currency currency, {double minY = 0}) {
   final style = AppTheme.money(10, weight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurfaceVariant);
   var widest = 0.0;
   final steps = (axis.maxY / axis.interval).round();
-  for (var i = 0; i <= steps; i++) {
+  for (var i = (minY / axis.interval).round(); i <= steps; i++) {
     final width = chartTextSize(context, formatMoneyCompact(i * axis.interval, currency), style).width;
     if (width > widest) widest = width;
   }

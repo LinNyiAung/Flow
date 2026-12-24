@@ -1,12 +1,18 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/screens/accounts/account_analysis_card.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/widgets/money_axis.dart';
 
-/// One account's entries, newest first, each with the balance right after it.
+/// One account's analysis, then its entries, newest first, each with the balance
+/// right after it.
 /// The first page loads on open; "Load more" follows the server's cursor.
 class AccountHistoryScreen extends StatefulWidget {
   final String accountId;
@@ -70,52 +76,90 @@ class _AccountHistoryScreenState extends State<AccountHistoryScreen> {
     final my = l.locale.languageCode == 'my';
     return Scaffold(
       appBar: AppBar(title: Text(l.accountHistoryTitle(widget.name))),
-      body: _items.isEmpty
-          ? Center(
-              child: _loading
-                  ? const CircularProgressIndicator()
-                  : Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text(_error ?? l.accountHistoryEmpty,
-                          style: TextStyle(color: scheme.onSurfaceVariant), textAlign: TextAlign.center),
-                      if (_error != null) TextButton(onPressed: _fetch, child: Text(l.tryAgain)),
-                    ]),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: AccountAnalysisCard(accountId: widget.accountId, currency: widget.currency),
+          ),
+          if (_items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: _loading
+                    ? const CircularProgressIndicator()
+                    : Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(_error ?? l.accountHistoryEmpty,
+                            style: TextStyle(color: scheme.onSurfaceVariant), textAlign: TextAlign.center),
+                        if (_error != null) TextButton(onPressed: _fetch, child: Text(l.tryAgain)),
+                      ]),
+              ),
             )
-          : ListView(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              children: [
-                for (final item in _items)
-                  ListTile(
-                    title: Text(_title(item.entry, my), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(l.formatPlanDate(item.entry.date)),
-                    trailing: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          formatMoney(item.entry.type == TransactionType.inflow ? item.entry.amount : -item.entry.amount,
-                              currency,
-                              showPlus: true),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: item.entry.type == TransactionType.inflow ? scheme.primary : scheme.error,
-                          ),
-                        ),
-                        Text(
-                          l.accountBalanceAfter(formatMoney(item.runningBalance, currency)),
-                          style: TextStyle(
-                              fontSize: 12, color: item.runningBalance < 0 ? scheme.error : scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (_loading)
-                  const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
-                else if (_error != null)
-                  Center(child: TextButton(onPressed: _fetch, child: Text(l.tryAgain)))
-                else if (_next != null)
-                  Center(child: TextButton(onPressed: _fetch, child: Text(l.accountLoadMore))),
-              ],
-            ),
+          else ...[
+            for (final item in _items) _entry(l, item, currency, my),
+            if (_loading)
+              const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
+            else if (_error != null)
+              Center(child: TextButton(onPressed: _fetch, child: Text(l.tryAgain)))
+            else if (_next != null)
+              Center(child: TextButton(onPressed: _fetch, child: Text(l.accountLoadMore))),
+          ],
+        ],
+      ),
     );
+  }
+
+  Widget _entry(AppLocalizations l, AccountHistoryItem item, Currency currency, bool my) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final inflow = item.entry.type == TransactionType.inflow;
+    final amount = formatMoney(inflow ? item.entry.amount : -item.entry.amount, currency, showPlus: true);
+    final after = l.accountBalanceAfter(formatMoney(item.runningBalance, currency));
+    final title = _title(item.entry, my);
+    final date = l.formatPlanDate(item.entry.date);
+    // Spelled out in full, so they are measured as they are drawn.
+    final small = theme.textTheme.labelSmall!;
+    final amountStyle = small.copyWith(
+        fontWeight: FontWeight.w600, color: inflow ? AppTheme.accentFor(context) : scheme.error);
+    final afterStyle =
+        small.copyWith(fontSize: 12, color: item.runningBalance < 0 ? scheme.error : scheme.onSurfaceVariant);
+    final beside = _fitsBeside(
+      title,
+      date,
+      chartTextSize(context, amount, amountStyle),
+      chartTextSize(context, after, afterStyle),
+    );
+    final figures = [
+      FittedBox(fit: BoxFit.scaleDown, child: Text(amount, style: amountStyle)),
+      Text(after, style: afterStyle),
+    ];
+    return ListTile(
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: beside
+          ? Text(date)
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(date), ...figures]),
+      trailing: beside
+          ? Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: figures,
+            )
+          : null,
+    );
+  }
+
+  /// Whether the two figures fit at the right of the tile, a slot of a fixed
+  /// height, and leave the date its line and the title its width (or half the
+  /// tile, for a long one).
+  bool _fitsBeside(String title, String date, Size amount, Size after) {
+    final theme = Theme.of(context);
+    final height = 56 + theme.visualDensity.baseSizeAdjustment.dy;
+    // Less the tile's padding.
+    final room = MediaQuery.sizeOf(context).width - 40;
+    final titleWidth = chartTextSize(context, title, theme.textTheme.bodyLarge!).width;
+    final dateWidth = chartTextSize(context, date, theme.textTheme.bodyMedium!).width;
+    final needed = math.max(dateWidth, math.min(titleWidth, room / 2));
+    return amount.height + after.height <= height && needed + 16 + math.max(amount.width, after.width) <= room;
   }
 }
