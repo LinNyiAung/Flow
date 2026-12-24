@@ -286,6 +286,7 @@ What the less obvious lines do:
 - `flush_interval -1` sends the AI chat reply to the app as it's written, instead of holding it until the end.
 - `try_files … /index.html` makes a reload on any page of the web app open the app. It replaces the Rewrite rule the web app had on Render.
 - `no-cache` makes browsers check for a new version on every visit, so an upload shows up straight away. Unchanged files still come back as a quick "not modified" reply.
+- Keep `flutter_service_worker.js` on the server, although the web app no longer uses it. Browsers that opened the site while it did (until December 2026) still have that helper, and its update is what moves them to the new version.
 
 **Deploy script** `/opt/toepwar/deploy.sh`. It deploys the backend and the landing page. It is the same order Render used: migration first, then the new code. That order matters, because new code against an old database fails. For example, every plan grant errors until the Money tab migration has run.
 
