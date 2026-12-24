@@ -156,6 +156,23 @@ def section_figures():
         check(r.status_code == 200 and a.status_code == 200 and a.json() == kbz and row and row["archived"] is True
               and row["name"] == "ZZKbzSecret",
               "figures: an archived account keeps its analysis and its place in the report", (a.status_code, row))
+        cents = _account(c, u, "Cents", "bank", "usd", 0.10)
+        for _ in range(10):
+            _entry(u["book"], cents, "inflow", "0.10", "usd", when=datetime(2025, 3, 5, 8, 0), key=SALARY)
+        _entry(u["book"], cents, "outflow", "0.33", "usd", when=datetime(2025, 3, 31, 23, 59, 59, 999999))
+        got = _get(c, u, cents, **MARCH).json()
+        check((got["start_balance"], got["income"], got["spending"], got["end_balance"]) == (0.1, 1.0, 0.33, 0.77)
+              and _identity(got), "figures: cents add up exactly", got)
+
+        async def one():
+            from sql import accounts as accounts_db
+            return list(await accounts_db.period_figures(u["book"], datetime(2025, 3, 1), datetime(2025, 3, 31),
+                                                         account_id=cents))
+        try:
+            got = _backend_async(one)
+        except TypeError as e:
+            got = repr(e)
+        check(got == [cents], "figures: the query can be narrowed to one account", got)
     _run("figures", body)
 
 
@@ -210,6 +227,21 @@ def section_period():
                   f"period: {label} is 422 account_period_invalid", (r.status_code, r.text[:200]))
         r = _get(c, u, mine, start_date="2024-01-01", end_date="2024-12-31")
         check(r.status_code == 200, "period: 366 days are fine", r.text[:200])
+        r = _get(c, u, mine, start_date="2024-01-01", end_date="2025-01-01")
+        check("a period of no more than 366 days" in r.text, "period: the refusal states the limit as the period's "
+              "length", r.text[:200])
+
+        asked = {"X-Book": "family"}
+        a, w = _get(c, u, mine, headers=asked, **MARCH), _get(c, u, wallets["mmk"], headers=asked, **MARCH)
+        check(a.status_code == 200 and a.json()["account_id"] == mine and w.status_code == 404,
+              "period: asked with the family book, still only the caller's own accounts", (a.status_code, w.status_code))
+
+        last_day = _account(c, u, "Far")
+        _entry(u["book"], last_day, "inflow", 1, when=datetime(9999, 12, 31, 10, 0), key=SALARY)
+        for label, start in (("a month", "9999-12-01"), ("a year", "9999-01-01")):
+            r = _get(c, u, last_day, start_date=start, end_date="9999-12-31")
+            check(r.status_code == 200 and r.json()["balance_points"][-1] == {"date": "9999-12-31", "balance": 1},
+                  f"period: {label} ending on the last day there is, with an entry on it", r.text[:300])
     _run("period", body)
 
 
@@ -308,16 +340,23 @@ def section_reports():
 # ------------------------------------------------------------------------------------------------------------ pdf
 def _pdf_strings(data):
     """The strings drawn in a reportlab PDF, in drawing order."""
-    out = []
+    return [s for page in _pdf_pages(data) for s in page]
+
+
+def _pdf_pages(data):
+    """The strings drawn in a reportlab PDF, one list per content stream (a page)."""
+    pages = []
     for stream in re.findall(rb"stream\r?\n(.*?)endstream", data, re.S):
         try:
             raw = zlib.decompress(base64.a85decode(stream.strip(), adobe=True))
         except ValueError:
             continue
+        out = []
+        pages.append(out)
         for s in re.findall(rb"\(((?:\\.|[^\\()])*)\)\s*Tj", raw):
             s = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), s)
             out.append(re.sub(rb"\\(.)", rb"\1", s).decode("cp1252"))
-    return out
+    return pages
 
 
 def section_pdf():
@@ -366,6 +405,16 @@ def section_pdf():
         check("".join(chunks) == long and len(chunks) > 1, "pdf: a 40-character name wraps inside its cell", s)
         check("A<b>&co" in "".join(s), "pdf: markup in a name is printed as text", s)
         check("Line Two" in " ".join(s), "pdf: a newline in a name becomes a space", s)
+        for count in (2, 3, 4):
+            p = _person(c, f"{tag}p{count}", made)
+            first = _account(c, p, "First", opening=10)
+            _account(c, p, "Second", "bank", opening=20)
+            for key in _expense_keys(count):
+                _entry(p["book"], first, "outflow", 1, when=datetime(2025, 3, 2, 9, 0), key=key)
+            r = _report(c, p, "download")
+            pages = [x for x in _pdf_pages(r.content) if "By Account" in x]
+            check(len(pages) == 1 and "End balance" in pages[0],
+                  f"pdf: with {count} expense categories the By Account heading is on its table's page", pages)
     _run("pdf", body)
 
 

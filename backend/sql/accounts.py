@@ -116,8 +116,10 @@ async def has_entries(account_id: str) -> bool:
 
 
 # ------------------------------------------------------------------ figures of a period
-async def period_figures(book_id: str, start: datetime, end: datetime) -> Dict[str, Dict[str, Any]]:
-    """{account id: figures of the inclusive naive window} for every account of the book, in one grouped query:
+async def period_figures(book_id: str, start: datetime, end: datetime,
+                         account_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    """{account id: figures of the inclusive naive window} for every account of the book (only `account_id` when one is
+    given), in one grouped query:
     start_balance, income, spending, moved_in, moved_out, paid_for_family, end_balance (Decimal), income_count,
     spending_count. Move legs are never income or spending; an outgoing family_payment leg is paid_for_family."""
     inside = t.c.date.between(start, end)
@@ -141,6 +143,8 @@ async def period_figures(book_id: str, start: datetime, end: datetime) -> Dict[s
             .select_from(a.outerjoin(t, t.c.account_id == a.c.id)
                          .outerjoin(money_moves, money_moves.c.id == t.c.move_id))
             .where(a.c.book_id == book_id).group_by(a.c.id))
+    if account_id is not None:
+        stmt = stmt.where(a.c.id == account_id)
     return {row["id"]: {k: v for k, v in row.items() if k != "id"} for row in await fetch_all(stmt)}
 
 

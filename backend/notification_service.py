@@ -155,7 +155,7 @@ NOTIFICATION_TRANSLATIONS = {
         "account_account_has_entries_msg": "This account has entries, so it can't be deleted or change currency. You can archive it instead.",
         "account_account_order_mismatch_msg": "Your accounts have changed. Reload them and try again.",
         "account_account_cursor_invalid_msg": "That page of the history can't be found. Start again from the top.",
-        "account_account_period_invalid_msg": "Choose a start and an end date, the end not before the start, and no more than 366 days apart.",
+        "account_account_period_invalid_msg": "Choose a start and an end date, the end not before the start, for a period of no more than 366 days.",
         "account_account_not_found_msg": "That account can't be found.",
         "account_account_invalid_msg": "Choose one of your own accounts for this entry.",
         "account_account_archived_msg": "That account is archived. Choose another account, or restore it first.",

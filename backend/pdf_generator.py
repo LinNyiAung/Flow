@@ -104,6 +104,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     heading_style = ParagraphStyle(
         'CustomHeading',
         parent=styles['Heading2'],
+        keepWithNext=1,  # a heading never ends a page without its table
         fontSize=16,
         textColor=colors.HexColor('#333333'),
         spaceAfter=12,

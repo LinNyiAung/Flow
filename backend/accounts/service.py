@@ -8,6 +8,7 @@ of.
 import base64
 import json
 import uuid
+from calendar import monthrange
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
@@ -234,12 +235,12 @@ def _balance_points(start: date, end: date, today: date, opening: Decimal,
     window's last entry, never past `end`."""
     last = min(end, max([today] + [day for day, _ in changes]))
     daily = (end - start).days < MAX_DAILY_POINTS
-    points, balance, pending, day = [], opening, dict(changes), start
-    while day <= last:
+    points, balance, pending = [], opening, dict(changes)
+    # Counted rather than stepped past `last`: the day after 9999-12-31 is no date.
+    for day in (start + timedelta(days=n) for n in range((last - start).days + 1)):
         balance += pending.get(day, 0)
-        if daily or day == last or (day + timedelta(days=1)).day == 1:
+        if daily or day == last or day.day == monthrange(day.year, day.month)[1]:
             points.append({"date": day.isoformat(), "balance": _float(balance)})
-        day += timedelta(days=1)
     return points
 
 
@@ -255,7 +256,7 @@ async def analysis(user: dict, account_id: str, start: Optional[date], end: Opti
         refuse(user, 422, "account_period_invalid")
     book_id = user["personal_book_id"]
     date_from, date_to = day_bounds(start, end)
-    figures = (await accounts_db.period_figures(book_id, date_from, date_to)).get(account_id)
+    figures = (await accounts_db.period_figures(book_id, date_from, date_to, account_id=account_id)).get(account_id)
     if figures is None:  # deleted since the check above
         refuse(user, 404, "account_not_found")
     categories = await transactions_db.category_totals(book_id, date_from=date_from, date_to=date_to,
