@@ -163,7 +163,7 @@ async def create_custom_insight(data: CustomInsightCreate, response: Response,
         if not changed and data.preset == GOALS_BUDGETS_PRESET:
             changed = (await goals_db.changed_since(book_id, since)
                        or await budgets_db.created_since(book_id, data.start_date, data.end_date, since))
-        if not changed and match.get("figures") == figures:
+        if not changed and cis.same_figures(match.get("figures"), figures):
             return {"report": _detail(match), "reused": True}  # 200: nothing reserved, nothing started
 
     if await ci.has_pending(book_id):

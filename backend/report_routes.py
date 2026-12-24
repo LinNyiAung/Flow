@@ -5,17 +5,17 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, status, Depends, Query
 from fastapi.responses import StreamingResponse
 
+from accounts.figures import accounts_by_currency
 from families.book import Book, book_currency, get_book
 from plans import quota
 from pdf_generator import generate_financial_report_pdf
 from report_models import (
-    AccountBreakdown, CurrencyReport, FinancialReport, GoalProgress,
+    CurrencyReport, FinancialReport, GoalProgress,
     MultiCurrencyFinancialReport, ReportPeriod, ReportRequest, category_breakdown
 )
 from tz_utils import as_calendar_date, day_bounds, local_today
 from user_zones import user_zone
 
-from sql import accounts as accounts_db
 from sql import transactions as transactions_db
 from sql import goals as goals_db
 
@@ -60,24 +60,6 @@ def calculate_report_dates(
             )
 
     return start, end
-
-
-async def _accounts_by_currency(book: Book, start_date, end_date) -> dict:
-    """{currency: by_account rows}: the accounts with any movement in the period or an end balance, in the person's
-    order. A family book has none: personal accounts are never shown there."""
-    if book.is_family:
-        return {}
-    figures = await accounts_db.period_figures(book.id, start_date, end_date)
-    result = {}
-    for account in await accounts_db.list_accounts(book.id):
-        f = figures.get(account["_id"])
-        if f is None or not any(f[key] for key in ("income_count", "spending_count", "moved_in", "moved_out",
-                                                   "paid_for_family", "end_balance")):
-            continue
-        result.setdefault(account["currency"], []).append(AccountBreakdown(
-            account_id=account["_id"], name=account["name"], kind=account["kind"],
-            archived=account["archived_at"] is not None, **{k: v for k, v in f.items() if k != "start_balance"}))
-    return result
 
 
 def generate_currency_report(transactions, currency, start_date, end_date, by_account=()):
@@ -175,7 +157,7 @@ async def generate_report(
             },
         }]
 
-        by_account = (await _accounts_by_currency(book, start_date, end_date)).get(currency, [])
+        by_account = (await accounts_by_currency(book.id, start_date, end_date)).get(currency, [])
 
         # Handle empty result
         if not result or not result[0]["totals"]:
@@ -331,7 +313,7 @@ async def generate_multi_currency_report(
             transactions_by_currency[currency].append(t)
 
         # Generate report for each currency
-        accounts = await _accounts_by_currency(book, start_date, end_date)
+        accounts = await accounts_by_currency(book.id, start_date, end_date)
         currency_reports = []
         for currency_str, transactions in transactions_by_currency.items():
             report = generate_currency_report(transactions, currency_str, start_date, end_date,
@@ -411,7 +393,7 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
             book.id, currency=currency, date_from=start_date, date_to=end_date, include_transfers=False
         )
 
-        accounts = await _accounts_by_currency(book, start_date, end_date)
+        accounts = await accounts_by_currency(book.id, start_date, end_date)
         currency_report = generate_currency_report(transactions, currency, start_date, end_date,
                                                    accounts.get(currency, []))
 
