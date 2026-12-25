@@ -1282,8 +1282,8 @@ def section_logs():
         p = _person(c, made_users, "fb")
         fid = str(uuid.uuid4())
         fb_ids.append(fid)
-        db.sql("INSERT INTO feedback (id, user_id, user_email, user_name, category, message, status) "
-               "VALUES (%s, %s, %s, 'fb', 'general', 'hello there', 'pending')", fid, p["id"], p["email"])
+        db.sql("INSERT INTO feedback (id, user_id, category, message, status) "
+               "VALUES (%s, %s, 'general', 'hello there', 'pending')", fid, p["id"])
         r = c.put(f"/api/admin/feedback/{fid}/status?status_update=resolved", headers=ah)
         rows = _alogs(action="feedback_status_changed", target_user_id=p["id"])
         check(r.status_code == 200 and len(rows) == 1 and rows[0]["details"] == "pending -> resolved"

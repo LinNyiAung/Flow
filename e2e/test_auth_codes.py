@@ -249,8 +249,8 @@ def _schema_verification():
     ucols = tf._columns("users")
     check("verification_token" not in ucols and "verification_token_expires_at" not in ucols,
           "schema: users has neither verification_token nor verification_token_expires_at")
-    check({"is_verified", "verified_at", "verified_via"} <= set(ucols),
-          "schema: users keeps is_verified, verified_at and verified_via")
+    check({"is_verified", "verified_at"} <= set(ucols) and "verified_via" not in ucols,
+          "schema: users keeps is_verified and verified_at, and has no verified_via")
 
     tag = uuid.uuid4().hex[:8]
     uid = f"t-{tag}-u1"

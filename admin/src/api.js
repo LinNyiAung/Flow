@@ -743,7 +743,7 @@ export const reorderCategories = (token, body) =>
 export const getAdminCurrencies = (token) => apiRequest('/api/admin/currencies', { token });
 
 /**
- * body: { code (3 letters), symbol, name, name_my?, decimals (0-4), aliases?, active? }. Resolves to the currency (201).
+ * body: { code (3 letters), symbol, name, name_my?, decimals (0-2), aliases?, active? }. Resolves to the currency (201).
  * 409 detail {code: 'currency_exists'} or {code: 'alias_taken', alias, currency}; 422 detail {code: 'bad_aliases'} or a list.
  */
 export const addCurrency = (token, body) => apiRequest('/api/admin/currencies', { token, method: 'POST', body });

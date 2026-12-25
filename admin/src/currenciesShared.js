@@ -29,7 +29,7 @@ export const checkCurrency = (draft, { isNew = false } = {}) => {
     if (!/^[A-Za-z]{3}$/.test(textOf(draft.code))) errors.code = 'The code is three letters, like THB.';
     const raw = typeof draft.decimals === 'string' ? draft.decimals.trim() : draft.decimals;
     const n = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
-    if (!Number.isInteger(n) || n < 0 || n > 4) errors.decimals = 'Decimals is a whole number from 0 to 4.';
+    if (!Number.isInteger(n) || n < 0 || n > 2) errors.decimals = 'Decimals is 0, 1 or 2.';
   }
   const symbol = textOf(draft.symbol);
   if (symbol.length < 1 || symbol.length > 5) errors.symbol = 'The sign is 1 to 5 characters.';

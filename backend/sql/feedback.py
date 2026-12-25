@@ -7,7 +7,7 @@ from sqlalchemy import and_, case, delete, func, insert, null, select, update
 
 from sql.db import execute, fetch_all, fetch_one, write_returning
 from sql.docs import row_to_doc, rows_to_docs
-from sql.tables import admins, feedback, feedback_replies
+from sql.tables import admins, feedback, feedback_replies, users
 
 _fr = feedback_replies.c
 
@@ -16,15 +16,20 @@ async def insert_feedback(doc: Dict[str, Any]) -> None:
     await execute(insert(feedback).values(**{("id" if k == "_id" else k): v for k, v in doc.items()}))
 
 
+# Who wrote it, as their account reads now (a held account included).
+_PERSON = (users.c.email.label("user_email"), users.c.name.label("user_name"))
+
+
 def _list_select():
-    """A feedback row with its assignee's name (assignee_name; null when unassigned), how many replies it has had and
-    when the newest went out."""
+    """A feedback row with the person's email and name (user_email, user_name), its assignee's name (assignee_name; null
+    when unassigned), how many replies it has had and when the newest went out."""
     reply_count = (select(func.count()).select_from(feedback_replies).where(_fr.feedback_id == feedback.c.id)
                    .scalar_subquery())
     last_reply_at = select(func.max(_fr.sent_at)).where(_fr.feedback_id == feedback.c.id).scalar_subquery()
-    return (select(feedback, admins.c.name.label("assignee_name"), reply_count.label("reply_count"),
+    return (select(feedback, *_PERSON, admins.c.name.label("assignee_name"), reply_count.label("reply_count"),
                    last_reply_at.label("last_reply_at"))
-            .select_from(feedback.outerjoin(admins, admins.c.id == feedback.c.assigned_to)))
+            .select_from(feedback.join(users, users.c.id == feedback.c.user_id)
+                         .outerjoin(admins, admins.c.id == feedback.c.assigned_to)))
 
 
 async def list_feedback(category: Optional[str], status: Optional[str], skip: int, limit: int,
@@ -102,8 +107,9 @@ async def pending_counts() -> Dict[str, int]:
 
 
 async def get_feedback(feedback_id: str) -> Optional[Dict[str, Any]]:
-    rows = rows_to_docs(await fetch_all(select(feedback).where(feedback.c.id == feedback_id)))
-    return rows[0] if rows else None
+    """The feedback with the person's email and name, or None."""
+    return row_to_doc(await fetch_one(select(feedback, *_PERSON).select_from(
+        feedback.join(users, users.c.id == feedback.c.user_id)).where(feedback.c.id == feedback_id)))
 
 
 async def set_status(feedback_id: str, status: str) -> int:

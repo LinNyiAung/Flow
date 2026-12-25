@@ -26,7 +26,7 @@ import app_control
 from plans import quota, voice_token
 from plans.access import user_language
 from goal_routes import to_cents
-from recurring_transaction_service import get_recurring_transaction_preview
+from recurring_transaction_service import complete_config, get_recurring_transaction_preview
 from recurrence_models import RecurrenceConfig, RecurrencePreviewRequest, TransactionRecurrence
 import budget_alerts
 import currency_list
@@ -592,7 +592,8 @@ def _new_repeat(entry: dict, rec: Optional[TransactionRecurrence], for_whom: Lis
     return {"_id": entry["_id"], "book_id": entry["book_id"], "added_by_member_id": entry.get("added_by_member_id"),
             "type": entry["type"], "category_id": entry["category_id"], "amount": entry["amount"],
             "currency": entry["currency"], "account_id": entry.get("account_id"), "description": entry.get("description"),
-            "payer_user_id": None, "pay_from_account_id": None, "config": rec.config.model_dump(),
+            "payer_user_id": None, "pay_from_account_id": None,
+            "config": complete_config(rec.config, as_calendar_date(entry["date"])).model_dump(),
             "starts_at": entry["date"], "last_created_date": as_calendar_date(entry["date"]), "status": "active",
             "stopped_on": None, "for_whom": list(for_whom)}
 

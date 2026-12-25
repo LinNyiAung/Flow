@@ -51,7 +51,7 @@ def _if_exists(link: str, value: str):
     return select(target).where(target == value).scalar_subquery()
 
 
-def _is_fk_violation(e: IntegrityError) -> bool:
+def is_fk_violation(e: IntegrityError) -> bool:
     return getattr(e.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION
 
 
@@ -73,14 +73,14 @@ async def insert_notification(doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     try:
         stored = await _insert({**row, **{link: _if_exists(link, v) for link, v in requested.items()}})
     except IntegrityError as e:
-        if not _is_fk_violation(e):
+        if not is_fk_violation(e):
             raise
         logger.warning("Notification %s for %s: a link's row was deleted while it was stored (%s); retrying with no "
                        "links", row.get("type"), row.get("user_id"), e.orig)
         try:
             stored = await _insert({**row, **dict.fromkeys(requested)})
         except IntegrityError as e2:
-            if not _is_fk_violation(e2):
+            if not is_fk_violation(e2):
                 raise
             logger.warning("Notification %s for %s skipped: it could not be stored even with no links (%s)",
                            row.get("type"), row.get("user_id"), e2.orig)

@@ -1124,7 +1124,7 @@ def section_currency():
         r = c.post("/api/admin/currencies", headers=ah, json=body)
         check(r.status_code == 409 and _code(r) == "currency_exists", "currency: the same code again is 409 currency_exists",
               f"{r.status_code} {r.text[:150]}")
-        for bad in ({**body, "code": "xt"}, {**body, "code": "x1a"}, {**body, "code": ""}, {**body, "decimals": 5},
+        for bad in ({**body, "code": "xt"}, {**body, "code": "x1a"}, {**body, "code": ""}, {**body, "decimals": 3},
                     {**body, "decimals": -1}, {**body, "code": "xtc", "symbol": ""}, {**body, "code": "xtc", "extra": 1}):
             r = c.post("/api/admin/currencies", headers=ah, json=bad)
             check(r.status_code == 422, f"currency: POST {str({k: v for k, v in bad.items() if k != 'name'})[:60]} is 422",

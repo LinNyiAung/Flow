@@ -511,8 +511,8 @@ async def delete_budget(
                 )
             snapshot = {"item": _budget_response(budget).model_dump(mode="json")} if book.is_family else None
 
-            # Deleting an auto-created child also clears its parent's rolled_over_to (foreign key
-            # ON DELETE SET NULL), which re-opens the parent for the nightly rollover job.
+            # Deleting an auto-created child leaves its parent with no next budget, which re-opens the parent for the
+            # nightly rollover job.
             if await budgets_db.delete_budget(budget_id, book.id) == 0:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

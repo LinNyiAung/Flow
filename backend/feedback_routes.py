@@ -22,8 +22,6 @@ async def submit_feedback(
         new_feedback = {
             "_id": feedback_id,
             "user_id": current_user["_id"],
-            "user_email": current_user["email"], # Store email for easy contact
-            "user_name": current_user["name"],
             "category": feedback_data.category.value,
             "message": feedback_data.message,
             "rating": feedback_data.rating,

@@ -49,6 +49,17 @@ def is_config_complete(config: RecurrenceConfig) -> bool:
     return True
 
 
+def complete_config(config: RecurrenceConfig, start: date) -> RecurrenceConfig:
+    """`config` with the day fields its frequency needs, a missing one taken from the repeat's first date `start`
+    (weekly from a Tuesday: every Tuesday). The database takes no repeat without them."""
+    if is_config_complete(config):
+        return config
+    fallback = {RecurrenceFrequency.WEEKLY: {"day_of_week": start.weekday()},
+                RecurrenceFrequency.MONTHLY: {"day_of_month": start.day},
+                RecurrenceFrequency.ANNUALLY: {"month": start.month, "day_of_year": start.day}}[config.frequency]
+    return config.model_copy(update={k: v for k, v in fallback.items() if getattr(config, k) is None})
+
+
 def calculate_next_occurrence(
     last_date: datetime,
     config: RecurrenceConfig
@@ -226,12 +237,13 @@ async def _copy_exists_on_date(repeat: dict, occ_date: datetime) -> bool:
 
 async def _repeat_account(repeat: dict) -> Optional[str]:
     """The account a copy of the repeat goes on: the repeat's own, while it exists, is not archived and is in the
-    repeat's currency (an account's currency can change once it has no entries); else None, and the insert picks the
-    book's default account in the currency."""
+    repeat's book and currency (an account's currency can change once it has no entries); else None, and the insert
+    picks the book's default account in the currency."""
     if not repeat.get("account_id"):
         return None
     account = await accounts_db.get_account(repeat["account_id"])
-    if account is None or account["archived_at"] is not None or account["currency"] != repeat["currency"]:
+    if (account is None or account["archived_at"] is not None or account["currency"] != repeat["currency"]
+            or account["book_id"] != repeat["book_id"]):
         return None
     return account["_id"]
 
@@ -248,11 +260,6 @@ async def _process_repeat(
         config = RecurrenceConfig(**repeat["config"])
     except ValidationError as e:
         logger.warning(f"Repeat {repeat['_id']}: invalid config, skipping: {e}")
-        return 0
-
-    if not is_config_complete(config):
-        logger.warning(f"Repeat {repeat['_id']}: incomplete config, stopping it")
-        await repeats_db.set_status(repeat["_id"], repeat["book_id"], "stopped", today)
         return 0
 
     # The pointer is the date of the last occurrence handled; copies keep the repeat's start time of day.

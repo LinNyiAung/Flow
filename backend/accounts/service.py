@@ -28,6 +28,7 @@ from sql import families as fdb
 from sql import transactions as transactions_db
 from sql.categories import load_index
 from sql.docs import money
+from sql.notifications import is_fk_violation
 from tz_utils import day_bounds, local_now, local_today
 from user_zones import book_zone, user_zone
 from utils import get_book_money_lock
@@ -154,8 +155,9 @@ async def update(user: dict, account_id: str, name: Optional[str], kind: Optiona
                 fields["currency"] = currency
             if fields:
                 await accounts_db.update_account(account_id, fields)
-    except IntegrityError:
-        refuse(user, 409, "account_name_taken")
+    except IntegrityError as e:
+        # The database refuses a new currency under an account's entries, as the check above does.
+        refuse(user, 409, "account_has_entries" if is_fk_violation(e) else "account_name_taken")
     await _changed(book_id)
     return await _doc(account_id)
 

@@ -13,7 +13,7 @@ Conventions (see docs/postgres-migration-plan.md):
 """
 import sqlalchemy
 from sqlalchemy import (
-    Boolean, CheckConstraint, Column, Date, DateTime, Double, ForeignKey, Index, Integer, MetaData,
+    Boolean, CheckConstraint, Column, Date, DateTime, Double, ForeignKey, ForeignKeyConstraint, Index, Integer, MetaData,
     Numeric, SmallInteger, Table, Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -61,7 +61,6 @@ users = Table(
     Column("timezone_changed_at", TS),  # when timezone was last saved: it may change at most once per 24 hours
     Column("is_verified", Boolean, nullable=False, server_default=text("false")),
     Column("verified_at", TS),
-    Column("verified_via", Text),
     Column("last_sign_in_at", TS),  # the last successful app sign-in (email and password); NULL until one is recorded
     Column("suspended_at", TS),  # set while an admin has the account suspended; NULL otherwise
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
@@ -111,15 +110,17 @@ transactions = Table(
     Column("repeat_id", Text, ForeignKey("repeats.id", ondelete="SET NULL")),
     # Family book: who recorded it.
     Column("added_by_member_id", Text, ForeignKey("family_members.id", ondelete="SET NULL")),
-    # The account the money went into or came out of (an account of the entry's book, in the entry's currency). No
-    # cascade: deleting a book deletes its entries and its accounts in the same statement.
-    Column("account_id", Text, ForeignKey("accounts.id"), nullable=False),
+    # The account the money went into or came out of (its foreign key is below).
+    Column("account_id", Text, nullable=False),
     # A leg of a move (money moved between accounts, never income or spending): its money_moves row.
     Column("move_id", Text, ForeignKey("money_moves.id", ondelete="CASCADE"), index=True),
     # A family entry paid from a member's own account: the move that brought the money into the family wallet.
     Column("paid_by_move_id", Text, ForeignKey("money_moves.id", ondelete="SET NULL"), index=True),
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("updated_at", TS, nullable=False, server_default=func.now()),
+    # An account of the entry's own book, in the entry's currency. No cascade: deleting a book deletes its entries and
+    # its accounts in the same statement.
+    ForeignKeyConstraint(["account_id", "book_id", "currency"], ["accounts.id", "accounts.book_id", "accounts.currency"]),
     CheckConstraint("type IN ('inflow','outflow')", name="type"),
     CheckConstraint("amount > 0 AND amount < 1e16", name="amount_positive_finite"),
 )
@@ -147,6 +148,7 @@ accounts = Table(
     Column("archived_at", TS),
     Column("last_used_at", TS),  # the last personal entry or move created on it (the default account)
     Column("created_at", TS, nullable=False, server_default=func.now()),
+    UniqueConstraint("id", "book_id", "currency"),  # what an entry's foreign key points at
     CheckConstraint("kind IN ('cash','mobile_wallet','bank','other','family_wallet')", name="kind"),
     CheckConstraint("opening_balance > -1e16 AND opening_balance < 1e16", name="opening_balance_finite"),
 )
@@ -274,6 +276,9 @@ repeats = Table(
     CheckConstraint("amount > 0 AND amount < 1e16", name="amount_positive_finite"),
     CheckConstraint("frequency IN ('daily','weekly','monthly','annually')", name="frequency"),
     CheckConstraint("status IN ('active','stopped','ended')", name="status"),
+    CheckConstraint("(frequency <> 'weekly' OR day_of_week IS NOT NULL) "
+                    "AND (frequency <> 'monthly' OR day_of_month IS NOT NULL) "
+                    "AND (frequency <> 'annually' OR (month IS NOT NULL AND day_of_year IS NOT NULL))", name="schedule"),
 )
 
 # Who a repeat's entries are for (a family book); no rows = Whole family.
@@ -335,11 +340,10 @@ budgets = Table(
     Column("total_budget", MONEY, nullable=False),
     Column("auto_create_enabled", Boolean, nullable=False, server_default=text("false")),
     Column("auto_create_with_ai", Boolean, nullable=False, server_default=text("false")),
+    # The finished budget this one was auto-created from. A budget that is some budget's parent has been rolled over.
     Column("parent_budget_id", Text, ForeignKey("budgets.id", ondelete="SET NULL")),
-    Column("rolled_over_to", Text, ForeignKey("budgets.id", ondelete="SET NULL")),
     Column("auto_create_claimed_at", TS),
     Column("started_notified", Boolean, nullable=False, server_default=text("false")),
-    Column("started_notified_at", TS),
     Column("created_at", TS, nullable=False, server_default=func.now()),
     Column("updated_at", TS, nullable=False, server_default=func.now()),
     CheckConstraint("period IN ('weekly','monthly','yearly','custom')", name="period"),
@@ -921,8 +925,6 @@ feedback = Table(
     "feedback", metadata,
     Column("id", Text, primary_key=True),
     _user_fk(),
-    Column("user_email", Text),
-    Column("user_name", Text),
     Column("category", Text, nullable=False),
     Column("message", Text, nullable=False),
     Column("rating", SmallInteger),
@@ -1034,7 +1036,7 @@ currencies = Table(
     Column("position", SmallInteger, nullable=False),
     Column("active", Boolean, nullable=False, server_default=text("true")),
     Column("aliases", ARRAY(Text), nullable=False, server_default=text("'{}'")),
-    CheckConstraint("decimals BETWEEN 0 AND 4", name="decimals"),
+    CheckConstraint("decimals BETWEEN 0 AND 2", name="decimals"),  # MONEY keeps 2
 )
 
 # One row per category, main (parent_id NULL) or sub. The id is permanent; `key` is a fixed code word for the seeded

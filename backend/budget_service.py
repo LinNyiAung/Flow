@@ -762,15 +762,6 @@ async def _find_child_budget(budget: Dict) -> Optional[Dict]:
     return await budgets_db.find_child(budget["book_id"], budget["_id"])
 
 
-async def _mark_rolled_over(budget_id: str, child_id: str) -> None:
-    """Remember that budget_id already has its next-period child (skipped by the book's 00:30 rollover job, on the
-    book's clock: user_zones.book_zone)."""
-    try:
-        await budgets_db.set_rolled_over(budget_id, child_id)
-    except Exception as e:
-        logger.warning(f"Could not mark budget {budget_id} as rolled over: {e}")
-
-
 async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Dict[str, int]:
     """
     The book's daily rollover (local_jobs, 00:30 on the book's clock: a personal book's person's, a family book's
@@ -784,31 +775,11 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
 
     A failed attempt (auto_create_next_budget releases its claim on error; a crashed claim
     expires after 10 minutes) is simply retried on the next day's run. A budget stops being
-    selected once its child exists: the parent is then marked with rolled_over_to=<child
-    id> (set by auto_create_next_budget, or backfilled here for budgets created before
-    the marker existed), so each series only costs its latest budget per run. The child
-    check is an indexed (book_id, parent_budget_id) lookup, never a collection scan.
+    selected once its child exists, so each series only costs its latest budget per run.
     A failure to load the candidates raises (the tick retries the run).
     """
-    stats = {"candidates": 0, "created": 0, "skipped": 0, "not_created": 0, "failed": 0, "already_rolled_over": 0}
-    unmarked = await budgets_db.rollover_candidates(book_id, today, tz=tz)
-
-    candidates = []
-    for budget in unmarked:
-        try:
-            child = await _find_child_budget(budget)
-        except Exception as e:
-            stats["failed"] += 1
-            logger.error(f"Budget rollover job: child lookup for budget {budget.get('_id')} failed: {e}")
-            continue
-        if child:
-            # Legacy series member (or created concurrently): mark it so it is never
-            # selected again.
-            await _mark_rolled_over(budget["_id"], child["_id"])
-            stats["already_rolled_over"] += 1
-        else:
-            candidates.append(budget)
-
+    stats = {"candidates": 0, "created": 0, "skipped": 0, "not_created": 0, "failed": 0}
+    candidates = await budgets_db.rollover_candidates(book_id, today, tz=tz)
     stats["candidates"] = len(candidates)
     for budget in candidates:
         budget_id = budget.get("_id")
@@ -817,8 +788,7 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
             new_id = await auto_create_next_budget(budget)
             if new_id:
                 stats["created"] += 1
-            elif child := await _find_child_budget(budget):
-                await _mark_rolled_over(budget_id, child["_id"])
+            elif await _find_child_budget(budget):
                 stats["skipped"] += 1  # created concurrently / duplicate
             else:
                 # Duplicate same-day budget, lost claim or an error inside auto-create
@@ -828,7 +798,7 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
             stats["failed"] += 1
             logger.error(f"Budget rollover job: budget {budget_id} failed (will retry next run): {e}")
 
-    if stats["candidates"] or stats["already_rolled_over"] or stats["failed"]:
+    if stats["candidates"]:
         logger.info(f"Budget rollover for book {book_id} finished: {stats}")
     return stats
 
@@ -898,8 +868,6 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         book_id, budget_id, budget["name"], budget["period"], currency, new_start
     )
     if existing:
-        if existing.get("parent_budget_id") == budget_id:
-            await _mark_rolled_over(budget_id, existing["_id"])
         return None
 
     # Claim the parent so two runs at once (a retried job tick) can't both generate (and both
@@ -958,8 +926,6 @@ async def auto_create_next_budget(budget: Dict) -> Optional[str]:
         }
 
         await budgets_db.insert_budget(new_budget)
-        # The parent is done: the book's 00:30 rollover job skips it from now on.
-        await _mark_rolled_over(budget_id, new_budget_id)
 
         # Its figures are worked out when read; an alert that entries already in the period make due is sent by the
         # book's daily check (notification_service.budget_now_active_for_book).
