@@ -910,7 +910,7 @@ async def preview_transaction_recurrence(
         )
         occurrences = get_recurring_transaction_preview(
             last_date=request.start_date,
-            config=config,
+            config=complete_config(config, as_calendar_date(request.start_date)),  # as the repeat would be saved
             count=count
         )
     except (ValidationError, ValueError) as e:

@@ -214,6 +214,10 @@ def section_repeats():
             r = c.post("/api/transactions", headers=u["h"], json=item(config))
             got = days(r.json().get("id")) if r.status_code == 200 else (r.status_code, r.text[:200])
             check(got == want, f"repeats: a new repeat {config} dated Tuesday 23 February is stored with its day", got)
+        r = c.post("/api/transactions/preview-recurrence", headers=u["h"], params={"count": 2},
+                   json={"start_date": when, "frequency": "weekly"})
+        check(r.status_code == 200 and [d[:10] for d in r.json()["occurrences"]] == ["2027-03-02", "2027-03-09"],
+              "repeats: the preview of a repeat without its day shows the dates it would get", r.text[:200])
         r = c.post("/api/transactions/batch-create", headers=u["h"],
                    json={"transactions": [item({"frequency": "weekly"}, description=f"sf {tag}")], "moves": []})
         rid = _one("SELECT id FROM repeats WHERE book_id = %s AND description = %s", u["book"], f"sf {tag}").get("id")
