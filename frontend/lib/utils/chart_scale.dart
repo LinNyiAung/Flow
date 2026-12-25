@@ -19,6 +19,19 @@ ChartAxis niceAxis(double peak, {int targetIntervals = 4}) {
   return (maxY: maxY, interval: interval);
 }
 
+/// A round axis for figures from [lowest] to [highest], which may be below
+/// zero. Zero is always on it, and a gridline.
+({double minY, double maxY, double interval}) signedAxis(double lowest, double highest) {
+  final top = math.max(0.0, highest);
+  final bottom = math.min(0.0, lowest);
+  final interval = niceAxis(top - bottom).interval;
+  double outward(double peak) => (peak * 1.05 / interval).ceil() * interval;
+  final maxY = outward(top);
+  final minY = -outward(-bottom);
+  // All zero: the empty chart's axis.
+  return (minY: minY, maxY: maxY == minY ? niceAxis(0).maxY : maxY, interval: interval);
+}
+
 /// The width of each of [count] bars spread evenly (`spaceAround`) over a plot
 /// [plotWidth] wide: 16, or 18 for the touched one, and narrower only where
 /// neighbours would otherwise touch or overlap (a narrow phone, large text).

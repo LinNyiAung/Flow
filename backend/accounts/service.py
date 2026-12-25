@@ -8,7 +8,8 @@ of.
 import base64
 import json
 import uuid
-from datetime import UTC, datetime
+from calendar import monthrange
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,19 +21,23 @@ import currency_list
 from accounts.errors import refuse
 from category_defaults import CORRECTION_KEYS
 from families.book import Book, get_book, require_writable
+from report_models import category_breakdown
 from sql import accounts as accounts_db
 from sql import books as books_db
 from sql import families as fdb
 from sql import transactions as transactions_db
 from sql.categories import load_index
 from sql.docs import money
-from tz_utils import local_now
-from user_zones import book_zone
+from tz_utils import day_bounds, local_now, local_today
+from user_zones import book_zone, user_zone
 from utils import get_book_money_lock
 
 PERSONAL_KINDS = ("cash", "mobile_wallet", "bank", "other")
 MAX_NAME = 40
 CORRECTION_NOTE = "Balance correction"
+MAX_ANALYSIS_DAYS = 366
+MAX_DAILY_POINTS = 31
+TOP_CATEGORIES = 5
 
 
 def _float(value: Decimal) -> float:
@@ -222,6 +227,52 @@ async def set_balance(user: dict, account_id: str, balance: float,
         background_tasks.add_task(budget_alerts.check_book, book.id, entry["currency"])
         entry = await transactions_db.get_transaction(entry["_id"], book.id)
     return book, await _doc(account_id), entry
+
+
+def _balance_points(start: date, end: date, today: date, opening: Decimal,
+                    changes: List[Tuple[date, Decimal]]) -> List[Dict[str, Any]]:
+    """The balance at the end of each day (of each month, for a window over 31 days), up to the later of today and the
+    window's last entry, never past `end`."""
+    last = min(end, max([today] + [day for day, _ in changes]))
+    daily = (end - start).days < MAX_DAILY_POINTS
+    points, balance, pending = [], opening, dict(changes)
+    # Counted rather than stepped past `last`: the day after 9999-12-31 is no date.
+    for day in (start + timedelta(days=n) for n in range((last - start).days + 1)):
+        balance += pending.get(day, 0)
+        if daily or day == last or day.day == monthrange(day.year, day.month)[1]:
+            points.append({"date": day.isoformat(), "balance": _float(balance)})
+    return points
+
+
+async def analysis(user: dict, account_id: str, start: Optional[date], end: Optional[date]) -> Dict[str, Any]:
+    """The figures of one of the caller's own accounts over the calendar dates `start`..`end` (both inclusive; neither
+    given: the current month in their zone)."""
+    account = await _own(user, account_id)
+    today = local_today(user_zone(user))
+    if start is None and end is None:
+        start = today.replace(day=1)
+        end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    if start is None or end is None or not 0 <= (end - start).days < MAX_ANALYSIS_DAYS:
+        refuse(user, 422, "account_period_invalid")
+    book_id = user["personal_book_id"]
+    date_from, date_to = day_bounds(start, end)
+    figures = (await accounts_db.period_figures(book_id, date_from, date_to, account_id=account_id)).get(account_id)
+    if figures is None:  # deleted since the check above
+        refuse(user, 404, "account_not_found")
+    categories = await transactions_db.category_totals(book_id, date_from=date_from, date_to=date_to,
+                                                       account_id=account_id)
+
+    def top(type_: str, total: Decimal) -> List[Dict[str, Any]]:
+        return [category_breakdown(c, c["total"], c["count"], float(total)).model_dump()
+                for c in categories if c["type"] == type_][:TOP_CATEGORIES]
+
+    changes = await accounts_db.daily_changes(account_id, date_from, date_to)
+    return {"account_id": account_id, "currency": account["currency"], "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+            **{k: v if k.endswith("_count") else _float(v) for k, v in figures.items()},
+            "spending_by_category": top("outflow", figures["spending"]),
+            "income_by_category": top("inflow", figures["income"]),
+            "balance_points": _balance_points(start, end, today, figures["start_balance"], changes)}
 
 
 def encode_cursor(doc: Dict[str, Any]) -> str:

@@ -545,6 +545,9 @@ async def generation_checks(t, h):
 
         # ---- figures and the range rules
         f = await cis.compute_figures(h.book(uid), start, end)
+        listed = [c.pop("accounts", None) for c in f.get("currencies") or []]
+        check([[(a["name"], a["income"], a["spending"]) for a in rows or []] for rows in listed]
+              == [[("Cash", 1000.0, 250.0)]], "figures_accounts: each currency carries its accounts", listed)
         check(f.get("previous_start") == (today - timedelta(days=59)).isoformat()
               and f.get("previous_end") == (today - timedelta(days=30)).isoformat()
               and f.get("currencies") == [{

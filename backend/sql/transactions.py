@@ -264,7 +264,8 @@ async def currency_totals(book_id: str, *, currency: Optional[str] = None, date_
 
 
 async def category_totals(book_id: str, *, type_: Optional[str] = None, currency: Optional[str] = None,
-                          date_from: Optional[datetime] = None, date_to: Optional[datetime] = None) -> List[Dict[str, Any]]:
+                          date_from: Optional[datetime] = None, date_to: Optional[datetime] = None,
+                          account_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Per (currency, type, category): total and count, largest total first. Each row has category_id, main_category_id
     and the category's current names (main_category, sub_category, main_category_my, sub_category_my). Transfers are
     left out (they are neither income nor spending)."""
@@ -274,6 +275,8 @@ async def category_totals(book_id: str, *, type_: Optional[str] = None, currency
                   _main.c.name_my.label("main_category_my"), _sub.c.name_my.label("sub_category_my"),
                   total, func.count().label("count")).select_from(_FROM)
     stmt = _filtered(stmt, book_id, type_, currency, date_from, date_to, None).where(NOT_TRANSFER)
+    if account_id is not None:
+        stmt = stmt.where(t.c.account_id == account_id)
     stmt = stmt.group_by(t.c.currency, t.c.type, t.c.category_id, _main.c.id, _MAIN_NAME, _SUB_NAME,
                          _main.c.name_my, _sub.c.name_my)
     stmt = stmt.order_by(total.desc(), _MAIN_NAME, _SUB_NAME)

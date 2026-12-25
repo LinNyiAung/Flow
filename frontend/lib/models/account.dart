@@ -1,6 +1,8 @@
+import 'package:frontend/models/report.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/utils/date_parsing.dart';
+import 'package:frontend/utils/money.dart';
 
 /// The kinds of a personal account, as the server names them.
 const List<String> accountKinds = ['cash', 'mobile_wallet', 'bank', 'other'];
@@ -47,6 +49,99 @@ class Account {
       );
 
   Currency get currencyEnum => Currency.fromString(currency);
+}
+
+/// Each amount's part (0 to 1) of the amounts above zero; an amount at or below
+/// zero has none. The amounts must be of one currency. Empty when fewer than
+/// [atLeast] are above zero.
+Map<String, double> amountShares(Map<String, double> amounts, {int atLeast = 1}) {
+  final positive = {
+    for (final e in amounts.entries)
+      if (e.value > 0) e.key: e.value
+  };
+  if (positive.length < atLeast) return const {};
+  final total = positive.values.fold(0.0, (sum, amount) => sum + amount);
+  return {for (final e in positive.entries) e.key: e.value / total};
+}
+
+/// Each account's share of the money in its currency, by account id: none
+/// for a currency where only one balance is above zero.
+Map<String, double> balanceShares(Iterable<Account> accounts) {
+  final byCurrency = <String, Map<String, double>>{};
+  for (final a in accounts) {
+    // A balance that reads as zero is no part of the money.
+    if (roundsToZero(a.balance, a.currencyEnum)) continue;
+    (byCurrency[a.currency] ??= {})[a.id] = a.balance;
+  }
+  return {for (final amounts in byCurrency.values) ...amountShares(amounts, atLeast: 2)};
+}
+
+/// A share in whole percent. A part never reads as nothing or as everything:
+/// "<1%" under one percent, ">99%" when it would round up to 100%.
+String shareLabel(double share) {
+  if (share > 0 && share < 0.01) return '<1%';
+  final percent = (share * 100).round();
+  return share < 1 && percent == 100 ? '>99%' : '$percent%';
+}
+
+/// The balance at the end of [date].
+class BalancePoint {
+  final DateTime date;
+  final double balance;
+
+  const BalancePoint({required this.date, required this.balance});
+
+  factory BalancePoint.fromJson(Map<String, dynamic> json) => BalancePoint(
+        date: parseCalendarDate(json['date'] as String),
+        balance: (json['balance'] as num).toDouble(),
+      );
+}
+
+/// `GET /api/accounts/{id}/analysis`: one account's figures for a period.
+/// Moves and family bills are neither [income] nor [spending].
+class AccountAnalysis {
+  final double startBalance;
+  final double income;
+  final double spending;
+  final double movedIn;
+  final double movedOut;
+  final double paidForFamily;
+  final double endBalance;
+  final List<CategoryBreakdown> spendingByCategory;
+  final List<BalancePoint> balancePoints;
+
+  const AccountAnalysis({
+    required this.startBalance,
+    required this.income,
+    required this.spending,
+    required this.movedIn,
+    required this.movedOut,
+    required this.paidForFamily,
+    required this.endBalance,
+    required this.spendingByCategory,
+    required this.balancePoints,
+  });
+
+  factory AccountAnalysis.fromJson(Map<String, dynamic> json) {
+    double figure(String key) => (json[key] as num?)?.toDouble() ?? 0;
+    return AccountAnalysis(
+      startBalance: figure('start_balance'),
+      income: figure('income'),
+      spending: figure('spending'),
+      movedIn: figure('moved_in'),
+      movedOut: figure('moved_out'),
+      paidForFamily: figure('paid_for_family'),
+      endBalance: figure('end_balance'),
+      spendingByCategory: [
+        for (final c in (json['spending_by_category'] as List? ?? const []))
+          CategoryBreakdown.fromJson(Map<String, dynamic>.from(c as Map)),
+      ],
+      balancePoints: [
+        for (final p in (json['balance_points'] as List? ?? const []))
+          BalancePoint.fromJson(Map<String, dynamic>.from(p as Map)),
+      ],
+    );
+  }
 }
 
 /// The family's wallet in one currency, as `GET /api/accounts` reports it to a
