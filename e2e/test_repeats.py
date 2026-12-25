@@ -644,17 +644,17 @@ def section_job_and_writes():
               "job_and_writes: a batch item with recurrence starts its repeat (same id); a plain item has none",
               (r.status_code, r.text[:300], rb))
 
-        # ---- an incomplete schedule (monthly, no day): the run stops the repeat, makes no copy and sends no notice
+        # ---- a schedule sent without its day (monthly) takes the entry's: the repeat goes on, and nothing is due yet
         r = post(start, 5, {"frequency": "monthly"})
         r4 = r.json().get("id") if r.status_code == 200 else None
         run(_job(book, today))
         rep = repeat(r4) if r4 else None
         notices = db.sql("SELECT 1 FROM notifications WHERE user_id = %s AND (repeat_id = %s OR transaction_id LIKE %s)",
                          u["id"], r4, f"{r4}%")
-        check(r.status_code == 200 and bool(rep) and rep["status"] == "stopped" and rep["stopped_on"] == today
-              and [x["id"] for x in _entries_of(r4)] == [r4] and not notices,
-              "job_and_writes: a repeat with an incomplete schedule (monthly, no day) is stopped by the run "
-              "(stopped_on = today), makes no copy and sends no notice", (r.status_code, rep, notices))
+        check(r.status_code == 200 and bool(rep) and rep["status"] == "active" and rep["stopped_on"] is None
+              and rep["config"]["day_of_month"] == today.day and [x["id"] for x in _entries_of(r4)] == [r4] and not notices,
+              "job_and_writes: a repeat sent without its day (monthly) gets the entry's day and stays active after the run, "
+              "with no copy and no notice yet", (r.status_code, rep, notices))
 
         # ---- the entries list: ?repeat_id= lists exactly the repeat's entries, other filters and paging still apply
         want = [x["id"] for x in _entries_of(r1)]
