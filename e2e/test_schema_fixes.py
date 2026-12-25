@@ -96,7 +96,7 @@ def section_rules():
                   f"rules: changing only an entry's {change} so that its account no longer fits is refused")
         check(_violates("UPDATE transactions SET account_id = %s, currency = 'thb' WHERE id = %s", thb, entry) is None,
               "rules: moving an entry to an account in its new currency is accepted")
-        check(_violates("UPDATE accounts SET currency = 'usd' WHERE id = %s", thb) == "ForeignKeyViolation",
+        check(_violates("UPDATE accounts SET currency = 'mmk' WHERE id = %s", thb) == "ForeignKeyViolation",
               "rules: an account's currency can't change under its entries")
         check(_violates("DELETE FROM accounts WHERE id = %s", thb) == "ForeignKeyViolation",
               "rules: an account with entries can't be deleted")
@@ -111,7 +111,7 @@ def section_rules():
                 return False
             service.accounts_db.has_entries = none  # as if an entry landed after the check
             try:
-                await service.update({"_id": a, "personal_book_id": book_a, "language": "en"}, thb, None, None, None, "usd")
+                await service.update({"_id": a, "personal_book_id": book_a, "language": "en"}, thb, None, None, None, "mmk")
             except HTTPException as e:
                 return e.status_code, e.detail.get("code")
             finally:
