@@ -404,7 +404,7 @@ def section_pdf():
                            (long, "bank"), ("A<b>&co", "other"), ("Line\nTwo", "other")):
             _account(c, n, name, kind, opening=1)
         s = pdf(n)
-        check("Mobile wallet" not in " ".join(s) and "Cash" in s,
+        check("Mobile wallet" not in " ".join(s) and "Cash" not in s and s.count("Ks1") == 6,
               "pdf: a Myanmar name is no longer printed as its kind (test_pdf checks the letters)", s)
         chunks = [x for x in s if len(x) > 4 and x in long]
         check("".join(chunks) == long and len(chunks) > 1, "pdf: a 40-character name wraps inside its cell", s)
