@@ -4,21 +4,26 @@ No server and no database: the PDFs are built from made-up reports.
   signs -- the baht sign (and a sign an admin adds) is drawn with a font that has it; the other amounts stay in Helvetica;
            a sign no font has is replaced by the currency's code.
   names -- long category and goal names wrap inside their cells and keep all their text; markup and new lines are safe.
+  myanmar -- Myanmar names (a category, a goal, an account, the person) are drawn with the Myanmar font, joined and
+             stacked, and a long one breaks only between syllables, also from many threads at once.
 """
 import base64
+import os
 import re
 import sys
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
 
-import stubenv  # noqa: F401  (before any backend module)
+import dotenv
 
-sys.path.insert(0, stubenv.BACKEND)
+dotenv.load_dotenv = lambda *a, **k: False  # the real .env is never read (stubenv would load every AI library, too)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 import currency_list  # noqa: E402
 from pdf_generator import generate_financial_report_pdf  # noqa: E402
 from reportlab.pdfbase.pdfmetrics import stringWidth  # noqa: E402
-from report_models import CategoryBreakdown, FinancialReport, GoalProgress  # noqa: E402
+from report_models import AccountBreakdown, CategoryBreakdown, FinancialReport, GoalProgress  # noqa: E402
 
 failures = 0
 WHEN = datetime(2025, 3, 31, tzinfo=timezone.utc)
@@ -41,12 +46,18 @@ def _goal(name, currency):
                         status="active", currency=currency)
 
 
-def _pdf(currency, categories=("Food > Lunch",), goals=("Trip",), user="Someone"):
+def _account(name, kind="mobile_wallet"):
+    return AccountBreakdown(account_id=name, name=name, kind=kind, archived=False, income=1, spending=1, moved_in=0,
+                            moved_out=0, paid_for_family=0, end_balance=5, income_count=1, spending_count=1)
+
+
+def _pdf(currency, categories=("Food > Lunch",), goals=("Trip",), user="Someone", accounts=()):
     report = FinancialReport(
         period="month", start_date=WHEN, end_date=WHEN, total_inflow=300, total_outflow=1234.5, net_balance=-934.5,
         inflow_by_category=[_category(n) for n in categories], outflow_by_category=[_category(n) for n in categories],
         goals=[_goal(n, currency) for n in goals], total_allocated_to_goals=0, total_transactions=4, inflow_count=2,
-        outflow_count=2, average_daily_inflow=10, average_daily_outflow=20, currency=currency, generated_at=WHEN)
+        outflow_count=2, average_daily_inflow=10, average_daily_outflow=20, currency=currency, generated_at=WHEN,
+        by_account=[_account(n) for n in accounts])
     return generate_financial_report_pdf(report, user, timezone.utc).getvalue()
 
 
@@ -90,13 +101,15 @@ def _drawn(data):
         if b" Tf" not in text:
             continue
         font, size, x = "", 0.0, 0.0
-        for m in re.finditer(rb"1 0 0 1 (-?[\d.]+) -?[\d.]+ Tm|/(\S+) ([\d.]+) Tf|\(((?:\\.|[^\\()])*)\)\s*Tj", text, re.S):
+        for m in re.finditer(rb"1 0 0 1 (-?[\d.]+) -?[\d.]+ Tm|/(\S+) ([\d.]+) Tf|\(((?:\\.|[^\\()])*)\)\s*Tj|\[((?:\((?:\\.|[^\\()])*\)|[^\](])*)\]\s*TJ",
+                             text, re.S):
             if m[1] is not None:
                 x = float(m[1])
             elif m[2] is not None:
                 font, size = m[2].decode(), float(m[3])
             else:
-                raw = re.sub(rb"\\([0-7]{3})", lambda k: bytes([int(k[1], 8)]), m[4])
+                raw = m[4] if m[4] is not None else b"".join(re.findall(rb"\(((?:\\.|[^\\()])*)\)", m[5]))
+                raw = re.sub(rb"\\([0-7]{3})", lambda k: bytes([int(k[1], 8)]), raw)
                 raw = re.sub(rb"\\(.)", rb"\1", raw)
                 table = maps.get(font)
                 s = "".join(table.get(b, "?") for b in raw) if table else raw.decode("cp1252")
@@ -171,7 +184,57 @@ def names():
     check("A<b>&co" in _text(drawn), "names: markup in the person's name is printed as text", _text(drawn))
 
 
-SECTIONS = {"signs": signs, "names": names}
+def myanmar():
+    import pdf_text
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import shapeStr
+
+    def glyphs(text):
+        """What a text looks like once its letters are joined, as the drawn characters."""
+        return str(shapeStr(text, "ReportMyanmar", 9))
+
+    check(pdfmetrics.getFont("ReportMyanmar").shapable, "myanmar: the shaping library is installed")
+    food, wallet, person, goal = "အစားအသောက်", "ကေဘီဇက်", "မောင်မောင်", "ကြွေးမြီ"
+    drawn = _drawn(_pdf("mmk", (f"{food} > KBZ{wallet}",), (goal,), user=person, accounts=(wallet, "ဝေ့ပေး", "Cash")))
+    mine = [d[3] for d in drawn if d[0].endswith("NotoSansMyanmar") or "Myanmar" in d[0]]
+    text = "".join(mine)
+    check(all(glyphs(w) in text for w in (food, wallet, person, goal, "ဝေ့ပေး")),
+          "myanmar: a category, a goal, an account and the person are drawn with the Myanmar font, joined", drawn)
+    check(glyphs(goal) != goal, "myanmar: joining changes what is drawn (the check above means something)")
+    check(not any(d[0].startswith(("Zapf", "Symbol")) or "\u25a0" in d[3] for d in drawn),
+          "myanmar: no black boxes", drawn)
+    check("Mobile wallet" not in _text(drawn), "myanmar: an account is no longer printed as its kind", drawn)
+    check(any(d[3].endswith("KBZ") and d[0] == "Helvetica" for d in drawn),
+          "myanmar: Latin letters beside Myanmar ones stay in the built-in font", drawn)
+    drawn = _text(_drawn(_pdf("mmk", accounts=("\u4f60\u597d", "\u4e2d\u6587", "Cash"))))
+    check("Mobile wallet 1" in drawn and "Mobile wallet 2" in drawn,
+          "myanmar: an account name no font can print is still printed as its kind", drawn)
+
+    long = "မိသားစုအတွက်ဆိုင်ကယ်အသစ်ဝယ်ရန်စုဆောင်းငွေနှင့်ပညာရေးစရိတ်သင်္ဘောခသတ္တဝါကျွန်ုပ်"
+    want = ["မိ", "သား", "စု", "အ", "တွက်", "ဆိုင်", "ကယ်", "အ", "သစ်", "ဝယ်", "ရန်", "စု", "ဆောင်း", "ငွေ", "နှင့်", "ပ", "ညာ",
+            "ရေး", "စ", "ရိတ်", "သင်္ဘော", "ခ", "သတ္တ", "ဝါ", "ကျွန်ုပ်"]
+    check(pdf_text._SYLLABLE.split(long) == want, "myanmar: the syllables are found, also stacked letters and kinzi",
+          pdf_text._SYLLABLE.split(long))
+    lines = pdf_text.wrapped(long, "Helvetica", 9, CATEGORY_WIDTH)
+    starts = {sum(map(len, want[:i])) for i in range(len(want))}
+    check(len(lines) > 1 and "".join(lines) == long
+          and all(sum(map(len, lines[:i])) in starts for i in range(len(lines)))
+          and all(pdf_text._width(x, "Helvetica", 9) <= CATEGORY_WIDTH for x in lines),
+          "myanmar: a long name breaks between syllables, no line wider than its column, nothing lost", lines)
+    check(pdf_text.wrapped("စု\u200bငွေ", "Helvetica", 9, 500) == ["စုငွေ"] and pdf_text.printable("စု\u200bငွေ\u200d"),
+          "myanmar: the invisible characters keyboards add are not drawn")
+
+    def one(i):
+        name = long[: 6 + 3 * (i % 20)]
+        return name, _drawn(_pdf("mmk", (name,), user=person))
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(one, range(60)))
+    wrong = [n for n, d in results if "".join(glyphs(x) for x in pdf_text.wrapped(n, "Helvetica", 9, CATEGORY_WIDTH))
+             not in "".join(x[3] for x in d if "Myanmar" in x[0])]
+    check(not wrong, "myanmar: 60 reports made by 8 threads at once all have the right letters", wrong)
+
+
+SECTIONS = {"signs": signs, "names": names, "myanmar": myanmar}
 
 if __name__ == "__main__":
     for section in sys.argv[1:] or SECTIONS:

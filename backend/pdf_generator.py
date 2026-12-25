@@ -9,34 +9,27 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from datetime import datetime, UTC, tzinfo
 from io import BytesIO
 import currency_list
-from pdf_fonts import markup, printable
+from pdf_text import Text, building, printable
 from report_models import FinancialReport
 
 ACCOUNT_KIND_NAMES = {"cash": "Cash", "mobile_wallet": "Mobile wallet", "bank": "Bank account",
                       "other": "Other account"}
 
 
-def _cell_styles(size, leading):
-    """(a row's first cell, which wraps inside its column; its other cells, right-aligned and never split)"""
-    first = ParagraphStyle(f'Cell{size}', fontName='Helvetica', fontSize=size, leading=leading)
-    return first, ParagraphStyle(f'Value{size}', parent=first, alignment=TA_RIGHT, splitLongWords=0)
-
-
-def _row(styles, name, *values) -> list:
-    return [Paragraph(markup(name), styles[0])] + [Paragraph(markup(v), styles[1]) for v in values]
+def _row(size, name, *values) -> list:
+    """A table row: the name wraps inside its column; the values stand at the right on one line."""
+    leading = 10 if size < 9 else 12
+    return [Text(name, size, leading, colors.black)] + [
+        Text(value, size, leading, colors.black, right=True, one_line=True) for value in values]
 
 
 def _account_labels(accounts) -> list:
-    """What the table calls each account. The font has no Myanmar letters, so a name outside cp1252 is printed as the
-    account's kind, numbered when that label would otherwise stand for two accounts."""
+    """What the table calls each account. A name with characters no font here has is printed as the account's kind,
+    numbered when that label would otherwise stand for two accounts."""
     names = []
     for account in accounts:
-        name = "".join(ch for ch in " ".join(account.name.split()) if ch.isprintable())
-        try:
-            name.encode("cp1252")
-        except UnicodeEncodeError:
-            name = ""
-        names.append(name)
+        name = " ".join(account.name.split())
+        names.append(name if printable(name) else "")
     fallbacks = [ACCOUNT_KIND_NAMES.get(a.kind, "Other account") for a, name in zip(accounts, names) if not name]
     taken = {name.lower() for name in names if name}
     labels = []
@@ -64,9 +57,8 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         tz: the person's zone (user_zones.user_zone) the generated-at times are shown in
         currency: Currency for formatting (a currency code, e.g. "usd")
 
-    Note: names and amounts go through pdf_fonts.markup, which escapes them and picks a font
-    that has their characters. No font here has Myanmar (Burmese) letters, so such text renders
-    as boxes.
+    Note: names and amounts are pdf_text.Text cells, which draw each character with a font that
+    has it (Myanmar joined and stacked) and take no markup.
     """
     user_tz = tz
 
@@ -86,8 +78,6 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
             return text
         return text.replace(sign, "" if with_code else f"{currency_list.display_code(currency)} ", 1)
 
-    cells10, cells9, cells8 = _cell_styles(10, 12), _cell_styles(9, 12), _cell_styles(8, 10)
-    
     # Convert UTC times to user's local time
     local_generated_at = report.generated_at.astimezone(user_tz)
     current_local_time = datetime.now(UTC).astimezone(user_tz)
@@ -153,8 +143,8 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         "custom": "Custom Period Report"
     }
     
+    elements.append(Text(user_name, 10, 12, normal_style.textColor, label="Generated For:"))
     info_text = f"""
-    <b>Generated For:</b> {markup(user_name)}<br/>
     <b>Report Type:</b> {period_map.get(report.period, 'Report')}<br/>
     <b>Period:</b> {report.start_date.strftime('%B %d, %Y')} - {report.end_date.strftime('%B %d, %Y')}<br/>
     <b>Generated On:</b> {local_generated_at.strftime('%B %d, %Y %I:%M %p')} ({tz_display})
@@ -169,11 +159,11 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     
     summary_data = [
         ['Metric', 'Amount'],
-        _row(cells10, 'Total Income', money(report.total_inflow, with_code=True)),
-        _row(cells10, 'Total Expenses', money(report.total_outflow, with_code=True)),
-        _row(cells10, 'Net Balance', money(report.net_balance, with_code=True)),
-        _row(cells10, 'Allocated to Goals', money(report.total_allocated_to_goals, with_code=True)),
-        _row(cells10, 'Total Transactions', str(report.total_transactions)),
+        _row(10, 'Total Income', money(report.total_inflow, with_code=True)),
+        _row(10, 'Total Expenses', money(report.total_outflow, with_code=True)),
+        _row(10, 'Net Balance', money(report.net_balance, with_code=True)),
+        _row(10, 'Allocated to Goals', money(report.total_allocated_to_goals, with_code=True)),
+        _row(10, 'Total Transactions', str(report.total_transactions)),
     ]
     
     summary_table = Table(summary_data, colWidths=[3*inch, 2*inch])
@@ -198,8 +188,8 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     elements.append(avg_heading)
     
     avg_data = [
-        _row(cells10, 'Average Daily Income', money(report.average_daily_inflow)),
-        _row(cells10, 'Average Daily Expenses', money(report.average_daily_outflow)),
+        _row(10, 'Average Daily Income', money(report.average_daily_inflow)),
+        _row(10, 'Average Daily Expenses', money(report.average_daily_outflow)),
     ]
     
     avg_table = Table(avg_data, colWidths=[3*inch, 2*inch])
@@ -221,7 +211,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         income_data = [['Category', 'Amount', 'Percentage', 'Transactions']]
         for cat in report.inflow_by_category[:10]:  # Top 10
             income_data.append(_row(
-                cells9,
+                9,
                 cat.category,
                 money(cat.amount),
                 f"{cat.percentage:.1f}%",
@@ -254,7 +244,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         expense_data = [['Category', 'Amount', 'Percentage', 'Transactions']]
         for cat in report.outflow_by_category[:10]:  # Top 10
             expense_data.append(_row(
-                cells9,
+                9,
                 cat.category,
                 money(cat.amount),
                 f"{cat.percentage:.1f}%",
@@ -285,7 +275,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         account_data = [['Account', 'Money in', 'Spent', 'Moved in', 'Moved out', 'End balance']]
         for label, row in zip(_account_labels(report.by_account), report.by_account):
             account_data.append(_row(
-                cells8,
+                8,
                 label,
                 money(row.income),
                 money(row.spending),
@@ -316,7 +306,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
             notes.append("Moving money between accounts is not income or spending.")
         if notes:
             elements.append(Spacer(1, 0.08*inch))
-            elements.append(Paragraph(" ".join(notes), cells8[0]))
+            elements.append(Text(" ".join(notes), 8, 10, colors.black))
         elements.append(Spacer(1, 0.3*inch))
 
     # Goals Progress
@@ -327,7 +317,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
         goals_data = [['Goal', 'Target', 'Current', 'Progress', 'Status']]
         for goal in report.goals:
             goals_data.append(_row(
-                cells9,
+                9,
                 goal.name,
                 money(goal.target_amount),
                 money(goal.current_amount),
@@ -359,6 +349,7 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     elements.append(footer)
     
     # Build PDF
-    doc.build(elements)
+    with building:
+        doc.build(elements)
     buffer.seek(0)
     return buffer
