@@ -317,6 +317,10 @@ class _Auth extends AuthProvider {
 
   @override
   Future<bool> updateProfile({required String name}) => _answer();
+
+  /// Refused.
+  @override
+  Future<bool> deleteAccount({required String password}) async => !await _answer();
 }
 
 /// The ways to put a sheet away by touch: a quick swipe and a slow drag, on its
@@ -983,6 +987,28 @@ void main() {
         expect(find.text('open'), findsOneWidget);
       });
     }
+
+    testWidgets('delete account: sent after the password, nothing else meanwhile, and Save is back after a refusal',
+        (tester) async {
+      final auth = _Auth();
+      await _open(tester, EditProfileScreen(), auth: auth);
+      await tester.enterText(find.byType(TextFormField), 'Aung');
+      await tester.pump();
+      await tester.tap(find.text(_en.deleteAccount));
+      await _settle(tester);
+      await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'secret');
+      await tester.tap(find.widgetWithText(FilledButton, _en.deleteAccount));
+      await _settle(tester);
+      expect(auth.calls, 1);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(_returned, isFalse);
+      auth.gate.complete();
+      await _settle(tester);
+      expect(find.widgetWithText(SnackBar, _en.failedToDeleteAccount), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, _en.saveChanges)).enabled, isTrue);
+    });
 
     testWidgets('goal funds: the sheet closes, the goal stays, also when it was swiped meanwhile', (tester) async {
       for (final swiped in [false, true]) {
