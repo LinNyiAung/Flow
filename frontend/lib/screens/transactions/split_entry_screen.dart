@@ -178,7 +178,13 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       if (tries.wereAll(typed)) return closeAlreadySaved(true);
       // An earlier try with this key was stored with other things in it. The
       // parts on the page are not, and stay.
-      await stayUnsaved(id == null ? l.splitStillUnsaved : l.splitAlreadyDone);
+      final text = id != null
+          ? l.splitAlreadyDone
+          // Parts may be stored by now, and then there is no whole entry to divide.
+          : tries.hadRows
+              ? l.splitLookFirst
+              : l.splitStillUnsaved;
+      await stayUnsaved(text);
     } else if (provider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: the parts are not of this entry any more.
       accounts?.load();
@@ -186,7 +192,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       closeForm(EditTransactionScreen.changedResult);
     } else {
       if (provider.writeOutcomeUnknown) {
-        tries.unanswered(typed, {_start.accountId}, request);
+        tries.unanswered(typed, {_start.accountId}, request, rows: true);
         noteMaybeStored();
       } else {
         tries.refused();

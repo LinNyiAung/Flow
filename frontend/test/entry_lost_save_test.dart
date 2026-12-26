@@ -236,6 +236,24 @@ void main() {
       });
     }
 
+    testWidgets('Home reads each figure once', (tester) async {
+      await openFrom(tester, const HomeScreen(), en.severalEntries);
+      await fill(tester, 0, amount: '100', sub: 'Lunch');
+      saveAnswers.add(lost);
+      await tapSave(tester);
+      await _wait(tester);
+      final before = requests.length;
+      await _leave(tester);
+      final asked = [for (final r in requests.skip(before)) '${r.method} ${r.url.path}'];
+      int times(String what) => asked.where((r) => r == what).length;
+      // The recent ones, and the week's for the spending pace.
+      expect(times('GET /api/transactions'), 2);
+      for (final path in asked.toSet().difference({'GET /api/transactions'})) {
+        expect(times(path), 1, reason: path);
+      }
+      expect(asked, containsAll(['GET /api/dashboard/balance', 'GET /api/accounts']));
+    });
+
     for (final (name, key, page) in [
       ('Several', AddTransactionScreen.severalKey, SeveralEntriesScreen),
       ('Split', AddTransactionScreen.splitKey, SplitEntryScreen),

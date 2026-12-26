@@ -157,6 +157,9 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
   bool _showsSent = false;
   void showSentRows() => setState(() => _showsSent = true);
 
+  /// A row that was sent before was removed: typed again it is not marked.
+  bool sentRowRemoved = false;
+
   TransactionType get rowsType;
   Currency get rowsCurrency;
 
@@ -176,6 +179,7 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
 
   void removeRow(EntryRow row) {
     rows.remove(row);
+    if (row.wasSent) sentRowRemoved = true;
     _removed.add(row);
     rowsChanged();
   }

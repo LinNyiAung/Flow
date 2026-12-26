@@ -62,6 +62,10 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
   late final BookMode _book =
       widget.book ?? Provider.of<BookModeProvider?>(context, listen: false)?.mode ?? BookMode.personal;
 
+  /// Rows were sent from another visit, or as parts, and may be stored: they
+  /// can't be marked when they are typed again here.
+  late final bool _sentElsewhere;
+
   @override
   TransactionType get rowsType => _type;
 
@@ -75,6 +79,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
   void initState() {
     super.initState();
     final start = widget.start;
+    _sentElsewhere = start?.tries?.hadRows ?? false;
     if (start != null) {
       if (start.tries != null) useTries(start.tries!);
       final first = EntryRow(
@@ -205,13 +210,13 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
       // An earlier try with this key, from here or from the form, was stored
       // with other things in it. What is on the page is not, and stays.
       showSentRows();
-      await stayUnsaved(l.severalStillUnsaved);
+      await stayUnsaved(_sentElsewhere || sentRowRemoved ? l.severalLookFirst : l.severalStillUnsaved);
     } else {
       if (provider.writeOutcomeUnknown) {
         for (final row in usedRows) {
           row.wasSent = true;
         }
-        tries.unanswered(typed, {picked, _accountId}, entries);
+        tries.unanswered(typed, {picked, _accountId}, entries, rows: true);
         noteMaybeStored();
       } else {
         tries.refused();

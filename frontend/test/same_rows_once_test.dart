@@ -11,6 +11,7 @@ import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
@@ -283,6 +284,102 @@ void main() {
       expect(textIn(tester, amountOf(0)), '300');
       expect(stored, [100]);
     });
+  });
+
+  group('what is said when another try was stored', () {
+    Future<void> toSeveral(WidgetTester tester) async {
+      await openScreen(tester, const AddTransactionScreen());
+      await _typeEntry(tester, '5');
+      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
+    }
+
+    Finder said(String text) => find.descendant(of: _dialog, matching: find.text(text));
+
+    testWidgets('Several, after rows of another visit that are not marked here: to look in the list', (tester) async {
+      await toSeveral(tester);
+      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await _discard(tester);
+      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
+      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await fill(tester, 2, amount: '300', sub: 'Groceries');
+      await tapSave(tester);
+      expect(said(en.severalLookFirst), findsOneWidget);
+      expect(stored, [5, 200]);
+    });
+
+    testWidgets('Several, after a row that was sent was removed and typed again: the same', (tester) async {
+      await openScreen(tester, const SeveralEntriesScreen());
+      await fill(tester, 0, amount: '100', sub: 'Lunch');
+      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await _tap(tester, removeOf(1));
+      await fill(tester, 1, amount: '200', sub: 'Lunch');
+      await tapSave(tester);
+      expect(said(en.severalLookFirst), findsOneWidget);
+    });
+
+    testWidgets('Several, with every row marked that was sent: to remove those', (tester) async {
+      await openScreen(tester, const SeveralEntriesScreen());
+      await fill(tester, 0, amount: '100', sub: 'Lunch');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await tapSave(tester);
+      expect(said(en.severalStillUnsaved), findsOneWidget);
+    });
+
+    testWidgets('Split, after a try of its own: the saved parts are in the list, not one entry to divide',
+        (tester) async {
+      await openScreen(tester, const AddTransactionScreen());
+      await _typeEntry(tester, '250');
+      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
+      await fill(tester, 0, amount: '150');
+      await fill(tester, 1, amount: '100', sub: 'Groceries');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await typeIn(tester, noteOf(1), 'rice');
+      await tapSave(tester);
+      expect(said(en.splitLookFirst), findsOneWidget);
+      expect(stored, [150, 100]);
+    });
+
+    testWidgets('Split, after a save of the form alone: how to divide what is stored', (tester) async {
+      await openScreen(tester, const AddTransactionScreen());
+      await _typeEntry(tester, '250');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
+      await fill(tester, 0, amount: '150');
+      await fill(tester, 1, amount: '100', sub: 'Groceries');
+      await tapSave(tester);
+      expect(said(en.splitStillUnsaved), findsOneWidget);
+    });
+
+    // An overflow fails the test by itself.
+    for (final (language, text) in [('en', 2.0), ('my', 1.0), ('my', 2.0)]) {
+      testWidgets('it fits: $language, 320 wide, text x$text', (tester) async {
+        await loadMyanmarFont();
+        final l = language == 'my' ? my : en;
+        await openScreen(tester, const SeveralEntriesScreen(),
+            locale: Locale(language), size: const Size(320, 568), text: text);
+        final context = tester.element(find.byType(SeveralEntriesScreen));
+        for (final message in [l.severalLookFirst, l.splitLookFirst]) {
+          tester.state<SaveGuard>(find.byType(SeveralEntriesScreen)).stayUnsaved(message);
+          await tester.pumpAndSettle();
+          expect(said(message), findsOneWidget);
+          Navigator.of(context, rootNavigator: true).pop();
+          await tester.pumpAndSettle();
+        }
+      });
+    }
   });
 
   testWidgets('a try that the server refused is made anew: the account that is gone is not named again', (tester) async {

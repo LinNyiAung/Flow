@@ -20,12 +20,19 @@ class SaveTries {
   final String key = newSaveKey();
 
   final List<({String typed, Set<String?> accounts, Object? request})> _unanswered = [];
+  bool _hadRows = false;
 
   /// Remembers a try without an answer: the [request], and what the person
   /// [typed] for it. [accounts]: the account that the form held before and
-  /// after one was chosen for the request; null is none.
-  void unanswered(String typed, Set<String?> accounts, Object request) =>
-      _unanswered.add((typed: typed, accounts: accounts, request: request));
+  /// after one was chosen for the request; null is none. [rows]: it was several
+  /// entries, or the parts of one.
+  void unanswered(String typed, Set<String?> accounts, Object request, {bool rows = false}) {
+    _unanswered.add((typed: typed, accounts: accounts, request: request));
+    if (rows) _hadRows = true;
+  }
+
+  /// Whether several entries, or the parts of one, were among them.
+  bool get hadRows => _hadRows;
 
   /// The request that was sent for the same [typed] and [account]; null when
   /// there was none.
