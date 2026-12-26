@@ -197,7 +197,9 @@ Object? _answer(String path) {
   if (path == '/api/goals') return [_goal];
   if (path == '/api/transactions') return [_entry];
   if (path == '/api/repeats') return {'items': [_repeat], 'repeats': [_repeat]};
-  if (path == '/api/notifications/preferences') return {'user_id': 'u1', 'preferences': <String, dynamic>{}, 'updated_at': _at};
+  if (path == '/api/notifications/preferences') {
+    return {'user_id': 'u1', 'preferences': <String, dynamic>{}, 'updated_at': _at, 'daily_reminder_time': '20:00'};
+  }
   if (path == '/api/notifications') {
     return [
       {

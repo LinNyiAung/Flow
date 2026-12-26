@@ -1558,6 +1558,12 @@ class AppLocalizations {
       'splitNeedsTwo': 'A split needs at least two parts.',
       'splitAmountFirst': 'Enter the amount first, then split it.',
       'splitSaveFirst': 'Save your changes first, then split the entry.',
+      // Daily reminder
+      'dailyReminder': 'Daily reminder',
+      'dailyReminderDesc': 'Asks once a day whether you spent anything',
+      'dailyReminderTime': 'Reminder time',
+      'dailyReminderResetNote': 'Your daily reminder will be turned off.',
+      'dailyReminderUnavailable': 'The daily reminder is not available yet.',
     },
     'my': {
       // Home Screen
@@ -3014,6 +3020,12 @@ class AppLocalizations {
       'splitNeedsTwo': 'ခွဲရန် အနည်းဆုံး အပိုင်းနှစ်ခု လိုပါသည်။', // needs native review
       'splitAmountFirst': 'ပမာဏကို အရင်ထည့်ပြီးမှ ခွဲပါ။', // needs native review
       'splitSaveFirst': 'ပြင်ဆင်ချက်များကို အရင်သိမ်းပြီးမှ စာရင်းကို ခွဲပါ။', // needs native review
+      // Daily reminder
+      'dailyReminder': 'နေ့စဉ် သတိပေးချက်', // needs native review
+      'dailyReminderDesc': 'ယနေ့ ငွေသုံးခဲ့သလားဟု တစ်နေ့တစ်ကြိမ် မေးပေးမည်', // needs native review
+      'dailyReminderTime': 'သတိပေးမည့် အချိန်', // needs native review
+      'dailyReminderResetNote': 'သင်၏ နေ့စဉ် သတိပေးချက်ကို ပိတ်ပါမည်။', // needs native review
+      'dailyReminderUnavailable': 'နေ့စဉ် သတိပေးချက်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
     }
   };
 
@@ -4642,6 +4654,13 @@ class AppLocalizations {
   String get splitNeedsTwo => translate('splitNeedsTwo');
   String get splitAmountFirst => translate('splitAmountFirst');
   String get splitSaveFirst => translate('splitSaveFirst');
+
+  // Daily reminder
+  String get dailyReminder => translate('dailyReminder');
+  String get dailyReminderDesc => translate('dailyReminderDesc');
+  String get dailyReminderTime => translate('dailyReminderTime');
+  String get dailyReminderResetNote => translate('dailyReminderResetNote');
+  String get dailyReminderUnavailable => translate('dailyReminderUnavailable');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

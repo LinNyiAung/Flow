@@ -4,11 +4,16 @@ import 'package:frontend/models/notification_preferences.dart';
 import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/daily_reminder_card.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../services/localization_service.dart';
 import '../../services/notification_service.dart';
 
 class NotificationSettingsScreen extends StatefulWidget {
+  /// The daily reminder's card, and the time in it.
+  static const Key reminderKey = ValueKey('notification-settings-reminder');
+  static const Key reminderTimeKey = ValueKey('notification-settings-reminder-time');
+
   @override
   _NotificationSettingsScreenState createState() =>
       _NotificationSettingsScreenState();
@@ -19,6 +24,12 @@ class _NotificationSettingsScreenState
   bool _notificationsEnabled = false;
   bool _isLoading = true;
   NotificationPreferences? _preferences;
+
+  /// The daily reminder's time (null: off). Not shown at all for an older
+  /// server that doesn't know it.
+  bool _knowsReminder = false;
+  String? _reminder;
+  bool _savingReminder = false;
   final _notificationService = NotificationService();
 
   @override
@@ -53,9 +64,37 @@ class _NotificationSettingsScreenState
       final response = await ApiService.getNotificationPreferences();
       setState(() {
         _preferences = response.preferences;
+        _knowsReminder = response.knowsReminder;
+        _reminder = response.dailyReminderTime;
       });
     } catch (e) {
       print('Error loading preferences: $e');
+    }
+  }
+
+  /// Sends the reminder's new time (null: off) and nothing else. Until the
+  /// server has it the old one is still true, so a failure puts it back.
+  Future<void> _setReminder(String? time) async {
+    if (_savingReminder) return;
+    final l = AppLocalizations.of(context);
+    final before = _reminder;
+    setState(() {
+      _savingReminder = true;
+      _reminder = time;
+    });
+    String? problem;
+    try {
+      if (!await ApiService.setDailyReminder(time)) problem = l.dailyReminderUnavailable;
+    } catch (_) {
+      problem = l.failedToUpdatePreference;
+    }
+    if (!mounted) return;
+    setState(() {
+      _savingReminder = false;
+      if (problem != null) _reminder = before;
+    });
+    if (problem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
     }
   }
 
@@ -188,7 +227,11 @@ class _NotificationSettingsScreenState
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(localizations.resetToDefaults),
-        content: Text(localizations.enableAllNotificationTypes),
+        // The server turns the reminder off as well.
+        content: Text([
+          localizations.enableAllNotificationTypes,
+          if (_reminder != null) localizations.dailyReminderResetNote,
+        ].join('\n\n')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
@@ -336,6 +379,17 @@ class _NotificationSettingsScreenState
                   ),
 
                   const SizedBox(height: 20),
+
+                  if (_knowsReminder) ...[
+                    DailyReminderCard(
+                      key: NotificationSettingsScreen.reminderKey,
+                      timeKey: NotificationSettingsScreen.reminderTimeKey,
+                      time: _reminder,
+                      saving: _savingReminder,
+                      onChanged: _setReminder,
+                    ),
+                    const SizedBox(height: 20),
+                  ],
 
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 10),
@@ -550,9 +604,11 @@ class _NotificationSettingsScreenState
             children: [
               Icon(icon, size: 18, color: scheme.primary),
               const SizedBox(width: 8),
-              Text(
-                title,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
+                ),
               ),
             ],
           ),
@@ -594,15 +650,11 @@ class _NotificationSettingsScreenState
                 Text(
                   notif.title,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 2),
                 Text(
                   notif.description,
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.3),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),

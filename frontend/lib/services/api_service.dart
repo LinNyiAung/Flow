@@ -1293,6 +1293,24 @@ class ApiService {
     }
   }
 
+  /// Sets the daily reminder to [time] ("HH:MM" on the person's own clock), or
+  /// turns it off (null), and nothing else. True once the server says that it
+  /// has that time; false from an older one, which leaves the field out of its
+  /// answer (and refuses a request without `preferences`, so none are sent).
+  static Future<bool> setDailyReminder(String? time) async {
+    const failed = 'Failed to update the daily reminder';
+    final response = await _client.put(
+      Uri.parse('$baseUrl/api/notifications/preferences'),
+      headers: await _getHeaders(),
+      body: jsonEncode({'preferences': <String, bool>{}, 'daily_reminder_time': time}),
+    );
+    if (response.statusCode != 200) throw apiError(response, failed);
+    final stored = NotificationPreferencesResponse.fromJson(jsonDecode(response.body));
+    if (!stored.knowsReminder) return false;
+    if (stored.dailyReminderTime != time) throw ApiException(failed);
+    return true;
+  }
+
   static Future<void> resetNotificationPreferences() async {
     final response = await _client.post(
       Uri.parse('$baseUrl/api/notifications/preferences/reset'),

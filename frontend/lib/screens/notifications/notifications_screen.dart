@@ -98,6 +98,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Icons.person_remove_rounded;
       case NotificationType.family_owner:
         return Icons.key_rounded;
+      case NotificationType.daily_reminder:
+        return Icons.edit_note_rounded;
     }
   }
 
@@ -133,6 +135,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case NotificationType.unusual_spending:
         return scheme.error;
       case NotificationType.payment_reminder:
+      case NotificationType.daily_reminder:
         return AppTheme.infoFor(context);
       case NotificationType.recurring_transaction_created: // ADD
         return scheme.primary;
@@ -192,7 +195,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (notificationOpensSomething(notification.type.name)) {
       // A budget, goal, entries or insights: opened in the notice's own book
       // (switching first when needed, which closes this screen); the family
-      // itself: the family screens. Refreshed on return if still open.
+      // itself: the family screens; the daily reminder: a new entry. Refreshed
+      // on return if still open.
       await opener.open(
         notification.type.name,
         subjectId: notification.subjectId,

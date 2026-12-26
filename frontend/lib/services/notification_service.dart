@@ -2,6 +2,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/platform/platform_info.dart';
+import 'package:frontend/services/fcm_service.dart';
 import '../models/notification.dart';
 
 class NotificationService {
@@ -50,8 +51,9 @@ class NotificationService {
   }
 
   void _onNotificationTapped(NotificationResponse response) {
-    print('Notification tapped: ${response.payload}');
-    // Handle notification tap - you can add navigation logic here
+    // The plugin has one handler for the whole app, and starting this service
+    // replaced FCMService's: a push shown while the app is open is its own.
+    FCMService().onLocalNotificationTapped(response);
   }
 
   Future<void> showNotification({
@@ -156,6 +158,7 @@ Color _getNotificationColor(NotificationType type) {
     case NotificationType.unusual_spending:
       return Color(0xFFFF5722);
     case NotificationType.payment_reminder:
+    case NotificationType.daily_reminder:
       return Color(0xFF2196F3);
     case NotificationType.recurring_transaction_created:   // ADD
       return Color(0xFF4CAF50);  // Green

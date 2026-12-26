@@ -99,7 +99,7 @@ class FCMService {
 
     await _localNotifications.initialize(
       initSettings,
-      onDidReceiveNotificationResponse: _onNotificationTapped,
+      onDidReceiveNotificationResponse: onLocalNotificationTapped,
     );
   }
 
@@ -206,7 +206,8 @@ class FCMService {
     _handleNotificationNavigation(message.data);
   }
 
-  void _onNotificationTapped(NotificationResponse response) {
+  /// Also called by NotificationService, whose own start takes the handler over.
+  void onLocalNotificationTapped(NotificationResponse response) {
     // The local notification of a push received in the foreground carries
     // its type, id and book (see pushTapPayload).
     final tap = parsePushTapPayload(response.payload);
@@ -332,6 +333,7 @@ class FCMService {
         return Color(0xFFFF5722);
       case 'goal_approaching_date':
       case 'payment_reminder':
+      case 'daily_reminder':
         return Color(0xFF2196F3);
       case 'monthly_insights_generated':
         return Color(0xFF764ba2);

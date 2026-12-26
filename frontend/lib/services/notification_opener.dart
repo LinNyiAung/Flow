@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/models/budget.dart';
 import 'package:frontend/models/goal.dart';
 import 'package:frontend/models/notification.dart';
+import 'package:frontend/navigation/open_new_entry.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -15,6 +16,7 @@ import 'package:frontend/screens/goals/goal_detail_screen.dart';
 import 'package:frontend/screens/insights/custom_insight_report_screen.dart';
 import 'package:frontend/screens/insights/insights_screen.dart';
 import 'package:frontend/screens/repeats/repeat_screen.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 
 /// Opens what a tapped notice is about, from the notifications list or from
@@ -27,7 +29,8 @@ import 'package:frontend/services/api_service.dart';
 /// book and pushed with [navigatorKey] (never with the tapped screen's
 /// context, which may be closed by then). Notices about the family itself
 /// (an invitation, a new member, the ownership) open the family screens in
-/// whatever book is open.
+/// whatever book is open, and so does the daily reminder with a new entry (the
+/// form has its own choice of the book).
 class NotificationOpener {
   NotificationOpener({
     required this.navigatorKey,
@@ -37,8 +40,10 @@ class NotificationOpener {
     this.family,
     Widget Function(Budget budget)? budgetPage,
     Widget Function(Goal goal)? goalPage,
+    Widget Function()? entryPage,
   })  : budgetPage = budgetPage ?? ((budget) => BudgetDetailScreen(budget: budget)),
-        goalPage = goalPage ?? ((goal) => GoalDetailScreen(goal: goal));
+        goalPage = goalPage ?? ((goal) => GoalDetailScreen(goal: goal)),
+        entryPage = entryPage ?? (() => const AddTransactionScreen());
 
   final GlobalKey<NavigatorState> navigatorKey;
   final BudgetProvider budgets;
@@ -53,6 +58,7 @@ class NotificationOpener {
 
   final Widget Function(Budget budget) budgetPage;
   final Widget Function(Goal goal) goalPage;
+  final Widget Function() entryPage;
 
   /// Opens the screen for a notice of [type] ([subjectId]: the budget, goal,
   /// report or invitation it is about; [family]: it carries the family
@@ -67,6 +73,7 @@ class NotificationOpener {
     if (type == NotificationType.family_invite_accepted.name || type == NotificationType.family_owner.name) {
       return _push(MaterialPageRoute<void>(builder: (_) => const FamilyScreen()), onClosed);
     }
+    if (type == NotificationType.daily_reminder.name) return _pushNewEntry(onClosed);
     final target = _bookTarget(type, subjectId);
     if (target == null) return false;
 
@@ -96,12 +103,13 @@ class NotificationOpener {
   ///
   /// A push about a book waits until the family is known (or failed to
   /// load): until then a remembered Family mode may still be applied, and
-  /// that switch would close the screen just opened.
+  /// that switch would close the screen just opened. The daily reminder waits
+  /// for the same reason.
   bool openPush(String type, {String? subjectId, required bool family, required bool signedIn}) {
     if (!notificationOpensSomething(type)) return true;
     if (!signedIn || navigatorKey.currentState == null) return false;
     final known = this.family;
-    if (known != null && notificationBelongsToBook(type)) {
+    if (known != null && (notificationBelongsToBook(type) || type == NotificationType.daily_reminder.name)) {
       if (family) {
         if (!known.loaded) return false;
         if (!known.inFamily) return true;
@@ -160,6 +168,13 @@ class NotificationOpener {
       return () async => _named('/transactions');
     }
     return null;
+  }
+
+  bool _pushNewEntry(VoidCallback? onClosed) {
+    final navigator = navigatorKey.currentState;
+    if (navigator == null) return false;
+    openNewEntry(navigator, page: entryPage).then((_) => onClosed?.call());
+    return true;
   }
 
   /// The app's named route [name], or null when it has none (tests).

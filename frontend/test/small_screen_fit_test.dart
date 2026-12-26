@@ -24,6 +24,7 @@ import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/insights/insights_screen.dart';
+import 'package:frontend/screens/settings/notification_settings_screen.dart';
 import 'package:frontend/screens/settings/settings_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -108,7 +109,12 @@ List<Map<String, dynamic>> _budgets() {
 }
 
 final _server = MockClient((request) async => http.Response(
-      jsonEncode(request.url.path == '/api/budgets' ? _budgets() : {
+      jsonEncode(request.url.path == '/api/budgets' ? _budgets() : request.url.path == '/api/notifications/preferences' ? {
+        'user_id': 'u1',
+        'preferences': <String, dynamic>{},
+        'updated_at': '2026-12-20T12:00:00Z',
+        'daily_reminder_time': '20:00',
+      } : {
         'accounts': [
           for (final (i, name) in ['Cash at home', 'KBZPay', 'Savings at the bank', 'WavePay'].indexed)
             {
@@ -454,6 +460,19 @@ void main() {
             await tester.tap(find.text(l.dialogCancel));
             await tester.pumpAndSettle();
             expect(find.byType(BottomSheet), findsNothing);
+          });
+          _expectNoProblems();
+        });
+
+        testWidgets('Notification settings, the daily reminder on ($at)', (tester) async {
+          // Notifications allowed on the phone.
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 1);
+          await _show(tester, NotificationSettingsScreen(), phone: phone, scale: scale, language: language,
+              then: () async {
+            await _lookThrough(tester);
+            await tester.scrollUntilVisible(find.byKey(NotificationSettingsScreen.reminderTimeKey), -200,
+                scrollable: find.byType(Scrollable).first);
           });
           _expectNoProblems();
         });

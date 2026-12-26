@@ -56,6 +56,9 @@ enum NotificationType {
   // The owner deleted their account, so the family is yours now.
   // ignore: constant_identifier_names
   family_owner,
+  // "Did you spend anything today?", at the time the person chose.
+  // ignore: constant_identifier_names
+  daily_reminder,
 }
 
 extension FamilyNotificationType on NotificationType {
@@ -111,11 +114,13 @@ bool notificationBelongsToBook(String? typeName) {
 }
 
 /// True when tapping a notice (or its push) of this type opens a screen
-/// through `NotificationOpener`: one book's money, or the family itself (an
-/// invitation, a new member, the ownership). Plan notices open the Upgrade
-/// screen from the notifications list only.
+/// through `NotificationOpener`: one book's money, the family itself (an
+/// invitation, a new member, the ownership), or a new entry (the daily
+/// reminder). Plan notices open the Upgrade screen from the notifications list
+/// only.
 bool notificationOpensSomething(String? typeName) =>
     notificationBelongsToBook(typeName) ||
+    typeName == NotificationType.daily_reminder.name ||
     typeName == NotificationType.family_invite.name ||
     typeName == NotificationType.family_invite_accepted.name ||
     typeName == NotificationType.family_owner.name;
