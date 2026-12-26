@@ -617,6 +617,17 @@ void main() {
         expect(form.save(), findsNothing, reason: 'the form closed');
       });
 
+      testWidgets('what the first try said is gone once the second is saved', (tester) async {
+        _fates.add(_Fate.noAnswer);
+        await form.open(tester);
+        await _save(tester, form);
+        await _runOut(tester);
+        expect(find.text(_en.saveMaybeStored), findsWidgets);
+        await _save(tester, form);
+
+        expect(_saves, hasLength(2));
+        expect(find.text(_en.saveMaybeStored), findsNothing);
+      });
       testWidgets('refused, corrected and sent again: the same key', (tester) async {
         _fates.add(_Fate.refused);
         await form.open(tester);
