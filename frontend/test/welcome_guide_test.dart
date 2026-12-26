@@ -77,6 +77,9 @@ class _Server {
   /// Stores the account of [request], as the server does.
   http.Response create(http.Request request) {
     final body = jsonDecode(request.body) as Map<String, dynamic>;
+    if (accounts.any((a) => a['name'] == body['name'])) {
+      return json({'detail': {'code': 'account_name_taken', 'message': 'Name taken'}}, 409);
+    }
     final key = request.headers['Idempotency-Key']!;
     final id = 'a${accounts.length}';
     accounts.add({...body, 'id': id, 'balance': body['opening_balance'], 'position': accounts.length, 'archived': false});
@@ -139,6 +142,16 @@ class _Server {
 late _Server _server;
 
 http.Response _lost() => throw const SocketException('gone');
+
+/// Stores the account just sent, and loses the answer.
+http.Response _storedButLost() {
+  _server.create(_server.requests.last);
+  return _lost();
+}
+
+/// The accounts the app itself has, read under the screen of [type].
+AccountProvider _appAccounts(WidgetTester tester, Type type) =>
+    Provider.of<AccountProvider>(tester.element(find.byType(type, skipOffstage: false)), listen: false);
 
 class _Notifications extends NotificationProvider {
   @override
@@ -351,6 +364,25 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('Skip while an account is being added: Home shows it once it is', (tester) async {
+      await _onAccounts(tester);
+      final answer = Completer<http.Response>();
+      _server.next['POST /api/accounts'] = [() => answer.future];
+      await _type(tester, 'cash', '5000');
+      await tester.tap(_next);
+      await tester.pump();
+      final request = _server.requests.last;
+      await tester.tap(_skip);
+      await tester.pumpAndSettle();
+      expect(_appAccounts(tester, HomeScreen).accounts, isEmpty);
+      final read = _server.calls('GET', '/api/transactions').length;
+      answer.complete(_server.create(request));
+      await tester.pumpAndSettle();
+      expect(_appAccounts(tester, HomeScreen).accounts, hasLength(1));
+      expect(_server.calls('GET', '/api/transactions').length, greaterThan(read), reason: "Home's figures");
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the last page: a first entry on top of Home, or just Home', (tester) async {
       for (final entry in [true, false]) {
         _server.welcomeDone = false;
@@ -414,6 +446,44 @@ void main() {
       await _tap(tester, _back);
       await _tap(tester, _next);
       expect(_server.currency, 'mmk');
+    });
+  });
+
+  group('the currency, stored without an answer', () {
+    http.Response storedButLost() {
+      _server.currency = 'thb';
+      return _lost();
+    }
+
+    Future<void> choose(WidgetTester tester) async {
+      await _pump(tester, const AuthWrapper());
+      await _tap(tester, _next);
+      await _tap(tester, find.text(Currency.thb.labelFor('en')));
+      _server.next['PUT /api/auth/currency'] = [storedButLost];
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeCurrencyTitle), findsOneWidget);
+    }
+
+    testWidgets('left: the app has the one the server has', (tester) async {
+      await choose(tester);
+      await _tap(tester, _goOn);
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+      expect(find.textContaining(Currency.thb.symbol), findsWidgets);
+    });
+
+    testWidgets('skipped: the same', (tester) async {
+      await choose(tester);
+      await _tap(tester, _skip);
+      final auth = Provider.of<AuthProvider>(tester.element(find.byType(HomeScreen)), listen: false);
+      expect(auth.defaultCurrency, Currency.thb);
+    });
+
+    testWidgets('and the older one chosen again: that one is sent', (tester) async {
+      await choose(tester);
+      await _tap(tester, find.text(Currency.mmk.labelFor('en')));
+      await _tap(tester, _next);
+      expect(_server.currency, 'mmk');
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
     });
   });
 
@@ -491,6 +561,117 @@ void main() {
       expect(_server.accounts.single['opening_balance'], 6500);
     });
 
+    for (final skipped in [false, true]) {
+      testWidgets('a lost answer, then ${skipped ? 'Skip' : 'Go on'}: the app has the account that was stored',
+          (tester) async {
+        await _onAccounts(tester);
+        await _type(tester, 'cash', '5000');
+        _server.next['POST /api/accounts'] = [_storedButLost];
+        await _tap(tester, _next);
+        if (skipped) {
+          await _tap(tester, _skip);
+        } else {
+          await _tap(tester, _goOn);
+          expect(_appAccounts(tester, WelcomeGuideScreen).accounts, hasLength(1),
+              reason: 'a notice tapped over the guide may open a form that needs them');
+          await _tap(tester, _next);
+          await _tap(tester, find.text(_en.welcomeGoHome));
+        }
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(_server.accounts, hasLength(1));
+        final accounts = _appAccounts(tester, HomeScreen);
+        expect([for (final a in accounts.accounts) a.id], ['a0']);
+        expect(accounts.loaded, isTrue);
+      });
+    }
+
+    testWidgets('a lost answer and no network after it: the old list is not taken for the true one', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      _server.next['POST /api/accounts'] = [_storedButLost];
+      _server.next['GET /api/accounts'] = [_lost, _lost];
+      await _tap(tester, _next);
+      await _tap(tester, _goOn);
+      expect(_appAccounts(tester, WelcomeGuideScreen).loaded, isFalse);
+      // The network is back: whoever needs them reads them.
+      _server.next.clear();
+      await _tap(tester, _skip);
+      expect(_appAccounts(tester, HomeScreen).accounts, hasLength(1));
+    });
+
+    testWidgets('a lost answer, then the amount is taken out: the account holds nothing', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      _server.next['POST /api/accounts'] = [_storedButLost];
+      await _tap(tester, _next);
+      await _type(tester, 'cash', '');
+      // It can't be told yet whether it was stored: not passed over.
+      _server.next['GET /api/accounts'] = [_lost];
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+      expect(_goOn, findsOneWidget);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_server.accounts.single['opening_balance'], 0);
+      expect(_appAccounts(tester, WelcomeGuideScreen).accounts.single.openingBalance, 0);
+    });
+
+    testWidgets('a try that never came to the server, then the amount is taken out: no account', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      _server.next['POST /api/accounts'] = [_lost];
+      await _tap(tester, _next);
+      await _type(tester, 'cash', '');
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_server.accounts, isEmpty);
+    });
+
+    testWidgets('a change that was stored without an answer, then changed back: the older amount again', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      await _tap(tester, _next);
+      await _tap(tester, _back);
+      await _type(tester, 'cash', '9000');
+      _server.next['PATCH /api/accounts/a0'] = [
+        () {
+          _server.accounts.single['opening_balance'] = 9000;
+          return _lost();
+        }
+      ];
+      await _tap(tester, _next);
+      expect(_goOn, findsOneWidget);
+      await _type(tester, 'cash', '5000');
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_server.accounts.single['opening_balance'], 5000);
+    });
+
+    testWidgets('Myanmar digits are the digits they are', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '\u1045\u1040,\u1040\u1040\u1040');
+      expect(tester.widget<TextField>(_amount('cash')).controller!.text, '50,000');
+      await _tap(tester, _next);
+      expect(_server.accounts.single['opening_balance'], 50000);
+    });
+
+    testWidgets('what can be read in two ways is asked about, not guessed', (tester) async {
+      await _onAccounts(tester);
+      for (final (typed, said) in [
+        ('1,5000', _en.amountAmbiguousFormat),
+        ('-500', _en.pleaseEnterAValidAmount),
+        ('12,50', _en.amountTooManyDecimals('MMK')),
+      ]) {
+        await _type(tester, 'cash', typed);
+        await _tap(tester, _next);
+        expect(find.textContaining(said), findsOneWidget, reason: typed);
+      }
+      expect(_server.accounts, isEmpty);
+      await _type(tester, 'cash', '0');
+      await _tap(tester, _next);
+      expect(_server.accounts.single['opening_balance'], 0);
+    });
+
     testWidgets('an amount that is no amount is said, and nothing is sent', (tester) async {
       await _onAccounts(tester);
       await _type(tester, 'cash', '5000');
@@ -559,6 +740,37 @@ void main() {
       expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
       await _tap(tester, _back);
       expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    });
+
+    testWidgets('stored without an answer: left, it shows what the server has; changed back, that is sent',
+        (tester) async {
+      http.Response storedButLost() {
+        _server.reminder = '20:00';
+        return _lost();
+      }
+
+      await _onAccounts(tester);
+      await _tap(tester, _next);
+      _server.next['PUT /api/notifications/preferences'] = [storedButLost];
+      await _tap(tester, find.byType(Switch));
+      await _tap(tester, _next);
+      await _tap(tester, _goOn);
+      expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
+      await _tap(tester, _back);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+
+      await _tap(tester, find.byType(Switch));
+      _server.next['PUT /api/notifications/preferences'] = [
+        () {
+          _server.reminder = null;
+          return _lost();
+        }
+      ];
+      await _tap(tester, _next);
+      await _tap(tester, find.byType(Switch));
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
+      expect(_server.reminder, '20:00');
     });
 
     testWidgets('a server that knows none: no such page', (tester) async {

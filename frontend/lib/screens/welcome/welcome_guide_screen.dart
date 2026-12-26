@@ -1,19 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/navigation/open_new_entry.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
-import 'package:frontend/screens/accounts/account_edit_sheet.dart';
+import 'package:frontend/screens/accounts/account_edit_sheet.dart' show accountKindIcon;
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/refresh_home.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/daily_reminder_card.dart';
+import 'package:frontend/widgets/entry_rows.dart' show smallestUnit;
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
@@ -60,6 +61,10 @@ class _Line {
   final String saveKey = newSaveKey();
   Account? account;
 
+  /// The last try to add or change it got no answer: the server may have it as
+  /// it was then.
+  bool unsure = false;
+
   String name(AppLocalizations l) => brand ?? l.accountKindName(kind);
 }
 
@@ -80,6 +85,9 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
 
   late Currency _currency;
 
+  /// A try to change it got no answer (as for [_Line.unsure]).
+  bool _currencyUnsure = false;
+
   /// Whether the person had accounts before the guide: then the page that adds
   /// them is left out, so that nothing is added a second time.
   _Known _accountsKnown = _Known.no;
@@ -90,6 +98,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   bool _hasReminder = true;
   String? _reminder;
   String? _storedReminder;
+  bool _reminderUnsure = false;
 
   /// A slow server doesn't hold the person up on the page before.
   static const Duration _patience = Duration(seconds: 10);
@@ -125,6 +134,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     try {
       final answer = await ApiService.getNotificationPreferences().timeout(_patience);
       _reminderKnown = _Known.yes;
+      _reminderUnsure = false;
       _hasReminder = answer.knowsReminder;
       _reminder = _storedReminder = answer.dailyReminderTime;
     } catch (_) {
@@ -145,14 +155,17 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     switch (_page) {
       case _Page.currency:
         final auth = context.read<AuthProvider>();
-        if (_currency == auth.defaultCurrency) return null;
-        if (await auth.updateDefaultCurrency(currency: _currency)) return null;
-        return auth.error ?? l.failedToUpdateCurrency;
+        if (_currency == auth.defaultCurrency && !_currencyUnsure) return null;
+        _currencyUnsure = !await auth.updateDefaultCurrency(currency: _currency);
+        return _currencyUnsure ? auth.error ?? l.failedToUpdateCurrency : null;
       case _Page.accounts:
         return _accountsKnown == _Known.yes ? _saveAccounts(l) : null;
       case _Page.reminder:
-        if (_reminder == _storedReminder) return null;
-        if (!await ApiService.setDailyReminder(_reminder)) return l.dailyReminderUnavailable;
+        if (_reminder == _storedReminder && !_reminderUnsure) return null;
+        _reminderUnsure = true;
+        final known = await ApiService.setDailyReminder(_reminder);
+        _reminderUnsure = false;
+        if (!known) return l.dailyReminderUnavailable;
         _storedReminder = _reminder;
         return null;
       case _Page.hello:
@@ -166,32 +179,49 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     // All of them are checked before the first is sent.
     final amounts = <_Line, double?>{};
     for (final line in _lines) {
-      final text = line.amount.text.trim();
-      final amount = parseAccountAmount(text);
-      if (text.isNotEmpty) {
-        if (amount == null || amount < 0) return '${line.name(l)}: ${l.pleaseEnterAValidAmount}';
-        final point = text.indexOf('.');
-        if (point >= 0 && text.length - point - 1 > _currency.decimals) {
-          return '${line.name(l)}: ${l.amountTooManyDecimals(_currency.displayCode)}';
-        }
+      final text = line.amount.text;
+      if (text.trim().isEmpty) {
+        amounts[line] = null;
+        continue;
       }
+      final read = parseAmountInput(text);
+      // Nothing in it is an amount too, here.
+      final amount = read.error == AmountInputError.notPositive ? 0.0 : read.value;
+      final problem = amount == null
+          ? (read.error == AmountInputError.ambiguous ? l.amountAmbiguousFormat : l.pleaseEnterAValidAmount)
+          : (amount * 100).round() % smallestUnit(_currency) != 0
+              ? l.amountTooManyDecimals(_currency.displayCode)
+              : null;
+      if (problem != null) return '${line.name(l)}: $problem';
       amounts[line] = amount;
     }
     for (final MapEntry(key: line, value: amount) in amounts.entries) {
       if (line.account == null) {
-        if (amount == null) continue;
-        line.account = await _create(provider, line, line.name(l), amount);
+        if (amount != null) {
+          line.account = await _sent(provider, line, () => _create(provider, line, line.name(l), amount));
+        } else if (line.unsure) {
+          // Taken out again, after a try that may have been stored.
+          await provider.readAgain();
+          if (!provider.loaded) return provider.error ?? l.voiceMoveAccountsLoadFailed;
+          line.account = _find(provider, line, line.name(l));
+          line.unsure = false;
+        }
+        if (line.account == null) continue;
       }
       // Added before (the person came back to this page, or the answer to an
       // earlier try was lost): changed to what the page says now.
       final account = line.account!;
-      final newAmount = account.openingBalance != (amount ?? 0);
-      final newCurrency = account.currencyEnum != _currency;
+      final newAmount = line.unsure || account.openingBalance != (amount ?? 0);
+      final newCurrency = line.unsure || account.currencyEnum != _currency;
       if (newAmount || newCurrency) {
-        line.account = await provider.update(
-          account.id,
-          openingBalance: newAmount ? amount ?? 0 : null,
-          currency: newCurrency ? _currency : null,
+        line.account = await _sent(
+          provider,
+          line,
+          () => provider.update(
+            account.id,
+            openingBalance: newAmount ? amount ?? 0 : null,
+            currency: newCurrency ? _currency : null,
+          ),
         );
       }
       // Skipped meanwhile: what was not sent yet stays unsent.
@@ -206,11 +236,35 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
           name: name, kind: line.kind, currency: _currency, openingBalance: amount, saveKey: line.saveKey);
     } on ApiException catch (e) {
       // An earlier try was stored with another amount; the list is read again
-      // by now. The person had none before, so its name is enough.
-      if (e.isAlreadySaved) {
-        for (final account in provider.accounts) {
-          if (account.name == name && account.kind == line.kind) return account;
-        }
+      // by now.
+      final stored = e.isAlreadySaved ? _find(provider, line, name) : null;
+      if (stored == null) rethrow;
+      return stored;
+    }
+  }
+
+  /// The account that a try to add [line] made. The person had none before, so
+  /// its name is enough.
+  Account? _find(AccountProvider provider, _Line line, String name) {
+    for (final account in provider.accounts) {
+      if (account.name == name && account.kind == line.kind) return account;
+    }
+    return null;
+  }
+
+  /// Sends a change to [line]'s account. After one that got no answer the app's
+  /// own list may be an old one: it is read again before anything relies on it
+  /// (Home, the entry form), also when the guide is closed by then.
+  Future<Account> _sent(AccountProvider provider, _Line line, Future<Account> Function() send) async {
+    try {
+      final account = await send();
+      line.unsure = false;
+      return account;
+    } catch (e) {
+      final status = e is ApiException ? e.statusCode : null;
+      if (status == null || status >= 500) {
+        line.unsure = true;
+        unawaited(provider.readAgain());
       }
       rethrow;
     }
@@ -220,6 +274,9 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   /// or throws is shown.
   Future<void> _run(Future<String?> Function() work) async {
     if (_busy) return;
+    final navigator = Navigator.of(context);
+    final auth = context.read<AuthProvider>();
+    final person = auth.user?.id;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
@@ -231,7 +288,11 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     } catch (e) {
       problem = e.toString().replaceAll('Exception: ', '');
     }
-    if (!mounted) return;
+    if (!mounted) {
+      // Skipped meanwhile: Home was there before what was just stored.
+      unawaited(_showOnHome(navigator, auth, person));
+      return;
+    }
     setState(() {
       _busy = false;
       _problem = problem;
@@ -250,11 +311,20 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
         return problem;
       });
 
-  /// Leaves the page without what could not be saved.
+  /// Leaves the page without what could not be saved: with what the server has,
+  /// which is asked when the last try got no answer.
   Future<void> _goOn() => _run(() async {
-        _currency = context.read<AuthProvider>().defaultCurrency;
+        final auth = context.read<AuthProvider>();
+        if (_currencyUnsure) {
+          await auth.refreshUserSilently().timeout(_patience, onTimeout: () {});
+        }
+        _currency = auth.defaultCurrency;
+        if (_reminderUnsure) {
+          _reminderKnown = _Known.no;
+          await _checkReminder();
+        }
         _reminder = _storedReminder;
-        await _goForward();
+        if (mounted) await _goForward();
         return null;
       });
 
@@ -292,13 +362,27 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   /// the person is new (AuthWrapper).
   void _finish({bool toHome = true, bool addEntry = false}) {
     final navigator = Navigator.of(context);
-    context.read<AuthProvider>().finishWelcome();
+    final auth = context.read<AuthProvider>();
+    auth.finishWelcome();
+    // While a save runs, _run does this once it has ended.
+    if (!_busy &&
+        (_currencyUnsure ||
+            // Home is under Settings, and doesn't know of the new accounts.
+            widget.reopened && _lines.any((line) => line.account != null || line.unsure))) {
+      unawaited(_showOnHome(navigator, auth, auth.user?.id));
+    }
     if (widget.reopened) {
-      // Home is under Settings, and doesn't know of the new accounts.
-      if (_lines.any((line) => line.account != null)) unawaited(refreshHomeFigures(navigator.context));
       toHome ? navigator.popUntil((route) => route.isFirst) : navigator.pop();
     }
     if (addEntry) unawaited(openNewEntry(navigator));
+  }
+
+  /// Home's figures again, once the guide is closed: [person] is who had it.
+  Future<void> _showOnHome(NavigatorState navigator, AuthProvider auth, String? person) async {
+    if (_currencyUnsure) await auth.refreshUserSilently();
+    if (person == null || auth.user?.id != person || !navigator.mounted) return;
+    final home = navigator.context;
+    if (home.mounted) await refreshHomeFigures(home);
   }
 
   @override
@@ -474,7 +558,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
           key: WelcomeGuideScreen.amountKey(line.id),
           controller: line.amount,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+          inputFormatters: const [AmountDigitsFormatter()],
           textInputAction: line == _lines.last ? TextInputAction.done : TextInputAction.next,
           decoration: InputDecoration(
             labelText: line.name(l),
