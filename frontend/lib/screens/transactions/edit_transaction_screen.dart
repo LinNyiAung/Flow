@@ -129,6 +129,23 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     _loadCategories(); // Load categories specific to the transaction's type
   }
 
+  /// Whether the form differs from the entry as it was opened. The category is
+  /// compared by id where both have one: a renamed category is still the same.
+  bool get _hasChanges {
+    final t = widget.transaction;
+    final sameCategory = _selectedCategoryId != null && t.categoryId != null
+        ? _selectedCategoryId == t.categoryId
+        : _selectedMainCategory == t.mainCategory && _selectedSubCategory == t.subCategory;
+    return _amountText != _formatStoredAmount(t.amount, t.currency) ||
+        _selectedType != t.type ||
+        !sameCategory ||
+        _selectedCurrency != t.currency ||
+        !DateUtils.isSameDay(_selectedDate, t.date) ||
+        _descriptionController.text.trim() != (t.description?.trim() ?? '') ||
+        _accountId != _openingAccount ||
+        !sameMembers(_forWhom, t.forWhom);
+  }
+
   // Load categories from the API based on the selected transaction type
   Future<void> _loadCategories() async {
     final requestId = ++_categoryRequestId;
@@ -660,6 +677,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
 
     return FormGuard(
       saving: isSaving || _isDeleting,
+      hasChanges: canChange && _hasChanges,
       child: Scaffold(
       appBar: AppBar(
         // Laid out like New entry: back is the cancel, Save sits in the bar

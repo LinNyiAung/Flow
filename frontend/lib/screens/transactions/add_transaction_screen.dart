@@ -153,6 +153,23 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
   bool get _isDraft => widget.draft != null;
 
+  /// Whether closing the form would lose something: an amount, a category or a
+  /// note; for a draft, anything that differs from what was read.
+  bool get _hasChanges {
+    final note = _descriptionController.text.trim();
+    final draft = widget.draft;
+    if (draft == null) return _amountText.isNotEmpty || _selectedMainCategory != null || note.isNotEmpty;
+    final readAmount = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
+    return _amountText != readAmount ||
+        _selectedType != draft.type ||
+        _selectedMainCategory != draft.mainCategory ||
+        _selectedSubCategory != draft.subCategory ||
+        _selectedCurrency != draft.currency ||
+        !DateUtils.isSameDay(_selectedDate, draft.date) ||
+        note != (draft.description?.trim() ?? '') ||
+        !sameMembers(_forWhom, draft.forWhom ?? const []);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -661,6 +678,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
     return FormGuard(
       saving: isSaving,
+      hasChanges: _hasChanges,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),

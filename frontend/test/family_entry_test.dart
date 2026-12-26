@@ -851,6 +851,7 @@ void main() {
       await _tapSome(tester, find.text('Restaurants'));
       await pickSubCategory(tester, 'Groceries');
       await _tapSome(tester, _inBar(find.byIcon(Icons.close_rounded)));
+      await _tapSome(tester, find.text(_en.discard));
 
       expect(find.byType(AddTransactionScreen), findsNothing);
       expect(find.text('Groceries'), findsNothing);
@@ -1017,6 +1018,7 @@ void main() {
       await _tapAndSettle(tester, find.byKey(ImageInputScreen.editKey));
       await pickSubCategory(tester, 'Groceries');
       await _tapAndSettle(tester, _inBar(find.byIcon(Icons.close_rounded)));
+      await _tapAndSettle(tester, find.text(_en.discard));
 
       expect(find.text('Food & Daily Living > Restaurants'), findsOneWidget);
       await tapSave(tester);

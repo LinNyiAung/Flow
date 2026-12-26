@@ -4,6 +4,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/family_provider.dart';
 
 import '../../services/localization_service.dart';
+import '../../widgets/save_guard.dart';
 
 class EditProfileScreen extends StatefulWidget {
   @override
@@ -77,27 +78,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<bool> _onWillPop() async {
     if (!_hasChanges) return true;
-    final localizations = AppLocalizations.of(context);
-
-    return await showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text(localizations.discardChanges, style: const TextStyle(fontWeight: FontWeight.bold)),
-            content: Text(localizations.discardChangesAlert),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(localizations.keepEditing),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-                child: Text(localizations.discard),
-              ),
-            ],
-          ),
-        ) ??
-        false;
+    return confirmDiscardChanges(context);
   }
 
   @override

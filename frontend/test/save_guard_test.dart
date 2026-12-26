@@ -495,6 +495,100 @@ void main() {
     });
   });
 
+  group('leaving with something unsaved', () {
+    Future<void> back(WidgetTester tester, {required bool arrow}) async {
+      if (arrow) {
+        await tester.tap(find.descendant(of: find.byType(AppBar), matching: find.byType(IconButton)).first);
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await _settle(tester);
+    }
+
+    Future<void> key(WidgetTester tester, String label) async {
+      final finder = label == '⌫' ? find.byIcon(Icons.backspace_rounded) : find.text(label);
+      await tester.ensureVisible(finder.last);
+      await tester.tap(finder.last);
+      await tester.pump();
+    }
+
+    for (final arrow in [true, false]) {
+      final way = arrow ? 'the arrow' : 'system back';
+      testWidgets('Edit entry, $way: asks; Keep editing stays with the change, Discard leaves', (tester) async {
+        await _open(tester, EditTransactionScreen(transaction: _entry()));
+        await key(tester, '5');
+        expect(find.text('125'), findsOneWidget);
+        await back(tester, arrow: arrow);
+        expect(find.text(_en.discardChanges), findsOneWidget);
+        await tester.tap(find.text(_en.keepEditing));
+        await _settle(tester);
+        expect(find.text('125'), findsOneWidget);
+        await back(tester, arrow: arrow);
+        await tester.tap(find.text(_en.discard));
+        await _settle(tester);
+        expect(find.byType(EditTransactionScreen), findsNothing);
+        expect(_returned, isTrue);
+        expect(_result, isNull);
+        expect(_requests.where((r) => r.method == 'PUT'), isEmpty);
+      });
+
+      testWidgets('Edit entry, $way: nothing changed, or changed back: no question', (tester) async {
+        for (final touched in [false, true]) {
+          await _open(tester, EditTransactionScreen(transaction: _entry()));
+          if (touched) {
+            await key(tester, '5');
+            await key(tester, '⌫');
+          }
+          await back(tester, arrow: arrow);
+          expect(find.text(_en.discardChanges), findsNothing);
+          expect(find.byType(EditTransactionScreen), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    }
+
+    testWidgets('Edit entry: another account or note counts too', (tester) async {
+      await _open(tester, EditTransactionScreen(transaction: _entry()));
+      await tester.tap(find.byKey(AccountPickerField.fieldKey));
+      await _settle(tester);
+      await tester.tap(find.byKey(AccountPickerField.choiceKey('b')));
+      await _settle(tester);
+      await back(tester, arrow: true);
+      expect(find.text(_en.discardChanges), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+
+      await _open(tester, EditTransactionScreen(transaction: _entry()));
+      await tester.tap(find.byIcon(Icons.notes_rounded));
+      await _settle(tester);
+      await tester.enterText(find.byType(TextField), 'Lunch');
+      await tester.tap(find.widgetWithText(FilledButton, _en.save));
+      await _settle(tester);
+      await back(tester, arrow: true);
+      expect(find.text(_en.discardChanges), findsOneWidget);
+    });
+
+    testWidgets('New entry: an amount or a category asks; an untouched form does not', (tester) async {
+      for (final (label, asks) in [(null, false), ('7', true), ('Restaurants', true)]) {
+        await _open(tester, _newEntry());
+        if (label != null) await key(tester, label);
+        await back(tester, arrow: label == '7');
+        expect(find.text(_en.discardChanges), asks ? findsOneWidget : findsNothing, reason: '$label');
+        expect(find.byType(AddTransactionScreen), asks ? findsOneWidget : findsNothing, reason: '$label');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('a read entry opened to correct asks only once it was changed', (tester) async {
+      for (final changed in [false, true]) {
+        await _open(tester, AddTransactionScreen(categoriesLoader: (_) async => [], draft: _read));
+        if (changed) await key(tester, '5');
+        await back(tester, arrow: true);
+        expect(find.text(_en.discardChanges), changed ? findsOneWidget : findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  });
+
   group('the other forms: two taps in one frame make one request, and the form closes', () {
     Future<void> twice(WidgetTester tester, Finder save, String method, String path) async {
       await tester.ensureVisible(save);
