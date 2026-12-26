@@ -35,7 +35,6 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/line_breaks.dart';
-import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
