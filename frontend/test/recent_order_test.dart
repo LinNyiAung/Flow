@@ -28,25 +28,30 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Map<String, dynamic> answer;
+  late List<Map<String, dynamic>> week;
+  late int balances;
   late TransactionProvider provider;
 
   List<String> ids() => [for (final t in provider.transactions) t.id];
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
+    week = [];
+    balances = 0;
     ApiService.bookMode = BookMode.personal;
     ApiService.httpClientOverride = MockClient((request) async {
       Object body = {'balances': <String, dynamic>{}};
+      if (request.url.path == '/api/dashboard/balance') balances++;
       if (request.url.path.startsWith('/api/transactions')) {
         body = request.method != 'GET'
             ? answer
-            : [
-                if (!request.url.queryParameters.containsKey('start_date')) ...[
-                  _entry('c', '2026-12-26T09:00:00'),
-                  _entry('b', '2026-12-26T00:00:00'),
-                  _entry('a', '2026-12-10T00:00:00'),
-                ],
-              ];
+            : request.url.queryParameters.containsKey('start_date')
+                ? week
+                : [
+                    _entry('c', '2026-12-26T09:00:00'),
+                    _entry('b', '2026-12-26T00:00:00'),
+                    _entry('a', '2026-12-10T00:00:00'),
+                  ];
       }
       return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json'});
     });
@@ -104,6 +109,34 @@ void main() {
     expect(ids(), ['c', 'b', 'a']);
     await move('x', '2026-12-20T00:00:00');
     expect(ids(), ['c', 'b', 'x', 'a']);
+  });
+
+  group('with older entries left on the server', () {
+    setUp(() async {
+      await provider.fetchTransactions(limit: 3);
+      expect(ids(), ['c', 'b', 'a']);
+    });
+
+    test('an added entry older than the rows here is not listed, and still counts in the totals', () async {
+      week = [_entry('old', '2026-12-01T12:00:00')];
+      balances = 0;
+      await add('old', '2026-12-01T12:00:00');
+      expect(ids(), ['c', 'b', 'a']);
+      expect(balances, 1);
+      expect([for (final t in provider.weekOutflows) t.id], ['old']);
+      await add('mid', '2026-12-15T12:00:00');
+      expect(ids(), ['c', 'b', 'mid', 'a']);
+    });
+
+    test('a listed entry moved before them leaves the list', () async {
+      await move('b', '2026-12-05T00:00:00');
+      expect(ids(), ['c', 'a']);
+    });
+
+    test('the oldest one here stays when its date does', () async {
+      await move('a', '2026-12-10T00:00:00');
+      expect(ids(), ['c', 'b', 'a']);
+    });
   });
 
   test('an entry of the other book never joins', () async {
