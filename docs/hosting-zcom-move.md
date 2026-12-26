@@ -344,13 +344,15 @@ From now on:
 
 **Update 2026-12-16:** deploys are now automatic on every push to `main`, with a database backup first. See `docs/auto-deploy.md`. The deploy script above is superseded: it now lives in git as `deploy/server/deploy.sh`, installed by hand as `/usr/local/sbin/toepwar-deploy` (run it by hand with `ssh toepwar sudo /usr/local/sbin/toepwar-deploy`). `/opt/toepwar/deploy.sh` is retired. The upload script from step 8 still works.
 
-**Update 2026-12-26: security headers on the live server.** The live Caddyfile uses the `118-27-149-56.sslip.io` names instead of `toepwar.com`. A deploy never touches this file, so do this once by hand. Nothing goes offline: a reload keeps the running settings if the new file is wrong.
+**Update 2026-12-26: security headers on the live server.** The live Caddyfile uses the `118-27-149-56.sslip.io` names instead of `toepwar.com`. A deploy never touches this file, so do this once by hand. Nothing goes offline: the site keeps running on the old settings until step 4 has checked the new file.
 
-1. Sign in and back up the file:
+**Before you push these fixes**, look at two things in the admin panel. In **Currencies**, kyat (MMK) must be switched on, because new accounts now start in it. In **Texts**, if you ever changed the "budget has started" text, look at it again after the deploy: your words are now used only for budgets with their own dates (weekly, monthly and yearly budgets have a text each), and words that contain `{period}` are no longer used at all.
+
+1. Sign in, back up the file and open it. If you start again from here later, the first backup is kept:
 
    ```bash
    ssh toepwar
-   sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-2026-12-26
+   [ -e /etc/caddy/Caddyfile.bak-2026-12-26 ] || sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-2026-12-26
    sudo nano /etc/caddy/Caddyfile
    ```
 
@@ -367,7 +369,7 @@ From now on:
    }
    ```
 
-3. Add the line `import security_headers` as the first line inside these three sites, and change nothing else in them:
+3. Type one line, `import security_headers`, as the first line inside each of these three sites. That line is all you type: the rest of this example is shortened (`…`) and only shows where the line goes, so don't paste it over the file.
 
    ```
    118-27-149-56.sslip.io {
@@ -385,12 +387,13 @@ From now on:
 
    Leave `api.118-27-149-56.sslip.io` as it is: the backend sends these headers itself.
 
-4. Save (Ctrl+O, Enter, Ctrl+X), check the file, and reload only if the check ends with "Valid configuration":
+4. Save (Ctrl+O, Enter, Ctrl+X). Then check the file and load it, as one line, so that a file with a mistake is never loaded:
 
    ```bash
-   sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
-   sudo systemctl reload caddy
+   sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
    ```
+
+   It must say "Valid configuration". If it doesn't, put the old file back at once with the "To go back" line below, and start again from step 1. The sites still work at that moment, but Caddy could not start again with the broken file, for example after a reboot.
 
 5. Check each site. Every address must print four lines, each header once (the API does so after its next deploy):
 
@@ -403,7 +406,13 @@ From now on:
 
    Then open the web app and the admin panel once and sign in.
 
-To go back: `sudo cp /etc/caddy/Caddyfile.bak-2026-12-26 /etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`.
+To go back:
+
+```bash
+sudo cp /etc/caddy/Caddyfile.bak-2026-12-26 /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+One header outlives that: browsers that have seen `Strict-Transport-Security` insist on https for these addresses for up to a year. If you ever need to undo that too, don't remove the line but send `Strict-Transport-Security "max-age=0"` for a while, which makes each browser forget it on its next visit.
 
 ## Step 7. Switch the code to the new addresses (code change)
 
