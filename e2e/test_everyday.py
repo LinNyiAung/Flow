@@ -13,7 +13,8 @@ Sections:
   welcome -- welcome_done in the answers about the person, and POST /api/auth/welcome-done.
   reminder_setting -- daily_reminder_time in the notification preferences; turned on, it starts today or tomorrow.
   reminder -- the daily reminder on each person's clock: once a day, zones, who added something today, suspended people,
-    a failed run.
+    a failed run, people asked for in batches.
+  reminder_today -- on the real clock: never two notices for one day, and a split isn't something added.
   export -- GET /api/reports/export.xlsx: the rows, the language, text that looks like a formula, a family's book, the
     plan, 10,000 entries and one more.
   screens -- a payment screenshot through the photo route: the account of the app, money in, a failed payment, the prompt.
@@ -759,7 +760,7 @@ def section_reminder():
         broken = tc._ticks([tc._at(day, 20, 0, yangon)], people=(mum["id"],), flaky=JOB)
         again = tick((0, 20, 15), people=(mum["id"],))
         check(isinstance(broken, list) and broken[0][0].failed.get(JOB) == 1 and again == [1] and told(mum) == [1],
-              "reminder: one that failed is sent by the next tick", (broken, again))
+              "reminder: one that failed before anything was stored is sent by the next tick", (broken, again))
 
         async def times_fail():
             import local_jobs
@@ -782,6 +783,113 @@ def section_reminder():
         check(got == {JOB: 0, "goal_deadline_reminders": 1} and got.failed == {JOB: 1, "goal_deadline_reminders": 0},
               "reminder: when the times can't be read the other jobs still run, and it is counted as failed",
               (got, got.failed))
+
+        # ---- who added something is asked for many people at once
+        reset()
+        db.sql("DELETE FROM transactions WHERE book_id = ANY(%s)", [p["book"] for p in everybody] + [w["fbook"]])
+        _added(_post(c, aunt["h"], 100), noon)
+        _added(_post(c, fd._fam(dad), 100), noon)
+
+        async def batches(fail_first=False):
+            import local_jobs
+            from sql import local_job_runs as runs_db, transactions as transactions_db
+            people, real, size, asked = runs_db.person_subjects, transactions_db.added_since, local_jobs.BATCH, []
+
+            async def ours():
+                return [s for s in await people() if s[0] in ids]
+
+            async def asks(pairs):
+                asked.append(len(pairs))
+                if fail_first and len(asked) == 1:
+                    raise RuntimeError("database down")
+                return await real(pairs)
+            runs_db.person_subjects, transactions_db.added_since, local_jobs.BATCH = ours, asks, 2
+            try:
+                got = await local_jobs.run_due_local_jobs(now=tc._at(day, 20, 0, yangon), jobs=[
+                    j for j in local_jobs.LOCAL_JOBS if j.id == JOB])
+                return asked, got[JOB], got.failed[JOB]
+            finally:
+                runs_db.person_subjects, transactions_db.added_since, local_jobs.BATCH = people, real, size
+        first = tf._backend_async(lambda: batches(fail_first=True))
+        check(first[0] == [2, 2, 1] and first[1:] == (3, 2), "reminder: a batch that can't be read fails alone", first)
+        second = tf._backend_async(batches)
+        third = tf._backend_async(batches)
+        check(second == ([2], 2, 0) and third == ([], 0, 0) and told() == [1, 0, 0, 1, 1],
+              "reminder: and only that batch is asked for again; those who added something are done for the day",
+              (second, third, told()))
+    _run(body)
+
+
+def section_reminder_today():
+    """The reminder on the real clock (a notice's and an entry's created_at are the real time): never two for one day,
+    and a split is not something added."""
+    def body(c, tag, made):
+        u = tf._registrar(c, tag, made)("Now", "free")
+        h = u["h"]
+        # a zone where it is neither just after midnight nor just before
+        zone = next(z for z in (YANGON, "UTC", NEW_YORK) if 1 <= datetime.now(ZoneInfo(z)).hour <= 22)
+        today = datetime.now(ZoneInfo(zone)).date()
+
+        def tick(run=lambda ticks: ticks()):
+            """The reminder's runs and failures in a tick now, for the person whose reminder is due since midnight."""
+            got = run(lambda: tc._ticks([datetime.now(UTC)], people=(u["id"],)))
+            return (got[0][0].get(JOB), got[0][0].failed.get(JOB)) if isinstance(got, list) else got
+
+        def fresh():
+            _set_reminder(u["id"], "00:00", datetime.now(UTC) - timedelta(days=2), zone)
+            db.sql("DELETE FROM notifications WHERE user_id = %s", u["id"])
+            db.sql("DELETE FROM local_job_runs WHERE subject_id = %s", u["id"])
+
+        def push_fails(ticks):
+            """The notice is stored, then what comes after it (the push) raises."""
+            from sql import devices as devices_db
+            real = devices_db.active_tokens
+
+            async def fails(*args, **kwargs):
+                raise RuntimeError("database down after the notice")
+            devices_db.active_tokens = fails
+            try:
+                return ticks()
+            finally:
+                devices_db.active_tokens = real
+        fresh()
+        first = tick(run=push_fails)
+        stored = len(_reminded(u["id"]))
+        second = tick()
+        check((first, stored) == ((0, 1), 1) and second == (1, 0) and len(_reminded(u["id"])) == 1,
+              "reminder: an error after the notice is stored doesn't store a second one", (first, stored, second,
+                                                                                          len(_reminded(u["id"]))))
+        fresh()
+        first = tick()
+        db.sql("UPDATE local_job_runs SET done_at = NULL, claimed_at = now() - interval '31 minutes' WHERE subject_id = %s "
+               "AND job = %s", u["id"], JOB)
+        second = tick()
+        check(first == second == (1, 0) and len(_reminded(u["id"])) == 1,
+              "reminder: nor does a process that died before the run was recorded", (first, second, len(_reminded(u["id"]))))
+        fresh()
+        tick()
+        db.sql("UPDATE notifications SET created_at = %s WHERE user_id = %s", tc._at(today, 0, 0, ZoneInfo(zone))
+               - timedelta(minutes=1), u["id"])
+        db.sql("DELETE FROM local_job_runs WHERE subject_id = %s", u["id"])
+        check(tick() == (1, 0) and len(_reminded(u["id"])) == 2, "reminder: yesterday's doesn't stop today's")
+
+        # ---- a split adds nothing
+        def split_told(entry_id, created):
+            fresh()
+            db.sql("UPDATE transactions SET created_at = %s WHERE id = %s", created, entry_id)
+            r = c.post(f"/api/transactions/{entry_id}/split", headers=h, json=_parts((60, GROC, "a"), (40, EATING, "b")))
+            got = tick(), len(_reminded(u["id"]))
+            db.sql("DELETE FROM transactions WHERE book_id = %s", u["book"])
+            return r.status_code, got
+        now = datetime.now(UTC)
+        got = split_told(_post(c, h, 100, "old"), now - timedelta(days=9))
+        check(got == (200, ((1, 0), 1)), "reminder: an old entry split today isn't something added today", got)
+        got = split_told(_post(c, h, 100, "new"), now)
+        check(got == (200, ((1, 0), 0)), "reminder: an entry added today and then split is", got)
+        copy = _post(c, h, 100, "a repeat's copy")
+        db.sql("UPDATE transactions SET id = %s WHERE id = %s", f"{copy}:{today:%Y%m%d}", copy)
+        got = split_told(f"{copy}:{today:%Y%m%d}", now)
+        check(got == (200, ((1, 0), 1)), "reminder: a copy a repeat made today, split today, still isn't", got)
     _run(body)
 
 
@@ -1171,8 +1279,8 @@ def section_migration():
 
 
 SECTIONS = {"search": section_search, "split": section_split, "split_order": section_split_order,
-            "alerts": section_split_alerts, "welcome": section_welcome,
-            "reminder_setting": section_reminder_setting, "reminder": section_reminder, "export": section_export,
+            "alerts": section_split_alerts, "welcome": section_welcome, "reminder_setting": section_reminder_setting,
+            "reminder": section_reminder, "reminder_today": section_reminder_today, "export": section_export,
             "screens": section_screens, "several": section_several, "migration": section_migration}
 
 

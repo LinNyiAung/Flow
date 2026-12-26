@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, datetime, UTC, timedelta, tzinfo
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 import uuid
 from firebase_service import send_push
 from sql import budgets as budgets_db
@@ -1215,10 +1215,18 @@ async def payment_reminders_for_person(person_id: str, today: date, tz: tzinfo) 
 
 
 async def daily_reminder_for_person(person_id: str, today: date, tz: tzinfo) -> None:
-    """The person's daily reminder to write down what they spent (local_jobs, at the time they chose on their clock);
-    nothing when they added anything to any book since their midnight."""
-    if not await transactions_db.added_by_person_since(person_id, local_midnight_utc(today, tz)):
-        await create_person_notification_from_key(person_id, "daily_reminder", "daily_reminder_title", "daily_reminder_msg")
+    """The person's daily reminder to write down what they spent (local_jobs, at the time they chose on their clock, for
+    those who are not in added_something_today). A run can be repeated, after an error or by a later tick when the
+    process died: one stored since their midnight is this day's."""
+    if await notifications_db.exists(person_id, "daily_reminder", since=local_midnight_utc(today, tz)):
+        return
+    await create_person_notification_from_key(person_id, "daily_reminder", "daily_reminder_title", "daily_reminder_msg")
+
+
+async def added_something_today(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (person id, their today, their zone), who added anything to any book since their midnight: the daily
+    reminder has nothing to ask them."""
+    return await transactions_db.added_since([(person_id, local_midnight_utc(today, tz)) for person_id, today, tz in people])
 
 
 async def unusual_spending_for_person(person_id: str, today: date, tz: tzinfo) -> None:

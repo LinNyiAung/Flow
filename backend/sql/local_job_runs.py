@@ -6,7 +6,7 @@ so the next tick retries it. A claim never finished and older than STALE_AFTER w
 mid-run: a later tick that day claims it again (each job's own duplicate guards make a re-run safe).
 """
 from datetime import date, datetime, time, timedelta
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -42,6 +42,15 @@ async def claim(job: str, subject_id: str, local_date: date) -> bool:
 async def finish(job: str, subject_id: str, local_date: date) -> None:
     """The claimed run finished: record done_at, so it is never taken for a dead one."""
     await execute(update(r).where(_key(job, subject_id, local_date)).values(done_at=func.now()))
+
+
+async def finish_unrun(job: str, subjects: Sequence[Tuple[str, date]]) -> None:
+    """Record the job's day as done for these (subject_id, local_date), which had nothing to be done: claimed and
+    finished in one statement."""
+    if subjects:
+        await execute(pg_insert(r).values([dict(job=job, subject_id=s, local_date=d, done_at=func.now()) for s, d in subjects])
+                      .on_conflict_do_update(index_elements=[r.c.job, r.c.subject_id, r.c.local_date],
+                                             set_={"done_at": func.now()}, where=r.c.done_at.is_(None)))
 
 
 async def release(job: str, subject_id: str, local_date: date) -> None:

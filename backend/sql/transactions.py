@@ -5,15 +5,15 @@ NaN/infinity filters the MongoDB code needed are gone. Sums are exact and return
 """
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import case, delete, distinct, exists, func, insert, or_, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import Text, case, cast, delete, distinct, exists, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import money, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
 from sql.accounts import default_account
-from sql.tables import accounts, books, categories, family_members, money_moves, transactions as t
+from sql.tables import TS, accounts, books, categories, family_members, money_moves, transactions as t
 from tz_utils import as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
@@ -255,16 +255,22 @@ async def active_user_ids(since: datetime) -> List[str]:
     return [r["user_id"] for r in await fetch_all(stmt)]
 
 
-async def added_by_person_since(person_id: str, since: datetime) -> bool:
-    """True when the person added anything themselves since `since`, whatever date it is for: an entry or a move in their
-    personal book, or an entry they recorded in a family's book. What a repeat made is nobody's entry: a copy and its
-    payment have ids made from the repeat's, with a ":" (recurring_transaction_service.occurrence_id). Nor is the
-    payment of a family bill, which is there as the bill."""
-    personal = select(books.c.id).where(books.c.person_id == person_id)
-    member = select(family_members.c.id).where(family_members.c.user_id == person_id)
-    return bool(await fetch_value(select(exists().where(
-        or_(t.c.book_id.in_(personal), t.c.added_by_member_id.in_(member)), t.c.created_at >= since,
-        func.strpos(t.c.id, ":") == 0, func.coalesce(MOVE_KIND, "") != "family_payment"))))
+async def added_since(people: Sequence[Tuple[str, datetime]]) -> Set[str]:
+    """Of these (person id, instant) pairs, the people who added anything themselves since their instant, whatever date
+    it is for: an entry or a move in their personal book, or an entry they recorded in a family's book. What a repeat
+    made is nobody's entry: a copy, its payment and a part it was split into have a ":" in their ids
+    (recurring_transaction_service.occurrence_id). Nor is the payment of a family bill, which is there as the bill.
+
+    One query for all of them. The two places are asked for apart, each on its own index (book and created_at; the
+    member): in one condition Postgres would read everybody's entries of the day for each person."""
+    who = (func.unnest(cast([p for p, _ in people], ARRAY(Text)), cast([s for _, s in people], ARRAY(TS)))
+           .table_valued("person_id", "since", name="who").render_derived())
+    theirs = (t.c.created_at >= who.c.since, func.strpos(t.c.id, ":") == 0,
+              func.coalesce(MOVE_KIND, "") != "family_payment")
+    personal = exists().where(books.c.person_id == who.c.person_id, t.c.book_id == books.c.id, *theirs)
+    family = exists().where(family_members.c.user_id == who.c.person_id, t.c.added_by_member_id == family_members.c.id,
+                            *theirs)
+    return {r["person_id"] for r in await fetch_all(select(who.c.person_id).where(or_(personal, family)))}
 
 
 # ------------------------------------------------------------------ aggregates

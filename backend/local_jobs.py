@@ -19,12 +19,15 @@ Subjects:
 
 A job with `own_times` (the daily reminder) has no time of its own: it is due from the time each subject set for
 itself (OwnTime), and only for the subjects that set one. Everything else (claims, retries) is the same.
+
+A job with `nothing_to_do` asks first, for many subjects in one query, who needs no run today: at 20:00 most people's
+daily reminder is due at once, and most of them have added something.
 """
 import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
-from typing import Awaitable, Callable, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Awaitable, Callable, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
 import budget_service as bs
 import insights_service as ins
@@ -39,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 TICK_CONCURRENCY = 5  # handlers of one job running at once (the insight jobs call the AI)
 LAST_TICK = time(23, 45)  # of a day, on every clock (scheduler.py: every 15 minutes, as every zone's offset is)
+BATCH = 500  # subjects asked about in one `nothing_to_do` query
 KEEP_CLAIMS_DAYS = 7  # claims of local dates this many days before the tick's UTC date are deleted
 
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -64,7 +68,8 @@ class LocalJob:
     limit it to that day. `time_key` names the admin setting (tunables) that holds the job's time, read on every use
     (never cached); `default_at` is the time without one, and the time of a job with no `time_key`. `own_times` reads
     {subject id: (time, when it was set)} for a job each subject sets the time of: `default_at` then only orders it
-    among the jobs of a tick."""
+    among the jobs of a tick. `nothing_to_do` takes [(subject id, its today, its zone)] and answers the ids that need no
+    run today: their day is recorded as done, and `handler` never sees them."""
     id: str
     default_at: time
     subject: Literal["person", "book"]
@@ -73,6 +78,7 @@ class LocalJob:
     day: Optional[int] = None
     time_key: Optional[str] = None
     own_times: Optional[Callable[[], Awaitable[Dict[str, Tuple[time, datetime]]]]] = None
+    nothing_to_do: Optional[Callable[[List[Tuple[str, date, tzinfo]]], Awaitable[Set[str]]]] = None
 
     @property
     def at(self) -> time:
@@ -110,7 +116,7 @@ LOCAL_JOBS: List[LocalJob] = [
     LocalJob("unusual_spending", time(8, 0), "person", ns.unusual_spending_for_person, time_key="unusual_spending_time"),
     # Read through the module on every tick, as the subjects are.
     LocalJob("daily_reminder", time(20, 0), "person", ns.daily_reminder_for_person,
-             own_times=lambda: runs_db.daily_reminder_times()),
+             own_times=lambda: runs_db.daily_reminder_times(), nothing_to_do=ns.added_something_today),
     LocalJob("budget_now_active", time(9, 0), "book", ns.budget_now_active_for_book, time_key="reminders_time"),
     LocalJob("budget_rollovers", time(0, 30), "book", bs.budget_rollovers_for_book),
     LocalJob("recurring_transactions", time(6, 0), "book", rts.recurring_for_book),
@@ -168,6 +174,28 @@ async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo, slots: a
         return "ran"
 
 
+async def _run_all(job: LocalJob, due: List[Tuple[str, date, tzinfo]], slots: asyncio.Semaphore) -> List[RunOutcome]:
+    """Run the job for these (subject id, its today, its zone). With `nothing_to_do` they are asked about in batches
+    first. A batch that can't be asked about is logged and "failed": nothing of it is claimed, the next tick tries
+    again."""
+    if job.nothing_to_do is None:
+        return await asyncio.gather(*(_run(job, *subject, slots) for subject in due))
+    outcomes: List[RunOutcome] = []
+    for i in range(0, len(due), BATCH):
+        batch = due[i:i + BATCH]
+        try:
+            needless = await job.nothing_to_do(batch)
+            await runs_db.finish_unrun(job.id, [(subject_id, today) for subject_id, today, _ in batch
+                                                if subject_id in needless])
+        except Exception:  # noqa: BLE001 - the other batches and jobs must run
+            logger.exception(f"Could not ask who local job {job.id} has something to do for; the next tick tries again")
+            outcomes += ["failed"] * len(batch)
+            continue
+        outcomes += ["ran"] * len(needless)
+        outcomes += await asyncio.gather(*(_run(job, *subject, slots) for subject in batch if subject[0] not in needless))
+    return outcomes
+
+
 async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequence[LocalJob]] = None) -> TickResult:
     """The tick: run every job (of `jobs`, default all of LOCAL_JOBS) for every subject whose local time for it has
     passed today and whose local date it hasn't run for yet. `now`: the instant of the tick (default: now). Returns how
@@ -205,9 +233,8 @@ async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequ
                 candidates.append((subject_id, tz, wall.date()))
         claimed = (await runs_db.claimed_for(job.id, {local_date for _, _, local_date in candidates})
                    if candidates else set())
-        due = [_run(job, subject_id, local_date, tz, slots) for subject_id, tz, local_date in candidates
-               if (subject_id, local_date) not in claimed]
-        outcomes = await asyncio.gather(*due)
+        outcomes = await _run_all(job, [(subject_id, local_date, tz) for subject_id, tz, local_date in candidates
+                                        if (subject_id, local_date) not in claimed], slots)
         counts[job.id] = sum(1 for outcome in outcomes if outcome == "ran")
         failed[job.id] = sum(1 for outcome in outcomes if outcome == "failed")
     try:
