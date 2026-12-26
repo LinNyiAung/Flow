@@ -639,6 +639,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       appBar: AppBar(
         title: Text(localizations.goalDetails),
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context, true),
         ),
@@ -646,11 +647,12 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           // Family book: admins edit and delete (nobody while read-only).
           if (canManage)
             IconButton(
+              tooltip: localizations.editGoal,
               icon: Icon(Icons.edit_rounded, color: scheme.onSurfaceVariant),
               onPressed: _showEditDialog,
             ),
           if (canManage)
-            IconButton(icon: Icon(Icons.delete_rounded, color: scheme.error), onPressed: _showDeleteDialog),
+            IconButton(tooltip: localizations.deleteGoal, icon: Icon(Icons.delete_rounded, color: scheme.error), onPressed: _showDeleteDialog),
         ],
       ),
       body: SingleChildScrollView(

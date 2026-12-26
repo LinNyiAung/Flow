@@ -125,9 +125,9 @@ class BookChip extends StatelessWidget {
 }
 
 /// A book screen's top-bar title with the [BookChip] at its end, next to the
-/// screen's own actions. The title keeps room to be read (at least
-/// [AppBarTitle.minWidth], 40% of the slot, and what its words need on two
-/// lines, as long as the chip's icons still fit); the chip gets what is left, up
+/// screen's own actions. As long as the chip's icons fit, the title keeps room
+/// to be read (at least [AppBarTitle.minWidth], 40% of the slot, and what its
+/// words need on two lines); the chip gets what is left, up
 /// to [BookChip.maxScreenShare] of the screen, and drops the name when that is
 /// too little. With no family it is just the title.
 class BookAppBarTitle extends StatelessWidget {
@@ -141,8 +141,8 @@ class BookAppBarTitle extends StatelessWidget {
   /// the title would like ([AppBarTitle.wantedWidth]).
   static double chipRoom(double available, {double lead = 0, double wanted = 0}) {
     final forTitle = available - lead - _gap - BookChip.outerPadding;
-    final title = max(AppBarTitle.minWidth, forTitle * 0.4);
-    return max(0, forTitle - max(title, min(wanted, forTitle - BookChip.compactWidth)));
+    final title = max(wanted, max(AppBarTitle.minWidth, forTitle * 0.4));
+    return max(0, forTitle - min(title, forTitle - BookChip.compactWidth));
   }
 
   static const double _gap = 8;

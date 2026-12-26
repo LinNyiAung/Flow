@@ -176,12 +176,17 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: List.generate(5, (index) {
-                          return GestureDetector(
-                            onTap: () => setState(() => _rating = index + 1),
-                            child: Icon(
-                              index < _rating ? Icons.star_rounded : Icons.star_border_rounded,
-                              color: index < _rating ? AppTheme.starFor(context) : AppTheme.hintFor(context),
-                              size: 34,
+                          return Semantics(
+                            button: true,
+                            selected: index + 1 == _rating,
+                            child: GestureDetector(
+                              onTap: () => setState(() => _rating = index + 1),
+                              child: Icon(
+                                index < _rating ? Icons.star_rounded : Icons.star_border_rounded,
+                                color: index < _rating ? AppTheme.starFor(context) : AppTheme.hintFor(context),
+                                size: 34,
+                                semanticLabel: localizations.starsOutOfFive(index + 1),
+                              ),
                             ),
                           );
                         }),

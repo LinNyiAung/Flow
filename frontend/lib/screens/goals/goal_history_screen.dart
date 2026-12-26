@@ -97,6 +97,7 @@ class _GoalHistoryScreenState extends State<GoalHistoryScreen> {
       appBar: AppBar(
         title: Text(l.goalHistoryTitle),
         leading: IconButton(
+          tooltip: l.goBack,
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),

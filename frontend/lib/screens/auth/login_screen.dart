@@ -98,6 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       labelText: localizations.passwordLabel,
                       prefixIcon: const Icon(Icons.lock_outline_rounded),
                       suffixIcon: IconButton(
+                        tooltip: _obscurePassword ? localizations.showPassword : localizations.hidePassword,
                         icon: Icon(
                           _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
                         ),

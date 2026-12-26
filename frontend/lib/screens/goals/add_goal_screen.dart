@@ -138,6 +138,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
         // modal creation flow, dismissed rather than navigated back from.
         title: Text(localizations.createNewGoal),
         leading: IconButton(
+          tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.pop(context),
         ),

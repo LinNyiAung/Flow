@@ -280,6 +280,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
       appBar: AppBar(
         title: BookAppBarTitle(localizations.inflowAnalytics, routeName: '/inflow-analytics'),
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),

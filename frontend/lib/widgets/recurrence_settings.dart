@@ -263,6 +263,7 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
                   ),
                   if (_endDate != null)
                     IconButton(
+                      tooltip: localizations.removeEndDate,
                       icon: Icon(Icons.clear_rounded, color: scheme.onSurfaceVariant),
                       onPressed: () {
                         setState(() {

@@ -39,6 +39,7 @@ import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/spending_pace_card.dart';
 import 'package:frontend/widgets/status_pill.dart';
@@ -213,6 +214,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
       appBar: AppBar(
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState
               ?.openDrawer(), // Use the key to open the drawer
@@ -228,73 +230,32 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
           ],
         ),
         actions: [
-          Consumer<NotificationProvider>(
-            builder: (context, notificationProvider, child) {
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.notifications_rounded),
-                    onPressed: () {
-                      Navigator.pushNamed(context, '/notifications').then((
-                        _,
-                      ) {
-                        // Refresh data when returning from notifications
-                        notificationProvider.fetchUnreadCount();
-                      });
-                    },
-                  ),
-                  if (notificationProvider.unreadCount > 0)
-                    Positioned(
-                      right: 6,
-                      top: 6,
-                      child: Container(
-                        padding: EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          // Mockup badges the bell with --primary/--on-primary,
-                          // not the error colour.
-                          color: scheme.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        constraints: BoxConstraints(
-                          minWidth: responsive.iconSize(mobile: 16),
-                          minHeight: responsive.iconSize(mobile: 16),
-                        ),
-                        child: Text(
-                          '${notificationProvider.unreadCount > 9 ? '9+' : notificationProvider.unreadCount}',
-                          style: TextStyle(
-                            color: scheme.onPrimary,
-                            fontSize: responsive.fs10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
+          const NotificationBell(),
+          Tooltip(
+            message: localizations.settings,
+            child: GestureDetector(
+              onTap: () => Navigator.pushNamed(context, '/settings'),
+              child: Container(
+                width: responsive.iconSize(mobile: 40),
+                height: responsive.iconSize(mobile: 40),
+                margin: EdgeInsets.only(right: responsive.sp12),
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: ExcludeSemantics(
+                  child: Text(
+                    authProvider.user?.name != null &&
+                            authProvider.user!.name.isNotEmpty
+                        ? authProvider.user!.name[0].toUpperCase()
+                        : 'U',
+                    style: TextStyle(
+                      fontSize: responsive.fontSize(mobile: 15),
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onPrimaryContainer,
                     ),
-                ],
-              );
-            },
-          ),
-          GestureDetector(
-            onTap: () => Navigator.pushNamed(context, '/settings'),
-            child: Container(
-              width: responsive.iconSize(mobile: 40),
-              height: responsive.iconSize(mobile: 40),
-              margin: EdgeInsets.only(right: responsive.sp12),
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer,
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                authProvider.user?.name != null &&
-                        authProvider.user!.name.isNotEmpty
-                    ? authProvider.user!.name[0].toUpperCase()
-                    : 'U',
-                style: TextStyle(
-                  fontSize: responsive.fontSize(mobile: 15),
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onPrimaryContainer,
+                  ),
                 ),
               ),
             ),

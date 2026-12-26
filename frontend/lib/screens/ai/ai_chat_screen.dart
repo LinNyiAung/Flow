@@ -175,6 +175,7 @@ class _AiChatScreenState extends State<AiChatScreen>
       drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
       appBar: AppBar(
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
@@ -434,6 +435,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             ),
           ),
           IconButton(
+            tooltip: localizations.close,
             onPressed: chatProvider.dismissAdvancedNote,
             icon: Icon(Icons.close_rounded, color: scheme.tertiary, size: 18),
           ),
@@ -511,6 +513,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             ),
           ),
           IconButton(
+            tooltip: AppLocalizations.of(context).close,
             onPressed: chatProvider.clearError,
             icon: Icon(Icons.close_rounded, color: scheme.error, size: 18),
           ),
@@ -781,7 +784,12 @@ class _AiChatScreenState extends State<AiChatScreen>
                             valueColor: AlwaysStoppedAnimation<Color>(scheme.onPrimary),
                           ),
                         )
-                      : Icon(Icons.send_rounded, size: 20, color: scheme.onPrimary),
+                      : Icon(
+                          Icons.send_rounded,
+                          size: 20,
+                          color: scheme.onPrimary,
+                          semanticLabel: localizations.sendMessage,
+                        ),
                 ),
               ),
             ],

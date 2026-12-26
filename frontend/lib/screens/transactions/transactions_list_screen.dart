@@ -6,7 +6,6 @@ import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/models/user.dart';
-import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
@@ -21,6 +20,7 @@ import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:frontend/widgets/notification_bell.dart';
 import 'package:provider/provider.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
@@ -395,6 +395,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       appBar: AppBar(
         title: BookAppBarTitle(localizations.allTransactionsTitle, routeName: '/transactions'),
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
@@ -405,39 +406,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
             tooltip: localizations.repeatsTitle,
             onPressed: () => Navigator.pushNamed(context, '/repeats'),
           ),
-          Consumer<NotificationProvider>(
-            builder: (context, notificationProvider, child) {
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  IconButton(
-                    icon: Icon(Icons.notifications_rounded),
-                    onPressed: () {
-                      Navigator.pushNamed(context, '/notifications').then((_) {
-                        notificationProvider.fetchUnreadCount();
-                      });
-                    },
-                  ),
-                  if (notificationProvider.unreadCount > 0)
-                    Positioned(
-                      right: 6,
-                      top: 6,
-                      child: Container(
-                        padding: EdgeInsets.all(3),
-                        decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
-                        constraints: BoxConstraints(minWidth: 16, minHeight: 16),
-                        child: Text(
-                          notificationProvider.unreadCount > 9 ? '9+' : '${notificationProvider.unreadCount}',
-                          style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-          SizedBox(width: 4),
+          const NotificationBell(),
         ],
       ),
       body: Column(
@@ -735,7 +704,12 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
               SizedBox(width: 4),
               GestureDetector(
                 onTap: _clearDateFilter,
-                child: Icon(Icons.close_rounded, size: 16, color: scheme.onSurfaceVariant),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                  semanticLabel: AppLocalizations.of(context).clearDates,
+                ),
               ),
             ],
           ],

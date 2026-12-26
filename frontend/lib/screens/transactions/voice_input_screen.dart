@@ -517,6 +517,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),
@@ -679,6 +680,9 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                     _isProcessing ? Icons.graphic_eq_rounded : (_isRecording ? Icons.stop_rounded : Icons.mic_rounded),
                     size: 52,
                     color: Colors.white,
+                    semanticLabel: _isProcessing
+                        ? null
+                        : (_isRecording ? localizations.recordingStatus : localizations.tapToRecordStatus.split('\n').first),
                   ),
                 ),
               );
@@ -921,6 +925,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                           SizedBox(width: 2),
                           // Ticks / unticks it for saving (the card opens the form).
                           IconButton(
+                            tooltip: localizations.saveThisOne,
                             key: VoiceInputScreen.tickKey(index),
                             onPressed: isSaving ? null : () => setState(() => _selected[index] = !isOn),
                             isSelected: isOn,

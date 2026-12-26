@@ -83,6 +83,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
+            tooltip: localizations.goBack,
             onPressed: () => Navigator.pop(context),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
@@ -141,6 +142,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               labelText: localizations.passwordLabel,
               prefixIcon: const Icon(Icons.lock_outline_rounded),
               suffixIcon: IconButton(
+                tooltip: _obscurePassword ? localizations.showPassword : localizations.hidePassword,
                 icon: Icon(
                   _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
                 ),
@@ -171,6 +173,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               labelText: localizations.confirmPasswordLabel,
               prefixIcon: const Icon(Icons.lock_outline_rounded),
               suffixIcon: IconButton(
+                tooltip: _obscureConfirmPassword ? localizations.showPassword : localizations.hidePassword,
                 icon: Icon(
                   _obscureConfirmPassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
                 ),
@@ -207,27 +210,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 Icon(Icons.verified_user_rounded, size: 20, color: AppTheme.accentFor(context)),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: GestureDetector(
-                    onTap: () {},
-                    child: RichText(
-                      text: TextSpan(
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.55),
-                        children: [
-                          TextSpan(text: localizations.byContinuingAcceptPrefix),
-                          TextSpan(
-                            text: localizations.termsLinkText,
-                            style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
-                            recognizer: _tapGesture(_showTermsAndConditions),
-                          ),
-                          TextSpan(text: localizations.andConnector),
-                          TextSpan(
-                            text: localizations.privacyPolicyLinkText,
-                            style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
-                            recognizer: _tapGesture(_showPrivacyPolicy),
-                          ),
-                          TextSpan(text: localizations.neverSellDataSuffix),
-                        ],
-                      ),
+                  child: RichText(
+                    text: TextSpan(
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.55),
+                      children: [
+                        TextSpan(text: localizations.byContinuingAcceptPrefix),
+                        TextSpan(
+                          text: localizations.termsLinkText,
+                          style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
+                          recognizer: _tapGesture(_showTermsAndConditions),
+                        ),
+                        TextSpan(text: localizations.andConnector),
+                        TextSpan(
+                          text: localizations.privacyPolicyLinkText,
+                          style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
+                          recognizer: _tapGesture(_showPrivacyPolicy),
+                        ),
+                        TextSpan(text: localizations.neverSellDataSuffix),
+                      ],
                     ),
                   ),
                 ),
@@ -350,6 +350,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
+          tooltip: localizations.goBack,
           onPressed: () => setState(() => _showVerify = false),
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(minWidth: 40, minHeight: 40),

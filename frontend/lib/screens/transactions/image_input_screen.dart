@@ -317,6 +317,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),

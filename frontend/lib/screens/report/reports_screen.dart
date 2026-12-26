@@ -281,6 +281,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       appBar: AppBar(
         title: BookAppBarTitle(localizations.financialReports, routeName: '/reports'),
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),

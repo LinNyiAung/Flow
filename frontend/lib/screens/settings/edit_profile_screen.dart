@@ -102,6 +102,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         appBar: AppBar(
           title: Text(localizations.editProfile),
           leading: IconButton(
+            tooltip: localizations.goBack,
             icon: const Icon(Icons.arrow_back_rounded),
             onPressed: () async {
               if (await _onWillPop() && context.mounted) {
@@ -388,6 +389,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 prefixIcon: const Icon(Icons.lock_outline_rounded),
                 errorText: passwordError,
                 suffixIcon: IconButton(
+                  tooltip: obscure ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded),
                   onPressed: () => setDialogState(() => obscure = !obscure),
                 ),

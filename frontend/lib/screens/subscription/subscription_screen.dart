@@ -186,6 +186,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   child: Row(
                     children: [
                       IconButton(
+                        tooltip: localizations.goBack,
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back_rounded),
                       ),

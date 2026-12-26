@@ -446,14 +446,17 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                   ] else ...[
                     Row(
                       children: [
-                        InkWell(
-                          onTap: () => setSheetState(() => viewingMain = null),
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                            child: Icon(Icons.arrow_back_rounded, size: 20),
+                        Tooltip(
+                          message: localizations.goBack,
+                          child: InkWell(
+                            onTap: () => setSheetState(() => viewingMain = null),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
+                              child: Icon(Icons.arrow_back_rounded, size: 20),
+                            ),
                           ),
                         ),
                         SizedBox(width: 12),
@@ -714,7 +717,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
       appBar: AppBar(
         // Laid out like New entry: back is the cancel, Save sits in the bar
         // (it used to be a button below the keypad, off-screen on phones).
-        leading: IconButton(icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.maybePop(context)),
+        leading: IconButton(tooltip: localizations.goBack, icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.maybePop(context)),
         titleSpacing: 0,
         title: LayoutBuilder(
           builder: (context, constraints) {
@@ -1066,7 +1069,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 2)],
         ),
         child: label == '⌫'
-            ? Icon(Icons.backspace_rounded, size: 20)
+            ? Icon(Icons.backspace_rounded, size: 20, semanticLabel: AppLocalizations.of(context).deleteLastDigit)
             : Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
       ),
     );

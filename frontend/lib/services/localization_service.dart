@@ -1508,6 +1508,22 @@ class AppLocalizations {
       'voiceMoveChooseAccounts': 'Choose both accounts for each money move, or untick it, before saving.',
       'voiceMoveNeedsTwoAccounts': 'Moving money needs two accounts in the same currency. Untick the move to save the rest.',
       'voiceMoveAccountsLoadFailed': "Couldn't load your accounts.",
+      // Names of icon-only buttons, for screen readers and as tooltips.
+      'openMenu': 'Open menu',
+      'goBack': 'Back',
+      'notificationsUnread': 'Notifications, {count} unread',
+      'showPassword': 'Show password',
+      'hidePassword': 'Hide password',
+      'deleteLastDigit': 'Delete the last digit',
+      'sendMessage': 'Send',
+      'starsOutOfFive': '{count} of 5 stars',
+      'editNamed': 'Edit {name}',
+      'deleteNamed': 'Delete {name}',
+      'previousMonth': 'Previous month',
+      'nextMonth': 'Next month',
+      'clearDates': 'Clear the dates',
+      'removeEndDate': 'Remove the end date',
+      'saveThisOne': 'Save this one',
     },
     'my': {
       // Home Screen
@@ -2915,6 +2931,21 @@ class AppLocalizations {
       'voiceMoveChooseAccounts': 'ငွေရွှေ့မှုတစ်ခုချင်းစီအတွက် အကောင့်နှစ်ခုလုံးကို ရွေးပါ၊ ဒါမှမဟုတ် အမှန်ခြစ်ကို ဖြုတ်ပြီးမှ သိမ်းပါ။',
       'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
       'voiceMoveAccountsLoadFailed': 'အကောင့်တွေကို မရယူနိုင်ပါ။',
+      'openMenu': 'မီနူး ဖွင့်ရန်',
+      'goBack': 'နောက်သို့',
+      'notificationsUnread': 'အကြောင်းကြားချက်များ၊ မဖတ်ရသေးသည် {count} ခု',
+      'showPassword': 'စကားဝှက်ကို ပြရန်',
+      'hidePassword': 'စကားဝှက်ကို ဖျောက်ရန်',
+      'deleteLastDigit': 'နောက်ဆုံးဂဏန်းကို ဖျက်ရန်',
+      'sendMessage': 'ပို့ရန်',
+      'starsOutOfFive': 'ကြယ် 5 ပွင့်တွင် {count} ပွင့်',
+      'editNamed': '{name} ကို ပြင်ဆင်ရန်',
+      'deleteNamed': '{name} ကို ဖျက်ရန်',
+      'previousMonth': 'ယခင်လ',
+      'nextMonth': 'နောက်လ',
+      'clearDates': 'ရက်စွဲများကို ရှင်းလင်းရန်',
+      'removeEndDate': 'ပြီးဆုံးမည့်ရက်ကို ဖယ်ရှားရန်',
+      'saveThisOne': 'ဤတစ်ခုကို သိမ်းရန်',
     }
   };
 
@@ -3336,6 +3367,24 @@ class AppLocalizations {
   String get accountMostSpentOn => translate('accountMostSpentOn');
   String get accountPreviousPeriod => translate('accountPreviousPeriod');
   String get accountNextPeriod => translate('accountNextPeriod');
+  String get openMenu => translate('openMenu');
+  String get goBack => translate('goBack');
+
+  /// The bell: "Notifications", with how many are unread.
+  String notificationsUnread(int count) =>
+      count > 0 ? translate('notificationsUnread').replaceAll('{count}', '$count') : notifications;
+  String get showPassword => translate('showPassword');
+  String get hidePassword => translate('hidePassword');
+  String get deleteLastDigit => translate('deleteLastDigit');
+  String get sendMessage => translate('sendMessage');
+  String starsOutOfFive(int count) => translate('starsOutOfFive').replaceAll('{count}', '$count');
+  String editNamed(String name) => translate('editNamed').replaceAll('{name}', name);
+  String deleteNamed(String name) => translate('deleteNamed').replaceAll('{name}', name);
+  String get previousMonth => translate('previousMonth');
+  String get nextMonth => translate('nextMonth');
+  String get clearDates => translate('clearDates');
+  String get removeEndDate => translate('removeEndDate');
+  String get saveThisOne => translate('saveThisOne');
   String accountBalanceTrend(String start, String end) =>
       translate('accountBalanceTrend').replaceAll('{start}', start).replaceAll('{end}', end);
   String accountShareSpoken(String percent, String currency) =>

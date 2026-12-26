@@ -489,6 +489,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                   labelText: localizations.newPasswordLabel,
                   prefixIcon: const Icon(Icons.lock_outline_rounded),
                   suffixIcon: IconButton(
+                    tooltip: _obscureNew ? localizations.showPassword : localizations.hidePassword,
                     icon: Icon(_obscureNew ? Icons.visibility_rounded : Icons.visibility_off_rounded),
                     onPressed: () => setState(() => _obscureNew = !_obscureNew),
                   ),
@@ -511,6 +512,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                   labelText: localizations.confirmItLabel,
                   prefixIcon: const Icon(Icons.lock_outline_rounded),
                   suffixIcon: IconButton(
+                    tooltip: _obscureConfirm ? localizations.showPassword : localizations.hidePassword,
                     icon: Icon(_obscureConfirm ? Icons.visibility_rounded : Icons.visibility_off_rounded),
                     onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
                   ),
@@ -571,6 +573,7 @@ class _BackArrow extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: IconButton(
+        tooltip: AppLocalizations.of(context).goBack,
         onPressed: onTap,
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 40, minHeight: 40),

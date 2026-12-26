@@ -111,7 +111,7 @@ class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
       saving: isSaving,
       child: Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+        leading: IconButton(tooltip: l.goBack, icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
         titleSpacing: 0,
         title: AppBarTitle(l.transferTitle, style: const TextStyle(fontSize: 18)),
       ),

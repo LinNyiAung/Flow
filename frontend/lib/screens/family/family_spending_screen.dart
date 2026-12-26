@@ -181,6 +181,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
     return Row(
       children: [
         IconButton(
+          tooltip: l.previousMonth,
           key: const Key('family-spending-prev'),
           icon: const Icon(Icons.chevron_left_rounded),
           onPressed: _canGoBack && !_loading ? () => _go(-1) : null,
@@ -194,6 +195,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
           ),
         ),
         IconButton(
+          tooltip: l.nextMonth,
           key: const Key('family-spending-next'),
           icon: const Icon(Icons.chevron_right_rounded),
           onPressed: _canGoForward && !_loading ? () => _go(1) : null,

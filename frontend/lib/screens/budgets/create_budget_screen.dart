@@ -415,6 +415,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
       appBar: AppBar(
         title: Text(localizations.createBudget),
         leading: IconButton(
+          tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.pop(context),
         ),
@@ -884,6 +885,8 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
 
   Widget _buildCategoryBudgetRow(CategoryBudget catBudget, int index, {required bool isFirst}) {
     final scheme = Theme.of(context).colorScheme;
+    final localizations = AppLocalizations.of(context);
+    final name = catBudget.labelIn(localizations.locale.languageCode);
     return Container(
       decoration: BoxDecoration(
         border: isFirst ? null : Border(top: BorderSide(color: scheme.outlineVariant)),
@@ -909,7 +912,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    catBudget.labelIn(AppLocalizations.of(context).locale.languageCode),
+                    name,
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -923,10 +926,12 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
               ),
             ),
             IconButton(
+              tooltip: localizations.editNamed(name),
               icon: Icon(Icons.edit_rounded, size: 18, color: scheme.primary),
               onPressed: () => _editCategoryBudget(index),
             ),
             IconButton(
+              tooltip: localizations.deleteNamed(name),
               icon: Icon(Icons.delete_rounded, size: 20, color: scheme.error),
               onPressed: () => _removeCategoryBudget(index),
             ),

@@ -195,6 +195,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
       appBar: AppBar(
         title: AppBarTitle(localizations.aiBudgetSuggestion),
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),

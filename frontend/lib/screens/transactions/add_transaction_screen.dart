@@ -522,14 +522,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                   ] else ...[
                     Row(
                       children: [
-                        InkWell(
-                          onTap: () => setSheetState(() => viewingMain = null),
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                            child: Icon(Icons.arrow_back_rounded, size: 20),
+                        Tooltip(
+                          message: localizations.goBack,
+                          child: InkWell(
+                            onTap: () => setSheetState(() => viewingMain = null),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
+                              child: Icon(Icons.arrow_back_rounded, size: 20),
+                            ),
                           ),
                         ),
                         SizedBox(width: 12),
@@ -682,7 +685,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       hasChanges: _hasChanges,
       child: Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
+        leading: IconButton(tooltip: localizations.close, icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
         titleSpacing: 0,
         // Same top-bar title as the other screens (one line, or two smaller
         // lines), so it never runs under the mic; dropped when the actions
@@ -880,16 +883,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                           ),
                         ),
                         const SizedBox(width: 6),
-                        InkWell(
-                          onTap: () {
-                            if (_amountText.isEmpty) {
-                              _showError(localizations.enterAmountBeforeConverting);
-                              return;
-                            }
-                            _showCurrencyConversionDialog();
-                          },
-                          borderRadius: BorderRadius.circular(12),
-                          child: Icon(Icons.currency_exchange_rounded, size: 16, color: scheme.primary),
+                        Tooltip(
+                          message: localizations.convertCurrency,
+                          child: InkWell(
+                            onTap: () {
+                              if (_amountText.isEmpty) {
+                                _showError(localizations.enterAmountBeforeConverting);
+                                return;
+                              }
+                              _showCurrencyConversionDialog();
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Icon(Icons.currency_exchange_rounded, size: 16, color: scheme.primary),
+                          ),
                         ),
                       ],
                     ),
@@ -1113,15 +1119,18 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                                   ],
                                 ),
                               ),
-                              Switch(
-                                value: _recurrence?.enabled ?? false,
-                                onChanged: (value) {
-                                  if (value) {
-                                    _openRepeatSheet();
-                                  } else {
-                                    setState(() => _recurrence = null);
-                                  }
-                                },
+                              Semantics(
+                                label: localizations.repeatLabel,
+                                child: Switch(
+                                  value: _recurrence?.enabled ?? false,
+                                  onChanged: (value) {
+                                    if (value) {
+                                      _openRepeatSheet();
+                                    } else {
+                                      setState(() => _recurrence = null);
+                                    }
+                                  },
+                                ),
                               ),
                             ],
                           ),
@@ -1289,7 +1298,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 2)],
         ),
         child: label == '⌫'
-            ? Icon(Icons.backspace_rounded, size: 20)
+            ? Icon(Icons.backspace_rounded, size: 20, semanticLabel: AppLocalizations.of(context).deleteLastDigit)
             : FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
