@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/services/api_service.dart';
@@ -55,6 +54,7 @@ class EntryRow {
   final TextEditingController amount;
   final TextEditingController note;
   final FocusNode amountFocus = FocusNode();
+  final FocusNode noteFocus = FocusNode();
 
   /// Where the row is on the page, to scroll to it.
   final GlobalKey key = GlobalKey();
@@ -78,11 +78,12 @@ class EntryRow {
     amount.dispose();
     note.dispose();
     amountFocus.dispose();
+    noteFocus.dispose();
   }
 }
 
-/// The most digits an amount has before the point (as on the entry forms).
-const int _maxAmountDigits = 12;
+/// An amount has at most 12 digits before the point (as on the entry forms).
+const double _amountLimit = 1e12;
 
 /// The smallest amount [currency] has, in hundredths: 100 for kyat, 1 for
 /// dollars.
@@ -116,7 +117,7 @@ String rowMoney(int hundredths, Currency currency) => hundredths % smallestUnit(
       },
     );
   }
-  if ('${value.truncate()}'.length > _maxAmountDigits) {
+  if (value >= _amountLimit) {
     return (hundredths: null, problem: l.validationAmountInvalid);
   }
   final hundredths = (value * 100).round();
@@ -318,7 +319,9 @@ class EntryRowCard extends StatelessWidget {
       onChanged: (_) => onChanged(),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       textInputAction: TextInputAction.next,
-      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')), LengthLimitingTextInputFormatter(20)],
+      // Not to the category, which is no text field: the keyboard would close.
+      onEditingComplete: row.noteFocus.requestFocus,
+      inputFormatters: const [AmountDigitsFormatter()],
       decoration: InputDecoration(
         labelText: l.amountLabel,
         floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -369,6 +372,10 @@ class EntryRowCard extends StatelessWidget {
                   child: TextField(
                     key: noteKey(index),
                     controller: row.note,
+                    focusNode: row.noteFocus,
+                    // A note from the entry forms can have more than one line.
+                    minLines: 1,
+                    maxLines: 3,
                     onChanged: (_) => onChanged(),
                     textCapitalization: TextCapitalization.sentences,
                     decoration: InputDecoration(

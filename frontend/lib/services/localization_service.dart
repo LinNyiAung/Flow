@@ -1541,6 +1541,13 @@ class AppLocalizations {
       'severalEntriesHint': 'Type them in one list and save them together',
       'severalNone': 'Type at least one entry first.',
       'severalFull': 'You can add up to {n} entries at once.',
+      'severalFromWallet': 'You chose {account}, but several entries at once can only use the Family wallet. To use {account}, save each entry on its own.',
+      'notSavedYet': 'Not saved yet',
+      'severalStillUnsaved': 'An earlier try had already been saved, so these entries are not saved yet. The rows that may be saved already are marked. Remove those that are, then save the rest.',
+      'rowSentBefore': 'Sent before: it may be saved already.',
+      'splitStillUnsaved': 'An earlier try had already been saved, so these parts are not saved yet. If you save them now, they are added as well. To divide the saved entry instead, close this page and open that entry in the list.',
+      'splitAlreadyDone': 'An earlier try had already divided this entry, so these parts are not saved. Close this page and correct the saved parts in the list.',
+      'splitNotYet': 'Splitting is not available yet. Nothing was changed. Please try again later.',
       'rowsToFix': 'Some rows are not complete. Fix what is marked in red.',
       'entryNumbered': 'Entry {n}',
       'amountTooManyDecimals': 'Too many decimals for {currency}',
@@ -2997,6 +3004,13 @@ class AppLocalizations {
       'severalEntriesHint': 'စာရင်းများကို တစ်နေရာတည်းတွင် ရိုက်ထည့်ပြီး တစ်ခါတည်း သိမ်းပါ', // needs native review
       'severalNone': 'အနည်းဆုံး စာရင်းတစ်ခု အရင် ထည့်ပါ။', // needs native review
       'severalFull': 'တစ်ကြိမ်လျှင် စာရင်း {n} ခုအထိ ထည့်နိုင်ပါသည်။', // needs native review
+      'severalFromWallet': '{account} ကို ရွေးထားသော်လည်း စာရင်းများစွာကို တစ်ခါတည်း ထည့်ရာတွင် မိသားစု ပိုက်ဆံအိတ်ကိုသာ သုံးနိုင်ပါသည်။ {account} ကို သုံးလိုပါက စာရင်းတစ်ခုချင်းစီ သိမ်းပါ။', // needs native review
+      'notSavedYet': 'မသိမ်းရသေးပါ', // needs native review
+      'severalStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤစာရင်းများကို မသိမ်းရသေးပါ။ သိမ်းပြီးသား ဖြစ်နိုင်သော အတန်းများကို မှတ်သားပြထားပါသည်။ သိမ်းပြီးသားများကို ဖယ်ရှားပြီး ကျန်သည်များကို သိမ်းပါ။', // needs native review
+      'rowSentBefore': 'အရင်က ပို့ထားပြီး သိမ်းပြီးသား ဖြစ်နိုင်ပါသည်။', // needs native review
+      'splitStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းရသေးပါ။ ယခု သိမ်းပါက ၎င်းတို့ကိုပါ ထပ်ထည့်ပါမည်။ သိမ်းပြီးသား စာရင်းကို ခွဲလိုပါက ဤစာမျက်နှာကို ပိတ်ပြီး ထိုစာရင်းကို စာရင်းများထဲတွင် ဖွင့်ပါ။', // needs native review
+      'splitAlreadyDone': 'အရင်တစ်ကြိမ်က ဤစာရင်းကို ခွဲပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းပါ။ ဤစာမျက်နှာကို ပိတ်ပြီး သိမ်းထားသော အပိုင်းများကို စာရင်းများထဲတွင် ပြင်ပါ။', // needs native review
+      'splitNotYet': 'စာရင်းခွဲခြင်းကို မသုံးနိုင်သေးပါ။ မည်သည့်အရာမျှ မပြောင်းလဲပါ။ နောက်မှ ထပ်ကြိုးစားပါ။', // needs native review
       'rowsToFix': 'မပြည့်စုံသေးသော အတန်းများ ရှိပါသည်။ အနီရောင်ဖြင့် ပြထားသည်များကို ပြင်ပါ။', // needs native review
       'entryNumbered': 'စာရင်း {n}', // needs native review
       'amountTooManyDecimals': '{currency} အတွက် ဒဿမဂဏန်း များနေသည်', // needs native review
@@ -4624,6 +4638,13 @@ class AppLocalizations {
   String get severalEntriesHint => translate('severalEntriesHint');
   String get severalNone => translate('severalNone');
   String severalFull(int n) => translate('severalFull').replaceAll('{n}', '$n');
+  String severalFromWallet(String account) => translate('severalFromWallet').replaceAll('{account}', account);
+  String get notSavedYet => translate('notSavedYet');
+  String get severalStillUnsaved => translate('severalStillUnsaved');
+  String get rowSentBefore => translate('rowSentBefore');
+  String get splitStillUnsaved => translate('splitStillUnsaved');
+  String get splitAlreadyDone => translate('splitAlreadyDone');
+  String get splitNotYet => translate('splitNotYet');
   String get rowsToFix => translate('rowsToFix');
   String entryNumbered(int n) => translate('entryNumbered').replaceAll('{n}', '$n');
   String amountTooManyDecimals(String currency) =>

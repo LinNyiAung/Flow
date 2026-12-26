@@ -166,6 +166,41 @@ void main() {
       });
     }
 
+    testWidgets('Myanmar digits are digits', (tester) async {
+      await openScreen(tester, _screen);
+      await fill(tester, 0, amount: '1၅၀0', sub: 'Lunch');
+      expect(textIn(tester, amountOf(0)), '1500');
+      await fill(tester, 1, amount: '၁,၂၅၀', sub: 'Lunch');
+      expect(find.text('Total: Ks2,750'), findsOneWidget);
+      await tapSave(tester);
+      expect([for (final e in _sent()) e['amount']], [1500.0, 1250.0]);
+    });
+
+    for (final typed in ['-500', '5oo', '1 500']) {
+      testWidgets('what is no amount is not made one: $typed', (tester) async {
+        await openScreen(tester, _screen);
+        await fill(tester, 0, amount: typed, sub: 'Lunch');
+        expect(textIn(tester, amountOf(0)), typed);
+        expect(find.text('Total: Ks0'), findsOneWidget);
+        await tapSave(tester);
+        expect(find.text(en.validationAmountInvalid), findsOneWidget);
+        expect(saves, isEmpty);
+      });
+    }
+
+    testWidgets('Next on the keyboard goes from the amount to the note', (tester) async {
+      await openScreen(tester, _screen);
+      await tester.showKeyboard(amountOf(0));
+      await tester.enterText(amountOf(0), '100');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.enterText('bus');
+      await tester.pumpAndSettle();
+      expect(textIn(tester, noteOf(0)), 'bus');
+      expect(textIn(tester, amountOf(0)), '100');
+    });
+
     testWidgets('another currency has its own decimals and its own account', (tester) async {
       await openScreen(tester, _screen);
       await fill(tester, 0, amount: '12.50', sub: 'Lunch');

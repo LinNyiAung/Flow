@@ -88,12 +88,12 @@ MediaType uploadContentType(String filename) {
   }
 }
 
-/// Error raised for any failed API call. [toString] keeps the historical
-/// `Exception: message` shape so existing `replaceAll('Exception: ', '')`
-/// call sites keep producing a clean message.
 /// One part of a split entry.
 typedef EntryPart = ({double amount, String? categoryId, String? description});
 
+/// Error raised for any failed API call. [toString] keeps the historical
+/// `Exception: message` shape so existing `replaceAll('Exception: ', '')`
+/// call sites keep producing a clean message.
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
@@ -2485,8 +2485,9 @@ class ApiService {
     required List<EntryPart> parts,
     BookMode? bookOverride,
     String? saveKey,
-  }) =>
-      _store(
+  }) async {
+    try {
+      return await _store(
         '/api/transactions/$transactionId/split',
         {
           'parts': [
@@ -2499,6 +2500,15 @@ class ApiService {
         book: bookOverride,
         saveKey: saveKey,
       );
+    } on ApiException catch (e) {
+      // A server from before splitting has no such route. It says so with its
+      // framework's own words; an entry that is gone has others.
+      if (e.statusCode == 405 || (e.statusCode == 404 && e.message == 'Not Found')) {
+        throw ApiException(_strings.splitNotYet, statusCode: e.statusCode);
+      }
+      rethrow;
+    }
+  }
 
   static Future<AIBudgetSuggestion> getAIBudgetSuggestions({
     required BudgetPeriod period,

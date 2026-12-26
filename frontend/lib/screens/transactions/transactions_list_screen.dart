@@ -105,7 +105,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   // shared TransactionProvider made Home's Recent list / pace chart show
   // the filtered subset after coming back.
   List<Transaction> _transactions = [];
-  bool _isLoading = false;
+  bool _isLoading = true; // the first load starts right after the first frame
 
   /// What [_transactions] answers (the filters and the search); null until a
   /// load worked, and after one that failed: then nothing is known.
