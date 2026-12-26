@@ -1565,7 +1565,8 @@ async def _batch_create(batch: BatchCreate, background_tasks: BackgroundTasks, b
     repeats = []  # (entry, the repeat it starts)
 
     # 1. Prepare all documents in memory (Fast)
-    for transaction_data, item_for_whom, category, account_id in zip(transactions_data, for_whom, categories, accounts):
+    for n, (transaction_data, item_for_whom, category, account_id) in enumerate(
+            zip(transactions_data, for_whom, categories, accounts)):
         transaction_id = str(uuid.uuid4())
         if item_for_whom:
             tags.append((transaction_id, item_for_whom))
@@ -1581,7 +1582,9 @@ async def _batch_create(batch: BatchCreate, background_tasks: BackgroundTasks, b
             "description": transaction_data.description,
             "amount": transaction_data.amount,
             "currency": transaction_data.currency,
-            "created_at": now,
+            # A millisecond apart, so the list, newest first, has them in the order they were sent; the parts of one
+            # that is split later (a microsecond apart) stay beside it.
+            "created_at": now - timedelta(milliseconds=n),
             "updated_at": now,
             "repeat_id": None,  # every row of the batch insert has the same columns; _new_repeat sets it
             **_new_entry_fields(book),

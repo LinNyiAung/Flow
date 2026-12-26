@@ -1251,6 +1251,20 @@ def section_several():
                 check({x["added_by_member_id"] for x in new.values()} == {mid["dad"]}
                       and all(x.get("for_whom") == [mid["kid"]] for x in answers[0].json()["transactions"]),
                       "several: in the family book each part is the member's, for whom they said", answers[0].json())
+
+        # ---- the list, newest first, has them in the order they were typed, also when each one is split afterwards
+        def notes():
+            r = c.get("/api/transactions", headers=mum["h"])
+            return [x["description"] for x in r.json()] if r.status_code == 200 else _show(r)
+        typed = [f"typed {n}" for n in range(8)]
+        r = save(mum["h"], [item(3000, note=note) for note in typed], str(uuid.uuid4()))
+        check(r.status_code == 200 and notes()[:8] == typed, "several: the list has them in the order they were typed", notes())
+        ids = {x["description"]: x["id"] for x in r.json().get("transactions", [])}
+        want = [f"{note} {part}" for note in typed for part in "abc"]
+        split = [c.post(f"/api/transactions/{ids.get(note)}/split", headers=mum["h"],
+                        json=_parts(*((1000, GROC, f"{note} {part}") for part in "abc"))).status_code for note in typed]
+        check(split == [200] * 8 and notes()[:24] == want, "several: split afterwards, each one's parts stay together",
+              (split, notes()))
     _run(body)
 
 
