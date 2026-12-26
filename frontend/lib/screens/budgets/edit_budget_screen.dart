@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/transaction.dart';
+import 'package:frontend/models/user.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
@@ -117,6 +119,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: widget.budget.currency,
         title: AppLocalizations.of(context).addCategoryBudget,
         loadCategories: widget.categoriesLoader,
         validateDuplicate: (candidate) => _validateDuplicateCategory(candidate),
@@ -133,6 +136,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: widget.budget.currency,
         title: AppLocalizations.of(context).editCategoryBudget,
         loadCategories: widget.categoriesLoader,
         initialCategory: _categoryBudgets[index],
@@ -348,28 +352,6 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
               ],
             ),
             const SizedBox(height: 8),
-
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: scheme.tertiaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, color: scheme.tertiary, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      localizations.editingCategoriesRecalculateAlert,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onTertiaryContainer),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 12),
 
             if (_categoryBudgets.isEmpty)
               Container(
@@ -698,6 +680,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
 /// Bottom sheet for adding or editing a single category cap.
 class _CategoryCapSheet extends StatefulWidget {
   final String title;
+  final Currency currency;
   final CategoriesLoader loadCategories;
   final CategoryBudget? initialCategory;
   final String? Function(CategoryBudget candidate) validateDuplicate;
@@ -705,6 +688,7 @@ class _CategoryCapSheet extends StatefulWidget {
 
   const _CategoryCapSheet({
     required this.title,
+    required this.currency,
     required this.loadCategories,
     this.initialCategory,
     required this.validateDuplicate,
@@ -733,7 +717,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   void initState() {
     super.initState();
     if (widget.initialCategory != null) {
-      _amountController.text = widget.initialCategory!.allocatedAmount.toString();
+      _amountController.text = formatStoredAmount(widget.initialCategory!.allocatedAmount, widget.currency);
     }
     _loadCategories();
   }
@@ -912,8 +896,8 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
             controller: _amountController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              hintText: '0.00',
-              prefixIcon: const Icon(Icons.attach_money_rounded),
+              hintText: formatMoneyNumber(0, widget.currency),
+              prefixIcon: CurrencySign(widget.currency),
               errorText: _amountError,
             ),
             onChanged: (_) {

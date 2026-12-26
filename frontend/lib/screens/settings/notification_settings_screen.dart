@@ -360,7 +360,7 @@ class _NotificationSettingsScreenState
                         icon: Icons.star_rounded,
                         color: AppTheme.starFor(context),
                         title: localizations.milestoneReached,
-                        description: localizations.thousandSavedTowardsGoal,
+                        description: localizations.milestoneAmounts,
                         value: _preferences!.goalMilestone,
                       ),
                       _NotificationToggleInfo(

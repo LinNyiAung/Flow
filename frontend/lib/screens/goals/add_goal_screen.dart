@@ -7,6 +7,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../models/goal.dart';
@@ -131,7 +132,6 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
     final remainingAfterInitial = availableBalance - enteredInitial;
 
     final onHeroMuted = AppTheme.jadeLabelFor(context);
-    final accent = _accentColor(context);
 
     return FormGuard(
       saving: isSaving,
@@ -293,8 +293,8 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
                 controller: _targetAmountController,
                 keyboardType: TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  hintText: '0.00',
-                  prefixIcon: Icon(Icons.flag_rounded, color: accent),
+                  hintText: formatMoneyNumber(0, _selectedCurrency),
+                  prefixIcon: CurrencySign(_selectedCurrency),
                 ),
                 validator: (value) {
                   if (value == null || value.isEmpty) {
@@ -316,8 +316,8 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
                 controller: _initialContributionController,
                 keyboardType: TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  hintText: '0.00',
-                  prefixIcon: Icon(Icons.account_balance_wallet_rounded, color: accent),
+                  hintText: formatMoneyNumber(0, _selectedCurrency),
+                  prefixIcon: CurrencySign(_selectedCurrency),
                 ),
                 onChanged: (_) => setState(() {}),
                 validator: (value) {

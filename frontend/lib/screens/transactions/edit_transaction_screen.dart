@@ -1,4 +1,3 @@
-import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -15,6 +14,7 @@ import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/widgets/convert_currency_dialog.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -1072,135 +1072,32 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     );
   }
 
-  void _showCurrencyConversionDialog() {
-    final localizations = AppLocalizations.of(context);
-    final TextEditingController rateController = TextEditingController();
-    Currency? targetCurrency;
-
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final scheme = Theme.of(context).colorScheme;
-            return AlertDialog(
-              title: Text(localizations.convertCurrency),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(8)),
-                      child: Row(
-                        children: [
-                          Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
-                          Expanded(
-                            child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.labelFor(Localizations.localeOf(context).languageCode)}',
-                              textAlign: TextAlign.end,
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: 16),
-                    Text(localizations.convertTo, style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 8),
-                    DropdownButtonFormField<Currency>(
-                      isExpanded: true,
-                      hint: Text(localizations.selectTargetCurrency),
-                      value: targetCurrency,
-                      items: CurrencyDirectory.choices(own: widget.transaction.currency).where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(
-                            value: currency,
-                            child: Text(
-                                '${currency.symbol} - ${currency.labelFor(Localizations.localeOf(context).languageCode)}'));
-                      }).toList(),
-                      onChanged: (value) => setDialogState(() => targetCurrency = value),
-                    ),
-                    SizedBox(height: 16),
-                    Text(localizations.exchangeRate, style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 8),
-                    TextField(
-                      controller: rateController,
-                      keyboardType: TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        hintText: localizations.egExchangeRateHint,
-                        prefixText: '1 ${_selectedCurrency.symbol} = ',
-                        suffixText: targetCurrency?.symbol ?? '',
-                      ),
-                      onChanged: (_) => setDialogState(() {}),
-                    ),
-                    SizedBox(height: 12),
-                    if (targetCurrency != null && rateController.text.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(localizations.preview, style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.jadeLabelFor(context))),
-                            SizedBox(height: 4),
-                            Text(
-                              '${formatMoney(_parsedAmount() ?? 0, _selectedCurrency)} → ${formatMoney((_parsedAmount() ?? 0) * (double.tryParse(rateController.text) ?? 1), targetCurrency!)}',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(localizations.dialogCancel)),
-                FilledButton(
-                  onPressed: () async {
-                    if (targetCurrency == null || rateController.text.isEmpty) {
-                      _showError(localizations.pleaseFillAllFields);
-                      return;
-                    }
-                    final rate = double.tryParse(rateController.text);
-                    if (rate == null || rate <= 0) {
-                      _showError(localizations.pleaseEnterValidExchangeRate);
-                      return;
-                    }
-                    Navigator.pop(dialogContext);
-                    _convertCurrency(targetCurrency!, rate);
-                  },
-                  child: Text(localizations.convert),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _convertCurrency(Currency targetCurrency, double exchangeRate) {
-    final currentAmount = _parsedAmount();
-    final localizations = AppLocalizations.of(context);
-    if (currentAmount == null) {
-      _showError(localizations.pleaseEnterValidAmount);
+  /// Changes what is on the form only; Save sends it.
+  Future<void> _showCurrencyConversionDialog() async {
+    final amount = _parsedAmount();
+    if (amount == null) {
+      _showError(AppLocalizations.of(context).pleaseEnterValidAmount);
       return;
     }
+    final chosen = await showConvertCurrencyDialog(context,
+        from: _selectedCurrency, amount: amount, own: widget.transaction.currency);
+    if (chosen == null || !mounted) return;
 
-    final convertedAmount = currentAmount * exchangeRate;
-
-    // ONLY UPDATE LOCAL STATE - don't save to backend
+    final converted = amount * chosen.rate;
     setState(() {
-      _selectedCurrency = targetCurrency;
+      _selectedCurrency = chosen.currency;
       // Another currency needs another account: re-pick its default (back in
       // the entry's own currency, its own account again).
-      _accountId = targetCurrency == widget.transaction.currency ? _openingAccount : _accountForNewCurrency(targetCurrency);
-      _amountText = _formatAmountForField(convertedAmount, targetCurrency);
+      _accountId = chosen.currency == widget.transaction.currency
+          ? _openingAccount
+          : _accountForNewCurrency(chosen.currency);
+      _amountText = _formatAmountForField(converted, chosen.currency);
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${localizations.currencyConvertedMessage} ${formatMoney(convertedAmount, targetCurrency)}')),
+      SnackBar(
+        content: Text('${AppLocalizations.of(context).currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}'),
+      ),
     );
   }
 

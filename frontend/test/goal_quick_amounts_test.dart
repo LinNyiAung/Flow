@@ -115,6 +115,53 @@ void main() {
         ['37500', '75000', '150001']);
   });
 
+  testWidgets('an amount that can\'t be sent is said at the box, not behind the sheet', (tester) async {
+    await quick(tester, target: 500000, held: 150000, available: 1000);
+    final box = find.byType(TextField);
+    Finder error(String text) => find.descendant(of: box, matching: find.text(text));
+    Future<void> add() async {
+      await tester.tap(find.widgetWithText(ElevatedButton, l.add));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await tester.enterText(box, '');
+    await add();
+    expect(error(l.validationAmountRequired), findsOneWidget);
+    await tester.enterText(box, '0');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(error(l.validationAmountRequired), findsNothing, reason: 'typing clears it');
+    await add();
+    expect(error(l.pleaseEnterAValidAmount), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('Edit goal: the goal\'s sign and whole kyat; errors at their boxes', (tester) async {
+    await quick(tester, target: 500000, held: 150000, available: 1000);
+    // Not pumpAndSettle: the goal's history never stops loading here.
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    await tester.tap(find.text(l.dialogCancel));
+    await settle();
+    await tester.tap(find.byIcon(Icons.edit_rounded));
+    await settle();
+    final (name, amount) = (find.byType(TextField).first, find.byType(TextField).last);
+    expect(find.descendant(of: amount, matching: find.text('Ks')), findsOneWidget);
+    expect(tester.widget<TextField>(amount).controller!.text, '500000');
+
+    await tester.enterText(name, ' ');
+    await tester.enterText(amount, 'x');
+    await tester.tap(find.widgetWithText(ElevatedButton, l.save));
+    await settle();
+    expect(find.descendant(of: name, matching: find.text(l.enterAGoalName)), findsOneWidget);
+    expect(find.descendant(of: amount, matching: find.text(l.pleaseEnterAValidAmount)), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   test('formatAmountWithin never rounds up, and keeps exact cents', () {
     expect(formatAmountWithin(1587000, Currency.mmk), '1587000');
     expect(formatAmountWithin(99.9, Currency.mmk), '99');

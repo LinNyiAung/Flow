@@ -13,8 +13,21 @@ void main() {
   group('insight error mapping', () {
     final l = AppLocalizations(const Locale('en'));
 
-    test('429 maps to rate limited', () {
-      expect(insightErrorMessage(429, l), l.insightsRateLimited);
+    test('a 429 or an AI company at its limit never blames the person', () {
+      for (final locale in const [Locale('en'), Locale('my')]) {
+        final texts = AppLocalizations(locale);
+        for (final (status, raw) in [
+          (429, null),
+          (429, 'The AI service is busy right now (rate limit reached). Please try again in a few minutes.'),
+          (503, 'The AI service is temporarily unavailable'),
+          (500, 'Failed to generate insights: 429 RESOURCE_EXHAUSTED. You exceeded your current quota'),
+        ]) {
+          expect(insightErrorMessage(status, texts, rawMessage: raw), texts.insightsTemporarilyUnavailable);
+          expect(insightAiUnavailable(status, raw), isTrue);
+        }
+      }
+      expect(l.insightsTemporarilyUnavailable, contains('Ko Toe Pwar'));
+      expect(l.insightsTemporarilyUnavailable.toLowerCase(), isNot(contains('you')));
     });
 
     test('5xx maps to server error, 502/503 to temporarily unavailable', () {
@@ -24,15 +37,15 @@ void main() {
       expect(insightErrorMessage(503, l), l.insightsTemporarilyUnavailable);
     });
 
-    test('legacy 500 mentioning 429 still maps to rate limited', () {
+    test('a legacy 500 mentioning 429 is the AI being unavailable', () {
       expect(
         insightErrorMessage(500, l,
             rawMessage: 'Failed to generate insights: 429 RESOURCE_EXHAUSTED'),
-        l.insightsRateLimited,
+        l.insightsTemporarilyUnavailable,
       );
       expect(
         insightErrorMessage(null, l, rawMessage: 'Failed to get insights: 429: quota'),
-        l.insightsRateLimited,
+        l.insightsTemporarilyUnavailable,
       );
       // Digits that merely contain 429 are not a rate limit.
       expect(insightErrorMessage(500, l, rawMessage: 'Order 14290 failed'),

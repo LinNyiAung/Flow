@@ -16,6 +16,7 @@ import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -267,6 +268,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: _selectedCurrency,
         title: AppLocalizations.of(context).addCategoryBudget,
         validateDuplicate: _validateDuplicateCategory,
         onSave: (categoryBudget) {
@@ -282,6 +284,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: _selectedCurrency,
         title: AppLocalizations.of(context).editCategoryBudget,
         initialCategory: _categoryBudgets[index],
         validateDuplicate: _validateDuplicateCategory,
@@ -938,12 +941,14 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
 /// used by both the create and edit budget flows.
 class _CategoryCapSheet extends StatefulWidget {
   final String title;
+  final Currency currency;
   final CategoryBudget? initialCategory;
   final String? Function(CategoryBudget candidate) validateDuplicate;
   final void Function(CategoryBudget) onSave;
 
   const _CategoryCapSheet({
     required this.title,
+    required this.currency,
     this.initialCategory,
     required this.validateDuplicate,
     required this.onSave,
@@ -967,7 +972,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   void initState() {
     super.initState();
     if (widget.initialCategory != null) {
-      _amountController.text = widget.initialCategory!.allocatedAmount.toString();
+      _amountController.text = formatStoredAmount(widget.initialCategory!.allocatedAmount, widget.currency);
     }
     _loadCategories();
   }
@@ -1123,8 +1128,8 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
             controller: _amountController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              hintText: '0.00',
-              prefixIcon: const Icon(Icons.attach_money_rounded),
+              hintText: formatMoneyNumber(0, widget.currency),
+              prefixIcon: CurrencySign(widget.currency),
               errorText: _amountError,
             ),
             onChanged: (_) {

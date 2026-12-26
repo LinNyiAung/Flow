@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/utils/chart_buckets.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
@@ -29,6 +30,21 @@ void main() {
 
   group('Myanmar', () {
     setUpAll(() => initializeDateFormatting('my'));
+
+    test('a month is written in full, with or without its day', () {
+      final day = DateTime(2026, 12, 26);
+      expect(AppDates.compactDayIn(day, locale: 'my', now: now), '၂၆ ဒီဇင်ဘာ');
+      expect(AppDates.fullIn(day, locale: 'my'), '၂၆ ဒီဇင်ဘာ ၂၀၂၆');
+      expect(AppDates.monthIn(day, locale: 'my'), 'ဒီဇင်ဘာ');
+      expect(AppDates.monthYearIn(day, locale: 'my'), 'ဒီဇင်ဘာ ၂၀၂၆');
+      expect(AppDates.weekdayIn(day, locale: 'my'), endsWith(', ၂၆ ဒီဇင်ဘာ'));
+      expect(AppDates.dayTimeIn(day, locale: 'my'), startsWith('၂၆ ဒီဇင်ဘာ, '));
+      expect(AppDates.rangeIn(DateTime(2026, 11, 1), day, locale: 'my'), '၁ နိုဝင်ဘာ – ၂၆ ဒီဇင်ဘာ ၂၀၂၆');
+      for (final bucket in [ChartBucket.dayWithWeekday, ChartBucket.day]) {
+        expect(ChartBuckets.axisLabel('2026-12-26', bucket, locale: 'my'), endsWith('၂၆ ဒီဇင်ဘာ'));
+      }
+      expect(ChartBuckets.axisLabel('12', ChartBucket.monthOfYear, locale: 'my'), 'ဒီဇင်ဘာ');
+    });
 
     test('uses Myanmar month names, never English ones', () {
       final english = RegExp(r'Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|AM|PM');

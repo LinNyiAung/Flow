@@ -44,7 +44,7 @@ CategoryBudget _cat(String name, double cap, double spent, {String? sub}) => Cat
 
 /// Total $1,500 while the caps add up to $860; Entertainment is already over
 /// its cap before any edit.
-Budget _budget({double total = 1500, List<CategoryBudget>? lines}) {
+Budget _budget({double total = 1500, List<CategoryBudget>? lines, Currency? currency}) {
   final now = DateTime.now();
   return Budget(
     id: 'b1',
@@ -67,7 +67,7 @@ Budget _budget({double total = 1500, List<CategoryBudget>? lines}) {
     isActive: true,
     createdAt: now,
     updatedAt: now,
-    currency: Currency.usd,
+    currency: currency ?? Currency.usd,
   );
 }
 
@@ -88,6 +88,7 @@ Future<_RecordingBudgetProvider> _open(
   double total = 1500,
   List<CategoryBudget>? lines,
   Future<List<Category>> Function(TransactionType)? loader,
+  Currency? currency,
 }) async {
   tester.view.physicalSize = const Size(390 * 3, 1600 * 3);
   tester.view.devicePixelRatio = 3;
@@ -110,7 +111,7 @@ Future<_RecordingBudgetProvider> _open(
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => EditBudgetScreen(budget: _budget(total: total, lines: lines), categoriesLoader: loader ?? _categories),
+                  builder: (_) => EditBudgetScreen(budget: _budget(total: total, lines: lines, currency: currency), categoriesLoader: loader ?? _categories),
                 ),
               ),
               child: const Text('open'),
@@ -143,6 +144,18 @@ Future<void> _saveScreen(WidgetTester tester) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('no note that spending is reset; the cap box has the budget\'s own sign', (tester) async {
+    await _open(tester, currency: Currency.mmk);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.edit_rounded).first);
+    await tester.pumpAndSettle();
+    final box = find.byType(TextField).last;
+    expect(find.descendant(of: box, matching: find.text('Ks')), findsOneWidget);
+    expect(find.byIcon(Icons.attach_money_rounded), findsNothing);
+    expect(tester.widget<TextField>(box).controller!.text, '500', reason: 'whole kyat, not "500.0"');
+  });
 
   testWidgets('opening a budget whose total is above its caps changes nothing', (tester) async {
     await _open(tester);

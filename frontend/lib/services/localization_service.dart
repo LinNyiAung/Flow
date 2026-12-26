@@ -174,8 +174,8 @@ class AppLocalizations {
       'next5Occurrences': 'Next 5 Occurrences',
       'enterAmountBeforeConverting': 'Please enter amount first before converting',
       'preview': 'Preview:',
-      'pleaseFillAllFields': 'Please fill all fields',
-      'pleaseEnterAmountFirst': 'Please enter amount first',
+      'convertCurrencyRequired': 'Choose the currency to convert to',
+      'convertRateRequired': 'Enter the exchange rate',
       'pleaseEnterValidExchangeRate': 'Please enter a valid exchange rate',
       'pleaseEnterValidAmount': 'Please enter a valid amount first',
       'neverEnds': 'Never ends',
@@ -397,7 +397,6 @@ class AppLocalizations {
       'period': 'Period',
       'duration': 'Duration',
       'currencyC': 'Currency (Cannot be changed)',
-      'editingCategoriesRecalculateAlert': 'Editing categories will reset their spent amounts. Current spending will be recalculated.',
       'newTotalBudget': 'New Total Budget',
       'currentTotal': 'Current Total',
       'saveChanges': 'Save Changes',
@@ -439,6 +438,8 @@ class AppLocalizations {
       'avgMonthlyIncome': 'Avg Monthly Income',
       'avgMonthlyExpenses': 'Avg Monthly Expenses',
       'activeGoals': 'Active Goals',
+      'goalCountOne': '1 Goal',
+      'goalCount': '{count} Goals',
       'close': 'Close',
       'aiBudgetSuggestion': 'Budget ideas from Ko Toe Pwar',
       'budgetIdeasFailed': "Ko Toe Pwar couldn't get your budget ideas. Please try again.",
@@ -592,7 +593,7 @@ class AppLocalizations {
       'progressUpdates': 'Progress Updates',
       'notifiedMilestones': 'Notified at 25%, 50%, 75% milestones',
       'milestoneReached': 'Milestone Reached',
-      'thousandSavedTowardsGoal': 'Every \$1,000 saved towards goal',
+      'milestoneAmounts': 'Every Ks1,000,000 saved, or 1,000 in other currencies',
       'deadlineApproaching': 'Deadline Approaching',
       'reminders': 'Reminders at 14, 7, and 3 days before',
       'goalAchieved': 'Goal Achieved',
@@ -975,7 +976,6 @@ class AppLocalizations {
       'languageChangedToBurmese': 'Language changed to Myanmar',
       'languageSettingsTitle': 'Language Settings',
       'selectLanguageLabel': 'Select Language',
-      'languageRestartNotice': 'The app will restart to apply the new language',
       'failedToUpdatePreference': 'Failed to update preference',
       'monthlyInsightsTitle': 'Monthly Insights',
       'monthlyInsightsDesc': 'When your monthly insights are ready',
@@ -1120,7 +1120,6 @@ class AppLocalizations {
       'errorCategoryHidden': 'That category has been hidden. Please choose another one.',
       'sessionExpiredSignInAgain': 'Your session has expired. Please sign in again.',
       'insightsServerError': 'Our insights service is having trouble right now. Please try again in a moment.',
-      'insightsRateLimited': 'You have generated insights too many times. Please try again later.',
       'insightsGenericError': 'We could not load your insights. Please try again.',
       'errorDetailsLabel': 'Details',
       'checkEmailToVerify': 'Your email address is not verified yet. Check your inbox for the verification link, then sign in.',
@@ -1141,7 +1140,7 @@ class AppLocalizations {
       'tapEntryToCorrectHint': 'Tap an entry to correct it.',
       'editDetailsButton': 'Edit details',
       'amountAmbiguousFormat': 'Unclear amount. Use a dot for decimals, e.g. 1,500.50',
-      'insightsTemporarilyUnavailable': 'Insights are temporarily unavailable. Please try again in a few minutes.',
+      'insightsTemporarilyUnavailable': "Ko Toe Pwar can't do this right now. Please try again later.",
       'goalOverdue': 'Overdue',
       'goalOverdueWasDue': 'Overdue · was due {date}',
       'goalOverdueHint': 'The target date has passed. Extend the date to keep tracking this goal.',
@@ -1404,7 +1403,10 @@ class AppLocalizations {
       'wholeFamily': 'Whole family',
       'familySpending': 'Family spending',
       'familySpendingTotal': 'Spent on the family',
-      'familySpendingVsLast': 'vs {month}',
+      'familySpendingMore': '▲ {percent}% vs {month}',
+      'familySpendingLess': '▼ {percent}% vs {month}',
+      'familySpendingSame': 'Same as {month}',
+      'familySpendingNoneBefore': 'Nothing in {month}',
       'familySpendingNew': 'New',
       'familySpendingNoneThisMonth': 'No family spending this month.',
       'familySpendingNoneYet': 'No family spending yet. Spending you add in the family book shows here by person.',
@@ -1590,8 +1592,8 @@ class AppLocalizations {
       'next5Occurrences': 'နောက်ထပ် ၅ ကြိမ် ဖြစ်ပေါ်မည့်ရက်များ',
       'enterAmountBeforeConverting': 'မပြောင်းလဲမီ ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
       'preview': 'အကြိုကြည့်ရှုရန်:',
-      'pleaseFillAllFields': 'ကျေးဇူးပြု၍ အကွက်အားလုံးကို ဖြည့်ပါ',
-      'pleaseEnterAmountFirst': 'ကျေးဇူးပြု၍ ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
+      'convertCurrencyRequired': 'ပြောင်းလဲမည့် ငွေကြေးကို ရွေးပါ',
+      'convertRateRequired': 'ငွေလဲနှုန်းကို ထည့်ပါ',
       'pleaseEnterValidExchangeRate': 'ကျေးဇူးပြု၍ မှန်ကန်သော ငွေလဲနှုန်းကို ထည့်သွင်းပါ',
       'pleaseEnterValidAmount': 'ကျေးဇူးပြု၍ မှန်ကန်သော ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
       'neverEnds': 'ရပ်တန့်မည့်အချိန်မရှိပါ',
@@ -1809,7 +1811,6 @@ class AppLocalizations {
       'period': 'ကာလ',
       'duration': 'ကြာချိန်',
       'currencyC': 'ငွေကြေးအမျိုးအစား (ပြောင်းလဲ၍ မရပါ)',
-      'editingCategoriesRecalculateAlert': 'အမျိုးအစားများကို ပြင်ဆင်ခြင်းသည် သုံးစွဲထားသော ပမာဏများကို ပြန်လည်သတ်မှတ်မည်ဖြစ်သည် လက်ရှိသုံးစွဲမှုကို ပြန်လည်တွက်ချက်မည်',
       'newTotalBudget': 'စုစုပေါင်း ဘတ်ဂျက် အသစ်',
       'currentTotal': 'လက်ရှိ စုစုပေါင်း',
       'saveChanges': 'အပြောင်းအလဲများကို သိမ်းဆည်းရန်',
@@ -1850,6 +1851,8 @@ class AppLocalizations {
       'avgMonthlyIncome': 'ပျမ်းမျှ လစဉ် ဝင်ငွေ',
       'avgMonthlyExpenses': 'ပျမ်းမျှ လစဉ် အသုံးစရိတ်များ',
       'activeGoals': 'ဆောင်ရွက်ဆဲ ရည်မှန်းချက်များ',
+      'goalCountOne': 'ရည်မှန်းချက် 1 ခု',
+      'goalCount': 'ရည်မှန်းချက် {count} ခု',
       'close': 'ပိတ်ရန်',
       'aiBudgetSuggestion': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်',
       'budgetIdeasFailed': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်များကို ရယူ၍ မရပါ။ ထပ်ကြိုးစားပါ။',
@@ -2000,7 +2003,7 @@ class AppLocalizations {
       'progressUpdates': 'တိုးတက်မှု အပ်ဒိတ်များ',
       'notifiedMilestones': '၂၅%၊ ၅၀% နှင့် ၇၅% ရောက်ရှိချိန်များတွင် အသိပေးပါမည်',
       'milestoneReached': 'အောင်မြင်မှု တစ်ဆင့် ရရှိပါပြီ',
-      'thousandSavedTowardsGoal': 'ရည်မှန်းချက်အတွက် ဒေါ်လာ ၁,၀၀၀ စုဆောင်းတိုင်း',
+      'milestoneAmounts': 'Ks1,000,000 စုဆောင်းမိတိုင်း၊ အခြားငွေကြေးများတွင် 1,000 စုဆောင်းမိတိုင်း',
       'deadlineApproaching': 'နောက်ဆုံးရက် နီးလာသည်',
       'reminders': '၁၄၊ ၇၊ နှင့် ၃ ရက်အလိုတွင် သတိပေးချက်များ',
       'goalAchieved': 'ရည်မှန်းချက် အောင်မြင်ပြီ',
@@ -2377,7 +2380,6 @@ class AppLocalizations {
       'languageChangedToBurmese': 'ဘာသာစကားကို မြန်မာသို့ပြောင်းလဲပြီးပါပြီ',
       'languageSettingsTitle': 'ဘာသာစကားဆက်တင်များ',
       'selectLanguageLabel': 'ဘာသာစကားရွေးချယ်ပါ',
-      'languageRestartNotice': 'ဘာသာစကားအသစ်ကိုအသုံးပြုရန် အက်ပ်ကိုပြန်လည်စတင်ပါမည်',
       'failedToUpdatePreference': 'ဆက်တင် ပြောင်းလဲခြင်း မအောင်မြင်ပါ',
       'monthlyInsightsTitle': 'လစဉ် သုံးသပ်ချက်များ',
       'monthlyInsightsDesc': 'သင့်လစဉ်သုံးသပ်ချက်များ အသင့်ဖြစ်သောအခါ',
@@ -2522,7 +2524,6 @@ class AppLocalizations {
       'errorCategoryHidden': 'ထိုအမျိုးအစားကို ဖျောက်ထားပါသည်။ အခြားတစ်ခု ရွေးပါ။',
       'sessionExpiredSignInAgain': 'သင်၏ အကောင့်ဝင်ထားမှု သက်တမ်းကုန်သွားပါပြီ။ ကျေးဇူးပြု၍ ထပ်မံ ဝင်ရောက်ပါ။',
       'insightsServerError': 'သုံးသပ်ချက် ဝန်ဆောင်မှုတွင် ယခု အခက်အခဲရှိနေပါသည်။ ခဏအကြာတွင် ထပ်ကြိုးစားပါ။',
-      'insightsRateLimited': 'သုံးသပ်ချက်များကို အကြိမ်များစွာ ထုတ်ယူပြီးပါပြီ။ နောက်မှ ထပ်ကြိုးစားပါ။',
       'insightsGenericError': 'သင့်သုံးသပ်ချက်များကို ဖော်ပြ၍ မရပါ။ ထပ်ကြိုးစားပါ။',
       'errorDetailsLabel': 'အသေးစိတ်',
       'checkEmailToVerify': 'သင့်အီးမေးလ်လိပ်စာကို အတည်မပြုရသေးပါ။ အတည်ပြုလင့်ခ်အတွက် သင့်စာဝင်ပုံးကို စစ်ဆေးပြီးမှ ဝင်ရောက်ပါ။',
@@ -2543,7 +2544,7 @@ class AppLocalizations {
       'tapEntryToCorrectHint': 'ပြင်ချင်တဲ့ စာရင်းကို နှိပ်ပါ။',
       'editDetailsButton': 'အသေးစိတ် ပြင်ရန်',
       'amountAmbiguousFormat': 'ပမာဏ မရှင်းလင်းပါ။ ဒဿမအတွက် အစက် (.) ကို သုံးပါ၊ ဥပမာ 1,500.50',
-      'insightsTemporarilyUnavailable': 'သုံးသပ်ချက်များကို ယာယီ အသုံးပြု၍ မရသေးပါ။ မိနစ်အနည်းငယ်အကြာတွင် ထပ်ကြိုးစားပါ။',
+      'insightsTemporarilyUnavailable': 'ကိုတိုးပွားက ယခု လုပ်ဆောင်ပေး၍ မရသေးပါ။ နောက်မှ ထပ်ကြိုးစားပါ။',
       'goalOverdue': 'ရက်လွန်',
       'goalOverdueWasDue': 'ရက်လွန်နေပြီ · သတ်မှတ်ရက် {date}',
       'goalOverdueHint': 'ပစ်မှတ်ရက် ကျော်လွန်သွားပါပြီ။ ဤရည်မှန်းချက်ကို ဆက်လက်ခြေရာခံရန် ရက်ကို တိုးပါ။',
@@ -2807,7 +2808,10 @@ class AppLocalizations {
       'wholeFamily': 'မိသားစုတစ်ခုလုံး',
       'familySpending': 'မိသားစု အသုံးစရိတ်',
       'familySpendingTotal': 'မိသားစုအတွက် သုံးစွဲငွေ',
-      'familySpendingVsLast': '{month} နှင့် နှိုင်းယှဉ်',
+      'familySpendingMore': '▲ {month}လထက် {percent}% ပိုများပါသည်',
+      'familySpendingLess': '▼ {month}လထက် {percent}% လျော့နည်းပါသည်',
+      'familySpendingSame': '{month}လနှင့် အတူတူ ဖြစ်ပါသည်',
+      'familySpendingNoneBefore': '{month}လတွင် သုံးစွဲမှု မရှိခဲ့ပါ',
       'familySpendingNew': 'အသစ်',
       'familySpendingNoneThisMonth': 'ဤလတွင် မိသားစု သုံးစွဲမှု မရှိပါ။',
       'familySpendingNoneYet':
@@ -3002,8 +3006,8 @@ class AppLocalizations {
   String get next5Occurrences => translate('next5Occurrences');
   String get enterAmountBeforeConverting => translate('enterAmountBeforeConverting');
   String get preview => translate('preview');
-  String get pleaseFillAllFields => translate('pleaseFillAllFields');
-  String get pleaseEnterAmountFirst => translate('pleaseEnterAmountFirst');
+  String get convertCurrencyRequired => translate('convertCurrencyRequired');
+  String get convertRateRequired => translate('convertRateRequired');
   String get pleaseEnterValidExchangeRate => translate('pleaseEnterValidExchangeRate');
   String get pleaseEnterValidAmount => translate('pleaseEnterValidAmount');
   String get neverEnds => translate('neverEnds');
@@ -3238,7 +3242,6 @@ class AppLocalizations {
   String get period => translate('period');
   String get duration => translate('duration');
   String get currencyC => translate('currencyC');
-  String get editingCategoriesRecalculateAlert => translate('editingCategoriesRecalculateAlert');
   String get newTotalBudget => translate('newTotalBudget');
   String get currentTotal => translate('currentTotal');
   String get saveChanges => translate('saveChanges');
@@ -3286,6 +3289,10 @@ class AppLocalizations {
   String get avgMonthlyIncome => translate('avgMonthlyIncome');
   String get avgMonthlyExpenses => translate('avgMonthlyExpenses');
   String get activeGoals => translate('activeGoals');
+
+  /// "1 Goal", "2 Goals".
+  String goalCount(int count) =>
+      count == 1 ? translate('goalCountOne') : translate('goalCount').replaceAll('{count}', '$count');
   String get close => translate('close');
   String get aiBudgetSuggestion => translate('aiBudgetSuggestion');
   String get budgetIdeasFailed => translate('budgetIdeasFailed');
@@ -3490,7 +3497,8 @@ class AppLocalizations {
   String get progressUpdates => translate('progressUpdates');
   String get notifiedMilestones => translate('notifiedMilestones');
   String get milestoneReached => translate('milestoneReached');
-  String get thousandSavedTowardsGoal => translate('thousandSavedTowardsGoal');
+  /// The server's own amounts (its notification service).
+  String get milestoneAmounts => translate('milestoneAmounts');
   String get deadlineApproaching => translate('deadlineApproaching');
   String get reminders => translate('reminders');
   String get goalAchieved => translate('goalAchieved');
@@ -3882,7 +3890,6 @@ class AppLocalizations {
   String get languageChangedToBurmese => translate('languageChangedToBurmese');
   String get languageSettingsTitle => translate('languageSettingsTitle');
   String get selectLanguageLabel => translate('selectLanguageLabel');
-  String get languageRestartNotice => translate('languageRestartNotice');
   String get failedToUpdatePreference => translate('failedToUpdatePreference');
   String get monthlyInsightsTitle => translate('monthlyInsightsTitle');
   String get monthlyInsightsDesc => translate('monthlyInsightsDesc');
@@ -4042,7 +4049,6 @@ class AppLocalizations {
   String get errorCategoryHidden => translate('errorCategoryHidden');
   String get sessionExpiredSignInAgain => translate('sessionExpiredSignInAgain');
   String get insightsServerError => translate('insightsServerError');
-  String get insightsRateLimited => translate('insightsRateLimited');
   String get insightsGenericError => translate('insightsGenericError');
   String get errorDetailsLabel => translate('errorDetailsLabel');
   String get checkEmailToVerify => translate('checkEmailToVerify');
@@ -4389,7 +4395,20 @@ class AppLocalizations {
   String get wholeFamily => translate('wholeFamily');
   String get familySpending => translate('familySpending');
   String get familySpendingTotal => translate('familySpendingTotal');
-  String familySpendingVsLast(String month) => translate('familySpendingVsLast').replaceAll('{month}', month);
+
+  /// This month's spending against [month]'s, [percent] more or (below 0) less;
+  /// null when nothing was spent then.
+  String familySpendingAgainst(int? percent, DateTime month) {
+    final key = switch (percent) {
+      null => 'familySpendingNoneBefore',
+      0 => 'familySpendingSame',
+      > 0 => 'familySpendingMore',
+      _ => 'familySpendingLess',
+    };
+    return translate(key).replaceAll('{percent}', '${percent?.abs()}').replaceAll('{month}', formatShortMonth(month));
+  }
+
+  /// Against a month with nothing in it, beside one row's amount.
   String get familySpendingNew => translate('familySpendingNew');
   String get familySpendingNoneThisMonth => translate('familySpendingNoneThisMonth');
   String get familySpendingNoneYet => translate('familySpendingNoneYet');
@@ -4483,8 +4502,8 @@ class AppLocalizations {
 
   String formatYear(DateTime when) => DateFormat('y', dateLocaleFor(locale)).format(when);
 
-  /// "Apr", in this app language.
-  String formatShortMonth(DateTime month) => DateFormat('MMM', dateLocaleFor(locale)).format(month);
+  /// "Apr", in this app language ([AppDates.monthIn]).
+  String formatShortMonth(DateTime month) => AppDates.monthIn(month, locale: dateLocaleFor(locale));
 
   /// [AppDates.range] in this app language ("1 Oct – 31 Oct 2026"), in the
   /// device's local time.

@@ -10,6 +10,7 @@ import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -65,34 +66,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     }
   }
 
-  /// Adds to or takes from the goal, then closes [sheet] (whether it worked or
-  /// was refused); a typed amount that can't be sent leaves it open.
-  Future<void> _contributeToGoal(bool isAdd, ModalRoute<Object?>? sheet) async {
+  /// Adds to or takes [amount] from the goal, then closes [sheet], whether it
+  /// worked or was refused.
+  Future<void> _contributeToGoal(double amount, bool isAdd, ModalRoute<Object?>? sheet) async {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    if (_contributionController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(localizations.validationAmountRequired),
-          backgroundColor: scheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    final amount = double.tryParse(_contributionController.text);
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(localizations.pleaseEnterAValidAmount),
-          backgroundColor: scheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
     final goalProvider = Provider.of<GoalProvider>(context, listen: false);
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
@@ -147,6 +125,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     _isContributionLoading = false;
     _contributionController.clear();
     bool isAddMode = canAdd;
+    String? amountError;
 
     showAppBottomSheet(
       context: context,
@@ -160,13 +139,15 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
 
           Future<void> submit() async {
             if (_isContributionLoading) return;
-            final sheet = ModalRoute.of(sheetContext);
-            setSheetState(() => _isContributionLoading = true);
-            await _contributeToGoal(isAddMode, sheet);
-            // Still open only when the amount could not be sent.
-            if (sheetContext.mounted && (sheet?.isActive ?? true)) {
-              setSheetState(() => _isContributionLoading = false);
+            final typed = _contributionController.text.trim();
+            final amount = double.tryParse(typed);
+            if (amount == null || amount <= 0) {
+              setSheetState(() => amountError =
+                  typed.isEmpty ? localizations.validationAmountRequired : localizations.pleaseEnterAValidAmount);
+              return;
             }
+            setSheetState(() => _isContributionLoading = true);
+            await _contributeToGoal(amount, isAddMode, ModalRoute.of(sheetContext));
           }
 
           // Mockup's segmented control tracks/thumbs use `--seg-track` /
@@ -271,11 +252,18 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  errorText: amountError,
+                  errorMaxLines: 2,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
                   hintText: '0',
                   hintStyle: AppTheme.money(36, weight: FontWeight.w800, color: AppTheme.hintFor(context)),
                   prefixText: '${_currentGoal.currency.symbol} ',
                   prefixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 ),
+                onChanged: (_) {
+                  if (amountError != null) setSheetState(() => amountError = null);
+                },
               ),
               const SizedBox(height: 16),
               Row(
@@ -291,7 +279,10 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                       padding: EdgeInsets.only(right: frac == 1.0 ? 0 : 8),
                       child: OutlinedButton(
                         onPressed: enabled
-                            ? () => setSheetState(() => _contributionController.text = text)
+                            ? () => setSheetState(() {
+                                  _contributionController.text = text;
+                                  amountError = null;
+                                })
                             : null,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: scheme.onSurface,
@@ -341,9 +332,13 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
 
   void _showEditDialog() {
     final nameController = TextEditingController(text: _currentGoal.name);
-    final targetAmountController = TextEditingController(text: _currentGoal.targetAmount.toString());
+    final targetAmountController = TextEditingController(
+      text: formatStoredAmount(_currentGoal.targetAmount, _currentGoal.currency),
+    );
     DateTime? targetDate = _currentGoal.targetDate;
     GoalType selectedGoalType = _currentGoal.goalType;
+    String? nameError;
+    String? amountError;
     final localizations = AppLocalizations.of(context);
 
     // Matches the app's bottom-sheet convention used everywhere else on this
@@ -366,7 +361,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   decoration: InputDecoration(
                     labelText: localizations.goalName,
                     prefixIcon: const Icon(Icons.label_rounded),
+                    errorText: nameError,
                   ),
+                  onChanged: (_) {
+                    if (nameError != null) setDialogState(() => nameError = null);
+                  },
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<GoalType>(
@@ -417,8 +416,12 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   keyboardType: TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: localizations.targetAmount,
-                    prefixIcon: const Icon(Icons.attach_money_rounded),
+                    prefixIcon: CurrencySign(_currentGoal.currency),
+                    errorText: amountError,
                   ),
+                  onChanged: (_) {
+                    if (amountError != null) setDialogState(() => amountError = null);
+                  },
                 ),
                 const SizedBox(height: 16),
                 InkWell(
@@ -478,26 +481,13 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                     onPressed: () async {
                       // A second tap while the sheet is closing.
                       if (!(ModalRoute.of(sheetContext)?.isCurrent ?? false)) return;
-                      if (nameController.text.trim().isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(localizations.enterAGoalName),
-                            backgroundColor: Theme.of(context).colorScheme.error,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                        return;
-                      }
-
-                      final targetAmount = double.tryParse(targetAmountController.text);
-                      if (targetAmount == null || targetAmount <= 0) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(localizations.pleaseEnterAValidAmount),
-                            backgroundColor: Theme.of(context).colorScheme.error,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                      final targetAmount = double.tryParse(targetAmountController.text.trim());
+                      final validAmount = targetAmount != null && targetAmount > 0;
+                      if (nameController.text.trim().isEmpty || !validAmount) {
+                        setDialogState(() {
+                          nameError = nameController.text.trim().isEmpty ? localizations.enterAGoalName : null;
+                          amountError = validAmount ? null : localizations.pleaseEnterAValidAmount;
+                        });
                         return;
                       }
 

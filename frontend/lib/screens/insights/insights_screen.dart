@@ -117,8 +117,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   /// Wraps a raw backend error in a localized, user-facing message chosen
-  /// from the HTTP [statusCode] carried by the provider (429 → rate limited,
-  /// 5xx → server error). Falls back to a status embedded in the message
+  /// from the HTTP [statusCode] carried by the provider
+  /// ([insightErrorMessage]). Falls back to a status embedded in the message
   /// (e.g. "Failed to get insights (502)"). Returns (message, details).
   (String, String?) _friendlyInsightError(String raw, int? statusCode, AppLocalizations localizations,
       {String? code}) {
@@ -132,7 +132,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final details = (match?.group(2) ?? raw).trim();
     return (
       insightErrorMessage(status, localizations, rawMessage: raw),
-      details.isEmpty ? null : details,
+      // An AI company's own words ("you exceeded your quota") are not about
+      // the person reading them.
+      details.isEmpty || insightAiUnavailable(status, raw) ? null : details,
     );
   }
 

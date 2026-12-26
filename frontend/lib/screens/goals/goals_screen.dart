@@ -245,7 +245,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                           Text(
                             currencySummary != null
                                 ? '${localizations.ofAmount(formatMoney(currencySummary.totalTarget, _selectedCurrency))}'
-                                    ' · ${currencySummary.activeGoals + currencySummary.achievedGoals} ${localizations.goals}'
+                                    ' · ${localizations.goalCount(currencySummary.activeGoals + currencySummary.achievedGoals)}'
                                 : localizations.ofAmount(formatMoney(0, _selectedCurrency)),
                             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
                           ),

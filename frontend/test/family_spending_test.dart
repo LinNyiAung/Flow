@@ -141,6 +141,19 @@ void main() {
       expect(spendingChange(_en, 5, 0), _en.familySpendingNew);
       expect(spendingChange(_en, 0, 0), isNull);
     });
+
+    test('against the month before, as a sentence', () async {
+      await GlobalMaterialLocalizations.delegate.load(const Locale('my'));
+      final december = DateTime(2026, 12);
+      expect(spendingComparison(_en, december, 42000, 30000), '▲ 40% vs Nov');
+      expect(spendingComparison(_en, december, 9000, 10000), '▼ 10% vs Nov');
+      expect(spendingComparison(_en, december, 5, 5), 'Same as Nov');
+      expect(spendingComparison(_en, december, 5, 0), 'Nothing in Nov');
+      expect(spendingComparison(_en, december, 0, 0), isNull);
+      expect(spendingComparison(_my, december, 5, 0), startsWith('နိုဝင်ဘာလ'));
+      expect(spendingComparison(_my, december, 42000, 30000), startsWith('▲ နိုဝင်ဘာလ'));
+      expect(spendingComparison(_en, DateTime(2026, 1), 5, 0), 'Nothing in Dec');
+    });
   });
 
   group('the month screen', () {
@@ -354,14 +367,15 @@ void main() {
         );
 
     Future<List<(DateTime, String?, Currency?)>> pumpPerson(WidgetTester tester,
-        {FamilyPersonSpending? data, Object? failFirst, String? memberId = 'mama', String name = 'Ma Ma'}) async {
+        {FamilyPersonSpending? data, Object? failFirst, String? memberId = 'mama', String name = 'Ma Ma', Locale? locale, double width = 390}) async {
       final calls = <(DateTime, String?, Currency?)>[];
       var failed = false;
       SharedPreferences.setMockInitialValues({});
-      tester.view.physicalSize = const Size(390 * 3, 2000 * 3);
+      tester.view.physicalSize = Size(width * 3, 2000 * 3);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(MaterialApp(
+        locale: locale,
         localizationsDelegates: const [
           AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
@@ -419,6 +433,19 @@ void main() {
       expect(chart.data.barGroups.length, 6);
       expect(chart.data.barGroups.last.barRods.single.toY, 42000);
       expect(chart.data.barGroups[4].barRods.single.toY, 30000);
+    });
+
+    testWidgets('Myanmar at 320: the months under the bars never run into each other', (tester) async {
+      await pumpPerson(tester, locale: const Locale('my'), width: 320);
+      final names = [
+        for (var i = 0; i < 6; i++)
+          find.descendant(of: find.byType(BarChart), matching: find.text(_my.formatShortMonth(DateTime(2024, 11 + i)))),
+      ];
+      expect(names.last, findsOneWidget, reason: 'the month on screen is always named');
+      final shown = [for (final name in names) if (name.evaluate().isNotEmpty) tester.getRect(name)];
+      for (var i = 1; i < shown.length; i++) {
+        expect(shown[i].left, greaterThan(shown[i - 1].right));
+      }
     });
 
     testWidgets('biggest entries show the share and the split; they are not tappable', (tester) async {
@@ -502,7 +529,10 @@ void main() {
     final getters = <String Function(AppLocalizations)>[
       (l) => l.familySpending,
       (l) => l.familySpendingTotal,
-      (l) => l.familySpendingVsLast('Mar'),
+      (l) => l.familySpendingAgainst(null, DateTime(2025, 3)),
+      (l) => l.familySpendingAgainst(0, DateTime(2025, 3)),
+      (l) => l.familySpendingAgainst(40, DateTime(2025, 3)),
+      (l) => l.familySpendingAgainst(-10, DateTime(2025, 3)),
       (l) => l.familySpendingNew,
       (l) => l.familySpendingNoneThisMonth,
       (l) => l.familySpendingNoneYet,
