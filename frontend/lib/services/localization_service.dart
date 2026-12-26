@@ -537,7 +537,8 @@ class AppLocalizations {
       'multiCurrencyReport': 'Multi-Currency Report',
       'overview': 'Overview',
       'totalTransactions': 'Total Transactions',
-      'currencies': 'Currencies',
+      'oneCurrency': '1 currency',
+      'currenciesCount': '{n} currencies',
       'allGoals': 'All Goals',
       'avgDailyIncome': 'Avg. Daily Income',
       'avgDailyExpenses': 'Avg. Daily Expenses',
@@ -812,8 +813,8 @@ class AppLocalizations {
       'whatWeReadDescription': 'Merchant, date, amount and category — nothing is saved until you confirm.',
       'useDifferentPhotoButton': 'Use a different photo',
       'failedToSaveTransactionFallback': 'Failed to save transaction',
-      'successfullySavedPrefix': 'Successfully saved',
-      'transactionsSuffix': 'transaction(s)',
+      'savedOneTransaction': 'Successfully saved 1 transaction',
+      'savedTransactions': 'Successfully saved {n} transactions',
       'whatYouSaidLabel': 'WHAT YOU SAID',
       'fromOneRecordingLabel': 'from one recording',
       'foundLabel': 'Found',
@@ -1032,7 +1033,6 @@ class AppLocalizations {
       'sendItOn': 'Send it on',
       'samePdfToViberOrEmail': 'Same PDF, straight to Viber or email',
       'ofTotal': 'of total',
-      'txnsAbbrev': 'txns',
       'welcomeToPlusCelebration': '🎉 Welcome to Plus!',
       'oneMonthFreePlusAccess': 'You now have 1 month of free Plus access. Enjoy all features!',
       'letsGo': 'Let\'s go!',
@@ -2049,7 +2049,8 @@ class AppLocalizations {
       'multiCurrencyReport': 'ငွေကြေးမျိုးစုံ အစီရင်ခံစာ',
       'overview': 'ခြုံငုံကြည့်ရှုမှု',
       'totalTransactions': 'စုစုပေါင်း ငွေစာရင်းသွင်းမှုများ',
-      'currencies': 'ငွေကြေးအမျိုးအစားများ',
+      'oneCurrency': 'ငွေကြေး 1 မျိုး', // needs native review
+      'currenciesCount': 'ငွေကြေး {n} မျိုး', // needs native review
       'allGoals': 'ရည်မှန်းချက်များ အားလုံး',
       'avgDailyIncome': 'ပျမ်းမျှ နေ့စဉ် ဝင်ငွေ',
       'avgDailyExpenses': 'ပျမ်းမျှ နေ့စဉ် အသုံးစရိတ်',
@@ -2317,8 +2318,8 @@ class AppLocalizations {
       'whatWeReadDescription': 'ဆိုင်အမည်၊ ရက်စွဲ၊ ပမာဏနှင့် အမျိုးအစား — သင်အတည်ပြုမှသာ မှတ်တမ်းတင်ပါမည်။',
       'useDifferentPhotoButton': 'အခြားဓာတ်ပုံကို သုံးရန်',
       'failedToSaveTransactionFallback': 'ငွေစာရင်းသွင်းမှု သိမ်းဆည်းရန် မအောင်မြင်ပါ',
-      'successfullySavedPrefix': 'အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ',
-      'transactionsSuffix': 'ငွေစာရင်း(များ)',
+      'savedOneTransaction': 'ငွေစာရင်း 1 ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
+      'savedTransactions': 'ငွေစာရင်း {n} ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
       'whatYouSaidLabel': 'သင်ပြောခဲ့သည်များ',
       'fromOneRecordingLabel': 'အသံဖမ်းယူမှု တစ်ခုမှ',
       'foundLabel': 'တွေ့ရှိသည်',
@@ -2537,7 +2538,6 @@ class AppLocalizations {
       'sendItOn': 'ပို့ဆက်ရန်',
       'samePdfToViberOrEmail': 'PDF အတူတူပါပဲ၊ Viber သို့မဟုတ် အီးမေးလ်သို့ တိုက်ရိုက်ပို့ရန်',
       'ofTotal': 'စုစုပေါင်း၏',
-      'txnsAbbrev': 'စာရင်း',
       'welcomeToPlusCelebration': '🎉 Plus သို့ ကြိုဆိုပါတယ်!',
       'oneMonthFreePlusAccess': 'သင့်တွင် ယခု ၁ လ အခမဲ့ Plus အသုံးပြုခွင့် ရရှိပါပြီ။ လုပ်ဆောင်ချက်အားလုံးကို ခံစားလိုက်ပါ!',
       'letsGo': 'စလိုက်ကြရအောင်!',
@@ -3659,7 +3659,8 @@ class AppLocalizations {
   String get multiCurrencyReport => translate('multiCurrencyReport');
   String get overview => translate('overview');
   String get totalTransactions => translate('totalTransactions');
-  String get currencies => translate('currencies');
+  String currenciesCount(int n) =>
+      n == 1 ? translate('oneCurrency') : translate('currenciesCount').replaceAll('{n}', '$n');
   String get allGoals => translate('allGoals');
   String get avgDailyIncome => translate('avgDailyIncome');
   String get avgDailyExpenses => translate('avgDailyExpenses');
@@ -3945,8 +3946,8 @@ class AppLocalizations {
   String get whatWeReadDescription => translate('whatWeReadDescription');
   String get useDifferentPhotoButton => translate('useDifferentPhotoButton');
   String get failedToSaveTransactionFallback => translate('failedToSaveTransactionFallback');
-  String get successfullySavedPrefix => translate('successfullySavedPrefix');
-  String get transactionsSuffix => translate('transactionsSuffix');
+  String savedTransactions(int n) =>
+      n == 1 ? translate('savedOneTransaction') : translate('savedTransactions').replaceAll('{n}', '$n');
   String get whatYouSaidLabel => translate('whatYouSaidLabel');
   String get fromOneRecordingLabel => translate('fromOneRecordingLabel');
   String get foundLabel => translate('foundLabel');
@@ -4165,7 +4166,6 @@ class AppLocalizations {
   String get sendItOn => translate('sendItOn');
   String get samePdfToViberOrEmail => translate('samePdfToViberOrEmail');
   String get ofTotal => translate('ofTotal');
-  String get txnsAbbrev => translate('txnsAbbrev');
   String get welcomeToPlusCelebration => translate('welcomeToPlusCelebration');
   String get oneMonthFreePlusAccess => translate('oneMonthFreePlusAccess');
   String get letsGo => translate('letsGo');

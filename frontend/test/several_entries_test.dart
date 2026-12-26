@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
+import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
@@ -8,6 +9,7 @@ import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 
@@ -116,8 +118,31 @@ void main() {
       expect(keyOf(saves.single), isNotEmpty);
       expect(closedWith, isTrue);
       expect(entries.transactions.map((t) => t.id), unorderedEquals(['new0', 'new1']), reason: "Home's list has them");
-      expect(find.text('${en.successfullySavedPrefix} 2 ${en.transactionsSuffix}'), findsOneWidget);
+      expect(find.text('Successfully saved 2 transactions'), findsOneWidget);
     });
+
+    for (final (locale, said) in [
+      (const Locale('en'), 'Successfully saved 1 transaction'),
+      (const Locale('my'), 'ငွေစာရင်း 1 ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ'),
+    ]) {
+      testWidgets('one alone is one: ${locale.languageCode}', (tester) async {
+        await openScreen(
+          tester,
+          SeveralEntriesScreen(
+            start: EntryStart(
+              type: TransactionType.outflow,
+              date: DateTime(2026, 11, 10),
+              currency: Currency.mmk,
+              amount: '100',
+              category: const CategoryPick(main: 'Food', sub: 'Lunch', id: 'c-lunch'),
+            ),
+          ),
+          locale: locale,
+        );
+        await tapSave(tester);
+        expect(find.text(said), findsOneWidget);
+      });
+    }
 
     testWidgets('nothing typed: says so and sends nothing', (tester) async {
       await openScreen(tester, _screen);

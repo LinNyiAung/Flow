@@ -201,7 +201,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
     if (saved) {
       accounts?.load(); // the balances moved
       messenger.showSnackBar(
-        SnackBar(content: Text('${l.successfullySavedPrefix} ${entries.length} ${l.transactionsSuffix}')),
+        SnackBar(content: Text(l.savedTransactions(entries.length))),
       );
       closeForm(true);
     } else if (provider.writeErrorCode == ApiService.alreadySavedCode) {
