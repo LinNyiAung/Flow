@@ -664,7 +664,7 @@ async def _alerts_robustness(c, made, budget_alerts):
     u = _alert_person(c, made, "Cur")
     r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}], 1000, name="Cur mmk", currency="mmk")
     bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
-    _entry(u["book"], u["acc"], GROC, 85, _noon(start), currency="mmk")
+    _entry(u["book"], _account(c, u, "mmk", "Kyat"), GROC, 85, _noon(start), currency="mmk")
     real_check, seen = budget_alerts.check_book, []
 
     async def flaky(book_id, currency=None):

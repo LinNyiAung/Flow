@@ -192,8 +192,8 @@ def section_mask():
         # feedback
         fid = str(uuid.uuid4())
         fb_ids.append(fid)
-        db.sql("INSERT INTO feedback (id, user_id, user_email, user_name, category, message, status) "
-               "VALUES (%s, %s, %s, %s, 'general', 'hello there', 'pending')", fid, p["id"], p["email"], name)
+        db.sql("INSERT INTO feedback (id, user_id, category, message, status) "
+               "VALUES (%s, %s, 'general', 'hello there', 'pending')", fid, p["id"])
         r = c.get("/api/admin/feedback", headers=mh, params={"limit": 100})
         mine = [x for x in (r.json() if r.status_code == 200 else []) if x["id"] == fid]
         check(len(mine) == 1 and mine[0]["user_email"] == mask_email(p["email"]),

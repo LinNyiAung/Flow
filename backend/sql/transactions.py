@@ -121,6 +121,13 @@ async def delete_move(move_id: str) -> None:
     await execute(delete(money_moves).where(money_moves.c.id == move_id))
 
 
+async def prune_empty_moves() -> int:
+    """Delete the moves with no entry left (no leg, and no bill they paid): the people or families whose books had them
+    were deleted. A move is written in one transaction with its legs, so none is caught half made."""
+    return await execute(delete(money_moves).where(
+        ~exists().where(t.c.move_id == money_moves.c.id), ~exists().where(t.c.paid_by_move_id == money_moves.c.id)))
+
+
 # ------------------------------------------------------------------ reads
 async def get_transaction(transaction_id: str, book_id: str) -> Optional[Dict[str, Any]]:
     """The transaction, only if it is in `book_id` (always given: an entry is read through its book)."""

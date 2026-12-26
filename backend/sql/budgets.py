@@ -216,10 +216,13 @@ async def find_existing_next(book_id: str, parent_id: str, name: str, period: st
 
 
 async def rollover_candidates(book_id: str, today: date, *, tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
-    """The book's auto-create budgets whose last day is before `today` and that have no next budget yet."""
+    """The book's auto-create budgets whose last day is before `today` and that have no next budget (one with this
+    budget as its parent)."""
+    child = b.alias("child")
+    has_child = exists().where(child.c.book_id == b.c.book_id, child.c.parent_budget_id == b.c.id)
     return await _list(select(b).where(b.c.book_id == book_id, b.c.auto_create_enabled.is_(True),
                                        b.c.end_date < as_calendar_date(today),
-                                       b.c.rolled_over_to.is_(None)).order_by(b.c.end_date, b.c.id), tz, as_calendar_date(today))
+                                       ~has_child).order_by(b.c.end_date, b.c.id), tz, as_calendar_date(today))
 
 
 async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_start: date, window_end: date, *,
@@ -288,18 +291,13 @@ async def lock_budget(budget_id: str) -> bool:
 
 
 async def delete_budget(budget_id: str, book_id: str) -> int:
-    """Delete a budget (its allocations cascade; a parent's rolled_over_to pointing at it is cleared)."""
+    """Delete a budget (its allocations cascade; its parent, left with no next budget, can be rolled over again)."""
     return await execute(delete(b).where(b.c.id == budget_id, b.c.book_id == book_id))
 
 
-# The one-time notification flag claimed per budget ("ending soon" is guarded per person by its notice).
-_FLAGS = {"started_notified"}
-
-
-async def claim_flag(budget_id: str, flag: str, now: datetime) -> bool:
-    """Atomically set a one-time notification flag; False if it was already set."""
-    assert flag in _FLAGS
-    stmt = update(b).where(b.c.id == budget_id, b.c[flag].is_(False)).values({flag: True, f"{flag}_at": now})
+async def claim_started_notice(budget_id: str) -> bool:
+    """Atomically mark the budget as announced ("now active"); False if it was already."""
+    stmt = update(b).where(b.c.id == budget_id, b.c.started_notified.is_(False)).values(started_notified=True)
     return await execute(stmt) > 0
 
 
@@ -312,7 +310,3 @@ async def claim_auto_create(budget_id: str, now: datetime, stale_before: datetim
 
 async def release_auto_create(budget_id: str) -> None:
     await execute(update(b).where(b.c.id == budget_id).values(auto_create_claimed_at=None))
-
-
-async def set_rolled_over(budget_id: str, child_id: str) -> None:
-    await execute(update(b).where(b.c.id == budget_id).values(rolled_over_to=child_id))

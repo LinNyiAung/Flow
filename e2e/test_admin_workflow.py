@@ -207,11 +207,10 @@ def _period(uid, plan, source, starts_at, ends_at, ended_at=None, end_reason=Non
 
 
 def _feedback(uid, status="pending", category="bug"):
-    """A feedback row from the person (their email and name copied in, as the app's route does). Returns its id."""
+    """A feedback row from the person. Returns its id."""
     fid = str(uuid.uuid4())
-    u = db.sql("SELECT email, name FROM users WHERE id = %s", uid)[0]
-    db.sql("INSERT INTO feedback (id, user_id, user_email, user_name, category, message, status) "
-           "VALUES (%s, %s, %s, %s, %s, %s, %s)", fid, uid, u["email"], u["name"], category, PREFIX + "feedback", status)
+    db.sql("INSERT INTO feedback (id, user_id, category, message, status) VALUES (%s, %s, %s, %s, %s)", fid, uid,
+           category, PREFIX + "feedback", status)
     return fid
 
 
@@ -3910,7 +3909,8 @@ def section_clean():
         "admins": "SELECT count(*) AS n FROM admins WHERE lower(email) LIKE %s",
         "admin logs": "SELECT count(*) AS n FROM admin_action_logs WHERE lower(admin_email) LIKE %s",
         "tags": "SELECT count(*) AS n FROM admin_tags WHERE lower(name) LIKE %s",
-        "feedback": "SELECT count(*) AS n FROM feedback WHERE lower(user_email) LIKE %s",
+        "feedback": "SELECT count(*) AS n FROM feedback f JOIN users u ON u.id = f.user_id "
+                    "WHERE lower(u.email) LIKE %s",
         "broadcasts": "SELECT count(*) AS n FROM broadcasts WHERE title LIKE %s",
         "saved groups": "SELECT count(*) AS n FROM saved_groups WHERE lower(name) LIKE %s",
         "plan schedules": "SELECT count(*) AS n FROM plan_schedules WHERE name LIKE %s",

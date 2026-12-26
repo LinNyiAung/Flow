@@ -32,7 +32,8 @@ describe('checkCurrency', () => {
   });
   it('treats empty decimals as missing', () => {
     expect(checkCurrency({ ...good, decimals: '' }, { isNew: true }).decimals).toBeTruthy();
-    expect(checkCurrency({ ...good, decimals: '3' }, { isNew: true }).decimals).toBeUndefined();
+    expect(checkCurrency({ ...good, decimals: '2' }, { isNew: true }).decimals).toBeUndefined();
+    expect(checkCurrency({ ...good, decimals: '3' }, { isNew: true }).decimals).toBeTruthy();
   });
   it('limits the words and the Myanmar name', () => {
     const many = Array.from({ length: 21 }, (_, i) => `w${i}`);

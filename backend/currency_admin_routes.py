@@ -78,7 +78,7 @@ class CurrencyCreate(BaseModel):
     symbol: StrictStr = Field(min_length=1, max_length=5)
     name: StrictStr = Field(min_length=1, max_length=40)
     name_my: Optional[StrictStr] = Field(default=None, max_length=40)
-    decimals: StrictInt = Field(ge=0, le=4)
+    decimals: StrictInt = Field(ge=0, le=2)  # amounts are stored with 2
     aliases: List[StrictStr] = []
     active: StrictBool = True
 

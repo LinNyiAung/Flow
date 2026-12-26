@@ -871,7 +871,7 @@ async def notify_budget_now_active_once(budget: Dict) -> bool:
     """
     budget_id = budget["_id"]
     book_id = budget["book_id"]
-    if not await budgets_db.claim_flag(budget_id, "started_notified", datetime.now(UTC)):
+    if not await budgets_db.claim_started_notice(budget_id):
         return False
 
     _, recipients = await notification_recipients(book_id)

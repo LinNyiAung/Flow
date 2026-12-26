@@ -56,8 +56,8 @@ def feedback_row(fb: Dict[str, Any], role: str) -> AdminFeedbackListResponse:
     return AdminFeedbackListResponse(
         id=fb["_id"],
         user_id=fb["user_id"],
-        user_name=fb.get("user_name") or "Unknown",
-        user_email=email_for(role, fb["user_email"]) if fb.get("user_email") else "Unknown",
+        user_name=fb["user_name"],
+        user_email=email_for(role, fb["user_email"]),
         category=fb["category"],
         message=fb["message"],
         rating=fb.get("rating"),

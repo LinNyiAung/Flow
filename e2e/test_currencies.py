@@ -259,9 +259,9 @@ def _reload():
         found = got["xts"] if got else None
         check(found is not None and found["active"] is False and found["name_my"] is None,
               "reload: a row added to the table shows in the list within 75 s, switched off, with no Myanmar name", found)
-        db.sql("UPDATE currencies SET active = true, decimals = 3 WHERE code = 'xts'")
-        got = _wait_for_list(lambda d: "xts" in d and d["xts"]["active"] is True and d["xts"]["decimals"] == 3)
-        check(got is not None, "reload: a changed row (switched on, 3 decimals) shows in the list within 75 s",
+        db.sql("UPDATE currencies SET active = true, decimals = 1 WHERE code = 'xts'")
+        got = _wait_for_list(lambda d: "xts" in d and d["xts"]["active"] is True and d["xts"]["decimals"] == 1)
+        check(got is not None, "reload: a changed row (switched on, 1 decimal) shows in the list within 75 s",
               got and got.get("xts"))
     finally:
         db.sql("DELETE FROM currencies WHERE code = 'xts'")
@@ -879,11 +879,11 @@ def section_text():
         check("G: Ks1,000 / Ks5,000 (" in ctx and ".00" not in ctx.split("USD")[0] and "U: $1,000.00 / $5,000.00" in ctx,
               "text: a kyat amount in an insight context has no .00 (a dollar amount has cents)", ctx)
 
-        # ---- the family breakdown rounds at the currency's decimals (xts: 3)
+        # ---- the family breakdown rounds at the currency's decimals (xts: 1)
         db.sql("INSERT INTO currencies (code, symbol, name, name_my, decimals, position, active, aliases) "
-               "VALUES ('xts', 'X', 'Test Currency', NULL, 3, 9, true, '{}') ON CONFLICT (code) DO NOTHING")
-        ready = _wait_for_list(lambda d: "xts" in d and d["xts"]["decimals"] == 3)
-        check(ready is not None, "text: setup, xts (3 decimals) is in the server's list")
+               "VALUES ('xts', 'X', 'Test Currency', NULL, 1, 9, true, '{}') ON CONFLICT (code) DO NOTHING")
+        ready = _wait_for_list(lambda d: "xts" in d and d["xts"]["decimals"] == 1)
+        check(ready is not None, "text: setup, xts (1 decimal) is in the server's list")
 
         async def breakdown():
             import currency_list as cl
@@ -891,13 +891,13 @@ def section_text():
             await cl.load()
             members = [{"id": "m1", "display_name": "One", "status": "active"},
                        {"id": "m2", "display_name": "Two", "status": "active"}]
-            shares = [{"id": "e1", "amount": 1.0005, "member_id": "m1"}, {"id": "e1", "amount": 1.0005, "member_id": "m2"}]
+            shares = [{"id": "e1", "amount": 1.25, "member_id": "m1"}, {"id": "e1", "amount": 1.25, "member_id": "m2"}]
             return (bd.compute("xts", shares, members), bd.compute("usd", shares, members),
                     bd.compute("mmk", shares, members))
         xts, usd, mmk = _backend_async(breakdown)
-        check(xts["total_spent"] == 1.001 and [r["amount"] for r in xts["rows"]] == [0.501, 0.5],
-              "text: a family breakdown in xts rounds to 3 places", xts)
-        check(usd["total_spent"] == 1.0 and mmk["total_spent"] == 1.0, "text: usd rounds to 2 places, mmk to none",
+        check(xts["total_spent"] == 1.3 and [r["amount"] for r in xts["rows"]] == [0.7, 0.6],
+              "text: a family breakdown in xts rounds to 1 place", xts)
+        check(usd["total_spent"] == 1.25 and mmk["total_spent"] == 1.0, "text: usd rounds to 2 places, mmk to none",
               (usd, mmk))
     finally:
         os.chdir(cwd)
