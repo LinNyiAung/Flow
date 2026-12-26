@@ -34,6 +34,7 @@ from notification_service import notify_budget_started, translate
 from plans.access import user_language
 
 
+from save_once import Repeated, SaveOnce, claimed, save_once
 from sql import budgets as budgets_db
 from sql.db import transaction as db_transaction
 from sql import books as books_db
@@ -190,9 +191,18 @@ async def _ai_budget_suggestions(request: AIBudgetRequest, analyzer: BudgetAnaly
 @router.post("", response_model=BudgetResponse)
 async def create_budget(
     budget_data: BudgetCreate,
-    book: Book = Depends(get_book)
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
 ):
     """Create a new budget (manual or from AI suggestions) in the request's book"""
+    async def stored(ids: dict) -> Optional[BudgetResponse]:
+        budget = await budgets_db.get_budget(ids["budget"], book.id)
+        return _budget_response(budget) if budget else None
+
+    return await once.answer(budget_data, book.id, lambda: _create_budget(budget_data, book, once), stored)
+
+
+async def _create_budget(budget_data: BudgetCreate, book: Book, once: SaveOnce) -> BudgetResponse:
     require_writable(book)
     require_admin(book)
     currency_list.require_active(budget_data.currency, book.person)
@@ -245,7 +255,8 @@ async def create_budget(
             "updated_at": now
         }
 
-        await budgets_db.insert_budget(new_budget)
+        async with claimed(once.claim(budget=budget_id)):
+            await budgets_db.insert_budget(new_budget)
 
         # Entries already in its days may make an alert due. The budget is saved: a failure here must not turn the
         # create into a 500 (a retry would make a second budget).
@@ -271,7 +282,7 @@ async def create_budget(
 
         return _budget_response(updated_budget)
 
-    except HTTPException:
+    except (HTTPException, Repeated):
         raise
     except Exception as e:
         print(f"Error creating budget: {str(e)}")

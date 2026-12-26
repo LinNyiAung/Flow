@@ -14,6 +14,7 @@ import 'package:provider/provider.dart';
 import '../../models/goal.dart';
 import '../../providers/goal_provider.dart';
 import '../../providers/transaction_provider.dart';
+import '../../services/api_service.dart';
 import 'package:frontend/utils/book_currency.dart';
 
 /// Mockup's `--accent`: identical to `--primary` in light, but a distinct,
@@ -100,11 +101,15 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
           ? double.parse(_initialContributionController.text)
           : 0.0,
       currency: _selectedCurrency, // ADD THIS LINE
+      saveKey: saveKey,
     );
 
     if (success) {
       await transactionProvider.fetchBalance(currency: _selectedCurrency); // Refresh balance
       closeForm(true);
+    } else if (goalProvider.errorCode == ApiService.alreadySavedCode) {
+      await transactionProvider.fetchBalance(currency: _selectedCurrency);
+      closeAlreadySaved(true);
     } else {
       if (!mounted) return;
       // Skipped when the app already said it (a Family-mode no_family).

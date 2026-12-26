@@ -30,7 +30,7 @@ instead, which removes it).
 """
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
@@ -138,11 +138,10 @@ async def resolve_own(person: dict, from_id: str, to_id: str) -> Tuple[Dict[str,
 
 
 async def _write_move(person: dict, source: Dict[str, Any], destination: Dict[str, Any], book: Optional[Book],
-                      index, *, amount: float, when: datetime, note: Optional[str],
+                      index, *, move_id: str, amount: float, when: datetime, note: Optional[str],
                       now: datetime) -> Tuple[bool, Dict[str, Any], Dict[str, Any]]:
     """Write the move row and both legs, and touch last_used for the personal sides: (own, out leg, in leg). Call
     inside the money locks of the books involved, with the accounts read under them."""
-    move_id = str(uuid.uuid4())
     own = source["book_id"] == destination["book_id"]
     keys = OWN_MOVE_KEYS if own else TRANSFER_KEYS
     common = dict(move_id=move_id, when=when, note=note, amount=amount, currency=source["currency"], now=now)
@@ -167,36 +166,56 @@ def _result(own: bool, out_leg: Dict[str, Any], in_leg: Dict[str, Any]) -> Dict[
 
 
 async def write_own_move(person: dict, from_id: str, to_id: str, amount: float, date: datetime,
-                         description: Optional[str], index) -> Dict[str, str]:
+                         description: Optional[str], index, move_id: str) -> Dict[str, str]:
     """One move between two of the caller's own accounts, written inside the caller's locked transaction on the
     personal book (the accounts are read again here, under the lock): the same result as create_move. The caller
-    marks the book's AI data stale."""
+    picks the move's id and marks the book's AI data stale."""
     source, destination = await resolve_own(person, from_id, to_id)
-    own, out_leg, in_leg = await _write_move(person, source, destination, None, index, amount=amount,
+    own, out_leg, in_leg = await _write_move(person, source, destination, None, index, move_id=move_id, amount=amount,
                                              when=as_wall_clock(date), note=_note(description),
                                              now=datetime.now(UTC))
     return _result(own, out_leg, in_leg)
 
 
 async def create_move(person: dict, from_id: str, to_id: str, amount: float, date: datetime,
-                      description: Optional[str]) -> Dict[str, str]:
+                      description: Optional[str], move_id: Optional[str] = None,
+                      claim: Optional[Callable[[], Awaitable[None]]] = None) -> Dict[str, str]:
     """Move `amount` out of the account `from_id` into the account `to_id`; see the module docstring. A move is never
-    budget spending, so no budget is checked."""
+    budget spending, so no budget is checked. `move_id`: the new move's id (made up when None); `claim`: the save's key
+    (save_once), taken with the locks."""
     source, destination, _ = await _resolve(person, from_id, to_id)
     now = datetime.now(UTC)
     when = as_wall_clock(date)  # the local date and time, no timezone
     note = _note(description)
     index = await load_index()
 
-    async with get_books_money_locks((source["book_id"], destination["book_id"])):
+    async with get_books_money_locks((source["book_id"], destination["book_id"]), claim):
         # Under the locks: the same checks again (an account archived, or the family left, while waiting).
         source, destination, book = await _resolve(person, from_id, to_id)
-        own, out_leg, in_leg = await _write_move(person, source, destination, book, index, amount=amount, when=when,
+        own, out_leg, in_leg = await _write_move(person, source, destination, book, index,
+                                                 move_id=move_id or str(uuid.uuid4()), amount=amount, when=when,
                                                  note=note, now=now)
 
     for book_id in {source["book_id"], destination["book_id"]}:
         await books_db.mark_ai_data_stale(book_id)
     return _result(own, out_leg, in_leg)
+
+
+async def stored_move(person: dict, move_id: str) -> Optional[Dict[str, str]]:
+    """What create_move answered for a move the person made, while it stands whole; None when it is undone, one leg is
+    gone, or it is with the wallet of a family they are no longer in."""
+    move = await transactions_db.get_move(move_id)
+    if move is None or move["created_by"] != person["_id"]:
+        return None
+    legs = {x["type"]: x for x in await transactions_db.move_legs(move_id)}
+    if len(legs) < 2:
+        return None
+    own = move["kind"] == "own_accounts"
+    if not own:
+        book = await _family_book(person)
+        if book is None or book.id not in {x["book_id"] for x in legs.values()}:
+            return None
+    return _result(own, legs["outflow"], legs["inflow"])
 
 
 def _move_snapshot(book: Book, move_id: str, family_leg: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
@@ -287,13 +306,15 @@ async def _start_payment(book: Book, account_id: str, entry: Dict[str, Any]) -> 
 
 
 async def create_family_payment(book: Book, account_id: str, entry: Dict[str, Any], for_whom: List[str],
-                                repeat: Optional[Dict[str, Any]] = None) -> None:
+                                repeat: Optional[Dict[str, Any]] = None,
+                                claim: Optional[Callable[[], Awaitable[None]]] = None) -> None:
     """Save the new family bill `entry` (a family-book row with no account yet) paid from the caller's own account
     `account_id`: the payment move, its legs, the bill on the wallet with paid_by_move_id, and who it is for, in one
     database transaction under both books' money locks. The account is checked again under the locks (an account
     archived while waiting). `repeat`: the repeat the bill starts (sql.repeats doc), written before the bill in the
-    same transaction, on the wallet and paid by the caller from that account."""
-    async with get_books_money_locks((book.id, book.person["personal_book_id"])):
+    same transaction, on the wallet and paid by the caller from that account. `claim`: the save's key (save_once),
+    taken with the locks."""
+    async with get_books_money_locks((book.id, book.person["personal_book_id"]), claim):
         source, wallet, move_id = await _start_payment(book, account_id, entry)
         entry["account_id"], entry["paid_by_move_id"] = wallet, move_id
         if repeat is not None:

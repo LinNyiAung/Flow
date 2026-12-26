@@ -502,7 +502,7 @@ class _FamilyScreenState extends State<FamilyScreen> with SaveGuard {
         initial: family.family?.name ?? '',
         fieldKey: FamilyScreen.renameFieldKey,
         saveKey: FamilyScreen.renameSaveKey,
-        onSave: family.renameFamily,
+        onSave: (name, _) => family.renameFamily(name),
       ),
     );
   }
@@ -516,7 +516,7 @@ class _FamilyScreenState extends State<FamilyScreen> with SaveGuard {
         hint: l.familyAddNameHint,
         fieldKey: FamilyScreen.addNameFieldKey,
         saveKey: FamilyScreen.addNameSaveKey,
-        onSave: family.addPlaceholder,
+        onSave: (name, saveKey) => family.addPlaceholder(name, saveKey: saveKey),
       ),
     );
   }

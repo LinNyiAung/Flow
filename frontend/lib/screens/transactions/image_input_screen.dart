@@ -158,6 +158,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
         filename: image.name,
       );
       if (!mounted || requestId != _extractionId) return;
+      renewSaveKey();
       setState(() {
         _extractedData = extractedData;
         _isProcessing = false;
@@ -227,7 +228,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final data = _extractedData!;
+    var data = _extractedData!;
 
     // The account read from the receipt or picked, else the default (a
     // currency with no account asks for one first).
@@ -239,29 +240,36 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       isIncome: data.type == TransactionType.inflow,
     );
     if (!mounted || !account.proceed) return;
+    // Stays the choice, so that trying again names the same account.
+    data = data.copyWith(accountId: account.id ?? data.accountId);
+    setState(() => _extractedData = data);
 
     final success = await transactionProvider.createTransaction(
-      type: _extractedData!.type,
-      mainCategory: _extractedData!.mainCategory,
-      subCategory: _extractedData!.subCategory,
-      categoryId: _extractedData!.categoryId,
-      date: _extractedData!.date,
-      description: _extractedData!.description,
-      amount: _extractedData!.amount,
-      currency: _extractedData!.currency, // Use detected currency from AI
+      type: data.type,
+      mainCategory: data.mainCategory,
+      subCategory: data.subCategory,
+      categoryId: data.categoryId,
+      date: data.date,
+      description: data.description,
+      amount: data.amount,
+      currency: data.currency, // Use detected currency from AI
       // Chosen in the entry form (family book); null is not sent.
-      forWhom: _extractedData!.forWhom,
+      forWhom: data.forWhom,
       context: context,
       // New entry's flipped book; the provider sends it only when it differs
       // from the current book, and then leaves the current list alone.
       bookOverride: widget.book,
       accountId: account.id,
+      saveKey: saveKey,
     );
 
     if (!mounted) return;
     if (success) {
       accounts?.load(); // the balances moved
       closeForm(true);
+    } else if (transactionProvider.writeErrorCode == ApiService.alreadySavedCode) {
+      accounts?.load();
+      closeAlreadySaved(true);
     } else {
       final localizations = AppLocalizations.of(context);
       setState(() => _error = transactionProvider.writeError ?? localizations.failedToSaveTransactionFallback);

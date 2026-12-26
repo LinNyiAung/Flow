@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -142,8 +143,9 @@ class FamilyMemberRow extends StatelessWidget {
 }
 
 /// The body of a sheet that asks for one name ([title]): a field and a Save
-/// button. [onSave] gets the trimmed name and returns null when it worked
-/// (the sheet closes) or the message to show under the field.
+/// button. [onSave] gets the trimmed name and the sheet's own key (for one that
+/// stores something new) and returns null when it worked (the sheet closes) or
+/// the message to show under the field.
 class FamilyNameSheet extends StatefulWidget {
   const FamilyNameSheet({
     super.key,
@@ -164,7 +166,7 @@ class FamilyNameSheet extends StatefulWidget {
   final String? saveLabel;
   final Key fieldKey;
   final Key saveKey;
-  final Future<String?> Function(String name) onSave;
+  final Future<String?> Function(String name, String saveKey) onSave;
 
   @override
   State<FamilyNameSheet> createState() => _FamilyNameSheetState();
@@ -185,8 +187,12 @@ class _FamilyNameSheetState extends State<FamilyNameSheet> with SaveGuard {
   Future<void> _save() async {
     final family = Provider.of<FamilyProvider>(context, listen: false);
     setState(() => _error = null);
-    final error = await widget.onSave(_controller.text.trim());
+    final error = await widget.onSave(_controller.text.trim(), saveKey);
     if (!mounted) return;
+    if (error != null && family.lastErrorCode == ApiService.alreadySavedCode) {
+      closeAlreadySaved();
+      return;
+    }
     if (error == null || family.lastErrorReported) {
       closeForm();
       return;

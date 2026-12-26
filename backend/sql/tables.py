@@ -727,6 +727,18 @@ usage_counters = Table(
     CheckConstraint("used >= 0", name="used_non_negative"),
 )
 
+# The saves a person's app sent with a key of its own (the Idempotency-Key header), so that the same save sent again is
+# stored once (save_once). request_hash: the route, book and content it was sent with; result: the ids it stored. Kept
+# 7 days (tidy.tidy_records).
+saved_requests = Table(
+    "saved_requests", metadata,
+    Column("user_id", Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("key", Text, primary_key=True),
+    Column("request_hash", Text, nullable=False),
+    Column("result", JSONB, nullable=False),
+    Column("created_at", TS, nullable=False, server_default=func.now()),
+)
+
 # Upgrades are manual (no payments): a user asks for Plus or Pro from the app and the owner handles it in the admin
 # panel. At most one pending request per user; a request is kept (done / dismissed) as history.
 upgrade_requests = Table(

@@ -157,13 +157,12 @@ async def daily_changes(account_id: str, start: datetime, end: datetime) -> List
 
 
 # ------------------------------------------------------------------ writes
-async def create_account(book_id: str, kind: str, name: str, currency: str, opening_balance: Decimal) -> str:
+async def create_account(account_id: str, book_id: str, kind: str, name: str, currency: str,
+                         opening_balance: Decimal) -> None:
     """Insert a personal account at the end of the book's list; IntegrityError when the name is taken (see
     uq_accounts_book_name)."""
-    account_id = str(uuid.uuid4())
     await execute(insert(a).values(id=account_id, book_id=book_id, kind=kind, name=name, currency=currency,
                                    opening_balance=opening_balance, position=_next_position(book_id)))
-    return account_id
 
 
 async def update_account(account_id: str, fields: Dict[str, Any]) -> None:

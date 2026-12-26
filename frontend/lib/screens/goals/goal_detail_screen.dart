@@ -20,6 +20,7 @@ import 'package:provider/provider.dart';
 import '../../models/goal.dart';
 import '../../providers/goal_provider.dart';
 import '../../providers/transaction_provider.dart';
+import '../../services/api_service.dart';
 import 'goal_history_section.dart';
 
 /// Mockup's `--accent`: identical to `--primary` in light, but a distinct,
@@ -74,8 +75,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       final success = await goalProvider.contributeToGoal(
         goalId: _currentGoal.id,
         amount: isAdd ? amount : -amount,
+        shownAmount: _currentGoal.currentAmount,
+        saveKey: sheet.saveKey,
       );
-      if (!success) {
+      final alreadySaved = !success && goalProvider.errorCode == ApiService.alreadySavedCode;
+      if (!success && !alreadySaved) {
         // Skipped when the app already said it (a Family-mode no_family).
         if (goalProvider.errorReported) {
           sheet.closeForm();
@@ -94,6 +98,10 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       _historyKey.currentState?.reload(); // The new entry, alongside the new amount
       await _refreshGoalData(); // Refresh the goal data
       if (!mounted) return;
+      if (alreadySaved) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(localizations.saveAlreadyStored)));
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(isAdd ? localizations.fundsAddedSuccessfully : localizations.fundsWithdrawnSuccessfully),

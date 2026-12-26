@@ -934,7 +934,7 @@ void main() {
                   label: 'Name',
                   fieldKey: const ValueKey('f'),
                   saveKey: const ValueKey('s'),
-                  onSave: (name) async {
+                  onSave: (name, _) async {
                     names.add(name);
                     return null;
                   },

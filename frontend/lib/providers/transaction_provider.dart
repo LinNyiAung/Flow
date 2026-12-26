@@ -39,7 +39,7 @@ class TransactionProvider with ChangeNotifier {
   String? get error => _error;
   String? get writeError => _writeError;
 
-  /// The server's `detail.code` of the last failed update/delete (e.g.
+  /// The server's `detail.code` of the last failed write (e.g.
   /// `entry_changed`), or null. Decide from this, never from [writeError].
   String? get writeErrorCode => _writeErrorCode;
 
@@ -128,9 +128,11 @@ class TransactionProvider with ChangeNotifier {
   List<String>? forWhom,
   String? accountId,
   BookMode? bookOverride,
+  String? saveKey,
 }) async {
   _setLoading(true);
   _setWriteError(null);
+  final gen = _generation;
   // An entry added to the other book (New entry's book chip) never joins
   // this list, which shows the app's current book.
   final otherBook = bookOverride != null && bookOverride != ApiService.bookMode;
@@ -149,8 +151,11 @@ class TransactionProvider with ChangeNotifier {
       forWhom: forWhom,
       accountId: accountId,
       bookOverride: otherBook ? bookOverride : null,
+      saveKey: saveKey,
     );
 
+    // Signed out meanwhile: the list is not this person's any more.
+    if (gen != _generation) return true;
     if (!otherBook) _place(transaction);
     await Future.wait([fetchBalance(), fetchWeekSpending()]);
     
@@ -159,7 +164,15 @@ class TransactionProvider with ChangeNotifier {
     _setLoading(false);
     return true;
   } catch (e) {
-    _setWriteError(e.toString().replaceAll('Exception: ', ''));
+    if (gen == _generation && e is ApiException && e.isAlreadySaved) {
+      // An earlier try was stored: read what it changed.
+      if (context != null && context.mounted) _refreshAiData(context);
+      await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
+    }
+    // Another person's, or another book's, by now; the reason a family entry
+    // was refused is still the form's to show.
+    if (gen != _generation && !(e is ApiException && e.reported)) return false;
+    _setWriteError(e.toString().replaceAll('Exception: ', ''), code: e is ApiException ? e.code : null);
     _setLoading(false);
     return false;
   }

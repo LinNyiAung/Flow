@@ -1,5 +1,6 @@
 """The family: /api/family (members, roles, invitations, the per-person breakdown). Thin routes over families.service,
 which holds the rules and raises the refusals as {"detail": {"code", "message"}}, and families.breakdown."""
+import uuid
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -17,6 +18,7 @@ from plans.access import user_language
 from plans.contact import normalize_email
 from report_models import ReportPeriod
 from report_routes import calculate_report_dates
+from save_once import SaveOnce, save_once
 from tz_utils import CalendarDate
 from user_zones import user_zone
 from utils import get_current_user
@@ -178,8 +180,13 @@ async def deleted_items(limit: int = Query(deletions.PAGE_SIZE, ge=1, le=100),
 
 
 @router.post("/placeholders")
-async def add_placeholder(body: Placeholder, current_user: dict = Depends(get_current_user)):
-    return await service.add_placeholder(current_user, body.display_name)
+async def add_placeholder(body: Placeholder, current_user: dict = Depends(get_current_user),
+                          once: SaveOnce = Depends(save_once)):
+    member_id = str(uuid.uuid4())
+    return await once.answer(
+        body, None,
+        lambda: service.add_placeholder(current_user, body.display_name, member_id, once.claim(member=member_id)),
+        lambda ids: service.with_member(current_user, ids["member"]))
 
 
 @router.patch("/members/{member_id}")

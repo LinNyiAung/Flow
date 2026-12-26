@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
@@ -92,13 +93,18 @@ class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
     try {
       final account = widget.account;
       if (account == null) {
-        await provider.create(name: _name.text, kind: _kind, currency: _currency, openingBalance: opening!);
+        await provider.create(
+            name: _name.text, kind: _kind, currency: _currency, openingBalance: opening!, saveKey: saveKey);
       } else {
         await provider.update(account.id, name: _name.text, kind: _kind, openingBalance: opening);
       }
       closeForm();
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.isAlreadySaved) {
+        closeAlreadySaved();
+        return;
+      }
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     }
   }
