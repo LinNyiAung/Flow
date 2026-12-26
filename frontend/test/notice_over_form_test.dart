@@ -8,7 +8,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/app_navigator.dart';
 import 'package:frontend/models/budget.dart';
-import 'package:frontend/models/family.dart';
 import 'package:frontend/models/goal.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/platform/platform_info.dart';
