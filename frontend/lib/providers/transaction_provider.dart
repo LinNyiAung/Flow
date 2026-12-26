@@ -85,6 +85,21 @@ class TransactionProvider with ChangeNotifier {
   }
 
 
+  /// The server's order: date, then when it was recorded, then id.
+  static int _newestFirst(Transaction a, Transaction b) {
+    final byDate = b.date.compareTo(a.date);
+    if (byDate != 0) return byDate;
+    final byCreated = b.createdAt.compareTo(a.createdAt);
+    return byCreated != 0 ? byCreated : b.id.compareTo(a.id);
+  }
+
+  /// Puts [transaction] where the server lists it, replacing its older copy.
+  void _place(Transaction transaction) {
+    final others = [for (final t in _transactions) if (t.id != transaction.id) t];
+    final before = others.indexWhere((t) => _newestFirst(transaction, t) < 0);
+    _transactions = others..insert(before == -1 ? others.length : before, transaction);
+  }
+
   // Note: filtered / paginated lists (Transactions screen, analytics) are
   // kept local to their screens — this list is Home's unfiltered recent set.
 
@@ -126,7 +141,7 @@ class TransactionProvider with ChangeNotifier {
       bookOverride: otherBook ? bookOverride : null,
     );
 
-    if (!otherBook) _transactions.insert(0, transaction);
+    if (!otherBook) _place(transaction);
     await Future.wait([fetchBalance(), fetchWeekSpending()]);
     
     _refreshAiData(context);
@@ -173,9 +188,10 @@ Future<bool> updateTransaction({
       accountId: accountId,
     );
 
-    final index = _transactions.indexWhere((t) => t.id == transactionId);
-    if (index != -1) {
-      _transactions[index] = updatedTransaction;
+    // One that wasn't listed joins only if it is newer than the oldest here.
+    final listed = _transactions.any((t) => t.id == transactionId);
+    if (listed || (_transactions.isNotEmpty && _newestFirst(updatedTransaction, _transactions.last) < 0)) {
+      _place(updatedTransaction);
     }
 
     await Future.wait([fetchBalance(), fetchWeekSpending()]);
