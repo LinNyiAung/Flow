@@ -15,6 +15,7 @@ Sections:
     a failed run.
   export -- GET /api/reports/export.xlsx: the rows, the language, text that looks like a formula, a family's book, the
     plan, 10,000 entries and one more.
+  screens -- a payment screenshot through the photo route: the account of the app, money in, a failed payment, the prompt.
   migration -- down and up. Downgrades the SHARED e2e database and leaves it at head. Runs last.
 """
 import io
@@ -26,6 +27,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
@@ -872,6 +874,95 @@ def section_export():
     _run(body)
 
 
+# -------------------------------------------------------------------------------------------------- screenshots
+def section_screens():
+    """The photo route with a payment screenshot. The model is a stub, so this shows what it is asked and what is made of
+    its answers, not that a real model reads a screenshot well."""
+    def body(c, tag, made):
+        import transaction_routes as tr
+        from families.book import Book
+        from PIL import Image
+        from sql import accounts as accounts_db, users as users_db
+        from starlette.datastructures import Headers, UploadFile
+        w = fd._setup(c, tag, made)
+        mum = w["mum"]
+        ids = {n: fd._account(c, mum, n, kind=k)["id"] for n, k in (
+            ("KBZPay", "mobile_wallet"), ("Wave Money", "mobile_wallet"), ("AYA Bank", "bank"), ("Purse", "cash"))}
+        ids["CB dollars"] = fd._account(c, mum, "CB Pay", currency="usd", kind="mobile_wallet")["id"]
+        gone = fd._account(c, mum, "UAB Pay", kind="mobile_wallet")["id"]
+        c.post(f"/api/accounts/{gone}/archive", headers=mum["h"])
+        picture = io.BytesIO()
+        Image.new("RGB", (540, 1200), "white").save(picture, "JPEG")
+        base = {"kind": "entry", "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
+                "date": "2026-12-20", "description": "U Aung Aung, lunch", "amount": 5050, "currency": "mmk",
+                "account": "KBZPay", "to_account": "", "confidence": 0.9, "reasoning": "a finished KBZPay transfer"}
+        asked = {}
+
+        def reads(family=False, **answer):
+            """What the photo route makes of the model's `answer`; what the model was asked goes into `asked`."""
+            async def go():
+                person = await users_db.get_user(mum["id"])
+                book = Book(id=w["fbook"] if family else mum["book"], kind="family" if family else "personal",
+                            person=person, family=None, member=None, read_only=False)
+                real_run, real_call = tr._run_ai, tr._tx_call
+
+                def call(feature, system, user, *a, **k):
+                    asked.update(feature=feature, system=system, user=user)
+
+                async def run(feature, user_id, call, parse=lambda x: x, allow_empty=False):
+                    return SimpleNamespace(value={**base, **answer})
+                tr._run_ai, tr._tx_call, log, tr._log_ai_usage = run, call, tr._log_ai_usage, lambda *a: None
+                try:
+                    picture.seek(0)
+                    return await tr._extract_transaction_from_image(
+                        UploadFile(file=picture, filename="s.jpg", headers=Headers({"content-type": "image/jpeg"})),
+                        person, "mmk", await tr._extraction_accounts(book))
+                finally:
+                    tr._run_ai, tr._tx_call, tr._log_ai_usage = real_run, real_call, log
+            return tf._backend_async(go)
+
+        for said, want in (("KBZPay", "KBZPay"), ("KPay", "KBZPay"), ("kbz pay", "KBZPay"), ("WavePay", "Wave Money"),
+                           ("Wave Money", "Wave Money"), ("AYA Bank", "AYA Bank"), ("CB Pay", None), ("UAB Pay", None),
+                           ("KBZ Bank", None), ("", None)):
+            x = reads(account=said)
+            check(x.account_id == ids.get(want) and x.amount == 5050 and x.type == "outflow" and x.kind == "entry",
+                  f"screens: the app {said!r} is the account {want!r}", (x, ids))
+        x = reads(account="CB Pay", currency="usd", amount=5)
+        check(x.account_id == ids["CB dollars"], "screens: an account counts only in the payment's currency", x)
+        x = reads(type="inflow", main_category="", sub_category="", account="WavePay", amount=30000,
+                  description="From Ma Hla")
+        check((x.type, x.amount, x.account_id, x.description) == ("inflow", 30000, ids["Wave Money"], "From Ma Hla")
+              and x.main_category and x.sub_category, "screens: money received is an inflow on the app's account", x)
+        x = reads(amount=0, confidence=0, reasoning="The transfer failed, so no money moved.")
+        check(x.amount == 0 and x.confidence == 0 and x.reasoning.startswith("The transfer failed, so no money moved."),
+              "screens: a failed payment has no amount, and says why", x)
+        x = reads(amount=-5050)
+        check(x.amount == 5050 and x.type == "outflow", "screens: an amount shown with a minus is that amount", x)
+        x = reads(kind="move", to_account="Purse")
+        check(x.kind == "entry" and x.to_account_id is None and x.account_id == ids["KBZPay"],
+              "screens: always an entry, never a move", x)
+        x = reads(family=True)
+        check(x.account_id is None and "YOUR ACCOUNTS" not in asked["system"], "screens: a family's book names no account", x)
+
+        # ---- what the model is asked
+        reads()
+        prompt = " ".join(asked["system"].split())
+        check(asked["feature"] == "transaction_image" and "screenshot" in asked["user"] and "receipt" in asked["user"],
+              "screens: the photo route reads both kinds", asked.get("user"))
+        for why, words in (
+                ("names the apps", ("KBZPay", "WavePay", "AYA Pay", "CB Pay", "UAB Pay")),
+                ("sent is an outflow, received an inflow", ("sent or paid is \"outflow\"", "received is \"inflow\"")),
+                ("the total with the fee, never the balance", ("with the fee", "never the balance")),
+                ("the transaction's own date", ("transaction's own date",)),
+                ("no phone number, account number or transaction id",
+                 ("Never put a phone number, an account number or a transaction id",)),
+                ("only a finished payment has an amount", ("failed", "pending", "cancelled", "requested", "list of")),
+                ("the account is the app's", ("the account of the app",))):
+            check(all(x in prompt for x in words), f"screens: the prompt says: {why}", [x for x in words if x not in prompt])
+        check("multiple" not in prompt.lower(), "screens: one photo is still one entry")
+    _run(body)
+
+
 # ------------------------------------------------------------------------------------------------------ migration
 def section_migration():
     """The migrations down and up again. Downgrades the SHARED e2e database and leaves it at head."""
@@ -898,7 +989,7 @@ def section_migration():
 
 SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts, "welcome": section_welcome,
             "reminder_setting": section_reminder_setting, "reminder": section_reminder, "export": section_export,
-            "migration": section_migration}
+            "screens": section_screens, "migration": section_migration}
 
 
 def main():

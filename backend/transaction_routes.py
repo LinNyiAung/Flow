@@ -263,7 +263,9 @@ def _kind_rule(accounts: Optional[List[dict]], receipt: bool = False) -> str:
         return ("KIND: \"kind\" is always \"entry\", and \"account\" and \"to_account\" are always \"\" (empty).")
     if receipt:
         return ("KIND: \"kind\" is always \"entry\". Put in \"account\" the account the receipt was paid with (a card, "
-                "KBZPay...) as it is named in YOUR ACCOUNTS above, or \"\" when the receipt doesn't say. "
+                "KBZPay...) as it is named in YOUR ACCOUNTS above, or \"\" when the receipt doesn't say. For a payment "
+                "screenshot it is the account of the app or bank the screenshot is from, for money sent and money received "
+                "alike, never the other person's; \"\" when none in YOUR ACCOUNTS is that app's. "
                 "\"to_account\" is always \"\".")
     return ("""KIND AND ACCOUNTS:
    - "kind" is "entry" for money spent or received, and "move" for money the user moved between two of their own
@@ -415,7 +417,8 @@ Respond in JSON format:
 
 def _receipt_prompt(categories_text: str, today: date, default_currency: str,
                     accounts: Optional[List[dict]] = None) -> str:
-    return f"""You are a financial receipt analyzer. Extract the transaction from a photo of a receipt.
+    return f"""You are a financial receipt analyzer. Extract the transaction from a photo of a receipt, or from a screenshot of
+a finished payment or transfer in a payment app.
 
 {categories_text}{_accounts_text(accounts)}
 
@@ -424,15 +427,30 @@ RULES:
 2. Select the most appropriate category from the list above, from the merchant and the items.
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
    handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. If the photo
-   isn't a receipt, or the total can't be read, set "amount": 0 and "confidence": 0.
+   isn't a receipt or a finished payment, or the total can't be read, set "amount": 0 and "confidence": 0.
 4. {_amount_rules()}
 5. {_date_rules(today)} Use the date printed on the receipt when there is one.
 6. Put the merchant name and a brief description in "description".
 7. {_currency_rules(default_currency)} Clues: Myanmar text or Ks prices suggest "mmk", Thai text suggests "thb".
 8. Give a confidence score (0.0-1.0) for how clearly you could read the total, the date and the merchant.
 9. In "reasoning", say what you saw on the receipt.
-10. {_ground_rule("receipt")}
+10. {_ground_rule("receipt or screenshot")}
 11. {_kind_rule(accounts, receipt=True)}
+12. PAYMENT SCREENSHOTS: a screen of KBZPay, WavePay (Wave Money), AYA Pay, CB Pay, UAB Pay or a bank's app, in English or
+   Myanmar, that shows one finished payment or transfer. For these:
+   - Money the user sent or paid is "outflow"; money the user received is "inflow". A minus or a plus before the amount
+     shows which; give the amount itself as a plain positive number.
+   - The amount is what left or reached the user's account: for money sent, the total with the fee ("Fee", "Charges",
+     "ဝန်ဆောင်ခ") when it is shown; for money received, what was received. It is never the balance ("Balance",
+     "လက်ကျန်ငွေ").
+   - The date is the transaction's own date, never the clock at the top of the phone's screen.
+   - In "description", put the name of the other person or shop, and the note ("Note", "Remark", "မှတ်ချက်") when there
+     is one. Never put a phone number, an account number or a transaction id there or in "reasoning".
+   - Choose the category from the note and the shop; when they don't say what it was for, the closest "Other" one, with
+     a lower confidence.
+   - Only a finished payment has an amount. For one that failed ("မအောင်မြင်ပါ"), is pending, was cancelled or is only
+     requested, for the screen before paying, a balance screen or a list of past payments, set "amount": 0 and
+     "confidence": 0, and say which it is in "reasoning".
 
 Respond in JSON format:
 {{
@@ -1694,7 +1712,8 @@ async def _extract_transaction_from_image(image: UploadFile, current_user: dict,
         # 7. Ask the transaction_image provider chain (the resized receipt goes as one JPEG image)
         result = await _run_ai(
             "transaction_image", current_user["_id"],
-            call=_tx_call("transaction_image", system_prompt, "Analyze this receipt and extract transaction details:",
+            call=_tx_call("transaction_image", system_prompt,
+                          "Analyze this receipt or payment screenshot and extract transaction details:",
                           _TX_ITEM_SCHEMA, _IMAGE_MAX_TOKENS, image=jpeg_bytes, image_mime="image/jpeg"),
             parse=_parse_extraction_json,
         )
