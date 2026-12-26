@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,10 +25,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final _en = AppLocalizations(const Locale('en'));
 
-FinancialReport _report(int entries) => FinancialReport(
-      period: ReportPeriod.month,
-      startDate: DateTime(2026, 11, 1),
-      endDate: DateTime(2026, 11, 30, 23, 59, 59),
+/// A report of the period asked for; the server chose the days.
+FinancialReport _report(int entries, ReportPeriod period) => FinancialReport(
+      period: period,
+      startDate: _days(period).$1,
+      endDate: _days(period).$2,
       totalInflow: 0,
       totalOutflow: 0,
       netBalance: 0,
@@ -44,14 +46,43 @@ FinancialReport _report(int entries) => FinancialReport(
       currency: Currency.thb,
     );
 
+(DateTime, DateTime) _days(ReportPeriod period) => period == ReportPeriod.year
+    ? (DateTime(_year), DateTime(_year, 12, 31, 23, 59, 59))
+    : (DateTime(2026, 11, 1), DateTime(2026, 11, 30, 23, 59, 59));
+
+/// The year of a year's report: this one, unless a test says otherwise.
+late int _year;
+
+/// The periods whose report can't be made.
+late Set<ReportPeriod> _down;
+
 PlanStatus _status(Plan plan) => PlanStatus(plan: plan, features: {
       PlanFeature.reports: FeatureAllowance(
           mode: plan == Plan.free ? FeatureAllowance.modeLocked : FeatureAllowance.modeIncluded),
     });
 
+/// One side of a move, which a report leaves out.
+const _move = {
+  'id': 't1',
+  'book_id': 'u1',
+  'type': 'outflow',
+  'main_category': 'Transfer',
+  'sub_category': 'Transfer',
+  'date': '2026-11-10T09:30:00',
+  'amount': 100,
+  'currency': 'thb',
+  'move_id': 'm1',
+  'move_kind': 'own_accounts',
+  'created_at': '2026-11-10T09:30:00Z',
+  'updated_at': '2026-11-10T09:30:00Z',
+};
+
 late List<http.Request> _requests;
 late http.Response Function() _file;
 late List<Object> _entries;
+
+/// The answer to the list of entries, in place of [_entries].
+Future<http.Response> Function()? _list;
 late List<ReportFile> _saved;
 late ResultType _openAnswer;
 
@@ -86,7 +117,8 @@ Future<void> _pump(
       supportedLocales: const [Locale('en'), Locale('my')],
       routes: {'/subscription': (_) => const Scaffold(body: Text('the plans'))},
       home: ReportsScreen(
-        reportLoader: ({required period, startDate, endDate, currency}) async => _report(entries),
+        reportLoader: ({required period, startDate, endDate, currency}) async =>
+            _down.contains(period) ? throw Exception('down') : _report(entries, period),
         saveFile: (file) async {
           _saved.add(file);
           return '/files/${file.filename}';
@@ -121,6 +153,8 @@ void main() {
     SharedPreferences.setMockInitialValues({'access_token': 't'});
     _requests = [];
     _entries = [];
+    _year = DateTime.now().year;
+    _down = {};
     _openAnswer = ResultType.done;
     _saved = [];
     _file = () => http.Response.bytes([80, 75, 3, 4], 200, headers: {
@@ -130,12 +164,13 @@ void main() {
       _requests.add(request);
       return switch (request.url.path) {
         '/api/reports/export.xlsx' => _file(),
-        '/api/transactions' => http.Response(jsonEncode(_entries), 200),
+        '/api/transactions' => _list?.call() ?? http.Response(jsonEncode(_entries), 200),
         _ => http.Response('{}', 200),
       };
     });
   });
   tearDown(() {
+    _list = null;
     ApiService.httpClientOverride = null;
     ApiService.bookMode = BookMode.personal;
   });
@@ -177,13 +212,59 @@ void main() {
     expect(find.text(_en.noAppToOpenFile), findsOneWidget);
   });
 
-  testWidgets('the PDF is still asked for as before', (tester) async {
-    await _pump(tester);
-    await _openSheet(tester);
-    await tester.tap(find.text('PDF'));
+  group('the PDF', () {
+    Future<Map<String, dynamic>> asked(WidgetTester tester, String row) async {
+      await _openSheet(tester);
+      await tester.tap(find.text(row));
+      await tester.pumpAndSettle();
+      expect(_calls('/api/reports/export.xlsx'), isEmpty);
+      return jsonDecode(_calls('/api/reports/download').single.body) as Map<String, dynamic>;
+    }
+
+    testWidgets('of the period that is running is asked for by its name', (tester) async {
+      await _pump(tester);
+      await tester.tap(find.text(_en.year).first);
+      await tester.pumpAndSettle();
+      expect(await asked(tester, 'PDF'), {'period': 'year', 'currency': 'thb'});
+    });
+
+    testWidgets('of a period that has ended since is asked for by its days', (tester) async {
+      _year = DateTime.now().year - 1;
+      await _pump(tester);
+      await tester.tap(find.text(_en.year).first);
+      await tester.pumpAndSettle();
+      expect(await asked(tester, 'PDF'),
+          {'period': 'custom', 'start_date': '$_year-01-01', 'end_date': '$_year-12-31', 'currency': 'thb'});
+    });
+
+    for (final row in ['PDF', _en.sendItOn]) {
+      testWidgets('another period chosen, whose report could not be made: of the report the sheet names ($row)',
+          (tester) async {
+        _down = {ReportPeriod.month};
+        await _pump(tester);
+        _down = {ReportPeriod.week};
+        await tester.tap(find.text(_en.year).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(_en.week).first);
+        await tester.pumpAndSettle();
+        expect(await asked(tester, row), {'period': 'year', 'currency': 'thb'});
+      });
+    }
+  });
+
+  testWidgets('left while it looks for entries: nothing more is asked, maybe of another book', (tester) async {
+    final answer = Completer<http.Response>();
+    _list = () => answer.future;
+    await _pump(tester, entries: 0);
+    await _export(tester);
+    expect(_calls('/api/transactions'), hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+    ApiService.bookMode = BookMode.family;
+    answer.complete(http.Response(jsonEncode([_move]), 200));
     await tester.pumpAndSettle();
-    expect(_calls('/api/reports/download'), hasLength(1));
     expect(_calls('/api/reports/export.xlsx'), isEmpty);
+    expect(_saved, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a plan without reports goes to the plans, for the file as for the PDF', (tester) async {
@@ -214,22 +295,7 @@ void main() {
   });
 
   testWidgets('only moves, which the report does not count: there is a file', (tester) async {
-    _entries = [
-      {
-        'id': 't1',
-        'book_id': 'u1',
-        'type': 'outflow',
-        'main_category': 'Transfer',
-        'sub_category': 'Transfer',
-        'date': '2026-11-10T09:30:00',
-        'amount': 100,
-        'currency': 'thb',
-        'move_id': 'm1',
-        'move_kind': 'own_accounts',
-        'created_at': '2026-11-10T09:30:00Z',
-        'updated_at': '2026-11-10T09:30:00Z',
-      }
-    ];
+    _entries = [_move];
     await _pump(tester, entries: 0);
     await _export(tester);
     expect(_calls('/api/reports/export.xlsx'), hasLength(1));

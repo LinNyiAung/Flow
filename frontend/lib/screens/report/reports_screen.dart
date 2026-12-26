@@ -220,8 +220,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
-  Future<void> _downloadReport() async {
+  /// The PDF of [report], the one on the screen: another period may have been
+  /// chosen since, whose report is not there (yet). Null: no single report is
+  /// shown, and what is chosen counts.
+  Future<void> _downloadReport(FinancialReport? report) async {
     final localizations = AppLocalizations.of(context);
+    if (report != null) {
+      // The server works out the days of a week, a month or a year from its
+      // today: one that has ended by now is asked for by its days.
+      final today = DateUtils.dateOnly(DateTime.now());
+      final running = !today.isBefore(DateUtils.dateOnly(report.startDate)) && !today.isAfter(report.endDate);
+      return _export(
+        () => ApiService.downloadReportPdf(
+          period: running ? report.period : ReportPeriod.custom,
+          startDate: report.startDate,
+          endDate: report.endDate,
+          currency: report.currency,
+        ),
+        saved: localizations.reportDownloadedSuccessfully,
+        failed: (e) => '${localizations.errorDownloadReport} ${_message(e)}',
+      );
+    }
     if (_selectedPeriod == ReportPeriod.custom &&
         (_customStartDate == null || _customEndDate == null)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -252,7 +271,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         if (report.totalTransactions == 0) {
           final any = await ApiService.getTransactions(
               limit: 1, startDate: report.startDate, endDate: report.endDate, currency: report.currency);
-          if (any.isEmpty) throw const _NoEntries();
+          // The screen closes when the other book is opened, whose entries the
+          // file would have.
+          if (any.isEmpty || !mounted) throw const _NoEntries();
         }
         return ApiService.downloadEntriesExcel(
             startDate: report.startDate, endDate: report.endDate, currency: report.currency);
@@ -542,7 +563,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 child: Column(
                   children: [
                     row(Icons.picture_as_pdf_rounded, scheme.error, scheme.errorContainer, 'PDF',
-                        localizations.chartsCategoryTablesDailyAverages, _downloadReport),
+                        localizations.chartsCategoryTablesDailyAverages, () => _downloadReport(report)),
                     if (report != null) ...[
                       line,
                       row(Icons.table_chart_rounded, scheme.primary, scheme.primaryContainer, 'Excel',
@@ -551,7 +572,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ],
                     line,
                     row(Icons.share_rounded, _accentColor(context), scheme.secondaryContainer, localizations.sendItOn,
-                        localizations.samePdfToViberOrEmail, _downloadReport,
+                        localizations.samePdfToViberOrEmail, () => _downloadReport(report),
                         end: Icons.chevron_right_rounded),
                   ],
                 ),
