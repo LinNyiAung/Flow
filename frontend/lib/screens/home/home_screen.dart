@@ -14,7 +14,6 @@ import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
-import 'package:frontend/utils/read_again.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
@@ -188,7 +187,9 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
   /// A form was left after a save without an answer: the entries may be there.
   void _readIfMaybeStored(Object? result) {
     if (result != maybeStoredResult || !mounted) return;
-    readEntriesAgain(context);
+    // Before the rest, which reads the accounts only when nothing else does.
+    Provider.of<AccountProvider?>(context, listen: false)?.load();
+    Provider.of<ChatProvider>(context, listen: false).refreshAiData();
     _refreshData();
   }
 
