@@ -123,6 +123,14 @@ def _extraction_currency(value, default: str) -> str:
     return "usd"
 
 
+def _is_zero(amount: Any) -> bool:
+    """True when the model gave the amount 0 itself (not a missing or unreadable one)."""
+    try:
+        return not isinstance(amount, bool) and float(amount) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 async def _build_extraction(
     data: dict, default_currency: str, keep_invalid_amount: bool, *, today: date,
     index: Optional[CategoryIndex] = None, accounts: Optional[List[dict]] = None,
@@ -134,7 +142,8 @@ async def _build_extraction(
     "Other" category), so the result can be sent to create/batch-create as-is.
 
     Amount <= 0 / missing: returns None (caller drops it) unless keep_invalid_amount, in
-    which case amount=0 and confidence=0 are returned with a note in `reasoning`.
+    which case amount=0 and confidence=0 are returned with a note in `reasoning` (a photo the
+    model gave 0 with a reason keeps that reason alone).
     today: the person's today, the date when the model gave none. index: the category list (loaded when not given).
     accounts: the person's usable (not archived) accounts in a personal book, [] when they have none; None in a family
     book, which lists no accounts: the result is then always an entry with no account, even when the model answered
@@ -170,7 +179,10 @@ async def _build_extraction(
             logger.info(f"AI extraction: dropping item without a valid amount: {data.get('amount')!r}")
             return None
         amount, confidence = 0.0, 0.0
-        notes.append("Amount could not be determined; please enter it.")
+        # A photo the model answered 0 for on purpose (a failed payment, no receipt) comes with its reason: the person
+        # must not be asked to enter money that never moved.
+        if allow_move or not _is_zero(data.get("amount")) or not str(data.get("reasoning") or "").strip():
+            notes.append("Amount could not be determined; please enter it.")
     elif flipped:
         notes.append("Amount was negative; using its absolute value.")
 
@@ -427,7 +439,8 @@ RULES:
 2. Select the most appropriate category from the list above, from the merchant and the items.
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
    handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. If the photo
-   isn't a receipt or a finished payment, or the total can't be read, set "amount": 0 and "confidence": 0.
+   isn't a receipt or a finished payment, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
+   "reasoning".
 4. {_amount_rules()}
 5. {_date_rules(today)} Use the date printed on the receipt when there is one.
 6. Put the merchant name and a brief description in "description".
@@ -442,7 +455,7 @@ RULES:
      shows which; give the amount itself as a plain positive number.
    - The amount is what left or reached the user's account: for money sent, the total with the fee ("Fee", "Charges",
      "ဝန်ဆောင်ခ") when it is shown; for money received, what was received. It is never the balance ("Balance",
-     "လက်ကျန်ငွေ").
+     "လက်ကျန်ငွေ"). What rule 3 says about "Paid" is for receipts: in an app it is the payment itself.
    - The date is the transaction's own date, never the clock at the top of the phone's screen.
    - In "description", put the name of the other person or shop, and the note ("Note", "Remark", "မှတ်ချက်") when there
      is one. Never put a phone number, an account number or a transaction id there or in "reasoning".

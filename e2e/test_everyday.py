@@ -985,8 +985,14 @@ def section_screens():
         check((x.type, x.amount, x.account_id, x.description) == ("inflow", 30000, ids["Wave Money"], "From Ma Hla")
               and x.main_category and x.sub_category, "screens: money received is an inflow on the app's account", x)
         x = reads(amount=0, confidence=0, reasoning="The transfer failed, so no money moved.")
-        check(x.amount == 0 and x.confidence == 0 and x.reasoning.startswith("The transfer failed, so no money moved."),
-              "screens: a failed payment has no amount, and says why", x)
+        check(x.amount == 0 and x.confidence == 0 and x.reasoning == "The transfer failed, so no money moved.",
+              "screens: a failed payment has no amount and says why, without asking for one", x)
+        asks = "Amount could not be determined; please enter it."
+        got = [reads(**answer).reasoning for answer in (
+            {"amount": 0, "reasoning": ""}, {"amount": 0, "reasoning": "  "}, {"amount": None, "reasoning": "City Mart"},
+            {"amount": "smudged", "reasoning": "City Mart"})]
+        check(all(asks in x for x in got), "screens: with no reason, or an amount that isn't a number, the person is still "
+              "asked for it", got)
         x = reads(amount=-5050)
         check(x.amount == 5050 and x.type == "outflow", "screens: an amount shown with a minus is that amount", x)
         x = reads(kind="move", to_account="Purse")
@@ -1008,8 +1014,30 @@ def section_screens():
                 ("no phone number, account number or transaction id",
                  ("Never put a phone number, an account number or a transaction id",)),
                 ("only a finished payment has an amount", ("failed", "pending", "cancelled", "requested", "list of")),
-                ("the account is the app's", ("the account of the app",))):
-            check(all(x in prompt for x in words), f"screens: the prompt says: {why}", [x for x in words if x not in prompt])
+                ("the account is the app's", ("the account of the app",)),
+                ("Paid is cash on a receipt, but the payment in an app", ("What rule 3 says about \"Paid\" is for receipts",))):
+            check(all(x in prompt for x in words), f"screens: the prompt has the words for: {why}",
+                  [x for x in words if x not in prompt])
+        # The rules for a receipt, as they were before payment screenshots (rule 3 names both kinds since).
+        for rule in (
+                "A receipt is almost always \"outflow\".",
+                "2. Select the most appropriate category from the list above, from the merchant and the items.",
+                "3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the "
+                "cash handed over (\"Cash\", \"Paid\", \"Tendered\"), the change given back, a subtotal, or a single line item. "
+                "If the photo isn't a receipt",
+                "or the total can't be read, set \"amount\": 0 and \"confidence\": 0",
+                "Use the date printed on the receipt when there is one. 6. Put the merchant name and a brief description in "
+                "\"description\". 7. CURRENCY:",
+                "Clues: Myanmar text or Ks prices suggest \"mmk\", Thai text suggests \"thb\". 8. Give a confidence score "
+                "(0.0-1.0) for how clearly you could read the total, the date and the merchant. 9. In \"reasoning\", say what "
+                "you saw on the receipt.",
+                "Put in \"account\" the account the receipt was paid with (a card, KBZPay...) as it is named in YOUR ACCOUNTS "
+                "above, or \"\" when the receipt doesn't say.",
+                " ".join(tr._amount_rules().split()), " ".join(tr._type_rule().split())):
+            check(rule in prompt, f"screens: a receipt's rule is as it was: {rule[:60]}")
+        rules = prompt[:prompt.index("Respond in JSON format")]
+        check(rules.index("12. PAYMENT SCREENSHOTS") > rules.index("11. KIND") and "For these:" in rules,
+              "screens: what is said about screenshots stands apart, after the receipt's rules")
         check("multiple" not in prompt.lower(), "screens: one photo is still one entry")
     _run(body)
 
