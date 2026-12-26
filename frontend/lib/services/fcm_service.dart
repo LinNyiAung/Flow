@@ -255,9 +255,27 @@ class FCMService {
   }
 
   /// Opens the screen for a tapped push: set by the app root, returns false
-  /// when it cannot yet (no navigator, nobody signed in, the family unknown).
+  /// when it cannot yet (no navigator, nobody signed in, the app shut for
+  /// maintenance or an update, the family unknown).
   bool Function(PushTap tap)? _openFromPush;
   PushTap? _pendingOpen;
+
+  /// Who was signed in last on this device: what is pushed to it is theirs.
+  static const String _lastPersonKey = 'push_last_person';
+
+  /// [userId] signed in: a tap still waiting is forgotten when the last one who
+  /// was signed in here was somebody else, or isn't known.
+  Future<void> personSignedIn(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_lastPersonKey) == userId) return;
+      _pendingOpen = null;
+      await prefs.setString(_lastPersonKey, userId);
+    } catch (e) {
+      _pendingOpen = null;
+      debugPrint('Could not read who was signed in last: $e');
+    }
+  }
 
   void setOpenFromPushHandler(bool Function(PushTap tap)? handler) {
     _openFromPush = handler;

@@ -188,6 +188,10 @@ class _MyAppState extends State<MyApp> {
   /// User the plan was last loaded for (see [_onAuthChanged]).
   String? _planUserId;
 
+  /// The person whose pushes may open: signed in, and those of the one before
+  /// them on this device are forgotten (see FCMService.personSignedIn).
+  String? _pushUserId;
+
   /// Whether maintenance was keeping this user out at the last change.
   bool _wasBlocked = false;
 
@@ -223,6 +227,8 @@ class _MyAppState extends State<MyApp> {
     _planProvider.addListener(_onPlanChanged);
     // A push about a book waits for the family to be known.
     _familyProvider.addListener(_retryPushOpen);
+    // And for the version check.
+    _appVersionProvider.addListener(_retryPushOpen);
     // A tapped push opens its screen once the navigator is built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) FCMService().setOpenFromPushHandler(_openFromPush);
@@ -241,14 +247,26 @@ class _MyAppState extends State<MyApp> {
 
   /// A push was tapped: opens what it is about, in its book ([PushTap.family]:
   /// it carried `book: family`). False while the app cannot show it yet (no
-  /// navigator, nobody signed in, the family not known yet); the tap is then
-  /// kept and tried again after sign-in or once the family is loaded.
+  /// navigator, nobody signed in, the family not known yet, or a screen that
+  /// keeps the person out: maintenance, a forced update); the tap is then kept
+  /// and tried again when that changes.
   bool _openFromPush(PushTap tap) => _notificationOpener.openPush(
         tap.type,
         subjectId: tap.subjectId,
         family: tap.family,
-        signedIn: _authProvider.isAuthenticated && _authProvider.suspended == null,
+        signedIn: _isOpen,
       );
+
+  /// Whether the person has got as far as Home (or the welcome guide): the
+  /// checks of [AuthWrapper], in its order.
+  bool get _isOpen =>
+      _appControlProvider.initialized &&
+      !_appControlProvider.blocked &&
+      _authProvider.suspended == null &&
+      _authProvider.isAuthenticated &&
+      _pushUserId == _authProvider.user?.id &&
+      _appVersionProvider.isDone &&
+      !_appVersionProvider.requiresForceUpdate;
 
   void _retryPushOpen() => FCMService().retryPendingOpen();
 
@@ -268,12 +286,21 @@ class _MyAppState extends State<MyApp> {
     final userId = _authProvider.user?.id;
     if (userId == _planUserId) return;
     _planUserId = userId;
+    _pushUserId = null;
+    if (userId != null) unawaited(_takeOverPushes(userId));
     // Signing in or out changes the answer (a tester may enter maintenance).
     _appControlProvider.refresh();
     if (userId != null) {
       _planProvider.refresh();
       _bookSession.signedIn(userId);
     }
+  }
+
+  Future<void> _takeOverPushes(String userId) async {
+    await FCMService().personSignedIn(userId);
+    if (!mounted || _authProvider.user?.id != userId) return;
+    _pushUserId = userId;
+    _retryPushOpen();
   }
 
   /// When Retry (or a refresh) ends maintenance, the per-user data that was
@@ -283,6 +310,7 @@ class _MyAppState extends State<MyApp> {
     final wasBlocked = _wasBlocked;
     _wasBlocked = blocked;
     if (wasBlocked && !blocked) _refreshOnResume();
+    if (!blocked) _retryPushOpen();
   }
 
   void _onPlanChanged() {
@@ -369,6 +397,7 @@ class _MyAppState extends State<MyApp> {
     _appControlProvider.dispose();
     _bookSession.detach();
     _familyProvider.removeListener(_retryPushOpen);
+    _appVersionProvider.removeListener(_retryPushOpen);
     _authProvider.removeListener(_onAuthChanged);
     _planProvider.removeListener(_onPlanChanged);
     super.dispose();
@@ -499,9 +528,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
 
   Future<void> _checkVersion() async {
+    final versions = Provider.of<AppVersionProvider>(context, listen: false);
     // The web version is always current: no force-update check.
     if (PlatformInfo.isWeb) {
-      if (mounted) setState(() => _versionCheckDone = true);
+      setState(() => _versionCheckDone = true);
+      versions.markDone();
       return;
     }
     try {
@@ -509,10 +540,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       final platform =
           defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
       if (!mounted) return;
-      await Provider.of<AppVersionProvider>(
-        context,
-        listen: false,
-      ).checkVersion(
+      await versions.checkVersion(
         currentVersion: info.version, // e.g. "1.2.0"
         platform: platform,
       );
@@ -520,7 +548,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
       // If PackageInfo or version check fails, don't block the user
       debugPrint('Version check skipped: $e');
     } finally {
-      if (mounted) setState(() => _versionCheckDone = true);
+      if (mounted) {
+        setState(() => _versionCheckDone = true);
+        versions.markDone();
+      }
     }
   }
 
@@ -613,7 +644,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
         if (_versionCheckedForUser != userId) {
           _versionCheckedForUser = userId;
           _versionCheckDone = false;
-          WidgetsBinding.instance.addPostFrameCallback((_) => _checkVersion());
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _checkVersion();
+          });
         }
         if (!_versionCheckDone || versionProvider.isLoading) {
           return _spinner(context);
