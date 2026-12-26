@@ -1079,9 +1079,10 @@ def section_currency():
         check(alias_owner("ks", rows, "xta") == "mmk" and alias_owner(" USD ", rows, "xta") == "usd"
               and alias_owner("ks", rows, "mmk") is None and alias_owner("zzz", rows, "xta") is None,
               "currency: alias_owner names another currency holding the word as alias or code")
-        check(switch_off_refusal("usd", rows) == "signup_currency", "currency: the sign-up currency is never switched off")
-        only = [{"code": "xta", "active": True, "aliases": []}, {"code": "mmk", "active": False, "aliases": []}]
-        check(switch_off_refusal("xta", only) == "last_active" and switch_off_refusal("mmk", only) is None,
+        check(switch_off_refusal("mmk", rows) == "signup_currency" and switch_off_refusal("usd", rows) is None,
+              "currency: the sign-up currency (kyat) is never switched off; dollars may be")
+        only = [{"code": "xta", "active": True, "aliases": []}, {"code": "usd", "active": False, "aliases": []}]
+        check(switch_off_refusal("xta", only) == "last_active" and switch_off_refusal("usd", only) is None,
               "currency: the last switched-on currency is never switched off")
 
         # ---- set up
@@ -1097,8 +1098,8 @@ def section_currency():
         r = c.get("/api/admin/currencies", headers=mh)
         items = r.json().get("items") if r.status_code == 200 else []
         mmk = next((i for i in items if i["code"] == "mmk"), {})
-        check(r.status_code == 200 and "ks" in mmk.get("aliases", []) and mmk.get("signup_default") is False
-              and next((i for i in items if i["code"] == "usd"), {}).get("signup_default") is True,
+        check(r.status_code == 200 and "ks" in mmk.get("aliases", []) and mmk.get("signup_default") is True
+              and next((i for i in items if i["code"] == "usd"), {}).get("signup_default") is False,
               "currency: a moderator reads the list with aliases and the sign-up flag", f"{r.status_code} {r.text[:200]}")
         check(c.get("/api/admin/currencies").status_code in (401, 403), "currency: the list needs an admin sign-in")
         body = {"code": "xta", "symbol": "T$", "name": "Test dollar", "decimals": 2}
@@ -1198,9 +1199,13 @@ def section_currency():
         check(len(_logs(admin_id, "currency_switched_off")) == 1 and _logs(admin_id, "currency_switched_off")[0]["details"] == "XTA"
               and _logs(admin_id, "currency_switched_off")[0]["target_user_id"] is None,
               "currency: switching off is logged without a person")
-        r = c.patch("/api/admin/currencies/usd", headers=ah, json={"active": False})
+        r = c.patch("/api/admin/currencies/mmk", headers=ah, json={"active": False})
         check(r.status_code == 409 and _code(r) == "signup_currency", "currency: the sign-up currency can't be switched off",
               f"{r.status_code} {r.text[:150]}")
+        r = c.patch("/api/admin/currencies/usd", headers=ah, json={"active": False})
+        back = c.patch("/api/admin/currencies/usd", headers=ah, json={"active": True})
+        check(r.status_code == 200 and r.json().get("active") is False and back.status_code == 200,
+              "currency: dollars can be switched off (and on again)", f"{r.status_code} {r.text[:150]} {back.status_code}")
         r = c.patch("/api/admin/currencies/xta", headers=sh, json={"active": True})
         check(r.status_code == 200 and r.json().get("active") is True and len(_logs(super_id, "currency_switched_on")) == 1,
               "currency: a super admin switches it back on (and the log is theirs)")

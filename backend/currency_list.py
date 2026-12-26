@@ -36,7 +36,7 @@ BUILT_IN: Tuple[CurrencyInfo, ...] = (
 )
 
 # The currency every new person starts with (registration); it can't be switched off in the admin editor.
-SIGNUP_CURRENCY = "usd"
+SIGNUP_CURRENCY = "mmk"
 
 _items: Tuple[CurrencyInfo, ...] = BUILT_IN  # the cache, in position order (tests set and restore it)
 _by_code: Dict[str, CurrencyInfo] = {i.code: i for i in BUILT_IN}
