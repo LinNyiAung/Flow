@@ -251,11 +251,11 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     }
   }
 
-  String? _validateDuplicateCategory(CategoryBudget candidate) {
+  String? _validateDuplicateCategory(CategoryBudget candidate, {int? excludeIndex}) {
     final localizations = AppLocalizations.of(context);
     // The same category, by id (names from an older server).
-    for (var existingCat in _categoryBudgets) {
-      if (sameBudgetLine(existingCat, candidate)) {
+    for (final (i, existingCat) in _categoryBudgets.indexed) {
+      if (i != excludeIndex && sameBudgetLine(existingCat, candidate)) {
         return localizations.categoryAlreadyExists;
       }
     }
@@ -287,7 +287,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
         currency: _selectedCurrency,
         title: AppLocalizations.of(context).editCategoryBudget,
         initialCategory: _categoryBudgets[index],
-        validateDuplicate: _validateDuplicateCategory,
+        validateDuplicate: (candidate) => _validateDuplicateCategory(candidate, excludeIndex: index),
         onSave: (categoryBudget) {
           setState(() {
             _categoryBudgets[index] = categoryBudget;
@@ -417,7 +417,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
         leading: IconButton(
           tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.maybePop(context),
         ),
         actions: [
           Padding(
@@ -973,6 +973,9 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   bool _isLoadingCategories = false;
   String? _amountError;
 
+  /// What is wrong with the chosen category, shown above Save.
+  String? _categoryError;
+
   @override
   void initState() {
     super.initState();
@@ -1017,24 +1020,16 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   void _submit() {
     final localizations = AppLocalizations.of(context);
 
-    if (_selectedMainCategory == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(localizations.validationMainCategoryRequired)),
-      );
-      return;
-    }
-
+    final noCategory = _selectedMainCategory == null;
     final amountText = _amountController.text;
     final amount = double.tryParse(amountText);
-    if (amountText.isEmpty) {
-      setState(() => _amountError = localizations.enterAmount);
-      return;
-    }
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError = localizations.enterValidAmount);
-      return;
-    }
-    setState(() => _amountError = null);
+    setState(() {
+      _categoryError = noCategory ? localizations.validationMainCategoryRequired : null;
+      _amountError = amountText.isEmpty
+          ? localizations.enterAmount
+          : (amount == null || amount <= 0 ? localizations.enterValidAmount : null);
+    });
+    if (noCategory || amount == null || amount <= 0) return;
 
     final candidate = CategoryBudget(
       // A main's id for a main-only line, else the sub's id.
@@ -1053,7 +1048,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     );
     final error = widget.validateDuplicate(candidate);
     if (error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      setState(() => _categoryError = error);
       return;
     }
 
@@ -1090,6 +1085,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
                   onTap: () {
                     setState(() {
                       _main = category;
+                      _categoryError = null;
                       _selectedSubCategory = null;
                       _selectedSubId = null;
                     });
@@ -1141,6 +1137,10 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
               if (_amountError != null) setState(() => _amountError = null);
             },
           ),
+          if (_categoryError != null) ...[
+            const SizedBox(height: 14),
+            Text(_categoryError!, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
+          ],
           const SizedBox(height: 18),
           SizedBox(
             width: double.infinity,
@@ -1166,6 +1166,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
       onTap: () => setState(() {
         _selectedSubCategory = choice?.$1;
         _selectedSubId = choice?.$2;
+        _categoryError = null;
       }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),

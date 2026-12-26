@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/models/feedback.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../providers/feedback_provider.dart';
 import '../../services/localization_service.dart';
@@ -10,7 +11,7 @@ class FeedbackScreen extends StatefulWidget {
   _FeedbackScreenState createState() => _FeedbackScreenState();
 }
 
-class _FeedbackScreenState extends State<FeedbackScreen> {
+class _FeedbackScreenState extends State<FeedbackScreen> with SaveGuard {
   final _formKey = GlobalKey<FormState>();
   final _messageController = TextEditingController();
   FeedbackCategory _selectedCategory = FeedbackCategory.general;
@@ -45,7 +46,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     }
   }
 
-  void _submitFeedback() async {
+  Future<void> _submitFeedback() async {
     final localizations = AppLocalizations.of(context);
     if (!_formKey.currentState!.validate()) return;
 
@@ -70,7 +71,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(localizations.feedbackSubmittedSuccess)),
       );
-      Navigator.pop(context);
+      closeForm();
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -85,12 +86,13 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final feedbackProvider = Provider.of<FeedbackProvider>(context);
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final messageLength = _messageController.text.trim().length;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(title: Text(localizations.sendFeedback)),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
@@ -244,8 +246,8 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
                 width: double.infinity,
                 height: 52,
                 child: FilledButton(
-                  onPressed: feedbackProvider.isLoading ? null : _submitFeedback,
-                  child: feedbackProvider.isLoading
+                  onPressed: isSaving ? null : () => guardSave(_submitFeedback),
+                  child: isSaving
                       ? const SizedBox(
                           height: 22,
                           width: 22,
@@ -257,6 +259,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

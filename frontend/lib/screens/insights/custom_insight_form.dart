@@ -6,6 +6,7 @@ import 'package:frontend/models/custom_insight.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/providers/custom_insight_provider.dart';
 import 'package:frontend/screens/insights/custom_insight_report_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/custom_insight_ranges.dart';
 import 'package:frontend/utils/custom_insight_text.dart';
@@ -14,6 +15,7 @@ import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
+import 'package:frontend/widgets/save_guard.dart';
 
 /// Opens a report.
 Future<void> openCustomInsightReport(BuildContext context, String reportId) {
@@ -79,14 +81,13 @@ class _CustomInsightForm extends StatefulWidget {
   State<_CustomInsightForm> createState() => _CustomInsightFormState();
 }
 
-class _CustomInsightFormState extends State<_CustomInsightForm> {
+class _CustomInsightFormState extends State<_CustomInsightForm> with SaveGuard {
   final TextEditingController _instruction = TextEditingController();
   late DateRangeChoice _range = quickRange(CustomQuickRange.last30Days, widget.today);
 
   /// The quick range chosen; null when the dates were picked by hand.
   CustomQuickRange? _quick = CustomQuickRange.last30Days;
   String? _preset;
-  bool _submitting = false;
   String? _error;
 
   DateTime get _today => widget.today;
@@ -134,15 +135,22 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
   }
 
   Future<void> _submit() async {
-    if (_submitting) return;
+    PlanLimitException? limit;
+    await guardSave(() async => limit = await _create());
+    if (limit != null && mounted) await showPlanLimitSheet(context, limit!);
+  }
+
+  /// Asks for the report and closes the form with it, or says here why there
+  /// is none; a plan limit is returned, for its own sheet.
+  Future<PlanLimitException?> _create() async {
     // The form is a modal sheet, so a SnackBar would sit behind its barrier:
     // the paused message goes in the form's own error line instead.
     final control = AppControlProvider.maybeOf(context, listen: false);
     if (control != null && control.isPaused('custom_reports')) {
       setState(() => _error = control.pausedMessage('custom_reports'));
-      return;
+      return null;
     }
-    if (_problem != null) return;
+    if (_problem != null) return null;
     final provider = context.read<CustomInsightProvider>();
     final text = _instruction.text.trim();
     final request = CustomInsightRequest(
@@ -152,25 +160,21 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
       // The server takes a preset or a question, never both.
       instruction: _preset == null && text.isNotEmpty ? text : null,
     );
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     final result = await provider.create(request);
-    if (!mounted) return;
+    if (!mounted) return null;
     if (result != null) {
-      Navigator.pop(context, result);
-      return;
+      closeForm(result);
+      return null;
     }
     final limit = provider.lastPlanLimit;
     final l = AppLocalizations.of(context);
     setState(() {
-      _submitting = false;
       _error = limit == null
           ? customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt)
           : null;
     });
-    if (limit != null) await showPlanLimitSheet(context, limit);
+    return limit;
   }
 
   @override
@@ -187,11 +191,13 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
         key: Key('custom-range-$key'),
         label: Text(label),
         selected: _quick == quick,
-        onSelected: usable && !_submitting ? (_) => _chooseQuick(quick) : null,
+        onSelected: usable && !isSaving ? (_) => _chooseQuick(quick) : null,
       );
     }
 
-    return SingleChildScrollView(
+    return FormGuard(
+      saving: isSaving,
+      child: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -210,7 +216,7 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
                 avatar: const Icon(Icons.date_range_rounded, size: 18),
                 label: Text(l.customRangePick),
                 selected: _quick == null,
-                onSelected: _submitting ? null : (_) => _pickRange(),
+                onSelected: isSaving ? null : (_) => _pickRange(),
               ),
             ],
           ),
@@ -233,7 +239,7 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
           TextField(
             key: const Key('custom-instruction-field'),
             controller: _instruction,
-            enabled: !_submitting,
+            enabled: !isSaving,
             minLines: 2,
             maxLines: 4,
             maxLength: customInstructionMaxLength,
@@ -263,7 +269,7 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
                   key: Key('custom-preset-$preset'),
                   label: Text(customPresetLabel(l, preset)),
                   selected: _preset == preset,
-                  onSelected: _submitting ? null : (_) => _togglePreset(preset),
+                  onSelected: isSaving ? null : (_) => _togglePreset(preset),
                 ),
             ],
           ),
@@ -282,13 +288,14 @@ class _CustomInsightFormState extends State<_CustomInsightForm> {
             featureKey: 'custom_reports',
             child: FilledButton(
               key: const Key('custom-insight-create'),
-              onPressed: _submitting || (problem != null && !paused) ? null : _submit,
-              child: _submitting
+              onPressed: isSaving || (problem != null && !paused) ? null : _submit,
+              child: isSaving
                   ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))
                   : Text(l.customInsightCreate),
             ),
           ),
         ],
+      ),
       ),
     );
   }
