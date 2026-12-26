@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
+import 'package:frontend/screens/transactions/image_input_screen.dart';
 import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/entry_rows.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
@@ -79,7 +84,14 @@ Set<String> _readSince(int from) => {
 final _figures = containsAll(['/api/transactions', '/api/dashboard/balance', '/api/accounts']);
 
 void main() {
-  setUp(startServer);
+  setUp(() {
+    startServer();
+    // The recorder and the permissions of the voice and photo pages.
+    for (final name in ['com.llfbandit.record/messages', 'flutter.baseflow.com/permissions/methods']) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(MethodChannel(name), (call) async => call.method == 'requestPermissions' ? {} : null);
+    }
+  });
   setUpAll(loadMyanmarFont);
 
   group('the first try had been stored: what was typed since is not lost', () {
@@ -249,6 +261,110 @@ void main() {
         await _wait(tester);
         final before = requests.length;
         await _leave(tester);
+        expect(_readSince(before), _figures);
+      });
+    }
+
+    // The review pages of what Ko Toe Pwar read. They have no question about
+    // changes: they just close.
+    final read = ExtractedTransactionData(
+      type: TransactionType.outflow,
+      mainCategory: 'Food',
+      subCategory: 'Lunch',
+      categoryId: 'c-lunch',
+      date: DateTime(2026, 11, 10),
+      amount: 4500,
+      currency: Currency.mmk,
+      confidence: 0.9,
+    );
+    for (final (name, page) in [
+      ('photo', ImageInputScreen(initialExtraction: read) as Widget),
+      (
+        'voice',
+        // Its microphone never stops moving.
+        TickerMode(
+          enabled: false,
+          child: VoiceInputScreen(
+            initialExtraction: MultipleExtractedTransactions(transactions: [read], totalCount: 1, overallConfidence: 0.9),
+          ),
+        )
+      ),
+    ]) {
+      for (final byArrow in [true, false]) {
+        Future<void> close(WidgetTester tester) async {
+          if (byArrow) {
+            await tester.tap(find.byTooltip(en.goBack));
+          } else {
+            await tester.binding.handlePopRoute();
+          }
+          await tester.pumpAndSettle();
+        }
+
+        testWidgets('the $name page answers that it may be stored (${byArrow ? 'arrow' : 'phone back'})',
+            (tester) async {
+          await openScreen(tester, page);
+          saveAnswers.add(lost);
+          await _tap(tester, find.text(en.saveTransactionButton));
+          expect(find.text(en.saveMaybeStored), findsOneWidget);
+          await close(tester);
+          expect(find.text(en.discardChanges), findsNothing);
+          expect(closedWith, maybeStoredResult);
+        });
+
+        testWidgets('the $name page left without a try answers nothing (${byArrow ? 'arrow' : 'phone back'})',
+            (tester) async {
+          await openScreen(tester, page);
+          await close(tester);
+          expect(closedWith, isNull);
+        });
+      }
+    }
+
+    for (final (name, type, option, icon) in [
+      ('voice', VoiceInputScreen, en.voiceInput, Icons.mic_rounded),
+      ('photo', ImageInputScreen, en.scanReceipt, Icons.document_scanner_rounded),
+    ]) {
+      /// Opens the page. The voice page never settles: its microphone moves.
+      Future<void> openPage(WidgetTester tester, Finder what) async {
+        await tester.ensureVisible(what);
+        await tester.pumpAndSettle();
+        await tester.tap(what);
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      /// The page closes as one that was left after a try without an answer.
+      Future<void> leaveUnanswered(WidgetTester tester) async {
+        expect(find.byType(type), findsOneWidget);
+        Navigator.of(tester.element(find.byType(type))).pop(maybeStoredResult);
+        await tester.pumpAndSettle();
+        expect(find.byType(type), findsNothing);
+      }
+
+      for (final (from, screen) in [
+        ('the entries list', const TransactionsListScreen() as Widget),
+        ('Home', const HomeScreen()),
+      ]) {
+        testWidgets('the $name page: $from reads its figures again', (tester) async {
+          await openScreen(tester, screen);
+          await _tap(tester, find.byType(FloatingActionButton).last);
+          await openPage(tester, find.text(option));
+          final before = requests.length;
+          await leaveUnanswered(tester);
+          expect(_readSince(before), _figures);
+          expect(find.text(en.transactionAdded), findsNothing);
+        });
+      }
+
+      testWidgets('the $name page from the new entry form: the form stays and passes it on', (tester) async {
+        await openFrom(tester, const TransactionsListScreen(), en.manualEntry);
+        await openPage(tester, find.descendant(of: find.byType(AppBar), matching: find.byIcon(icon)).last);
+        await leaveUnanswered(tester);
+        expect(find.byType(AddTransactionScreen), findsOneWidget);
+        final before = requests.length;
+        await _leave(tester);
+        expect(find.byType(AddTransactionScreen), findsNothing);
         expect(_readSince(before), _figures);
       });
     }

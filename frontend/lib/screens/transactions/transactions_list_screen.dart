@@ -395,6 +395,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     _refreshData();
                     _showAddedSnackBar();
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               _buildAiOptionRow(
@@ -413,6 +414,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     _refreshData();
                     _showAddedSnackBar();
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
             ],

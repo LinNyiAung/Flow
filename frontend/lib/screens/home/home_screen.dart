@@ -1785,6 +1785,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     _refreshData();
                     _showSuccessSnackBar(localizations.transactionAdded);
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               SizedBox(height: responsive.sp12),
@@ -1805,6 +1806,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     _refreshData();
                     _showSuccessSnackBar(localizations.transactionAdded);
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               SizedBox(height: responsive.sp12),

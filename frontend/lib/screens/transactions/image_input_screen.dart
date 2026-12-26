@@ -271,6 +271,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       accounts?.load();
       closeAlreadySaved(true);
     } else {
+      if (transactionProvider.writeOutcomeUnknown) noteMaybeStored();
       final localizations = AppLocalizations.of(context);
       setState(() => _error = transactionProvider.writeError ?? localizations.failedToSaveTransactionFallback);
     }
@@ -345,12 +346,13 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
 
     return FormGuard(
       saving: isSaving,
+      leaveResult: leaveResult,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(
           tooltip: localizations.goBack,
           icon: Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.maybePop(context),
         ),
         title: Text(localizations.imageInputTitle, style: TextStyle(fontSize: 18)),
       ),

@@ -364,14 +364,14 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     // The entries go to the book the chip shows (R20).
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => VoiceInputScreen(book: book)));
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   Future<void> _goScan() async {
     if (isSaving || showIfPaused(context, 'receipts')) return;
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => ImageInputScreen(book: book)));
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   /// Whether the entry can become several: not a draft (it is one of a list
