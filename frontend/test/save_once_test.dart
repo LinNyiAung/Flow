@@ -920,6 +920,7 @@ void main() {
     late double holds;
     late Map<String, double> stored;
     late bool lose;
+    double? listed;
 
     http.Response goal() => _json({..._goalJson(), 'current_amount': holds});
 
@@ -928,7 +929,12 @@ void main() {
       holds = 500;
       stored = {};
       lose = false;
+      listed = null;
       ApiService.httpClientOverride = MockClient((request) async {
+        if (request.url.path == '/api/goals') {
+          await _held?.$2.future;
+          return _json([{..._goalJson(), 'current_amount': listed ?? holds}]);
+        }
         if (request.url.path != '/api/goals/g1/contribute') {
           return request.url.path == '/api/goals/g1' ? goal() : _json({});
         }
@@ -975,6 +981,19 @@ void main() {
       expect(holds, 600);
     });
 
+    test('nor does an older read that answers last', () async {
+      final slow = Completer<void>();
+      _held = ('GET /api/goals', slow);
+      final older = goals.fetchGoals();
+      final asItWas = holds;
+      await send(100, shown: 500, lost: true);
+      await goals.getGoal('g1');
+      listed = asItWas;
+      slow.complete();
+      await older;
+      await send(100, shown: 500);
+      expect(holds, 600);
+    });
     test('another contribution that was answered does not make a lost one new', () async {
       await send(50, shown: 500, lost: true);
       await send(60, shown: 500, lost: true);
