@@ -250,6 +250,8 @@ class AppLocalizations {
       'dateRangeFilterLabel': 'Date Range:',
       'selectDateRangeButton': 'Select Date Range',
       'loadingMoreIndicator': 'Loading more...',
+      'loadingFigures': 'Loading',
+      'homeLoadFailed': 'Your figures could not be loaded. Pull down to try again.',
       'emptyStateTitle': 'No transactions found',
       'emptyStateSubtitle': 'Try adjusting your filters or adding a transaction.',
       'clearAllFiltersButton': 'Clear All Filters',
@@ -1687,6 +1689,8 @@ class AppLocalizations {
       'dateRangeFilterLabel': 'ရက်စွဲ အပိုင်းအခြား:',
       'selectDateRangeButton': 'ရက်စွဲ အပိုင်းအခြားကို ရွေးပါ',
       'loadingMoreIndicator': 'ထပ်မံ တင်နေသည်...',
+      'loadingFigures': 'တင်နေသည်',
+      'homeLoadFailed': 'သင်၏ ငွေစာရင်းများကို တင်၍ မရပါ။ အောက်သို့ ဆွဲချပြီး ထပ်ကြိုးစားကြည့်ပါ။',
       'emptyStateTitle': 'ငွေစာရင်းသွင်းမှု မတွေ့ရှိပါ',
       'emptyStateSubtitle': 'သင်၏ စစ်ထုတ်မှုများကို ပြင်ဆင်ပါ သို့မဟုတ် ငွေစာရင်းသွင်းမှု ထည့်သွင်းကြည့်ပါ',
       'clearAllFiltersButton': 'စစ်ထုတ်မှုများ အားလုံး ရှင်းလင်းရန်',
@@ -3125,6 +3129,8 @@ class AppLocalizations {
   String get dateRangeFilterLabel => translate('dateRangeFilterLabel');
   String get selectDateRangeButton => translate('selectDateRangeButton');
   String get loadingMoreIndicator => translate('loadingMoreIndicator');
+  String get loadingFigures => translate('loadingFigures');
+  String get homeLoadFailed => translate('homeLoadFailed');
   String get emptyStateTitle => translate('emptyStateTitle');
   String get emptyStateSubtitle => translate('emptyStateSubtitle');
   String get clearAllFiltersButton => translate('clearAllFiltersButton');

@@ -8,6 +8,7 @@ import '../services/localization_service.dart';
 import '../services/responsive_helper.dart';
 import '../utils/date_locale.dart';
 import '../utils/spending_pace.dart';
+import 'amount_placeholder.dart';
 
 
 /// Home's "Spending pace" card: last-7-days spending as 7 bars, one currency
@@ -20,6 +21,8 @@ class SpendingPaceCard extends StatefulWidget {
     required this.defaultCurrency,
     this.today,
     this.onSeeTransactions,
+    this.loading = false,
+    this.failed = false,
   });
 
   /// The last 7 days' outflows (other transactions are ignored).
@@ -31,6 +34,11 @@ class SpendingPaceCard extends StatefulWidget {
 
   /// Opens the transactions for [day] in [currency]; no link when null.
   final void Function(DateTime day, Currency currency)? onSeeTransactions;
+
+  /// [outflows] is not there yet, or could not be read: the card doesn't say
+  /// what was spent then.
+  final bool loading;
+  final bool failed;
 
   @override
   State<SpendingPaceCard> createState() => _SpendingPaceCardState();
@@ -75,9 +83,15 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
     final totals = pace.totalsFor(currency);
     final maxTotal = totals.fold<double>(0, (max, v) => v > max ? v : max);
 
+    final known = !widget.loading && !widget.failed;
     String amountText(double total) => total > 0
         ? formatMoney(total, currency)
         : localizations.nothingSpent;
+    final dayStyle = TextStyle(
+      fontSize: responsive.fs14,
+      fontWeight: FontWeight.w600,
+      color: scheme.onSurface,
+    );
 
     final selectedDay = pace.days[_selected];
     final selectedTotal = totals[_selected];
@@ -131,14 +145,13 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: responsive.sp8,
               children: [
-                Text(
-                  '${_dayLabel(context, selectedDay, _selected == _today)} · ${amountText(selectedTotal)}',
-                  style: TextStyle(
-                    fontSize: responsive.fs14,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
+                if (widget.loading)
+                  AmountPlaceholder(style: dayStyle, sample: '000,000,000', spoken: true)
+                else
+                  Text(
+                    '${_dayLabel(context, selectedDay, _selected == _today)} · ${known ? amountText(selectedTotal) : unknownAmount}',
+                    style: dayStyle,
                   ),
-                ),
                 if (selectedTotal > 0 && widget.onSeeTransactions != null)
                   TextButton(
                     onPressed: () => widget.onSeeTransactions!(selectedDay, currency),
@@ -173,7 +186,8 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
                             container: true,
                             button: true,
                             selected: isSelected,
-                            label: '${_dayLabel(context, pace.days[i], i == _today)}, ${amountText(totals[i])}',
+                            label: '${_dayLabel(context, pace.days[i], i == _today)}'
+                                '${known ? ', ${amountText(totals[i])}' : ''}',
                             onTap: () => _select(i),
                             child: Padding(
                               padding: EdgeInsets.symmetric(

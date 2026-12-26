@@ -12,11 +12,15 @@ class TransactionProvider with ChangeNotifier {
   // The server may have more entries than [_transactions]: the last fetch
   // filled its limit.
   bool _moreOnServer = false;
+  bool _listFailed = false;
   // Every outflow from the last 7 days, for Home's Spending pace card (the
   // recent list above is capped, so it can miss days in a busy week).
   List<Transaction> _weekOutflows = [];
+  bool _weekKnown = false;
+  bool _weekFailed = false;
   int _weekRequestId = 0;
   Balance? _balance;
+  bool _balanceFailed = false;
   bool _isLoading = false;
   String? _error;
 
@@ -33,8 +37,25 @@ class TransactionProvider with ChangeNotifier {
   String? _writeErrorCode;
 
   List<Transaction> get transactions => _transactions;
+
+  /// The last read of [transactions] failed: an empty list says nothing then.
+  bool get listFailed => _listFailed;
+
   List<Transaction> get weekOutflows => _weekOutflows;
+
+  /// Whether [weekOutflows] was ever read; until then it is empty without
+  /// saying that nothing was spent.
+  bool get weekKnown => _weekKnown;
+
+  /// The last read of [weekOutflows] failed, with nothing read before.
+  bool get weekFailed => _weekFailed && !weekKnown;
+
+  /// Null until it was read (that is not zero).
   Balance? get balance => _balance;
+
+  /// The last read of [balance] failed, with nothing read before.
+  bool get balanceFailed => _balanceFailed && balance == null;
+
   bool get isLoading => _isLoading;
   String? get error => _error;
   String? get writeError => _writeError;
@@ -48,8 +69,12 @@ class TransactionProvider with ChangeNotifier {
     _generation++;
     _transactions = [];
     _moreOnServer = false;
+    _listFailed = false;
     _weekOutflows = [];
+    _weekKnown = false;
+    _weekFailed = false;
     _balance = null;
+    _balanceFailed = false;
     _isLoading = false;
     _error = null;
     _writeError = null;
@@ -305,9 +330,11 @@ Future<bool> updateTransaction({
     if (gen != _generation) return;
     _transactions = result;
     _moreOnServer = result.length >= nonNullableLimit;
+    _listFailed = false;
     _setLoading(false);
   } catch (e) {
     if (gen != _generation) return;
+    _listFailed = true;
     _setError(e.toString().replaceAll('Exception: ', ''));
     _setLoading(false);
   }
@@ -319,6 +346,7 @@ Future<bool> updateTransaction({
   Future<void> fetchWeekSpending({DateTime? today}) async {
     final gen = _generation;
     final requestId = ++_weekRequestId;
+    _weekFailed = false; // loading again
     final now = today ?? DateTime.now();
     try {
       final result = await ApiService.getTransactions(
@@ -330,9 +358,13 @@ Future<bool> updateTransaction({
       if (gen != _generation || requestId != _weekRequestId) return;
       // A move between accounts is not spending.
       _weekOutflows = result.where((t) => !t.isMove).toList();
+      _weekKnown = true;
       notifyListeners();
     } catch (e) {
       debugPrint("Error fetching week spending: $e");
+      if (gen != _generation || requestId != _weekRequestId) return;
+      _weekFailed = true;
+      notifyListeners();
     }
   }
 
@@ -350,6 +382,7 @@ Future<bool> updateTransaction({
 Future<void> fetchBalance({Currency? currency}) async {
   final gen = _generation;
   final requestId = ++_balanceRequestId;
+  _balanceFailed = false; // loading again
   try {
     final result = await ApiService.getBalance(currency: currency);
     if (gen != _generation || requestId != _balanceRequestId) return;
@@ -357,6 +390,9 @@ Future<void> fetchBalance({Currency? currency}) async {
     notifyListeners();
   } catch (e) {
     debugPrint("Error fetching balance: $e");
+    if (gen != _generation || requestId != _balanceRequestId) return;
+    _balanceFailed = true;
+    notifyListeners();
   }
 }
 

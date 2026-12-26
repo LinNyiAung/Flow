@@ -28,6 +28,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/category_names.dart';
+import 'package:frontend/widgets/amount_placeholder.dart';
 import 'package:frontend/widgets/announcement_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -318,6 +319,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                   padding: responsive.padding(horizontal: 16),
                   child: SpendingPaceCard(
                     outflows: transactionProvider.weekOutflows,
+                    loading: !transactionProvider.weekKnown && !transactionProvider.weekFailed,
+                    failed: transactionProvider.weekFailed,
                     defaultCurrency: bookCurrency(context),
                     onSeeTransactions: _openDayTransactions,
                   ),
@@ -371,6 +374,21 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                   child: Container(
                     height: 200, // Placeholder height
                     child: Center(child: CircularProgressIndicator()),
+                  ),
+                )
+              else if (transactionProvider.transactions.isEmpty &&
+                  transactionProvider.listFailed) // Not known whether it is empty
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: responsive.padding(horizontal: 24, vertical: 8),
+                    child: Text(
+                      localizations.homeLoadFailed,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontSize: responsive.fs14,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 )
               else if (transactionProvider
@@ -545,18 +563,21 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     final scheme = Theme.of(context).colorScheme;
     final balance = transactionProvider.balance;
     final currency = balance?.currency ?? bookCurrency(context);
-    final available = balance?.availableBalance ?? 0.0;
-    final total = balance?.balance ?? 0.0;
-    final allocated = balance?.allocatedToGoals ?? 0.0;
-    final inflow = balance?.totalInflow ?? 0.0;
-    final outflow = balance?.totalOutflow ?? 0.0;
+    // Without a balance the figures are not zero: they are still loading, or
+    // could not be loaded.
+    final loading = balance == null && !transactionProvider.balanceFailed;
+    String figure(double? amount) => amount == null ? unknownAmount : formatMoney(amount, currency);
 
     final localizations = AppLocalizations.of(context);
-    final totalText = localizations.amountTotal
-        .replaceAll('{amount}', formatMoney(total, currency));
-    final supporting = allocated > 0
-        ? '${localizations.amountSetAsideForGoals.replaceAll('{amount}', formatMoney(allocated, currency))} · $totalText'
-        : totalText;
+    final String supporting;
+    if (balance == null) {
+      supporting = localizations.homeLoadFailed;
+    } else {
+      final totalText = localizations.amountTotal.replaceAll('{amount}', figure(balance.balance));
+      supporting = balance.allocatedToGoals > 0
+          ? '${localizations.amountSetAsideForGoals.replaceAll('{amount}', figure(balance.allocatedToGoals))} · $totalText'
+          : totalText;
+    }
 
     // In the personal book the balance opens the accounts it is made of.
     final opensAccounts = !showsFamilyBook(context);
@@ -569,7 +590,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
             }
           : null,
       label: localizations.availableToSpend,
-      value: formatMoney(available, currency),
+      loading: loading,
+      value: figure(balance?.availableBalance),
       supporting: supporting,
       labelTrailing: Container(
         padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -623,13 +645,15 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         StatTile(
           icon: Icons.arrow_upward_rounded,
           label: AppLocalizations.of(context).inflow,
-          value: formatMoney(inflow, currency),
+          loading: loading,
+          value: figure(balance?.totalInflow),
           iconColor: scheme.primary,
         ),
         StatTile(
           icon: Icons.arrow_downward_rounded,
           label: AppLocalizations.of(context).outflow,
-          value: formatMoney(outflow, currency),
+          loading: loading,
+          value: figure(balance?.totalOutflow),
           iconColor: scheme.error,
         ),
       ],

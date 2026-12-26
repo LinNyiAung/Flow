@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/amount_placeholder.dart';
 
 /// A small stat box nested inside a [HeroCard] — e.g. Inflow / Outflow.
 /// Uses the app's surface colour so it reads as a lighter well inside the
@@ -12,6 +13,7 @@ class StatTile extends StatelessWidget {
     required this.value,
     this.iconColor,
     this.stacked = false,
+    this.loading = false,
   });
 
   final IconData icon;
@@ -24,10 +26,14 @@ class StatTile extends StatelessWidget {
   /// (Myanmar labels would otherwise be cut off).
   final bool stacked;
 
+  /// The figure is not there yet: a soft bar in place of [value].
+  final bool loading;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final labelStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
+    final valueStyle = AppTheme.money(17, weight: FontWeight.w700, color: scheme.onSurface);
     final iconWidget = Icon(icon, size: 18, color: iconColor ?? scheme.primary);
     return Container(
       padding: EdgeInsets.symmetric(horizontal: stacked ? 10 : 14, vertical: 12),
@@ -63,7 +69,7 @@ class StatTile extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: AlignmentDirectional.centerStart,
-            child: Text(value, maxLines: 1, style: AppTheme.money(17, weight: FontWeight.w700, color: scheme.onSurface)),
+            child: loading ? AmountPlaceholder(style: valueStyle) : Text(value, maxLines: 1, style: valueStyle),
           ),
         ],
       ),
