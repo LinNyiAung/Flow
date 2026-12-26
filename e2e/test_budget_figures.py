@@ -117,9 +117,14 @@ def _line(resp, category_key):
 def _som(book):
     """The first of the month on the book's own calendar (the server decides active/upcoming on the book's day, which
     near a month boundary is not the test machine's day)."""
+    return _today(book).replace(day=1)
+
+
+def _today(book):
+    """Today on the book's own calendar (see _som)."""
     from tz_utils import local_today, zone_for
     rows = db.sql("SELECT u.timezone FROM books b JOIN users u ON u.id = b.person_id WHERE b.id = %s", book)
-    return local_today(zone_for(rows[0]["timezone"] if rows else None)).replace(day=1)
+    return local_today(zone_for(rows[0]["timezone"] if rows else None))
 
 
 def _create(c, u, lines, total, name="Figures", currency="usd"):
@@ -1092,7 +1097,37 @@ def section_migration_drop():
         _cleanup(made)
 
 
-SECTIONS = {"read_figures": section_read_figures, "alerts": section_alerts, "no_recount": section_no_recount,
+# ------------------------------------------------------------------------------------------------- started_notice
+def section_started_notice():
+    """Creating a running budget says what kind it is, as a sentence, in the person's language."""
+    c, made = httpx.Client(base_url=BASE, timeout=60), []
+    MY = {"weekly": "အပတ်စဉ်ဘတ်ဂျက်", "monthly": "လစဉ်ဘတ်ဂျက်", "yearly": "နှစ်စဉ်ဘတ်ဂျက်", "custom": "ဘတ်ဂျက်"}
+    try:
+        u = _person(c, made, "Started")
+        som = _som(u["book"])
+        today = _today(u["book"])
+        for lang in ("en", "my"):
+            db.sql("UPDATE users SET language = %s WHERE id = %s", lang, u["id"])
+            for period in MY:
+                name = f"B-{lang}-{period}"
+                body = {"name": name, "period": period, "currency": "usd", "total_budget": 200,
+                        "start_date": (som if period in ("monthly", "yearly") else today).isoformat(),
+                        "category_budgets": [{"category_id": _cat(FOOD)["id"], "allocated_amount": 200}]}
+                if period == "custom":
+                    body["end_date"] = (today + timedelta(days=3)).isoformat()
+                r = c.post("/api/budgets", headers=u["h"], json=body)
+                got = [x["message"] for x in db.sql(
+                    "SELECT message FROM notifications WHERE user_id = %s AND type = 'budget_started' AND budget_id = %s",
+                    u["id"], r.json().get("id"))] if r.status_code == 200 else [r.text[:200]]
+                kind = "" if period == "custom" else f" {period}"
+                want = (f"Your '{name}'{kind} budget has started. Total budget: $200.00" if lang == "en"
+                        else f"'{name}' {MY[period]} စတင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- $200.00")
+                check(got == [want], f"started_notice: a {period} budget in {lang}", got)
+    finally:
+        _cleanup(made)
+
+
+SECTIONS = {"read_figures": section_read_figures, "started_notice": section_started_notice, "alerts": section_alerts, "no_recount": section_no_recount,
             "migration_drop": section_migration_drop}
 
 

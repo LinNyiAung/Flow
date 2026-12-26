@@ -51,7 +51,10 @@ NOTIFICATION_TRANSLATIONS = {
         "budget_now_active_title": "Budget Now Active! 🚀",
         "budget_now_active_msg": "Your '{budget_name}' budget is now active! Total budget: {amount}",
         "budget_started_title": "New Budget Started 🚀",
-        "budget_started_msg": "Your '{budget_name}' budget for {period} has started. Total budget: {amount}",
+        "budget_started_msg": "Your '{budget_name}' budget has started. Total budget: {amount}",  # custom dates
+        "budget_started_weekly_msg": "Your '{budget_name}' weekly budget has started. Total budget: {amount}",
+        "budget_started_monthly_msg": "Your '{budget_name}' monthly budget has started. Total budget: {amount}",
+        "budget_started_yearly_msg": "Your '{budget_name}' yearly budget has started. Total budget: {amount}",
         "budget_auto_created_title": "Budget Auto-Created 🔄",
         "budget_auto_created_msg_ai": "Your '{budget_name}' budget has ended. Ko Toe Pwar created a new budget for the next period, tuned to your spending.",
         "budget_auto_created_msg": "Your '{budget_name}' budget has ended. A new budget for the next period has been created based on your previous budget.",
@@ -235,7 +238,10 @@ NOTIFICATION_TRANSLATIONS = {
         "budget_now_active_title": "ဘတ်ဂျက် စတင်အသက်ဝင်ပါပြီ! 🚀",
         "budget_now_active_msg": "'{budget_name}' ဘတ်ဂျက်ကို ယခုစတင်အသုံးပြုနိုင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- {amount}",
         "budget_started_title": "ဘတ်ဂျက်အသစ် စတင်ပါပြီ 🚀",
-        "budget_started_msg": "{period} အတွက် '{budget_name}' ဘတ်ဂျက် စတင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- {amount}",
+        "budget_started_msg": "'{budget_name}' ဘတ်ဂျက် စတင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- {amount}",
+        "budget_started_weekly_msg": "'{budget_name}' အပတ်စဉ်ဘတ်ဂျက် စတင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- {amount}",
+        "budget_started_monthly_msg": "'{budget_name}' လစဉ်ဘတ်ဂျက် စတင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- {amount}",
+        "budget_started_yearly_msg": "'{budget_name}' နှစ်စဉ်ဘတ်ဂျက် စတင်ပါပြီ။ စုစုပေါင်းဘတ်ဂျက်- {amount}",
         "budget_auto_created_title": "ဘတ်ဂျက်အသစ် အလိုအလျောက်ဖန်တီးပြီး 🔄",
         "budget_auto_created_msg_ai": "'{budget_name}' ဘတ်ဂျက်ကာလ ကုန်ဆုံးသွားပါပြီ။ ကိုတိုးပွားက သင့်သုံးစွဲမှုနှင့် ကိုက်ညီအောင် ချိန်ညှိ၍ နောက်ကာလအတွက် ဘတ်ဂျက်အသစ်တစ်ခုကို ဖန်တီးပေးထားပါသည်။",
         "budget_auto_created_msg": "'{budget_name}' ဘတ်ဂျက်ကာလ ကုန်ဆုံးသွားပါပြီ။ ယခင်အသုံးစရိတ်များအပေါ် အခြေခံ၍ နောက်ကာလအတွက် ဘတ်ဂျက်အသစ်တစ်ခုကို အလိုအလျောက် ဖန်တီးပေးထားပါသည်။",
@@ -889,11 +895,12 @@ async def notify_budget_now_active_once(budget: Dict) -> bool:
     return True
 
 async def notify_budget_started(book_id: str, budget_id: str, budget_name: str, total_budget: float, period: str):
-    """Notify when a new budget is created and started"""
+    """Notify when a new budget is created and started. `period`: the budget's own (weekly, monthly, yearly, custom)."""
     currency = await budgets_db.budget_currency(budget_id) or "usd"
+    message_key = f"budget_started_{period}_msg" if period in ("weekly", "monthly", "yearly") else "budget_started_msg"
     await create_notification_from_key(
-        book_id, "budget_started", "budget_started_title", "budget_started_msg",
-        subject={"budget_id": budget_id}, notice_label=budget_name, currency=currency, budget_name=budget_name, period=period,
+        book_id, "budget_started", "budget_started_title", message_key,
+        subject={"budget_id": budget_id}, notice_label=budget_name, currency=currency, budget_name=budget_name,
         amount=currency_list.format_amount(total_budget, currency),
     )
 
