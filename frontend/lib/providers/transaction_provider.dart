@@ -169,9 +169,11 @@ Future<bool> updateTransaction({
   BuildContext? context,
   List<String>? forWhom,
   String? accountId,
+  BookMode? bookOverride,
 }) async {
   _setLoading(true);
   _setWriteError(null);
+  final otherBook = bookOverride != null && bookOverride != ApiService.bookMode;
 
   try {
     final updatedTransaction = await ApiService.updateTransaction(
@@ -186,11 +188,13 @@ Future<bool> updateTransaction({
       currency: currency,  // NEW
       forWhom: forWhom,
       accountId: accountId,
+      bookOverride: bookOverride,
     );
 
-    // One that wasn't listed joins only if it is newer than the oldest here.
+    // One that wasn't listed joins only if it is newer than the oldest here;
+    // one of the other book never does.
     final listed = _transactions.any((t) => t.id == transactionId);
-    if (listed || (_transactions.isNotEmpty && _newestFirst(updatedTransaction, _transactions.last) < 0)) {
+    if (listed || (!otherBook && _transactions.isNotEmpty && _newestFirst(updatedTransaction, _transactions.last) < 0)) {
       _place(updatedTransaction);
     }
 
@@ -208,12 +212,12 @@ Future<bool> updateTransaction({
 }
 
   // Delete a transaction - UPDATED with context parameter
-  Future<bool> deleteTransaction(String transactionId, {BuildContext? context}) async {
+  Future<bool> deleteTransaction(String transactionId, {BuildContext? context, BookMode? bookOverride}) async {
     _setLoading(true);
     _setWriteError(null);
 
     try {
-      await ApiService.deleteTransaction(transactionId);
+      await ApiService.deleteTransaction(transactionId, bookOverride: bookOverride);
       _transactions.removeWhere((t) => t.id == transactionId);
       await Future.wait([fetchBalance(), fetchWeekSpending()]);
       

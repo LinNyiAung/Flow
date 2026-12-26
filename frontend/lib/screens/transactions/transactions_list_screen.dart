@@ -906,16 +906,6 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   }
 
   void _navigateToEditTransaction(Transaction transaction) async {
-    final result = await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => EditTransactionScreen(transaction: transaction, siblings: _transactions),
-      ),
-    );
-
-    if (result == true || result == 'deleted' || result == MoveDetailView.undoneResult ||
-        result == EditTransactionScreen.changedResult) {
-      _refreshData();
-    }
+    if (await EditTransactionScreen.open(context, transaction, siblings: _transactions)) _refreshData();
   }
 }

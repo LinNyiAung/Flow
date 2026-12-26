@@ -131,6 +131,7 @@ class _RecordingUpdates extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) async {
     calls++;
     main = mainCategory;

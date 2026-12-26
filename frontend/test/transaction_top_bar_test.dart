@@ -34,6 +34,7 @@ class _FakeTransactions extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) async {
     updates.add(amount ?? -1);
     return true;
@@ -61,6 +62,7 @@ class _RejectingTransactions extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) async =>
       false;
 }
@@ -85,6 +87,7 @@ class _SlowTransactions extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) {
     calls++;
     return pending.future;

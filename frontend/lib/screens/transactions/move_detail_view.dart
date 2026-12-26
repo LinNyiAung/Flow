@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -23,7 +24,7 @@ import 'package:provider/provider.dart';
 /// which removes both legs; the screen then closes with [undoneResult]. A
 /// family bill's payment (`family_payment`) is undone by deleting the bill.
 class MoveDetailView extends StatefulWidget {
-  const MoveDetailView({super.key, required this.transaction, this.siblings = const []});
+  const MoveDetailView({super.key, required this.transaction, this.siblings = const [], this.book});
 
   static const Key undoKey = ValueKey('move-undo');
   static const Key undoConfirmKey = ValueKey('move-undo-confirm');
@@ -35,6 +36,9 @@ class MoveDetailView extends StatefulWidget {
 
   final Transaction transaction;
   final List<Transaction> siblings;
+
+  /// The leg's book when it may not be the app's current one; null: that one.
+  final BookMode? book;
 
   @override
   State<MoveDetailView> createState() => _MoveDetailViewState();
@@ -86,7 +90,7 @@ class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final t = widget.transaction;
-    final familyBook = showsFamilyBook(context);
+    final familyBook = widget.book == null ? showsFamilyBook(context) : widget.book == BookMode.family;
     final family = Provider.of<FamilyProvider?>(context);
     final mine = madeMove(t, familyBook: familyBook, family: family);
     final payment = t.moveKind == 'family_payment';

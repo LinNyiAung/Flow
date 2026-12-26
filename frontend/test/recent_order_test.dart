@@ -72,9 +72,10 @@ void main() {
         isTrue);
   }
 
-  Future<void> move(String id, String date) async {
+  Future<void> move(String id, String date, {BookMode? book}) async {
     answer = _entry(id, date);
-    expect(await provider.updateTransaction(transactionId: id, date: DateTime.parse(date)), isTrue);
+    expect(
+        await provider.updateTransaction(transactionId: id, date: DateTime.parse(date), bookOverride: book), isTrue);
   }
 
   test('a new entry goes where its date puts it', () async {
@@ -107,6 +108,7 @@ void main() {
 
   test('an entry of the other book never joins', () async {
     await add('f', '2026-12-26T12:00:00', book: BookMode.family);
+    await move('g', '2026-12-26T12:00:00', book: BookMode.family);
     expect(ids(), ['c', 'b', 'a']);
   });
 }

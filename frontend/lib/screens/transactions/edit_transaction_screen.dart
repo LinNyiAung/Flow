@@ -4,6 +4,7 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -51,7 +52,29 @@ class EditTransactionScreen extends StatefulWidget {
   /// among them (for its "From → To").
   final List<Transaction> siblings;
 
-  EditTransactionScreen({required this.transaction, this.siblings = const []});
+  /// The entry's book when it may not be the app's current one (an account's
+  /// history is the person's own in Family mode too); null: the current one.
+  final BookMode? book;
+
+  EditTransactionScreen({required this.transaction, this.siblings = const [], this.book});
+
+  /// Opens [transaction] (an entry, or a leg of a move). True when it was
+  /// changed there (edited, deleted, undone, or changed meanwhile elsewhere):
+  /// the caller reads its list again.
+  static Future<bool> open(
+    BuildContext context,
+    Transaction transaction, {
+    List<Transaction> siblings = const [],
+    BookMode? book,
+  }) async {
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EditTransactionScreen(transaction: transaction, siblings: siblings, book: book),
+      ),
+    );
+    return result == true || result == 'deleted' || result == MoveDetailView.undoneResult || result == changedResult;
+  }
 
   @override
   _EditTransactionScreenState createState() => _EditTransactionScreenState();
@@ -545,7 +568,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final repeatId = widget.transaction.repeatId;
     if (repeatId == null) return null;
     try {
-      final repeat = await ApiService.getRepeat(repeatId);
+      final repeat = await ApiService.getRepeat(repeatId, bookOverride: widget.book);
       if (mounted) setState(() => _repeat = repeat);
       return repeat;
     } catch (e) {
@@ -561,12 +584,21 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
   }
 
+  /// Whether the entry is the family book's.
+  bool _inFamilyBook({bool listen = true}) =>
+      widget.book == null ? showsFamilyBook(context, listen: listen) : widget.book == BookMode.family;
+
+  /// Whether the entry's book is the one the app shows: a repeat opens only
+  /// then (its screen works on the app's book).
+  bool _inShownBook({bool listen = true}) =>
+      _inFamilyBook(listen: listen) == showsFamilyBook(context, listen: listen);
+
   /// The account the entry opens on. Personal book: its account. Family book:
   /// the payer's own account when I paid it (the response's `account_id` is the
   /// wallet; sending it back would drop the payment), else the family wallet.
   String? _openingAccountId() {
     final t = widget.transaction;
-    if (!showsFamilyBook(context, listen: false)) return t.accountId;
+    if (!_inFamilyBook(listen: false)) return t.accountId;
     return t.paidFromAccountId ?? familyWalletId;
   }
 
@@ -576,7 +608,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   /// new currency (the server moves both legs); with none, the field falls back
   /// to the Family wallet, which drops the payment, and says so by showing it.
   String? _accountForNewCurrency(Currency currency) {
-    if (widget.transaction.paidFromAccountId == null || !showsFamilyBook(context, listen: false)) return null;
+    if (widget.transaction.paidFromAccountId == null || !_inFamilyBook(listen: false)) return null;
     return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.code)?.id;
   }
 
@@ -595,7 +627,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   /// without the accounts in the tree or where there is nothing to show.
   Widget _accountSection(AppLocalizations l) {
     if (Provider.of<AccountProvider?>(context) == null) return const SizedBox.shrink();
-    final familyBook = showsFamilyBook(context);
+    final familyBook = _inFamilyBook();
     final t = widget.transaction;
     final label = _selectedType == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom;
     if (familyBook) {
@@ -658,7 +690,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   Widget build(BuildContext context) {
     // Moves can't be edited: a read-only view, with Undo for its maker.
     if (widget.transaction.isMove) {
-      return MoveDetailView(transaction: widget.transaction, siblings: widget.siblings);
+      return MoveDetailView(transaction: widget.transaction, siblings: widget.siblings, book: widget.book);
     }
 
     final localizations = AppLocalizations.of(context);
@@ -666,7 +698,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final isInflow = _selectedType == TransactionType.inflow;
     final typeInk = isInflow ? scheme.primary : scheme.error;
 
-    final familyBook = showsFamilyBook(context);
+    final familyBook = _inFamilyBook();
     final family = Provider.of<FamilyProvider?>(context);
     final readOnly = familyBook && (family?.readOnly ?? false);
     final canChange = !readOnly && canChangeEntry(widget.transaction, familyBook: familyBook, family: family);
@@ -920,7 +952,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
-                      onTap: _openRepeat,
+                      onTap: _inShownBook() ? _openRepeat : null,
                       child: Padding(
                         padding: const EdgeInsets.all(14),
                         child: Row(
@@ -937,7 +969,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                            if (_inShownBook()) Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
                           ],
                         ),
                       ),
@@ -1206,7 +1238,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     // id, which would drop their payment); a personal entry moved to a
     // currency with no account asks for one first.
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final inFamilyBook = showsFamilyBook(context, listen: false);
+    final inFamilyBook = _inFamilyBook(listen: false);
     String? accountToSend;
     final payer = inFamilyBook && widget.transaction.paidFromAccountId != null;
     if (accounts != null && (!inFamilyBook || _mayPickFamilyAccount()) && (payer || _accountId != _openingAccount)) {
@@ -1223,7 +1255,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
 
     // Family book: who it is for, only when it changed (null keeps it).
     final forWhomChanged = !sameMembers(_forWhom, widget.transaction.forWhom);
-    final forWhomToSend = showsFamilyBook(context, listen: false) && forWhomChanged ? _forWhom : null;
+    final forWhomToSend = inFamilyBook && forWhomChanged ? _forWhom : null;
 
     setState(() => _saveError = null);
     final success = await transactionProvider.updateTransaction(
@@ -1241,6 +1273,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
       context: context,
       forWhom: forWhomToSend,
       accountId: accountToSend,
+      bookOverride: widget.book,
     );
     if (!mounted) return;
 
@@ -1249,6 +1282,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
       closeForm(true);
     } else if (transactionProvider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: say so, then close; the caller reloads the list.
+      accounts?.load();
       _showError(transactionProvider.writeError ?? localizations.genericErrorOccurred);
       closeForm(EditTransactionScreen.changedResult);
     } else {
@@ -1263,7 +1297,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   // Function to show the delete confirmation sheet
   void _showDeleteSheet() {
     final localizations = AppLocalizations.of(context);
-    final familyBook = showsFamilyBook(context, listen: false);
+    final familyBook = _inFamilyBook(listen: false);
     showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
@@ -1348,6 +1382,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final success = await transactionProvider.deleteTransaction(
       widget.transaction.id,
       context: context,
+      bookOverride: widget.book,
     );
 
     if (success) {
@@ -1360,6 +1395,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
       return true;
     } else {
       _changedMeanwhile = transactionProvider.writeErrorCode == EditTransactionScreen.changedResult;
+      if (_changedMeanwhile) accounts?.load();
       if (mounted) {
         setState(() {
           _isDeleting = false;

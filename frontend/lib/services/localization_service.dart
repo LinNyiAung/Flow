@@ -1498,6 +1498,7 @@ class AppLocalizations {
       'moveFrom': 'From',
       'moveTo': 'To',
       'moveChooseAccount': 'Choose an account',
+      'moveMoreThanHeld': '{name} holds {amount}. Move anyway?',
       'moveBetweenMine': 'Between my accounts',
       'moveMoneyHint': 'Between your accounts, or with the family wallet',
       'moveIsPaymentNote': 'This paid a family bill. Delete the bill to take the payment back.',
@@ -2902,6 +2903,7 @@ class AppLocalizations {
       'moveFrom': 'ငွေထုတ်မည့်အကောင့်',
       'moveTo': 'ငွေလက်ခံမည့်အကောင့်',
       'moveChooseAccount': 'အကောင့် ရွေးပါ',
+      'moveMoreThanHeld': '{name} တွင် {amount} ရှိပါသည်။ ဆက်လက် ရွှေ့မလား?',
       'moveBetweenMine': 'ကိုယ်ပိုင်အကောင့်များအကြား',
       'moveMoneyHint': 'သင့်အကောင့်များအကြား၊ သို့မဟုတ် မိသားစုပိုက်ဆံအိတ်နှင့်',
       'moveIsPaymentNote': 'ဤငွေသည် မိသားစုဘေလ်တစ်ခုကို ပေးချေထားခြင်း ဖြစ်ပါတယ်။ ပြန်ရုပ်သိမ်းချင်ရင် ထိုဘေလ်ကို ဖျက်ပါ။',
@@ -4453,6 +4455,10 @@ class AppLocalizations {
   String get moveFrom => translate('moveFrom');
   String get moveTo => translate('moveTo');
   String get moveChooseAccount => translate('moveChooseAccount');
+
+  /// Moving more than the account holds: [amount] is its balance, written out.
+  String moveMoreThanHeld(String name, String amount) =>
+      translate('moveMoreThanHeld').replaceAll('{amount}', amount).replaceAll('{name}', name);
   String get moveBetweenMine => translate('moveBetweenMine');
   String get moveMoneyHint => translate('moveMoneyHint');
 
