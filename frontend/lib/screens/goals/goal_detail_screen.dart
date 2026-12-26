@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -178,9 +180,9 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           final segThumbColor = isDark ? scheme.outlineVariant : Colors.white;
 
           // Quick-amount presets, mirroring the mockup's `fundQuick` chips.
-          // The base amount is mode-aware: Add is capped by what's
-          // available to move, Withdraw by what the goal currently holds.
-          final quickBase = isAddMode ? availableBalance : _currentGoal.currentAmount;
+          // Add: shares of what the goal still needs, never more than what is
+          // available to move. Withdraw: of what the goal currently holds.
+          final stillNeeded = _currentGoal.targetAmount - _currentGoal.currentAmount;
 
           // Scrollable so the open keyboard can't push it into an overflow.
           return FormGuard(
@@ -278,15 +280,18 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
               const SizedBox(height: 16),
               Row(
                 children: [0.25, 0.5, 1.0].map((frac) {
-                  final amount = quickBase * frac;
+                  final amount = isAddMode
+                      ? math.min(stillNeeded * frac, availableBalance)
+                      : _currentGoal.currentAmount * frac;
+                  final text = formatAmountWithin(math.max(amount, 0), _currentGoal.currency);
                   final label = frac == 1.0 ? '100%' : '${(frac * 100).round()}%';
-                  final enabled = !_isContributionLoading && quickBase > 0;
+                  final enabled = !_isContributionLoading && double.parse(text) > 0;
                   return Expanded(
                     child: Padding(
                       padding: EdgeInsets.only(right: frac == 1.0 ? 0 : 8),
                       child: OutlinedButton(
                         onPressed: enabled
-                            ? () => setSheetState(() => _contributionController.text = amount.toStringAsFixed(2))
+                            ? () => setSheetState(() => _contributionController.text = text)
                             : null,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: scheme.onSurface,
