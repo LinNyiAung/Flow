@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/screens/settings/change_password_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/refresh_home.dart';
@@ -337,6 +338,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: localizations.aboutToePwar,
                   subtitle: localizations.appVersion,
                   onTap: () => _showAboutDialog(context),
+                ),
+                const Divider(),
+                AppListRow(
+                  icon: Icons.waving_hand_rounded,
+                  title: localizations.welcomeGuide,
+                  subtitle: localizations.welcomeGuideHint,
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => const WelcomeGuideScreen(reopened: true)),
+                  ),
+                  trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
                 ),
                 const Divider(),
                 AppListRow(

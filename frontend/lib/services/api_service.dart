@@ -1098,6 +1098,15 @@ class ApiService {
     }
   }
 
+  /// The person has seen (or skipped) the welcome guide. Safe to repeat.
+  static Future<void> markWelcomeDone() async {
+    final response = await _client.post(
+      Uri.parse('$baseUrl/api/auth/welcome-done'),
+      headers: await _getHeaders(),
+    );
+    if (response.statusCode != 200) throw apiError(response, 'Failed to close the welcome guide');
+  }
+
   static Future<User> updateProfile({required String name}) async {
     final response = await _client.put(
       Uri.parse('$baseUrl/api/auth/profile'),

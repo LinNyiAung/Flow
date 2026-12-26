@@ -1564,6 +1564,29 @@ class AppLocalizations {
       'dailyReminderTime': 'Reminder time',
       'dailyReminderResetNote': 'Your daily reminder will be turned off.',
       'dailyReminderUnavailable': 'The daily reminder is not available yet.',
+      // Welcome guide
+      'welcomeGuide': 'Welcome guide',
+      'welcomeGuideHint': 'Go through the first steps again',
+      'welcomePage': 'Page {n} of {total}',
+      'welcomeSkip': 'Skip',
+      'welcomeNext': 'Next',
+      'welcomeGoOn': 'Go on without saving',
+      'welcomeHelloTitle': 'Welcome to Toe Pwar',
+      'welcomeHelloBody':
+          'I am Ko Toe Pwar. Write down the money that comes in and what you spend, and I will show you where it goes. Budgets, goals and a family book are here when you want them.',
+      'welcomeCurrencyTitle': 'Your main currency',
+      'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
+      'welcomeAccountsTitle': 'What do you have now?',
+      'welcomeAccountsBody':
+          'Fill in only what you like. Each one becomes an account, and you can change it later.',
+      'welcomeReminderTitle': 'A reminder each day?',
+      'welcomeReminderBody':
+          'Spending is easiest to remember on the same day. I can ask you once a day, at the time you choose.',
+      'welcomeReminderNotRead': 'Your reminder could not be loaded.',
+      'welcomeReadyTitle': 'All ready!',
+      'welcomeReadyBody': 'Add your first entry now, or have a look around first.',
+      'welcomeFirstEntry': 'Add my first entry',
+      'welcomeGoHome': 'Go to Home',
     },
     'my': {
       // Home Screen
@@ -3026,6 +3049,29 @@ class AppLocalizations {
       'dailyReminderTime': 'သတိပေးမည့် အချိန်', // needs native review
       'dailyReminderResetNote': 'သင်၏ နေ့စဉ် သတိပေးချက်ကို ပိတ်ပါမည်။', // needs native review
       'dailyReminderUnavailable': 'နေ့စဉ် သတိပေးချက်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
+      // Welcome guide
+      'welcomeGuide': 'ကြိုဆိုလမ်းညွှန်', // needs native review
+      'welcomeGuideHint': 'ပထမအဆင့်များကို ပြန်ကြည့်ရန်', // needs native review
+      'welcomePage': 'စာမျက်နှာ {total} ခုအနက် {n}', // needs native review
+      'welcomeSkip': 'ကျော်ရန်', // needs native review
+      'welcomeNext': 'ရှေ့သို့', // needs native review
+      'welcomeGoOn': 'မသိမ်းဘဲ ရှေ့ဆက်ရန်', // needs native review
+      'welcomeHelloTitle': 'တိုးပွားမှ ကြိုဆိုပါတယ်', // needs native review
+      'welcomeHelloBody':
+          'ကျွန်တော် ကိုတိုးပွားပါ။ ဝင်ငွေနဲ့ သုံးငွေကို မှတ်ထားပါ၊ ငွေတွေ ဘယ်ရောက်သွားလဲ ကျွန်တော် ပြပေးပါမယ်။ ဘတ်ဂျက်၊ ရည်မှန်းချက်နဲ့ မိသားစုစာအုပ်ကိုလည်း လိုတဲ့အခါ သုံးနိုင်ပါတယ်။', // needs native review
+      'welcomeCurrencyTitle': 'သင် အဓိကသုံးသော ငွေကြေး', // needs native review
+      'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
+      'welcomeAccountsTitle': 'အခု ဘယ်လောက် ရှိပါသလဲ', // needs native review
+      'welcomeAccountsBody':
+          'ဖြည့်ချင်တာကိုပဲ ဖြည့်ပါ။ တစ်ခုချင်းစီသည် အကောင့်တစ်ခု ဖြစ်လာမည်ဖြစ်ပြီး နောက်မှ ပြင်နိုင်ပါတယ်။', // needs native review
+      'welcomeReminderTitle': 'နေ့တိုင်း သတိပေးရမလား', // needs native review
+      'welcomeReminderBody':
+          'သုံးငွေကို သုံးတဲ့နေ့မှာပဲ မှတ်ရင် အလွယ်ဆုံးပါ။ သင်ရွေးတဲ့ အချိန်မှာ တစ်နေ့တစ်ကြိမ် ကျွန်တော် မေးပေးနိုင်ပါတယ်။', // needs native review
+      'welcomeReminderNotRead': 'သင်၏ သတိပေးချက်ကို တင်၍ မရပါ။', // needs native review
+      'welcomeReadyTitle': 'အားလုံး အဆင်သင့်ပါပြီ', // needs native review
+      'welcomeReadyBody': 'ပထမဆုံး စာရင်းကို အခုထည့်ပါ၊ သို့မဟုတ် အရင်ဆုံး လျှောက်ကြည့်ပါ။', // needs native review
+      'welcomeFirstEntry': 'ပထမဆုံး စာရင်း ထည့်ရန်', // needs native review
+      'welcomeGoHome': 'ပင်မစာမျက်နှာသို့', // needs native review
     }
   };
 
@@ -4661,6 +4707,28 @@ class AppLocalizations {
   String get dailyReminderTime => translate('dailyReminderTime');
   String get dailyReminderResetNote => translate('dailyReminderResetNote');
   String get dailyReminderUnavailable => translate('dailyReminderUnavailable');
+
+  // Welcome guide
+  String get welcomeGuide => translate('welcomeGuide');
+  String get welcomeGuideHint => translate('welcomeGuideHint');
+  String welcomePage(int n, int total) =>
+      translate('welcomePage').replaceAll('{n}', '$n').replaceAll('{total}', '$total');
+  String get welcomeSkip => translate('welcomeSkip');
+  String get welcomeNext => translate('welcomeNext');
+  String get welcomeGoOn => translate('welcomeGoOn');
+  String get welcomeHelloTitle => translate('welcomeHelloTitle');
+  String get welcomeHelloBody => translate('welcomeHelloBody');
+  String get welcomeCurrencyTitle => translate('welcomeCurrencyTitle');
+  String get welcomeCurrencyBody => translate('welcomeCurrencyBody');
+  String get welcomeAccountsTitle => translate('welcomeAccountsTitle');
+  String get welcomeAccountsBody => translate('welcomeAccountsBody');
+  String get welcomeReminderTitle => translate('welcomeReminderTitle');
+  String get welcomeReminderBody => translate('welcomeReminderBody');
+  String get welcomeReminderNotRead => translate('welcomeReminderNotRead');
+  String get welcomeReadyTitle => translate('welcomeReadyTitle');
+  String get welcomeReadyBody => translate('welcomeReadyBody');
+  String get welcomeFirstEntry => translate('welcomeFirstEntry');
+  String get welcomeGoHome => translate('welcomeGoHome');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

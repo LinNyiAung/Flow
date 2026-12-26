@@ -69,6 +69,7 @@ import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/entry_rows.dart';
@@ -315,6 +316,7 @@ final Map<String, Widget Function()> _screens = {
   'currency': () => CurrencySettingsScreen(),
   'theme': () => ThemeSettingsScreen(),
   'plans': () => SubscriptionScreen(),
+  'welcome guide': () => const WelcomeGuideScreen(),
 };
 
 /// What shows that these came with something in them (not an error page).
@@ -451,6 +453,32 @@ void main() {
       await settle();
       expect(find.byTooltip(l.goBack), findsOneWidget);
       expect(_unnamed(tester), isEmpty);
+      handle.dispose();
+    });
+
+    testWidgets('the welcome guide, every page ($lang)', (tester) async {
+      final l = AppLocalizations(Locale(lang));
+      final usual = ApiService.httpClientOverride!;
+      // A person with no accounts is asked for them.
+      ApiService.httpClientOverride = MockClient((request) async => request.url.path == '/api/accounts'
+          ? http.Response('{"accounts": []}', 200)
+          : http.Response.fromStream(await usual.send(http.Request(request.method, request.url))));
+      final handle = tester.ensureSemantics();
+      await _pump(tester, const WelcomeGuideScreen(), lang);
+      for (var page = 1; page <= 5; page++) {
+        expect(find.bySemanticsLabel(l.welcomePage(page, 5)), findsOneWidget);
+        expect(_unnamed(tester), isEmpty, reason: 'page $page');
+        if (page == 3) {
+          for (final name in [l.accountKindName('cash'), l.accountKindName('bank'), 'KBZPay', 'WavePay']) {
+            expect(find.bySemanticsLabel(name), findsOneWidget);
+          }
+        }
+        if (page == 5) break;
+        await tester.tap(find.byKey(WelcomeGuideScreen.nextKey));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
       handle.dispose();
     });
 

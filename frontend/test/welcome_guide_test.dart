@@ -1,0 +1,603 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/main.dart' show AuthWrapper;
+import 'package:frontend/models/app_config.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/platform/platform_info.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/app_control_provider.dart';
+import 'package:frontend/providers/app_version_provider.dart';
+import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/book_mode_provider.dart';
+import 'package:frontend/providers/budget_provider.dart';
+import 'package:frontend/providers/chat_provider.dart';
+import 'package:frontend/providers/goal_provider.dart';
+import 'package:frontend/providers/insight_provider.dart';
+import 'package:frontend/providers/notification_provider.dart';
+import 'package:frontend/providers/plan_provider.dart';
+import 'package:frontend/providers/theme_provider.dart';
+import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/auth/login_screen.dart';
+import 'package:frontend/screens/auth/suspended_screen.dart';
+import 'package:frontend/screens/home/home_screen.dart';
+import 'package:frontend/screens/maintenance/maintenance_screen.dart';
+import 'package:frontend/screens/settings/settings_screen.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// The welcome guide: who sees it, when, and what it saves.
+
+final _en = AppLocalizations(const Locale('en'));
+
+/// The server: one person, their accounts and reminder.
+class _Server {
+  Object? welcomeDone = false; // null: an older server, which leaves it out
+  String currency = 'mmk';
+  final List<Map<String, dynamic>> accounts = [];
+  bool knowsReminder = true;
+  String? reminder;
+  bool suspended = false;
+
+  final List<http.Request> requests = [];
+
+  /// The next answers to `METHOD /path` in place of the usual ones.
+  final Map<String, List<FutureOr<http.Response> Function()>> next = {};
+
+  /// Save keys already used, with the account each one stored.
+  final Map<String, String> keys = {};
+
+  List<http.Request> calls(String method, String path) =>
+      [for (final r in requests) if (r.method == method && r.url.path == path) r];
+
+  Map<String, dynamic> get user => {
+        'id': 'u1',
+        'name': 'Aye',
+        'email': 'aye@example.com',
+        'created_at': '2026-12-20T00:00:00Z',
+        'is_verified': true,
+        'default_currency': currency,
+        if (welcomeDone != null) 'welcome_done': welcomeDone,
+      };
+
+  http.Response json(Object? body, [int status = 200]) =>
+      http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
+
+  /// Stores the account of [request], as the server does.
+  http.Response create(http.Request request) {
+    final body = jsonDecode(request.body) as Map<String, dynamic>;
+    final key = request.headers['Idempotency-Key']!;
+    final id = 'a${accounts.length}';
+    accounts.add({...body, 'id': id, 'balance': body['opening_balance'], 'position': accounts.length, 'archived': false});
+    keys[key] = id;
+    return json(accounts.last, 201);
+  }
+
+  Future<http.Response> serve(http.Request request) async {
+    requests.add(request);
+    final path = request.url.path;
+    final waiting = next['${request.method} $path'];
+    if (waiting != null && waiting.isNotEmpty) return waiting.removeAt(0)();
+    if (suspended && path == '/api/auth/me') {
+      return json({'detail': {'code': 'account_suspended', 'message': 'Suspended'}}, 423);
+    }
+    switch ('${request.method} $path') {
+      case 'GET /api/auth/me':
+        return json(user);
+      case 'POST /api/auth/welcome-done':
+        welcomeDone = true;
+        return json(user);
+      case 'PUT /api/auth/currency':
+        currency = (jsonDecode(request.body) as Map)['default_currency'] as String;
+        return json(user);
+      case 'GET /api/accounts':
+        return json({'accounts': accounts, 'last_used': {}, 'family_wallet': null});
+      case 'POST /api/accounts':
+        final stored = keys[request.headers['Idempotency-Key']];
+        if (stored != null) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final account = accounts.firstWhere((a) => a['id'] == stored);
+          if (body['opening_balance'] == account['opening_balance']) return json(account, 201);
+          return json({'detail': {'code': 'already_saved', 'message': 'Already saved'}}, 409);
+        }
+        return create(request);
+      case 'GET /api/notifications/preferences':
+        return json(preferences);
+      case 'PUT /api/notifications/preferences':
+        reminder = (jsonDecode(request.body) as Map)['daily_reminder_time'] as String?;
+        return json(preferences);
+      case 'GET /api/transactions' || 'GET /api/budgets' || 'GET /api/goals':
+        return json([]);
+    }
+    if (request.method == 'PATCH' && path.startsWith('/api/accounts/')) {
+      final account = accounts.firstWhere((a) => a['id'] == path.split('/').last);
+      account.addAll(jsonDecode(request.body) as Map<String, dynamic>);
+      return json(account);
+    }
+    return json({});
+  }
+
+  Map<String, dynamic> get preferences => {
+        'user_id': 'u1',
+        'preferences': <String, dynamic>{},
+        'updated_at': '2026-12-20T00:00:00Z',
+        if (knowsReminder) 'daily_reminder_time': reminder,
+      };
+}
+
+late _Server _server;
+
+http.Response _lost() => throw const SocketException('gone');
+
+class _Notifications extends NotificationProvider {
+  @override
+  Future<void> fetchUnreadCount() async {}
+}
+
+Future<AuthProvider> _pump(WidgetTester tester, Widget home, {AppControlProvider? control, AuthProvider? auth}) async {
+  tester.view.physicalSize = const Size(390, 844) * 3;
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
+  final signIn = auth ?? AuthProvider();
+  await tester.pumpWidget(MultiProvider(
+    key: UniqueKey(),
+    providers: [
+      ChangeNotifierProvider<AuthProvider>.value(value: signIn),
+      if (control != null) ChangeNotifierProvider<AppControlProvider>.value(value: control),
+      ChangeNotifierProvider<AppVersionProvider>(create: (_) => AppVersionProvider()),
+      ChangeNotifierProvider<BookModeProvider>(create: (_) => BookModeProvider()),
+      ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+      ChangeNotifierProvider<NotificationProvider>(create: (_) => _Notifications()),
+      ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
+      ChangeNotifierProvider<TransactionProvider>(create: (_) => TransactionProvider()),
+      ChangeNotifierProvider<BudgetProvider>(create: (_) => BudgetProvider()),
+      ChangeNotifierProvider<GoalProvider>(create: (_) => GoalProvider()),
+      ChangeNotifierProvider<ChatProvider>(create: (_) => ChatProvider()),
+      ChangeNotifierProvider<InsightProvider>(create: (_) => InsightProvider()),
+      ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+    ],
+    child: MaterialApp(
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en'), Locale('my')],
+      home: home,
+    ),
+  ));
+  await tester.pumpAndSettle();
+  return signIn;
+}
+
+final _guide = find.byType(WelcomeGuideScreen);
+final _next = find.byKey(WelcomeGuideScreen.nextKey);
+final _skip = find.byKey(WelcomeGuideScreen.skipKey);
+final _back = find.byKey(WelcomeGuideScreen.backKey);
+final _goOn = find.byKey(WelcomeGuideScreen.goOnKey);
+
+Finder _amount(String name) => find.byKey(WelcomeGuideScreen.amountKey(name));
+
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _type(WidgetTester tester, String account, String amount) async {
+  await tester.ensureVisible(_amount(account));
+  await tester.enterText(_amount(account), amount);
+  await tester.pumpAndSettle();
+}
+
+/// Opens the guide on the accounts page.
+Future<AuthProvider> _onAccounts(WidgetTester tester) async {
+  final auth = await _pump(tester, const AuthWrapper());
+  await _tap(tester, _next);
+  await _tap(tester, _next);
+  expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+  return auth;
+}
+
+void main() {
+  setUp(() {
+    // No version check and no permission to ask for in the browser.
+    PlatformInfo.isWeb = true;
+    SharedPreferences.setMockInitialValues({'access_token': 't'});
+    _server = _Server();
+    ApiService.httpClientOverride = MockClient(_server.serve);
+  });
+  tearDown(() {
+    PlatformInfo.isWeb = kIsWeb;
+    ApiService.httpClientOverride = null;
+  });
+
+  group('who sees it', () {
+    testWidgets('a new person, in place of Home, and once', (tester) async {
+      final auth = await _pump(tester, const AuthWrapper());
+      expect(_guide, findsOneWidget);
+      expect(find.text(_en.welcomeHelloTitle), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+
+      await _tap(tester, _skip);
+      expect(_guide, findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(_server.calls('POST', '/api/auth/welcome-done'), hasLength(1));
+
+      // The same person signs in on another phone.
+      await _pump(tester, const AuthWrapper());
+      expect(_guide, findsNothing);
+      auth.dispose();
+    });
+
+    for (final (name, done) in [('is done', true), ('is missing (an older server)', null)]) {
+      testWidgets('not one whose welcome_done $name', (tester) async {
+        _server.welcomeDone = done;
+        await _pump(tester, const AuthWrapper());
+        expect(_guide, findsNothing);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(_server.calls('POST', '/api/auth/welcome-done'), isEmpty);
+      });
+    }
+
+    testWidgets('after signing in, not before', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await _pump(tester, const AuthWrapper());
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(_guide, findsNothing);
+    });
+
+    testWidgets('maintenance and a suspended account come first', (tester) async {
+      final control = AppControlProvider(
+        fetcher: () async => AppConfig.fromJson({
+          'maintenance': {'on': true, 'message': 'Back soon', 'back_by': null, 'can_enter': false},
+          'paused': <String, String>{},
+          'announcement': null,
+        }),
+      );
+      await control.refresh();
+      await _pump(tester, const AuthWrapper(), control: control);
+      expect(find.byType(MaintenanceScreen), findsOneWidget);
+      expect(_guide, findsNothing);
+
+      _server.suspended = true;
+      await _pump(tester, const AuthWrapper());
+      expect(find.byType(SuspendedScreen), findsOneWidget);
+      expect(_guide, findsNothing);
+    });
+  });
+
+  group('leaving it', () {
+    testWidgets('Skip is on every page', (tester) async {
+      for (var page = 0; page < 5; page++) {
+        _server = _Server();
+        ApiService.httpClientOverride = MockClient(_server.serve);
+        SharedPreferences.setMockInitialValues({'access_token': 't'});
+        await _pump(tester, const AuthWrapper());
+        for (var i = 0; i < page; i++) {
+          await _tap(tester, _next);
+        }
+        expect(find.bySemanticsLabel(_en.welcomePage(page + 1, 5)), findsOneWidget);
+        await _tap(tester, _skip);
+        expect(find.byType(HomeScreen), findsOneWidget, reason: 'page ${page + 1}');
+        expect(_server.calls('POST', '/api/auth/welcome-done'), hasLength(1));
+      }
+    });
+
+    testWidgets('a failed welcome-done lets the person on, and is tried again later', (tester) async {
+      _server.next['POST /api/auth/welcome-done'] = [_lost, _lost];
+      final auth = await _pump(tester, const AuthWrapper());
+      await _tap(tester, _skip);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(_server.welcomeDone, isFalse);
+
+      // The server still says it is not done: the guide stays away.
+      await auth.refreshUserSilently();
+      await tester.pumpAndSettle();
+      expect(_guide, findsNothing);
+      expect(_server.calls('POST', '/api/auth/welcome-done'), hasLength(2));
+      expect(_server.welcomeDone, isFalse);
+      await auth.updateProfile(name: 'Aye');
+      await tester.pumpAndSettle();
+      expect(_guide, findsNothing);
+
+      // The app is started again.
+      await _pump(tester, const AuthWrapper());
+      expect(_guide, findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(_server.calls('POST', '/api/auth/welcome-done'), hasLength(3));
+      expect(_server.welcomeDone, isTrue);
+
+      // Said once it is stored, and not again.
+      await _pump(tester, const AuthWrapper());
+      expect(_server.calls('POST', '/api/auth/welcome-done'), hasLength(3));
+    });
+
+    testWidgets('what one person left is not taken for another on the same phone', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'access_token': 't',
+        'pending_welcome_done': ['someone-else'],
+      });
+      await _pump(tester, const AuthWrapper());
+      expect(_guide, findsOneWidget);
+      expect(_server.calls('POST', '/api/auth/welcome-done'), isEmpty);
+    });
+
+    testWidgets('Skip works while a save is waiting for its answer', (tester) async {
+      await _onAccounts(tester);
+      final answer = Completer<http.Response>();
+      _server.next['POST /api/accounts'] = [() => answer.future];
+      await _type(tester, 'cash', '5000');
+      await tester.tap(_next);
+      await tester.pump();
+      await tester.tap(_skip);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeScreen), findsOneWidget);
+      answer.complete(_server.json({'detail': 'down'}, 500));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the last page: a first entry on top of Home, or just Home', (tester) async {
+      for (final entry in [true, false]) {
+        _server.welcomeDone = false;
+        await _pump(tester, const AuthWrapper());
+        for (var i = 0; i < 4; i++) {
+          await _tap(tester, _next);
+        }
+        expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
+        expect(_next, findsNothing);
+        await _tap(tester, find.text(entry ? _en.welcomeFirstEntry : _en.welcomeGoHome));
+        expect(find.byType(AddTransactionScreen), entry ? findsOneWidget : findsNothing);
+        expect(find.byType(HomeScreen, skipOffstage: false), findsOneWidget);
+        expect(_server.welcomeDone, isTrue);
+      }
+    });
+
+    testWidgets("the phone's back goes a page back, and never out of a save", (tester) async {
+      await _onAccounts(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text(_en.welcomeCurrencyTitle), findsOneWidget);
+      await _tap(tester, _back);
+      expect(find.text(_en.welcomeHelloTitle), findsOneWidget);
+      expect(_back, findsNothing);
+    });
+  });
+
+  group('the currency', () {
+    testWidgets('is saved when the page is left, only if it was changed', (tester) async {
+      await _pump(tester, const AuthWrapper());
+      await _tap(tester, _next);
+      await _tap(tester, _next);
+      expect(_server.calls('PUT', '/api/auth/currency'), isEmpty);
+      await _tap(tester, _back);
+      await _tap(tester, find.text(Currency.thb.labelFor('en')));
+      expect(_server.calls('PUT', '/api/auth/currency'), isEmpty);
+      await _tap(tester, _next);
+      expect(_server.currency, 'thb');
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+      expect(find.textContaining(Currency.thb.symbol), findsWidgets);
+    });
+
+    testWidgets('a failed save is said, and can be tried again or left', (tester) async {
+      await _pump(tester, const AuthWrapper());
+      await _tap(tester, _next);
+      expect(_goOn, findsNothing);
+      await _tap(tester, find.text(Currency.usd.labelFor('en')));
+      _server.next['PUT /api/auth/currency'] = [
+        () => _server.json({'detail': 'The server is down'}, 500),
+        () => _server.json({'detail': 'The server is down'}, 500),
+      ];
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeCurrencyTitle), findsOneWidget);
+      expect(find.textContaining('The server is down'), findsOneWidget);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeCurrencyTitle), findsOneWidget);
+      await _tap(tester, _goOn);
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+      // The amounts are asked for in the currency the person has.
+      expect(find.textContaining(Currency.mmk.symbol), findsWidgets);
+      await _tap(tester, _back);
+      await _tap(tester, _next);
+      expect(_server.currency, 'mmk');
+    });
+  });
+
+  group('the accounts', () {
+    testWidgets('only the ones filled in are added, each with its own key, and never twice', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '50,000');
+      await _type(tester, 'wave', '12000');
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect([for (final a in _server.accounts) (a['name'], a['kind'], a['currency'], a['opening_balance'])], [
+        (_en.accountKindName('cash'), 'cash', 'mmk', 50000),
+        ('WavePay', 'mobile_wallet', 'mmk', 12000),
+      ]);
+      expect(_server.keys, hasLength(2));
+
+      // Back and on again: nothing more is sent.
+      await _tap(tester, _back);
+      expect(tester.widget<TextField>(_amount('cash')).controller!.text, '50,000');
+      await _tap(tester, _next);
+      expect(_server.calls('POST', '/api/accounts'), hasLength(2));
+
+      // Changed after it was added: the same account gets the new amount, and
+      // the new currency.
+      await _tap(tester, _back);
+      await _type(tester, 'cash', '60000');
+      await _tap(tester, _next);
+      expect(_server.calls('POST', '/api/accounts'), hasLength(2));
+      expect(_server.accounts.first['opening_balance'], 60000);
+      await _tap(tester, _back);
+      await _tap(tester, _back);
+      await _tap(tester, find.text(Currency.thb.labelFor('en')));
+      await _tap(tester, _next);
+      await _tap(tester, _next);
+      expect([for (final a in _server.accounts) a['currency']], ['thb', 'thb']);
+      expect(_server.accounts, hasLength(2));
+    });
+
+    testWidgets('an answer that was lost: tried again with the same key', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      await _type(tester, 'kbz', '7000');
+      // Stored, but the answer never comes.
+      _server.next['POST /api/accounts'] = [
+        () {
+          _server.create(_server.requests.last);
+          return _lost();
+        }
+      ];
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+      expect(_goOn, findsOneWidget);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect([for (final a in _server.accounts) a['name']], [_en.accountKindName('cash'), 'KBZPay']);
+      final keys = [for (final r in _server.calls('POST', '/api/accounts')) r.headers['Idempotency-Key']];
+      expect(keys[0], keys[1]);
+      expect(keys[2], isNot(keys[0]));
+    });
+
+    testWidgets('a lost answer, then another amount: one account, with the newer amount', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      _server.next['POST /api/accounts'] = [
+        () {
+          _server.create(_server.requests.last);
+          return _lost();
+        }
+      ];
+      await _tap(tester, _next);
+      await _type(tester, 'cash', '6500');
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_server.accounts, hasLength(1));
+      expect(_server.accounts.single['opening_balance'], 6500);
+    });
+
+    testWidgets('an amount that is no amount is said, and nothing is sent', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      await _type(tester, 'bank', '1.2.3');
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeAccountsTitle), findsOneWidget);
+      expect(find.textContaining(_en.pleaseEnterAValidAmount), findsOneWidget);
+      await _type(tester, 'bank', '10.50');
+      await _tap(tester, _next);
+      expect(find.textContaining(_en.amountTooManyDecimals('MMK')), findsOneWidget);
+      expect(_server.accounts, isEmpty);
+      await _type(tester, 'bank', '');
+      await _tap(tester, _next);
+      expect(_server.accounts, hasLength(1));
+    });
+
+    testWidgets('a person who has accounts is not asked for them', (tester) async {
+      _server.accounts.add({'id': 'x', 'name': 'Old', 'kind': 'cash', 'currency': 'mmk', 'archived': true});
+      await _pump(tester, const AuthWrapper());
+      await _tap(tester, _next);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(find.bySemanticsLabel(_en.welcomePage(3, 4)), findsOneWidget);
+      await _tap(tester, _back);
+      expect(find.text(_en.welcomeCurrencyTitle), findsOneWidget);
+    });
+
+    testWidgets('not known whether there are any: nothing can be added until it is', (tester) async {
+      _server.next['GET /api/accounts'] = [_lost, _lost];
+      await _onAccounts(tester);
+      expect(_amount('cash'), findsNothing);
+      expect(find.text(_en.voiceMoveAccountsLoadFailed), findsOneWidget);
+      // It can be passed by.
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      await _tap(tester, _back);
+      await _tap(tester, find.text(_en.tryAgain));
+      expect(_amount('cash'), findsNothing);
+      await _tap(tester, find.text(_en.tryAgain));
+      expect(_amount('cash'), findsOneWidget);
+    });
+  });
+
+  group('the reminder', () {
+    testWidgets('is off until it is turned on, and saved when the page is left', (tester) async {
+      await _onAccounts(tester);
+      await _tap(tester, _next);
+      await _tap(tester, _next);
+      expect(_server.calls('PUT', '/api/notifications/preferences'), isEmpty);
+      await _tap(tester, _back);
+      await _tap(tester, find.byType(Switch));
+      expect(_server.reminder, isNull);
+      await _tap(tester, _next);
+      expect(_server.reminder, '20:00');
+      expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
+    });
+
+    testWidgets('a failed save is said, and left it is off again', (tester) async {
+      await _onAccounts(tester);
+      await _tap(tester, _next);
+      _server.next['PUT /api/notifications/preferences'] = [_lost];
+      await _tap(tester, find.byType(Switch));
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      await _tap(tester, _goOn);
+      expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
+      await _tap(tester, _back);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    });
+
+    testWidgets('a server that knows none: no such page', (tester) async {
+      _server.knowsReminder = false;
+      await _onAccounts(tester);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
+    });
+  });
+
+  group('from Settings', () {
+    Future<void> open(WidgetTester tester) async {
+      _server.welcomeDone = true;
+      final auth = AuthProvider();
+      await auth.checkAuthStatus();
+      await _pump(tester, SettingsScreen(), auth: auth);
+      await tester.scrollUntilVisible(find.text(_en.welcomeGuide), 200, scrollable: find.byType(Scrollable).first);
+      await _tap(tester, find.text(_en.welcomeGuide));
+      expect(_guide, findsOneWidget);
+    }
+
+    testWidgets('opens again, and Skip comes back to Settings', (tester) async {
+      _server.accounts.add({'id': 'x', 'name': 'Old', 'kind': 'cash', 'currency': 'mmk', 'archived': false});
+      await open(tester);
+      await _tap(tester, _next);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      await _tap(tester, _skip);
+      expect(_guide, findsNothing);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(_server.calls('POST', '/api/auth/welcome-done'), isEmpty);
+    });
+
+    testWidgets('back on the first page closes it', (tester) async {
+      await open(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(_guide, findsNothing);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+    });
+  });
+}

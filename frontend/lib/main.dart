@@ -47,6 +47,7 @@ import 'package:frontend/screens/settings/theme_settings_screen.dart';
 import 'package:frontend/screens/subscription/subscription_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/update/force_update_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/services/fcm_service.dart';
@@ -304,6 +305,7 @@ class _MyAppState extends State<MyApp> {
   void _renewOnResume() {
     // Does nothing when signed out; never throws.
     unawaited(_authProvider.renewSessionIfDue());
+    unawaited(_authProvider.sendWelcomeDoneIfPending());
   }
 
   /// Logout, session expiry or another account: every per-user provider.
@@ -619,6 +621,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
         if (versionProvider.requiresForceUpdate) {
           return const ForceUpdateScreen();
+        }
+
+        // ── Step 3b: a new person's welcome guide, in place of Home (after
+        // everything that can keep them out; a tapped push or a reloaded page
+        // still opens on top of it). ──
+        if (!authProvider.user!.welcomeDone) {
+          return WelcomeGuideScreen(key: ValueKey('welcome-$userId'));
         }
 
         // ── Step 4: All clear → home (fresh state per user and per book:

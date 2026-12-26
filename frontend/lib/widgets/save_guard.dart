@@ -11,7 +11,7 @@ import 'package:frontend/theme/app_theme.dart';
 mixin SaveGuard<T extends StatefulWidget> on State<T> {
   bool _saving = false;
   bool _closed = false;
-  String _saveKey = _newSaveKey();
+  String _saveKey = newSaveKey();
 
   /// This form's own random key, sent with every try to save what is in it, so
   /// that the server stores it once however often it is sent. Never written to
@@ -21,7 +21,7 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// What the form holds from here on is another thing to save: call it when
   /// new content comes in (another photo), or after a save that worked when the
   /// form stays open.
-  void renewSaveKey() => _saveKey = _newSaveKey();
+  void renewSaveKey() => _saveKey = newSaveKey();
 
   /// Goes on with the key of the form that this one was opened from, with what
   /// was in it: a try from there that may have been stored is not stored again.
@@ -76,8 +76,9 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   }
 }
 
-/// 24 characters of A-Z a-z 0-9 - _ from the system's secure random source.
-String _newSaveKey() {
+/// A fresh key for one thing to save: 24 characters of A-Z a-z 0-9 - _ from
+/// the system's secure random source.
+String newSaveKey() {
   final random = Random.secure();
   return base64UrlEncode([for (var i = 0; i < 18; i++) random.nextInt(256)]);
 }
