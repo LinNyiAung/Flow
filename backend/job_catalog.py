@@ -127,6 +127,7 @@ LOCAL_NAMES: Dict[str, str] = {
     "budget_ending_reminders": "Budget ending reminders",
     "payment_reminders": "Payment reminders",
     "unusual_spending": "Unusual spending check",
+    "daily_reminder": "Daily reminder, at each person's own time",
     "budget_now_active": "Budget now active notices",
     "budget_rollovers": "Self-renewing budgets",
     "recurring_transactions": "Repeating entries",

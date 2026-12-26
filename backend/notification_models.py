@@ -17,6 +17,7 @@ class NotificationType(str, Enum):
     LARGE_TRANSACTION = "large_transaction"
     UNUSUAL_SPENDING = "unusual_spending"
     PAYMENT_REMINDER = "payment_reminder"
+    DAILY_REMINDER = "daily_reminder"  # opens the new entry screen
     RECURRING_TRANSACTION_CREATED = "recurring_transaction_created"
     RECURRING_TRANSACTION_ENDED = "recurring_transaction_ended"
     RECURRING_TRANSACTION_DISABLED = "recurring_transaction_disabled"

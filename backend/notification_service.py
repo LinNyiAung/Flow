@@ -16,7 +16,8 @@ import currency_list
 import tunables
 from plans.access import format_day
 from tz_utils import (
-    as_calendar_date, as_wall_clock, days_until, goal_reminder_threshold, is_budget_ending_soon, local_now,
+    as_calendar_date, as_wall_clock, days_until, goal_reminder_threshold, is_budget_ending_soon, local_midnight_utc,
+    local_now,
 )
 from user_zones import person_zone
 
@@ -62,6 +63,8 @@ NOTIFICATION_TRANSLATIONS = {
         "large_transaction_msg": "You had a large expense of {amount}{merchant} for {category}.",
         "unusual_spending_title": "Unusual Spending Detected 📊",
         "unusual_spending_msg": "Your spending on '{category}' is higher than usual this week ({this_week} vs usual {avg}). Would you like to review these transactions?",
+        "daily_reminder_title": "Did you spend anything today?",
+        "daily_reminder_msg": "Add it now, while you still remember.",
         "payment_reminder_title": "Upcoming Payment Reminder 📅",
         "payment_reminder_msg": "Your '{description}' payment of {amount} is due in {days} days.",
         "weekly_insights_title": "Weekly Insights Ready! 📊",
@@ -253,6 +256,8 @@ NOTIFICATION_TRANSLATIONS = {
         "large_transaction_msg": "{category} အတွက် {merchant} တွင် {amount} ပမာဏရှိသော အသုံးစရိတ်တစ်ခု ရှိခဲ့ပါသည်။",
         "unusual_spending_title": "ပုံမှန်မဟုတ်သော အသုံးစရိတ် တွေ့ရှိရသည် 📊",
         "unusual_spending_msg": "ယခုအပတ်တွင် '{category}' အတွက် အသုံးစရိတ်သည် ပုံမှန်ထက် ပိုများနေပါသည် (ပုံမှန် {avg} ဖြစ်သော်လည်း ယခုအပတ်တွင် {this_week} ဖြစ်နေသည်)။ ဤအသုံးစရိတ်များကို ပြန်လည်စစ်ဆေးလိုပါသလား?",
+        "daily_reminder_title": "ယနေ့ ငွေသုံးဖြစ်ခဲ့ပါသလား?",  # needs native review
+        "daily_reminder_msg": "မမေ့မီ ယခုပင် စာရင်းထည့်လိုက်ပါ။",  # needs native review
         "payment_reminder_title": "ပေးချေရန်ရှိသည်များကို သတိပေးခြင်း 📅",
         "payment_reminder_msg": "'{description}' အတွက် ပေးချေရန် {amount} ရှိပြီး နောက်ထပ် {days} ရက်အတွင်း ပေးချေရပါမည်။",
         "weekly_insights_title": "အပတ်စဉ်သုံးသပ်ချက် အဆင်သင့်ဖြစ်ပါပြီ! 📊",
@@ -483,7 +488,7 @@ NOTIFICATION_LINKS: Dict[str, Optional[str]] = {
     **dict.fromkeys(("unusual_spending", "payment_reminder", "weekly_insights_generated", "monthly_insights_generated",
                      "subscription_expired", "trial_ending_soon", "trial_ends_today", "plan_ending_soon",
                      "plan_ends_today", "plan_activated", "upgrade_request_declined", "system_broadcast",
-                     "admin_announcement"), None),
+                     "admin_announcement", "daily_reminder"), None),
 }
 
 
@@ -1171,6 +1176,13 @@ async def payment_reminders_for_person(person_id: str, today: date, tz: tzinfo) 
     book_id = await books_db.personal_book_id(person_id)
     if book_id:
         await _detect_recurring_payments_for_book(book_id, datetime.now(UTC), today, tz)
+
+
+async def daily_reminder_for_person(person_id: str, today: date, tz: tzinfo) -> None:
+    """The person's daily reminder to write down what they spent (local_jobs, at the time they chose on their clock);
+    nothing when they added anything to any book since their midnight."""
+    if not await transactions_db.added_by_person_since(person_id, local_midnight_utc(today, tz)):
+        await create_person_notification_from_key(person_id, "daily_reminder", "daily_reminder_title", "daily_reminder_msg")
 
 
 async def unusual_spending_for_person(person_id: str, today: date, tz: tzinfo) -> None:

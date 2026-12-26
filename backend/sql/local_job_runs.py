@@ -5,7 +5,7 @@ local_date) before it runs the job, records done_at when the run finishes, and r
 so the next tick retries it. A claim never finished and older than STALE_AFTER was left by a process that died
 mid-run: a later tick that day claims it again (each job's own duplicate guards make a re-run safe).
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import and_, delete, func, select, update
@@ -77,6 +77,15 @@ async def person_subjects() -> List[Tuple[str, Optional[str]]]:
                            .where(users_db.not_deleted())
                            .order_by(users.c.created_at, users.c.id))
     return [(row["id"], row["timezone"]) for row in rows]
+
+
+async def daily_reminder_times() -> Dict[str, Tuple[time, datetime]]:
+    """{person id: (the time of their daily reminder, when they set it)} of everybody who has it on; never a suspended or
+    held account."""
+    rows = await fetch_all(select(users.c.id, users.c.daily_reminder_time, users.c.daily_reminder_set_at)
+                           .where(users.c.daily_reminder_time.is_not(None), users.c.suspended_at.is_(None),
+                                  users_db.not_deleted()))
+    return {row["id"]: (row["daily_reminder_time"], row["daily_reminder_set_at"]) for row in rows}
 
 
 async def book_subjects() -> List[Tuple[str, Optional[str]]]:

@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import money, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
 from sql.accounts import default_account
-from sql.tables import accounts, books, categories, money_moves, transactions as t
+from sql.tables import accounts, books, categories, family_members, money_moves, transactions as t
 from tz_utils import as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
@@ -251,6 +251,18 @@ async def active_user_ids(since: datetime) -> List[str]:
     stmt = (select(distinct(books.c.person_id).label("user_id")).select_from(t.join(books, books.c.id == t.c.book_id))
             .where(t.c.created_at >= since, books.c.person_id.isnot(None)))
     return [r["user_id"] for r in await fetch_all(stmt)]
+
+
+async def added_by_person_since(person_id: str, since: datetime) -> bool:
+    """True when the person added anything themselves since `since`, whatever date it is for: an entry or a move in their
+    personal book, or an entry they recorded in a family's book. What a repeat made is nobody's entry: a copy and its
+    payment have ids made from the repeat's, with a ":" (recurring_transaction_service.occurrence_id). Nor is the
+    payment of a family bill, which is there as the bill."""
+    personal = select(books.c.id).where(books.c.person_id == person_id)
+    member = select(family_members.c.id).where(family_members.c.user_id == person_id)
+    return bool(await fetch_value(select(exists().where(
+        or_(t.c.book_id.in_(personal), t.c.added_by_member_id.in_(member)), t.c.created_at >= since,
+        func.strpos(t.c.id, ":") == 0, func.coalesce(MOVE_KIND, "") != "family_payment"))))
 
 
 # ------------------------------------------------------------------ aggregates

@@ -10,6 +10,9 @@ Sections:
     from a member's own account, rights, a read-only family), the key, two at once, changed meanwhile.
   alerts -- a split that puts money on a budgeted category sends the budget's alert.
   welcome -- welcome_done in the answers about the person, and POST /api/auth/welcome-done.
+  reminder_setting -- daily_reminder_time in the notification preferences; turned on, it starts today or tomorrow.
+  reminder -- the daily reminder on each person's clock: once a day, zones, who added something today, suspended people,
+    a failed run.
   migration -- down and up. Downgrades the SHARED e2e database and leaves it at head. Runs last.
 """
 import os
@@ -19,18 +22,20 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_family_deletions as fd  # noqa: E402  (_setup, _account, _fam, _entry, _wallet, _race; runs stubenv)
 from test_accounts import GROC, SALARY, _cat  # noqa: E402
 from plan_fixture import set_plan_sql  # noqa: E402
+import test_calendar_dates as tc  # noqa: E402  (_ticks, _runs, _at)
 
 import httpx  # noqa: E402
 
 EATING = "outflow:food_daily_living/restaurants"
 REV_BEFORE = "a7d4f2c9e6b1"  # the migration before the everyday features
-NEW_USER_COLUMNS = {"welcome_done_at"}
+NEW_USER_COLUMNS = {"welcome_done_at", "daily_reminder_time", "daily_reminder_set_at"}
 
 tf, t = fd.tf, fd.t
 db = tf.db
@@ -453,6 +458,255 @@ def section_welcome():
     _run(body)
 
 
+# ----------------------------------------------------------------------------------------------------- reminder
+JOB = "daily_reminder"
+YANGON, NEW_YORK, KATHMANDU = "Asia/Yangon", "America/New_York", "Asia/Kathmandu"  # Kathmandu: +5:45
+
+
+def _set_reminder(uid, at, since, zone=YANGON):
+    """The person's reminder as it is stored, set at the instant `since`."""
+    db.sql("UPDATE users SET daily_reminder_time = %s, daily_reminder_set_at = %s, timezone = %s WHERE id = %s",
+           at, since if at else None, zone, uid)
+
+
+def _reminded(uid):
+    return db.sql("SELECT title, message, book_id FROM notifications WHERE user_id = %s AND type = %s", uid, JOB)
+
+
+def _added(tid, when):
+    """The entry was added at the instant `when`."""
+    db.sql("UPDATE transactions SET created_at = %s WHERE id = %s", when, tid)
+
+
+def section_reminder_setting():
+    def body(c, tag, made):
+        u = tf._registrar(c, tag, made)("Set", "free")
+        h, url = u["h"], "/api/notifications/preferences"
+
+        def stored():
+            return _one("SELECT daily_reminder_time AS at, daily_reminder_set_at AS since FROM users WHERE id = %s", u["id"])
+        r = c.get(url, headers=h)
+        check(r.status_code == 200 and "daily_reminder_time" in r.json() and r.json()["daily_reminder_time"] is None,
+              "reminder: off for a new person", _show(r))
+        r = c.put(url, headers=h, json={"preferences": {"goal_progress": False}, "daily_reminder_time": "20:05"})
+        check(r.status_code == 200 and r.json()["daily_reminder_time"] == "20:05"
+              and r.json()["preferences"]["goal_progress"] is False
+              and c.get(url, headers=h).json()["daily_reminder_time"] == "20:05",
+              "reminder: turned on together with another preference", _show(r))
+        first = stored()
+        r = c.put(url, headers=h, json={"preferences": {"goal_progress": True}})
+        check(r.json().get("daily_reminder_time") == "20:05" and stored() == first,
+              "reminder: an older app's save, without the field, leaves it", _show(r))
+        r = c.put(url, headers=h, json={"daily_reminder_time": "20:05"})
+        check(r.status_code == 200 and stored() == first and r.json()["preferences"]["goal_progress"] is True,
+              "reminder: the field alone is enough, and the same time again is no change", _show(r))
+        for bad in ("24:00", "7:30", "20:60", "", "20:05:00", "20.05", 5, True, "၂၀:၀၅", "20:05\n"):
+            r = c.put(url, headers=h, json={"preferences": {"goal_progress": False}, "daily_reminder_time": bad})
+            check(r.status_code == 422 and stored() == first
+                  and c.get(url, headers=h).json()["preferences"]["goal_progress"] is True,
+                  f"reminder: the time {bad!r} is refused (422), nothing saved", _show(r))
+        r = c.put(url, headers=h, json={"daily_reminder_time": "07:30"})
+        check(r.json().get("daily_reminder_time") == "07:30" and stored()["since"] > first["since"],
+              "reminder: moved to another time", _show(r))
+        r = c.put(url, headers=h, json={"daily_reminder_time": None})
+        check(r.status_code == 200 and r.json()["daily_reminder_time"] is None and stored() == {"at": None, "since": None},
+              "reminder: null turns it off", _show(r))
+        c.put(url, headers=h, json={"daily_reminder_time": "20:00"})
+        r = c.post(f"{url}/reset", headers=h)
+        check(r.status_code == 200 and stored() == {"at": None, "since": None},
+              "reminder: the default is off, so a reset turns it off", _show(r))
+        check(tf._violates("UPDATE users SET daily_reminder_time = '20:00' WHERE id = %s", u["id"]) == "CheckViolation",
+              "reminder: a time without when it was set can't be stored")
+
+        # ---- turned on now: today only when the time is still to come. A zone where it is the middle of the day.
+        zone = next(z for z in (YANGON, "UTC", NEW_YORK) if 1 <= datetime.now(ZoneInfo(z)).hour <= 22)
+        db.sql("UPDATE users SET timezone = %s, timezone_changed_at = now() WHERE id = %s", zone, u["id"])
+        today = datetime.now(ZoneInfo(zone)).date()
+        due = [tc._at(d, hh, mm, ZoneInfo(zone)) for d, hh, mm in
+               ((today, 23, 45), (today + timedelta(days=1), 0, 0), (today + timedelta(days=1), 23, 45))]
+
+        def runs(at):
+            db.sql("DELETE FROM local_job_runs WHERE subject_id = %s AND job = %s", u["id"], JOB)
+            c.put(url, headers=h, json={"daily_reminder_time": None})
+            r = c.put(url, headers=h, json={"daily_reminder_time": at})
+            return r.status_code, tc._runs(tc._ticks(due, people=(u["id"],)), JOB)
+        got = runs("00:00")
+        check(got == (200, [0, 1, 0]), "reminder: a time that has passed already today starts tomorrow", got)
+        got = runs("23:45")
+        check(got == (200, [1, 0, 1]), "reminder: a time still to come starts today", got)
+    _run(body)
+
+
+def section_reminder():
+    def body(c, tag, made):
+        from notification_service import NOTIFICATION_TRANSLATIONS as texts
+        w = fd._setup(c, tag, made)
+        mum, aunt, dad, loner, oscar = (w[k] for k in ("mum", "aunt", "dad", "loner", "oscar"))
+        everybody = (mum, aunt, dad, loner, oscar)
+        ids = tuple(p["id"] for p in everybody)
+        yangon = ZoneInfo(YANGON)
+        # Days still to come: the stub server's own ticks run on the real clock and don't touch them.
+        day = datetime.now(yangon).date() + timedelta(days=2)
+        before = tc._at(day - timedelta(days=1), 12, 0, yangon)
+
+        def reset(at="20:00", zone=YANGON, since=None):
+            for i in ids:
+                _set_reminder(i, at, since or before, zone)
+            db.sql("DELETE FROM notifications WHERE user_id = ANY(%s) AND type = %s", list(ids), JOB)
+            db.sql("DELETE FROM local_job_runs WHERE subject_id = ANY(%s) AND job = %s", list(ids), JOB)
+
+        def tick(*clock, people=ids, zone=yangon):
+            """The runs of the job at each (days from `day`, hours, minutes) on the clock of `zone`."""
+            return tc._runs(tc._ticks([tc._at(day + timedelta(days=d), hh, mm, zone) for d, hh, mm in clock],
+                                      people=people), JOB)
+
+        def told(*people):
+            return [len(_reminded(p["id"])) for p in people or everybody]
+
+        # ---- once a day, from the time on
+        reset()
+        _set_reminder(oscar["id"], None, None)
+        db.sql("UPDATE users SET language = 'my' WHERE id = %s", dad["id"])
+        got = tick((0, 19, 45), (0, 20, 0), (0, 20, 15), (0, 23, 45), (1, 19, 45), (1, 20, 0))
+        check(got == [0, 4, 0, 0, 0, 4] and told() == [2, 2, 2, 2, 0], "reminder: once a day from the person's time on; "
+              "nobody who has it off", (got, told()))
+        en, my = (_reminded(p["id"])[0] for p in (mum, dad))
+        check(en == {"title": texts["en"].get("daily_reminder_title"), "message": texts["en"].get("daily_reminder_msg"),
+                     "book_id": None}
+              and my == {"title": texts["my"].get("daily_reminder_title"), "message": texts["my"].get("daily_reminder_msg"),
+                         "book_id": None} and en["title"] == "Did you spend anything today?" and my["title"] != en["title"],
+              "reminder: the text in the person's language", (en, my))
+        shown = c.get("/api/notifications", headers=mum["h"]).json()
+        check([n["type"] for n in shown if n["title"] == en["title"]] == [JOB] * 2, "reminder: the bell lists it as its type",
+              shown[:2])
+
+        # ---- a late tick, a server that was down over midnight
+        reset()
+        got = tick((0, 22, 30), (1, 0, 15), (1, 20, 0), people=(mum["id"],))
+        check(got == [1, 0, 1], "reminder: a late tick still sends that day's, never yesterday's", got)
+        reset(at="23:50")
+        got = tick((0, 23, 30), (0, 23, 45), (1, 0, 0), (1, 23, 45), people=(mum["id"],))
+        check(got == [0, 1, 0, 1], "reminder: a time after the day's last tick goes with that tick", got)
+        reset(at="20:07")
+        got = tick((0, 20, 0), (0, 20, 15), people=(mum["id"],))
+        check(got == [0, 1], "reminder: a time between two ticks goes with the next one", got)
+
+        # ---- each on their own clock
+        reset()
+        _set_reminder(aunt["id"], "20:00", before, NEW_YORK)
+        _set_reminder(dad["id"], "20:00", before, KATHMANDU)
+        three = (mum["id"], aunt["id"], dad["id"])
+        at_home = [tick((0, 20, 0), people=three, zone=ZoneInfo(z)) for z in (YANGON, KATHMANDU, NEW_YORK)]
+        check(at_home == [[1], [1], [1]] and told(mum, aunt, dad) == [1, 1, 1],
+              "reminder: 20:00 is 20:00 on each person's own clock", (at_home, told(mum, aunt, dad)))
+        # the same date begins again further west: still once
+        db.sql("UPDATE users SET timezone = %s WHERE id = %s", NEW_YORK, mum["id"])
+        got = tick((0, 20, 0), (1, 20, 0), people=(mum["id"],), zone=ZoneInfo(NEW_YORK))
+        check(got == [0, 1], "reminder: a changed zone sends no second one for the same date, and goes on in the new zone", got)
+
+        # ---- moved on a day it was sent already, or turned off and on
+        reset()
+        got = tick((0, 20, 0), people=(mum["id"],))
+        _set_reminder(mum["id"], "21:00", tc._at(day, 20, 30, yangon))
+        got += tick((0, 21, 0), (1, 20, 0), (1, 21, 0), people=(mum["id"],))
+        check(got == [1, 0, 0, 1], "reminder: moved to later on a day it was sent, the next is tomorrow", got)
+        reset()
+        _set_reminder(mum["id"], "19:00", tc._at(day, 19, 30, yangon))
+        got = tick((0, 19, 45), (0, 20, 0), (0, 23, 45), (1, 19, 0), people=(mum["id"],))
+        check(got == [0, 0, 0, 1], "reminder: moved to a time that has passed today, it starts tomorrow", got)
+
+        # ---- who added something today
+        def only_told(why, *people, at=(0, 20, 0)):
+            tick(at)
+            want = [int(p in people) for p in everybody]
+            check(told() == want, f"reminder: {why}", (told(), want))
+
+        noon = tc._at(day, 12, 0, yangon)
+        reset()
+        for who, when in ((mum, tc._at(day - timedelta(days=1), 23, 50, yangon)), (aunt, tc._at(day, 0, 10, yangon)),
+                          (dad, noon)):
+            _added(_post(c, who["h"], 100, date="2026-01-05T10:00:00"), when)
+        only_told("an entry added late last night doesn't count, one after midnight does, whatever date it is for",
+                  mum, loner, oscar)
+        reset(zone=NEW_YORK)
+        db.sql("DELETE FROM transactions WHERE book_id = ANY(%s)", [p["book"] for p in everybody])
+        _added(_post(c, mum["h"], 100), tc._at(day, 0, 10, ZoneInfo(NEW_YORK)))
+        _added(_post(c, aunt["h"], 100), tc._at(day - timedelta(days=1), 23, 50, ZoneInfo(NEW_YORK)))
+        tick((0, 20, 0), zone=ZoneInfo(NEW_YORK))
+        check(told(mum, aunt) == [0, 1], "reminder: midnight is the person's own", told(mum, aunt))
+
+        reset()
+        db.sql("DELETE FROM transactions WHERE book_id = ANY(%s)", [p["book"] for p in everybody])
+        _added(_post(c, fd._fam(dad), 100, "bus"), noon)
+        only_told("an entry in the family's book counts for the member who added it, not for the others", mum, aunt, loner,
+                  oscar)
+
+        reset()
+        db.sql("DELETE FROM transactions WHERE book_id = ANY(%s)", [p["book"] for p in everybody] + [w["fbook"]])
+        # a copy a repeat made is nobody's entry; the entry that starts a repeat is; so is a move of one's own
+        first = _post(c, mum["h"], 100, "rent", recurrence={"enabled": True, "config": {"frequency": "daily"}})
+        repeat = _one("SELECT repeat_id FROM transactions WHERE id = %s", first)["repeat_id"]
+        _added(first, before)
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id, repeat_id, "
+               "created_at) SELECT %s, book_id, type, category_id, amount, currency, date, account_id, repeat_id, %s FROM "
+               "transactions WHERE id = %s", f"{repeat}:20270101", noon, first)
+        _added(_post(c, aunt["h"], 100, "rent", recurrence={"enabled": True, "config": {"frequency": "daily"}}), noon)
+        a, b = (fd._account(c, dad, f"{n} {tag}", opening=1000)["id"] for n in ("Da", "Db"))
+        c.post("/api/moves", headers=dad["h"], json={"from_account_id": a, "to_account_id": b, "amount": 5,
+                                                     "date": "2027-01-10T09:30:00"})
+        db.sql("UPDATE transactions SET created_at = %s WHERE book_id = %s", noon, dad["book"])
+        only_told("a copy made by a repeat doesn't count, the entry that starts one does, and so does a move", mum, loner,
+                  oscar)
+        db.sql("DELETE FROM repeats WHERE book_id = ANY(%s)", [p["book"] for p in everybody])
+
+        reset()
+        db.sql("DELETE FROM transactions WHERE book_id = ANY(%s)", [p["book"] for p in everybody] + [w["fbook"]])
+        bill = _post(c, fd._fam(dad), 100, "paid", account_id=a)
+        db.sql("UPDATE transactions SET created_at = %s WHERE book_id = ANY(%s)", noon, [dad["book"], w["fbook"]])
+        db.sql("UPDATE transactions SET id = id || ':20270101' WHERE id = %s", bill)
+        only_told("nor does the payment of a family bill a repeat made", *everybody)
+
+        # ---- nobody who is suspended or deleted
+        reset()
+        db.sql("DELETE FROM transactions WHERE book_id = ANY(%s)", [p["book"] for p in everybody] + [w["fbook"]])
+        db.sql("UPDATE users SET suspended_at = now() WHERE id = %s", mum["id"])
+        db.sql("UPDATE users SET deleted_at = now() WHERE id = %s", loner["id"])
+        try:
+            only_told("a suspended or deleted person is told nothing", aunt, dad, oscar)
+        finally:
+            db.sql("UPDATE users SET suspended_at = NULL, deleted_at = NULL WHERE id = ANY(%s)", list(ids))
+
+        # ---- the other jobs are as they were
+        reset()
+        broken = tc._ticks([tc._at(day, 20, 0, yangon)], people=(mum["id"],), flaky=JOB)
+        again = tick((0, 20, 15), people=(mum["id"],))
+        check(isinstance(broken, list) and broken[0][0].failed.get(JOB) == 1 and again == [1] and told(mum) == [1],
+              "reminder: one that failed is sent by the next tick", (broken, again))
+
+        async def times_fail():
+            import local_jobs
+            from sql import local_job_runs as runs_db
+            real, people = runs_db.daily_reminder_times, runs_db.person_subjects
+
+            async def fails():
+                raise RuntimeError("database down")
+
+            async def only_mum():
+                return [(mum["id"], YANGON)]
+            runs_db.daily_reminder_times, runs_db.person_subjects = fails, only_mum
+            try:
+                return await local_jobs.run_due_local_jobs(now=tc._at(day, 20, 0, yangon), jobs=[
+                    j for j in local_jobs.LOCAL_JOBS if j.id in (JOB, "goal_deadline_reminders")])
+            finally:
+                runs_db.daily_reminder_times, runs_db.person_subjects = real, people
+        db.sql("DELETE FROM local_job_runs WHERE subject_id = %s", mum["id"])
+        got = tf._backend_async(times_fail)
+        check(got == {JOB: 0, "goal_deadline_reminders": 1} and got.failed == {JOB: 1, "goal_deadline_reminders": 0},
+              "reminder: when the times can't be read the other jobs still run, and it is counted as failed",
+              (got, got.failed))
+    _run(body)
+
+
 # ------------------------------------------------------------------------------------------------------ migration
 def section_migration():
     """The migrations down and up again. Downgrades the SHARED e2e database and leaves it at head."""
@@ -473,11 +727,12 @@ def section_migration():
         check(ok and at() == (head, sorted(NEW_USER_COLUMNS)), "migration: upgrade brings them back", (out, at()))
     row = _one("SELECT * FROM users WHERE id = %s", uid)
     check(row.get("welcome_done_at") is not None, "migration: everybody who exists has seen the welcome guide", row)
+    check(row.get("daily_reminder_time", 0) is None, "migration: nobody's daily reminder is on", row)
     db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
 SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts, "welcome": section_welcome,
-            "migration": section_migration}
+            "reminder_setting": section_reminder_setting, "reminder": section_reminder, "migration": section_migration}
 
 
 def main():

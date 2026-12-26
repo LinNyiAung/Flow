@@ -1,6 +1,9 @@
-from pydantic import BaseModel
-from typing import Dict, Optional
+from pydantic import BaseModel, StringConstraints
+from typing import Annotated, Dict, Optional
 from datetime import datetime
+
+# A time of day as "HH:MM", 00:00 to 23:59.
+ClockTime = Annotated[str, StringConstraints(strict=True, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 class NotificationPreferences(BaseModel):
     # Goal notifications
@@ -34,6 +37,9 @@ class NotificationPreferencesResponse(BaseModel):
     user_id: str
     preferences: NotificationPreferences
     updated_at: datetime
+    # The daily reminder's time on the person's own clock ("HH:MM"), None when it is off.
+    daily_reminder_time: Optional[str] = None
 
 class NotificationPreferencesUpdate(BaseModel):
-    preferences: Dict[str, bool]
+    preferences: Dict[str, bool] = {}
+    daily_reminder_time: Optional[ClockTime] = None  # left out: unchanged; null: off

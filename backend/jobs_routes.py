@@ -129,7 +129,8 @@ async def list_jobs(current_admin: dict = Depends(require_super_admin)):
     for lj in local_jobs.LOCAL_JOBS:
         day = WEEKDAYS[lj.weekday] if lj.weekday is not None else _ordinal(lj.day) if lj.day is not None else None
         local.append({
-            "id": lj.id, "name": job_catalog.LOCAL_NAMES.get(lj.id, lj.id), "time": lj.at.strftime("%H:%M"),
+            "id": lj.id, "name": job_catalog.LOCAL_NAMES.get(lj.id, lj.id),
+            "time": lj.at.strftime("%H:%M") if lj.own_times is None else None,  # None: everybody has their own
             "day": day, "done_24h": done.get(lj.id, 0), "failed_24h": failed.get(lj.id, 0),
         })
     server = {"started_at": _ts(server_info.STARTED_AT), "commit": server_info.commit(),
