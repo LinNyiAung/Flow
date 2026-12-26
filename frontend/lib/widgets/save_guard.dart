@@ -33,9 +33,11 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// Runs [save], the whole of it: its checks, a question it asks, the request.
   /// Locked from the call itself, so a second tap in the same frame does
   /// nothing; unlocked however [save] ends, unless it closed the form. Does
-  /// nothing while something is open on top of the form.
+  /// nothing while something is open on top of the form. Takes away what is still
+  /// said at the bottom of the screen: it is about an earlier try.
   Future<void> guardSave(Future<void> Function() save) async {
     if (_saving || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     setState(() => _saving = true);
     try {
       await save();
