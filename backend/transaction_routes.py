@@ -8,7 +8,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Annotated, Any, Dict, List, Optional, Set, Tuple
 import logging
 
 # Added BackgroundTasks to imports
@@ -30,6 +30,8 @@ from recurring_transaction_service import complete_config, get_recurring_transac
 from recurrence_models import RecurrenceConfig, RecurrencePreviewRequest, TransactionRecurrence
 import budget_alerts
 import currency_list
+import entry_search
+from entry_search import SearchText
 from models import (
     AddedBy, CurrencyCode, MultipleTransactionExtraction,TextExtractionRequest, TransactionExtraction,
     TransactionCreate, TransactionResponse, TransactionType,
@@ -876,10 +878,13 @@ async def get_transactions(
     end_date: Optional[WallClock] = None,
     currency: Optional[CurrencyCode] = None,
     repeat_id: Optional[str] = None,
+    search: Annotated[Optional[SearchText], Query()] = None,
 ):
     """Get user transactions with filters. start_date / end_date are local date-times or dates, compared directly with
     the transactions' dates (an offset sent with them is dropped, not applied). repeat_id: only that repeat's entries
-    (its first entry and the copies it made)."""
+    (its first entry and the copies it made). search: only the entries with this text in their description, category
+    (English or Myanmar) or, in a personal book, account name, or of this amount; blank is no search."""
+    wanted = entry_search.clean(search)
     if end_date:
         # Date-only semantics when the client sent a date or exactly midnight (e.g. "2025-01-31"): that whole day is
         # included. Precise timestamps are respected as-is.
@@ -897,6 +902,10 @@ async def get_transactions(
         limit=limit,
         hide_payment_legs=book.is_family,  # the family's list shows the bill, not the payment's leg into the wallet
         repeat_id=repeat_id,
+        search=wanted,
+        search_amount=entry_search.amount_in(wanted) if wanted else None,
+        # Never in a family book: finding a bill by an account's name would tell which account a member paid it from.
+        search_accounts=not book.is_family,
     )
 
     return _transaction_responses(transactions, await _entry_people(book, transactions))
