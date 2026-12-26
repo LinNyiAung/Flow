@@ -24,6 +24,7 @@ class EntryStart {
     this.category,
     this.note = '',
     this.saveKey,
+    this.mayBeStored = false,
   });
 
   final TransactionType type;
@@ -40,11 +41,14 @@ class EntryStart {
   /// The form's own save key: a try to save it that may have been stored
   /// counts for the screen it is handed to as well.
   final String? saveKey;
+
+  /// A try to save the form got no answer.
+  final bool mayBeStored;
 }
 
 /// One amount with its category and note, in a form that has several.
 class EntryRow {
-  EntryRow({String amount = '', this.category, String note = ''})
+  EntryRow({String amount = '', this.category, String note = '', this.wasSent = false})
       : amount = TextEditingController(text: amount),
         note = TextEditingController(text: note),
         _startAmount = amount,
@@ -60,6 +64,9 @@ class EntryRow {
   final GlobalKey key = GlobalKey();
 
   CategoryPick? category;
+
+  /// It was in a try that got no answer: that one may be stored.
+  bool wasSent;
 
   final String _startAmount;
   final String _startNote;
@@ -141,6 +148,11 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
 
   /// After a Save that found something wrong, everything that is wrong shows.
   bool _showsProblems = false;
+
+  /// Whether the rows that were sent before say so: once the server said that
+  /// an earlier try was stored, another save would store them twice.
+  bool _showsSent = false;
+  void showSentRows() => setState(() => _showsSent = true);
 
   TransactionType get rowsType;
   Currency get rowsCurrency;
@@ -257,6 +269,7 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
       onChanged: rowsChanged,
       onPickCategory: () => _pickCategory(row),
       onRemove: canRemove ? () => removeRow(row) : null,
+      sentBefore: _showsSent && row.wasSent,
       below: below,
     );
   }
@@ -284,6 +297,7 @@ class EntryRowCard extends StatelessWidget {
     this.loadingCategories = false,
     this.amountProblem,
     this.categoryProblem,
+    this.sentBefore = false,
     this.below,
   });
 
@@ -291,6 +305,7 @@ class EntryRowCard extends StatelessWidget {
   static Key categoryKey(int index) => ValueKey('row-category-$index');
   static Key noteKey(int index) => ValueKey('row-note-$index');
   static Key removeKey(int index) => ValueKey('row-remove-$index');
+  static Key sentKey(int index) => ValueKey('row-sent-$index');
 
   final EntryRow row;
   final int index;
@@ -306,6 +321,9 @@ class EntryRowCard extends StatelessWidget {
   final bool loadingCategories;
   final String? amountProblem;
   final String? categoryProblem;
+
+  /// Says that the row may be saved already.
+  final bool sentBefore;
   final Widget? below;
 
   @override
@@ -352,6 +370,23 @@ class EntryRowCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (sentBefore)
+              Padding(
+                key: sentKey(index),
+                padding: const EdgeInsets.only(right: 8, bottom: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline_rounded, size: 18, color: scheme.error),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        l.rowSentBefore,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.error),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: wide

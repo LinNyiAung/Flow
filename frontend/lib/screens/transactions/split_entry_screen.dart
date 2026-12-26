@@ -19,7 +19,8 @@ import 'package:provider/provider.dart';
 
 /// Divides one entry over several categories: 2 to 10 parts that add up to it
 /// exactly, each an entry of its own afterwards. Pops true when it was saved,
-/// [EditTransactionScreen.changedResult] when the entry changed meanwhile.
+/// [EditTransactionScreen.changedResult] when the entry changed meanwhile, and
+/// [maybeStoredResult] when it was left after a try that may have been stored.
 class SplitEntryScreen extends StatefulWidget {
   const SplitEntryScreen({
     super.key,
@@ -27,7 +28,6 @@ class SplitEntryScreen extends StatefulWidget {
     required this.total,
     required this.book,
     this.transactionId,
-    this.onOutcomeUnknown,
     this.categoriesLoader,
   });
 
@@ -47,9 +47,6 @@ class SplitEntryScreen extends StatefulWidget {
 
   /// The stored entry to split; null: a new one, that is not saved yet.
   final String? transactionId;
-
-  /// Told when a save got no answer: the entry may be split already.
-  final VoidCallback? onOutcomeUnknown;
 
   /// [ApiService.getCategories] unless given (tests pass a fixed list).
   final Future<List<Category>> Function(TransactionType type)? categoriesLoader;
@@ -157,15 +154,17 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       );
       closeForm(true);
     } else if (provider.writeErrorCode == ApiService.alreadySavedCode) {
+      // An earlier try with this key was stored with other things in it. The
+      // parts on the page are not, and stay.
       accounts?.load();
-      closeAlreadySaved(true);
+      await stayUnsaved(id == null ? l.splitStillUnsaved : l.splitAlreadyDone);
     } else if (provider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: the parts are not of this entry any more.
       accounts?.load();
       _showError(provider.writeError ?? l.genericErrorOccurred);
       closeForm(EditTransactionScreen.changedResult);
     } else {
-      if (provider.writeOutcomeUnknown) widget.onOutcomeUnknown?.call();
+      if (provider.writeOutcomeUnknown) noteMaybeStored();
       _showError(provider.writeError ?? l.genericErrorOccurred);
     }
   }
@@ -200,6 +199,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
     return FormGuard(
       saving: isSaving,
       hasChanges: rows.length > SplitEntryScreen.minParts || rows.any((row) => row.hasChanges),
+      leaveResult: leaveResult,
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(

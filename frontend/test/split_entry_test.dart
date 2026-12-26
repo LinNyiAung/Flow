@@ -178,7 +178,7 @@ void main() {
     });
 
     testWidgets('a lost answer and another try send the same key, also from the form it came from', (tester) async {
-      saveAnswers.addAll([lost, () => refusal(409, 'already_saved')]);
+      saveAnswers.addAll([lost, lost]);
       await _splitNew(tester);
       await fill(tester, 0, amount: '6000');
       await fill(tester, 1, amount: '4000', sub: 'Groceries');
@@ -188,8 +188,16 @@ void main() {
       await tapSave(tester);
       expect(keyOf(saves[1]), isNotEmpty);
       expect(keyOf(saves[1]), keyOf(saves[0]));
-      expect(closedWith, isTrue);
-      expect(find.text(en.saveAlreadyStored), findsOneWidget);
+
+      await tester.tap(find.byTooltip(en.close).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.discard));
+      await tester.pump(const Duration(seconds: 6)); // what was said about it goes
+      await tester.pumpAndSettle();
+      expect(find.byType(AddTransactionScreen), findsOneWidget);
+      await tapSave(tester);
+      final form = requests.lastWhere((r) => r.method == 'POST' && r.url.path == '/api/transactions');
+      expect(keyOf(form), keyOf(saves[0]));
     });
 
     testWidgets('a refused save keeps everything that was typed', (tester) async {

@@ -245,7 +245,7 @@ void main() {
     });
 
     testWidgets('a save whose answer was lost and tried again sends the same key', (tester) async {
-      saveAnswers.addAll([lost, () => refusal(409, 'already_saved')]);
+      saveAnswers.add(lost); // the server answers the same request with what it stored
       await openScreen(tester, _screen);
       await fill(tester, 0, amount: '100', sub: 'Lunch');
       await tapSave(tester);
@@ -254,8 +254,8 @@ void main() {
       await tapSave(tester);
       expect(saves, hasLength(2));
       expect(keyOf(saves[1]), keyOf(saves[0]));
+      expect(saves[1].body, saves[0].body);
       expect(closedWith, isTrue);
-      expect(find.text(en.saveAlreadyStored), findsOneWidget);
     });
 
     testWidgets('a second tap while it is saved sends nothing more', (tester) async {
@@ -419,7 +419,7 @@ void main() {
     });
 
     testWidgets('it goes on with the save key of the form', (tester) async {
-      saveAnswers.addAll([lost, () => refusal(409, 'already_saved')]);
+      saveAnswers.add(lost);
       await openScreen(tester, const AddTransactionScreen());
       await press(tester, '250');
       await toSeveral(tester);
@@ -435,7 +435,6 @@ void main() {
       await tapSave(tester);
       expect(keyOf(saves[1]), keyOf(saves[0]));
       expect(closedWith, isTrue);
-      expect(find.text(en.saveAlreadyStored), findsOneWidget);
     });
 
     testWidgets('not offered to a read-only family', (tester) async {

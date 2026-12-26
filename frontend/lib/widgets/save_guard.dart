@@ -5,12 +5,18 @@ import 'package:flutter/material.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 
+/// What a form answers that was left after a try to save it got no answer, or
+/// after the server said that an earlier one was stored: nothing was saved as
+/// far as the person knows, but whoever opened it must read its figures again.
+const String maybeStoredResult = 'maybe_stored';
+
 /// One save at a time for a form (a screen or the body of a sheet). The form
 /// sends through [guardSave], wraps itself in a [FormGuard] with [isSaving],
 /// and closes with [closeForm].
 mixin SaveGuard<T extends StatefulWidget> on State<T> {
   bool _saving = false;
   bool _closed = false;
+  bool _maybeStored = false;
   String _saveKey = _newSaveKey();
 
   /// This form's own random key, sent with every try to save what is in it, so
@@ -26,6 +32,35 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// Goes on with the key of the form that this one was opened from, with what
   /// was in it: a try from there that may have been stored is not stored again.
   void useSaveKey(String key) => _saveKey = key;
+
+  /// A try may have been stored (or was), and the form goes on: from here on it
+  /// answers [maybeStoredResult] when it is left. Give [leaveResult] to its
+  /// [FormGuard].
+  void noteMaybeStored() => setState(() => _maybeStored = true);
+
+  bool get mayBeStored => _maybeStored;
+  Object? get leaveResult => _maybeStored ? maybeStoredResult : null;
+
+  /// For a form that stays open with what is in it although the server says
+  /// that an earlier try was stored: the next try is a save of its own (a new
+  /// key), and [text] says plainly how things are.
+  Future<void> stayUnsaved(String text) {
+    renewSaveKey();
+    noteMaybeStored();
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(AppLocalizations.of(context).notSavedYet, style: const TextStyle(fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(child: Text(text)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(MaterialLocalizations.of(dialogContext).okButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// A save is running (or it ended and the form is closing).
   bool get isSaving => _saving;
@@ -104,10 +139,13 @@ bool closeRoute(ModalRoute<Object?>? route, [Object? result]) {
 /// A form in a bottom sheet also stays where it is while [saving]: the sheet
 /// can't be dragged away, by its handle either, so a refusal is always seen.
 class FormGuard extends StatelessWidget {
-  const FormGuard({super.key, required this.saving, this.hasChanges = false, required this.child});
+  const FormGuard({super.key, required this.saving, this.hasChanges = false, this.leaveResult, required this.child});
 
   final bool saving;
   final bool hasChanges;
+
+  /// What the form answers when it is left unsaved (see [SaveGuard.leaveResult]).
+  final Object? leaveResult;
   final Widget child;
 
   @override
@@ -117,11 +155,14 @@ class FormGuard extends StatelessWidget {
       child: ExcludeFocus(excluding: saving, child: child),
     );
     return PopScope<Object?>(
-      canPop: !saving && !hasChanges,
+      canPop: !saving && !hasChanges && leaveResult == null,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop || saving) return;
         final navigator = Navigator.of(context);
-        if (await confirmDiscardChanges(context) && context.mounted) navigator.pop();
+        // Nothing to discard: it only held on to give its answer.
+        final asks = hasChanges || leaveResult == null;
+        if (asks && !await confirmDiscardChanges(context)) return;
+        if (context.mounted) navigator.pop(leaveResult);
       },
       child: ModalRoute.of(context) is PopupRoute ? _TouchShield(on: saving, child: body) : body,
     );

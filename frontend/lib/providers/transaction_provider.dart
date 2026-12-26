@@ -126,6 +126,12 @@ class TransactionProvider with ChangeNotifier {
     }
   }
 
+  /// Reads what a save changes: it was stored, or may have been, without this
+  /// provider being told what.
+  Future<void> readAgain(BuildContext? context) async {
+    if (context != null && context.mounted) _refreshAiData(context);
+    await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
+  }
 
   /// The server's order: date, then when it was recorded, then id.
   static int _newestFirst(Transaction a, Transaction b) {
@@ -203,14 +209,16 @@ class TransactionProvider with ChangeNotifier {
     return true;
   } catch (e) {
     if (gen == _generation && e is ApiException && e.isAlreadySaved) {
-      // An earlier try was stored: read what it changed.
-      if (context != null && context.mounted) _refreshAiData(context);
-      await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
+      await readAgain(context); // an earlier try was stored
     }
     // Another person's, or another book's, by now; the reason a family entry
     // was refused is still the form's to show.
     if (gen != _generation && !(e is ApiException && e.reported)) return false;
-    _setWriteError(e.toString().replaceAll('Exception: ', ''), code: e is ApiException ? e.code : null);
+    _setWriteError(
+      e.toString().replaceAll('Exception: ', ''),
+      code: e is ApiException ? e.code : null,
+      outcomeUnknown: e is ApiException && e.outcomeUnknown,
+    );
     _setLoading(false);
     return false;
   }
@@ -270,9 +278,7 @@ class TransactionProvider with ChangeNotifier {
       return true;
     } catch (e) {
       if (gen == _generation && e is ApiException && e.isAlreadySaved) {
-        // An earlier try was stored: read what it changed.
-        if (context != null && context.mounted) _refreshAiData(context);
-        await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
+        await readAgain(context); // an earlier try was stored
       }
       // As in [createTransaction].
       if (gen != _generation && !(e is ApiException && e.reported)) return false;
