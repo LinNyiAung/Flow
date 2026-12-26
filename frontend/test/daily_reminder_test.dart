@@ -49,6 +49,9 @@ bool _knowsReminder = true;
 /// The next PUT's answer, in place of storing it.
 FutureOr<http.Response> Function()? _nextPut;
 
+/// The answer to every read, in place of what is stored.
+FutureOr<http.Response> Function()? _read;
+
 http.Response _json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
 
@@ -70,7 +73,7 @@ Future<http.Response> _serve(http.Request request) async {
     if (body.containsKey('daily_reminder_time')) _stored = body['daily_reminder_time'] as String?;
     return _json(_preferences());
   }
-  if (path == '/api/notifications/preferences') return _json(_preferences());
+  if (path == '/api/notifications/preferences') return _read?.call() ?? _json(_preferences());
   if (path == '/api/notifications/preferences/reset') {
     _stored = null;
     return _json({'message': 'ok'});
@@ -156,6 +159,36 @@ final _time = find.byKey(NotificationSettingsScreen.reminderTimeKey);
 
 bool _isOn(WidgetTester tester) => tester.widget<Switch>(_switch).value;
 
+/// Notifications on the phone: 1 allowed, 0 not. What the app asks of it is
+/// kept in [_asked]; asking for them gives [_answer].
+int _allowed = 1;
+int _answer = 0;
+final List<String> _asked = [];
+
+void _onPhone(WidgetTester tester, {required int allowed, int answer = 0}) {
+  PlatformInfo.isWeb = false;
+  _allowed = allowed;
+  _answer = answer;
+  _asked.clear();
+  const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    switch (call.method) {
+      case 'checkPermissionStatus':
+        return _allowed;
+      case 'requestPermissions':
+        _asked.add('ask');
+        _allowed = _answer;
+        return {(call.arguments as List).single: _answer};
+      case 'openAppSettings':
+        _asked.add('settings');
+        return true;
+    }
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+}
+
 NotificationOpener _opener({FamilyProvider? family}) => NotificationOpener(
       navigatorKey: navigatorKey,
       budgets: BudgetProvider(),
@@ -179,6 +212,7 @@ void main() {
     _stored = null;
     _knowsReminder = true;
     _nextPut = null;
+    _read = null;
     ApiService.httpClientOverride = MockClient(_serve);
   });
   tearDown(() {
@@ -290,6 +324,52 @@ void main() {
       expect(_isOn(tester), isFalse);
     });
 
+    testWidgets('stored, but the answer was lost: shown as the server has it', (tester) async {
+      await _pump(tester, NotificationSettingsScreen());
+      _nextPut = () {
+        _stored = '20:00';
+        throw http.ClientException('gone');
+      };
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(_isOn(tester), isTrue);
+      expect(find.text(_en.failedToUpdatePreference), findsNothing);
+    });
+
+    testWidgets('no answer to the change nor to the question after it: the old time stays', (tester) async {
+      _stored = '20:00';
+      await _pump(tester, NotificationSettingsScreen());
+      _nextPut = () => throw http.ClientException('gone');
+      _read = () => throw http.ClientException('gone');
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(_isOn(tester), isTrue);
+      expect(find.text(_en.failedToUpdatePreference), findsOneWidget);
+    });
+
+    testWidgets('no change while it is read again after Reset, whose answer would undo it', (tester) async {
+      _stored = '20:00';
+      await _pump(tester, NotificationSettingsScreen());
+      await tester.tap(find.byTooltip(_en.resetToDefaultsWQ));
+      await tester.pumpAndSettle();
+      final answer = Completer<http.Response>();
+      _read = () => answer.future;
+      await tester.tap(find.widgetWithText(FilledButton, _en.reset));
+      await tester.pumpAndSettle();
+      expect(_isOn(tester), isFalse, reason: 'the server has turned it off');
+      final read = _json(_preferences());
+      await tester.tap(_switch, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(_sent, isEmpty);
+      answer.complete(read);
+      _read = null;
+      await tester.pumpAndSettle();
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(_stored, '20:00');
+      expect(_isOn(tester), isTrue);
+    });
+
     testWidgets('one change at a time', (tester) async {
       await _pump(tester, NotificationSettingsScreen());
       final answer = Completer<http.Response>();
@@ -336,6 +416,58 @@ void main() {
         handle.dispose();
       });
     }
+  });
+
+  group('notifications are not allowed on the phone', () {
+    testWidgets('a reminder that is on is said not to come, and can be turned off', (tester) async {
+      _stored = '20:00';
+      _onPhone(tester, allowed: 0);
+      await _pump(tester, NotificationSettingsScreen());
+      expect(_isOn(tester), isTrue);
+      expect(find.text(_en.dailyReminderBlocked), findsOneWidget);
+      // The kinds of notices are still left out.
+      expect(find.text(_en.progressUpdates), findsNothing);
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(_stored, isNull);
+      expect(_sent, hasLength(1));
+      expect(_isOn(tester), isFalse);
+      expect(_asked, isEmpty);
+    });
+
+    testWidgets('turning it on asks for them first; refused, nothing is sent', (tester) async {
+      _onPhone(tester, allowed: 0);
+      await _pump(tester, NotificationSettingsScreen());
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(_asked, ['ask']);
+      expect(find.text(_en.changeNotificationSettingsDes), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, _en.openSettings));
+      await tester.pumpAndSettle();
+      expect(_asked, ['ask', 'settings']);
+      expect(_sent, isEmpty);
+      expect(_isOn(tester), isFalse);
+
+      // Allowed now: it goes on.
+      _answer = 1;
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(_stored, '20:00');
+      expect(find.text(_en.dailyReminderBlocked), findsNothing);
+      expect(find.text(_en.progressUpdates), findsOneWidget);
+    });
+
+    testWidgets('allowed in the settings of the phone: seen when the app is back', (tester) async {
+      _stored = '20:00';
+      _onPhone(tester, allowed: 0);
+      await _pump(tester, NotificationSettingsScreen());
+      expect(find.text(_en.dailyReminderBlocked), findsOneWidget);
+      _allowed = 1;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text(_en.dailyReminderBlocked), findsNothing);
+    });
   });
 
   group('the notice', () {

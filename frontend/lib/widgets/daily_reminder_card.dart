@@ -24,6 +24,7 @@ class DailyReminderCard extends StatelessWidget {
     required this.onChanged,
     this.saving = false,
     this.timeKey,
+    this.onAllow,
   });
 
   /// "HH:MM" on the person's own clock; null when it is off.
@@ -33,6 +34,10 @@ class DailyReminderCard extends StatelessWidget {
   /// A change is being sent: nothing here can be tapped.
   final bool saving;
   final Key? timeKey;
+
+  /// Given when the phone doesn't let the app show notifications: the card says
+  /// that the reminder won't come, and this is what its button does about it.
+  final VoidCallback? onAllow;
 
   Future<void> _pickTime(BuildContext context) async {
     final now = parseReminderTime(time) ?? parseReminderTime(suggestedReminderTime)!;
@@ -123,6 +128,22 @@ class DailyReminderCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                ),
+              ),
+            ],
+            if (onAllow != null) ...[
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(l.dailyReminderBlocked, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(onPressed: onAllow, child: Text(l.openSettings)),
+                    ),
+                  ],
                 ),
               ),
             ],

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/main.dart' show AuthWrapper;
@@ -771,6 +772,44 @@ void main() {
       await _tap(tester, _next);
       expect(find.text(_en.welcomeReadyTitle), findsOneWidget);
       expect(_server.reminder, '20:00');
+    });
+
+    testWidgets('notifications are not allowed on the phone: said, and it can be put right from there',
+        (tester) async {
+      PlatformInfo.isWeb = false;
+      var allowed = 0;
+      final asked = <String>[];
+      const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'checkPermissionStatus':
+            return allowed;
+          case 'requestPermissions':
+            asked.add('ask');
+            return {(call.arguments as List).single: allowed};
+          case 'openAppSettings':
+            asked.add('settings');
+            return true;
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      final auth = AuthProvider();
+      await auth.checkAuthStatus();
+      await _pump(tester, const WelcomeGuideScreen(), auth: auth);
+      for (var i = 0; i < 3; i++) {
+        await _tap(tester, _next);
+      }
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(find.text(_en.dailyReminderBlocked), findsOneWidget);
+      await _tap(tester, find.text(_en.openSettings));
+      expect(asked, ['ask', 'settings']);
+      // Allowed there: seen when the app is back.
+      allowed = 1;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text(_en.dailyReminderBlocked), findsNothing);
     });
 
     testWidgets('a server that knows none: no such page', (tester) async {

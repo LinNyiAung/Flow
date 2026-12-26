@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/navigation/open_new_entry.dart';
+import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart' show accountKindIcon;
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/utils/refresh_home.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
@@ -17,6 +19,7 @@ import 'package:frontend/widgets/daily_reminder_card.dart';
 import 'package:frontend/widgets/entry_rows.dart' show smallestUnit;
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/save_guard.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 enum _Page { hello, currency, accounts, reminder, ready }
@@ -100,6 +103,10 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   String? _storedReminder;
   bool _reminderUnsure = false;
 
+  /// The phone doesn't let the app show notifications, so none would come.
+  bool _notificationsOff = false;
+  AppLifecycleListener? _lifecycleListener;
+
   /// A slow server doesn't hold the person up on the page before.
   static const Duration _patience = Duration(seconds: 10);
 
@@ -107,10 +114,17 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   void initState() {
     super.initState();
     _currency = context.read<AuthProvider>().defaultCurrency;
+    if (!PlatformInfo.isWeb) {
+      // They may have been allowed in the phone's settings.
+      _lifecycleListener = AppLifecycleListener(onResume: () {
+        if (_page == _Page.reminder) unawaited(_checkNotifications());
+      });
+    }
   }
 
   @override
   void dispose() {
+    _lifecycleListener?.dispose();
     for (final line in _lines) {
       line.amount.dispose();
     }
@@ -140,6 +154,24 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     } catch (_) {
       _reminderKnown = _Known.failed;
     }
+  }
+
+  Future<void> _checkNotifications() async {
+    if (PlatformInfo.isWeb) return;
+    try {
+      final status = await Permission.notification.status;
+      if (mounted) setState(() => _notificationsOff = !status.isGranted);
+    } catch (e) {
+      debugPrint('Could not check the notifications: $e');
+    }
+  }
+
+  /// Asks for them, or opens the phone's settings when the phone no longer lets
+  /// the app ask.
+  Future<void> _allowNotifications() async {
+    final allowed = await NotificationService().requestPermissions();
+    if (mounted) setState(() => _notificationsOff = !allowed);
+    if (!allowed) await openAppSettings();
   }
 
   bool _shows(_Page page) => switch (page) {
@@ -336,6 +368,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     }
     if (next == _Page.reminder) {
       if (mounted) await _checkReminder();
+      if (mounted) await _checkNotifications();
       if (!_shows(next)) next = _Page.ready;
     }
     if (mounted) setState(() => _page = next);
@@ -520,7 +553,11 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
             ..._heading(l.welcomeReminderTitle, l.welcomeReminderBody, MascotPose.mailHappy),
             const SizedBox(height: 16),
             if (_reminderKnown == _Known.yes)
-              DailyReminderCard(time: _reminder, onChanged: (time) => setState(() => _reminder = time))
+              DailyReminderCard(
+                time: _reminder,
+                onChanged: (time) => setState(() => _reminder = time),
+                onAllow: _notificationsOff ? _allowNotifications : null,
+              )
             else
               ..._notRead(l, l.welcomeReminderNotRead, _checkReminder),
           ],

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:frontend/models/notification.dart';
 import 'package:frontend/models/notification_preferences.dart';
@@ -30,12 +32,27 @@ class _NotificationSettingsScreenState
   bool _knowsReminder = false;
   String? _reminder;
   bool _savingReminder = false;
+
+  /// The preferences are being read or put back: a change of the reminder made
+  /// meanwhile would be undone by the older answer.
+  bool _readingPreferences = false;
   final _notificationService = NotificationService();
+  AppLifecycleListener? _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
+    if (!PlatformInfo.isWeb) {
+      // They may have been allowed in the phone's settings.
+      _lifecycleListener = AppLifecycleListener(onResume: () => unawaited(_checkPermissionStatus()));
+    }
     _initialize();
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    super.dispose();
   }
 
   Future<void> _initialize() async {
@@ -46,22 +63,25 @@ class _NotificationSettingsScreenState
     } else {
       await _checkPermissionStatus();
     }
-    if (_notificationsEnabled) {
-      await _loadPreferences();
-    }
-    setState(() => _isLoading = false);
+    // Also when they are not allowed: the reminder can always be turned off.
+    await _loadPreferences();
+    if (mounted) setState(() => _isLoading = false);
   }
 
   Future<void> _checkPermissionStatus() async {
     final status = await Permission.notification.status;
+    if (!mounted) return;
     setState(() {
       _notificationsEnabled = status.isGranted;
     });
   }
 
   Future<void> _loadPreferences() async {
+    if (!mounted) return;
+    setState(() => _readingPreferences = true);
     try {
       final response = await ApiService.getNotificationPreferences();
+      if (!mounted) return;
       setState(() {
         _preferences = response.preferences;
         _knowsReminder = response.knowsReminder;
@@ -69,13 +89,21 @@ class _NotificationSettingsScreenState
       });
     } catch (e) {
       print('Error loading preferences: $e');
+    } finally {
+      if (mounted) setState(() => _readingPreferences = false);
     }
   }
 
   /// Sends the reminder's new time (null: off) and nothing else. Until the
-  /// server has it the old one is still true, so a failure puts it back.
+  /// server has it the old one is still true, so a failure puts it back, unless
+  /// the server says that it was stored after all.
   Future<void> _setReminder(String? time) async {
-    if (_savingReminder) return;
+    if (_savingReminder || _readingPreferences) return;
+    if (time != null && _reminder == null && !_notificationsEnabled) {
+      // It would not come.
+      await _toggleNotifications(true);
+      if (!mounted || !_notificationsEnabled) return;
+    }
     final l = AppLocalizations.of(context);
     final before = _reminder;
     setState(() {
@@ -87,6 +115,12 @@ class _NotificationSettingsScreenState
       if (!await ApiService.setDailyReminder(time)) problem = l.dailyReminderUnavailable;
     } catch (_) {
       problem = l.failedToUpdatePreference;
+      try {
+        final stored = await ApiService.getNotificationPreferences();
+        if (stored.knowsReminder && stored.dailyReminderTime == time) problem = null;
+      } catch (_) {
+        // Not known: it can be tried again.
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -242,8 +276,11 @@ class _NotificationSettingsScreenState
               // After this pop the dialog's context is deactivated, so the
               // rest uses the screen's context.
               Navigator.pop(dialogContext);
+              setState(() => _readingPreferences = true);
               try {
                 await ApiService.resetNotificationPreferences();
+                if (!mounted) return;
+                setState(() => _reminder = null);
                 await _loadPreferences();
                 if (!mounted) return;
 
@@ -255,6 +292,8 @@ class _NotificationSettingsScreenState
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(localizations.failedToResetPreferences)),
                 );
+              } finally {
+                if (mounted) setState(() => _readingPreferences = false);
               }
             },
             child: Text(localizations.reset),
@@ -263,6 +302,15 @@ class _NotificationSettingsScreenState
       ),
     );
   }
+
+  Widget _reminderCard() => DailyReminderCard(
+        key: NotificationSettingsScreen.reminderKey,
+        timeKey: NotificationSettingsScreen.reminderTimeKey,
+        time: _reminder,
+        saving: _savingReminder || _readingPreferences,
+        onChanged: _setReminder,
+        onAllow: _notificationsEnabled ? null : () => _toggleNotifications(true),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -354,6 +402,11 @@ class _NotificationSettingsScreenState
                   ),
                 ),
 
+                if (!_notificationsEnabled && _knowsReminder) ...[
+                  const SizedBox(height: 20),
+                  _reminderCard(),
+                ],
+
                 if (_notificationsEnabled && _preferences != null) ...[
                   if (!PlatformInfo.isWeb) const SizedBox(height: 20),
 
@@ -381,13 +434,7 @@ class _NotificationSettingsScreenState
                   const SizedBox(height: 20),
 
                   if (_knowsReminder) ...[
-                    DailyReminderCard(
-                      key: NotificationSettingsScreen.reminderKey,
-                      timeKey: NotificationSettingsScreen.reminderTimeKey,
-                      time: _reminder,
-                      saving: _savingReminder,
-                      onChanged: _setReminder,
-                    ),
+                    _reminderCard(),
                     const SizedBox(height: 20),
                   ],
 
