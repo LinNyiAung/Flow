@@ -509,6 +509,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final repeat = _repeat ?? await _loadRepeat();
     if (repeat == null || !mounted || isSaving) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
+    // It may have been changed or stopped there.
+    if (mounted && await _loadRepeat(quiet: true) == null && mounted) setState(() => _repeat = null);
   }
 
   /// Whether the entry is the family book's.
@@ -1150,9 +1152,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                       key: const ValueKey('family-deleted-note'),
                       style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
                 ],
-                if (widget.transaction.repeatId != null) ...[
+                // Nothing to say about one that was stopped or has ended.
+                if (widget.transaction.repeatId != null && (_repeat?.isActive ?? true)) ...[
                   SizedBox(height: 8),
-                  Text(localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
+                  Text(_repeat == null ? localizations.repeatStaysAsItIs : localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
                 ],
                 SizedBox(height: 18),
                 SizedBox(

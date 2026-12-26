@@ -29,6 +29,7 @@ class GoalProvider with ChangeNotifier {
   void reset() {
     _generation++;
     _goals = [];
+    _goalsOf = _failedOf = null;
     _summary = null;
     _multiCurrencySummary = null;
     _isLoading = false;
@@ -38,6 +39,15 @@ class GoalProvider with ChangeNotifier {
     _unanswered.clear();
     notifyListeners();
   }
+
+  /// What the last answer that came, and the last that failed, were asked for.
+  (GoalStatus?, Currency?)? _goalsOf;
+  (GoalStatus?, Currency?)? _failedOf;
+
+  /// Whether these goals could not be read, so that [goals] says nothing about
+  /// them. False when an earlier answer for the same ones is still there.
+  bool loadFailed({GoalStatus? statusFilter, Currency? currency}) =>
+      _failedOf == (statusFilter, currency) && _goalsOf != _failedOf;
 
   MultiCurrencyGoalsSummary? get multiCurrencySummary => _multiCurrencySummary;
 
@@ -166,6 +176,7 @@ class GoalProvider with ChangeNotifier {
     _setError(null);
     final gen = _generation;
     final call = ++_calls;
+    final asked = (statusFilter, currency);
 
     try {
       final result = await ApiService.getGoals(
@@ -174,12 +185,15 @@ class GoalProvider with ChangeNotifier {
       );
       if (gen != _generation) return;
       _goals = result;
+      _goalsOf = asked;
+      if (_failedOf == asked) _failedOf = null;
       for (final goal in result) {
         _seen(call, goal.id, goal.currentAmount);
       }
       _setLoading(false);
     } catch (e) {
       if (gen != _generation) return;
+      _failedOf = asked;
       _setErrorFrom(e);
       _setLoading(false);
     }

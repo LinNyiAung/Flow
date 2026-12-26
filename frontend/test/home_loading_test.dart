@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/chat_provider.dart';
 import 'package:frontend/providers/goal_provider.dart';
@@ -25,6 +27,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Home before its figures are there: it never says that there is no money.
 
+/// What is in Recent, and how often the accounts were asked for.
+List<Map<String, dynamic>> _recent = [];
+int _accountReads = 0;
+
 /// The server answers once this is completed; false: with an error.
 late Completer<bool> _server;
 double _held = 0;
@@ -33,6 +39,7 @@ http.Response _json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
 
 Future<http.Response> _serve(http.Request request) async {
+  if (request.url.path == '/api/accounts') _accountReads++;
   if (!await _server.future) return _json({'detail': 'down'}, 500);
   return switch (request.url.path) {
     '/api/dashboard/balance' => _json({
@@ -42,14 +49,24 @@ Future<http.Response> _serve(http.Request request) async {
         'total_inflow': _held,
         'total_outflow': 0,
       }),
-    '/api/transactions' || '/api/goals' || '/api/budgets' => _json([]),
+    '/api/transactions' => _json(_recent),
+    '/api/goals' || '/api/budgets' => _json([]),
+    '/api/accounts' => _json({
+        'accounts': [
+          for (final (id, name) in [('a', 'Cash'), ('b', 'KBZPay')])
+            {'id': id, 'name': name, 'kind': 'cash', 'currency': 'mmk', 'opening_balance': 0, 'balance': 0,
+              'position': 0, 'archived': false},
+        ],
+        'last_used': {},
+      }),
     _ => _json({}),
   };
 }
 
 late TransactionProvider _money;
 
-Future<void> _openHome(WidgetTester tester, {Locale locale = const Locale('en'), double width = 390, double text = 1}) async {
+Future<void> _openHome(WidgetTester tester,
+    {Locale locale = const Locale('en'), double width = 390, double text = 1, BookModeProvider? books}) async {
   tester.view.physicalSize = Size(width * 3, 2600 * 3);
   tester.view.devicePixelRatio = 3;
   tester.platformDispatcher.textScaleFactorTestValue = text;
@@ -60,6 +77,7 @@ Future<void> _openHome(WidgetTester tester, {Locale locale = const Locale('en'),
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+      if (books != null) ChangeNotifierProvider<BookModeProvider>.value(value: books),
       ChangeNotifierProvider<TransactionProvider>.value(value: _money),
       ChangeNotifierProvider<BudgetProvider>(create: (_) => BudgetProvider()),
       ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
@@ -100,6 +118,8 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({'access_token': 't'});
     _held = 0;
+    _recent = [];
+    _accountReads = 0;
     ApiService.httpClientOverride = MockClient(_serve);
     addTearDown(() => ApiService.httpClientOverride = null);
   });
@@ -118,6 +138,49 @@ void main() {
     expect(_inPace(find.textContaining(en.nothingSpent)), findsOneWidget);
     expect(tester.getSize(find.byType(HeroCard)).height, moreOrLessEquals(heroHeight, epsilon: 0.5));
     expect(tester.getSize(find.byType(SpendingPaceCard)).height, moreOrLessEquals(paceHeight, epsilon: 0.5));
+  });
+
+  group('the accounts of the Recent rows', () {
+    Map<String, dynamic> leg(String id, String type, String account) => {
+          'id': id,
+          'book_id': 'u1',
+          'type': type,
+          'main_category': 'Transfer',
+          'sub_category': 'Transfer',
+          'date': '2026-12-20T12:00:00',
+          'amount': 100,
+          'currency': 'mmk',
+          'account_id': account,
+          'move_id': 'm1',
+          'move_kind': 'own_accounts',
+          'created_at': '2026-12-20T12:00:00Z',
+          'updated_at': '2026-12-20T12:00:00Z',
+        };
+
+    testWidgets('are read with the figures, once', (tester) async {
+      _recent = [leg('l1', 'outflow', 'a'), leg('l2', 'inflow', 'b')];
+      await _openHome(tester);
+      await _answer(tester, true);
+      expect(find.text('Cash → KBZPay'), findsWidgets);
+      expect(find.text(en.moveBetweenMine), findsNothing);
+      expect(_accountReads, 1);
+
+      // Pulled down: they are there already.
+      await tester.drag(find.byType(HeroCard), const Offset(0, 500));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(_accountReads, 1);
+    });
+
+    testWidgets('are not asked for in the family book', (tester) async {
+      final books = BookModeProvider();
+      await books.setMode(BookMode.family);
+      addTearDown(() => ApiService.bookMode = BookMode.personal);
+      await _openHome(tester, books: books);
+      await _answer(tester, true);
+      expect(_accountReads, 0);
+    });
   });
 
   testWidgets('somebody who has nothing yet sees zero once that is known', (tester) async {

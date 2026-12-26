@@ -128,6 +128,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     );
     final budgetProvider = Provider.of<BudgetProvider>(context, listen: false);
     final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+    // Their names are on the personal book's Recent rows (a family row never
+    // carries one).
+    final accounts =
+        showsFamilyBook(context, listen: false) ? null : Provider.of<AccountProvider?>(context, listen: false);
 
     // The book's currency (a family book's is the family's)
     final defaultCurrency = bookCurrency(context, listen: false);
@@ -152,6 +156,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       // cached yet — the insight teaser only ever reads whatever's
       // already in InsightProvider from a prior visit this session.)
       chatProvider.loadChatHistory(),
+      if (accounts != null && !accounts.loaded && !accounts.isLoading) accounts.load(),
     ]);
   }
 

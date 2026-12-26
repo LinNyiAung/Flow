@@ -115,7 +115,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
               ),
               _buildSummaryItem(
                 localizations.analysisPeriod,
-                '${_suggestion!.analysisSummary['analysis_months']} months',
+                localizations.monthsCount((_suggestion!.analysisSummary['analysis_months'] as num? ?? 0).toInt()),
                 Icons.calendar_today_rounded,
               ),
               _buildSummaryItem(

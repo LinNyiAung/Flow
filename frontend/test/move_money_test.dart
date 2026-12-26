@@ -442,6 +442,33 @@ void main() {
       expect(find.byKey(MoveDetailView.undoKey), findsOneWidget);
     });
 
+    testWidgets('it reads the accounts when nothing has yet (a reloaded page), and only then', (tester) async {
+      int reads() => _requests.where((r) => r.method == 'GET' && r.url.path == '/api/accounts').length;
+      final out = _leg('l1', TransactionType.outflow, accountId: 'a');
+      final into = _leg('l2', TransactionType.inflow, accountId: 'b');
+      final accounts = await _pump(tester, MoveDetailView(transaction: out, siblings: [out, into]));
+      expect(find.text('${_en.moveFrom}: Cash'), findsOneWidget);
+      expect(find.text('${_en.moveTo}: KBZPay'), findsOneWidget);
+      expect(reads(), 1);
+
+      await tester.tap(find.byTooltip(_en.goBack));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(accounts.loaded, isTrue);
+      expect(reads(), 1);
+    });
+
+    for (final (familyMode, book) in [(true, null), (false, BookMode.family)]) {
+      testWidgets('a leg of the family book asks for no accounts (family mode: $familyMode)', (tester) async {
+        final leg = _leg('l1', TransactionType.inflow,
+            kind: 'family_wallet', accountId: 'a', addedBy: const FamilyMemberRef(memberId: 'm2', displayName: 'Mum'));
+        await _pump(tester, MoveDetailView(transaction: leg, book: book), familyMode: familyMode);
+        expect(find.byType(MoveDetailView), findsOneWidget);
+        expect(_requests.where((r) => r.url.path == '/api/accounts'), isEmpty);
+      });
+    }
+
     testWidgets('Undo calls DELETE /api/moves/{id} and closes', (tester) async {
       Object? result;
       final out = _leg('l1', TransactionType.outflow, accountId: 'a');

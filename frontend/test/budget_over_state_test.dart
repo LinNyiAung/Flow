@@ -181,6 +181,20 @@ void main() {
     });
   });
 
+  testWidgets('detail counts its categories, one as one', (tester) async {
+    await _pumpDetail(tester, _budget(100, [_cat('Food & Dining', 100, 10)]));
+    expect(find.text('1 category'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await _pumpDetail(tester, _oneCategoryOver());
+    expect(find.text('3 categories'), findsOneWidget);
+  });
+
+  test('the other counts on the budget screens', () {
+    final en = AppLocalizations(const Locale('en'));
+    expect([en.subCategoriesCount(1), en.subCategoriesCount(4)], ['1 sub-category', '4 sub-categories']);
+    expect([en.monthsCount(1), en.monthsCount(3)], ['1 month', '3 months']);
+  });
+
   // Kyat shows whole kyat: an excess that rounds to Ks0 isn't "over".
   group('kyat over by less than Ks0.50', () {
     Budget kyat(double spent) => _budget(60, [_cat('Food & Dining', 60, spent)], currency: Currency.mmk);

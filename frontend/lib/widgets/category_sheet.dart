@@ -143,7 +143,7 @@ Future<CategoryPick?> showCategorySheet(
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     subtitle: Text(
-                                      '${cat.subCategories.length} ${localizations.subCategoriesCountLabel}',
+                                      localizations.subCategoriesCount(cat.subCategories.length),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),

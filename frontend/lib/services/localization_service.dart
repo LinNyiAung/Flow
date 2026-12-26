@@ -429,7 +429,6 @@ class AppLocalizations {
       'overByAmount': 'Over by {amount}',
       'approachingBudgetLimit': 'Approaching Budget Limit',
       'used': 'Used',
-      'categories': 'categories',
       'deleting': 'deleting',
 
       //ai budget suggestion screen
@@ -775,7 +774,6 @@ class AppLocalizations {
       'thenChooseSubCategoryHint': 'Then choose a sub-category inside it',
       'chooseSubCategoryTitle': 'Choose a sub-category',
       'noCategoriesLabel': 'No categories',
-      'subCategoriesCountLabel': 'sub-categories',
       'chooseCategoryFallback': 'Choose a category',
       'categoryAndSubCategoryFallback': 'Category and sub-category',
       'repeatLabel': 'Repeat',
@@ -1593,6 +1591,15 @@ class AppLocalizations {
       'excelNoEntries': 'There are no entries in this period.',
       'excelUnavailable': 'Excel files are not available yet.',
       'noAppToOpenFile': 'There is no app on this phone that opens this file.',
+      // Counts, and what could not be read
+      'oneCategory': '1 category',
+      'categoriesCount': '{n} categories',
+      'oneSubCategory': '1 sub-category',
+      'subCategoriesCount': '{n} sub-categories',
+      'oneMonth': '1 month',
+      'monthsCount': '{n} months',
+      'repeatStaysAsItIs': 'Only this entry is deleted. Its repeat stays as it is in Repeats.',
+      'goalsLoadFailed': 'Your goals could not be loaded.',
     },
     'my': {
       // Home Screen
@@ -1927,7 +1934,6 @@ class AppLocalizations {
       'overByAmount': '{amount} ကျော်နေသည်',
       'approachingBudgetLimit': 'ဘတ်ဂျက် ကန့်သတ်ချက်သို့ နီးကပ်လာသည်',
       'used': 'အသုံးပြုပြီး',
-      'categories': 'အမျိုးအစား',
       'deleting': 'ဖျက်နေသည်',
 
       //ai budget suggestion screen
@@ -2264,7 +2270,6 @@ class AppLocalizations {
       'thenChooseSubCategoryHint': 'ထို့နောက် ၎င်း၏ အမျိုးအစားခွဲကို ရွေးချယ်ပါ',
       'chooseSubCategoryTitle': 'အမျိုးအစားခွဲ ရွေးချယ်ပါ',
       'noCategoriesLabel': 'အမျိုးအစားများ မရှိပါ',
-      'subCategoriesCountLabel': 'အမျိုးအစားခွဲများ',
       'chooseCategoryFallback': 'အမျိုးအစားတစ်ခု ရွေးပါ',
       'categoryAndSubCategoryFallback': 'အမျိုးအစားနှင့် အမျိုးအစားခွဲ',
       'repeatLabel': 'ထပ်တလဲလဲ',
@@ -3084,6 +3089,15 @@ class AppLocalizations {
       'excelNoEntries': 'ဤကာလတွင် စာရင်း မရှိပါ။', // needs native review
       'excelUnavailable': 'Excel ဖိုင်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
       'noAppToOpenFile': 'ဤဖိုင်ကို ဖွင့်နိုင်သော အက်ပ် ဤဖုန်းတွင် မရှိပါ။', // needs native review
+      // Counts, and what could not be read
+      'oneCategory': 'အမျိုးအစား 1 ခု', // needs native review
+      'categoriesCount': 'အမျိုးအစား {n} ခု', // needs native review
+      'oneSubCategory': 'အမျိုးအစားခွဲ 1 ခု', // needs native review
+      'subCategoriesCount': 'အမျိုးအစားခွဲ {n} ခု', // needs native review
+      'oneMonth': '1 လ', // needs native review
+      'monthsCount': '{n} လ', // needs native review
+      'repeatStaysAsItIs': 'ဤစာရင်းကိုသာ ဖျက်မည်။ ၎င်း၏ ထပ်တလဲလဲသည် ထပ်တလဲလဲများ တွင် ရှိမြဲရှိမည်။', // needs native review
+      'goalsLoadFailed': 'သင်၏ ရည်မှန်းချက်များကို တင်၍ မရပါ။', // needs native review
     }
   };
 
@@ -3446,7 +3460,6 @@ class AppLocalizations {
   String overByAmount(String amount) => translate('overByAmount').replaceAll('{amount}', amount);
   String get approachingBudgetLimit => translate('approachingBudgetLimit');
   String get used => translate('used');
-  String get categories => translate('categories');
   String get deleting => translate('deleting');
   
 
@@ -3876,7 +3889,6 @@ class AppLocalizations {
   String get thenChooseSubCategoryHint => translate('thenChooseSubCategoryHint');
   String get chooseSubCategoryTitle => translate('chooseSubCategoryTitle');
   String get noCategoriesLabel => translate('noCategoriesLabel');
-  String get subCategoriesCountLabel => translate('subCategoriesCountLabel');
   String get chooseCategoryFallback => translate('chooseCategoryFallback');
   String get categoryAndSubCategoryFallback => translate('categoryAndSubCategoryFallback');
   String get repeatLabel => translate('repeatLabel');
@@ -4748,6 +4760,15 @@ class AppLocalizations {
   String get excelNoEntries => translate('excelNoEntries');
   String get excelUnavailable => translate('excelUnavailable');
   String get noAppToOpenFile => translate('noAppToOpenFile');
+
+  // Counts, and what could not be read
+  String categoriesCount(int n) =>
+      n == 1 ? translate('oneCategory') : translate('categoriesCount').replaceAll('{n}', '$n');
+  String subCategoriesCount(int n) =>
+      n == 1 ? translate('oneSubCategory') : translate('subCategoriesCount').replaceAll('{n}', '$n');
+  String monthsCount(int n) => n == 1 ? translate('oneMonth') : translate('monthsCount').replaceAll('{n}', '$n');
+  String get repeatStaysAsItIs => translate('repeatStaysAsItIs');
+  String get goalsLoadFailed => translate('goalsLoadFailed');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

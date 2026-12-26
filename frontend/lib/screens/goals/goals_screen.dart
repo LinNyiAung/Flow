@@ -258,6 +258,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   child: Center(child: CircularProgressIndicator(color: scheme.primary)),
                 ),
               )
+            else if (goalProvider.loadFailed(statusFilter: _filterStatus, currency: _selectedCurrency))
+              SliverToBoxAdapter(child: _buildLoadFailed())
             else if (goalProvider.goals.isEmpty)
               SliverToBoxAdapter(child: _buildEmptyState(goalProvider))
             else
@@ -603,6 +605,28 @@ class _GoalsScreenState extends State<GoalsScreen> {
     final multi = goalProvider.multiCurrencySummary;
     if (multi != null) return multi.totalGoals == 0;
     return _filterStatus == null;
+  }
+
+  /// The list could not be read: that says nothing about what there is.
+  Widget _buildLoadFailed() {
+    final localizations = AppLocalizations.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 32),
+      child: Column(
+        children: [
+          Text(
+            localizations.goalsLoadFailed,
+            style: Theme.of(context).textTheme.titleMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _refreshData,
+            child: Text(localizations.tryAgain, textAlign: TextAlign.center),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildEmptyState(GoalProvider goalProvider) {
