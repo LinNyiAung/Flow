@@ -69,6 +69,22 @@ void main() {
     }
   });
 
+  test('the privacy texts say where the records go, and promise nothing else about it', () {
+    for (final l in [en, my]) {
+      for (final text in [l.privacyPolicyBody, l.privacyDataSharingBody, l.privacyAiProcessingBody]) {
+        for (final company in ['Google', 'OpenAI', 'Anthropic']) {
+          expect(text, contains(company));
+        }
+      }
+      // Reports written without a tap are named too.
+      expect(l.privacyAiProcessingBody, allOf(contains('Plus'), contains('Pro')));
+    }
+    expect(en.privacyPolicyBody, isNot(contains('third parties')));
+    expect(my.privacyPolicyBody, isNot(contains('တတိယပါတီ')));
+    expect(en.privacyPolicySubtitle, contains('Dec 2026'));
+    expect(my.privacyPolicySubtitle, contains('ဒီဇင်ဘာ ၂၀၂၆'));
+  });
+
   test('a plan limit sentence still reads naturally with the new name', () {
     expect(en.planLimitReachedBody(en.planFeatureName('chat')), "You've used all of your Ko Toe Pwar chat.");
     expect(en.planLimitLockedBody(en.planFeatureName('chat')), "Ko Toe Pwar chat isn't part of your plan.");
