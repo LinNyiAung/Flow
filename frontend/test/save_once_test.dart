@@ -915,6 +915,134 @@ void main() {
     });
   });
 
+  group('a goal server that stores each key once', () {
+    late GoalProvider goals;
+    late double holds;
+    late Map<String, double> stored;
+    late bool lose;
+
+    http.Response goal() => _json({..._goalJson(), 'current_amount': holds});
+
+    setUp(() {
+      goals = GoalProvider();
+      holds = 500;
+      stored = {};
+      lose = false;
+      ApiService.httpClientOverride = MockClient((request) async {
+        if (request.url.path != '/api/goals/g1/contribute') {
+          return request.url.path == '/api/goals/g1' ? goal() : _json({});
+        }
+        final amount = ((jsonDecode(request.body) as Map)['amount'] as num).toDouble();
+        if (!stored.containsKey(_key(request))) {
+          stored[_key(request)!] = amount;
+          holds += amount;
+        }
+        if (lose) throw http.ClientException('Connection closed');
+        return goal();
+      });
+    });
+
+    var sheets = 0;
+    Future<bool> send(double amount, {required double shown, bool lost = false}) async {
+      lose = lost;
+      final ok = await goals.contributeToGoal(
+          goalId: 'g1', amount: amount, shownAmount: shown, saveKey: 'sheet-${sheets++}-0123456789');
+      lose = false;
+      return ok;
+    }
+
+    test('back at the old amount after a withdrawal: adding again is a new contribution', () async {
+      expect(await send(100, shown: 500, lost: true), isFalse);
+      expect(await send(-100, shown: 500), isTrue);
+      expect(holds, 500);
+      expect(await send(100, shown: 500), isTrue);
+      expect(holds, 600);
+    });
+
+    test('back at the old amount through somebody else: adding again is a new contribution', () async {
+      await send(100, shown: 500, lost: true);
+      await goals.getGoal('g1');
+      holds = 500;
+      await goals.getGoal('g1');
+      await send(100, shown: 500);
+      expect(holds, 600);
+    });
+
+    test('a screen that still shows the old amount sends the same key', () async {
+      await send(100, shown: 500, lost: true);
+      await goals.getGoal('g1');
+      expect(await send(100, shown: 500), isTrue);
+      expect(holds, 600);
+    });
+
+    test('another contribution that was answered does not make a lost one new', () async {
+      await send(50, shown: 500, lost: true);
+      await send(60, shown: 500, lost: true);
+      await send(50, shown: 500);
+      await send(60, shown: 500);
+      expect(holds, 610);
+    });
+
+    test('nor does a repeat that brings the amount it was shown', () async {
+      await send(50, shown: 500, lost: true);
+      await send(-50, shown: 500, lost: true);
+      await send(50, shown: 500);
+      await send(-50, shown: 500);
+      expect(holds, 500);
+      expect(stored, hasLength(2));
+    });
+  });
+
+  group('no longer in the family', () {
+    late GoalProvider goals;
+    late TransactionProvider entries;
+
+    setUp(() {
+      goals = GoalProvider();
+      entries = TransactionProvider();
+      ApiService.bookMode = BookMode.family;
+      // The app says it and starts the book anew, before the call returns.
+      ApiService.onNoFamily = () {
+        ApiService.bookMode = BookMode.personal;
+        goals.reset();
+        entries.reset();
+      };
+      ApiService.httpClientOverride = MockClient((request) async => request.method == 'POST'
+          ? _json({'detail': {'code': 'no_family', 'message': 'You left'}}, 409)
+          : _json([]));
+      addTearDown(() {
+        ApiService.bookMode = BookMode.personal;
+        ApiService.onNoFamily = null;
+      });
+    });
+
+    test('a goal and its funds: the form knows that the app has said it', () async {
+      expect(
+          await goals.createGoal(
+              name: 'Bike', targetAmount: 500, goalType: GoalType.savings, currency: Currency.mmk, saveKey: 'k'),
+          isFalse);
+      expect(goals.errorReported, isTrue);
+      goals.clearError();
+      ApiService.bookMode = BookMode.family;
+      expect(await goals.contributeToGoal(goalId: 'g1', amount: 5, shownAmount: 100, saveKey: 'k'), isFalse);
+      expect(goals.errorReported, isTrue);
+    });
+
+    test('an entry: the form has the reason', () async {
+      expect(
+          await entries.createTransaction(
+            type: TransactionType.outflow,
+            mainCategory: 'Food & Daily Living',
+            subCategory: 'Restaurants',
+            date: DateTime(2026, 11, 10),
+            amount: 12,
+            currency: Currency.mmk,
+            saveKey: 'k',
+          ),
+          isFalse);
+      expect(entries.writeError, 'You left');
+    });
+  });
   group('what an answer means', () {
     for (final MapEntry(key: name, value: call) in _calls.entries) {
       test('$name: the key goes along, and only an answer from the server settles it', () async {

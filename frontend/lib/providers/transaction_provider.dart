@@ -169,7 +169,9 @@ class TransactionProvider with ChangeNotifier {
       if (context != null && context.mounted) _refreshAiData(context);
       await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
     }
-    if (gen != _generation) return false;
+    // Another person's, or another book's, by now; the reason a family entry
+    // was refused is still the form's to show.
+    if (gen != _generation && !(e is ApiException && e.reported)) return false;
     _setWriteError(e.toString().replaceAll('Exception: ', ''), code: e is ApiException ? e.code : null);
     _setLoading(false);
     return false;

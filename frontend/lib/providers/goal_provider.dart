@@ -14,8 +14,9 @@ class GoalProvider with ChangeNotifier {
   /// The contributions that got no answer, by goal, amount (negative: taken
   /// out) and what the goal was shown to hold: the key each was sent with. The
   /// same one sent again, also from a sheet opened anew, goes with the same key
-  /// and so is stored once. Once the goal shows another amount it is a new one.
-  final Map<(String, double, double?), String> _unanswered = {};
+  /// and so is stored once. Once the goal shows another amount it is a new one,
+  /// also when the goal holds the old amount again later (see [_seen]).
+  final Map<(String, double, double?), _Unanswered> _unanswered = {};
   MultiCurrencyGoalsSummary? _multiCurrencySummary;
 
   /// Bumped on [reset]; responses for an older session are discarded.
@@ -85,6 +86,20 @@ class GoalProvider with ChangeNotifier {
     return true;
   }
 
+  /// The server says that the goal holds [amount] now. A contribution without
+  /// an answer is forgotten when the goal has changed since and is back at the
+  /// amount it was sent at. While the goal holds another amount it is kept: a
+  /// screen may still show the old one. [changed]: a contribution was just
+  /// stored, so the goal changed even if no other amount was ever read.
+  void _seen(String goalId, double amount, {bool changed = false}) {
+    _unanswered.removeWhere((contribution, sent) {
+      final (id, _, shown) = contribution;
+      if (id != goalId) return false;
+      if (changed || shown != amount) sent.goalChanged = true;
+      return sent.goalChanged && shown == amount;
+    });
+  }
+
   Future<void> fetchMultiCurrencySummary() async {
   final gen = _generation;
   try {
@@ -129,7 +144,9 @@ class GoalProvider with ChangeNotifier {
       _setLoading(false);
       return true;
     } catch (e) {
-      if (gen != _generation) return false;
+      // Another person's, or another book's, by now. An error that the app has
+      // said itself is kept: the form must not say it a second time.
+      if (gen != _generation && !(e is ApiException && e.reported)) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;
@@ -151,6 +168,9 @@ class GoalProvider with ChangeNotifier {
       );
       if (gen != _generation) return;
       _goals = result;
+      for (final goal in result) {
+        _seen(goal.id, goal.currentAmount);
+      }
       _setLoading(false);
     } catch (e) {
       if (gen != _generation) return;
@@ -175,7 +195,10 @@ class GoalProvider with ChangeNotifier {
     final gen = _generation;
     try {
       final goal = await ApiService.getGoal(goalId);
-      if (gen == _generation && _replace(goal)) notifyListeners();
+      if (gen == _generation) {
+        _seen(goal.id, goal.currentAmount);
+        if (_replace(goal)) notifyListeners();
+      }
       return goal;
     } catch (e) {
       _setErrorFrom(e);
@@ -231,7 +254,9 @@ class GoalProvider with ChangeNotifier {
     _setError(null);
     final gen = _generation;
     final contribution = (goalId, amount, shownAmount);
-    final key = _unanswered[contribution] ?? saveKey;
+    final key = _unanswered[contribution]?.key ?? saveKey;
+    // Its answer may be that of the first try, with nothing stored now.
+    final again = _unanswered.values.any((sent) => sent.key == key);
 
     try {
       final updatedGoal = await ApiService.contributeToGoal(
@@ -242,7 +267,8 @@ class GoalProvider with ChangeNotifier {
 
       // Signed out meanwhile: the list is not this person's any more.
       if (gen != _generation) return true;
-      _unanswered.removeWhere((_, sentWith) => sentWith == key);
+      _unanswered.removeWhere((_, sent) => sent.key == key);
+      _seen(goalId, updatedGoal.currentAmount, changed: !again);
       _replace(updatedGoal);
 
       await fetchSummary();
@@ -251,14 +277,16 @@ class GoalProvider with ChangeNotifier {
       return true;
     } catch (e) {
       if (gen == _generation && e is ApiException) {
-        if (e.outcomeUnknown && key != null) _unanswered[contribution] = key;
+        if (e.outcomeUnknown && key != null) _unanswered[contribution] ??= _Unanswered(key);
         if (e.isAlreadySaved) {
-          _unanswered.removeWhere((_, sentWith) => sentWith == key);
+          _unanswered.removeWhere((_, sent) => sent.key == key);
           // An earlier try was stored: read what it changed.
           await Future.wait([getGoal(goalId), fetchSummary(), fetchMultiCurrencySummary()]);
         }
       }
-      if (gen != _generation) return false;
+      // Another person's, or another book's, by now. An error that the app has
+      // said itself is kept: the form must not say it a second time.
+      if (gen != _generation && !(e is ApiException && e.reported)) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;
@@ -289,4 +317,13 @@ class GoalProvider with ChangeNotifier {
     _errorCode = null;
     notifyListeners();
   }
+}
+
+/// A contribution that got no answer: the key it was sent with, and whether the
+/// goal has held another amount since.
+class _Unanswered {
+  _Unanswered(this.key);
+
+  final String key;
+  bool goalChanged = false;
 }
