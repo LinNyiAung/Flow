@@ -1001,6 +1001,10 @@ def error_checks():
     billing = RuntimeError("Your credit balance is too low")
     check(ins.is_billing_error(billing) and not ins.is_rate_limit_error(billing),
           "insights_wrappers: billing wins over rate limit")
+    for no_credit in ("insufficient_quota", "credit_balance_exhausted"):
+        e = stubenv.FakeAPIError(429, no_credit, "You have no credits remaining.")
+        check(ins.is_billing_error(e) and not ins.is_rate_limit_error(e) and classify(e, "openai", "m").kind == "billing",
+              f"insights_wrappers: the code {no_credit} is billing, as classify says, not a rate limit")
     check(ins.is_rate_limit_error(stubenv.FakeAPIError(429, None, "x")), "insights_wrappers: 429 is a rate limit")
     wrapped = RuntimeError("outer")
     wrapped.__cause__ = ins.InsightAIError("inner", rate_limited=True)

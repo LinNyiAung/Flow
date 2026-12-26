@@ -160,7 +160,7 @@ def is_billing_error(exc: Optional[BaseException]) -> bool:
     for e in _chain(exc):
         for attr in ("code", "status_code"):
             value = getattr(e, attr, None)
-            if value == 402 or str(value) in ("402", "insufficient_quota"):
+            if str(value).lower() in {"402", *_NO_CREDIT_CODES}:
                 return True
         if BILLING_TEXT.search(str(e) or ""):
             return True
