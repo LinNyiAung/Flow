@@ -207,6 +207,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     // Null where the family providers aren't in the tree (no family).
     final inFamily = Provider.of<FamilyProvider?>(context)?.inFamily ?? false;
     final readOnly = isFamilyReadOnly(context);
+    // The list is empty because it could not be read, not for want of entries.
+    final entriesUnknown = !transactionProvider.isLoading &&
+        transactionProvider.listFailed &&
+        transactionProvider.transactions.isEmpty;
 
     return Scaffold(
       key: _scaffoldKey, // Assign the scaffold key to the Scaffold
@@ -310,6 +314,27 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                 ),
               ),
 
+              // Said once for all the figures below and above that are missing.
+              // A button too: a mouse can't pull the page down.
+              if (transactionProvider.balanceFailed || transactionProvider.weekFailed || entriesUnknown)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: responsive.padding(left: 20, right: 8),
+                    // The button goes below the text where the two don't fit.
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          localizations.homeLoadFailed,
+                          style: TextStyle(fontSize: responsive.fs14, color: scheme.onSurfaceVariant),
+                        ),
+                        TextButton(onPressed: _pullToRefresh, child: Text(localizations.tryAgain)),
+                      ],
+                    ),
+                  ),
+                ),
+
               SliverToBoxAdapter(child: SizedBox(height: responsive.sp16)),
 
               // Spending pace: last-7-days outflow per day, one currency at a
@@ -376,18 +401,14 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     child: Center(child: CircularProgressIndicator()),
                   ),
                 )
-              else if (transactionProvider.transactions.isEmpty &&
-                  transactionProvider.listFailed) // Not known whether it is empty
+              else if (entriesUnknown)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: responsive.padding(horizontal: 24, vertical: 8),
                     child: Text(
-                      localizations.homeLoadFailed,
+                      unknownAmount,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontSize: responsive.fs14,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: TextStyle(fontSize: responsive.fs18, color: scheme.onSurfaceVariant),
                     ),
                   ),
                 )
@@ -569,10 +590,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     String figure(double? amount) => amount == null ? unknownAmount : formatMoney(amount, currency);
 
     final localizations = AppLocalizations.of(context);
-    final String supporting;
-    if (balance == null) {
-      supporting = localizations.homeLoadFailed;
-    } else {
+    String? supporting;
+    if (balance != null) {
       final totalText = localizations.amountTotal.replaceAll('{amount}', figure(balance.balance));
       supporting = balance.allocatedToGoals > 0
           ? '${localizations.amountSetAsideForGoals.replaceAll('{amount}', figure(balance.allocatedToGoals))} · $totalText'

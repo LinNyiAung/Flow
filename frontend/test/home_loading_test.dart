@@ -137,15 +137,14 @@ void main() {
     expect(_inPace(find.textContaining('—')), findsOneWidget);
     expect(find.textContaining(en.nothingSpent), findsNothing);
     expect(find.text(en.noTransactions), findsNothing);
-    // On the balance card and in place of the recent entries.
-    expect(find.text(en.homeLoadFailed), findsNWidgets(2));
+    expect(find.text(en.homeLoadFailed), findsOneWidget);
 
-    _server = Completer<bool>()..complete(true);
-    // Far enough for this tall test screen.
-    await tester.fling(find.byType(HeroCard), const Offset(0, 1500), 3000);
-    for (var i = 0; i < 20; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    _server = Completer<bool>();
+    await tester.tap(find.text(en.tryAgain));
+    await tester.pump();
+    expect(find.text(en.homeLoadFailed), findsNothing, reason: 'it is loading again');
+    expect(find.text('—'), findsNothing);
+    await _answer(tester, true);
     expect(_inHero(find.text('Ks5,000')), findsWidgets);
     expect(find.text('—'), findsNothing);
     expect(find.text(en.homeLoadFailed), findsNothing);
