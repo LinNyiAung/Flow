@@ -756,6 +756,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
         }
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoadingCategories = false);
       print("Error loading categories: $e");
     }

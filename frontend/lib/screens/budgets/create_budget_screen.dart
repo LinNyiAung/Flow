@@ -990,6 +990,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
 
     try {
       final categories = await ApiService.getCategories(TransactionType.outflow);
+      if (!mounted) return;
 
       setState(() {
         _categories = categories;
@@ -1006,6 +1007,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
         }
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoadingCategories = false);
       print("Error loading categories: $e");
     }
