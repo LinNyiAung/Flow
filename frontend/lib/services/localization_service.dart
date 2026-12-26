@@ -1529,6 +1529,35 @@ class AppLocalizations {
       'clearDates': 'Clear the dates',
       'removeEndDate': 'Remove the end date',
       'saveThisOne': 'Save this one',
+      'removeNamed': 'Remove {name}',
+      // Search in the entries list
+      'searchEntries': 'Search entries',
+      'clearSearch': 'Clear search',
+      'searchNoMatch': 'Nothing matches "{text}"',
+      'searchNoMatchFiltered': 'The filters above are on too, so they may be hiding it.',
+      'entriesLoadFailed': 'Your entries could not be loaded.',
+      // Several entries at once, and splitting one
+      'severalEntries': 'Add several entries',
+      'severalEntriesHint': 'Type them in one list and save them together',
+      'severalNone': 'Type at least one entry first.',
+      'severalFull': 'You can add up to {n} entries at once.',
+      'rowsToFix': 'Some rows are not complete. Fix what is marked in red.',
+      'entryNumbered': 'Entry {n}',
+      'amountTooManyDecimals': 'Too many decimals for {currency}',
+      'split': 'Split',
+      'splitHint': 'Divide it over several categories',
+      'splitTitle': 'Split entry',
+      'splitExplain': 'Each part becomes an entry of its own, with the same date and account.',
+      'splitTotal': 'To divide: {amount}',
+      'splitLeft': 'Left to divide: {amount}',
+      'splitOver': 'Too much by {amount}',
+      'splitDone': 'All divided',
+      'splitPart': 'Part {n}',
+      'splitTakeRest': 'Make this part {amount}',
+      'splitAddPart': 'Add a part',
+      'splitNeedsTwo': 'A split needs at least two parts.',
+      'splitAmountFirst': 'Enter the amount first, then split it.',
+      'splitSaveFirst': 'Save your changes first, then split the entry.',
     },
     'my': {
       // Home Screen
@@ -2956,6 +2985,35 @@ class AppLocalizations {
       'clearDates': 'ရက်စွဲများကို ရှင်းလင်းရန်',
       'removeEndDate': 'ပြီးဆုံးမည့်ရက်ကို ဖယ်ရှားရန်',
       'saveThisOne': 'ဤတစ်ခုကို သိမ်းရန်',
+      'removeNamed': '{name} ကို ဖယ်ရှားရန်', // needs native review
+      // Search in the entries list
+      'searchEntries': 'စာရင်းများတွင် ရှာရန်', // needs native review
+      'clearSearch': 'ရှာဖွေမှုကို ရှင်းလင်းရန်', // needs native review
+      'searchNoMatch': '"{text}" နှင့် ကိုက်ညီသော စာရင်း မရှိပါ', // needs native review
+      'searchNoMatchFiltered': 'အပေါ်က စစ်ထုတ်မှုများလည်း ဖွင့်ထားသဖြင့် ၎င်းတို့ကြောင့် မပေါ်ခြင်း ဖြစ်နိုင်ပါသည်။', // needs native review
+      'entriesLoadFailed': 'သင်၏ ငွေစာရင်းများကို တင်၍ မရပါ။',
+      // Several entries at once, and splitting one
+      'severalEntries': 'စာရင်းများစွာ ထည့်ရန်', // needs native review
+      'severalEntriesHint': 'စာရင်းများကို တစ်နေရာတည်းတွင် ရိုက်ထည့်ပြီး တစ်ခါတည်း သိမ်းပါ', // needs native review
+      'severalNone': 'အနည်းဆုံး စာရင်းတစ်ခု အရင် ထည့်ပါ။', // needs native review
+      'severalFull': 'တစ်ကြိမ်လျှင် စာရင်း {n} ခုအထိ ထည့်နိုင်ပါသည်။', // needs native review
+      'rowsToFix': 'မပြည့်စုံသေးသော အတန်းများ ရှိပါသည်။ အနီရောင်ဖြင့် ပြထားသည်များကို ပြင်ပါ။', // needs native review
+      'entryNumbered': 'စာရင်း {n}', // needs native review
+      'amountTooManyDecimals': '{currency} အတွက် ဒဿမဂဏန်း များနေသည်', // needs native review
+      'split': 'ခွဲရန်', // needs native review
+      'splitHint': 'အမျိုးအစားများစွာသို့ ခွဲဝေရန်', // needs native review
+      'splitTitle': 'စာရင်းကို ခွဲရန်', // needs native review
+      'splitExplain': 'အပိုင်းတစ်ခုချင်းစီသည် ရက်စွဲနှင့် အကောင့်တူသော သီးခြားစာရင်း ဖြစ်သွားပါမည်။', // needs native review
+      'splitTotal': 'ခွဲဝေရန် ပမာဏ: {amount}', // needs native review
+      'splitLeft': 'ခွဲဝေရန် ကျန်ငွေ: {amount}', // needs native review
+      'splitOver': '{amount} ပိုနေသည်', // needs native review
+      'splitDone': 'အားလုံး ခွဲဝေပြီးပါပြီ', // needs native review
+      'splitPart': 'အပိုင်း {n}', // needs native review
+      'splitTakeRest': 'ဤအပိုင်းကို {amount} ထားရန်', // needs native review
+      'splitAddPart': 'အပိုင်း ထပ်ထည့်ရန်', // needs native review
+      'splitNeedsTwo': 'ခွဲရန် အနည်းဆုံး အပိုင်းနှစ်ခု လိုပါသည်။', // needs native review
+      'splitAmountFirst': 'ပမာဏကို အရင်ထည့်ပြီးမှ ခွဲပါ။', // needs native review
+      'splitSaveFirst': 'ပြင်ဆင်ချက်များကို အရင်သိမ်းပြီးမှ စာရင်းကို ခွဲပါ။', // needs native review
     }
   };
 
@@ -4551,6 +4609,39 @@ class AppLocalizations {
   String get voiceMoveChooseAccounts => translate('voiceMoveChooseAccounts');
   String get voiceMoveNeedsTwoAccounts => translate('voiceMoveNeedsTwoAccounts');
   String get voiceMoveAccountsLoadFailed => translate('voiceMoveAccountsLoadFailed');
+
+  String removeNamed(String name) => translate('removeNamed').replaceAll('{name}', name);
+
+  // Search in the entries list
+  String get searchEntries => translate('searchEntries');
+  String get clearSearch => translate('clearSearch');
+  String searchNoMatch(String text) => translate('searchNoMatch').replaceAll('{text}', text);
+  String get searchNoMatchFiltered => translate('searchNoMatchFiltered');
+  String get entriesLoadFailed => translate('entriesLoadFailed');
+
+  // Several entries at once, and splitting one
+  String get severalEntries => translate('severalEntries');
+  String get severalEntriesHint => translate('severalEntriesHint');
+  String get severalNone => translate('severalNone');
+  String severalFull(int n) => translate('severalFull').replaceAll('{n}', '$n');
+  String get rowsToFix => translate('rowsToFix');
+  String entryNumbered(int n) => translate('entryNumbered').replaceAll('{n}', '$n');
+  String amountTooManyDecimals(String currency) =>
+      translate('amountTooManyDecimals').replaceAll('{currency}', currency);
+  String get split => translate('split');
+  String get splitHint => translate('splitHint');
+  String get splitTitle => translate('splitTitle');
+  String get splitExplain => translate('splitExplain');
+  String splitTotal(String amount) => translate('splitTotal').replaceAll('{amount}', amount);
+  String splitLeft(String amount) => translate('splitLeft').replaceAll('{amount}', amount);
+  String splitOver(String amount) => translate('splitOver').replaceAll('{amount}', amount);
+  String get splitDone => translate('splitDone');
+  String splitPart(int n) => translate('splitPart').replaceAll('{n}', '$n');
+  String splitTakeRest(String amount) => translate('splitTakeRest').replaceAll('{amount}', amount);
+  String get splitAddPart => translate('splitAddPart');
+  String get splitNeedsTwo => translate('splitNeedsTwo');
+  String get splitAmountFirst => translate('splitAmountFirst');
+  String get splitSaveFirst => translate('splitSaveFirst');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

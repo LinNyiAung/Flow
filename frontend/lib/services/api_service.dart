@@ -1397,6 +1397,7 @@ class ApiService {
     DateTime? endDate,
     Currency? currency, // NEW
     String? repeatId,
+    String? search,
   }) async {
     String url = '$baseUrl/api/transactions?limit=$limit&skip=$skip';
 
@@ -1409,6 +1410,9 @@ class ApiService {
     }
     if (repeatId != null) {
       url += '&repeat_id=${Uri.encodeComponent(repeatId)}';
+    }
+    if (search != null && search.isNotEmpty) {
+      url += '&search=${Uri.encodeComponent(search)}';
     }
     // Transaction dates are local date-times, so the start bound is too. The
     // end is the last day included (its time is ignored), sent as a day: the
