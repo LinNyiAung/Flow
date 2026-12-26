@@ -443,6 +443,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       iconBg: scheme.secondaryContainer,
       title: title,
       subtitle: subtitle,
+      subtitleLines: 2,
       onTap: onTap,
       trailing: isLocked
           ? Padding(

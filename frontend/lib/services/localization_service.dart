@@ -113,7 +113,7 @@ class AppLocalizations {
       'voiceInput': 'Voice Input',
       'speakYourTransaction': 'Speak your transaction',
       'scanReceipt': 'Scan Receipt',
-      'takeUploadPhoto': 'Take or upload receipt photo',
+      'takeUploadPhoto': 'Receipt or payment screenshot',
       'transactionAdded': 'Transaction added successfully!',
       'transactionUpdated': 'Transaction updated successfully!',
       'transactionDeleted': 'Transaction deleted successfully!',
@@ -208,12 +208,12 @@ class AppLocalizations {
       // Additions for Image Input Screen
       'imageInputTitle': 'Image Input',
       'planFeatureLockedTitle': 'Not included in your plan',
-      'planUpgradeDescImg': 'Upgrade your plan to scan receipts',
+      'planUpgradeDescImg': 'Upgrade your plan to scan a receipt or payment screenshot',
       'upgradeNowButton': 'Upgrade Now',
-      'tapToAddImagePlaceholder': 'Tap to add receipt image',
+      'tapToAddImagePlaceholder': 'Tap to add a receipt or payment screenshot',
       'cameraOrGalleryPlaceholder': 'Camera or Gallery',
       'chooseDifferentImageButton': 'Choose Different Image',
-      'analyzingReceipt': 'Analyzing receipt...',
+      'analyzingReceipt': 'Reading your photo...',
       'extractedTransactionTitle': 'Extracted Transaction',
       'dataLabelType': 'Type',
       'dataLabelAmount': 'Amount',
@@ -227,9 +227,9 @@ class AppLocalizations {
       'errorPickImage': 'Failed to pick image:',
       'chooseImageSourceModalTitle': 'Choose Image Source',
       'cameraListTileTitle': 'Camera',
-      'cameraListTileSubtitle': 'Take a photo of receipt',
+      'cameraListTileSubtitle': 'Take a photo of a receipt',
       'galleryListTileTitle': 'Gallery',
-      'galleryListTileSubtitle': 'Choose from gallery',
+      'galleryListTileSubtitle': 'Receipt photo or payment screenshot',
 
       // Additions for Voice Input Screen
       'voiceInputTitle': 'Voice Input',
@@ -810,7 +810,7 @@ class AppLocalizations {
       'speakItTooltip': 'Speak it',
       'keepItButton': 'Keep it',
       'currencyConvertedMessage': 'Currency converted! Amount updated to',
-      'addAReceiptTitle': 'Add a receipt',
+      'addAReceiptTitle': 'Add a receipt or payment screenshot',
       'whatWeReadLabel': 'WHAT WE READ',
       'whatWeReadDescription': 'Merchant, date, amount and category — nothing is saved until you confirm.',
       'useDifferentPhotoButton': 'Use a different photo',
@@ -1582,7 +1582,7 @@ class AppLocalizations {
       'voiceInput': 'အသံဖြင့် ထည့်ရန်',
       'speakYourTransaction': 'သင့်ငွေစာရင်းအချက်အလက်ကို ပြောပါ',
       'scanReceipt': 'ဘောက်ချာ စကင်ဖတ်ရန်',
-      'takeUploadPhoto': 'ဘောက်ချာ ဓာတ်ပုံ ရိုက်ယူ / တင်ရန်',
+      'takeUploadPhoto': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့', // needs native review
       'transactionAdded': 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ',
       'transactionUpdated': 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ပြင်ဆင်ပြီးပါပြီ',
       'transactionDeleted': 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ဖျက်ပြီးပါပြီ',
@@ -1676,12 +1676,12 @@ class AppLocalizations {
       // Additions for Image Input Screen
       'imageInputTitle': 'ပုံ ထည့်သွင်းခြင်း',
       'planFeatureLockedTitle': 'သင့်အစီအစဉ်တွင် မပါဝင်ပါ',
-      'planUpgradeDescImg': 'ပြေစာများ စကင်ဖတ်ရန် သင့်အစီအစဉ်ကို အဆင့်မြှင့်ပါ',
+      'planUpgradeDescImg': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ကို စကင်ဖတ်ရန် သင့်အစီအစဉ်ကို အဆင့်မြှင့်ပါ', // needs native review
       'upgradeNowButton': 'အဆင့်မြှင့်ပါ',
-      'tapToAddImagePlaceholder': 'ဘောင်ချာပုံ ထည့်ရန် နှိပ်ပါ',
+      'tapToAddImagePlaceholder': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန် နှိပ်ပါ', // needs native review
       'cameraOrGalleryPlaceholder': 'ကင်မရာ သို့မဟုတ် ဓာတ်ပုံပြခန်း',
       'chooseDifferentImageButton': 'အခြားပုံကို ရွေးပါ',
-      'analyzingReceipt': 'ဘောင်ချာကို ခွဲခြမ်းစိတ်ဖြာနေသည်...',
+      'analyzingReceipt': 'သင့်ပုံကို ဖတ်နေသည်...', // needs native review
       'extractedTransactionTitle': 'ထုတ်ယူထားသော ငွေစာရင်းသွင်းမှု',
       'dataLabelType': 'အမျိုးအစား',
       'dataLabelAmount': 'ပမာဏ',
@@ -1695,9 +1695,9 @@ class AppLocalizations {
       'errorPickImage': 'ပုံရွေးရန် မအောင်မြင်ပါ:',
       'chooseImageSourceModalTitle': 'ပုံအရင်းမြစ်ကို ရွေးချယ်ပါ',
       'cameraListTileTitle': 'ကင်မရာ',
-      'cameraListTileSubtitle': 'ဘောင်ချာ ဓာတ်ပုံရိုက်ပါ',
+      'cameraListTileSubtitle': 'ဘောက်ချာ ဓာတ်ပုံရိုက်ပါ',
       'galleryListTileTitle': 'ဓာတ်ပုံပြခန်း',
-      'galleryListTileSubtitle': 'ဓာတ်ပုံပြခန်းမှ ရွေးချယ်ပါ',
+      'galleryListTileSubtitle': 'ဘောက်ချာပုံ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့', // needs native review
 
       // Additions for Voice Input Screen
       'voiceInputTitle': 'အသံဖြင့် ထည့်ခြင်း',
@@ -2264,7 +2264,7 @@ class AppLocalizations {
       'speakItTooltip': 'အသံဖြင့် ပြောပါ',
       'keepItButton': 'ဆက်ထားမည်',
       'currencyConvertedMessage': 'ငွေကြေး ပြောင်းလဲပြီးပါပြီ! ပမာဏကို ပြောင်းလဲထားသည်',
-      'addAReceiptTitle': 'ဘောက်ချာ ထည့်ရန်',
+      'addAReceiptTitle': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန်', // needs native review
       'whatWeReadLabel': 'ကျွန်ုပ်တို့ ဖတ်ရှုရရှိသည်များ',
       'whatWeReadDescription': 'ဆိုင်အမည်၊ ရက်စွဲ၊ ပမာဏနှင့် အမျိုးအစား — သင်အတည်ပြုမှသာ မှတ်တမ်းတင်ပါမည်။',
       'useDifferentPhotoButton': 'အခြားဓာတ်ပုံကို သုံးရန်',

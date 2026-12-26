@@ -12,6 +12,7 @@ class AppListRow extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.subtitleIcon,
+    this.subtitleLines = 1,
     this.note,
     this.iconBg,
     this.iconColor,
@@ -27,6 +28,9 @@ class AppListRow extends StatelessWidget {
 
   /// A small icon before the subtitle (e.g. the repeat mark).
   final IconData? subtitleIcon;
+
+  /// How many lines the subtitle may take before it is cut.
+  final int subtitleLines;
 
   /// One more line under the subtitle (an entry's own note).
   final String? note;
@@ -79,7 +83,7 @@ class AppListRow extends StatelessWidget {
                           child: Text(
                             subtitle!,
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                            maxLines: 1,
+                            maxLines: subtitleLines,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),

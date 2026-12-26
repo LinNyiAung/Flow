@@ -1840,6 +1840,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         icon: icon,
         title: title,
         subtitle: subtitle,
+        subtitleLines: 2,
         onTap: onTap,
         trailing: Icon(
           isLocked ? Icons.lock_rounded : Icons.chevron_right_rounded,

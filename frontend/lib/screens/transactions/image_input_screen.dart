@@ -285,46 +285,50 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(localizations.addAReceiptTitle, style: Theme.of(context).textTheme.titleLarge),
-            SizedBox(height: 16),
-            Container(
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardTheme.color,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
+        // Scrolls: with large text it is higher than a small phone.
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(localizations.addAReceiptTitle, style: Theme.of(context).textTheme.titleLarge),
+              SizedBox(height: 16),
+              Container(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardTheme.color,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    AppListRow(
+                      icon: Icons.photo_camera_rounded,
+                      iconBg: scheme.secondaryContainer,
+                      title: localizations.cameraListTileTitle,
+                      subtitle: localizations.cameraListTileSubtitle,
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        _pickImageFromCamera();
+                      },
+                    ),
+                    Divider(height: 1, indent: 70),
+                    AppListRow(
+                      icon: Icons.photo_library_rounded,
+                      iconBg: scheme.secondaryContainer,
+                      title: localizations.galleryListTileTitle,
+                      subtitle: localizations.galleryListTileSubtitle,
+                      subtitleLines: 2,
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        _pickImageFromGallery();
+                      },
+                    ),
+                  ],
+                ),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  AppListRow(
-                    icon: Icons.photo_camera_rounded,
-                    iconBg: scheme.secondaryContainer,
-                    title: localizations.cameraListTileTitle,
-                    subtitle: localizations.cameraListTileSubtitle,
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _pickImageFromCamera();
-                    },
-                  ),
-                  Divider(height: 1, indent: 70),
-                  AppListRow(
-                    icon: Icons.photo_library_rounded,
-                    iconBg: scheme.secondaryContainer,
-                    title: localizations.galleryListTileTitle,
-                    subtitle: localizations.galleryListTileSubtitle,
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _pickImageFromGallery();
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -461,6 +465,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
                   Text(
                     localizations.tapToAddImagePlaceholder,
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    textAlign: TextAlign.center,
                   ),
                   SizedBox(height: 6),
                   Text(
