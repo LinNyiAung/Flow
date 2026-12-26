@@ -33,6 +33,8 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/fake_push.dart';
+
 /// The daily reminder: its setting, and what its notice opens.
 
 final _en = AppLocalizations(const Locale('en'));
@@ -170,6 +172,9 @@ int _allowed = 1;
 int _answer = 0;
 final List<String> _asked = [];
 
+/// How often this device was registered for the notices.
+int get _registered => _paths.where((path) => path == '/api/auth/update-fcm-token').length;
+
 void _onPhone(WidgetTester tester, {required int allowed, int answer = 0}) {
   PlatformInfo.isWeb = false;
   _allowed = allowed;
@@ -214,6 +219,7 @@ void main() {
     PlatformInfo.isWeb = true;
     SharedPreferences.setMockInitialValues({'access_token': 't'});
     _sent.clear();
+    _paths.clear();
     _stored = null;
     _knowsReminder = true;
     _nextPut = null;
@@ -442,6 +448,7 @@ void main() {
 
     testWidgets('turning it on asks for them first; refused, nothing is sent', (tester) async {
       _onPhone(tester, allowed: 0);
+      final push = FakePush()..install();
       await _pump(tester, NotificationSettingsScreen());
       await tester.tap(_switch);
       await tester.pumpAndSettle();
@@ -452,26 +459,35 @@ void main() {
       expect(_asked, ['ask', 'settings']);
       expect(_sent, isEmpty);
       expect(_isOn(tester), isFalse);
+      expect(_registered, 0);
 
-      // Allowed now: it goes on.
+      // Allowed now: it goes on, and this device is registered for it.
       _answer = 1;
+      push.allowed = true;
       await tester.tap(_switch);
       await tester.pumpAndSettle();
       expect(_stored, '20:00');
       expect(find.text(_en.dailyReminderBlocked), findsNothing);
       expect(find.text(_en.progressUpdates), findsOneWidget);
+      expect(_registered, 1);
     });
 
     testWidgets('allowed in the settings of the phone: seen when the app is back', (tester) async {
       _stored = '20:00';
       _onPhone(tester, allowed: 0);
+      final push = FakePush()..install();
       await _pump(tester, NotificationSettingsScreen());
       expect(find.text(_en.dailyReminderBlocked), findsOneWidget);
       _allowed = 1;
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
+      push.allowed = true;
+      for (var i = 0; i < 2; i++) {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+      }
       expect(find.text(_en.dailyReminderBlocked), findsNothing);
+      expect(_registered, 1);
+      expect(push.asked, 0);
     });
   });
 

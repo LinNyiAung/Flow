@@ -38,6 +38,8 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/fake_push.dart';
+
 /// The welcome guide: who sees it, when, and what it saves.
 
 final _en = AppLocalizations(const Locale('en'));
@@ -779,6 +781,7 @@ void main() {
       PlatformInfo.isWeb = false;
       var allowed = 0;
       final asked = <String>[];
+      final push = FakePush()..install();
       const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
@@ -804,12 +807,47 @@ void main() {
       expect(find.text(_en.dailyReminderBlocked), findsOneWidget);
       await _tap(tester, find.text(_en.openSettings));
       expect(asked, ['ask', 'settings']);
-      // Allowed there: seen when the app is back.
+      expect(_server.calls('POST', '/api/auth/update-fcm-token'), isEmpty);
+      // Allowed there: seen when the app is back, and the device registered.
       allowed = 1;
+      push.allowed = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text(_en.dailyReminderBlocked), findsNothing);
+      expect(_server.calls('POST', '/api/auth/update-fcm-token'), hasLength(1));
+      expect(push.asked, 0);
+    });
+
+    testWidgets('allowed when the guide asks: this device is registered for the notices right then', (tester) async {
+      PlatformInfo.isWeb = false;
+      var allowed = 0;
+      final push = FakePush()..install();
+      const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'requestPermissions') return allowed;
+        allowed = 1;
+        push.allowed = true;
+        return {(call.arguments as List).single: 1};
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      final auth = AuthProvider();
+      await auth.checkAuthStatus();
+      await _pump(tester, const WelcomeGuideScreen(), auth: auth);
+      for (var i = 0; i < 3; i++) {
+        await _tap(tester, _next);
+      }
+      expect(_server.calls('POST', '/api/auth/update-fcm-token'), isEmpty);
+      await _tap(tester, find.text(_en.openSettings));
+      expect(find.text(_en.dailyReminderBlocked), findsNothing);
+      // The phone's own question went over the app, which is back now.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      final sent = _server.calls('POST', '/api/auth/update-fcm-token');
+      expect([for (final call in sent) jsonDecode(call.body)], [
+        {'fcm_token': 'push-1'}
+      ]);
     });
 
     testWidgets('a server that knows none: no such page', (tester) async {

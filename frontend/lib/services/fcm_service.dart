@@ -26,28 +26,59 @@ class FCMService {
   FCMService._internal();
 
   // Lazy: FirebaseMessaging.instance throws when no Firebase app exists (web).
-  FirebaseMessaging get _fcm => FirebaseMessaging.instance;
+  FirebaseMessaging get _fcm => _messagingForTest ?? FirebaseMessaging.instance;
+  FirebaseMessaging? _messagingForTest;
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
   bool _isInitialized = false;
+  bool _listening = false;
   String? _fcmToken;
+
+  /// The server didn't get this device's token when it was last sent.
+  bool _sendFailed = false;
 
   String? get fcmToken => _fcmToken;
 
   Future<void> initialize() async {
     if (PlatformInfo.isWeb) return;
     if (_isInitialized) return;
+    await _start(atAppStart: true);
+  }
 
+  /// The phone lets the app show notifications: registers this device for the
+  /// pushes if that was not done at the app's start, because they were refused
+  /// then or the token could not be had. Asks for nothing, and does nothing when
+  /// it is all done already.
+  Future<void> notificationsAllowed() {
+    if (PlatformInfo.isWeb) return Future.value();
+    // One at a time: a screen may say it twice (asked, and back in front).
+    return _registering ??= _registerNow().whenComplete(() => _registering = null);
+  }
+
+  Future<void>? _registering;
+
+  Future<void> _registerNow() async {
+    final hadToken = _fcmToken != null;
+    if (!_isInitialized || !hadToken) await _start(atAppStart: false);
+    // A token it had was sent at sign-in.
+    if (!hadToken || _sendFailed) await sendTokenToBackend();
+  }
+
+  /// [atAppStart]: asks for the permission, and opens the push that opened the
+  /// app. Later both would come out of nowhere.
+  Future<void> _start({required bool atAppStart}) async {
     try {
       await _initializeLocalNotifications();
 
-      NotificationSettings settings = await _fcm.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: false,
-      );
+      final settings = atAppStart
+          ? await _fcm.requestPermission(
+              alert: true,
+              badge: true,
+              sound: true,
+              provisional: false,
+            )
+          : await _fcm.getNotificationSettings();
 
       if (settings.authorizationStatus == AuthorizationStatus.authorized) {
         print('✅ FCM permission granted');
@@ -55,18 +86,24 @@ class FCMService {
         _fcmToken = await _fcm.getToken();
         print('📱 FCM Token: $_fcmToken');
 
-        _fcm.onTokenRefresh.listen(_onTokenRefresh);
+        // Once, however often this is tried.
+        if (!_listening) {
+          _listening = true;
+          _fcm.onTokenRefresh.listen(_onTokenRefresh);
 
-        // Handle foreground messages
-        FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
+          // Handle foreground messages
+          FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
 
-        // Handle background message clicks
-        FirebaseMessaging.onMessageOpenedApp.listen(_handleMessageOpenedApp);
+          // Handle background message clicks
+          FirebaseMessaging.onMessageOpenedApp.listen(_handleMessageOpenedApp);
+        }
 
         // Check if app was opened from a terminated state
-        RemoteMessage? initialMessage = await _fcm.getInitialMessage();
-        if (initialMessage != null) {
-          _handleMessageOpenedApp(initialMessage);
+        if (atAppStart) {
+          RemoteMessage? initialMessage = await _fcm.getInitialMessage();
+          if (initialMessage != null) {
+            _handleMessageOpenedApp(initialMessage);
+          }
         }
 
         // Set background message handler
@@ -139,8 +176,10 @@ class FCMService {
         previousToken: last != null && last != token ? last : null,
       );
       await prefs.setString(_lastRegisteredTokenKey, token);
+      _sendFailed = false;
       print('✅ FCM token sent to backend');
     } catch (e) {
+      _sendFailed = true;
       print('❌ Failed to send FCM token to backend: $e');
     }
   }
@@ -167,6 +206,16 @@ class FCMService {
   /// Test seam: this device's push token, as if Firebase had issued it.
   @visibleForTesting
   void setTokenForTest(String? token) => _fcmToken = token;
+
+  /// Test seam: used in place of Firebase (null: Firebase again), with this
+  /// service as it is before [initialize].
+  @visibleForTesting
+  void useMessagingForTest(FirebaseMessaging? messaging) {
+    _messagingForTest = messaging;
+    _isInitialized = _listening = _sendFailed = false;
+    _registering = null;
+    _fcmToken = null;
+  }
 
   /// Test seam: Firebase replaced this device's push token.
   @visibleForTesting

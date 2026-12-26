@@ -11,6 +11,7 @@ import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart' show accountKindIcon;
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/currency_directory.dart';
+import 'package:frontend/services/fcm_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/utils/refresh_home.dart';
@@ -171,6 +172,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     if (PlatformInfo.isWeb) return;
     try {
       final status = await Permission.notification.status;
+      if (status.isGranted) unawaited(FCMService().notificationsAllowed());
       if (mounted) setState(() => _notificationsOff = !status.isGranted);
     } catch (e) {
       debugPrint('Could not check the notifications: $e');
@@ -181,6 +183,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   /// the app ask.
   Future<void> _allowNotifications() async {
     final allowed = await NotificationService().requestPermissions();
+    if (allowed) unawaited(FCMService().notificationsAllowed());
     if (mounted) setState(() => _notificationsOff = !allowed);
     if (!allowed) await openAppSettings();
   }

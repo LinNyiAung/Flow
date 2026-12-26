@@ -5,6 +5,7 @@ import 'package:frontend/models/notification.dart';
 import 'package:frontend/models/notification_preferences.dart';
 import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/fcm_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/daily_reminder_card.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -70,6 +71,8 @@ class _NotificationSettingsScreenState
 
   Future<void> _checkPermissionStatus() async {
     final status = await Permission.notification.status;
+    // This device gets the pushes from now on, not only after the next start.
+    if (status.isGranted) unawaited(FCMService().notificationsAllowed());
     if (!mounted) return;
     setState(() {
       _notificationsEnabled = status.isGranted;
@@ -187,6 +190,7 @@ class _NotificationSettingsScreenState
     final localizations = AppLocalizations.of(context);
     if (value) {
       final granted = await _notificationService.requestPermissions();
+      if (granted) unawaited(FCMService().notificationsAllowed());
       if (!mounted) return;
       if (granted) {
         setState(() => _notificationsEnabled = true);
