@@ -975,10 +975,8 @@ RESPONSE_KEYS = {"id", "book_id", "name", "period", "start_date", "end_date", "c
 
 def _alembic_output(*args):
     """Run an Alembic command against the e2e database -> (ok, its whole output: the migration's printed list too)."""
-    import subprocess
-    p = subprocess.run([sys.executable, "-m", "alembic", "-c", "alembic.ini", *args], capture_output=True, text=True,
-                       cwd=stubenv.BACKEND, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=300)
-    return p.returncode == 0, p.stdout + p.stderr
+    from alembic_fixture import run_alembic
+    return run_alembic(*args)
 
 
 def _columns_of(table):
