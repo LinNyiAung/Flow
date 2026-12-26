@@ -27,7 +27,7 @@ family_<code>_msg keys of notification_service.NOTIFICATION_TRANSLATIONS).
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
@@ -236,16 +236,28 @@ async def delete_family(user: Mapping[str, Any], confirm_name: str) -> Dict[str,
 
 # ---- members ----
 
-async def add_placeholder(user: Mapping[str, Any], display_name: str) -> Dict[str, Any]:
+async def add_placeholder(user: Mapping[str, Any], display_name: str, member_id: str,
+                          claim: Optional[Callable[[], Awaitable[None]]] = None) -> Dict[str, Any]:
+    """`claim`: the save's key (save_once), taken before the family's row lock, as deleting an account locks its person
+    before their family."""
     me, family = await _context(user)
     _require_admin(user, me)
     async with transaction():
+        if claim is not None:
+            await claim()
         await fdb.lock_family(family["id"])
         _, max_placeholders = await _writable_limits(user, family["id"])
         if await fdb.count_active(family["id"], "placeholder") >= max_placeholders:
             _fail(user, "placeholders_full")
-        await fdb.insert_member(str(uuid.uuid4()), family["id"], display_name, "placeholder", None)
+        await fdb.insert_member(member_id, family["id"], display_name, "placeholder", None)
     return await overview(user)
+
+
+async def with_member(user: Mapping[str, Any], member_id: str) -> Optional[Dict[str, Any]]:
+    """The caller's family (add_placeholder's answer) while it has the active member `member_id`, else None."""
+    _, family = await _context(user)
+    member = await fdb.get_member(member_id, family["id"])
+    return await overview(user) if member and member["status"] == "active" else None
 
 
 async def follow_profile_name(user_id: str, name: str) -> None:

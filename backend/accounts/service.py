@@ -22,6 +22,7 @@ from accounts.errors import refuse
 from category_defaults import CORRECTION_KEYS
 from families.book import Book, get_book, require_writable
 from report_models import category_breakdown
+from save_once import SaveOnce, claimed
 from sql import accounts as accounts_db
 from sql import books as books_db
 from sql import families as fdb
@@ -123,12 +124,23 @@ async def list_for(user: dict) -> Dict[str, Any]:
             "last_used": {c: v[1] for c, v in last_used.items()}, "family_wallet": wallets}
 
 
-async def create(user: dict, name: str, kind: str, currency: str, opening_balance: float) -> Dict[str, Any]:
+async def stored(user: dict, account_id: str) -> Optional[Dict[str, Any]]:
+    """The account as the API shows it (archived too), None when it isn't in the caller's personal book (any more)."""
+    account = await accounts_db.get_account(account_id)
+    if account is None or account["book_id"] != user["personal_book_id"]:
+        return None
+    return account_doc(account, await accounts_db.account_balance(account_id))
+
+
+async def create(user: dict, name: str, kind: str, currency: str, opening_balance: float,
+                 once: SaveOnce) -> Dict[str, Any]:
     name, kind = _name(user, name), _kind(user, kind)
     currency_list.require_active(currency, user)  # no new account in a switched-off currency
+    account_id = str(uuid.uuid4())
     try:
-        account_id = await accounts_db.create_account(user["personal_book_id"], kind, name, currency,
-                                                      money(opening_balance))
+        async with claimed(once.claim(account=account_id)):
+            await accounts_db.create_account(account_id, user["personal_book_id"], kind, name, currency,
+                                             money(opening_balance))
     except IntegrityError:
         refuse(user, 409, "account_name_taken")
     await _changed(user["personal_book_id"])

@@ -43,6 +43,7 @@ from accounts import entries as entry_accounts
 from accounts.errors import refuse as refuse_account
 from accounts.matching import match_account
 from move_routes import MoveBody
+from save_once import SaveOnce, save_once
 from sql import accounts as accounts_db
 from sql import families as families_db
 from sql import repeats as repeats_db
@@ -774,9 +775,20 @@ async def _ensure_goal_allocations_covered(book_id: str, old_tx: dict, new_value
 async def create_transaction(
     transaction_data: TransactionCreate,
     background_tasks: BackgroundTasks,
-    book: Book = Depends(get_book)
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
 ):
     """Create new transaction in the request's book"""
+    async def stored(ids: dict) -> Optional[TransactionResponse]:
+        entry = await transactions_db.get_transaction(ids["entry"], book.id)
+        return await _respond(book, entry) if entry else None
+
+    return await once.answer(transaction_data, book.id,
+                             lambda: _create_transaction(transaction_data, background_tasks, book, once), stored)
+
+
+async def _create_transaction(transaction_data: TransactionCreate, background_tasks: BackgroundTasks, book: Book,
+                              once: SaveOnce) -> TransactionResponse:
     require_writable(book)
     if _starts_repeat(transaction_data.recurrence):
         currency_list.require_active(transaction_data.currency, book.person)  # a new repeat needs a switched-on currency
@@ -810,13 +822,14 @@ async def create_transaction(
     }
     # Repeat on: the repeat (with the entry's id) is written first, then the entry linked to it, in one transaction.
     repeat = _new_repeat(new_transaction, transaction_data.recurrence, for_whom)
+    claim = once.claim(entry=transaction_id)
 
     if paying:
-        await family_payments.create_family_payment(book, account_id, new_transaction, for_whom, repeat)
+        await family_payments.create_family_payment(book, account_id, new_transaction, for_whom, repeat, claim)
     else:
         # Under the book's money lock (the one an account's currency change, delete and archive take): the account is
         # checked again here, so it cannot change between the check and the insert.
-        async with get_book_money_lock(book.id):
+        async with get_book_money_lock(book.id, claim):
             new_transaction["account_id"] = await entry_accounts.for_create(
                 book, transaction_data.account_id, transaction_data.currency, own_account=True)
             await _insert_repeat_for(new_transaction, repeat)
@@ -1350,7 +1363,8 @@ class BatchCreated(BaseModel):
 async def batch_create_transactions(
     batch: BatchCreate,
     background_tasks: BackgroundTasks,
-    book: Book = Depends(get_book)
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
 ):
     """Create entries and moves between the caller's own accounts at once (one all-or-nothing write under the book's
     money lock) in the request's book. Not an AI call: every plan may use it.
@@ -1358,6 +1372,19 @@ async def batch_create_transactions(
     A move here is between two of the caller's personal accounts only: in a family book any move is refused, and a
     family wallet or family book account is refused anywhere (422 move_invalid), as the batch holds only the personal
     book's lock. Any refusal writes nothing."""
+    async def stored(ids: dict) -> Optional[dict]:
+        """The whole batch, or None when any part of it is gone."""
+        entries = [await transactions_db.get_transaction(i, book.id) for i in ids["entries"]]
+        moves = [await family_payments.stored_move(book.person, i) for i in ids["moves"]]
+        if None in entries or None in moves:
+            return None
+        people = await _entry_people(book, entries)
+        return {"transactions": [_transaction_response(t, people) for t in entries], "moves": moves}
+
+    return await once.answer(batch, book.id, lambda: _batch_create(batch, background_tasks, book, once), stored)
+
+
+async def _batch_create(batch: BatchCreate, background_tasks: BackgroundTasks, book: Book, once: SaveOnce) -> dict:
     require_writable(book)
     transactions_data = batch.transactions
     for d in transactions_data:
@@ -1418,8 +1445,9 @@ async def batch_create_transactions(
 
     # 2. One all-or-nothing write (entries, who they are for, and the moves, each checked again under the lock)
     moves = []
+    move_ids = [str(uuid.uuid4()) for _ in batch.moves]
     if new_transactions or batch.moves:
-        async with get_book_money_lock(book.id):
+        async with get_book_money_lock(book.id, once.claim(entries=[d["_id"] for d in new_transactions], moves=move_ids)):
             if new_transactions:
                 # Each account is checked again under the lock (the checks above ran before it).
                 for doc, item in zip(new_transactions, transactions_data):
@@ -1431,10 +1459,10 @@ async def batch_create_transactions(
                     await accounts_db.touch_last_used(d["account_id"] for d in new_transactions)
                 for transaction_id, item_for_whom in tags:
                     await families_db.set_beneficiaries(transaction_id, item_for_whom)
-            for move in batch.moves:
+            for move, move_id in zip(batch.moves, move_ids):
                 moves.append(await family_payments.write_own_move(
                     book.person, move.from_account_id, move.to_account_id, move.amount, move.date, move.description,
-                    index))
+                    index, move_id))
 
         # 3. Post-processing (the budget alerts the entries make due, in the background; AI data stale). Moves are
         # never budget spending.

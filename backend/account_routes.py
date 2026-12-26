@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from accounts import service
 from models import CurrencyCode, FiniteAmount
+from save_once import SaveOnce, save_once
 from transaction_routes import _entry_people, _transaction_response
 from tz_utils import CalendarDate
 from utils import get_current_user
@@ -46,8 +47,11 @@ async def list_accounts(user: dict = Depends(get_current_user)) -> Dict[str, Any
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_account(body: AccountCreate, user: dict = Depends(get_current_user)) -> Dict[str, Any]:
-    return await service.create(user, body.name, body.kind, body.currency, body.opening_balance)
+async def create_account(body: AccountCreate, user: dict = Depends(get_current_user),
+                         once: SaveOnce = Depends(save_once)) -> Dict[str, Any]:
+    return await once.answer(
+        body, None, lambda: service.create(user, body.name, body.kind, body.currency, body.opening_balance, once),
+        lambda ids: service.stored(user, ids["account"]))
 
 
 @router.put("/order")

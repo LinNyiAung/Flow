@@ -9,6 +9,7 @@ import currency_list
 from models import AddedBy, CurrencyCode
 from families.book import Book, get_book, require_admin, require_writable
 from families.deletions import record_deletion
+from save_once import SaveOnce, save_once
 from utils import get_book_balance, get_book_money_lock
 from goal_models import CurrencySummary, GoalContribution, GoalCreate, GoalEntryResponse, GoalHistoryResponse, GoalResponse, GoalStatus, GoalType, GoalUpdate, GoalsSummary, MultiCurrencyGoalsSummary
 
@@ -77,14 +78,26 @@ async def _history_entries(book: Book, entries: List[dict]) -> List[GoalEntryRes
     ]
 
 
+async def _stored_goal(book: Book, goal_id: str) -> Optional[GoalResponse]:
+    """The goal as the API shows it, None when it isn't in the book (any more)."""
+    goal = await goals_db.get_goal(goal_id, book.id)
+    return _goal_response(goal) if goal else None
+
+
 # ==================== FINANCIAL GOALS ====================
 
 @router.post("", response_model=GoalResponse)
 async def create_goal(
     goal_data: GoalCreate,
-    book: Book = Depends(get_book)
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
 ):
     """Create a new financial goal in the request's book"""
+    return await once.answer(goal_data, book.id, lambda: _create_goal(goal_data, book, once),
+                             lambda ids: _stored_goal(book, ids["goal"]))
+
+
+async def _create_goal(goal_data: GoalCreate, book: Book, once: SaveOnce) -> GoalResponse:
     require_writable(book)
     require_admin(book)
     currency_list.require_active(goal_data.currency, book.person)
@@ -102,7 +115,7 @@ async def create_goal(
 
     # Serialize with other balance-moving operations of this user so two concurrent
     # requests can't both allocate the same available balance.
-    async with get_book_money_lock(book.id):
+    async with get_book_money_lock(book.id, once.claim(goal=goal_id)):
         if initial > 0:
             # Check (inside the lock) that the user has enough available balance
             balance_data = await get_book_balance(book.id, goal_data.currency)
@@ -286,9 +299,15 @@ async def update_goal(
 async def contribute_to_goal(
     goal_id: str = Path(...),
     contribution: GoalContribution = ...,
-    book: Book = Depends(get_book)
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
 ):
     """Add or reduce amount from a goal (serialized per book: one entry per call, written under the money lock)"""
+    return await once.answer(contribution, book.id, lambda: _contribute(goal_id, contribution, book, once),
+                             lambda ids: _stored_goal(book, ids["goal"]))
+
+
+async def _contribute(goal_id: str, contribution: GoalContribution, book: Book, once: SaveOnce) -> GoalResponse:
     require_writable(book)
     amount = to_cents(contribution.amount)
     if amount < 0:
@@ -298,7 +317,7 @@ async def contribute_to_goal(
 
     # Serialize all balance-moving operations of this user (database row lock, so across
     # workers too): two concurrent contributions can't both spend the same available balance.
-    async with get_book_money_lock(book.id):
+    async with get_book_money_lock(book.id, once.claim(goal=goal_id)):
         # 1. READ (inside the lock): Fetch the goal state
         goal = await goals_db.get_goal(goal_id, book.id)
 

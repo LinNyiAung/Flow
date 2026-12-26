@@ -2,7 +2,7 @@ import asyncio
 import weakref
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import AsyncIterator, Iterable, Optional
+from typing import AsyncIterator, Awaitable, Callable, Iterable, Optional
 from fastapi import Depends, HTTPException, Request, status
 from fastapi import security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -231,25 +231,35 @@ def _process_money_lock(book_id: str) -> asyncio.Lock:
 
 
 @asynccontextmanager
-async def get_book_money_lock(book_id: str) -> AsyncIterator[None]:
+async def get_book_money_lock(book_id: str, claim: Optional[Callable[[], Awaitable[None]]] = None) -> AsyncIterator[None]:
     """`async with get_book_money_lock(book_id):` - the block is serialized per book and its
-    database writes commit (or roll back) together."""
+    database writes commit (or roll back) together. `claim`: see get_books_money_locks."""
+    if claim is not None:
+        async with get_books_money_locks((book_id,), claim):
+            yield
+        return
     async with _process_money_lock(book_id):
         async with books_db.money_lock(book_id):
             yield
 
 
 @asynccontextmanager
-async def get_books_money_locks(book_ids: Iterable[str]) -> AsyncIterator[None]:
+async def get_books_money_locks(book_ids: Iterable[str],
+                                claim: Optional[Callable[[], Awaitable[None]]] = None) -> AsyncIterator[None]:
     """`async with get_books_money_locks(ids):` - several books' money locks for one block whose database writes
     commit (or roll back) together, in the same order as get_book_money_lock: every in-process lock first (sorted id
     order, so two blocks over the same books can't deadlock), only then one transaction (a pooled connection), and the
-    row locks in the same sorted order inside it."""
+    row locks in the same sorted order inside it.
+
+    `claim` (SaveOnce.claim) takes the key of the save written in the block: the transaction's first statement, before
+    any row lock, as deleting an account locks its person before its books (see save_once)."""
     ids = sorted(set(book_ids))
     async with AsyncExitStack() as process_locks:
         for book_id in ids:
             await process_locks.enter_async_context(_process_money_lock(book_id))
         async with transaction(), AsyncExitStack() as row_locks:  # the row locks end before the transaction does
+            if claim is not None:
+                await claim()
             for book_id in ids:
                 await row_locks.enter_async_context(books_db.money_lock(book_id))
             yield

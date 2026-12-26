@@ -164,6 +164,8 @@ NOTIFICATION_TRANSLATIONS = {
         "account_account_archived_msg": "That account is archived. Choose another account, or restore it first.",
         "account_account_currency_mismatch_msg": "The account's currency must match the entry's currency.",
         "currency_not_available_msg": "This currency is no longer available for new items.",
+        # save_once: the same key with another request, or what it stored is gone.
+        "already_saved_msg": "This was already saved. Check it in the list before you add it again.",
         "repeat_not_found_msg": "That repeat can't be found.",
         "repeat_stopped_msg": "This repeat is stopped, so it can't be changed. Make a new repeat instead.",
         "repeat_payer_only_msg": "Only the person who pays this repeat from their own account can change it. You can still stop it.",
@@ -348,6 +350,7 @@ NOTIFICATION_TRANSLATIONS = {
         "account_account_archived_msg": "ထိုအကောင့်ကို သိမ်းထားပါသည်။ အခြားအကောင့်ရွေးပါ သို့မဟုတ် အရင်ပြန်ဖွင့်ပါ။",
         "account_account_currency_mismatch_msg": "အကောင့်၏ ငွေကြေးသည် မှတ်တမ်း၏ ငွေကြေးနှင့် ကိုက်ညီရပါမည်။",
         "currency_not_available_msg": "ဤငွေကြေးကို အသစ်ထည့်ရန် မရနိုင်တော့ပါ။",
+        "already_saved_msg": "ဤအချက်အလက်ကို သိမ်းပြီးသားဖြစ်ပါသည်။ ထပ်မထည့်မီ စာရင်းတွင် စစ်ကြည့်ပါ။",  # needs native review
         "repeat_not_found_msg": "ထိုထပ်တလဲလဲ စာရင်းကို မတွေ့ပါ။",
         "repeat_stopped_msg": "ဤထပ်တလဲလဲ စာရင်းကို ရပ်ထားပြီးဖြစ်သဖြင့် ပြင်၍မရပါ။ အသစ်တစ်ခု ပြုလုပ်ပါ။",
         "repeat_payer_only_msg": "ဤထပ်တလဲလဲ စာရင်းကို ကိုယ်ပိုင်အကောင့်မှ ပေးချေသူကိုယ်တိုင်သာ ပြင်နိုင်ပါသည်။ ရပ်ရန်မူ လုပ်နိုင်ပါသည်။",
