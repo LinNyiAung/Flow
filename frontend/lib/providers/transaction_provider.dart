@@ -4,6 +4,7 @@ import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:provider/provider.dart';
 import '../models/transaction.dart';
+import '../models/voice_image_models.dart';
 import '../services/api_service.dart';
 import '../providers/chat_provider.dart'; // Add this import for AI integration
 
@@ -35,6 +36,7 @@ class TransactionProvider with ChangeNotifier {
   // to report why *its* save failed.
   String? _writeError;
   String? _writeErrorCode;
+  bool _writeOutcomeUnknown = false;
 
   List<Transaction> get transactions => _transactions;
 
@@ -64,6 +66,9 @@ class TransactionProvider with ChangeNotifier {
   /// `entry_changed`), or null. Decide from this, never from [writeError].
   String? get writeErrorCode => _writeErrorCode;
 
+  /// Whether the last failed write got no answer that says if it was stored.
+  bool get writeOutcomeUnknown => _writeOutcomeUnknown;
+
   /// Clears all per-user state (called on logout / user switch).
   void reset() {
     _generation++;
@@ -79,6 +84,7 @@ class TransactionProvider with ChangeNotifier {
     _error = null;
     _writeError = null;
     _writeErrorCode = null;
+    _writeOutcomeUnknown = false;
     notifyListeners();
   }
 
@@ -96,9 +102,10 @@ class TransactionProvider with ChangeNotifier {
 
   // Error state for create/update/delete: sets both the shared [error] (kept
   // for existing listeners) and [writeError].
-  void _setWriteError(String? error, {String? code}) {
+  void _setWriteError(String? error, {String? code, bool outcomeUnknown = false}) {
     _writeError = error;
     _writeErrorCode = error == null ? null : code;
+    _writeOutcomeUnknown = outcomeUnknown;
     _setError(error);
   }
 
@@ -202,6 +209,62 @@ class TransactionProvider with ChangeNotifier {
     return false;
   }
 }
+
+  /// Stores several entries at once: all of them, or none.
+  Future<bool> createTransactions(
+    List<ExtractedTransactionData> entries, {
+    BuildContext? context,
+    BookMode? bookOverride,
+    String? saveKey,
+  }) =>
+      _storeTogether(
+        (book) async => (await ApiService.batchCreateTransactions(
+          transactions: entries,
+          bookOverride: book,
+          saveKey: saveKey,
+        ))
+            .transactions,
+        context: context,
+        bookOverride: bookOverride,
+      );
+
+  /// Sends several entries in one request ([send] gets the book when it is not
+  /// the app's), and takes them into the list.
+  Future<bool> _storeTogether(
+    Future<List<Transaction>> Function(BookMode? book) send, {
+    BuildContext? context,
+    BookMode? bookOverride,
+  }) async {
+    _setLoading(true);
+    _setWriteError(null);
+    final gen = _generation;
+    final otherBook = bookOverride != null && bookOverride != ApiService.bookMode;
+    try {
+      final stored = await send(otherBook ? bookOverride : null);
+      // Signed out meanwhile: the list is not this person's any more.
+      if (gen != _generation) return true;
+      if (!otherBook) stored.forEach(_place);
+      if (context != null && context.mounted) _refreshAiData(context);
+      await Future.wait([fetchBalance(), fetchWeekSpending()]);
+      _setLoading(false);
+      return true;
+    } catch (e) {
+      if (gen == _generation && e is ApiException && e.isAlreadySaved) {
+        // An earlier try was stored: read what it changed.
+        if (context != null && context.mounted) _refreshAiData(context);
+        await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
+      }
+      // As in [createTransaction].
+      if (gen != _generation && !(e is ApiException && e.reported)) return false;
+      _setWriteError(
+        e.toString().replaceAll('Exception: ', ''),
+        code: e is ApiException ? e.code : null,
+        outcomeUnknown: e is ApiException && e.outcomeUnknown,
+      );
+      _setLoading(false);
+      return false;
+    }
+  }
 
   // Update an existing transaction - UPDATED with context parameter
 Future<bool> updateTransaction({

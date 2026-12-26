@@ -23,6 +23,10 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// form stays open.
   void renewSaveKey() => _saveKey = _newSaveKey();
 
+  /// Goes on with the key of the form that this one was opened from, with what
+  /// was in it: a try from there that may have been stored is not stored again.
+  void useSaveKey(String key) => _saveKey = key;
+
   /// A save is running (or it ended and the form is closing).
   bool get isSaving => _saving;
 

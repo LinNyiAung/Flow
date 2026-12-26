@@ -12,6 +12,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
@@ -334,66 +335,84 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     showAppBottomSheet(
       context: context,
       builder: (sheetContext) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(localizations.addTransaction, style: Theme.of(context).textTheme.titleLarge),
-            SizedBox(height: 16),
-            AppListRow(
-              icon: Icons.edit_rounded,
-              iconBg: scheme.secondaryContainer,
-              title: localizations.manualEntry,
-              subtitle: localizations.typeTransactionDetails,
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => AddTransactionScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showAddedSnackBar();
-                }
-              },
-            ),
-            _buildAiOptionRow(
-              icon: Icons.mic_rounded,
-              title: localizations.voiceInput,
-              subtitle: localizations.speakYourTransaction,
-              pausedKey: 'voice',
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                if (showIfPaused(context, 'voice')) return;
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => VoiceInputScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showAddedSnackBar();
-                }
-              },
-            ),
-            _buildAiOptionRow(
-              icon: Icons.document_scanner_rounded,
-              title: localizations.scanReceipt,
-              subtitle: localizations.takeUploadPhoto,
-              pausedKey: 'receipts',
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                if (showIfPaused(context, 'receipts')) return;
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => ImageInputScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showAddedSnackBar();
-                }
-              },
-            ),
-          ],
+        // Scrolls where the options are higher than the phone (large text).
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(localizations.addTransaction, style: Theme.of(context).textTheme.titleLarge),
+              SizedBox(height: 16),
+              AppListRow(
+                icon: Icons.edit_rounded,
+                iconBg: scheme.secondaryContainer,
+                title: localizations.manualEntry,
+                subtitle: localizations.typeTransactionDetails,
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => AddTransactionScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showAddedSnackBar();
+                  }
+                },
+              ),
+              AppListRow(
+                icon: Icons.playlist_add_rounded,
+                iconBg: scheme.secondaryContainer,
+                title: localizations.severalEntries,
+                subtitle: localizations.severalEntriesHint,
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final saved = await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
+                  );
+                  // It says itself how many were saved.
+                  if (saved == true && mounted) _refreshData();
+                },
+              ),
+              _buildAiOptionRow(
+                icon: Icons.mic_rounded,
+                title: localizations.voiceInput,
+                subtitle: localizations.speakYourTransaction,
+                pausedKey: 'voice',
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  if (showIfPaused(context, 'voice')) return;
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => VoiceInputScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showAddedSnackBar();
+                  }
+                },
+              ),
+              _buildAiOptionRow(
+                icon: Icons.document_scanner_rounded,
+                title: localizations.scanReceipt,
+                subtitle: localizations.takeUploadPhoto,
+                pausedKey: 'receipts',
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  if (showIfPaused(context, 'receipts')) return;
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ImageInputScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showAddedSnackBar();
+                  }
+                },
+              ),
+            ],
+          ),
         );
       },
     );

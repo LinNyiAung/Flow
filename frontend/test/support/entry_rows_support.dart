@@ -1,0 +1,307 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/family.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/book_mode_provider.dart';
+import 'package:frontend/providers/budget_provider.dart';
+import 'package:frontend/providers/chat_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/providers/goal_provider.dart';
+import 'package:frontend/providers/insight_provider.dart';
+import 'package:frontend/providers/notification_provider.dart';
+import 'package:frontend/providers/plan_provider.dart';
+import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/app_bar_save_button.dart';
+import 'package:frontend/widgets/entry_rows.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// A stub server and small helpers for the forms with several amounts
+/// (Several entries, Split).
+
+final en = AppLocalizations(const Locale('en'));
+final my = AppLocalizations(const Locale('my'));
+
+http.Response jsonAnswer(Object? body, [int status = 200]) =>
+    http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
+
+http.Response refusal(int status, String code) => jsonAnswer({
+      'detail': {'code': code, 'message': 'server says $code'}
+    }, status);
+
+/// Every request, in order.
+final List<http.Request> requests = [];
+
+/// The next saves' answers, in order; then every save is stored. One that
+/// throws is a save whose answer was lost.
+final List<http.Response Function()> saveAnswers = [];
+
+http.Response lost() => throw const SocketException('gone');
+
+List<Map<String, dynamic>> accounts = [];
+bool categoriesFail = false;
+
+const _at = '2026-11-10T12:00:00Z';
+
+Map<String, dynamic> account(String id, String name, String currency) => {
+      'id': id,
+      'name': name,
+      'kind': 'cash',
+      'currency': currency,
+      'opening_balance': 0,
+      'balance': 100000,
+      'position': accounts.length,
+      'archived': false,
+    };
+
+Map<String, dynamic> entryJson(String id, {Map<String, dynamic> with_ = const {}}) => {
+      'id': id,
+      'book_id': 'u1',
+      'type': 'outflow',
+      'main_category': 'Food',
+      'sub_category': 'Lunch',
+      'category_id': 'c-lunch',
+      'description': null,
+      'date': _at,
+      'amount': 10000,
+      'currency': 'mmk',
+      'created_at': _at,
+      'updated_at': _at,
+      ...with_,
+    };
+
+/// The saves among [requests]: batches and splits.
+List<http.Request> get saves => [
+      for (final r in requests)
+        if (r.method == 'POST' && (r.url.path == '/api/transactions/batch-create' || r.url.path.endsWith('/split'))) r
+    ];
+
+Map<String, dynamic> bodyOf(http.Request r) => jsonDecode(r.body) as Map<String, dynamic>;
+
+String? keyOf(http.Request r) => r.headers['Idempotency-Key'];
+
+Future<http.Response> _serve(http.Request request) async {
+  requests.add(request);
+  final path = request.url.path;
+  final split = path.endsWith('/split');
+  if (request.method == 'POST' && (split || path == '/api/transactions/batch-create')) {
+    if (saveAnswers.isNotEmpty) return saveAnswers.removeAt(0)();
+    final sent = bodyOf(request)[split ? 'parts' : 'transactions'] as List;
+    return jsonAnswer({
+      'transactions': [
+        for (final (i, one) in sent.indexed) entryJson('new$i', with_: {'amount': (one as Map)['amount']}),
+      ],
+      'moves': [],
+    });
+  }
+  if (path == '/api/accounts') {
+    return jsonAnswer({'accounts': accounts, 'last_used': {}, 'family_wallet': null});
+  }
+  if (path.startsWith('/api/categories/')) {
+    if (categoriesFail) return jsonAnswer({'detail': 'down'}, 500);
+    final spent = path.endsWith('outflow');
+    return jsonAnswer([
+      if (spent)
+        {
+          'id': 'm-food',
+          'main_category': 'Food',
+          'name_my': 'အစားအသောက်',
+          'sub_categories': ['Lunch', 'Groceries'],
+          'subs': [
+            {'id': 'c-lunch', 'name': 'Lunch', 'name_my': 'နေ့လယ်စာ'},
+            {'id': 'c-groc', 'name': 'Groceries', 'name_my': 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်'},
+          ],
+        }
+      else
+        {
+          'id': 'm-work',
+          'main_category': 'Work',
+          'sub_categories': ['Salary'],
+          'subs': [
+            {'id': 'c-sal', 'name': 'Salary'},
+          ],
+        },
+    ]);
+  }
+  if (path == '/api/dashboard/balance') {
+    final one = {'currency': 'mmk', 'balance': 1, 'available_balance': 1};
+    return jsonAnswer(request.url.queryParameters.containsKey('currency') ? one : {'balances': {'mmk': one}});
+  }
+  if (path == '/api/transactions' && request.method == 'GET') return jsonAnswer([]);
+  return jsonAnswer({});
+}
+
+/// Call in `setUp`.
+void startServer() {
+  SharedPreferences.setMockInitialValues({'access_token': 't'});
+  requests.clear();
+  saveAnswers.clear();
+  categoriesFail = false;
+  accounts = [];
+  accounts.add(account('a1', 'Cash', 'mmk'));
+  accounts.add(account('a2', 'KBZPay', 'mmk'));
+  accounts.add(account('a3', 'Dollars', 'usd'));
+  ApiService.httpClientOverride = MockClient(_serve);
+  addTearDown(() => ApiService.httpClientOverride = null);
+}
+
+class _Auth extends AuthProvider {
+  _Auth(this.currency);
+  final Currency currency;
+  @override
+  Currency get defaultCurrency => currency;
+}
+
+class _Notifications extends NotificationProvider {
+  @override
+  Future<void> fetchUnreadCount() async {}
+}
+
+class FakeFamily extends FamilyProvider {
+  FakeFamily({bool readOnly = false}) {
+    debugApply(FamilyOverview(
+      family: Family(id: 'f', name: 'Aung family', readOnly: readOnly),
+      myMemberId: 'm1',
+      myRole: 'member',
+      members: const [
+        FamilyMember(id: 'm1', displayName: 'Dad', kind: 'account', role: 'member', isMe: true),
+        FamilyMember(id: 'm2', displayName: 'Mum', kind: 'account', role: 'owner'),
+      ],
+    ));
+  }
+  @override
+  Future<void> refresh() async {}
+}
+
+/// What the screen answered when it closed; [notClosed] while it is open.
+Object? closedWith = notClosed;
+const notClosed = 'not closed';
+
+/// Home's list, for tests that look at what it got.
+late TransactionProvider entries;
+
+/// Opens [screen] from a page with an "open" button.
+Future<void> openScreen(
+  WidgetTester tester,
+  Widget screen, {
+  Currency currency = Currency.mmk,
+  Locale locale = const Locale('en'),
+  Size size = const Size(390, 844),
+  double text = 1,
+  FamilyProvider? family,
+  BookMode mode = BookMode.personal,
+}) async {
+  tester.view.physicalSize = size * 3;
+  tester.view.devicePixelRatio = 3;
+  tester.platformDispatcher.textScaleFactorTestValue = text;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  final books = BookModeProvider();
+  await books.setMode(mode);
+  addTearDown(() => books.setMode(BookMode.personal));
+  entries = TransactionProvider();
+  closedWith = notClosed;
+  await tester.pumpWidget(MultiProvider(
+    key: UniqueKey(),
+    providers: [
+      ChangeNotifierProvider<AuthProvider>(create: (_) => _Auth(currency)),
+      ChangeNotifierProvider<TransactionProvider>.value(value: entries),
+      ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
+      ChangeNotifierProvider<NotificationProvider>(create: (_) => _Notifications()),
+      ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+      ChangeNotifierProvider<BudgetProvider>(create: (_) => BudgetProvider()),
+      ChangeNotifierProvider<GoalProvider>(create: (_) => GoalProvider()),
+      ChangeNotifierProvider<InsightProvider>(create: (_) => InsightProvider()),
+      ChangeNotifierProvider<ChatProvider>(create: (_) => ChatProvider()),
+      ChangeNotifierProvider<BookModeProvider>.value(value: books),
+      if (family != null) ChangeNotifierProvider<FamilyProvider>.value(value: family),
+    ],
+    child: MaterialApp(
+      locale: locale,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en'), Locale('my')],
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () async {
+                closedWith = await Navigator.push<Object?>(context, MaterialPageRoute(builder: (_) => screen));
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+Finder amountOf(int row) => find.byKey(EntryRowCard.amountKey(row));
+Finder categoryOf(int row) => find.byKey(EntryRowCard.categoryKey(row));
+Finder noteOf(int row) => find.byKey(EntryRowCard.noteKey(row));
+Finder removeOf(int row) => find.byKey(EntryRowCard.removeKey(row));
+
+Future<void> typeIn(WidgetTester tester, Finder field, String text) async {
+  await tester.ensureVisible(field);
+  await tester.enterText(field, text);
+  await tester.pumpAndSettle();
+}
+
+/// Picks [sub] under [main] for [row], as they read on the screen.
+Future<void> pick(WidgetTester tester, int row, String main, String sub) async {
+  await tester.ensureVisible(categoryOf(row));
+  await tester.pumpAndSettle();
+  await tester.tap(categoryOf(row));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.widgetWithText(ListTile, main));
+  await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(ListTile, main));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.widgetWithText(ListTile, sub));
+  await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(ListTile, sub));
+  await tester.pumpAndSettle();
+}
+
+/// Fills [row]; null leaves that part as it is.
+Future<void> fill(WidgetTester tester, int row, {String? amount, String? sub, String? note}) async {
+  if (amount != null) await typeIn(tester, amountOf(row), amount);
+  if (sub != null) await pick(tester, row, 'Food', sub);
+  if (note != null) await typeIn(tester, noteOf(row), note);
+}
+
+Future<void> tapSave(WidgetTester tester) async {
+  await tester.tap(find.byType(AppBarSaveButton));
+  await tester.pumpAndSettle();
+}
+
+bool saveIsOn(WidgetTester tester) => tester.widget<AppBarSaveButton>(find.byType(AppBarSaveButton)).onPressed != null;
+
+String textIn(WidgetTester tester, Finder field) => tester.widget<TextField>(field).controller!.text;
+
+/// The Myanmar font, so that its texts are as wide and high as on a phone.
+Future<void> loadMyanmarFont() async {
+  final myanmar = FontLoader('NotoSansMyanmar')
+    ..addFont(rootBundle.load('assets/fonts/NotoSansMyanmar-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/NotoSansMyanmar-Bold.ttf'));
+  await myanmar.load();
+}
