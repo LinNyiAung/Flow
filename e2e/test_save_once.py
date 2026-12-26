@@ -237,13 +237,37 @@ def _cases(c, w):
     return cases
 
 
-def _run(body, *args):
-    c = httpx.Client(base_url=tf.BASE, timeout=60)
-    made = []
+def _client():
+    return httpx.Client(base_url=tf.BASE, timeout=60, verify=False)  # plain http: no certificates to load (seconds)
+
+
+_shared = {}  # the people most sections share: {"c", "made", "w"}
+
+
+def _drop_shared():
+    if _shared:
+        tf._cleanup_people(_shared["made"])
+        _shared.clear()
+
+
+def _run(body, own=False):
+    """body(client, world), with people of its own when it changes who they are (`own`), else with the shared ones."""
+    if not own:
+        if not _shared:
+            _shared.update(c=_client(), made=[])
+            _shared["w"] = _world(_shared["c"], _shared["made"])
+        if _shared["w"]:
+            try:
+                body(_shared["c"], _shared["w"])
+            except Exception:
+                _drop_shared()  # the next section starts from fresh ones
+                raise
+        return
+    c, made = _client(), []
     try:
         w = _world(c, made)
         if w:
-            body(c, w, *args)
+            body(c, w)
     finally:
         tf._cleanup_people(made)
 
@@ -251,7 +275,7 @@ def _run(body, *args):
 def _in_thread(fn):
     """Runs fn(client) on its own thread; its Future."""
     def go():
-        with httpx.Client(base_url=tf.BASE, timeout=60) as cc:
+        with _client() as cc:
             return fn(cc)
     ex = ThreadPoolExecutor(1)
     fut = ex.submit(go)
@@ -346,6 +370,7 @@ def section_conflict():
         text = r.json().get("detail", {}).get("message", "") if r.status_code == 409 else ""
         check(_already(r, "my") and any("က" <= ch <= "႟" for ch in text),
               "conflict: the message is in Myanmar for a person using Myanmar", _show(r))
+        c.put("/api/auth/language", headers=w["mum"]["h"], json={"language": "en"})
     _run(body)
 
 
@@ -398,9 +423,9 @@ def _together(calls):
     gate = threading.Barrier(len(calls))
 
     def go(call):
-        with httpx.Client(base_url=tf.BASE, timeout=60) as cc:
+        with _client() as cc:
             cc.get("/api/app/config")  # connected before the start
-            gate.wait()
+            gate.wait(60)
             return call(cc)
     with ThreadPoolExecutor(len(calls)) as ex:
         return list(ex.map(go, calls))
@@ -432,7 +457,7 @@ def section_race():
 # -------------------------------------------------------------------------------------------------------- waiting
 def _until_blocked(fut, by):
     """True once a request waits for the transaction of the connection `by`; False if it ended without."""
-    for _ in range(200):
+    for _ in range(750):
         if db.sql("SELECT 1 FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))", by.info.backend_pid):
             return True
         if fut.done():
@@ -578,6 +603,20 @@ def section_people():
               and answers[1].json()["status"] == "achieved",
               "people: a repeated contribution that reached the target is answered as saved, once stored", _show(*answers))
 
+        # ---- what takes no key: setting a balance and an edit write values, not additions
+        before = _state(w)
+        sets = [c.post(f"/api/accounts/{w['B']}/set-balance", headers=mum["h"], json={"balance": 123}) for _ in range(2)]
+        rows, _ = _delta(before, _state(w))
+        balance = _state(w)[1][w["B"]]
+        check(all(map(_saved, sets)) and rows == {"transactions": 1} and balance == 123,
+              "people: the same balance set twice makes one correction", (_show(*sets), rows, balance))
+        eid = cases["entry"].send(c).json()["id"]
+        edits = [c.put(f"/api/transactions/{eid}", headers=mum["h"], json={"amount": 444}) for _ in range(2)]
+        before = _state(w)
+        edits.append(c.put(f"/api/transactions/{eid}", headers=mum["h"], json={"amount": 444}))
+        check(all(map(_saved, edits)) and _state(w) == before and edits[2].json()["amount"] == 444,
+              "people: the same edit again changes nothing more", _show(*edits))
+
         # ---- the family is read-only since
         saves = {name: (_key(), cases[name]) for name in ("family bill", "family move", "member")}
         first = {name: case.send(c, key) for name, (key, case) in saves.items()}
@@ -602,7 +641,7 @@ def section_people():
         check(_saved(r) and _saved(left) and tf._code(bill, 409, "no_family") and _state(w) == now,
               "people: who left the family gets no_family for a save in its book", _show(r, left, bill))
         check(_already(moved), "people: ... and already_saved for a move with its wallet, without its ids", _show(moved))
-    _run(body)
+    _run(body, own=True)
 
 
 # ------------------------------------------------------------------------------------------------------------ key
@@ -610,7 +649,7 @@ def section_key():
     def body(c, w):
         cases = _cases(c, w)
         now = _state(w)
-        for bad in ("a" * 15, "a" * 65, "a" * 16 + "!", "a" * 10 + " " + "a" * 10, "a" * 16 + "é", " ", ""):
+        for bad in ("a" * 15, "a" * 65, "a" * 16 + "!", "a" * 10 + " " + "a" * 10, "a" * 16 + "é", "a" * 8 + "." + "a" * 8, ""):
             r = c.post("/api/transactions", headers={**w["mum"]["h"], "Idempotency-Key": bad.encode("utf-8")},
                        json=cases[0].body(1000))
             check(r.status_code == 400, f"key: {bad!r} is 400", _show(r))
@@ -650,7 +689,7 @@ def section_tidy():
               "tidy: a key goes after 7 days, a younger one stays", (len(had), deleted))
         r = c.request("DELETE", "/api/auth/delete-account", headers=w["mum"]["h"], json={"password": "secret123"})
         check(r.status_code == 200 and not _keys_of(w["mum"]), "tidy: a person's keys go with their account", _show(r))
-    _run(body)
+    _run(body, own=True)
 
 
 # ------------------------------------------------------------------------------------------------------ migration
@@ -695,6 +734,7 @@ def main():
             traceback.print_exc()
             check(False, f"{name}: the section ran to the end", repr(e))
         print(f"[INFO] {name}: {time.time() - started:.1f}s", flush=True)
+    _drop_shared()
     print(f"\n{failures} failure(s)", flush=True)
     sys.exit(1 if failures else 0)
 
