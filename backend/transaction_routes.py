@@ -1190,7 +1190,9 @@ async def _split_transaction(transaction_id: str, parts: List[SplitPart], backgr
     categories = [pick_category(index, transaction["type"], part.category_id, None, None,
                                 keep={transaction["category_id"]}) for part in parts]
     notes = [part.description if (part.description or "").strip() else None for part in parts]
-    ids = [transaction_id] + [str(uuid.uuid4()) for _ in parts[1:]]
+    # What a repeat made keeps the ":" in the ids of its parts too: nobody added them (transactions_db.added_since).
+    mark = ":part" if ":" in transaction_id else ""
+    ids = [transaction_id] + [f"{uuid.uuid4()}{mark}" for _ in parts[1:]]
 
     async with get_book_money_lock(book.id, once.claim(entries=ids)):
         # The checks above ran before the lock: an entry whose money changed while this waited is left as it is.
@@ -1215,11 +1217,13 @@ async def _split_transaction(transaction_id: str, parts: List[SplitPart], backgr
             "description": note,
             "amount": amount,
             "currency": fresh["currency"],
-            "created_at": now,
+            # Added when the entry was: a split adds nothing (the daily reminder still asks). A microsecond apart, so
+            # the list, newest first, has them in the order they were sent.
+            "created_at": fresh["created_at"] - timedelta(microseconds=n),
             "updated_at": now,
             "repeat_id": None,  # the repeat goes on from the entry itself; its copies are not split
             "added_by_member_id": fresh.get("added_by_member_id"),
-        } for part_id, amount, category, note in list(zip(ids, amounts, categories, notes))[1:]])
+        } for n, (part_id, amount, category, note) in enumerate(zip(ids, amounts, categories, notes)) if n > 0])
         if for_whom:
             for part_id in ids[1:]:
                 await families_db.set_beneficiaries(part_id, for_whom)

@@ -8,6 +8,7 @@ Sections:
     personal book only, an amount; % _ and \\ are ordinary characters; together with the other filters and paging.
   split -- POST /api/transactions/{id}/split: the parts, what each keeps, the refusals (total, count, moves, bills paid
     from a member's own account, rights, a read-only family), the key, two at once, changed meanwhile.
+  split_order -- the parts in the list, when they count as added, and a split that breaks off in the middle.
   alerts -- a split that puts money on a budgeted category sends the budget's alert.
   welcome -- welcome_done in the answers about the person, and POST /api/auth/welcome-done.
   reminder_setting -- daily_reminder_time in the notification preferences; turned on, it starts today or tomorrow.
@@ -426,6 +427,54 @@ def section_split():
             r = fut.result(timeout=60)
         check(_code_of(r) == (409, "entry_changed") and float(_rows(mum["book"])[tid]["amount"]) == 900,
               "split: an entry changed meanwhile is 409 entry_changed, nothing written", _show(r))
+    _run(body)
+
+
+def section_split_order():
+    """What the added parts are in the list, and a split that breaks off in the middle of its write."""
+    def body(c, tag, made):
+        w = fd._setup(c, tag, made)
+        mum, h = w["mum"], w["mum"]["h"]
+        old = _post(c, h, 6000, "old")
+        added = datetime.now(UTC) - timedelta(days=9)
+        db.sql("UPDATE transactions SET created_at = %s, updated_at = %s WHERE id = %s", added, added, old)
+        r = c.post(f"/api/transactions/{old}/split", headers=h, json=_parts(*((1000, GROC, f"part {n}") for n in range(6))))
+        sent = [x["id"] for x in r.json().get("transactions", [])]
+        listed = [x["id"] for x in c.get("/api/transactions", headers=h).json()]
+        check(len(sent) == 6 and listed == sent, "split: the list has the parts in the order they were sent",
+              ([sent.index(i) if i in sent else i for i in listed]))
+        rows = _rows(mum["book"])
+        check(all(timedelta(0) <= added - rows[i]["created_at"] < timedelta(seconds=1)
+                  and rows[i]["updated_at"] > added + timedelta(days=8) for i in sent),
+              "split: the parts were added when the entry was, and changed now",
+              [(rows[i]["created_at"], rows[i]["updated_at"]) for i in sent])
+
+        # ---- the last step of the write fails: nothing of it stays, not even the key
+        entry = _post(c, h, 900, "whole")
+        before, key = _rows(mum["book"]), str(uuid.uuid4())
+        parts = _parts((500, GROC, "a"), (400, EATING, "b"))
+
+        async def breaks_off():
+            import main
+            from sql import books as books_db
+            real, calls = books_db.mark_ai_data_stale, []
+
+            async def fails(*args, **kwargs):
+                calls.append(args)
+                raise RuntimeError("the last step fails")
+            books_db.mark_ai_data_stale = fails
+            try:
+                async with httpx.AsyncClient(base_url="http://e2e", transport=httpx.ASGITransport(
+                        app=main.app, raise_app_exceptions=False)) as inside:
+                    return [(await inside.post(f"/api/transactions/{entry}/split", json=parts, headers={**h, **more})).status_code
+                            for more in ({}, {"Idempotency-Key": key})], len(calls)
+            finally:
+                books_db.mark_ai_data_stale = real
+        got = tf._backend_async(breaks_off)
+        check(got == ([500, 500], 2) and _rows(mum["book"]) == before,
+              "split: a failure after the parts are written leaves the entry whole", got)
+        r = c.post(f"/api/transactions/{entry}/split", headers={**h, "Idempotency-Key": key}, json=parts)
+        check(r.status_code == 200 and len(_rows(mum["book"])) == len(before) + 1, "split: and the same key then works", _show(r))
     _run(body)
 
 
@@ -1121,7 +1170,8 @@ def section_migration():
     db.sql("DELETE FROM users WHERE id = %s", uid)
 
 
-SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts, "welcome": section_welcome,
+SECTIONS = {"search": section_search, "split": section_split, "split_order": section_split_order,
+            "alerts": section_split_alerts, "welcome": section_welcome,
             "reminder_setting": section_reminder_setting, "reminder": section_reminder, "export": section_export,
             "screens": section_screens, "several": section_several, "migration": section_migration}
 
