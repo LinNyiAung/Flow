@@ -79,6 +79,14 @@ void main() {
       // Reports written without a tap are named too.
       expect(l.privacyAiProcessingBody, allOf(contains('Plus'), contains('Pro')));
     }
+    // A family book's are written for all its members, whoever pays for them.
+    expect(
+        en.privacyAiProcessingBody,
+        contains('• A member of your family book uses an AI feature in that book, '
+            'or its weekly or monthly insights are written\n'));
+    expect(my.privacyAiProcessingBody, contains('ထိုစာရင်း၏ အပတ်စဉ် သို့မဟုတ် လစဉ် သုံးသပ်ချက်များကို ရေးသောအခါ'));
+    expect(en.privacyPolicyBody, contains('for you or your family book'));
+    expect(my.privacyPolicyBody, contains('သင့်မိသားစုစာရင်းအတွက်'));
     expect(en.privacyPolicyBody, isNot(contains('third parties')));
     expect(my.privacyPolicyBody, isNot(contains('တတိယပါတီ')));
     expect(en.privacyPolicySubtitle, contains('Dec 2026'));
