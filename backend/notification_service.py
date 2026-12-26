@@ -183,6 +183,23 @@ NOTIFICATION_TRANSLATIONS = {
         "family_entry_changed_msg": "This entry was changed meanwhile. Reload it and try again.",
         "family_split_total_msg": "The parts must add up to the entry's amount.",
         "family_split_not_possible_msg": "A money move, or a bill paid from a member's own account, can't be split.",
+        # The Excel file of the entries (excel_export): the sheet's name, the column titles and the words in the cells.
+        "export_sheet": "Entries",
+        "export_date": "Date",
+        "export_type": "Type",
+        "export_main_category": "Main category",
+        "export_category": "Category",
+        "export_description": "Description",
+        "export_amount": "Amount",
+        "export_currency": "Currency",
+        "export_account": "Account",
+        "export_added_by": "Added by",
+        "export_for": "For",
+        "export_inflow": "Inflow",
+        "export_outflow": "Outflow",
+        "export_move": "Move",
+        "export_whole_family": "Whole family",
+        "export_too_long_msg": "There are more than {limit} entries in this period. Choose a shorter period.",
         # Push-only (no in-app notification, so not in NOTIFICATION_LINKS): sent once to a device whose sign-in expired.
         "sign_in_reminder_title": "Sign in to Toe Pwar",
         "sign_in_reminder_msg": "You've been signed out. Sign in to keep getting your budget and goal alerts.",
@@ -372,6 +389,23 @@ NOTIFICATION_TRANSLATIONS = {
         "family_entry_changed_msg": "ဤစာရင်းကို ဤအတောအတွင်း ပြောင်းလဲထားပါသည်။ ပြန်လည်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။",  # needs native review
         "family_split_total_msg": "ခွဲထားသော ပမာဏများ၏ စုစုပေါင်းသည် စာရင်း၏ ပမာဏနှင့် ညီရပါမည်။",  # needs native review
         "family_split_not_possible_msg": "ငွေရွှေ့မှုကို သို့မဟုတ် အဖွဲ့ဝင်တစ်ဦး၏ ကိုယ်ပိုင်အကောင့်မှ ပေးထားသော စာရင်းကို ခွဲ၍ မရပါ။",  # needs native review
+        # needs native review: export_* (the app's own words where it has them)
+        "export_sheet": "စာရင်းများ",
+        "export_date": "ရက်စွဲ",
+        "export_type": "အမျိုးအစား",
+        "export_main_category": "ပင်မအမျိုးအစား",
+        "export_category": "အမျိုးအစားခွဲ",
+        "export_description": "ဖော်ပြချက်",
+        "export_amount": "ပမာဏ",
+        "export_currency": "ငွေကြေးအမျိုးအစား",
+        "export_account": "အကောင့်",
+        "export_added_by": "ထည့်သွင်းသူ",
+        "export_for": "ဘယ်သူ့အတွက်",
+        "export_inflow": "ဝင်ငွေ",
+        "export_outflow": "ထွက်ငွေ",
+        "export_move": "ငွေရွှေ့မှု",
+        "export_whole_family": "မိသားစုတစ်ခုလုံး",
+        "export_too_long_msg": "ဤကာလအတွင်း စာရင်း {limit} ခုထက် ပိုများနေပါသည်။ ပိုတိုသော ကာလကို ရွေးပါ။",
         # needs native review
         "sign_in_reminder_title": "Toe Pwar သို့ ဝင်ရောက်ပါ",
         "sign_in_reminder_msg": "သင် ထွက်သွားပါပြီ။ ဘတ်ဂျက်နှင့် ရည်မှန်းချက် သတိပေးချက်များ ဆက်လက်ရရှိရန် ပြန်လည်ဝင်ရောက်ပါ။",

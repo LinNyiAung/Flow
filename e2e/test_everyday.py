@@ -13,12 +13,16 @@ Sections:
   reminder_setting -- daily_reminder_time in the notification preferences; turned on, it starts today or tomorrow.
   reminder -- the daily reminder on each person's clock: once a day, zones, who added something today, suspended people,
     a failed run.
+  export -- GET /api/reports/export.xlsx: the rows, the language, text that looks like a formula, a family's book, the
+    plan, 10,000 entries and one more.
   migration -- down and up. Downgrades the SHARED e2e database and leaves it at head. Runs last.
 """
+import io
 import os
 import sys
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -707,6 +711,167 @@ def section_reminder():
     _run(body)
 
 
+# -------------------------------------------------------------------------------------------------------- export
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _export(c, headers, start="2027-01-01", end="2027-01-31", **params):
+    return c.get("/api/reports/export.xlsx", headers=headers, params={"start_date": start, "end_date": end, **params})
+
+
+def _sheet(r):
+    """The only sheet of an answer that is a workbook (None: it isn't)."""
+    from openpyxl import load_workbook
+    if r.status_code != 200 or r.headers.get("content-type") != XLSX:
+        return None
+    wb = load_workbook(io.BytesIO(r.content))
+    return wb.worksheets[0] if len(wb.worksheets) == 1 else None
+
+
+def _table(r):
+    """The cells' values, row by row, the titles first."""
+    ws = _sheet(r)
+    return [list(row) for row in ws.iter_rows(values_only=True)] if ws else _show(r)
+
+
+def section_export():
+    def body(c, tag, made):
+        from notification_service import NOTIFICATION_TRANSLATIONS as texts
+        w = fd._setup(c, tag, made)
+        mum, aunt, dad, loner, oscar, mid = (w[k] for k in ("mum", "aunt", "dad", "loner", "oscar", "mid"))
+        h, day = mum["h"], datetime(2027, 1, 10)
+        db.sql("UPDATE users SET default_currency = 'mmk' WHERE id = ANY(%s)", [mum["id"], loner["id"], oscar["id"]])
+        groc, salary = _cat(GROC), _cat(SALARY)
+        main = {k["id"]: _one("SELECT name, name_my FROM categories WHERE id = %s", k["parent_id"]) for k in (groc, salary)}
+        purse, bank = (fd._account(c, mum, f"{n} {tag}", opening=5000) for n in ("Purse", "=Bank"))
+
+        # ---- a personal book: oldest first, both ends of the period, the last minute of its last day
+        _post(c, h, 4500.5, "Tea", account_id=purse["id"])
+        _post(c, h, 700, "last", account_id=purse["id"], date="2027-01-31T23:59:59")
+        _post(c, h, 1200000, None, SALARY, account_id=bank["id"], date="2027-01-01T00:00:00")
+        _post(c, h, 1, "before", account_id=purse["id"], date="2026-12-31T23:59:59")
+        _post(c, h, 1, "after", account_id=purse["id"], date="2027-02-01T00:00:00")
+        _post(c, h, 12.5, "other money", currency="usd")
+        r = c.post("/api/moves", headers=h, json={"from_account_id": purse["id"], "to_account_id": bank["id"], "amount": 50,
+                                                  "date": "2027-01-20T08:00:00"})
+        r = _export(c, h, currency="mmk")
+        table = _table(r)
+        head = ["Date", "Type", "Main category", "Category", "Description", "Amount", "Currency", "Account"]
+        moves = [x for x in table if x[1] == "Move"]
+        check([x for x in table if x[1] != "Move"] == [
+                  head,
+                  [datetime(2027, 1, 1), "Inflow", main[salary["id"]]["name"], salary["name"], None, 1200000, "MMK",
+                   bank["name"]],
+                  [day, "Outflow", main[groc["id"]]["name"], groc["name"], "Tea", 4500.5, "MMK", purse["name"]],
+                  [datetime(2027, 1, 31), "Outflow", main[groc["id"]]["name"], groc["name"], "last", 700, "MMK",
+                   purse["name"]]]
+              and sorted((x[0], x[5], x[7]) for x in moves) == sorted((datetime(2027, 1, 20), 50, a["name"])
+                                                                      for a in (purse, bank))
+              and [x[0] for x in table[1:]] == sorted(x[0] for x in table[1:]),
+              "export: a personal book's entries, oldest first, with the accounts and the moves", table)
+        named = r.headers.get("content-disposition", "")
+        check("attachment" in named and ".xlsx" in named and "20270101" in named and "20270131" in named,
+              "export: the file's name", named)
+        ws = _sheet(r)
+        check(ws is not None and all(x.font.bold for x in ws[1]) and not ws["A2"].font.bold and ws.freeze_panes == "A2"
+              and ws.auto_filter.ref == f"A1:H{ws.max_row}", "export: the titles are bold and frozen, with filters",
+              ws and (ws.freeze_panes, ws.auto_filter.ref))
+        check(ws is not None and ws["A2"].is_date and ws["F2"].data_type == "n", "export: real dates and numbers")
+        check(_table(_export(c, h)) == table, "export: without a currency it is the book's own, as for the PDF")
+        check([x[4:7] for x in _table(_export(c, h, currency="usd"))[1:]] == [["other money", 12.5, "USD"]],
+              "export: another currency")
+        r = _export(c, h, start="2025-01-01", end="2025-01-31", currency="mmk")
+        ws = _sheet(r)
+        check(_table(r) == [head] and ws.auto_filter.ref == "A1:H1", "export: a period with no entries has the titles only",
+              _show(r) if ws is None else _table(r))
+
+        # ---- text is text
+        nasty = ["=1+1", "=HYPERLINK(\"http://x\",\"y\")", "+959123", "-5", "@SUM(A1)", "#N/A", "'quoted", "=", " two  spaces ",
+                 "line\nbreak", "tab\there", "<b>&amp;</b>", "100", "2027-01-01", "TRUE", "လက်ဖက်ရည် ၂ ခွက်", "🍜"]
+        for i, text in enumerate(nasty):
+            _post(c, loner["h"], 10 + i, "x", date=f"2027-01-10T10:{i:02d}:00")
+        db.sql("UPDATE transactions SET description = v.d FROM (SELECT * FROM unnest(%s::int[], %s::text[]) AS u(a, d)) v "
+               "WHERE book_id = %s AND amount = v.a", [10 + i for i in range(len(nasty))], nasty, loner["book"])
+        r = _export(c, loner["h"])
+        ws = _sheet(r)
+        cells = [ws.cell(i + 2, 5) for i in range(len(nasty))] if ws else []
+        check([x.value for x in cells] == nasty and {x.data_type for x in cells} == {"s"},
+              "export: a description is always text, whatever it starts with", [(x.value, x.data_type) for x in cells])
+        xml = zipfile.ZipFile(io.BytesIO(r.content)).read("xl/worksheets/sheet1.xml").decode() if ws else ""
+        check(xml and "<f>" not in xml and "<f " not in xml, "export: there is no formula in the file")
+        db.sql("UPDATE transactions SET description = %s WHERE book_id = %s AND amount = 10", "a\x01b\x1fc\x0bd\ufffee\uffff", loner["book"])
+        got = _table(_export(c, loner["h"]))
+        check(got[1][4] == "abcde", "export: characters a file can't hold are left out", got[1])
+
+        # ---- in Myanmar
+        db.sql("UPDATE users SET language = 'my' WHERE id = %s", loner["id"])
+        got = _table(_export(c, loner["h"]))
+        my = texts["my"]
+        check(got[0] == [my.get(f"export_{k}") for k in ("date", "type", "main_category", "category", "description", "amount",
+                                                         "currency", "account")] and None not in got[0]
+              and got[1][1:4] == [my.get("export_outflow"), main[groc["id"]]["name_my"], groc["name_my"]],
+              "export: the titles, types and categories in the person's language", got[:2])
+
+        # ---- a family's book: who added it and who it is for, never an account
+        fam = fd._fam(mum)
+        _post(c, fam, 900, "school bus", account_id=bank["id"], for_whom=[mid["kid"], mid["dad"]])
+        _post(c, fd._fam(dad), 901, "rice", date="2027-01-11T10:00:00")
+        want = [["Date", "Type", "Main category", "Category", "Description", "Amount", "Currency", "Added by", "For"],
+                [day, "Outflow", main[groc["id"]]["name"], groc["name"], "school bus", 900, "MMK", "Mum", "Kid, Dad"],
+                [datetime(2027, 1, 11), "Outflow", main[groc["id"]]["name"], groc["name"], "rice", 901, "MMK", "Dad",
+                 "Whole family"]]
+        r = _export(c, fam)
+        got = _table(r)
+        ordered = [x[:8] + [", ".join(sorted(x[8].split(", "), reverse=True))] for x in got[1:]]
+        check([got[0]] + ordered == want, "export: a family's book, without the payment's leg", got)
+        everything = "".join(zipfile.ZipFile(io.BytesIO(r.content)).read(n).decode("utf-8", "replace")
+                             for n in zipfile.ZipFile(io.BytesIO(r.content)).namelist()) if r.status_code == 200 else ""
+        check(everything and bank["name"] not in everything and bank["id"] not in everything
+              and fd._wallet(c, mum)[1] not in everything,
+              "export: no account in a family's file, not even the payer's own to the payer")
+        paid = [x for x in _table(_export(c, h, currency="mmk")) if x[5] == 900]
+        check([(x[1], x[7]) for x in paid] == [("Move", bank["name"])], "export: the payer's own book has the money that left "
+              "their account", paid)
+        got = _code_of(_export(c, fd._fam(dad)))
+        pdf = _code_of(c.post("/api/reports/download", headers=fd._fam(dad), json={"period": "month"}))
+        check(got == pdf, "export: a member on the Free plan gets the same answer as for the PDF", (got, pdf))
+        set_plan_sql(dad["id"], "plus", None)
+        dads = _table(_export(c, fd._fam(dad)))
+        check(dads == _table(_export(c, fam)), "export: every member gets the same file", dads)
+
+        # ---- who may, and what is refused
+        free = tf._registrar(c, tag, made)("Free", "free")
+        r = _export(c, free["h"])
+        pdf = c.post("/api/reports/download", headers=free["h"], json={"period": "month"})
+        check(_code_of(r) == (403, "plan_feature_locked") and r.json() == pdf.json(),
+              "export: locked on the Free plan, as the PDF is", _show(r, pdf))
+        check(_export(c, {}).status_code in (401, 403), "export: needs a sign-in")
+        for params, why in (({"start": "2027-01-31", "end": "2027-01-01"}, "an end before the start"),):
+            check(_export(c, h, **params).status_code == 400, f"export: {why} is refused (400)")
+        for query in ({"end_date": "2027-01-31"}, {"start_date": "2027-01-01"}, {"start_date": "x", "end_date": "2027-01-31"},
+                      {"start_date": "2027-01-01", "end_date": "2027-01-31", "currency": "zzz"}):
+            r = c.get("/api/reports/export.xlsx", headers=h, params=query)
+            check(r.status_code == 422, f"export: {query} is refused (422)", _show(r))
+
+        # ---- 10,000 entries and one more
+        seed = _post(c, oscar["h"], 1, "many")
+        db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, account_id, description) "
+               "SELECT 'evx-' || %s || n, book_id, type, category_id, n, currency, date + n * interval '1 second', account_id, "
+               "description FROM transactions, generate_series(2, 10000) n WHERE id = %s", f"{tag}-", seed)
+        began = time.monotonic()
+        got = _table(_export(c, oscar["h"]))
+        check(len(got) == 10001 and [x[5] for x in got[1:]] == list(range(1, 10001)), "export: 10,000 entries, all of them",
+              (len(got), got[:2]))
+        print(f"  (10,000 rows made and read in {time.monotonic() - began:.1f} s)")
+        _post(c, oscar["h"], 1, "one more", date="2027-01-31T10:00:00")
+        r = _export(c, oscar["h"])
+        detail = r.json().get("detail", {}) if r.status_code != 200 else {}
+        check(_code_of(r) == (422, "export_too_long") and "10,000" in detail.get("message", ""),
+              "export: 10,001 are refused with what to do, never cut", _show(r))
+        check(_sheet(_export(c, oscar["h"], end="2027-01-30")) is not None, "export: a shorter period then goes")
+    _run(body)
+
+
 # ------------------------------------------------------------------------------------------------------ migration
 def section_migration():
     """The migrations down and up again. Downgrades the SHARED e2e database and leaves it at head."""
@@ -732,7 +897,8 @@ def section_migration():
 
 
 SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts, "welcome": section_welcome,
-            "reminder_setting": section_reminder_setting, "reminder": section_reminder, "migration": section_migration}
+            "reminder_setting": section_reminder_setting, "reminder": section_reminder, "export": section_export,
+            "migration": section_migration}
 
 
 def main():

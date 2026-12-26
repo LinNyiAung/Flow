@@ -6,16 +6,22 @@ from fastapi import APIRouter, HTTPException, status, Depends, Query
 from fastapi.responses import StreamingResponse
 
 from accounts.figures import accounts_by_currency
+from excel_export import MAX_ROWS, entries_workbook
 from families.book import Book, book_currency, get_book
+from models import CurrencyCode
+from notification_service import translate
 from plans import quota
+from plans.access import user_language
 from pdf_generator import generate_financial_report_pdf
 from report_models import (
     CurrencyReport, FinancialReport, GoalProgress,
     MultiCurrencyFinancialReport, ReportPeriod, ReportRequest, category_breakdown
 )
-from tz_utils import as_calendar_date, day_bounds, local_today
+from tz_utils import CalendarDate, as_calendar_date, day_bounds, local_today
 from user_zones import user_zone
 
+from sql import accounts as accounts_db
+from sql import families as families_db
 from sql import transactions as transactions_db
 from sql import goals as goals_db
 
@@ -472,3 +478,40 @@ async def _download_report_pdf(report_request: ReportRequest, book: Book):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate PDF: {str(e)}"
         )
+
+
+@router.get("/export.xlsx")
+async def export_entries(
+    start_date: CalendarDate = Query(..., description="First day (inclusive)"),
+    end_date: CalendarDate = Query(..., description="Last day (inclusive)"),
+    currency: Optional[CurrencyCode] = Query(None, description="The book's own when left out, as for the PDF"),
+    book: Book = Depends(get_book)
+):
+    """The book's entries in the period as an Excel file, oldest first (excel_export), as the entries list shows them:
+    moves too, without the payment legs of a family's bills. Same plan rule as the PDF ("reports"). More than MAX_ROWS
+    entries are refused (422 export_too_long), never cut."""
+    quota.require_unlocked(book.person, "reports")
+    language = user_language(book.person)
+    start, end = calculate_report_dates(ReportPeriod.CUSTOM, start_date, end_date, user_zone(book.person))
+    currency = currency or await book_currency(book)
+
+    entries = await transactions_db.find_transactions(book.id, currency=currency, date_from=start, date_to=end,
+                                                      hide_payment_legs=book.is_family, limit=MAX_ROWS + 1)
+    if len(entries) > MAX_ROWS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={
+            "code": "export_too_long", "message": translate("export_too_long_msg", language, limit=f"{MAX_ROWS:,}")})
+    entries.reverse()
+
+    if book.is_family:  # who added and who it was for; which account a member paid from is never read here
+        who = {"names": {m["id"]: m["display_name"] for m in await families_db.list_members(book.family["id"])},
+               "for_whom": await families_db.beneficiaries_for([e["_id"] for e in entries])}
+    else:
+        who = {"accounts": {a["_id"]: a["name"] for a in await accounts_db.list_accounts(book.id)}}
+    file = await asyncio.to_thread(entries_workbook, entries, language, **who)
+
+    filename = f"entries_{currency}_{start_date:%Y%m%d}_{end_date:%Y%m%d}.xlsx"
+    return StreamingResponse(
+        file,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
