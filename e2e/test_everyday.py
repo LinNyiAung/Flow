@@ -88,6 +88,25 @@ def _post(c, headers, amount, description=None, category=GROC, **more):
 
 
 # --------------------------------------------------------------------------------------------------------- search
+def _search_sql(book, text):
+    """The statements a search with account names sends, as (SQL, its values)."""
+    async def go():
+        from sql import transactions as transactions_db
+        real, seen = transactions_db.fetch_all, []
+
+        async def fetch_all(stmt, *args, **kwargs):
+            compiled = stmt.compile()
+            seen.append((" ".join(str(compiled).split()), list(compiled.params.values())))
+            return await real(stmt, *args, **kwargs)
+        transactions_db.fetch_all = fetch_all
+        try:
+            await transactions_db.find_transactions(book, search=text, search_accounts=True)
+        finally:
+            transactions_db.fetch_all = real
+        return seen
+    return tf._backend_async(go)
+
+
 def section_search():
     def body(c, tag, made):
         w = fd._setup(c, tag, made)
@@ -132,6 +151,9 @@ def section_search():
                            (main["name_my"], "the main category's Myanmar name")):
             finds(text, ["pay"], f"{what}")
         finds("blue bank", ["pay"], "the account's name in a personal book")
+        seen = _search_sql(mum["book"], "blue bank")
+        check(any("accounts.book_id = " in q and mum["book"] in values for q, values in seen),
+              "search: only the book's own accounts are looked at", seen)
 
         for text in ("4500", "4,500", " 4 500 ", "4500.00", "Ks4,500", "4500 MMK", "4,500ကျပ်", "၄၅၀၀", "၄,၅၀၀ Ks"):
             finds(text, ["tea"], f"the amount written {text!r}")

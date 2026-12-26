@@ -173,15 +173,17 @@ def _filtered(stmt, book_id: Optional[str], type_: Optional[str], currency: Opti
     return stmt
 
 
-def _matches(text: str, amount: Optional[Decimal], account_names: bool):
-    """The condition of a search: `text` is in the description, a category name (English or Myanmar) or, with
-    account_names, the name of the entry's account, ignoring case; or the entry's amount is `amount`. strpos takes the
-    text as it is, so % _ and \\ need no escaping."""
+def _matches(text: str, amount: Optional[Decimal], accounts_of: Optional[str]):
+    """The condition of a search: `text` is in the description, a category name (English or Myanmar) or, among the
+    accounts of the book `accounts_of` (None: none), the name of the entry's account, ignoring case; or the entry's
+    amount is `amount`. strpos takes the text as it is, so % _ and \\ need no escaping."""
     needle = func.lower(text)
     conds = [func.strpos(func.lower(column), needle) > 0
              for column in (t.c.description, _sub.c.name, _sub.c.name_my, _main.c.name, _main.c.name_my)]
-    if account_names:
-        conds.append(exists().where(accounts.c.id == t.c.account_id, func.strpos(func.lower(accounts.c.name), needle) > 0))
+    if accounts_of is not None:
+        # The book is named so that only its few accounts are read, not everybody's.
+        conds.append(exists().where(accounts.c.id == t.c.account_id, accounts.c.book_id == accounts_of,
+                                    func.strpos(func.lower(accounts.c.name), needle) > 0))
     if amount is not None:
         conds.append(t.c.amount == amount)
     return or_(*conds)
@@ -204,7 +206,7 @@ async def find_transactions(book_id: str, *, type_: Optional[str] = None, curren
     if repeat_id is not None:
         stmt = stmt.where(t.c.repeat_id == repeat_id)
     if search is not None:
-        stmt = stmt.where(_matches(search, search_amount, search_accounts))
+        stmt = stmt.where(_matches(search, search_amount, book_id if search_accounts else None))
     if not include_transfers:
         stmt = stmt.where(NOT_TRANSFER)
     if hide_payment_legs:
