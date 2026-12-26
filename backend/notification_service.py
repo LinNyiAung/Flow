@@ -178,6 +178,8 @@ NOTIFICATION_TRANSLATIONS = {
         "family_move_invalid_msg": "Choose two different accounts. At least one must be your own.",
         "family_move_currency_mismatch_msg": "Both accounts must be in the same currency.",
         "family_entry_changed_msg": "This entry was changed meanwhile. Reload it and try again.",
+        "family_split_total_msg": "The parts must add up to the entry's amount.",
+        "family_split_not_possible_msg": "A money move, or a bill paid from a member's own account, can't be split.",
         # Push-only (no in-app notification, so not in NOTIFICATION_LINKS): sent once to a device whose sign-in expired.
         "sign_in_reminder_title": "Sign in to Toe Pwar",
         "sign_in_reminder_msg": "You've been signed out. Sign in to keep getting your budget and goal alerts.",
@@ -363,6 +365,8 @@ NOTIFICATION_TRANSLATIONS = {
         "family_move_invalid_msg": "မတူသောအကောင့်နှစ်ခုကို ရွေးပါ။ အနည်းဆုံးတစ်ခုသည် သင့်ကိုယ်ပိုင်ဖြစ်ရပါမည်။",
         "family_move_currency_mismatch_msg": "အကောင့်နှစ်ခုလုံး ငွေကြေးတူရပါမည်။",
         "family_entry_changed_msg": "ဤစာရင်းကို ဤအတောအတွင်း ပြောင်းလဲထားပါသည်။ ပြန်လည်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။",  # needs native review
+        "family_split_total_msg": "ခွဲထားသော ပမာဏများ၏ စုစုပေါင်းသည် စာရင်း၏ ပမာဏနှင့် ညီရပါမည်။",  # needs native review
+        "family_split_not_possible_msg": "ငွေရွှေ့မှုကို သို့မဟုတ် အဖွဲ့ဝင်တစ်ဦး၏ ကိုယ်ပိုင်အကောင့်မှ ပေးထားသော စာရင်းကို ခွဲ၍ မရပါ။",  # needs native review
         # needs native review
         "sign_in_reminder_title": "Toe Pwar သို့ ဝင်ရောက်ပါ",
         "sign_in_reminder_msg": "သင် ထွက်သွားပါပြီ။ ဘတ်ဂျက်နှင့် ရည်မှန်းချက် သတိပေးချက်များ ဆက်လက်ရရှိရန် ပြန်လည်ဝင်ရောက်ပါ။",

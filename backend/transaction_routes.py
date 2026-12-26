@@ -14,7 +14,7 @@ import logging
 # Added BackgroundTasks to imports
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status, Depends, Query, Path, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
@@ -33,7 +33,7 @@ import currency_list
 import entry_search
 from entry_search import SearchText
 from models import (
-    AddedBy, CurrencyCode, MultipleTransactionExtraction,TextExtractionRequest, TransactionExtraction,
+    AddedBy, CurrencyCode, MultipleTransactionExtraction, PositiveAmount, TextExtractionRequest, TransactionExtraction,
     TransactionCreate, TransactionResponse, TransactionType,
     TransactionUpdate
 )
@@ -1091,6 +1091,112 @@ async def update_transaction(
     background_tasks.add_task(budget_alerts.check_currencies, book.id, (new_currency, transaction.get("currency", "usd")))
 
     return await _respond(book, updated_transaction)
+
+
+MIN_PARTS, MAX_PARTS = 2, 10
+
+
+class SplitPart(BaseModel):
+    amount: PositiveAmount
+    category_id: str
+    description: Optional[str] = None
+
+
+class SplitBody(BaseModel):
+    """What an entry is split into. The date, account, currency, type and who it was for stay the entry's."""
+    parts: List[SplitPart] = Field(min_length=MIN_PARTS, max_length=MAX_PARTS)
+
+
+class SplitDone(BaseModel):
+    transactions: List[TransactionResponse]  # in the order of the parts; the first is the entry itself
+
+
+@router.post("/{transaction_id}/split", response_model=SplitDone)
+async def split_transaction(
+    split: SplitBody,
+    background_tasks: BackgroundTasks,
+    transaction_id: str = Path(...),
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
+):
+    """Split an entry into parts that add up to it exactly, in one write: the entry becomes the first part (it keeps its
+    id and its repeat), the others are added beside it as entries of their own. No figure changes: the parts are on the
+    entry's account and date, of its type, and belong to whoever added it. Afterwards nothing links them."""
+    async def stored(ids: dict) -> Optional[SplitDone]:
+        """All the parts, or None when one of them is gone."""
+        entries = [await transactions_db.get_transaction(i, book.id) for i in ids["entries"]]
+        if None in entries:
+            return None
+        people = await _entry_people(book, entries)
+        return SplitDone(transactions=[_transaction_response(t, people) for t in entries])
+
+    async def write() -> SplitDone:
+        ids = await _split_transaction(transaction_id, split.parts, background_tasks, book, once)
+        done = await stored({"entries": ids})
+        if done is None:  # deleted since the write
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+        return done
+
+    return await once.answer(split, book.id, write, stored)
+
+
+async def _split_transaction(transaction_id: str, parts: List[SplitPart], background_tasks: BackgroundTasks, book: Book,
+                             once: SaveOnce) -> List[str]:
+    """Do the split; the parts' ids, in order."""
+    require_writable(book)
+    transaction = await transactions_db.get_transaction(transaction_id, book.id)
+    if not transaction:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    await require_change_entry(book, transaction)
+    # A move is a pair of entries of one amount, and so is a bill with the payment from its payer's own account.
+    if transaction.get("move_id") or transaction.get("paid_by_move_id"):
+        refuse(book.person, 422, "split_not_possible")
+    amounts = [to_cents(part.amount) for part in parts]
+    if min(amounts) <= 0 or sum(amounts) != to_cents(transaction["amount"]):  # as stored, a part can round to nothing
+        refuse(book.person, 422, "split_total")
+    index = await load_index()
+    # The category the entry already has may stay, though it is hidden by now (as in an edit).
+    categories = [pick_category(index, transaction["type"], part.category_id, None, None,
+                                keep={transaction["category_id"]}) for part in parts]
+    notes = [part.description if (part.description or "").strip() else None for part in parts]
+    ids = [transaction_id] + [str(uuid.uuid4()) for _ in parts[1:]]
+
+    async with get_book_money_lock(book.id, once.claim(entries=ids)):
+        # The checks above ran before the lock: an entry whose money changed while this waited is left as it is.
+        fresh = await transactions_db.get_transaction(transaction_id, book.id)
+        if fresh is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+        if any(fresh[k] != transaction[k] for k in ("amount", "currency", "type", "account_id", "paid_by_move_id")):
+            refuse(book.person, 409, "entry_changed")
+        # The book's total stays, so what goals hold is still covered, and the account is the one the money is on
+        # already (archived or not): there is nothing more to check here than in an edit that changes neither.
+        for_whom = (await families_db.beneficiaries_for([transaction_id])).get(transaction_id, [])
+        now = datetime.now(UTC)
+        await transactions_db.update_transaction(transaction_id, book.id, {
+            "amount": amounts[0], "category_id": categories[0].id, "description": notes[0], "updated_at": now})
+        await transactions_db.insert_many([{
+            "_id": part_id,
+            "book_id": book.id,
+            "account_id": fresh["account_id"],
+            "type": fresh["type"],
+            **category_fields(index, category),
+            "date": fresh["date"],
+            "description": note,
+            "amount": amount,
+            "currency": fresh["currency"],
+            "created_at": now,
+            "updated_at": now,
+            "repeat_id": None,  # the repeat goes on from the entry itself; its copies are not split
+            "added_by_member_id": fresh.get("added_by_member_id"),
+        } for part_id, amount, category, note in list(zip(ids, amounts, categories, notes))[1:]])
+        if for_whom:
+            for part_id in ids[1:]:
+                await families_db.set_beneficiaries(part_id, for_whom)
+        await books_db.mark_ai_data_stale(book.id)
+
+    # A part in another category can fill that category's budget.
+    background_tasks.add_task(_isolated, budget_alerts.check_book, book.id, fresh["currency"])
+    return ids
 
 
 @router.delete("/{transaction_id}")

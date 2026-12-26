@@ -6,18 +6,27 @@ Print-only suite: every check prints [PASS] or [BUG]; the exit code is non-zero 
 Sections:
   search -- GET /api/transactions?search=: the description, the category's names in both languages, the account's name in a
     personal book only, an amount; % _ and \\ are ordinary characters; together with the other filters and paging.
+  split -- POST /api/transactions/{id}/split: the parts, what each keeps, the refusals (total, count, moves, bills paid
+    from a member's own account, rights, a read-only family), the key, two at once, changed meanwhile.
+  alerts -- a split that puts money on a budgeted category sends the budget's alert.
 """
 import os
 import sys
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_family_deletions as fd  # noqa: E402  (_setup, _account, _fam, _entry, _wallet, _race; runs stubenv)
 from test_accounts import GROC, SALARY, _cat  # noqa: E402
+from plan_fixture import set_plan_sql  # noqa: E402
 
 import httpx  # noqa: E402
 
+EATING = "outflow:food_daily_living/restaurants"
 
 tf, t = fd.tf, fd.t
 db = tf.db
@@ -153,7 +162,259 @@ def section_search():
     _run(body)
 
 
-SECTIONS = {"search": section_search}
+# ---------------------------------------------------------------------------------------------------------- split
+def _parts(*parts):
+    """The body of a split from (amount, category key, note) tuples."""
+    return {"parts": [{"amount": a, "category_id": _cat(key)["id"], "description": d} for a, key, d in parts]}
+
+
+def _rows(book, *columns):
+    """Every entry of the book as {id: row}."""
+    return {r["id"]: r for r in db.sql("SELECT * FROM transactions WHERE book_id = %s", book)}
+
+
+def _figures(c, headers, currency="mmk"):
+    """The money figures an entry counts in, to compare before and after."""
+    b = c.get("/api/dashboard/balance", headers=headers, params={"currency": currency}).json()
+    return {k: v for k, v in b.items() if isinstance(v, (int, float))} | {
+        "accounts": sorted((a["id"], a["balance"]) for a in c.get("/api/accounts", headers=headers).json().get("accounts", []))}
+
+
+def _code_of(r):
+    detail = r.json().get("detail") if r.headers.get("content-type", "").startswith("application/json") else None
+    return r.status_code, detail.get("code") if isinstance(detail, dict) else None
+
+
+def section_split():
+    def body(c, tag, made):
+        from notification_service import NOTIFICATION_TRANSLATIONS as texts
+        w = fd._setup(c, tag, made)
+        mum, aunt, dad, mid = w["mum"], w["aunt"], w["dad"], w["mid"]
+        h = mum["h"]
+        cash = fd._account(c, mum, f"Purse {tag}")["id"]
+
+        def split(entry, parts, headers=h, key=None):
+            return c.post(f"/api/transactions/{entry}/split", json=parts,
+                          headers={**headers, **({"Idempotency-Key": key} if key else {})})
+
+        def unchanged(before, book, why, r, want):
+            check(_code_of(r) == want and _rows(book) == before, f"split: {why} is refused {want}, nothing changed", _show(r))
+
+        # ---- a plain split of a repeat's first entry
+        tea = _post(c, h, 10000, "supermarket", account_id=cash,
+                    recurrence={"enabled": True, "config": {"frequency": "monthly", "day_of_month": 10}})
+        old = _rows(mum["book"])[tea]
+        repeat = db.sql("SELECT * FROM repeats WHERE id = %s", old["repeat_id"])
+        figures = _figures(c, h)
+        db.sql("UPDATE books SET ai_data_stale = false WHERE id = %s", mum["book"])
+        r = split(tea, _parts((6000, GROC, "rice"), (3000.5, EATING, "  "), (999.5, GROC, None)))
+        parts = r.json().get("transactions", []) if r.status_code == 200 else []
+        rows = _rows(mum["book"])
+        check(r.status_code == 200 and [p["amount"] for p in parts] == [6000, 3000.5, 999.5] and parts[0]["id"] == tea
+              and len({p["id"] for p in parts} & set(rows)) == 3 and len(rows) == 3,
+              "split: the parts are answered in order, the entry itself first, the others added", _show(r))
+        if len(parts) != 3:
+            return
+        check([p["description"] for p in parts] == ["rice", None, None]
+              and [p["category_id"] for p in parts] == [_cat(k)["id"] for k in (GROC, EATING, GROC)],
+              "split: each part has its own category and note (a blank note is none)", parts)
+        same = ("book_id", "type", "date", "currency", "account_id", "added_by_member_id")
+        check(all({k: rows[p["id"]][k] for k in same} == {k: old[k] for k in same} for p in parts),
+              "split: every part has the entry's date, account, currency and type", parts)
+        check(old["repeat_id"] and [rows[p["id"]]["repeat_id"] for p in parts] == [old["repeat_id"], None, None]
+              and db.sql("SELECT * FROM repeats WHERE id = %s", old["repeat_id"]) == repeat,
+              "split: only the first part keeps the repeat, and the repeat itself is as it was", parts)
+        check(_figures(c, h) == figures, "split: no figure changes", (figures, _figures(c, h)))
+        check(_one("SELECT ai_data_stale AS s FROM books WHERE id = %s", mum["book"]).get("s") is True,
+              "split: the AI data is marked stale")
+        single = c.get(f"/api/transactions/{parts[1]['id']}", headers=h)
+        r = c.put(f"/api/transactions/{parts[1]['id']}", headers=h, json={"amount": 3000})
+        check(single.json() == parts[1] and r.status_code == 200, "split: an added part is an entry like any other",
+              _show(single, r))
+
+        # ---- what is refused
+        before = _rows(mum["book"])
+        ok = _parts((4000, GROC, "a"), (2000, GROC, "b"))
+        for amounts in ((4000, 1999.99), (4000, 2000.01), (4000, 1999.999, 0.001)):
+            unchanged(before, mum["book"], f"parts of {amounts} for 6000",
+                      split(tea, _parts(*((a, GROC, None) for a in amounts))), (422, "split_total"))
+        r = split(tea, _parts((1, GROC, None), (2, GROC, None)))
+        check(r.json()["detail"].get("message") == texts["en"].get("family_split_total_msg"), "split: with a message", _show(r))
+        db.sql("UPDATE users SET language = 'my' WHERE id = %s", mum["id"])
+        r = split(tea, _parts((1, GROC, None), (2, GROC, None)))
+        db.sql("UPDATE users SET language = 'en' WHERE id = %s", mum["id"])
+        check(r.json()["detail"].get("message") == texts["my"].get("family_split_total_msg", "none")
+              != texts["en"].get("family_split_total_msg"), "split: in Myanmar for a Myanmar user", _show(r))
+        for body_, why in ((_parts((6000, GROC, None)), "one part"),
+                           (_parts(*[(500, GROC, None)] * 12), "twelve parts"), ({"parts": []}, "no part"), ({}, "no body"),
+                           (_parts((7000, GROC, None), (-1000, GROC, None)), "a negative part"),
+                           (_parts((6000, GROC, None), (0, GROC, None)), "a part of 0"),
+                           (_parts((3000, GROC, None), (3000, SALARY, None)), "a category of the other type")):
+            r = split(tea, body_)
+            check(r.status_code == 422 and _rows(mum["book"]) == before, f"split: {why} is refused (422)", _show(r))
+        r = split(tea, _parts(*[(600, GROC, None)] * 10))
+        check(r.status_code == 200 and len(r.json()["transactions"]) == 10, "split: ten parts are taken", _show(r))
+        r = split(str(uuid.uuid4()), ok)
+        r2 = split(tea, _parts((500, GROC, None), (100, GROC, None)), headers=w["loner"]["h"])
+        r3 = split(tea, _parts((500, GROC, None), (100, GROC, None)), headers=fd._fam(mum))
+        check([x.status_code for x in (r, r2, r3)] == [404] * 3, "split: an entry that isn't in the request's book is 404",
+              _show(r, r2, r3))
+
+        # ---- a hidden category the entry already has may stay, another may not
+        hidden = _cat(EATING)["id"]
+        own = _post(c, h, 1000, "own", EATING, account_id=cash)
+        other = _post(c, h, 1000, "other", account_id=cash)
+        db.sql("UPDATE categories SET hidden = true WHERE id = %s", hidden)
+        try:
+            r = split(own, _parts((400, EATING, None), (600, GROC, None)))
+            r2 = split(other, _parts((400, GROC, None), (600, EATING, None)))
+        finally:
+            db.sql("UPDATE categories SET hidden = false WHERE id = %s", hidden)
+        check(r.status_code == 200 and _code_of(r2) == (422, "category_hidden"),
+              "split: the entry's own category may stay though it is hidden now, another hidden one is refused", _show(r, r2))
+
+        # ---- an inflow whose money goals hold
+        pay = _post(c, h, 500000, "pay", SALARY, account_id=cash)
+        g = c.post("/api/goals", headers=h, json={"name": f"G {tag}", "target_amount": 900000, "goal_type": "savings",
+                                                  "currency": "mmk", "initial_contribution": 480000})
+        less = c.put(f"/api/transactions/{pay}", headers=h, json={"amount": 200000})
+        check(g.status_code in (200, 201) and less.status_code == 400, "split: setup, a goal holds nearly all of the inflow",
+              _show(g, less))
+        figures = _figures(c, h)
+        r = split(pay, _parts((200000, SALARY, "salary"), (300000, SALARY, "bonus")))
+        check(r.status_code == 200 and _figures(c, h) == figures, "split: an inflow whose money goals hold can be split, the "
+              "available balance stays", (_show(r), figures, _figures(c, h)))
+
+        # ---- money moves
+        bank = fd._account(c, mum, f"Bank {tag}")["id"]
+        mv = c.post("/api/moves", headers=h, json={"from_account_id": cash, "to_account_id": bank, "amount": 700,
+                                                   "date": "2027-01-10T09:30:00"})
+        before = _rows(mum["book"])
+        legs = [i for i, x in before.items() if x["move_id"]]
+        check(mv.status_code == 200 and len(legs) == 2, "split: setup, a money move", _show(mv))
+        for leg in legs:
+            cat = _one("SELECT key FROM categories WHERE id = %s", before[leg]["category_id"])["key"]
+            key = GROC if before[leg]["type"] == "outflow" else SALARY
+            unchanged(before, mum["book"], f"a leg of a move ({cat})", split(leg, _parts((400, key, None), (300, key, None))),
+                      (422, "split_not_possible"))
+
+        # ---- the family book
+        fam, dfam, afam = fd._fam(mum), fd._fam(dad), fd._fam(aunt)
+        bill = _post(c, dfam, 9000, "market", for_whom=[mid["kid"], mid["mum"]])
+        before = _rows(w["fbook"])
+        halves = _parts((4000, GROC, "x"), (5000, GROC, "y"))
+        for who, headers in (("the owner", fam), ("an admin", afam)):
+            unchanged(before, w["fbook"], f"an entry Dad added, by {who}", split(bill, halves, headers=headers),
+                      (403, "not_allowed"))
+        r = split(bill, halves, headers=dfam)
+        got = r.json().get("transactions", []) if r.status_code == 200 else []
+        check(len(got) == 2 and all(p["added_by"] == {"member_id": mid["dad"], "display_name": "Dad"}
+                                    and sorted(p["for_whom"]) == sorted([mid["kid"], mid["mum"]])
+                                    and p["account_id"] == before[bill]["account_id"] for p in got),
+              "split: Dad splits his own; both parts are his and for the same people", _show(r))
+
+        dcash = fd._account(c, dad, f"Dad purse {tag}")["id"]
+        own_bill = _post(c, dfam, 8000, "fees", account_id=dcash)
+        before, private = _rows(w["fbook"]), _rows(dad["book"])
+        r = split(own_bill, _parts((3000, GROC, None), (5000, GROC, None)), headers=dfam)
+        unchanged(before, w["fbook"], "a bill paid from the payer's own account", r, (422, "split_not_possible"))
+        check(_rows(dad["book"]) == private, "split: and the payment in the payer's book is as it was")
+        r = split(own_bill, _parts((3000, GROC, None), (5000, GROC, None)), headers=fam)
+        check(_code_of(r) == (403, "not_allowed"), "split: somebody else is told only that they may not change it", _show(r))
+
+        # who left: an admin may split it, and it stays theirs
+        gone = _post(c, dfam, 700, "old", for_whom=[mid["dad"]])
+        c.delete(f"/api/family/members/{mid['dad']}", headers=h)
+        r = split(gone, _parts((300, GROC, None), (400, GROC, None)), headers=fam)
+        got = r.json().get("transactions", []) if r.status_code == 200 else []
+        check(len(got) == 2 and all((p["added_by"] or {}).get("member_id") == mid["dad"] and p["for_whom"] == [mid["dad"]]
+                                    for p in got), "split: an entry of a member who left, by the owner: it stays theirs",
+              _show(r))
+        mine = _post(c, fam, 700, "ro")
+        set_plan_sql(mum["id"], "free", None)
+        before = _rows(w["fbook"])
+        r = split(mine, _parts((300, GROC, None), (400, GROC, None)), headers=fam)
+        unchanged(before, w["fbook"], "an entry of a read-only family", r, (403, "family_read_only"))
+
+        # ---- the same key again, and two at once
+        one = _post(c, h, 1000, "once", account_id=cash)
+        key, content = uuid.uuid4().hex, _parts((400, GROC, "p"), (600, GROC, "q"))
+        first, again = split(one, content, key=key), split(one, content, key=key)
+        n = len(_rows(mum["book"]))
+        other = split(one, _parts((100, GROC, "p"), (300, GROC, "q")), key=key)
+        check(first.status_code == 200 and again.status_code == 200 and first.json() == again.json()
+              and _code_of(other) == (409, "already_saved") and len(_rows(mum["book"])) == n,
+              "split: the same key again gives the first answer; with other parts 409 already_saved", _show(first, again, other))
+        c.delete(f"/api/transactions/{first.json()['transactions'][1]['id']}", headers=h)
+        r = split(one, content, key=key)
+        check(_code_of(r) == (409, "already_saved"), "split: a part deleted since: 409 already_saved", _show(r))
+        bad = _post(c, h, 1000, "bad", account_id=cash)
+        key = uuid.uuid4().hex
+        r, r2 = split(bad, _parts((1, GROC, None), (2, GROC, None)), key=key), split(bad, content, key=key)
+        check((r.status_code, r2.status_code) == (422, 200), "split: a refused split leaves no key", _show(r, r2))
+
+        for same_key in (True, False):
+            for _ in range(4):
+                tid = _post(c, h, 1000, "race", account_id=cash)
+                n = len(_rows(mum["book"]))
+                keys = [uuid.uuid4().hex] * 2 if same_key else [uuid.uuid4().hex, uuid.uuid4().hex]
+                a, b = fd._race(*(("POST", f"/api/transactions/{tid}/split", {**h, "Idempotency-Key": k}, content)
+                                  for k in keys))
+                added = len(_rows(mum["book"])) - n
+                total = sum(x["amount"] for x in _rows(mum["book"]).values() if x["description"] in ("p", "q", "race"))
+                if same_key:
+                    good = a.status_code == b.status_code == 200 and a.json() == b.json()
+                else:
+                    good = sorted(x.status_code for x in (a, b)) in ([200, 409], [200, 422]) and (
+                        {_code_of(x)[1] for x in (a, b)} <= {None, "entry_changed", "split_total"})
+                if not (good and added == 1):
+                    break
+            check(good and added == 1, "split: two at once, " + ("the same save: one split, the same answer twice" if same_key
+                  else "two devices: one split, the other refused"), (_show(a, b), added, total))
+        check(_one("SELECT sum(amount) AS s FROM transactions WHERE book_id = %s AND description IN ('p', 'q', 'race')",
+                   mum["book"])["s"] is not None and not _one(
+            "SELECT 1 AS x FROM transactions WHERE book_id = %s AND description = 'race'", mum["book"]),
+              "split: every raced entry was split")
+
+        # changed while the split waited: the amount it was made for is no longer the entry's
+        tid = _post(c, h, 1000, "held", account_id=cash)
+        with t.connect() as conn, ThreadPoolExecutor(1) as ex:
+            with conn.transaction():
+                conn.execute("SELECT 1 FROM books WHERE id = %s FOR UPDATE", (mum["book"],))
+                fut = ex.submit(lambda: httpx.post(f"{tf.BASE}/api/transactions/{tid}/split", headers=h, json=content,
+                                                   timeout=60))
+                time.sleep(3)
+                conn.execute("UPDATE transactions SET amount = 900, updated_at = now() WHERE id = %s", (tid,))
+            r = fut.result(timeout=60)
+        check(_code_of(r) == (409, "entry_changed") and float(_rows(mum["book"])[tid]["amount"]) == 900,
+              "split: an entry changed meanwhile is 409 entry_changed, nothing written", _show(r))
+    _run(body)
+
+
+def section_split_alerts():
+    """A budget the split fills sends its alert."""
+    def body(c, tag, made):
+        u = tf._registrar(c, tag, made)("Bud", "plus")
+        h = u["h"]
+        today = datetime.now(UTC).date()
+        r = c.post("/api/budgets", headers=h, json={
+            "name": f"B {tag}", "period": "monthly", "start_date": today.isoformat(), "currency": "mmk", "total_budget": 1000,
+            "category_budgets": [{"category_id": _cat(EATING)["id"], "allocated_amount": 1000}]})
+        tid = _post(c, h, 5000, "all", date=f"{today}T09:30:00")
+        alerts = "SELECT count(*) AS n FROM notifications WHERE user_id = %s AND type = 'budget_exceeded'"
+        check(r.status_code in (200, 201) and tid and _one(alerts, u["id"])["n"] == 0, "alerts: setup", _show(r))
+        r = c.post(f"/api/transactions/{tid}/split", headers=h, json=_parts((3000, GROC, None), (2000, EATING, None)))
+        n = 0
+        for _ in range(40):
+            n = _one(alerts, u["id"])["n"]
+            if n:
+                break
+            time.sleep(0.25)
+        check(r.status_code == 200 and n >= 1, "alerts: a part that goes over its budget sends the alert", (_show(r), n))
+    _run(body)
+
+
+SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts}
 
 
 def main():
