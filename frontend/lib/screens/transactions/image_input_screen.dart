@@ -80,7 +80,20 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
   }
 
   Future<void> _readPhoto(XFile image) async {
-    final bytes = await image.readAsBytes();
+    if (!mounted) return;
+    // From here on the photo before this one can't be read again.
+    _extractionId++;
+    setState(() {
+      _isProcessing = true;
+      _error = null;
+    });
+    final Uint8List bytes;
+    try {
+      bytes = await image.readAsBytes();
+    } catch (_) {
+      if (mounted) setState(() => _isProcessing = false);
+      rethrow;
+    }
     if (!mounted) return;
     setState(() {
       _selectedImage = image;
