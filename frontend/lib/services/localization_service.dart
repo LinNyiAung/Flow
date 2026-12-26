@@ -520,7 +520,6 @@ class AppLocalizations {
       'selectStartEndDates': 'Please select both start and end dates',
       'reportDownloadedSuccessfully': 'Report downloaded successfully!',
       'open': 'Open',
-      'downloadPDF': 'Download PDF',
       'currencyR': 'Currency:',
       'generatingReport': 'Generating report...',
       'selectDatesToGenerateReport': 'Select both dates to generate report',
@@ -1587,6 +1586,13 @@ class AppLocalizations {
       'welcomeReadyBody': 'Add your first entry now, or have a look around first.',
       'welcomeFirstEntry': 'Add my first entry',
       'welcomeGoHome': 'Go to Home',
+      // Excel export
+      'excelOneRowEach': 'Every entry, one row each',
+      'excelSaved': 'Excel file downloaded',
+      'excelFailed': 'The Excel file could not be downloaded:',
+      'excelNoEntries': 'There are no entries in this period.',
+      'excelUnavailable': 'Excel files are not available yet.',
+      'noAppToOpenFile': 'There is no app on this phone that opens this file.',
     },
     'my': {
       // Home Screen
@@ -2010,7 +2016,6 @@ class AppLocalizations {
       'selectStartEndDates': 'ကျေးဇူးပြု၍ စတင်မည့်ရက်နှင့် ပြီးဆုံးမည့်ရက် နှစ်ခုလုံးကို ရွေးချယ်ပါ',
       'reportDownloadedSuccessfully': 'အစီရင်ခံစာ အောင်မြင်စွာ ဒေါင်းလုဒ်လုပ်ပြီးပါပြီ',
       'open': 'ဖွင့်ရန်',
-      'downloadPDF': 'PDF ဒေါင်းလုဒ်လုပ်ရန်',
       'currencyR': 'ငွေကြေး:',
       'generatingReport': 'အစီရင်ခံစာ ထုတ်လုပ်နေသည်...',
       'selectDatesToGenerateReport': 'အစီရင်ခံစာ ထုတ်လုပ်ရန် ရက်စွဲနှစ်ခုလုံးကို ရွေးချယ်ပါ',
@@ -3072,6 +3077,13 @@ class AppLocalizations {
       'welcomeReadyBody': 'ပထမဆုံး စာရင်းကို အခုထည့်ပါ၊ သို့မဟုတ် အရင်ဆုံး လျှောက်ကြည့်ပါ။', // needs native review
       'welcomeFirstEntry': 'ပထမဆုံး စာရင်း ထည့်ရန်', // needs native review
       'welcomeGoHome': 'ပင်မစာမျက်နှာသို့', // needs native review
+      // Excel export
+      'excelOneRowEach': 'စာရင်းတစ်ခုကို တစ်ကြောင်းစီ', // needs native review
+      'excelSaved': 'Excel ဖိုင် ဒေါင်းလုဒ်လုပ်ပြီးပါပြီ', // needs native review
+      'excelFailed': 'Excel ဖိုင် ဒေါင်းလုဒ်လုပ်၍ မရပါ:', // needs native review
+      'excelNoEntries': 'ဤကာလတွင် စာရင်း မရှိပါ။', // needs native review
+      'excelUnavailable': 'Excel ဖိုင်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
+      'noAppToOpenFile': 'ဤဖိုင်ကို ဖွင့်နိုင်သော အက်ပ် ဤဖုန်းတွင် မရှိပါ။', // needs native review
     }
   };
 
@@ -3598,7 +3610,6 @@ class AppLocalizations {
   String get selectStartEndDates => translate('selectStartEndDates');
   String get reportDownloadedSuccessfully => translate('reportDownloadedSuccessfully');
   String get open => translate('open');
-  String get downloadPDF => translate('downloadPDF');
   String get currencyR => translate('currencyR');
   String get generatingReport => translate('generatingReport');
   String get selectDatesToGenerateReport => translate('selectDatesToGenerateReport');
@@ -4729,6 +4740,14 @@ class AppLocalizations {
   String get welcomeReadyBody => translate('welcomeReadyBody');
   String get welcomeFirstEntry => translate('welcomeFirstEntry');
   String get welcomeGoHome => translate('welcomeGoHome');
+
+  // Excel export
+  String get excelOneRowEach => translate('excelOneRowEach');
+  String get excelSaved => translate('excelSaved');
+  String get excelFailed => translate('excelFailed');
+  String get excelNoEntries => translate('excelNoEntries');
+  String get excelUnavailable => translate('excelUnavailable');
+  String get noAppToOpenFile => translate('noAppToOpenFile');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

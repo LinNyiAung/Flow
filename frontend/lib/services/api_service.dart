@@ -34,12 +34,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
 import '../models/transaction.dart';
 
-/// A downloaded PDF report: the raw bytes plus the filename the server chose.
-class ReportPdf {
+/// A downloaded report, PDF or Excel: the raw bytes plus the filename the
+/// server chose.
+class ReportFile {
+  static const String pdf = 'application/pdf';
+  static const String excel = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
   final Uint8List bytes;
   final String filename;
+  final String mimeType;
 
-  const ReportPdf({required this.bytes, required this.filename});
+  const ReportFile({required this.bytes, required this.filename, this.mimeType = pdf});
 }
 
 /// The newest published Android build, for the web "Get the Android app" link.
@@ -51,15 +56,15 @@ class AndroidDownload {
 }
 
 /// Extracts the filename from a `Content-Disposition` header, falling back to
-/// `financial_report.pdf` when the header is missing or carries no filename.
-String reportFilenameFromContentDisposition(String? header) {
+/// [fallback] when the header is missing or carries no filename.
+String reportFilenameFromContentDisposition(String? header, {String fallback = 'financial_report.pdf'}) {
   if (header != null) {
     final match = RegExp(r'filename="?([^"]+)"?').firstMatch(header);
     if (match != null) {
       return match.group(1)!;
     }
   }
-  return 'financial_report.pdf';
+  return fallback;
 }
 
 /// The multipart content type for an uploaded recording or photo, chosen from
@@ -2257,7 +2262,7 @@ class ApiService {
     }
   }
 
-  static Future<ReportPdf> downloadReportPdf({
+  static Future<ReportFile> downloadReportPdf({
     required ReportPeriod period,
     DateTime? startDate,
     DateTime? endDate,
@@ -2287,7 +2292,7 @@ class ApiService {
     );
 
     if (response.statusCode == 200) {
-      return ReportPdf(
+      return ReportFile(
         bytes: response.bodyBytes,
         filename: reportFilenameFromContentDisposition(
           response.headers['content-disposition'],
@@ -2296,6 +2301,31 @@ class ApiService {
     } else {
       throw apiError(response, 'Failed to download report');
     }
+  }
+
+  /// The open book's entries in [currency] from [startDate] to [endDate], both
+  /// included, as an Excel file. An older server answers 404.
+  static Future<ReportFile> downloadEntriesExcel({
+    required DateTime startDate,
+    required DateTime endDate,
+    required Currency currency,
+  }) async {
+    final start = toCalendarDateString(startDate);
+    final end = toCalendarDateString(endDate);
+    final response = await _client.get(
+      Uri.parse('$baseUrl/api/reports/export.xlsx')
+          .replace(queryParameters: {'start_date': start, 'end_date': end, 'currency': currency.code}),
+      headers: await _getHeaders(),
+    );
+    if (response.statusCode != 200) throw apiError(response, 'Failed to make the Excel file');
+    return ReportFile(
+      bytes: response.bodyBytes,
+      mimeType: ReportFile.excel,
+      filename: reportFilenameFromContentDisposition(
+        response.headers['content-disposition'],
+        fallback: 'entries_${currency.code}_${start}_$end.xlsx',
+      ),
+    );
   }
 
   static Future<MultiCurrencyFinancialReport> generateMultiCurrencyReport({
