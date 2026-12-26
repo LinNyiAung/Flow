@@ -29,7 +29,7 @@ import '../../models/voice_image_models.dart';
 import 'add_transaction_screen.dart';
 
 class ImageInputScreen extends StatefulWidget {
-  const ImageInputScreen({super.key, this.book, this.initialExtraction});
+  const ImageInputScreen({super.key, this.book, this.initialExtraction, this.initialPhoto});
 
   /// The book the entry goes to when it isn't the app's current one (New
   /// entry's book chip was flipped); null: the current book. Sent as that
@@ -39,6 +39,10 @@ class ImageInputScreen extends StatefulWidget {
   /// Tests: starts with this receipt read, as if an image had been.
   @visibleForTesting
   final ExtractedTransactionData? initialExtraction;
+
+  /// Tests: reads this photo, as if it had been taken.
+  @visibleForTesting
+  final XFile? initialPhoto;
 
   /// "Edit details": opens the entry form to correct what was read.
   static const Key editKey = ValueKey('receipt-edit');
@@ -60,6 +64,11 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     super.initState();
     _extractedData = widget.initialExtraction;
     if (_extractedData != null) return;
+    final photo = widget.initialPhoto;
+    if (photo != null) {
+      _readPhoto(photo);
+      return;
+    }
     _requestPermissions();
   }
 
@@ -70,6 +79,18 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     await Permission.photos.request();
   }
 
+  Future<void> _readPhoto(XFile image) async {
+    final bytes = await image.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      _selectedImage = image;
+      _imageBytes = bytes;
+      _error = null;
+      _extractedData = null;
+    });
+    await _processImage();
+  }
+
   Future<void> _pickImageFromCamera() async {
     final localizations = AppLocalizations.of(context);
     try {
@@ -77,17 +98,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
         source: ImageSource.camera,
         imageQuality: 85,
       );
-      final Uint8List? bytes = image == null ? null : await image.readAsBytes();
-
-      if (image != null && bytes != null && mounted) {
-        setState(() {
-          _selectedImage = image;
-          _imageBytes = bytes;
-          _error = null;
-          _extractedData = null;
-        });
-        await _processImage();
-      }
+      if (image != null) await _readPhoto(image);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -103,17 +114,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
         source: ImageSource.gallery,
         imageQuality: 85,
       );
-      final Uint8List? bytes = image == null ? null : await image.readAsBytes();
-
-      if (image != null && bytes != null && mounted) {
-        setState(() {
-          _selectedImage = image;
-          _imageBytes = bytes;
-          _error = null;
-          _extractedData = null;
-        });
-        await _processImage();
-      }
+      if (image != null) await _readPhoto(image);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -159,6 +160,11 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       });
       await handlePlanLimitError(context, e);
     }
+  }
+
+  /// "Try again" after a failed reading: the same photo.
+  void _retryImage() {
+    if (!_isProcessing) _processImage();
   }
 
   /// Enter or correct the extracted amount (required when the AI couldn't
@@ -346,11 +352,27 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
                   padding: const EdgeInsets.all(16),
                   margin: const EdgeInsets.only(top: 20),
                   decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.error_outline_rounded, color: scheme.error),
-                      SizedBox(width: 12),
-                      Expanded(child: Text(_error!, style: TextStyle(color: scheme.onErrorContainer))),
+                      Row(
+                        children: [
+                          Icon(Icons.error_outline_rounded, color: scheme.error),
+                          SizedBox(width: 12),
+                          Expanded(child: Text(_error!, style: TextStyle(color: scheme.onErrorContainer))),
+                        ],
+                      ),
+                      // The photo above was not read: send the same one again
+                      // (the server counts only a reading that worked).
+                      if (_imageBytes != null && _extractedData == null && !_isProcessing) ...[
+                        SizedBox(height: 8),
+                        FilledButton.icon(
+                          key: const ValueKey('receipt-retry'),
+                          onPressed: _retryImage,
+                          icon: Icon(Icons.refresh_rounded),
+                          label: Text(localizations.tryAgain),
+                        ),
+                      ],
                     ],
                   ),
                 ),

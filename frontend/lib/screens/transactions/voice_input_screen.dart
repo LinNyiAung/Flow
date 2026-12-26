@@ -68,8 +68,11 @@ MultipleExtractedTransactions _withoutFutureMoves(MultipleExtractedTransactions 
   ]);
 }
 
+/// A finished recording; the extension of [filename] tells the server its format.
+typedef VoiceRecording = ({Uint8List bytes, String filename});
+
 class VoiceInputScreen extends StatefulWidget {
-  const VoiceInputScreen({super.key, this.book, this.initialExtraction});
+  const VoiceInputScreen({super.key, this.book, this.initialExtraction, this.initialRecording});
 
   /// The book the entries go to when it isn't the app's current one (New
   /// entry's book chip was flipped); null: the current book. Sent as that
@@ -79,6 +82,10 @@ class VoiceInputScreen extends StatefulWidget {
   /// Tests: starts with these entries read, as if a recording had been.
   @visibleForTesting
   final MultipleExtractedTransactions? initialExtraction;
+
+  /// Tests: reads this recording, as if it had just been made.
+  @visibleForTesting
+  final VoiceRecording? initialRecording;
 
   /// Item [index]'s card: tapping it opens the entry form to correct it.
   static Key itemKey(int index) => ValueKey('voice-item-$index');
@@ -96,6 +103,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   bool _isRecording = false;
   bool _isProcessing = false;
   String? _transcribedText;
+
+  /// The recording that could not be turned into text; "Try again" sends the
+  /// same one (the server counts only a transcript it gave).
+  VoiceRecording? _unheard;
 
   /// The transcript and voice token of the recording whose extraction has not
   /// succeeded yet; set only while a retry is possible.
@@ -129,6 +140,11 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       _extractedData = _withoutFutureMoves(initial);
       _selected = [for (final t in initial.transactions) t.confidence >= minPreselectedConfidence];
       _loadAccounts();
+      return;
+    }
+    final recording = widget.initialRecording;
+    if (recording != null) {
+      _transcribe(recording);
       return;
     }
     _requestPermissions();
@@ -191,6 +207,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           _error = null;
           _transcribedText = null;
           _extraction = null;
+          _unheard = null;
           _extractedData = null;
           _selected = [];
         });
@@ -198,12 +215,16 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         // The browser said no (blocked or dismissed): say so instead of
         // leaving the button looking dead.
         if (!mounted) return;
-        setState(() => _error = localizations.microphoneAccessDenied);
+        setState(() {
+          _error = localizations.microphoneAccessDenied;
+          _unheard = null;
+        });
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = '${localizations.errorStartRecording} ${e.toString()}';
+        _unheard = null;
       });
     }
   }
@@ -216,36 +237,40 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
       setState(() {
         _isRecording = false;
+        _isProcessing = path != null;
       });
 
       if (path != null) {
-        await _processAudio(path);
+        // XFile reads both an Android file path and a web blob URL.
+        final bytes = await XFile(path).readAsBytes();
+        if (!mounted) return;
+        await _transcribe((bytes: bytes, filename: _recordingFilename));
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = '${localizations.errorStopRecording} ${e.toString()}';
         _isRecording = false;
+        _isProcessing = false;
       });
     }
   }
 
-  Future<void> _processAudio(String path) async {
+  /// Step 1 of a voice entry: turns [recording] into text, then reads it.
+  Future<void> _transcribe(VoiceRecording recording) async {
     // Only hint the speech-to-text model when the user explicitly chose the
     // spoken language; "Auto" (null) lets the backend detect it.
     final language = _spokenLanguage;
     setState(() {
       _isProcessing = true;
       _error = null;
+      _unheard = null;
     });
 
     try {
-      // Step 1: Transcribe audio
-      // XFile reads both an Android file path and a web blob URL.
-      final Uint8List bytes = await XFile(path).readAsBytes();
       final transcription = await ApiService.transcribeAudio(
-        bytes,
-        filename: _recordingFilename,
+        recording.bytes,
+        filename: recording.filename,
         language: language,
       );
       if (!mounted) return;
@@ -278,10 +303,17 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         _error = e is PlanLimitException
             ? null
             : e.toString().replaceAll('Exception: ', '');
+        _unheard = VoiceExtraction.canRetryAfter(e) ? recording : null;
         _isProcessing = false;
       });
       await handlePlanLimitError(context, e);
     }
+  }
+
+  /// "Try again" after a failed step 1: the same recording.
+  void _retryTranscription() {
+    final recording = _unheard;
+    if (recording != null && !_isProcessing) _transcribe(recording);
   }
 
   /// Step 2 of a voice entry: reads the transcript into transactions. A failure
@@ -553,6 +585,15 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                           Expanded(child: Text(_error!, style: TextStyle(color: scheme.onErrorContainer))),
                         ],
                       ),
+                      if (_unheard != null && !_isProcessing) ...[
+                        SizedBox(height: 8),
+                        FilledButton.icon(
+                          key: const ValueKey('voice-recording-retry'),
+                          onPressed: _retryTranscription,
+                          icon: Icon(Icons.refresh_rounded),
+                          label: Text(localizations.tryAgain),
+                        ),
+                      ],
                       // The recording was transcribed but reading it failed:
                       // retry with the same transcript, no new recording. The
                       // "no extra entry" promise is made only while the voice
