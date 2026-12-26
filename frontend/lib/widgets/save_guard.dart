@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -8,6 +11,17 @@ import 'package:frontend/theme/app_theme.dart';
 mixin SaveGuard<T extends StatefulWidget> on State<T> {
   bool _saving = false;
   bool _closed = false;
+  String _saveKey = _newSaveKey();
+
+  /// This form's own random key, sent with every try to save what is in it, so
+  /// that the server stores it once however often it is sent. Never written to
+  /// a log or stored on the device.
+  String get saveKey => _saveKey;
+
+  /// What the form holds from here on is another thing to save: call it when
+  /// new content comes in (another photo), or after a save that worked when the
+  /// form stays open.
+  void renewSaveKey() => _saveKey = _newSaveKey();
 
   /// A save is running (or it ended and the form is closing).
   bool get isSaving => _saving;
@@ -36,6 +50,30 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   void closeForm([Object? result]) {
     if (mounted && closeRoute(ModalRoute.of(context), result)) _closed = true;
   }
+
+  /// Closes the form when the server says that an earlier try from it was
+  /// stored: with [result] as after a save, so that whoever opened it reads its
+  /// lists again, and with [message] (the common text when null) in place of
+  /// what that one says about a save.
+  void closeAlreadySaved([Object? result, String? message]) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final text = message ?? AppLocalizations.of(context).saveAlreadyStored;
+    closeForm(result);
+    // The opener goes on, and speaks, before the next frame is drawn.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!messenger.mounted) return;
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(text)));
+    });
+  }
+}
+
+/// 24 characters of A-Z a-z 0-9 - _ from the system's secure random source.
+String _newSaveKey() {
+  final random = Random.secure();
+  return base64UrlEncode([for (var i = 0; i < 18; i++) random.nextInt(256)]);
 }
 
 /// [SaveGuard.closeForm] for a form that is not a State of its own: closes

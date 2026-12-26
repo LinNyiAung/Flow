@@ -20,6 +20,7 @@ class FamilyProvider with ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   bool _lastErrorReported = false;
+  String? _lastErrorCode;
 
   /// Bumped by [reset]: anything that answers for an older generation
   /// (the previous user) is dropped.
@@ -44,6 +45,10 @@ class FamilyProvider with ChangeNotifier {
   /// (a Family-mode `no_family`: the app goes back to Personal and says why),
   /// so the screen must not show the message a change returned.
   bool get lastErrorReported => _lastErrorReported;
+
+  /// The server's `detail.code` of the last change's error; null when it
+  /// worked or had none.
+  String? get lastErrorCode => _lastErrorCode;
 
   Family? get family => _overview.family;
   bool get inFamily => _overview.family != null;
@@ -128,7 +133,8 @@ class FamilyProvider with ChangeNotifier {
 
   // ---- members ----
 
-  Future<String?> addPlaceholder(String displayName) => _change(() => ApiService.addFamilyPlaceholder(displayName));
+  Future<String?> addPlaceholder(String displayName, {String? saveKey}) =>
+      _change(() => ApiService.addFamilyPlaceholder(displayName, saveKey: saveKey));
 
   /// Renames a placeholder or former member, or (the owner) sets an account
   /// member's [role] ([FamilyMember.roleAdmin] / [FamilyMember.roleMember]).
@@ -216,12 +222,16 @@ class FamilyProvider with ChangeNotifier {
   /// In Family mode the app root already does that (and says why).
   Future<String?> _run(Future<void> Function(int generation) body) async {
     _lastErrorReported = false;
+    _lastErrorCode = null;
     try {
       await body(_generation);
       return null;
     } catch (e) {
       debugPrint('FamilyProvider: $e');
       if (e is ApiException) {
+        // An earlier try was stored: read the family that has it.
+        if (e.isAlreadySaved) await refresh();
+        _lastErrorCode = e.code;
         _lastErrorReported = e.reported;
         if (e.code == ApiService.noFamilyCode && !e.reported) unawaited(refresh());
       }

@@ -1404,7 +1404,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     );
     if (!account.proceed || !mounted) return;
 
-    setState(() => _saveError = null);
+    setState(() {
+      _saveError = null;
+      // Stays the choice, so that trying again names the same account.
+      _accountId = account.id ?? _accountId;
+    });
     // The current book's providers are refreshed by the caller; the mode
     // never changes here, even when the entry went to the other book.
     final success = await transactionProvider.createTransaction(
@@ -1421,6 +1425,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       context: context,
       recurrence: _recurrence,
       accountId: account.id,
+      saveKey: saveKey,
     );
     if (!mounted) return;
 
@@ -1428,6 +1433,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       // The balances moved (and the server remembers the account used).
       accounts?.load();
       closeForm(true);
+    } else if (transactionProvider.writeErrorCode == ApiService.alreadySavedCode) {
+      accounts?.load();
+      closeAlreadySaved(true);
     } else {
       setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom

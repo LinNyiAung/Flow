@@ -1116,6 +1116,9 @@ class AppLocalizations {
       'todayLabel': 'Today',
       'errorRequestTimedOut': 'The request timed out. Please check your connection and try again.',
       'errorNetworkUnreachable': 'Could not reach the server. Please check your internet connection.',
+      'saveMaybeStored': 'No answer came from the server, so this may already have been saved. You can safely try again: it will not be saved twice.',
+      'saveAlreadyStored': 'Your first try had already been saved, so this one was not saved. Please check it in the list.',
+      'feedbackAlreadySent': 'Your first message had already been sent, so this one was not sent.',
       'errorCategoryUnavailable': 'That category is no longer available. Please choose another one.',
       'errorCategoryHidden': 'That category has been hidden. Please choose another one.',
       'sessionExpiredSignInAgain': 'Your session has expired. Please sign in again.',
@@ -2536,6 +2539,9 @@ class AppLocalizations {
       'todayLabel': 'ယနေ့',
       'errorRequestTimedOut': 'တုံ့ပြန်မှု အချိန်ကုန်သွားပါသည်။ အင်တာနက်ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။',
       'errorNetworkUnreachable': 'ဆာဗာသို့ ချိတ်ဆက်၍ မရပါ။ အင်တာနက်ချိတ်ဆက်မှုကို စစ်ဆေးပါ။',
+      'saveMaybeStored': 'ဆာဗာမှ အဖြေ မရရှိပါ။ သိမ်းပြီးသား ဖြစ်နိုင်ပါသည်။ စိတ်ချစွာ ထပ်ကြိုးစားနိုင်ပါသည်။ နှစ်ကြိမ် သိမ်းမည် မဟုတ်ပါ။',
+      'saveAlreadyStored': 'ပထမအကြိမ်က သိမ်းပြီးသား ဖြစ်သောကြောင့် ယခုတစ်ကြိမ်ကို မသိမ်းပါ။ စာရင်းတွင် စစ်ဆေးကြည့်ပါ။',
+      'feedbackAlreadySent': 'ပထမအကြံပြုချက်ကို ပေးပို့ပြီးသား ဖြစ်သောကြောင့် ယခုတစ်ခုကို မပို့ပါ။',
       'errorCategoryUnavailable': 'ထိုအမျိုးအစားကို မရရှိနိုင်တော့ပါ။ အခြားတစ်ခု ရွေးပါ။',
       'errorCategoryHidden': 'ထိုအမျိုးအစားကို ဖျောက်ထားပါသည်။ အခြားတစ်ခု ရွေးပါ။',
       'sessionExpiredSignInAgain': 'သင်၏ အကောင့်ဝင်ထားမှု သက်တမ်းကုန်သွားပါပြီ။ ကျေးဇူးပြု၍ ထပ်မံ ဝင်ရောက်ပါ။',
@@ -4094,6 +4100,9 @@ class AppLocalizations {
   String get todayLabel => translate('todayLabel');
   String get errorRequestTimedOut => translate('errorRequestTimedOut');
   String get errorNetworkUnreachable => translate('errorNetworkUnreachable');
+  String get saveMaybeStored => translate('saveMaybeStored');
+  String get saveAlreadyStored => translate('saveAlreadyStored');
+  String get feedbackAlreadySent => translate('feedbackAlreadySent');
   String get errorCategoryUnavailable => translate('errorCategoryUnavailable');
   String get errorCategoryHidden => translate('errorCategoryHidden');
   String get sessionExpiredSignInAgain => translate('sessionExpiredSignInAgain');

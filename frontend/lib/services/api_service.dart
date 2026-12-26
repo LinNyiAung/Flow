@@ -104,7 +104,10 @@ class ApiException implements Exception {
   /// [ApiService.onNoFamily]). A screen must not show it a second time.
   final bool reported;
 
-  ApiException(this.message, {this.statusCode, this.code, this.reported = false});
+  /// A save got no answer that says whether it was stored; [message] says so.
+  final bool outcomeUnknown;
+
+  ApiException(this.message, {this.statusCode, this.code, this.reported = false, this.outcomeUnknown = false});
 
   /// The `detail.code` of an error body `{"detail": {"code": ...}}`, or null.
   static String? codeOf(String body) {
@@ -119,6 +122,10 @@ class ApiException implements Exception {
       return null;
     }
   }
+
+  /// An earlier try with the same key was stored (see [ApiService._store]) and
+  /// this one was not.
+  bool get isAlreadySaved => code == ApiService.alreadySavedCode;
 
   /// The server refused this account because it is suspended (HTTP 423).
   bool get isAccountSuspended =>
@@ -465,6 +472,10 @@ class ApiService {
     }
   }
 
+  /// The refusal code (HTTP 409) for a save whose key already stored something
+  /// else: an earlier try with other content, or something deleted since.
+  static const String alreadySavedCode = 'already_saved';
+
   /// The refusal code for a suspended account (HTTP 423).
   static const String accountSuspendedCode = 'account_suspended';
 
@@ -700,6 +711,43 @@ class ApiService {
       // The phone's zone decides the person's "today" on the server.
       if (timezone != null) 'X-Timezone': timezone,
     };
+  }
+
+  /// Sends a request that stores something new and [read]s the answer.
+  /// [saveKey] is the form's own (`SaveGuard.saveKey`): with it the server
+  /// stores the request once, however often it is sent. So when nothing says
+  /// whether it was stored, the error says that it may have been, and that
+  /// trying again is safe.
+  static Future<T> _store<T>(
+    String path,
+    Map<String, dynamic> body, {
+    required T Function(dynamic json) read,
+    required String fallback,
+    BookMode? book,
+    String? saveKey,
+  }) async {
+    final headers = {
+      ...await _getHeaders(book: book),
+      if (saveKey != null) 'Idempotency-Key': saveKey,
+    };
+    final encoded = jsonEncode(body);
+    try {
+      final response = await _client.post(Uri.parse('$baseUrl$path'), headers: headers, body: encoded);
+      if (response.statusCode < 200 || response.statusCode >= 300) throw apiError(response, fallback);
+      return read(jsonDecode(response.body));
+    } catch (e) {
+      if (saveKey == null || _isRefusal(e)) rethrow;
+      throw ApiException(_strings.saveMaybeStored, outcomeUnknown: true);
+    }
+  }
+
+  /// Whether [error] is the server's own "no", after which nothing is stored.
+  /// No answer, one that can't be read, and a 5xx that gives no code (a proxy's
+  /// page, a crash) are not.
+  static bool _isRefusal(Object error) {
+    if (error is! ApiException) return false;
+    final status = error.statusCode;
+    return status != null && (status < 500 || error.code != null);
   }
 
   static Future<String> Function()? _timezoneReader;
@@ -1267,6 +1315,7 @@ class ApiService {
     List<String>? forWhom,
     String? accountId,
     BookMode? bookOverride,
+    String? saveKey,
   }) async {
     // [bookOverride]: the book this one entry goes to when it isn't the
     // app's current book (New entry's book chip); null follows [bookMode].
@@ -1293,16 +1342,11 @@ class ApiService {
     if (accountId != null) {
       body['account_id'] = accountId;
     }
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/transactions'),
-      headers: await _getHeaders(book: bookOverride),
-      body: jsonEncode(body),
-    );
-    if (response.statusCode == 200) {
-      return Transaction.fromJson(jsonDecode(response.body));
-    } else {
-      throw apiError(response, 'Failed to create transaction');
-    }
+    return _store('/api/transactions', body,
+        read: (json) => Transaction.fromJson(json),
+        fallback: 'Failed to create transaction',
+        book: bookOverride,
+        saveKey: saveKey);
   }
 
   static Future<List<DateTime>> previewRecurrence({
@@ -1641,26 +1685,22 @@ class ApiService {
     required GoalType goalType,
     double initialContribution = 0.0,
     required Currency currency, // NEW
-  }) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/goals'),
-      headers: await _getHeaders(),
-      body: jsonEncode({
-        'name': name,
-        'target_amount': targetAmount,
-        'target_date': targetDate == null ? null : toCalendarDateString(targetDate),
-        'goal_type': goalType.name,
-        'initial_contribution': initialContribution,
-        'currency': currency.code, // NEW
-      }),
-    );
-
-    if (response.statusCode == 200) {
-      return Goal.fromJson(jsonDecode(response.body));
-    } else {
-      throw apiError(response, 'Failed to create goal');
-    }
-  }
+    String? saveKey,
+  }) =>
+      _store(
+        '/api/goals',
+        {
+          'name': name,
+          'target_amount': targetAmount,
+          'target_date': targetDate == null ? null : toCalendarDateString(targetDate),
+          'goal_type': goalType.name,
+          'initial_contribution': initialContribution,
+          'currency': currency.code, // NEW
+        },
+        read: (json) => Goal.fromJson(json),
+        fallback: 'Failed to create goal',
+        saveKey: saveKey,
+      );
 
   static Future<List<Goal>> getGoals({
     GoalStatus? statusFilter,
@@ -1776,19 +1816,15 @@ class ApiService {
   static Future<Goal> contributeToGoal({
     required String goalId,
     required double amount,
-  }) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/goals/$goalId/contribute'),
-      headers: await _getHeaders(),
-      body: jsonEncode({'amount': amount}),
-    );
-
-    if (response.statusCode == 200) {
-      return Goal.fromJson(jsonDecode(response.body));
-    } else {
-      throw apiError(response, 'Failed to contribute to goal');
-    }
-  }
+    String? saveKey,
+  }) =>
+      _store(
+        '/api/goals/$goalId/contribute',
+        {'amount': amount},
+        read: (json) => Goal.fromJson(json),
+        fallback: 'Failed to contribute to goal',
+        saveKey: saveKey,
+      );
 
   /// A page of [goalId]'s history, newest first.
   static Future<GoalHistoryPage> getGoalHistory(String goalId, {int limit = 10, int offset = 0}) async {
@@ -1843,17 +1879,20 @@ class ApiService {
     required String kind,
     required Currency currency,
     double openingBalance = 0,
-  }) async =>
-      Account.fromJson(await _accountCall(
-          (h) => _client.post(Uri.parse('$baseUrl/api/accounts'),
-              headers: h,
-              body: jsonEncode({
-                'name': name,
-                'kind': kind,
-                'currency': currency.code,
-                'opening_balance': openingBalance,
-              })),
-          'Failed to create the account'));
+    String? saveKey,
+  }) =>
+      _store(
+        '/api/accounts',
+        {
+          'name': name,
+          'kind': kind,
+          'currency': currency.code,
+          'opening_balance': openingBalance,
+        },
+        read: (json) => Account.fromJson(json),
+        fallback: 'Failed to create the account',
+        saveKey: saveKey,
+      );
 
   static Future<Account> updateAccount(
     String id, {
@@ -2414,33 +2453,23 @@ class ApiService {
     required List<ExtractedTransactionData> transactions,
     List<ExtractedTransactionData> moves = const [],
     BookMode? bookOverride,
-  }) async {
-    // [bookOverride]: as for createTransaction (New entry's book chip).
-    try {
-      final response = await _client.post(
-        Uri.parse('$baseUrl/api/transactions/batch-create'),
-        headers: await _getHeaders(book: bookOverride),
-        body: jsonEncode({
+    String? saveKey,
+  }) =>
+      // [bookOverride]: as for createTransaction (New entry's book chip).
+      _store(
+        '/api/transactions/batch-create',
+        {
           'transactions': [for (final tx in transactions) tx.toJson()],
           'moves': [for (final move in moves) move.toMoveJson()],
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        final body = jsonDecode(response.body) as Map<String, dynamic>;
-        return (
+        },
+        read: (body) => (
           transactions: [for (final json in (body['transactions'] as List? ?? const [])) Transaction.fromJson(json)],
           moves: [for (final json in (body['moves'] as List? ?? const [])) Map<String, dynamic>.from(json as Map)],
-        );
-      } else {
-        throw apiError(response, 'Failed to create transactions');
-      }
-    } on ApiException {
-      rethrow;
-    } catch (e) {
-      throw ApiException('Batch transaction creation failed: $e');
-    }
-  }
+        ),
+        fallback: 'Failed to create transactions',
+        book: bookOverride,
+        saveKey: saveKey,
+      );
 
   static Future<AIBudgetSuggestion> getAIBudgetSuggestions({
     required BudgetPeriod period,
@@ -2497,6 +2526,7 @@ class ApiService {
     bool autoCreateEnabled = false,
     bool autoCreateWithAi = false,
     required Currency currency, // NEW - make it required
+    String? saveKey,
   }) async {
     final Map<String, dynamic> requestBody = {
       'name': name,
@@ -2518,17 +2548,8 @@ class ApiService {
       requestBody['description'] = description;
     }
 
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/budgets'),
-      headers: await _getHeaders(),
-      body: jsonEncode(requestBody),
-    );
-
-    if (response.statusCode == 200) {
-      return Budget.fromJson(jsonDecode(response.body));
-    } else {
-      throw apiError(response, 'Failed to create budget');
-    }
+    return _store('/api/budgets', requestBody,
+        read: (json) => Budget.fromJson(json), fallback: 'Failed to create budget', saveKey: saveKey);
   }
 
   static Future<List<Budget>> getBudgets({
@@ -2741,17 +2762,9 @@ class ApiService {
 
   // ==================== FEEDBACK ====================
 
-  static Future<void> submitFeedback(FeedbackCreate feedback) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/feedback'),
-      headers: await _getHeaders(),
-      body: jsonEncode(feedback.toJson()),
-    );
-
-    if (response.statusCode != 200) {
-      throw apiError(response, 'Failed to submit feedback');
-    }
-  }
+  static Future<void> submitFeedback(FeedbackCreate feedback, {String? saveKey}) =>
+      _store<void>('/api/feedback', feedback.toJson(),
+          read: (_) {}, fallback: 'Failed to submit feedback', saveKey: saveKey);
 
   // ==================== FAMILY ====================
   // Refusals come as {"detail": {"code", "message"}} with the message in the
@@ -2811,11 +2824,9 @@ class ApiService {
   }
 
   /// Admins; `placeholders_full`.
-  static Future<FamilyOverview> addFamilyPlaceholder(String displayName) async {
-    final response = await _client.post(_familyUri('/placeholders'),
-        headers: await _getHeaders(), body: jsonEncode({'display_name': displayName}));
-    return _overviewOf(response, 'Failed to add the member');
-  }
+  static Future<FamilyOverview> addFamilyPlaceholder(String displayName, {String? saveKey}) =>
+      _store('/api/family/placeholders', {'display_name': displayName},
+          read: (json) => FamilyOverview.fromJson(json), fallback: 'Failed to add the member', saveKey: saveKey);
 
   /// Renames a placeholder or former member (admins), or sets an active
   /// account member's [role] to `admin` or `member` (the owner).
@@ -2965,24 +2976,21 @@ class ApiService {
     required double amount,
     required DateTime date,
     String? description,
-  }) async {
-    final response = await _client.post(
-      Uri.parse('$baseUrl/api/moves'),
-      headers: await _getHeaders(),
-      body: jsonEncode({
-        'from_account_id': fromAccountId,
-        'to_account_id': toAccountId,
-        'amount': amount,
-        'date': toWallClockString(date),
-        if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
-      }),
-    );
-    if (response.statusCode == 200) {
-      final body = jsonDecode(response.body);
-      return body is Map && body['move_id'] is String ? body['move_id'] as String : '';
-    }
-    throw apiError(response, 'Failed to move the money');
-  }
+    String? saveKey,
+  }) =>
+      _store(
+        '/api/moves',
+        {
+          'from_account_id': fromAccountId,
+          'to_account_id': toAccountId,
+          'amount': amount,
+          'date': toWallClockString(date),
+          if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
+        },
+        read: (body) => body is Map && body['move_id'] is String ? body['move_id'] as String : '',
+        fallback: 'Failed to move the money',
+        saveKey: saveKey,
+      );
 
   /// Undoes a move the caller made: both legs go together.
   static Future<void> undoMove(String moveId) async {

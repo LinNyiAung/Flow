@@ -384,14 +384,17 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
           autoCreateEnabled: _autoCreateEnabled,
           autoCreateWithAi: _autoCreateWithAi,
           currency: _selectedCurrency,
+          saveKey: saveKey,
         );
 
     if (!mounted) return;
 
+    final budgets = Provider.of<BudgetProvider>(context, listen: false);
     if (success) {
       closeForm(true);
+    } else if (budgets.errorCode == ApiService.alreadySavedCode) {
+      closeAlreadySaved(true);
     } else {
-      final budgets = Provider.of<BudgetProvider>(context, listen: false);
       // Skipped when the app already said it (a Family-mode no_family).
       if (!budgets.errorReported) {
         ScaffoldMessenger.of(context).showSnackBar(

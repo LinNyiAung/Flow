@@ -325,6 +325,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       final extractedData = await extraction.extract();
       if (!mounted || !identical(_extraction, extraction)) return;
 
+      renewSaveKey();
       setState(() {
         _extractedData = _withoutFutureMoves(extractedData);
         // An item the AI is unsure of starts unticked: the person ticks it after checking it.
@@ -471,7 +472,11 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     // the wallet: batch-create makes no family payments (Ruling F-I1).
     final entries = <ExtractedTransactionData>[];
     final toFamily = _toFamilyBook;
-    for (final t in selected.where((t) => !t.isMove)) {
+    final data = _extractedData!;
+    final named = List<ExtractedTransactionData>.of(data.transactions);
+    for (var i = 0; i < named.length; i++) {
+      final t = named[i];
+      if (t.isMove || i >= _selected.length || !_selected[i]) continue;
       final account = await AccountPickerField.idForSave(
         context,
         currency: t.currency,
@@ -481,7 +486,11 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         walletOnly: true,
       );
       if (!mounted || !account.proceed) return;
-      entries.add(t.copyWith(accountId: account.id));
+      entries.add(named[i] = t.copyWith(accountId: account.id));
+    }
+    // They stay the choice, so that trying again names the same accounts.
+    if (identical(_extractedData, data)) {
+      setState(() => _extractedData = data.copyWith(transactions: named));
     }
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
     final moves = [
@@ -494,7 +503,8 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
     try {
       // One call for the entries and the moves; all or nothing.
-      await ApiService.batchCreateTransactions(transactions: entries, moves: moves, bookOverride: _bookOverride);
+      await ApiService.batchCreateTransactions(
+          transactions: entries, moves: moves, bookOverride: _bookOverride, saveKey: saveKey);
       if (!mounted) return;
       accounts?.load(); // the balances moved
 
@@ -514,6 +524,14 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       closeForm(true);
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.isAlreadySaved) {
+        // An earlier try was stored: read what it changed.
+        accounts?.load();
+        final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
+        await Future.wait([transactionProvider.fetchTransactions(), transactionProvider.fetchBalance()]);
+        closeAlreadySaved(true);
+        return;
+      }
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     }
   }
