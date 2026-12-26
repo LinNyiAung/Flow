@@ -10,6 +10,46 @@ import 'package:frontend/theme/app_theme.dart';
 /// far as the person knows, but whoever opened it must read its figures again.
 const String maybeStoredResult = 'maybe_stored';
 
+/// A save key, and the tries sent with it that got no answer. The server stores
+/// what the first of them to arrive holds, and nothing else with this key. So
+/// the same thing is sent again as the very same request, whatever the app
+/// would choose by itself by now (the account it takes when none was picked).
+class SaveTries {
+  /// Random, sent with every try, so that the server stores it once however
+  /// often it is sent. Never written to a log or stored on the device.
+  final String key = newSaveKey();
+
+  final List<({String typed, Set<String?> accounts, Object? request})> _unanswered = [];
+
+  /// Remembers a try without an answer: the [request], and what the person
+  /// [typed] for it. [accounts]: the account that the form held before and
+  /// after one was chosen for the request; null is none.
+  void unanswered(String typed, Set<String?> accounts, Object request) =>
+      _unanswered.add((typed: typed, accounts: accounts, request: request));
+
+  /// The request that was sent for the same [typed] and [account]; null when
+  /// there was none.
+  R? sentFor<R extends Object>(String typed, String? account) {
+    for (final t in _unanswered) {
+      final request = t.request;
+      if (t.typed == typed && t.accounts.contains(account) && request is R) return request;
+    }
+    return null;
+  }
+
+  /// The server refused a try, so none was stored yet: the next one is made
+  /// anew (the account it named may be gone).
+  void refused() {
+    for (final (i, t) in _unanswered.indexed) {
+      _unanswered[i] = (typed: t.typed, accounts: t.accounts, request: null);
+    }
+  }
+
+  /// Whether nothing but [typed] was ever sent with this key, so that a stored
+  /// try is this one, whichever account it names.
+  bool wereAll(String typed) => _unanswered.isNotEmpty && _unanswered.every((t) => t.typed == typed);
+}
+
 /// One save at a time for a form (a screen or the body of a sheet). The form
 /// sends through [guardSave], wraps itself in a [FormGuard] with [isSaving],
 /// and closes with [closeForm].
@@ -17,21 +57,20 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   bool _saving = false;
   bool _closed = false;
   bool _maybeStored = false;
-  String _saveKey = newSaveKey();
+  SaveTries _tries = SaveTries();
 
-  /// This form's own random key, sent with every try to save what is in it, so
-  /// that the server stores it once however often it is sent. Never written to
-  /// a log or stored on the device.
-  String get saveKey => _saveKey;
+  /// The tries to save what is in this form, with its own [saveKey].
+  SaveTries get tries => _tries;
+  String get saveKey => _tries.key;
 
   /// What the form holds from here on is another thing to save: call it when
   /// new content comes in (another photo), or after a save that worked when the
   /// form stays open.
-  void renewSaveKey() => _saveKey = newSaveKey();
+  void renewSaveKey() => _tries = SaveTries();
 
   /// Goes on with the key of the form that this one was opened from, with what
   /// was in it: a try from there that may have been stored is not stored again.
-  void useSaveKey(String key) => _saveKey = key;
+  void useTries(SaveTries tries) => _tries = tries;
 
   /// A try may have been stored (or was), and the form goes on: from here on it
   /// answers [maybeStoredResult] when it is left. Give [leaveResult] to its

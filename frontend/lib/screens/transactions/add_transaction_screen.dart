@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/money.dart';
@@ -117,6 +119,10 @@ class AddTransactionScreen extends StatefulWidget {
   @override
   _AddTransactionScreenState createState() => _AddTransactionScreenState();
 }
+
+/// What a save sends that the person did not choose: the account when none was
+/// picked, and whom it is for only where the family is known by then.
+typedef _Chosen = ({String? accountId, List<String>? forWhom});
 
 class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGuard {
   final _descriptionController = TextEditingController();
@@ -389,7 +395,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         amount: _amountText.endsWith('.') ? _amountText.substring(0, _amountText.length - 1) : _amountText,
         category: _chosenCategory(),
         note: _descriptionController.text.trim(),
-        saveKey: saveKey,
+        tries: tries,
         mayBeStored: mayBeStored,
       );
 
@@ -1333,26 +1339,44 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
-    // A personal entry in a currency with no account asks for one first.
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final account = await AccountPickerField.idForSave(
-      context,
-      currency: _selectedCurrency,
-      isFamilyBook: toFamily && family != null,
-      selectedId: _accountId,
-      isIncome: _selectedType == TransactionType.inflow,
-    );
-    if (!account.proceed || !mounted) return;
+    final typed = jsonEncode([
+      target.name,
+      _selectedType.name,
+      _selectedMainCategory,
+      _selectedSubCategory,
+      _selectedCategoryId,
+      _selectedDate.toIso8601String(),
+      description,
+      amount,
+      _selectedCurrency.code,
+      _forWhom,
+      _recurrence?.toJson(),
+    ]);
+    final picked = _accountId;
+    var request = tries.sentFor<_Chosen>(typed, picked);
+    if (request == null) {
+      // A personal entry in a currency with no account asks for one first.
+      final account = await AccountPickerField.idForSave(
+        context,
+        currency: _selectedCurrency,
+        isFamilyBook: toFamily && family != null,
+        selectedId: _accountId,
+        isIncome: _selectedType == TransactionType.inflow,
+      );
+      if (!account.proceed || !mounted) return;
+      request = (accountId: account.id, forWhom: toFamily && family != null ? _forWhom : null);
+    }
 
     setState(() {
       _saveError = null;
-      // Stays the choice, so that trying again names the same account.
-      _accountId = account.id ?? _accountId;
+      // Stays the choice, and stays what the form shows.
+      _accountId = request!.accountId ?? _accountId;
     });
     // The current book's providers are refreshed by the caller; the mode
     // never changes here, even when the entry went to the other book.
     final success = await transactionProvider.createTransaction(
-      forWhom: toFamily && family != null ? _forWhom : null,
+      forWhom: request.forWhom,
       bookOverride: target == current ? null : target,
       type: _selectedType,
       mainCategory: _selectedMainCategory!,
@@ -1364,7 +1388,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       currency: _selectedCurrency,
       context: context,
       recurrence: _recurrence,
-      accountId: account.id,
+      accountId: request.accountId,
       saveKey: saveKey,
     );
     if (!mounted) return;
@@ -1377,7 +1401,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       accounts?.load();
       closeAlreadySaved(true);
     } else {
-      if (transactionProvider.writeOutcomeUnknown) noteMaybeStored();
+      if (transactionProvider.writeOutcomeUnknown) {
+        tries.unanswered(typed, {picked, _accountId}, request);
+        noteMaybeStored();
+      } else {
+        tries.refused();
+      }
       setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom
       // of the form, often scrolled out of view: say it where the user is

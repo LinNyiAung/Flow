@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
@@ -9,6 +11,7 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_sign.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 
 /// What an entry form holds, handed on to a screen that makes several entries
@@ -23,7 +26,7 @@ class EntryStart {
     this.amount = '',
     this.category,
     this.note = '',
-    this.saveKey,
+    this.tries,
     this.mayBeStored = false,
   });
 
@@ -38,9 +41,9 @@ class EntryStart {
   final CategoryPick? category;
   final String note;
 
-  /// The form's own save key: a try to save it that may have been stored
-  /// counts for the screen it is handed to as well.
-  final String? saveKey;
+  /// The form's own save key and tries: one that may have been stored counts
+  /// for the screen it is handed to as well.
+  final SaveTries? tries;
 
   /// A try to save the form got no answer.
   final bool mayBeStored;
@@ -189,6 +192,14 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
   int get rowsTotal => rows.fold(0, (sum, row) => sum + (amountOf(row).hundredths ?? 0));
 
   Iterable<EntryRow> get usedRows => rows.where((row) => row.isUsed);
+
+  /// What the person typed and picked in the rows, for [SaveTries]; [shared]:
+  /// what the rows have in common, without the account.
+  String asTyped(List<Object?> shared) => jsonEncode([
+        ...shared,
+        for (final row in usedRows)
+          [amountOf(row).hundredths, row.category?.id, row.category?.main, row.category?.sub, row.note.text.trim()],
+      ]);
 
   /// Whether every used row can be saved. If not, the first that can't is
   /// scrolled to, and all that is wrong is marked.
