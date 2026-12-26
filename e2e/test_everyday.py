@@ -9,6 +9,8 @@ Sections:
   split -- POST /api/transactions/{id}/split: the parts, what each keeps, the refusals (total, count, moves, bills paid
     from a member's own account, rights, a read-only family), the key, two at once, changed meanwhile.
   alerts -- a split that puts money on a budgeted category sends the budget's alert.
+  welcome -- welcome_done in the answers about the person, and POST /api/auth/welcome-done.
+  migration -- down and up. Downgrades the SHARED e2e database and leaves it at head. Runs last.
 """
 import os
 import sys
@@ -27,6 +29,8 @@ from plan_fixture import set_plan_sql  # noqa: E402
 import httpx  # noqa: E402
 
 EATING = "outflow:food_daily_living/restaurants"
+REV_BEFORE = "a7d4f2c9e6b1"  # the migration before the everyday features
+NEW_USER_COLUMNS = {"welcome_done_at"}
 
 tf, t = fd.tf, fd.t
 db = tf.db
@@ -414,7 +418,66 @@ def section_split_alerts():
     _run(body)
 
 
-SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts}
+# -------------------------------------------------------------------------------------------------------- welcome
+def section_welcome():
+    def body(c, tag, made):
+        email = f"welcome-{tag}@example.com"
+        r = c.post("/api/auth/register", json={"name": "Wel", "email": email, "password": "secret123"})
+        uid = _one("SELECT id FROM users WHERE email = %s", email).get("id")
+        made.append(uid)
+        check(r.json().get("user", {}).get("welcome_done") is False, "welcome: a new person's register answer says false",
+              _show(r))
+        db.sql("UPDATE users SET is_verified = true WHERE id = %s", uid)
+
+        def sign_in():
+            return c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()
+        first = sign_in()
+        h = {"Authorization": f"Bearer {first['access_token']}"}
+
+        def me():
+            return c.get("/api/auth/me", headers=h).json().get("welcome_done")
+        check(first["user"].get("welcome_done") is False and me() is False, "welcome: and so do sign-in and /me", first)
+        r = c.post("/api/auth/welcome-done")
+        check(r.status_code in (401, 403) and me() is False, "welcome: marking it needs a sign-in", _show(r))
+        r = c.post("/api/auth/welcome-done", headers=h)
+        at = _one("SELECT welcome_done_at AS a FROM users WHERE id = %s", uid)["a"]
+        check(r.status_code == 200 and r.json().get("welcome_done") is True and me() is True
+              and sign_in()["user"].get("welcome_done") is True and at is not None,
+              "welcome: marked done, everywhere the person is answered", _show(r))
+        r = c.post("/api/auth/welcome-done", headers=h)
+        check(r.status_code == 200 and r.json().get("welcome_done") is True
+              and _one("SELECT welcome_done_at AS a FROM users WHERE id = %s", uid)["a"] == at,
+              "welcome: marking it again is fine and changes nothing", _show(r))
+        r = c.put("/api/auth/currency", headers=h, json={"default_currency": "usd"})
+        check(r.json().get("welcome_done") is True, "welcome: another change answers it too", _show(r))
+    _run(body)
+
+
+# ------------------------------------------------------------------------------------------------------ migration
+def section_migration():
+    """The migrations down and up again. Downgrades the SHARED e2e database and leaves it at head."""
+    from plans_subscription_checks import head_revision
+    head = head_revision()
+    uid = f"ev-{uuid.uuid4().hex[:8]}"
+
+    def at():
+        with t.connect() as conn:
+            return t.current_revision(conn), sorted(t.column_names(conn, "users") & NEW_USER_COLUMNS)
+    check(at() == (head, sorted(NEW_USER_COLUMNS)), "migration: the e2e database starts at head, with the columns", at())
+    try:
+        ok, out = t.alembic("downgrade", REV_BEFORE)
+        check(ok and at() == (REV_BEFORE, []), "migration: downgrade drops the columns", (out, at()))
+        db.sql("INSERT INTO users (id, name, email, password) VALUES (%s, 'Old', %s, 'x')", uid, f"{uid}@example.com")
+    finally:
+        ok, out = t.alembic("upgrade", "head")
+        check(ok and at() == (head, sorted(NEW_USER_COLUMNS)), "migration: upgrade brings them back", (out, at()))
+    row = _one("SELECT * FROM users WHERE id = %s", uid)
+    check(row.get("welcome_done_at") is not None, "migration: everybody who exists has seen the welcome guide", row)
+    db.sql("DELETE FROM users WHERE id = %s", uid)
+
+
+SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts, "welcome": section_welcome,
+            "migration": section_migration}
 
 
 def main():
