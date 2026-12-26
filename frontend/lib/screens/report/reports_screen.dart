@@ -16,6 +16,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/by_account_card.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
@@ -260,9 +261,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${localizations.errorDownloadReport} ${e.toString().replaceAll('Exception: ', '')}'),
-          backgroundColor: Theme.of(context).colorScheme.error,
+        errorSnackBar(
+          Theme.of(context).colorScheme,
+          '${localizations.errorDownloadReport} ${e.toString().replaceAll('Exception: ', '')}',
         ),
       );
     }

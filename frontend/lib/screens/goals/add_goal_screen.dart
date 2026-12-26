@@ -8,6 +8,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/currency_sign.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../models/goal.dart';
@@ -109,11 +110,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
       // Skipped when the app already said it (a Family-mode no_family).
       if (goalProvider.errorReported) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(goalProvider.error ?? localizations.failedToCreateGoal),
-          backgroundColor: Theme.of(context).colorScheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+        errorSnackBar(Theme.of(context).colorScheme, goalProvider.error ?? localizations.failedToCreateGoal),
       );
     }
   }

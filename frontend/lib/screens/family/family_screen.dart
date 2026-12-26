@@ -850,7 +850,7 @@ class _DeleteSheetState extends State<_DeleteSheet> with SaveGuard {
         const SizedBox(height: 20),
         FilledButton(
           key: FamilyScreen.deleteConfirmKey,
-          style: FilledButton.styleFrom(backgroundColor: scheme.error),
+          style: AppTheme.errorButton(scheme),
           onPressed: _matches && !isSaving ? () => guardSave(_delete) : null,
           child: Text(l.familyDelete, textAlign: TextAlign.center),
         ),

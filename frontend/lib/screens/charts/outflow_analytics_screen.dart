@@ -16,6 +16,7 @@ import 'package:frontend/widgets/account_filter.dart';
 import 'package:frontend/widgets/account_narrowing.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/by_account_card.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/notification_bell.dart';
@@ -191,10 +192,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
       {
         final localizations = AppLocalizations.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${localizations.errorLoadingTransactions} ${e.toString()}'),
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
+          errorSnackBar(Theme.of(context).colorScheme, '${localizations.errorLoadingTransactions} ${e.toString()}'),
         );
       }
     }

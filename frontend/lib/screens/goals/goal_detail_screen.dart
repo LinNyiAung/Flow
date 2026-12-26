@@ -8,6 +8,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/currency_sign.dart';
@@ -101,11 +102,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       // Skipped when the app already said it (a Family-mode no_family).
       if (goalProvider.errorReported) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(goalProvider.error ?? localizations.operationFailed),
-          backgroundColor: scheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+        errorSnackBar(scheme, goalProvider.error ?? localizations.operationFailed),
       );
     }
   }
@@ -202,7 +199,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: isAddMode ? scheme.primary : scheme.onSurfaceVariant,
+                                color: isAddMode ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
                               ),
                             ),
                           ),
@@ -301,9 +298,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _isContributionLoading ? null : submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isAddMode ? scheme.primary : scheme.error,
-                  ),
+                  style: isAddMode ? null : AppTheme.errorButton(scheme),
                   child: _isContributionLoading
                       ? const SizedBox(
                           height: 20,
@@ -522,11 +517,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                       } else if (!goalProvider.errorReported) {
                         // (Not when the app already said it: a Family-mode no_family.)
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(goalProvider.error ?? localizations.failedToUpdateGoal),
-                            backgroundColor: Theme.of(context).colorScheme.error,
-                            behavior: SnackBarBehavior.floating,
-                          ),
+                          errorSnackBar(Theme.of(context).colorScheme, goalProvider.error ?? localizations.failedToUpdateGoal),
                         );
                       }
                     },
@@ -587,7 +578,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                       _deleteGoal(dialogContext);
                       // Don't reset loading state here as we're navigating away
                     },
-              style: ElevatedButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
+              style: AppTheme.errorButton(Theme.of(context).colorScheme),
               child: isDeleteLoading
                   ? const SizedBox(
                       height: 16,
@@ -619,11 +610,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       if (!mounted) return;
       if (goalProvider.errorReported) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(goalProvider.error ?? localizations.failedToDeleteGoal),
-          backgroundColor: Theme.of(context).colorScheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+        errorSnackBar(Theme.of(context).colorScheme, goalProvider.error ?? localizations.failedToDeleteGoal),
       );
     }
   }

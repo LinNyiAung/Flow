@@ -9,6 +9,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/blocking_progress.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/status_pill.dart';
@@ -98,7 +99,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(localizations.goalDeletedSuccessfully),
-            backgroundColor: Theme.of(context).colorScheme.error,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -443,10 +443,9 @@ class _GoalsScreenState extends State<GoalsScreen> {
       closeProgress();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${localizations.failedToLoadBalances} ${e.toString().replaceAll('Exception: ', '')}'),
-          backgroundColor: Theme.of(context).colorScheme.error,
-          behavior: SnackBarBehavior.floating,
+        errorSnackBar(
+          Theme.of(context).colorScheme,
+          '${localizations.failedToLoadBalances} ${e.toString().replaceAll('Exception: ', '')}',
         ),
       );
     }

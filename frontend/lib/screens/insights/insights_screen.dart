@@ -19,6 +19,7 @@ import 'package:frontend/utils/insight_errors.dart';
 import 'package:frontend/utils/plan_limit_text.dart';
 import 'package:frontend/screens/insights/custom_insights_tab.dart';
 import 'package:frontend/widgets/book_chip.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/insight_markdown.dart';
 import 'package:frontend/widgets/insight_notes.dart';
 import 'package:frontend/widgets/mascot.dart';
@@ -599,11 +600,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final raw = insightProvider.actionError;
     if (raw == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(_friendlyInsightError(raw, insightProvider.actionErrorStatusCode, localizations,
+      errorSnackBar(
+        Theme.of(context).colorScheme,
+        _friendlyInsightError(raw, insightProvider.actionErrorStatusCode, localizations,
                 code: insightProvider.actionErrorCode)
-            .$1),
-        backgroundColor: Theme.of(context).colorScheme.error,
+            .$1,
       ),
     );
   }

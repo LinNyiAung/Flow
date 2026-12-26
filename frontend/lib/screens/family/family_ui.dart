@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
@@ -287,7 +288,7 @@ class FamilyConfirmSheet extends StatelessWidget {
           width: double.infinity,
           child: FilledButton(
             key: actionKey,
-            style: destructive ? FilledButton.styleFrom(backgroundColor: scheme.error) : null,
+            style: destructive ? AppTheme.errorButton(scheme) : null,
             onPressed: onConfirm,
             child: Text(actionLabel, textAlign: TextAlign.center),
           ),

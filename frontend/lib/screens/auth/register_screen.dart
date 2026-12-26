@@ -5,6 +5,7 @@ import '../../providers/app_control_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/localization_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/error_snack_bar.dart';
 
 class RegisterScreen extends StatefulWidget {
   @override
@@ -499,15 +500,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _isResending = false);
     final localizations = AppLocalizations.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          error == null
-              ? localizations.verificationEmailResent
-              : (error.isEmpty ? localizations.genericErrorOccurred : error),
-        ),
-        backgroundColor:
-            error == null ? null : Theme.of(context).colorScheme.error,
-      ),
+      error == null
+          ? SnackBar(content: Text(localizations.verificationEmailResent))
+          : errorSnackBar(
+              Theme.of(context).colorScheme, error.isEmpty ? localizations.genericErrorOccurred : error),
     );
   }
 

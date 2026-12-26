@@ -4,6 +4,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/family_provider.dart';
 
 import '../../services/localization_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/save_guard.dart';
 
 class EditProfileScreen extends StatefulWidget {
@@ -411,7 +412,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               }
               Navigator.pop(context, passwordController.text);
             },
-            style: FilledButton.styleFrom(backgroundColor: scheme.error),
+            style: AppTheme.errorButton(scheme),
             child: Text(localizations.deleteAccount),
           ),
         ],

@@ -543,7 +543,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: scheme.error),
+              style: AppTheme.errorButton(scheme),
               onPressed: () async {
                 final navigator = Navigator.of(context);
                 final authProvider = Provider.of<AuthProvider>(context, listen: false);

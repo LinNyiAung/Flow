@@ -36,6 +36,7 @@ import 'package:frontend/widgets/blocking_progress.dart';
 import 'package:frontend/widgets/book_switch.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/app_list_row.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
@@ -1688,15 +1689,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     } catch (e) {
       closeProgress();
       if (!mounted) return;
-      final scheme = Theme.of(context).colorScheme;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${localizations.errorLoadCurrencyBalances} ${e.toString().replaceAll('Exception: ', '')}',
-            style: TextStyle(color: scheme.onErrorContainer),
-          ),
-          backgroundColor: scheme.errorContainer,
-          behavior: SnackBarBehavior.floating,
+        errorSnackBar(
+          Theme.of(context).colorScheme,
+          '${localizations.errorLoadCurrencyBalances} ${e.toString().replaceAll('Exception: ', '')}',
         ),
       );
     }

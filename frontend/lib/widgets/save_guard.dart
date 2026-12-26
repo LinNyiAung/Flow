@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 
 /// One save at a time for a form (a screen or the body of a sheet). The form
 /// sends through [guardSave], wraps itself in a [FormGuard] with [isSaving],
@@ -94,7 +95,7 @@ Future<bool> confirmDiscardChanges(BuildContext context) async {
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          style: FilledButton.styleFrom(backgroundColor: Theme.of(dialogContext).colorScheme.error),
+          style: AppTheme.errorButton(Theme.of(dialogContext).colorScheme),
           child: Text(l.discard),
         ),
       ],

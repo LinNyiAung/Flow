@@ -125,6 +125,8 @@ class _ConvertCurrencyDialogState extends State<_ConvertCurrencyDialog> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 hintText: l.egExchangeRateHint,
+                // An example to follow, so it has to be readable.
+                hintStyle: TextStyle(color: scheme.onSurfaceVariant),
                 prefixText: '1 ${widget.from.symbol} = ',
                 suffixText: to?.symbol ?? '',
                 errorText: _rateError,

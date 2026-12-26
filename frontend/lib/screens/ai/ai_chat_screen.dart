@@ -814,7 +814,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             ),
             const SizedBox(height: 18),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: scheme.error),
+              style: AppTheme.errorButton(scheme),
               onPressed: () {
                 Navigator.pop(sheetContext);
                 chatProvider.clearChatHistory();

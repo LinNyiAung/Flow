@@ -1229,7 +1229,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: scheme.error),
+                    style: AppTheme.errorButton(scheme),
                     onPressed: _isDeleting
                         ? null
                         : () async {

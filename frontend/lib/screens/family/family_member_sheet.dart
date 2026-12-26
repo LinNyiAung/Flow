@@ -4,6 +4,7 @@ import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/family/family_ui.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
@@ -181,7 +182,7 @@ class _FamilyMemberSheetState extends State<FamilyMemberSheet> with SaveGuard {
       const SizedBox(height: 20),
       FilledButton(
         key: FamilyMemberSheet.removeConfirmKey,
-        style: FilledButton.styleFrom(backgroundColor: scheme.error),
+        style: AppTheme.errorButton(scheme),
         onPressed: isSaving ? null : () => _run((f) => f.removeMember(m.id)),
         child: Text(l.familyRemoveMember, textAlign: TextAlign.center),
       ),
