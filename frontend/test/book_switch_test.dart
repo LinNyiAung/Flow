@@ -378,15 +378,16 @@ void main() {
 
     testWidgets('the transactions list says which book is open', (tester) async {
       final books = BookModeProvider();
-      // 390 wide: with the filter, Repeats and bell buttons the chip has room for its name.
-      await pumpList(tester, books, const Locale('en'), 'Aung family', width: 390);
-      expect(find.text(en.allTransactionsTitle), findsOneWidget);
+      // Wide enough, with the filter, Repeats and bell buttons, for the title and
+      // the chip's name in the test font (each letter as wide as it is high).
+      await pumpList(tester, books, const Locale('en'), 'Aung family', width: 560);
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.allTransactionsTitle), findsOneWidget);
       expect(inChip(find.text(en.bookPersonal)), findsOneWidget);
 
       await tester.runAsync(() => books.setMode(BookMode.family));
-      await pumpList(tester, books, const Locale('en'), 'Aung family', width: 390);
+      await pumpList(tester, books, const Locale('en'), 'Aung family', width: 560);
       // The title stays plain; the chip names the family.
-      expect(find.text(en.allTransactionsTitle), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.allTransactionsTitle), findsOneWidget);
       expect(inBar(find.textContaining(' · ')), findsNothing);
       expect(inChip(find.text('Aung family')), findsOneWidget);
     });
@@ -503,7 +504,7 @@ void main() {
       await pumpList(tester, books, const Locale('my'), _longMyName);
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byKey(BookChip.chipKey)).width, lessThanOrEqualTo(360 * 0.4));
-      final title = find.text(my.allTransactionsTitle);
+      final title = find.byWidgetPredicate((w) => w is AppBarTitle && w.text == my.allTransactionsTitle);
       expect(title, findsOneWidget);
       // The title keeps room to be read (the list opened from a day has its
       // filter-clear action in the bar too).

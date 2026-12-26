@@ -45,8 +45,9 @@ void main() {
     testWidgets('Myanmar 360: "$title" shows in full inside the bar', (tester) async {
       await _pumpBar(tester, title, actions: 2);
       expect(tester.takeException(), isNull);
-      final finder = find.text(title);
-      expect(finder, findsOneWidget);
+      final finder = find.descendant(of: find.byType(AppBarTitle), matching: find.byType(RichText));
+      final shown = tester.renderObject<RenderParagraph>(finder).text.toPlainText();
+      expect(shown.replaceAll(RegExp(r'\s'), ''), title.replaceAll(' ', ''));
       expect(tester.renderObject<RenderParagraph>(finder).didExceedMaxLines, isFalse);
       final bar = tester.getRect(find.byType(AppBar));
       final rect = tester.getRect(finder);

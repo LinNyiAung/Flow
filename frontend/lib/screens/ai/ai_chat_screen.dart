@@ -190,10 +190,15 @@ class _AiChatScreenState extends State<AiChatScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    localizations.aiAssistant,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    overflow: TextOverflow.ellipsis,
+                  // His whole name, smaller when the bar is crowded.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      localizations.aiAssistant,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 1,
+                    ),
                   ),
                   // In Family mode the line under his name says he answers
                   // about the family book (the book chip in the bar names
