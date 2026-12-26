@@ -445,7 +445,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     }
     final t = widget.transaction;
     final category = _chosenCategory();
-    var mayBeSplit = false;
     final result = await Navigator.push<Object?>(
       context,
       MaterialPageRoute(
@@ -461,16 +460,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           ),
           total: (t.amount * 100).round(),
           book: _inFamilyBook(listen: false) ? BookMode.family : BookMode.personal,
-          onOutcomeUnknown: () => mayBeSplit = true,
         ),
       ),
     );
-    if (result != null) {
-      closeForm(result);
-    } else if (mayBeSplit) {
-      // What this form shows may be the first part's by now.
-      closeForm(EditTransactionScreen.changedResult);
-    }
+    if (result == null) return;
+    // After a try without an answer it may be split already, and what this form
+    // shows may be the first part's by now.
+    closeForm(result == maybeStoredResult ? EditTransactionScreen.changedResult : result);
   }
 
   Future<void> _openCategorySheet() async {

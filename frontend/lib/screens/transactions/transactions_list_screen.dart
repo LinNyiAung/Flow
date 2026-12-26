@@ -17,6 +17,8 @@ import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/utils/read_again.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -105,7 +107,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   // shared TransactionProvider made Home's Recent list / pace chart show
   // the filtered subset after coming back.
   List<Transaction> _transactions = [];
-  bool _isLoading = false;
+  bool _isLoading = true; // the first load starts right after the first frame
 
   /// What [_transactions] answers (the filters and the search); null until a
   /// load worked, and after one that failed: then nothing is known.
@@ -358,6 +360,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     _refreshData();
                     _showAddedSnackBar();
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               AppListRow(
@@ -367,12 +370,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                 subtitle: localizations.severalEntriesHint,
                 onTap: () async {
                   Navigator.pop(sheetContext);
-                  final saved = await Navigator.push<bool>(
+                  final saved = await Navigator.push<Object?>(
                     context,
                     MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
                   );
                   // It says itself how many were saved.
                   if (saved == true && mounted) _refreshData();
+                  _readIfMaybeStored(saved);
                 },
               ),
               _buildAiOptionRow(
@@ -391,6 +395,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     _refreshData();
                     _showAddedSnackBar();
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               _buildAiOptionRow(
@@ -409,6 +414,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     _refreshData();
                     _showAddedSnackBar();
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
             ],
@@ -416,6 +422,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         );
       },
     );
+  }
+
+  /// A form was left after a save without an answer: the entries may be there.
+  void _readIfMaybeStored(Object? result) {
+    if (result != maybeStoredResult || !mounted) return;
+    readEntriesAgain(context);
+    _refreshData();
   }
 
   void _showAddedSnackBar() {

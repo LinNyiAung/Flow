@@ -25,7 +25,8 @@ import 'package:provider/provider.dart';
 
 /// Several entries typed in one list and saved together, all or none. They
 /// share the type, the date, the currency, the account and (family book) whom
-/// they are for. Pops true when they were saved.
+/// they are for. Pops true when they were saved, [maybeStoredResult] when it was
+/// left after a try that may have been stored.
 class SeveralEntriesScreen extends StatefulWidget {
   const SeveralEntriesScreen({super.key, this.start, this.book, this.categoriesLoader});
 
@@ -33,6 +34,7 @@ class SeveralEntriesScreen extends StatefulWidget {
   static const int maxEntries = 50;
 
   static const Key dateKey = ValueKey('several-date');
+  static const Key walletNoteKey = ValueKey('several-wallet-note');
 
   /// What the new entry form held when it was opened from there; its amount,
   /// category and note are the first row.
@@ -75,7 +77,12 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
     final start = widget.start;
     if (start != null) {
       if (start.saveKey != null) useSaveKey(start.saveKey!);
-      final first = EntryRow(amount: start.amount, category: start.category, note: start.note);
+      final first = EntryRow(
+        amount: start.amount,
+        category: start.category,
+        note: start.note,
+        wasSent: start.mayBeStored,
+      );
       if (first.isUsed) addRow(first);
     }
     addRow(EntryRow());
@@ -97,6 +104,21 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
 
   /// Whether the entries go to the family book.
   bool _toFamily({bool listen = true}) => _familyOrNull(listen: listen) != null && _book == BookMode.family;
+
+  /// The own account that was chosen in the form for a family entry, which
+  /// can't pay for several at once; null when there is none.
+  String? _accountNotUsed(AccountProvider accounts) {
+    final start = widget.start;
+    if (start == null) return null;
+    final id = AccountPickerField.resolve(
+      accounts,
+      currency: start.currency,
+      isFamilyBook: true,
+      selectedId: start.accountId,
+      isIncome: start.type == TransactionType.inflow,
+    );
+    return id == null || id == familyWalletId ? null : accounts.byId(id)?.name;
+  }
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -170,9 +192,18 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
       );
       closeForm(true);
     } else if (provider.writeErrorCode == ApiService.alreadySavedCode) {
+      // An earlier try with this key, from here or from the form, was stored
+      // with other things in it. What is on the page is not, and stays.
       accounts?.load();
-      closeAlreadySaved(true);
+      showSentRows();
+      await stayUnsaved(l.severalStillUnsaved);
     } else {
+      if (provider.writeOutcomeUnknown) {
+        for (final row in usedRows) {
+          row.wasSent = true;
+        }
+        noteMaybeStored();
+      }
       _showError(provider.writeError ?? l.genericErrorOccurred);
     }
   }
@@ -184,11 +215,14 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
     final family = _familyOrNull();
     final toFamily = _toFamily();
     final readOnly = toFamily && family!.readOnly;
+    final accounts = Provider.of<AccountProvider?>(context);
+    final accountNotUsed = toFamily && accounts != null ? _accountNotUsed(accounts) : null;
     final accountLabel = _type == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom;
 
     return FormGuard(
       saving: isSaving,
       hasChanges: rows.any((row) => row.hasChanges),
+      leaveResult: leaveResult,
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
@@ -250,7 +284,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
                 ],
               ),
             ),
-            if (Provider.of<AccountProvider?>(context) != null) ...[
+            if (accounts != null) ...[
               const SizedBox(height: 12),
               // Several at once can't be paid from an own account in
               // the family book: it says that it is the wallet.
@@ -264,6 +298,14 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
                   onChanged: (id) => setState(() => _accountId = id),
                   label: accountLabel,
                 ),
+              if (accountNotUsed != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  l.severalFromWallet(accountNotUsed),
+                  key: SeveralEntriesScreen.walletNoteKey,
+                  style: TextStyle(fontSize: 13, height: 1.4, color: scheme.error),
+                ),
+              ],
             ],
             const SizedBox(height: 12),
             Container(

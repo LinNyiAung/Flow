@@ -364,14 +364,14 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     // The entries go to the book the chip shows (R20).
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => VoiceInputScreen(book: book)));
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   Future<void> _goScan() async {
     if (isSaving || showIfPaused(context, 'receipts')) return;
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => ImageInputScreen(book: book)));
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   /// Whether the entry can become several: not a draft (it is one of a list
@@ -390,11 +390,22 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         category: _chosenCategory(),
         note: _descriptionController.text.trim(),
         saveKey: saveKey,
+        mayBeStored: mayBeStored,
       );
+
+  /// Several entries or Split closed. One that was left after a try without an
+  /// answer leaves this form open; it says so when it is left itself.
+  void _goOnAfter(Object? result) {
+    if (result == true) {
+      closeForm(true);
+    } else if (result == maybeStoredResult && mounted) {
+      noteMaybeStored();
+    }
+  }
 
   Future<void> _goSeveral() async {
     if (isSaving) return;
-    final result = await Navigator.push<bool>(
+    final result = await Navigator.push<Object?>(
       context,
       MaterialPageRoute(
         builder: (_) => SeveralEntriesScreen(
@@ -404,7 +415,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         ),
       ),
     );
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   /// Whether it can be split: not a family bill paid from an own account (the
@@ -441,7 +452,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         ),
       ),
     );
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   void _pressKey(String key) {
@@ -640,6 +651,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     return FormGuard(
       saving: isSaving,
       hasChanges: _hasChanges,
+      leaveResult: leaveResult,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(tooltip: localizations.close, icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
@@ -1365,6 +1377,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       accounts?.load();
       closeAlreadySaved(true);
     } else {
+      if (transactionProvider.writeOutcomeUnknown) noteMaybeStored();
       setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom
       // of the form, often scrolled out of view: say it where the user is

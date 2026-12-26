@@ -29,6 +29,21 @@ final RegExp _plainAmount = RegExp(r'^\d+(\.\d{1,2})?$');
 final RegExp _decimalComma = RegExp(r'^(\d+),(\d{1,2})$');
 final RegExp _groupedAmount = RegExp(r'^\d{1,3}(,\d{3})+(\.\d{1,2})?$');
 
+/// Takes Myanmar digits as the digits they are, and leaves everything else as
+/// it was typed: a sign that was dropped would make another amount of it, so
+/// [parseAmountInput] refuses it instead.
+class AmountDigitsFormatter extends TextInputFormatter {
+  const AmountDigitsFormatter();
+
+  static final RegExp _myanmarDigit = RegExp('[\u1040-\u1049]');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) => newValue.copyWith(
+        // One character for one, so the cursor stays where it is.
+        text: newValue.text.replaceAllMapped(_myanmarDigit, (m) => '${m[0]!.codeUnitAt(0) - 0x1040}'),
+      );
+}
+
 /// Parses a user-entered amount (> 0, at most two decimals).
 ///
 /// * A single comma followed by exactly 1–2 digits, with no dot, is a
@@ -135,7 +150,7 @@ class _AmountEntryDialogState extends State<_AmountEntryDialog> {
         controller: _controller,
         autofocus: true,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+        inputFormatters: const [AmountDigitsFormatter()],
         decoration: InputDecoration(
           prefixText: '${widget.currency.symbol} ',
           errorText: _errorText,

@@ -157,12 +157,30 @@ final _field = find.byKey(TransactionsListScreen.searchKey);
 final _clear = find.byKey(TransactionsListScreen.clearSearchKey);
 final _en = AppLocalizations(const Locale('en'));
 
+/// From the first frame that is drawn of the list, not only once it settled.
+Future<void> _openStepByStep(WidgetTester tester, void Function() look) async {
+  await _open(tester, screen: const SizedBox());
+  tester.state<NavigatorState>(find.byType(Navigator).first)
+      .push(MaterialPageRoute<void>(builder: (_) => const TransactionsListScreen()));
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    look();
+  }
+  await _some(tester);
+}
+
 Future<void> _search(WidgetTester tester, String text) async {
   await tester.enterText(_field, text);
   await _some(tester);
 }
 
 void main() {
+  testWidgets('the list opens as loading, never as failed', (tester) async {
+    await _openStepByStep(tester, () {
+      expect(find.text(_en.entriesLoadFailed, skipOffstage: false), findsNothing);
+    });
+  });
+
   setUp(() {
     SharedPreferences.setMockInitialValues({'access_token': 't'});
     _asked.clear();

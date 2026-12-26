@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/services/api_service.dart';
@@ -25,6 +24,7 @@ class EntryStart {
     this.category,
     this.note = '',
     this.saveKey,
+    this.mayBeStored = false,
   });
 
   final TransactionType type;
@@ -41,11 +41,14 @@ class EntryStart {
   /// The form's own save key: a try to save it that may have been stored
   /// counts for the screen it is handed to as well.
   final String? saveKey;
+
+  /// A try to save the form got no answer.
+  final bool mayBeStored;
 }
 
 /// One amount with its category and note, in a form that has several.
 class EntryRow {
-  EntryRow({String amount = '', this.category, String note = ''})
+  EntryRow({String amount = '', this.category, String note = '', this.wasSent = false})
       : amount = TextEditingController(text: amount),
         note = TextEditingController(text: note),
         _startAmount = amount,
@@ -55,11 +58,15 @@ class EntryRow {
   final TextEditingController amount;
   final TextEditingController note;
   final FocusNode amountFocus = FocusNode();
+  final FocusNode noteFocus = FocusNode();
 
   /// Where the row is on the page, to scroll to it.
   final GlobalKey key = GlobalKey();
 
   CategoryPick? category;
+
+  /// It was in a try that got no answer: that one may be stored.
+  bool wasSent;
 
   final String _startAmount;
   final String _startNote;
@@ -78,11 +85,12 @@ class EntryRow {
     amount.dispose();
     note.dispose();
     amountFocus.dispose();
+    noteFocus.dispose();
   }
 }
 
-/// The most digits an amount has before the point (as on the entry forms).
-const int _maxAmountDigits = 12;
+/// An amount has at most 12 digits before the point (as on the entry forms).
+const double _amountLimit = 1e12;
 
 /// The smallest amount [currency] has, in hundredths: 100 for kyat, 1 for
 /// dollars.
@@ -116,7 +124,7 @@ String rowMoney(int hundredths, Currency currency) => hundredths % smallestUnit(
       },
     );
   }
-  if ('${value.truncate()}'.length > _maxAmountDigits) {
+  if (value >= _amountLimit) {
     return (hundredths: null, problem: l.validationAmountInvalid);
   }
   final hundredths = (value * 100).round();
@@ -140,6 +148,11 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
 
   /// After a Save that found something wrong, everything that is wrong shows.
   bool _showsProblems = false;
+
+  /// Whether the rows that were sent before say so: once the server said that
+  /// an earlier try was stored, another save would store them twice.
+  bool _showsSent = false;
+  void showSentRows() => setState(() => _showsSent = true);
 
   TransactionType get rowsType;
   Currency get rowsCurrency;
@@ -256,6 +269,7 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
       onChanged: rowsChanged,
       onPickCategory: () => _pickCategory(row),
       onRemove: canRemove ? () => removeRow(row) : null,
+      sentBefore: _showsSent && row.wasSent,
       below: below,
     );
   }
@@ -283,6 +297,7 @@ class EntryRowCard extends StatelessWidget {
     this.loadingCategories = false,
     this.amountProblem,
     this.categoryProblem,
+    this.sentBefore = false,
     this.below,
   });
 
@@ -290,6 +305,7 @@ class EntryRowCard extends StatelessWidget {
   static Key categoryKey(int index) => ValueKey('row-category-$index');
   static Key noteKey(int index) => ValueKey('row-note-$index');
   static Key removeKey(int index) => ValueKey('row-remove-$index');
+  static Key sentKey(int index) => ValueKey('row-sent-$index');
 
   final EntryRow row;
   final int index;
@@ -305,6 +321,9 @@ class EntryRowCard extends StatelessWidget {
   final bool loadingCategories;
   final String? amountProblem;
   final String? categoryProblem;
+
+  /// Says that the row may be saved already.
+  final bool sentBefore;
   final Widget? below;
 
   @override
@@ -318,7 +337,9 @@ class EntryRowCard extends StatelessWidget {
       onChanged: (_) => onChanged(),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       textInputAction: TextInputAction.next,
-      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')), LengthLimitingTextInputFormatter(20)],
+      // Not to the category, which is no text field: the keyboard would close.
+      onEditingComplete: row.noteFocus.requestFocus,
+      inputFormatters: const [AmountDigitsFormatter()],
       decoration: InputDecoration(
         labelText: l.amountLabel,
         floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -349,6 +370,23 @@ class EntryRowCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (sentBefore)
+              Padding(
+                key: sentKey(index),
+                padding: const EdgeInsets.only(right: 8, bottom: 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline_rounded, size: 18, color: scheme.error),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        l.rowSentBefore,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.error),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: wide
@@ -369,6 +407,10 @@ class EntryRowCard extends StatelessWidget {
                   child: TextField(
                     key: noteKey(index),
                     controller: row.note,
+                    focusNode: row.noteFocus,
+                    // A note from the entry forms can have more than one line.
+                    minLines: 1,
+                    maxLines: 3,
                     onChanged: (_) => onChanged(),
                     textCapitalization: TextCapitalization.sentences,
                     decoration: InputDecoration(

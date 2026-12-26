@@ -14,6 +14,8 @@ import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/utils/read_again.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
@@ -182,6 +184,13 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         initialEndDate: day,
         initialCurrency: currency,
       ));
+
+  /// A form was left after a save without an answer: the entries may be there.
+  void _readIfMaybeStored(Object? result) {
+    if (result != maybeStoredResult || !mounted) return;
+    readEntriesAgain(context);
+    _refreshData();
+  }
 
   Future<void> _openTransactionsList(TransactionsListScreen screen) async {
     await Navigator.push(
@@ -1744,6 +1753,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     _refreshData();
                     _showSuccessSnackBar(localizations.transactionAdded);
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               SizedBox(height: responsive.sp12),
@@ -1753,12 +1763,13 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                 subtitle: localizations.severalEntriesHint,
                 onTap: () async {
                   Navigator.pop(context);
-                  final saved = await Navigator.push<bool>(
+                  final saved = await Navigator.push<Object?>(
                     this.context,
                     MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
                   );
                   // It says itself how many were saved.
                   if (saved == true && mounted) _refreshData();
+                  _readIfMaybeStored(saved);
                 },
               ),
               SizedBox(height: responsive.sp12),
@@ -1779,6 +1790,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     _refreshData();
                     _showSuccessSnackBar(localizations.transactionAdded);
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               SizedBox(height: responsive.sp12),
@@ -1799,6 +1811,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     _refreshData();
                     _showSuccessSnackBar(localizations.transactionAdded);
                   }
+                  _readIfMaybeStored(result);
                 },
               ),
               SizedBox(height: responsive.sp12),

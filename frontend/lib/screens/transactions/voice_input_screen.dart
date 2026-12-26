@@ -532,6 +532,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         closeAlreadySaved(true);
         return;
       }
+      if (e is ApiException && e.outcomeUnknown) noteMaybeStored();
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     }
   }
@@ -564,12 +565,13 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
     return FormGuard(
       saving: isSaving,
+      leaveResult: leaveResult,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(
           tooltip: localizations.goBack,
           icon: Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.maybePop(context),
         ),
         title: Text(localizations.voiceInputTitle, style: TextStyle(fontSize: 18)),
       ),
