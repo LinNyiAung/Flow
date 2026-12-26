@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/transaction.dart';
+import 'package:frontend/models/user.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../models/budget.dart';
 import '../../providers/budget_provider.dart';
@@ -31,13 +34,12 @@ class EditBudgetScreen extends StatefulWidget {
   _EditBudgetScreenState createState() => _EditBudgetScreenState();
 }
 
-class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsRefresh {
+class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsRefresh, SaveGuard {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameController;
   late TextEditingController _descriptionController;
 
   late List<CategoryBudget> _categoryBudgets;
-  bool _isLoading = false;
 
   late bool _autoCreateEnabled;
   late bool _autoCreateWithAi;
@@ -117,6 +119,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: widget.budget.currency,
         title: AppLocalizations.of(context).addCategoryBudget,
         loadCategories: widget.categoriesLoader,
         validateDuplicate: (candidate) => _validateDuplicateCategory(candidate),
@@ -133,6 +136,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: widget.budget.currency,
         title: AppLocalizations.of(context).editCategoryBudget,
         loadCategories: widget.categoriesLoader,
         initialCategory: _categoryBudgets[index],
@@ -164,8 +168,6 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
       return;
     }
 
-    setState(() => _isLoading = true);
-
     final totalBudget = _calculateTotalBudget();
 
     final success = await Provider.of<BudgetProvider>(context, listen: false)
@@ -181,10 +183,10 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
           autoCreateWithAi: _autoCreateWithAi,
         );
 
-    setState(() => _isLoading = false);
+    if (!mounted) return;
 
     if (success) {
-      Navigator.pop(context, true);
+      closeForm(true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(localizations.budgetUpdatedSuccessfully)),
       );
@@ -206,10 +208,13 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
     final scheme = Theme.of(context).colorScheme;
     final belowSpent = _categoriesBelowSpent;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(localizations.editBudget),
         leading: IconButton(
+          tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.pop(context),
         ),
@@ -218,14 +223,14 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
             padding: const EdgeInsets.only(right: 12),
             child: Center(
               child: GestureDetector(
-                onTap: _isLoading ? null : _saveBudget,
+                onTap: isSaving ? null : () => guardSave(_saveBudget),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                   decoration: BoxDecoration(
-                    color: _isLoading ? scheme.outline : scheme.primary,
+                    color: isSaving ? scheme.outline : scheme.primary,
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: _isLoading
+                  child: isSaving
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -348,28 +353,6 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
               ],
             ),
             const SizedBox(height: 8),
-
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: scheme.tertiaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, color: scheme.tertiary, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      localizations.editingCategoriesRecalculateAlert,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onTertiaryContainer),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 12),
 
             if (_categoryBudgets.isEmpty)
               Container(
@@ -504,6 +487,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
             ],
           ],
         ),
+      ),
       ),
     );
   }
@@ -641,6 +625,8 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
 
   Widget _buildCategoryBudgetRow(CategoryBudget catBudget, int index, {required bool isFirst}) {
     final scheme = Theme.of(context).colorScheme;
+    final localizations = AppLocalizations.of(context);
+    final name = catBudget.labelIn(localizations.locale.languageCode);
     return Container(
       decoration: BoxDecoration(
         border: isFirst ? null : Border(top: BorderSide(color: scheme.outlineVariant)),
@@ -666,7 +652,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    catBudget.labelIn(AppLocalizations.of(context).locale.languageCode),
+                    name,
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -680,10 +666,12 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
               ),
             ),
             IconButton(
+              tooltip: localizations.editNamed(name),
               icon: Icon(Icons.edit_rounded, size: 18, color: scheme.primary),
               onPressed: () => _editCategoryBudget(index),
             ),
             IconButton(
+              tooltip: localizations.deleteNamed(name),
               icon: Icon(Icons.delete_rounded, size: 20, color: scheme.error),
               onPressed: () => _removeCategoryBudget(index),
             ),
@@ -697,6 +685,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
 /// Bottom sheet for adding or editing a single category cap.
 class _CategoryCapSheet extends StatefulWidget {
   final String title;
+  final Currency currency;
   final CategoriesLoader loadCategories;
   final CategoryBudget? initialCategory;
   final String? Function(CategoryBudget candidate) validateDuplicate;
@@ -704,6 +693,7 @@ class _CategoryCapSheet extends StatefulWidget {
 
   const _CategoryCapSheet({
     required this.title,
+    required this.currency,
     required this.loadCategories,
     this.initialCategory,
     required this.validateDuplicate,
@@ -732,7 +722,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   void initState() {
     super.initState();
     if (widget.initialCategory != null) {
-      _amountController.text = widget.initialCategory!.allocatedAmount.toString();
+      _amountController.text = formatStoredAmount(widget.initialCategory!.allocatedAmount, widget.currency);
     }
     _loadCategories();
   }
@@ -911,8 +901,8 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
             controller: _amountController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              hintText: '0.00',
-              prefixIcon: const Icon(Icons.attach_money_rounded),
+              hintText: formatMoneyNumber(0, widget.currency),
+              prefixIcon: CurrencySign(widget.currency),
               errorText: _amountError,
             ),
             onChanged: (_) {

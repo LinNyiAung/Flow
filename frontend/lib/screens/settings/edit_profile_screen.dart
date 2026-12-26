@@ -4,6 +4,8 @@ import '../../providers/auth_provider.dart';
 import '../../providers/family_provider.dart';
 
 import '../../services/localization_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/save_guard.dart';
 
 class EditProfileScreen extends StatefulWidget {
   @override
@@ -77,27 +79,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<bool> _onWillPop() async {
     if (!_hasChanges) return true;
-    final localizations = AppLocalizations.of(context);
-
-    return await showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text(localizations.discardChanges, style: const TextStyle(fontWeight: FontWeight.bold)),
-            content: Text(localizations.discardChangesAlert),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(localizations.keepEditing),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-                child: Text(localizations.discard),
-              ),
-            ],
-          ),
-        ) ??
-        false;
+    return confirmDiscardChanges(context);
   }
 
   @override
@@ -120,6 +102,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         appBar: AppBar(
           title: Text(localizations.editProfile),
           leading: IconButton(
+            tooltip: localizations.goBack,
             icon: const Icon(Icons.arrow_back_rounded),
             onPressed: () async {
               if (await _onWillPop() && context.mounted) {
@@ -406,6 +389,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 prefixIcon: const Icon(Icons.lock_outline_rounded),
                 errorText: passwordError,
                 suffixIcon: IconButton(
+                  tooltip: obscure ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded),
                   onPressed: () => setDialogState(() => obscure = !obscure),
                 ),
@@ -430,7 +414,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               }
               Navigator.pop(context, passwordController.text);
             },
-            style: FilledButton.styleFrom(backgroundColor: scheme.error),
+            style: AppTheme.errorButton(scheme),
             child: Text(localizations.deleteAccount),
           ),
         ],

@@ -18,16 +18,27 @@ typedef FamilySpendingLoader = Future<FamilySpendingOverview> Function(DateTime 
 typedef PersonSpendingLoader = Future<FamilyPersonSpending> Function(DateTime month,
     {String? memberId, Currency? currency});
 
+/// How many percent more (or, below 0, less) than [previous]; null when there
+/// was nothing before.
+int? _changePercent(double amount, double previous) =>
+    previous == 0 ? null : ((amount - previous) / previous * 100).round();
+
 /// "▲ 40%", "▼ 10%" or "0%" against [previous]; [AppLocalizations.familySpendingNew]
 /// when there was nothing before; null when there is nothing either month.
 String? spendingChange(AppLocalizations l, double amount, double previous) {
   if (amount == 0 && previous == 0) return null;
-  if (previous == 0) return l.familySpendingNew;
-  final percent = ((amount - previous) / previous * 100).round();
+  final percent = _changePercent(amount, previous);
+  if (percent == null) return l.familySpendingNew;
   if (percent > 0) return '▲ $percent%';
   if (percent < 0) return '▼ ${-percent}%';
   return '0%';
 }
+
+/// [spendingChange] in words, naming the month before [month] ("▲ 40% vs Oct").
+String? spendingComparison(AppLocalizations l, DateTime month, double amount, double previous) =>
+    amount == 0 && previous == 0
+        ? null
+        : l.familySpendingAgainst(_changePercent(amount, previous), DateTime(month.year, month.month - 1));
 
 /// The Family spending screen (side drawer, family members only): one calendar
 /// month of the family book, how much was spent on each person (Whole family
@@ -170,6 +181,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
     return Row(
       children: [
         IconButton(
+          tooltip: l.previousMonth,
           key: const Key('family-spending-prev'),
           icon: const Icon(Icons.chevron_left_rounded),
           onPressed: _canGoBack && !_loading ? () => _go(-1) : null,
@@ -183,6 +195,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
           ),
         ),
         IconButton(
+          tooltip: l.nextMonth,
           key: const Key('family-spending-next'),
           icon: const Icon(Icons.chevron_right_rounded),
           onPressed: _canGoForward && !_loading ? () => _go(1) : null,
@@ -229,13 +242,11 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
         ),
       ];
     }
-    final change = spendingChange(l, data.total, data.previousTotal);
-    final previous = DateTime(data.month.year, data.month.month - 1);
     return [
       HeroCard(
         label: l.familySpendingTotal,
         value: formatMoney(data.total, data.currency),
-        supporting: change == null ? null : '$change ${l.familySpendingVsLast(l.formatShortMonth(previous))}',
+        supporting: spendingComparison(l, data.month, data.total, data.previousTotal),
       ),
       const SizedBox(height: 16),
       if (data.rows.isEmpty)

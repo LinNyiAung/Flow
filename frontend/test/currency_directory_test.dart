@@ -106,4 +106,12 @@ void main() {
     expect(n.categoryId, 'c1');
     expect(n.getCurrencySymbol(), 'Ks');
   });
+
+  test('a person with no default currency starts in kyat, as on the server', () {
+    final json = {'id': 'u', 'name': 'Su', 'email': 'su@example.com', 'created_at': '2026-12-26T00:00:00Z'};
+    expect(User.fromJson(json).defaultCurrency, Currency.mmk);
+    expect(User.fromJson({...json, 'default_currency': 'usd'}).defaultCurrency, Currency.usd);
+    expect(User(id: 'u', name: 'Su', email: 'su@example.com', createdAt: DateTime(2026)).defaultCurrency,
+        Currency.mmk);
+  });
 }

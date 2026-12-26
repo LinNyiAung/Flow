@@ -274,9 +274,12 @@ class _NotificationSettingsScreenState
                               ],
                             ),
                           ),
-                          Switch(
-                            value: _notificationsEnabled,
-                            onChanged: _toggleNotifications,
+                          Semantics(
+                            label: localizations.pushNotifications,
+                            child: Switch(
+                              value: _notificationsEnabled,
+                              onChanged: _toggleNotifications,
+                            ),
                           ),
                         ],
                       ),
@@ -360,7 +363,7 @@ class _NotificationSettingsScreenState
                         icon: Icons.star_rounded,
                         color: AppTheme.starFor(context),
                         title: localizations.milestoneReached,
-                        description: localizations.thousandSavedTowardsGoal,
+                        description: localizations.milestoneAmounts,
                         value: _preferences!.goalMilestone,
                       ),
                       _NotificationToggleInfo(
@@ -605,10 +608,13 @@ class _NotificationSettingsScreenState
             ),
           ),
           const SizedBox(width: 8),
-          Switch(
-            value: notif.value,
-            onChanged: (value) => _updatePreference(notif.key, value),
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          Semantics(
+            label: notif.title,
+            child: Switch(
+              value: notif.value,
+              onChanged: (value) => _updatePreference(notif.key, value),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
           ),
         ],
       ),

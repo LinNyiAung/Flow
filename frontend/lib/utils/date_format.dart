@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import 'package:frontend/utils/date_locale.dart';
 
 /// The app's one set of user-visible date formats. Month names follow the
-/// app's language (Myanmar month names in Myanmar, via [dateLocaleOf]).
+/// app's language (Myanmar month names in Myanmar, via [dateLocaleOf]). In
+/// Myanmar a month is always written in full: its short names ("နို", "ဒီ")
+/// are words of their own.
 ///
 /// Only for dates people read. Dates sent to the server keep their own
 /// fixed formats, and relative times ("10m ago") stay as they are.
@@ -13,16 +15,36 @@ import 'package:frontend/utils/date_locale.dart';
 class AppDates {
   AppDates._();
 
+  static String _month(String? locale) => (locale ?? '').startsWith('my') ? 'MMMM' : 'MMM';
+
+  /// "Nov".
+  static String monthIn(DateTime date, {String? locale}) => DateFormat(_month(locale), locale).format(date);
+
+  /// "Nov 2026".
+  static String monthYearIn(DateTime date, {String? locale}) => DateFormat('${_month(locale)} y', locale).format(date);
+
+  /// "10 Nov", whatever the year.
+  static String dayMonthIn(DateTime date, {String? locale}) => DateFormat('d ${_month(locale)}', locale).format(date);
+
+  /// "Tue, 10 Nov".
+  static String weekdayIn(DateTime date, {String? locale}) =>
+      DateFormat('EEE, d ${_month(locale)}', locale).format(date);
+
+  /// "10 Nov, 7:57 AM".
+  static String dayTimeIn(DateTime date, {String? locale}) =>
+      '${dayMonthIn(date, locale: locale)}, ${DateFormat('h:mm a', locale).format(date)}';
+
   /// "10 Nov"; "10 Nov 2025" when [date] isn't in [now]'s year.
   static String compactDayIn(DateTime date, {String? locale, DateTime? now}) {
     final current = now ?? DateTime.now();
     return date.year == current.year
-        ? DateFormat('d MMM', locale).format(date)
+        ? dayMonthIn(date, locale: locale)
         : fullIn(date, locale: locale);
   }
 
   /// "10 Nov 2026".
-  static String fullIn(DateTime date, {String? locale}) => DateFormat('d MMM y', locale).format(date);
+  static String fullIn(DateTime date, {String? locale}) =>
+      DateFormat('d ${_month(locale)} y', locale).format(date);
 
   /// "10 Nov 2026, 7:57 AM".
   static String dateTimeIn(DateTime date, {String? locale}) =>
@@ -31,7 +53,7 @@ class AppDates {
   /// "1 Nov – 30 Nov 2026"; both years when they differ
   /// ("20 Dec 2025 – 19 Jan 2026").
   static String rangeIn(DateTime start, DateTime end, {String? locale}) {
-    final from = start.year == end.year ? DateFormat('d MMM', locale).format(start) : fullIn(start, locale: locale);
+    final from = start.year == end.year ? dayMonthIn(start, locale: locale) : fullIn(start, locale: locale);
     return '$from – ${fullIn(end, locale: locale)}';
   }
 

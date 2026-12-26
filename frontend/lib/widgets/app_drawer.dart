@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/android_download_link.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/plan_badge.dart';
@@ -340,7 +341,7 @@ class AppDrawer extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: scheme.error),
+              style: AppTheme.errorButton(scheme),
               onPressed: () async {
                 Navigator.pop(sheetContext);
                 await authProvider.logout();

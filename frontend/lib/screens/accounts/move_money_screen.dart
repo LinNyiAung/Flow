@@ -10,13 +10,16 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// Moves money between two of the person's accounts, or between one of them
 /// and the family wallet: from and to, an amount, a date (today) and a note.
 /// Pops `true` once the money moved (the caller refreshes its book and says
-/// so); a refusal shows on the screen in the server's own words.
+/// so); a refusal shows on the screen in the server's own words. More than the
+/// from-side holds is allowed, after a question.
 ///
 /// * From and to are the person's non-archived accounts, plus "Family wallet"
 ///   for a member of a family (not while the family is read-only). From also
@@ -34,6 +37,7 @@ class MoveMoneyScreen extends StatefulWidget {
   static const Key noteKey = ValueKey('move-note');
   static const Key dateKey = ValueKey('move-date');
   static const Key submitKey = ValueKey('move-submit');
+  static const Key moveAnywayKey = ValueKey('move-anyway');
 
   /// The accounts the from-side offers: the non-archived ones, then the
   /// archived ones (marked), then the family wallet when [wallet].
@@ -65,13 +69,12 @@ class MoveMoneyScreen extends StatefulWidget {
   State<MoveMoneyScreen> createState() => _MoveMoneyScreenState();
 }
 
-class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
+class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
   final _amount = TextEditingController();
   final _note = TextEditingController();
   String? _fromId;
   String? _toId;
   DateTime _date = DateTime.now();
-  bool _busy = false;
   String? _error;
 
   @override
@@ -181,18 +184,54 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     if (picked != null && mounted) setState(() => _date = picked);
   }
 
+  /// The name and the balance of the side the money leaves, when [amount] is
+  /// more than it holds; null when it is not (or the balance isn't known).
+  (String, double)? _heldBelow(AccountProvider provider, AppLocalizations l, double amount, Currency currency) {
+    String? name;
+    double? held;
+    if (_fromId == familyWalletId) {
+      name = l.accountFamilyWallet;
+      // No wallet in the currency yet: it holds nothing.
+      held = provider.familyWallet?.where((w) => w.currency == currency.code).firstOrNull?.balance ?? 0;
+    } else {
+      final account = _fromId == null ? null : provider.byId(_fromId!);
+      name = account?.name;
+      held = account?.balance;
+    }
+    if (name == null || held == null || !isOverCap(amount, held, currency)) return null;
+    return (name, held);
+  }
+
+  /// Moving more than there is is allowed; the person is only told first.
+  Future<bool> _confirmBelowZero(AppLocalizations l, String name, String held) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        content: Text(l.moveMoreThanHeld(name, held)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l.dialogCancel)),
+          FilledButton(
+            key: MoveMoneyScreen.moveAnywayKey,
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l.transferMoveButton),
+          ),
+        ],
+      ),
+    );
+    return go ?? false;
+  }
+
   Future<void> _submit() async {
     final provider = context.read<AccountProvider>();
     final amount = _parsedAmount;
     final from = _fromId;
     final to = _toId;
-    if (amount == null || from == null || to == null || _busy) return;
+    if (amount == null || from == null || to == null) return;
     final l = AppLocalizations.of(context);
     final currency = _currency(provider);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
+    final short = currency == null ? null : _heldBelow(provider, l, amount, currency);
+    if (short != null && !await _confirmBelowZero(l, short.$1, formatMoney(short.$2, currency!))) return;
     try {
       await ApiService.createMove(
         fromAccountId: from,
@@ -202,18 +241,12 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
         description: _note.text,
       );
       await provider.load();
-      if (mounted) Navigator.pop(context, true);
+      closeForm(true);
     } catch (e) {
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
-      if (e is ApiException && e.reported) {
-        setState(() => _busy = false);
-        return;
-      }
-      setState(() {
-        _busy = false;
-        _error = moveErrorMessage(l, e);
-      });
+      if (e is ApiException && e.reported) return;
+      setState(() => _error = moveErrorMessage(l, e));
     }
   }
 
@@ -224,9 +257,11 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     final provider = context.watch<AccountProvider>();
     final currency = _currency(provider);
     final decimals = currency?.decimals ?? 2;
-    final canSubmit = !_busy && _parsedAmount != null && _fromId != null && _toId != null;
+    final canSubmit = !isSaving && _parsedAmount != null && _fromId != null && _toId != null;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(title: Text(l.transferTitle)),
       body: SafeArea(
         // Nothing to move between: no active account, and no family wallet to
@@ -271,7 +306,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                     const SizedBox(height: 12),
                     InkWell(
                       key: MoveMoneyScreen.dateKey,
-                      onTap: _busy ? null : _pickDate,
+                      onTap: _pickDate,
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -330,14 +365,15 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                     const SizedBox(height: 16),
                     FilledButton(
                       key: MoveMoneyScreen.submitKey,
-                      onPressed: canSubmit ? _submit : null,
-                      child: _busy
+                      onPressed: canSubmit ? () => guardSave(_submit) : null,
+                      child: showsSpinner
                           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                           : Text(l.transferMoveButton, textAlign: TextAlign.center),
                     ),
                   ],
                 ),
               ),
+      ),
       ),
     );
   }
@@ -357,7 +393,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     }
     return InkWell(
       key: key,
-      onTap: _busy ? null : onTap,
+      onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

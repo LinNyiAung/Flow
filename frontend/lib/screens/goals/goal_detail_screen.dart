@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -6,10 +8,13 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 import '../../models/goal.dart';
@@ -37,7 +42,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
   final _contributionController = TextEditingController();
   final _historyKey = GlobalKey<GoalHistorySectionState>();
   bool _isLoading = false;
-  bool _isContributionLoading = false; // NEW: Separate loading state for contribution dialog
+  bool _isContributionLoading = false; // The Manage funds sheet's own save state
   late Goal _currentGoal;
 
   @override
@@ -62,36 +67,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     }
   }
 
-  Future<void> _contributeToGoal(bool isAdd) async {
+  /// Adds to or takes [amount] from the goal, then closes [sheet], whether it
+  /// worked or was refused.
+  Future<void> _contributeToGoal(double amount, bool isAdd, ModalRoute<Object?>? sheet) async {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    if (_contributionController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(localizations.validationAmountRequired),
-          backgroundColor: scheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    final amount = double.tryParse(_contributionController.text);
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(localizations.pleaseEnterAValidAmount),
-          backgroundColor: scheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    setState(() {
-      _isContributionLoading = true; // NEW: Set contribution loading state
-    });
-
     final goalProvider = Provider.of<GoalProvider>(context, listen: false);
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
@@ -101,15 +81,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     );
 
     if (!mounted) return;
-    setState(() {
-      _isContributionLoading = false; // NEW: Reset contribution loading state
-    });
-
     if (success) {
       await transactionProvider.fetchBalance();
       _contributionController.clear();
       if (!mounted) return;
-      Navigator.pop(context); // Close sheet
+      closeRoute(sheet);
       _historyKey.currentState?.reload(); // The new entry, alongside the new amount
       await _refreshGoalData(); // Refresh the goal data
       if (!mounted) return;
@@ -122,15 +98,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       );
     } else {
       if (!mounted) return;
-      Navigator.pop(context); // Close sheet
+      closeRoute(sheet);
       // Skipped when the app already said it (a Family-mode no_family).
       if (goalProvider.errorReported) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(goalProvider.error ?? localizations.operationFailed),
-          backgroundColor: scheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+        errorSnackBar(scheme, goalProvider.error ?? localizations.operationFailed),
       );
     }
   }
@@ -150,6 +122,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     _isContributionLoading = false;
     _contributionController.clear();
     bool isAddMode = canAdd;
+    String? amountError;
 
     showAppBottomSheet(
       context: context,
@@ -162,9 +135,16 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
               : 0.0;
 
           Future<void> submit() async {
+            if (_isContributionLoading) return;
+            final typed = _contributionController.text.trim();
+            final amount = double.tryParse(typed);
+            if (amount == null || amount <= 0) {
+              setSheetState(() => amountError =
+                  typed.isEmpty ? localizations.validationAmountRequired : localizations.pleaseEnterAValidAmount);
+              return;
+            }
             setSheetState(() => _isContributionLoading = true);
-            await _contributeToGoal(isAddMode);
-            if (mounted) setSheetState(() => _isContributionLoading = false);
+            await _contributeToGoal(amount, isAddMode, ModalRoute.of(sheetContext));
           }
 
           // Mockup's segmented control tracks/thumbs use `--seg-track` /
@@ -178,12 +158,14 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           final segThumbColor = isDark ? scheme.outlineVariant : Colors.white;
 
           // Quick-amount presets, mirroring the mockup's `fundQuick` chips.
-          // The base amount is mode-aware: Add is capped by what's
-          // available to move, Withdraw by what the goal currently holds.
-          final quickBase = isAddMode ? availableBalance : _currentGoal.currentAmount;
+          // Add: shares of what the goal still needs, never more than what is
+          // available to move. Withdraw: of what the goal currently holds.
+          final stillNeeded = _currentGoal.targetAmount - _currentGoal.currentAmount;
 
           // Scrollable so the open keyboard can't push it into an overflow.
-          return SingleChildScrollView(
+          return FormGuard(
+            saving: _isContributionLoading,
+            child: SingleChildScrollView(
             child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -217,7 +199,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: isAddMode ? scheme.primary : scheme.onSurfaceVariant,
+                                color: isAddMode ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
                               ),
                             ),
                           ),
@@ -267,24 +249,37 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  errorText: amountError,
+                  errorMaxLines: 2,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
                   hintText: '0',
                   hintStyle: AppTheme.money(36, weight: FontWeight.w800, color: AppTheme.hintFor(context)),
                   prefixText: '${_currentGoal.currency.symbol} ',
                   prefixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 ),
+                onChanged: (_) {
+                  if (amountError != null) setSheetState(() => amountError = null);
+                },
               ),
               const SizedBox(height: 16),
               Row(
                 children: [0.25, 0.5, 1.0].map((frac) {
-                  final amount = quickBase * frac;
+                  final amount = isAddMode
+                      ? math.min(stillNeeded * frac, availableBalance)
+                      : _currentGoal.currentAmount * frac;
+                  final text = formatAmountWithin(math.max(amount, 0), _currentGoal.currency);
                   final label = frac == 1.0 ? '100%' : '${(frac * 100).round()}%';
-                  final enabled = !_isContributionLoading && quickBase > 0;
+                  final enabled = !_isContributionLoading && double.parse(text) > 0;
                   return Expanded(
                     child: Padding(
                       padding: EdgeInsets.only(right: frac == 1.0 ? 0 : 8),
                       child: OutlinedButton(
                         onPressed: enabled
-                            ? () => setSheetState(() => _contributionController.text = amount.toStringAsFixed(2))
+                            ? () => setSheetState(() {
+                                  _contributionController.text = text;
+                                  amountError = null;
+                                })
                             : null,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: scheme.onSurface,
@@ -303,9 +298,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _isContributionLoading ? null : submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isAddMode ? scheme.primary : scheme.error,
-                  ),
+                  style: isAddMode ? null : AppTheme.errorButton(scheme),
                   child: _isContributionLoading
                       ? const SizedBox(
                           height: 20,
@@ -325,6 +318,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
               ),
             ],
             ),
+            ),
           );
         },
       ),
@@ -333,9 +327,13 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
 
   void _showEditDialog() {
     final nameController = TextEditingController(text: _currentGoal.name);
-    final targetAmountController = TextEditingController(text: _currentGoal.targetAmount.toString());
+    final targetAmountController = TextEditingController(
+      text: formatStoredAmount(_currentGoal.targetAmount, _currentGoal.currency),
+    );
     DateTime? targetDate = _currentGoal.targetDate;
     GoalType selectedGoalType = _currentGoal.goalType;
+    String? nameError;
+    String? amountError;
     final localizations = AppLocalizations.of(context);
 
     // Matches the app's bottom-sheet convention used everywhere else on this
@@ -358,7 +356,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   decoration: InputDecoration(
                     labelText: localizations.goalName,
                     prefixIcon: const Icon(Icons.label_rounded),
+                    errorText: nameError,
                   ),
+                  onChanged: (_) {
+                    if (nameError != null) setDialogState(() => nameError = null);
+                  },
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<GoalType>(
@@ -409,8 +411,12 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   keyboardType: TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: localizations.targetAmount,
-                    prefixIcon: const Icon(Icons.attach_money_rounded),
+                    prefixIcon: CurrencySign(_currentGoal.currency),
+                    errorText: amountError,
                   ),
+                  onChanged: (_) {
+                    if (amountError != null) setDialogState(() => amountError = null);
+                  },
                 ),
                 const SizedBox(height: 16),
                 InkWell(
@@ -468,26 +474,15 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: () async {
-                      if (nameController.text.trim().isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(localizations.enterAGoalName),
-                            backgroundColor: Theme.of(context).colorScheme.error,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                        return;
-                      }
-
-                      final targetAmount = double.tryParse(targetAmountController.text);
-                      if (targetAmount == null || targetAmount <= 0) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(localizations.pleaseEnterAValidAmount),
-                            backgroundColor: Theme.of(context).colorScheme.error,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                      // A second tap while the sheet is closing.
+                      if (!(ModalRoute.of(sheetContext)?.isCurrent ?? false)) return;
+                      final targetAmount = double.tryParse(targetAmountController.text.trim());
+                      final validAmount = targetAmount != null && targetAmount > 0;
+                      if (nameController.text.trim().isEmpty || !validAmount) {
+                        setDialogState(() {
+                          nameError = nameController.text.trim().isEmpty ? localizations.enterAGoalName : null;
+                          amountError = validAmount ? null : localizations.pleaseEnterAValidAmount;
+                        });
                         return;
                       }
 
@@ -522,11 +517,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                       } else if (!goalProvider.errorReported) {
                         // (Not when the app already said it: a Family-mode no_family.)
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(goalProvider.error ?? localizations.failedToUpdateGoal),
-                            backgroundColor: Theme.of(context).colorScheme.error,
-                            behavior: SnackBarBehavior.floating,
-                          ),
+                          errorSnackBar(Theme.of(context).colorScheme, goalProvider.error ?? localizations.failedToUpdateGoal),
                         );
                       }
                     },
@@ -587,7 +578,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                       _deleteGoal(dialogContext);
                       // Don't reset loading state here as we're navigating away
                     },
-              style: ElevatedButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
+              style: AppTheme.errorButton(Theme.of(context).colorScheme),
               child: isDeleteLoading
                   ? const SizedBox(
                       height: 16,
@@ -619,11 +610,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       if (!mounted) return;
       if (goalProvider.errorReported) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(goalProvider.error ?? localizations.failedToDeleteGoal),
-          backgroundColor: Theme.of(context).colorScheme.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+        errorSnackBar(Theme.of(context).colorScheme, goalProvider.error ?? localizations.failedToDeleteGoal),
       );
     }
   }
@@ -652,6 +639,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       appBar: AppBar(
         title: Text(localizations.goalDetails),
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context, true),
         ),
@@ -659,11 +647,12 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           // Family book: admins edit and delete (nobody while read-only).
           if (canManage)
             IconButton(
+              tooltip: localizations.editGoal,
               icon: Icon(Icons.edit_rounded, color: scheme.onSurfaceVariant),
               onPressed: _showEditDialog,
             ),
           if (canManage)
-            IconButton(icon: Icon(Icons.delete_rounded, color: scheme.error), onPressed: _showDeleteDialog),
+            IconButton(tooltip: localizations.deleteGoal, icon: Icon(Icons.delete_rounded, color: scheme.error), onPressed: _showDeleteDialog),
         ],
       ),
       body: SingleChildScrollView(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -13,6 +14,7 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// One leg of a move (between two of the person's accounts, or with the family
@@ -22,7 +24,7 @@ import 'package:provider/provider.dart';
 /// which removes both legs; the screen then closes with [undoneResult]. A
 /// family bill's payment (`family_payment`) is undone by deleting the bill.
 class MoveDetailView extends StatefulWidget {
-  const MoveDetailView({super.key, required this.transaction, this.siblings = const []});
+  const MoveDetailView({super.key, required this.transaction, this.siblings = const [], this.book});
 
   static const Key undoKey = ValueKey('move-undo');
   static const Key undoConfirmKey = ValueKey('move-undo-confirm');
@@ -35,12 +37,14 @@ class MoveDetailView extends StatefulWidget {
   final Transaction transaction;
   final List<Transaction> siblings;
 
+  /// The leg's book when it may not be the app's current one; null: that one.
+  final BookMode? book;
+
   @override
   State<MoveDetailView> createState() => _MoveDetailViewState();
 }
 
-class _MoveDetailViewState extends State<MoveDetailView> {
-  bool _busy = false;
+class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
   String? _error;
 
   Future<void> _confirmUndo() async {
@@ -60,30 +64,23 @@ class _MoveDetailViewState extends State<MoveDetailView> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _undo();
+    await guardSave(_undo);
   }
 
   Future<void> _undo() async {
     final l = AppLocalizations.of(context);
     final transactions = Provider.of<TransactionProvider>(context, listen: false);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       await transactions.undoMove(widget.transaction.moveId!, context: context);
       if (mounted) Provider.of<AccountProvider?>(context, listen: false)?.load();
-      if (!mounted) return;
-      Navigator.pop(context, MoveDetailView.undoneResult);
+      closeForm(MoveDetailView.undoneResult);
     } catch (e) {
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
       if (e is ApiException && e.reported) return;
       final message = moveErrorMessage(l, e);
-      setState(() {
-        _busy = false;
-        _error = message;
-      });
+      setState(() => _error = message);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
   }
@@ -93,7 +90,7 @@ class _MoveDetailViewState extends State<MoveDetailView> {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final t = widget.transaction;
-    final familyBook = showsFamilyBook(context);
+    final familyBook = widget.book == null ? showsFamilyBook(context) : widget.book == BookMode.family;
     final family = Provider.of<FamilyProvider?>(context);
     final mine = madeMove(t, familyBook: familyBook, family: family);
     final payment = t.moveKind == 'family_payment';
@@ -110,9 +107,11 @@ class _MoveDetailViewState extends State<MoveDetailView> {
     final isInflow = t.type == TransactionType.inflow;
     final addedBy = t.addedBy;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+        leading: IconButton(tooltip: l.goBack, icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
         titleSpacing: 0,
         title: AppBarTitle(l.transferTitle, style: const TextStyle(fontSize: 18)),
       ),
@@ -214,8 +213,8 @@ class _MoveDetailViewState extends State<MoveDetailView> {
                     side: BorderSide(color: scheme.error),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   ),
-                  onPressed: _busy ? null : _confirmUndo,
-                  icon: _busy
+                  onPressed: isSaving ? null : _confirmUndo,
+                  icon: isSaving
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.undo_rounded),
                   label: Text(l.undoTransfer, textAlign: TextAlign.center),
@@ -225,6 +224,7 @@ class _MoveDetailViewState extends State<MoveDetailView> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

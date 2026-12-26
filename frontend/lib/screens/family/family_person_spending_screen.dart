@@ -9,6 +9,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/widgets/bar_labels.dart';
 import 'package:frontend/widgets/hero_card.dart';
 
 /// One person's month on the Family spending screen ([memberId] null: Whole
@@ -109,13 +110,11 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
       ];
     }
     if (data == null) return const [];
-    final change = spendingChange(l, data.amount, data.previousAmount);
-    final previous = DateTime(data.month.year, data.month.month - 1);
     return [
       HeroCard(
         label: '${_name(l)} · ${l.formatMonthYear(data.month)}',
         value: formatMoney(data.amount, data.currency),
-        supporting: change == null ? null : '$change ${l.familySpendingVsLast(l.formatShortMonth(previous))}',
+        supporting: spendingComparison(l, data.month, data.amount, data.previousAmount),
       ),
       if (data.addedBy.isNotEmpty) ...[
         const SizedBox(height: 8),
@@ -179,10 +178,12 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
 
   Widget _trend(AppLocalizations l, FamilyPersonSpending data) {
     final scheme = Theme.of(context).colorScheme;
+    final months = BarLabels(context, [for (final t in data.trend) l.formatShortMonth(t.month)], normalHeight: 28);
     final top = data.trend.fold<double>(0, (m, t) => t.amount > m ? t.amount : m);
     return SizedBox(
       height: 180,
-      child: BarChart(
+      child: LayoutBuilder(
+        builder: (context, constraints) => BarChart(
         swapAnimationDuration: Duration.zero,
         BarChartData(
           alignment: BarChartAlignment.spaceAround,
@@ -202,21 +203,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
             leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
             rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
             topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 28,
-                getTitlesWidget: (value, meta) {
-                  final i = value.toInt();
-                  if (i < 0 || i >= data.trend.length) return const SizedBox.shrink();
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(l.formatShortMonth(data.trend[i].month),
-                        style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant)),
-                  );
-                },
-              ),
-            ),
+            bottomTitles: months.titles(constraints.maxWidth),
           ),
           barGroups: [
             for (var i = 0; i < data.trend.length; i++)
@@ -230,6 +217,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
               ]),
           ],
         ),
+      ),
       ),
     );
   }

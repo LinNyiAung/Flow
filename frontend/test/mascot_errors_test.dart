@@ -222,7 +222,7 @@ void main() {
       final my = AppLocalizations(const Locale('my'));
       await _pump(tester, _suggestion(),
           lang: 'my', width: 360, budgets: _NoBudgets(suggestionError: 'Failed (500)'));
-      expect(find.widgetWithText(AppBarTitle, my.aiBudgetSuggestion), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == my.aiBudgetSuggestion), findsOneWidget);
     });
 
     for (final lang in ['en', 'my']) {

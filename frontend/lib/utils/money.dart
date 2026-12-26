@@ -68,6 +68,18 @@ NumberFormat _formatFor(Currency currency) {
   );
 }
 
+/// [amount] as text to send: the currency's decimals, no grouping, never more
+/// than [amount] ("87500" in kyat, "12.50" in dollars). For a share of what is
+/// there, which rounding up would overdraw.
+String formatAmountWithin(double amount, Currency currency) {
+  var scale = 1.0;
+  for (var i = 0; i < currency.decimals; i++) {
+    scale *= 10;
+  }
+  // The small addition is for binary fractions (0.29 * 100 is 28.999…).
+  return ((amount * scale + 1e-6).floorToDouble() / scale).toStringAsFixed(currency.decimals);
+}
+
 /// A stored [amount] as typed text: the currency's decimals at least, two at
 /// most, trailing zeros beyond the currency's decimals trimmed. Keeps the
 /// value as it was saved (an older build allowed cents on kyat).

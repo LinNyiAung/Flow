@@ -4,7 +4,9 @@ import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/family/family_ui.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// What the signed-in person may do to one member, from the family's rules
@@ -53,9 +55,8 @@ class FamilyMemberSheet extends StatefulWidget {
 
 enum _Step { actions, rename, remove }
 
-class _FamilyMemberSheetState extends State<FamilyMemberSheet> {
+class _FamilyMemberSheetState extends State<FamilyMemberSheet> with SaveGuard {
   _Step _step = _Step.actions;
-  bool _busy = false;
   String? _error;
   late final TextEditingController _name = TextEditingController(text: widget.member.displayName);
 
@@ -67,24 +68,17 @@ class _FamilyMemberSheetState extends State<FamilyMemberSheet> {
 
   /// Runs a change; closes the sheet when it worked (or the app already
   /// said why it didn't), otherwise shows the message here.
-  Future<void> _run(Future<String?> Function(FamilyProvider family) change) async {
-    final family = Provider.of<FamilyProvider>(context, listen: false);
-    final navigator = Navigator.of(context);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    final error = await change(family);
-    if (!mounted) return;
-    if (error == null || family.lastErrorReported) {
-      navigator.pop();
-      return;
-    }
-    setState(() {
-      _busy = false;
-      _error = error;
-    });
-  }
+  Future<void> _run(Future<String?> Function(FamilyProvider family) change) => guardSave(() async {
+        final family = Provider.of<FamilyProvider>(context, listen: false);
+        setState(() => _error = null);
+        final error = await change(family);
+        if (!mounted) return;
+        if (error == null || family.lastErrorReported) {
+          closeForm();
+          return;
+        }
+        setState(() => _error = error);
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -99,7 +93,9 @@ class _FamilyMemberSheetState extends State<FamilyMemberSheet> {
       _Step.remove => _remove(context, l, m),
     };
 
-    return Column(
+    return FormGuard(
+      saving: isSaving,
+      child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -113,12 +109,13 @@ class _FamilyMemberSheetState extends State<FamilyMemberSheet> {
           Text(_error!, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
         ],
       ],
+      ),
     );
   }
 
   List<Widget> _actions(BuildContext context, AppLocalizations l, FamilyProvider family, FamilyMember m) {
     final scheme = Theme.of(context).colorScheme;
-    final enabled = !_busy;
+    final enabled = !isSaving;
     return [
       if (FamilyMemberSheet.canRename(family, m))
         _ActionButton(
@@ -153,7 +150,7 @@ class _FamilyMemberSheetState extends State<FamilyMemberSheet> {
   }
 
   List<Widget> _rename(AppLocalizations l) {
-    bool canSave() => !_busy && _name.text.trim().isNotEmpty && _name.text.trim() != widget.member.displayName;
+    bool canSave() => !isSaving && _name.text.trim().isNotEmpty && _name.text.trim() != widget.member.displayName;
     return [
       TextField(
         key: FamilyMemberSheet.nameFieldKey,
@@ -185,13 +182,13 @@ class _FamilyMemberSheetState extends State<FamilyMemberSheet> {
       const SizedBox(height: 20),
       FilledButton(
         key: FamilyMemberSheet.removeConfirmKey,
-        style: FilledButton.styleFrom(backgroundColor: scheme.error),
-        onPressed: _busy ? null : () => _run((f) => f.removeMember(m.id)),
+        style: AppTheme.errorButton(scheme),
+        onPressed: isSaving ? null : () => _run((f) => f.removeMember(m.id)),
         child: Text(l.familyRemoveMember, textAlign: TextAlign.center),
       ),
       const SizedBox(height: 8),
       TextButton(
-        onPressed: _busy ? null : () => setState(() => _step = _Step.actions),
+        onPressed: isSaving ? null : () => setState(() => _step = _Step.actions),
         child: Text(l.dialogCancel),
       ),
     ];

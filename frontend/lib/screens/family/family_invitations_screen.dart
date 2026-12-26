@@ -8,6 +8,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/paused_feature.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// The family invitations the signed-in person received, each with Join and
@@ -23,7 +24,7 @@ class FamilyInvitationsScreen extends StatefulWidget {
   State<FamilyInvitationsScreen> createState() => _FamilyInvitationsScreenState();
 }
 
-class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> {
+class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> with SaveGuard {
   /// The invite being answered (its buttons show progress).
   String? _busy;
 
@@ -47,7 +48,6 @@ class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> {
       messenger.showSnackBar(SnackBar(content: Text(l.familyLeaveFirst)));
       return;
     }
-    final navigator = Navigator.of(context);
     setState(() => _busy = invite.id);
     final error = await family.acceptInvite(invite.id);
     if (!mounted) return;
@@ -59,7 +59,7 @@ class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> {
     messenger.showSnackBar(SnackBar(content: Text(l.familyJoined(invite.familyName ?? ''))));
     // Back to where the invitation was opened from (the family screen now
     // shows the family).
-    if (navigator.canPop()) navigator.pop();
+    if (Navigator.canPop(context)) closeForm();
   }
 
   Future<void> _decline(FamilyInvite invite) async {
@@ -84,7 +84,9 @@ class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> {
     final family = Provider.of<FamilyProvider>(context);
     final invites = family.myInvites;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(title: AppBarTitle(l.familyInvitationsTitle)),
       body: RefreshIndicator(
         onRefresh: family.loadMyInvites,
@@ -110,10 +112,11 @@ class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> {
                   invite: invites[i],
                   busy: _busy == invites[i].id,
                   enabled: _busy == null,
-                  onJoin: () => _join(invites[i]),
-                  onDecline: () => _decline(invites[i]),
+                  onJoin: () => guardSave(() => _join(invites[i])),
+                  onDecline: () => guardSave(() => _decline(invites[i])),
                 ),
               ),
+      ),
       ),
     );
   }

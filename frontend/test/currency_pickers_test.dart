@@ -245,17 +245,17 @@ void main() {
     });
 
     testWidgets('a default currency that is switched off is still listed first and selected', (tester) async {
-      // No signed-in user: the default is usd.
+      // No signed-in user: the default is mmk.
       await _useList([
-        _c('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 1),
-        _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 2, active: false),
+        _c('usd', '\$', 'US Dollar', 'အမေရိကန်ဒေါ်လာ', 2, 1),
+        _c('mmk', 'Ks', 'Myanmar Kyat', 'မြန်မာကျပ်', 0, 2, active: false),
         _c('thb', '฿', 'Thai Baht', 'ထိုင်းဘတ်', 2, 3),
       ]);
       await _pump(tester, CurrencySettingsScreen());
       final texts = tester.widgetList<Text>(find.textContaining(' (')).map((t) => t.data).toList();
-      expect(texts, ['US Dollar (USD)', 'Myanmar Kyat (MMK)', 'Thai Baht (THB)']);
+      expect(texts, ['Myanmar Kyat (MMK)', 'US Dollar (USD)', 'Thai Baht (THB)']);
       expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
-      final row = find.ancestor(of: find.text('US Dollar (USD)'), matching: find.byType(Row)).first;
+      final row = find.ancestor(of: find.text('Myanmar Kyat (MMK)'), matching: find.byType(Row)).first;
       expect(find.descendant(of: row, matching: find.byIcon(Icons.check_circle_rounded)), findsOneWidget);
     });
 

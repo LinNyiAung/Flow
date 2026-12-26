@@ -13,6 +13,7 @@ import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +35,7 @@ class _FakeTransactions extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) async {
     updates.add(amount ?? -1);
     return true;
@@ -61,6 +63,7 @@ class _RejectingTransactions extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) async =>
       false;
 }
@@ -85,6 +88,7 @@ class _SlowTransactions extends TransactionProvider {
     BuildContext? context,
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) {
     calls++;
     return pending.future;
@@ -191,7 +195,7 @@ void _expectBarFits(WidgetTester tester, String title, Finder firstAction, doubl
     expect(r.right, lessThanOrEqualTo(width));
     expect(r.bottom, lessThanOrEqualTo(bar.bottom));
   }
-  final titleFinder = _inBar(find.text(title));
+  final titleFinder = _inBar(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == title));
   if (titleFinder.evaluate().isNotEmpty) {
     expect(tester.getRect(titleFinder).right, lessThanOrEqualTo(tester.getRect(firstAction).left));
   }

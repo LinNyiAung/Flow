@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// The longest family or member name the server takes.
@@ -168,9 +170,8 @@ class FamilyNameSheet extends StatefulWidget {
   State<FamilyNameSheet> createState() => _FamilyNameSheetState();
 }
 
-class _FamilyNameSheetState extends State<FamilyNameSheet> {
+class _FamilyNameSheetState extends State<FamilyNameSheet> with SaveGuard {
   late final TextEditingController _controller = TextEditingController(text: widget.initial);
-  bool _busy = false;
   String? _error;
 
   @override
@@ -179,32 +180,27 @@ class _FamilyNameSheetState extends State<FamilyNameSheet> {
     super.dispose();
   }
 
-  bool get _canSave => !_busy && _controller.text.trim().isNotEmpty && _controller.text.trim() != widget.initial.trim();
+  bool get _canSave => !isSaving && _controller.text.trim().isNotEmpty && _controller.text.trim() != widget.initial.trim();
 
   Future<void> _save() async {
     final family = Provider.of<FamilyProvider>(context, listen: false);
-    final navigator = Navigator.of(context);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     final error = await widget.onSave(_controller.text.trim());
     if (!mounted) return;
     if (error == null || family.lastErrorReported) {
-      navigator.pop();
+      closeForm();
       return;
     }
-    setState(() {
-      _busy = false;
-      _error = error;
-    });
+    setState(() => _error = error);
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    return Column(
+    return FormGuard(
+      saving: isSaving,
+      child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -219,7 +215,7 @@ class _FamilyNameSheetState extends State<FamilyNameSheet> {
           decoration: InputDecoration(labelText: widget.label, hintText: widget.hint),
           onChanged: (_) => setState(() => _error = null),
           onSubmitted: (_) {
-            if (_canSave) _save();
+            if (_canSave) guardSave(_save);
           },
         ),
         if (_error != null) ...[
@@ -229,12 +225,13 @@ class _FamilyNameSheetState extends State<FamilyNameSheet> {
         const SizedBox(height: 20),
         FilledButton(
           key: widget.saveKey,
-          onPressed: _canSave ? _save : null,
-          child: _busy
+          onPressed: _canSave ? () => guardSave(_save) : null,
+          child: isSaving
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
               : Text(widget.saveLabel ?? l.save),
         ),
       ],
+      ),
     );
   }
 }
@@ -291,7 +288,7 @@ class FamilyConfirmSheet extends StatelessWidget {
           width: double.infinity,
           child: FilledButton(
             key: actionKey,
-            style: destructive ? FilledButton.styleFrom(backgroundColor: scheme.error) : null,
+            style: destructive ? AppTheme.errorButton(scheme) : null,
             onPressed: onConfirm,
             child: Text(actionLabel, textAlign: TextAlign.center),
           ),

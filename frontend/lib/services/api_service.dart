@@ -1412,7 +1412,9 @@ class ApiService {
     Currency? currency, // NEW
     List<String>? forWhom,
     String? accountId,
+    BookMode? bookOverride,
   }) async {
+    // [bookOverride]: as for createTransaction (an account's history).
     final Map<String, dynamic> updateData = {};
     // Family book: null keeps who it was for; [] makes it Whole family.
     if (forWhom != null) updateData['for_whom'] = forWhom;
@@ -1431,7 +1433,7 @@ class ApiService {
     }
     final response = await _client.put(
       Uri.parse('$baseUrl/api/transactions/$transactionId'),
-      headers: await _getHeaders(),
+      headers: await _getHeaders(book: bookOverride),
       body: jsonEncode(updateData),
     );
 
@@ -1442,10 +1444,10 @@ class ApiService {
     }
   }
 
-  static Future<void> deleteTransaction(String transactionId) async {
+  static Future<void> deleteTransaction(String transactionId, {BookMode? bookOverride}) async {
     final response = await _client.delete(
       Uri.parse('$baseUrl/api/transactions/$transactionId'),
-      headers: await _getHeaders(),
+      headers: await _getHeaders(book: bookOverride),
     );
 
     if (response.statusCode != 200) {
@@ -1821,8 +1823,9 @@ class ApiService {
   // ---------------------------------------------------------------------
 
   static Future<Map<String, dynamic>> _accountCall(
-      Future<http.Response> Function(Map<String, String> headers) send, String fallback) async {
-    final response = await send(await _getHeaders());
+      Future<http.Response> Function(Map<String, String> headers) send, String fallback,
+      {BookMode? bookOverride}) async {
+    final response = await send(await _getHeaders(book: bookOverride));
     if (response.statusCode >= 200 && response.statusCode < 300) {
       final decoded = jsonDecode(response.body);
       return decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
@@ -1920,8 +1923,9 @@ class ApiService {
     return [for (final item in (body['items'] as List? ?? const [])) Repeat.fromJson(Map<String, dynamic>.from(item as Map))];
   }
 
-  static Future<Repeat> getRepeat(String id) async => Repeat.fromJson(await _accountCall(
-      (h) => _client.get(Uri.parse('$baseUrl/api/repeats/$id'), headers: h), 'Failed to load the repeat'));
+  static Future<Repeat> getRepeat(String id, {BookMode? bookOverride}) async => Repeat.fromJson(await _accountCall(
+      (h) => _client.get(Uri.parse('$baseUrl/api/repeats/$id'), headers: h), 'Failed to load the repeat',
+      bookOverride: bookOverride));
 
   /// Changes a repeat; [fields] holds only the changed `RepeatUpdate` keys
   /// (`description: null` clears the note).

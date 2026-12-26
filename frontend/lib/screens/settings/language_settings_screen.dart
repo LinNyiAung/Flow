@@ -108,21 +108,6 @@ class _LanguageSettingsScreenState extends State<LanguageSettingsScreen> {
             ),
           ),
 
-          const SizedBox(height: 20),
-
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: scheme.outlineVariant,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Text(
-              localizations.languageRestartNotice,
-              style: isBurmese
-                  ? GoogleFonts.padauk(fontSize: 12, fontWeight: FontWeight.w400, color: scheme.onSurfaceVariant, height: 1.75)
-                  : TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.5),
-            ),
-          ),
         ],
       ),
     );

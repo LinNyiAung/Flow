@@ -195,6 +195,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
       appBar: AppBar(
         title: AppBarTitle(localizations.aiBudgetSuggestion),
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),
@@ -441,9 +442,9 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
                 localizations.duration,
                 AppDates.range(context, _suggestion!.startDate, _suggestion!.endDate),
               ),
-              _buildInfoRow(Icons.attach_money_rounded, localizations.currency, _suggestion!.currency.labelFor(Localizations.localeOf(context).languageCode)),
+              _buildInfoRow(Icons.payments_rounded, localizations.currency, _suggestion!.currency.labelFor(Localizations.localeOf(context).languageCode)),
               _buildInfoRow(
-                Icons.attach_money_rounded,
+                Icons.account_balance_wallet_rounded,
                 localizations.totalBudget,
                 formatMoney(_suggestion!.totalBudget, _suggestion!.currency),
               ),

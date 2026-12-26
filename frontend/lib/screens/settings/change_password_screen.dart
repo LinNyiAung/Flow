@@ -143,6 +143,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 hintText: localizations.enterCurrentPassword,
                 prefixIcon: const Icon(Icons.lock_rounded),
                 suffixIcon: IconButton(
+                  tooltip: _obscureCurrentPassword ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(_obscureCurrentPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                   onPressed: () {
                     setState(() {
@@ -174,6 +175,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 hintText: localizations.enterNewPassword,
                 prefixIcon: const Icon(Icons.lock_reset_rounded),
                 suffixIcon: IconButton(
+                  tooltip: _obscureNewPassword ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(_obscureNewPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                   onPressed: () {
                     setState(() {
@@ -225,6 +227,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 hintText: localizations.confirmYourNewPassword,
                 prefixIcon: const Icon(Icons.check_circle_outline_rounded),
                 suffixIcon: IconButton(
+                  tooltip: _obscureConfirmPassword ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(_obscureConfirmPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                   onPressed: () {
                     setState(() {

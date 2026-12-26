@@ -5,6 +5,7 @@ import '../../providers/auth_provider.dart';
 import '../../services/localization_service.dart';
 import '../../widgets/android_download_link.dart';
 import '../../widgets/app_logo.dart';
+import '../../widgets/error_snack_bar.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
 
@@ -97,6 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       labelText: localizations.passwordLabel,
                       prefixIcon: const Icon(Icons.lock_outline_rounded),
                       suffixIcon: IconButton(
+                        tooltip: _obscurePassword ? localizations.showPassword : localizations.hidePassword,
                         icon: Icon(
                           _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
                         ),
@@ -302,10 +304,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(error ?? localizations.verificationEmailResent),
-        backgroundColor: error == null ? null : scheme.error,
-      ),
+      error == null
+          ? SnackBar(content: Text(localizations.verificationEmailResent))
+          : errorSnackBar(scheme, error),
     );
   }
 

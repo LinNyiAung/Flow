@@ -143,7 +143,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: () => Navigator.pop(context),
-                  style: FilledButton.styleFrom(backgroundColor: scheme.tertiary),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: scheme.tertiary,
+                    foregroundColor: scheme.onTertiary,
+                  ),
                   child: Text(localizations.letsGo),
                 ),
               ),
@@ -183,6 +186,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   child: Row(
                     children: [
                       IconButton(
+                        tooltip: localizations.goBack,
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back_rounded),
                       ),

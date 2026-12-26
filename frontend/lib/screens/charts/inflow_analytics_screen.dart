@@ -17,6 +17,7 @@ import 'package:frontend/widgets/account_filter.dart';
 import 'package:frontend/widgets/account_narrowing.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/by_account_card.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/notification_bell.dart';
@@ -189,10 +190,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
       {
         final localizations = AppLocalizations.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${localizations.errorLoadingTransactions} ${e.toString()}'),
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
+          errorSnackBar(Theme.of(context).colorScheme, '${localizations.errorLoadingTransactions} ${e.toString()}'),
         );
       }
     }
@@ -282,6 +280,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
       appBar: AppBar(
         title: BookAppBarTitle(localizations.inflowAnalytics, routeName: '/inflow-analytics'),
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
@@ -336,7 +335,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
               else ...[
                 HeroCard(
                   label: '${localizations.moneyInLabel} ${_getPeriodLabel()}',
-                  value: formatMoney(totalIncome, _selectedCurrency ?? Currency.usd),
+                  value: formatMoney(totalIncome, _selectedCurrency ?? Currency.mmk),
                   stats: [
                     StatTile(
                       icon: Icons.receipt_long_rounded,
@@ -347,7 +346,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
                       icon: Icons.calculate_rounded,
                       label: localizations.avgPerEntry,
                       value:
-                          formatMoney(_filteredTransactions.isEmpty ? 0 : totalIncome / _filteredTransactions.length, _selectedCurrency ?? Currency.usd),
+                          formatMoney(_filteredTransactions.isEmpty ? 0 : totalIncome / _filteredTransactions.length, _selectedCurrency ?? Currency.mmk),
                     ),
                   ],
                 ),
@@ -374,7 +373,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
                   ByAccountCard(
                     title: localizations.accountReceivedInto,
                     rows: accountRows,
-                    currency: _selectedCurrency ?? Currency.usd,
+                    currency: _selectedCurrency ?? Currency.mmk,
                     color: AppTheme.accentFor(context),
                     spokenShare: localizations.accountShareOfIncome,
                     onSelected: chooseAccount,
@@ -395,7 +394,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
                             height: 220 + barLabels.height - barLabels.normalHeight,
                             child: LayoutBuilder(builder: (context, constraints) {
                               final leftTitles = moneyAxisTitles(
-                                  context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.usd);
+                                  context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.mmk);
                               final plotWidth = constraints.maxWidth - leftTitles.sideTitles.reservedSize;
                               return BarChart(
                                 // BarChartData is a plain object rebuilt fresh
@@ -426,7 +425,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
                                       context,
                                       chartWidth: constraints.maxWidth,
                                       values: timeSeriesData.values,
-                                      currency: _selectedCurrency ?? Currency.usd,
+                                      currency: _selectedCurrency ?? Currency.mmk,
                                       nameOf: (bar) => ChartBuckets.tooltipLabel(
                                           timeSeriesData.keys.elementAt(bar), _timeSeriesBucket,
                                           locale: dateLocaleOf(context)),
@@ -511,7 +510,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
           ),
         ],
       );
-      final figure = formatMoney(amount, _selectedCurrency ?? Currency.usd);
+      final figure = formatMoney(amount, _selectedCurrency ?? Currency.mmk);
       final figureStyle = AppTheme.money(14, weight: FontWeight.w700, color: scheme.onSurface);
       final share = Text(
         '${(pct * 100).toStringAsFixed(0)}%',
@@ -664,7 +663,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
   // of per-currency choice chips underneath the period selector.
   Widget _currencyFilterChip() {
     final scheme = Theme.of(context).colorScheme;
-    final currency = _selectedCurrency ?? Currency.usd;
+    final currency = _selectedCurrency ?? Currency.mmk;
     final label = '${currency.symbol} ${currency.displayCode}';
 
     return InkWell(

@@ -7,6 +7,7 @@ import 'package:frontend/providers/goal_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/goals/add_goal_screen.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -39,10 +40,9 @@ Future<void> _pump(WidgetTester tester, Locale locale) async {
     ),
   ));
   await tester.pumpAndSettle();
-  // The initial-contribution field (with the wallet icon).
-  final field = find.ancestor(
-      of: find.byIcon(Icons.account_balance_wallet_rounded), matching: find.byType(TextFormField));
-  await tester.enterText(field, '5');
+  // The initial contribution: the last amount box.
+  await tester.enterText(
+      find.ancestor(of: find.byType(CurrencySign), matching: find.byType(TextFormField)).last, '5');
   await tester.pumpAndSettle();
 }
 
@@ -58,11 +58,11 @@ void main() {
     await _pump(tester, const Locale('my'));
     final my = AppLocalizations(const Locale('my'));
     expect(find.textContaining('left after this goal'), findsNothing);
-    expect(find.text(my.leftAfterThisGoal(r'-$5.00')), findsOneWidget);
+    expect(find.text(my.leftAfterThisGoal('-Ks5')), findsOneWidget);
   });
 
   testWidgets('English keeps its wording', (tester) async {
     await _pump(tester, const Locale('en'));
-    expect(find.text(r'-$5.00 left after this goal'), findsOneWidget);
+    expect(find.text('-Ks5 left after this goal'), findsOneWidget);
   });
 }

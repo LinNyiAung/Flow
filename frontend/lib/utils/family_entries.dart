@@ -47,6 +47,9 @@ bool madeMove(Transaction t, {required bool familyBook, FamilyProvider? family})
   return me != null && t.addedBy?.memberId == me;
 }
 
+/// Whether [a] and [b] name the same members, in any order.
+bool sameMembers(List<String> a, List<String> b) => a.length == b.length && a.toSet().containsAll(b);
+
 /// [ref]'s name, with "(former)" when the family lists them as a former member.
 String memberRefName(AppLocalizations l, FamilyMemberRef ref, FamilyProvider? family) {
   for (final m in family?.members ?? const <FamilyMember>[]) {
