@@ -29,6 +29,8 @@ _MODEL_NOT_FOUND_TEXT = re.compile(r"model\b.*\b(not found|does not exist)|\b(no
 _CREDIT_BALANCE_TEXT = re.compile(r"credit balance is too low", re.IGNORECASE)
 # Gemini's depleted prepaid credits (a 429). Not in its per-minute-limit text, so it is an explicit billing signal.
 _DEPLETED_CREDITS_TEXT = re.compile(r"credits.*depleted|prepay", re.IGNORECASE | re.DOTALL)
+# OpenAI's codes for an account without credit (both come as a 429).
+_NO_CREDIT_CODES = frozenset({"insufficient_quota", "credit_balance_exhausted"})
 # OpenAI structured-error codes that mean "this model can't serve this request" (see _model_level_400).
 _MODEL_LEVEL_CODES = frozenset({"unsupported_parameter", "model_not_found"})
 # ...and unsupported_value on one of these sampling parameters (reasoning models accept only the default temperature).
@@ -218,7 +220,7 @@ def _kind(exc: BaseException) -> Optional[str]:
         return "auth"
     # Billing needs an explicit signal. A plain 429 / RESOURCE_EXHAUSTED is a rate limit even when its text
     # mentions "quota" and "billing" (Gemini's per-minute limit does).
-    if 402 in statuses or any(_error_code(e) == "insufficient_quota" for e in chain) \
+    if 402 in statuses or any(_error_code(e) in _NO_CREDIT_CODES for e in chain) \
             or any(_CREDIT_BALANCE_TEXT.search(t) for t in texts) \
             or any(_DEPLETED_CREDITS_TEXT.search(t) for t in texts):  # Anthropic: a 400; Gemini: a 429
         return "billing"

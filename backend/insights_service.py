@@ -179,9 +179,8 @@ class InsightAIError(Exception):
     """
     An AI provider call (insight generation or translation) failed.
 
-    rate_limited=True when the provider answered 429 / quota exhausted, so the API can
-    return HTTP 429 instead of a generic 500. The message is internal (logged); routes
-    must show their own friendly text, never str(exc).
+    Routes answer it with a 503 and their own friendly text, never str(exc) (the message is
+    internal, logged). rate_limited=True when the provider answered 429 / quota exhausted.
     """
 
     def __init__(self, message: str, rate_limited: bool = False, provider: Optional[str] = None,
@@ -542,7 +541,7 @@ Start by adding your first transaction or creating a financial goal. The more da
         return new_insight
 
     except InsightAIError as e:
-        # Propagate so routes can map it (429 for provider rate limits, 502/503 otherwise);
+        # Propagate so routes can map it (503);
         # the scheduled job catches it per user and moves on.
         logger.error(f"AI error generating weekly insight for book {book_id}: {e}")
         raise
@@ -1163,7 +1162,7 @@ async def translate_insight_to_myanmar(
         raise
     except Exception as e:
         logger.error(f"Translation error: {e}")
-        # InsightAIError (an Exception subclass) lets routes map provider 429s to HTTP 429.
+        # InsightAIError (an Exception subclass) lets routes answer 503.
         raise InsightAIError(
             f"Failed to translate insights: {e}",
             rate_limited=is_rate_limit_error(e),

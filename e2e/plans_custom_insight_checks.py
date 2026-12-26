@@ -1600,18 +1600,18 @@ async def route_checks(t, h):
         g_u, gh, _ = mk("api-trfail")
         g_rid = create_ready(gh, instruction="to translate and fail")
         stubenv.set_fake_ai(openai="rate_limit", gemini="rate_limit", claude="rate_limit")
-        r429 = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
-        used_after_429 = h.used(g_u, feature="insight_translation")
+        r_limit = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
+        used_after_limit = h.used(g_u, feature="insight_translation")
         reset_ai()
         stubenv.set_fake_ai(openai="server", gemini="server", claude="server")
         r503 = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
         used_after_503 = h.used(g_u, feature="insight_translation")
         reset_ai()
-        check(r429.status_code == 429 and isinstance(r429.json()["detail"], str) and used_after_429 == 0
+        check(r_limit.status_code == 503 and r_limit.json()["detail"] == r503.json()["detail"] and used_after_limit == 0
               and r503.status_code == 503 and isinstance(r503.json()["detail"], str) and used_after_503 == 0
               and detail(gh, g_rid).json()["content_mm"] is None,
-              "translate_failure_gives_back: 429 for a rate limit, 503 otherwise, no use kept, nothing stored",
-              (r429.status_code, r429.text[:200], used_after_429, r503.status_code, r503.text[:200], used_after_503))
+              "translate_failure_gives_back: 503 when the AI companies are rate limited or down, no use kept, nothing stored",
+              (r_limit.status_code, r_limit.text[:200], used_after_limit, r503.status_code, r503.text[:200], used_after_503))
         r = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
         check(r.status_code == 200 and r.json()["content_mm"] and h.used(g_u, feature="insight_translation") == 1
               and c.post(f"{CREATE}/{g_rid}/translate", headers=gh).status_code == 200

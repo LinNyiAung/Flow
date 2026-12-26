@@ -880,26 +880,15 @@ async def _translate_if_possible(insight: dict, user: dict, **options):
 def _insight_http_error(e: Exception, action: str) -> HTTPException:
     """
     Map an insight generation/translation failure to a client-safe HTTP error (never the
-    raw exception text): provider rate limit / quota (openai.RateLimitError, Gemini 429
-    RESOURCE_EXHAUSTED) -> 429 with Retry-After; other AI provider failures (including
-    out-of-credit / billing refusals) -> 503; anything else -> 500.
+    raw exception text): the AI providers can't answer (out of credit, rate limited, down) -> 503;
+    anything else -> 500. Never 429: that status is for the person's own allowance (PlanError).
     """
     from insights_service import InsightAIError, is_billing_error, is_rate_limit_error
 
     if is_billing_error(e):
         # Not transient and not the user's fault: make it obvious in the server logs.
         print(f"❌ AI provider refused for billing / out of credit while trying to {action}: {type(e).__name__}")
-        return HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"The AI service is temporarily unavailable, so we couldn't {action}. Please try again later.",
-        )
-    if is_rate_limit_error(e):
-        return HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="The AI service is busy right now (rate limit reached). Please try again in a few minutes.",
-            headers={"Retry-After": "60"},
-        )
-    if isinstance(e, InsightAIError):
+    if isinstance(e, InsightAIError) or is_billing_error(e) or is_rate_limit_error(e):
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"The AI service is temporarily unavailable, so we couldn't {action}. Please try again later.",
@@ -1014,7 +1003,7 @@ async def _free_monthly_insight(user: dict, latest: Optional[dict], book_id: str
     fallback = real or latest
     if _insight_has_content(fallback):
         return fallback
-    # Nothing stored to show: surface the failure (429 / 503 / 500) as for any first generation.
+    # Nothing stored to show: surface the failure (503 / 500) as for any first generation.
     if error is not None:
         raise error
     raise HTTPException(
@@ -1094,7 +1083,7 @@ async def get_insights(
                       f"({type(refresh_error).__name__}: {refresh_error}); showing the stored placeholder")
 
         if not latest_insight:
-            # Nothing stored at all: generation errors are surfaced (429/503/500).
+            # Nothing stored at all: generation errors are surfaced (503/500).
             print(f"🔄 No {insight_type} insight found, generating the first one for book {book_id}")
             latest_insight = await _generate_for(book, plan_user, insight_type)
             if not _insight_has_content(latest_insight):
