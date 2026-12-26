@@ -19,6 +19,8 @@ from sql.tables import custom_insights
 
 _c = custom_insights.c
 _ATTEMPT_STATUSES = ("failed", "refused")
+# A report that failed because no AI company answered is stored with 0 tokens: it cost nothing and is not an attempt.
+_IS_ATTEMPT = _c.status.in_(_ATTEMPT_STATUSES) & _c.input_tokens.is_distinct_from(0)
 
 
 async def insert_pending(doc: Dict[str, Any]) -> bool:
@@ -80,16 +82,16 @@ async def find_ready_match(book_id: str, start_date: date, end_date: date, instr
 
 
 async def count_attempts_since(book_id: str, since: datetime) -> int:
-    """Failed and refused reports created at or after `since`. Hidden (deleted) ones count too."""
+    """Failed and refused reports created at or after `since`, without those no AI company answered. Hidden (deleted)
+    ones count too."""
     return await fetch_value(select(func.count()).select_from(custom_insights).where(
-        _c.book_id == book_id, _c.status.in_(_ATTEMPT_STATUSES), _c.created_at >= since)) or 0
+        _c.book_id == book_id, _IS_ATTEMPT, _c.created_at >= since)) or 0
 
 
 async def attempt_times_since(book_id: str, since: datetime) -> List[datetime]:
-    """The created_at of the failed and refused reports created at or after `since` (hidden ones too), oldest
-    first."""
+    """The created_at of the reports count_attempts_since counts, oldest first."""
     rows = await fetch_all(select(_c.created_at).where(
-        _c.book_id == book_id, _c.status.in_(_ATTEMPT_STATUSES), _c.created_at >= since).order_by(_c.created_at))
+        _c.book_id == book_id, _IS_ATTEMPT, _c.created_at >= since).order_by(_c.created_at))
     return [r["created_at"] for r in rows]
 
 

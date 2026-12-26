@@ -506,6 +506,8 @@ custom_insights = Table(
     Column("figures", JSONB),  # snapshot of the figures the report was written from
     Column("ai_provider", Text),
     Column("ai_model", Text),
+    # What the AI used for a ready report. On a failed one, 0: no AI company answered, so nothing was paid for (it is
+    # not an attempt, see sql.custom_insights); NULL: not known, so it is.
     Column("input_tokens", Integer),
     Column("output_tokens", Integer),
     Column("counter_keys", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
