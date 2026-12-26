@@ -482,8 +482,23 @@ void main() {
           _expectNoProblems();
         });
 
+        testWidgets('Notification settings, not allowed on the phone ($at)', (tester) async {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 0);
+          await _show(tester, NotificationSettingsScreen(), phone: phone, scale: scale, language: language,
+              then: () async {
+            expect(find.text(l.dailyReminderBlocked, skipOffstage: false), findsOneWidget);
+            await _lookThrough(tester);
+            await _reach(tester, find.text(l.openSettings));
+          });
+          _expectNoProblems();
+        });
+
         testWidgets('The welcome guide, page by page ($at)', (tester) async {
           _hasAccounts = false;
+          // Not allowed on the phone: the reminder's page says so.
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 0);
           await _show(tester, const WelcomeGuideScreen(), phone: phone, scale: scale, language: language,
               then: () async {
             final next = find.byKey(WelcomeGuideScreen.nextKey);
@@ -505,6 +520,7 @@ void main() {
                 await _reach(tester, find.byKey(WelcomeGuideScreen.goOnKey));
                 await tester.enterText(find.byKey(WelcomeGuideScreen.amountKey('wave')), '');
               }
+              if (title == l.welcomeReminderTitle) await _reach(tester, find.text(l.openSettings));
               if (title == l.welcomeReadyTitle) {
                 await _reach(tester, find.text(l.welcomeFirstEntry));
                 await _reach(tester, find.text(l.welcomeGoHome));
