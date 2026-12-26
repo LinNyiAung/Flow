@@ -478,6 +478,12 @@ class _FakeAnalyticsNotifications extends NotificationProvider {
   Future<void> fetchUnreadCount() async {}
 }
 
+/// A person whose default currency is dollars.
+class _DollarPerson extends AuthProvider {
+  @override
+  Currency get defaultCurrency => Currency.usd;
+}
+
 void main() {
   setUpAll(() async {
     GoogleFonts.config.allowRuntimeFetching = false;
@@ -1369,7 +1375,7 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(MultiProvider(
         providers: [
-          ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+          ChangeNotifierProvider<AuthProvider>(create: (_) => _DollarPerson()),
           ChangeNotifierProvider<NotificationProvider>(create: (_) => _FakeAnalyticsNotifications()),
         ],
         child: MaterialApp(

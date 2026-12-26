@@ -69,7 +69,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
 
   bool _autoCreateEnabled = false;
   bool _autoCreateWithAi = false;
-  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.mmk);
 
   @override
   void initState() {

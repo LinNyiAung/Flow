@@ -37,7 +37,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
   GoalType _selectedGoalType = GoalType.savings;
   DateTime? _targetDate;
 
-  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.mmk);
 
   @override
   void initState() {

@@ -7,6 +7,7 @@ import 'package:frontend/providers/chat_provider.dart';
 import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/plan_limit_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 30));
@@ -267,6 +268,26 @@ void main() {
 
       expect(p.actionPlanLimit?.feature, 'insight_translation');
       expect(p.insight, isNotNull);
+    });
+
+    test('a translation no AI company could write: English, with the server\'s own words', () async {
+      const words = "The Myanmar translation isn't available right now, so this report is in English.";
+      final p = InsightProvider(
+          fetcher: ({required language, required insightType}) async => _insight(
+              unavailable:
+                  language == 'mm' ? const TranslationUnavailable(code: 'translation_failed', message: words) : null));
+
+      await p.fetchInsights(language: 'mm', insightType: 'monthly');
+
+      expect(p.error, isNull);
+      expect(p.currentLanguage, 'en');
+      expect(p.getContentForLanguage(), 'English text');
+      final note = p.translationNote!;
+      expect(
+        planLimitText(AppLocalizations(const Locale('en')),
+            code: note.code, feature: 'insight_translation', resetsAt: note.resetsAt, fallbackMessage: note.message),
+        words,
+      );
     });
 
     test('translation_locked is read from the response', () {

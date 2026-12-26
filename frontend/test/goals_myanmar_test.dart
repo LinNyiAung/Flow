@@ -74,13 +74,19 @@ Goal _goal(String id, String name, {DateTime? targetDate}) => Goal(
       currency: Currency.usd,
     );
 
+/// A person whose default currency is dollars.
+class _DollarPerson extends AuthProvider {
+  @override
+  Currency get defaultCurrency => Currency.usd;
+}
+
 Future<void> _pump(WidgetTester tester, Locale locale, {Widget? home}) async {
   tester.view.physicalSize = const Size(360 * 3, 1400 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MultiProvider(
     providers: [
-      ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+      ChangeNotifierProvider<AuthProvider>(create: (_) => _DollarPerson()),
       ChangeNotifierProvider<GoalProvider>(
         create: (_) => _FakeGoals([
           _goal('g1', 'Laptop', targetDate: _overdueDate),

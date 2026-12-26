@@ -40,7 +40,7 @@ class GoalsScreen extends StatefulWidget {
 class _GoalsScreenState extends State<GoalsScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   GoalStatus? _filterStatus;
-  Currency _selectedCurrency = Currency.usd;
+  Currency _selectedCurrency = Currency.mmk;
 
   @override
   void initState() {

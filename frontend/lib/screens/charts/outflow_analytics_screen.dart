@@ -331,7 +331,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
               else ...[
                 HeroCard(
                   label: '${localizations.moneyOutLabel} ${_getPeriodLabel()}',
-                  value: formatMoney(totalSpending, _selectedCurrency ?? Currency.usd),
+                  value: formatMoney(totalSpending, _selectedCurrency ?? Currency.mmk),
                   stats: [
                     StatTile(
                       icon: Icons.receipt_long_rounded,
@@ -342,7 +342,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                       icon: Icons.calculate_rounded,
                       label: localizations.avgPerEntry,
                       value:
-                          formatMoney(_filteredTransactions.isEmpty ? 0 : totalSpending / _filteredTransactions.length, _selectedCurrency ?? Currency.usd),
+                          formatMoney(_filteredTransactions.isEmpty ? 0 : totalSpending / _filteredTransactions.length, _selectedCurrency ?? Currency.mmk),
                     ),
                   ],
                 ),
@@ -426,7 +426,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Text(
-                                              formatMoneyCompact(totalSpending, _selectedCurrency ?? Currency.usd),
+                                              formatMoneyCompact(totalSpending, _selectedCurrency ?? Currency.mmk),
                                               style: AppTheme.money(15, weight: FontWeight.w800, color: scheme.onSurface),
                                             ),
                                             Text(
@@ -464,7 +464,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                   ByAccountCard(
                     title: localizations.accountPaidFrom,
                     rows: accountRows,
-                    currency: _selectedCurrency ?? Currency.usd,
+                    currency: _selectedCurrency ?? Currency.mmk,
                     color: scheme.error,
                     spokenShare: localizations.accountShareOfSpending,
                     onSelected: chooseAccount,
@@ -485,7 +485,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                             height: 220 + barLabels.height - barLabels.normalHeight,
                             child: LayoutBuilder(builder: (context, constraints) {
                               final leftTitles = moneyAxisTitles(
-                                  context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.usd);
+                                  context, _chartAxis(timeSeriesData), _selectedCurrency ?? Currency.mmk);
                               final plotWidth = constraints.maxWidth - leftTitles.sideTitles.reservedSize;
                               return BarChart(
                                 swapAnimationDuration: Duration.zero,
@@ -508,7 +508,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                                       context,
                                       chartWidth: constraints.maxWidth,
                                       values: timeSeriesData.values,
-                                      currency: _selectedCurrency ?? Currency.usd,
+                                      currency: _selectedCurrency ?? Currency.mmk,
                                       nameOf: (bar) => ChartBuckets.tooltipLabel(
                                           timeSeriesData.keys.elementAt(bar), _timeSeriesBucket,
                                           locale: dateLocaleOf(context)),
@@ -649,7 +649,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
   // of per-currency choice chips underneath the period selector.
   Widget _currencyFilterChip() {
     final scheme = Theme.of(context).colorScheme;
-    final currency = _selectedCurrency ?? Currency.usd;
+    final currency = _selectedCurrency ?? Currency.mmk;
     final label = '${currency.symbol} ${currency.displayCode}';
 
     return InkWell(

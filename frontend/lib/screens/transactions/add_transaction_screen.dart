@@ -135,7 +135,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// Family book: who it was for (member ids); empty is Whole family.
   List<String> _forWhom = const [];
 
-  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.mmk);
 
   /// The account the person picked (an account id or `family_wallet`); null
   /// is the default for the currency and book, re-picked whenever either
