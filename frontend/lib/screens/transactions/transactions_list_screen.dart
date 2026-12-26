@@ -10,7 +10,6 @@ import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/move_detail_view.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
