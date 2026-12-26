@@ -10,6 +10,7 @@ import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
+import 'package:frontend/widgets/amount_placeholder.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/mascot.dart';
@@ -821,9 +822,11 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
     final goal = widget.goal;
     final scheme = Theme.of(context).colorScheme;
     final balanceProvider = Provider.of<TransactionProvider>(context);
-    final availableBalance = balanceProvider.balance != null && balanceProvider.balance!.currency == goal.currency
-        ? balanceProvider.balance!.availableBalance
-        : 0.0;
+    // What can be moved: added from the money at hand, taken out of what the
+    // goal holds. Null: the balance is not known (that is not zero).
+    final available =
+        _isAdd ? balanceProvider.balanceIn(goal.currency)?.availableBalance : goal.currentAmount;
+    final availableStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant);
 
     // Mockup's segmented control tracks/thumbs use `--seg-track` /
     // `--seg-thumb`, which are NOT the generic `--track`/card tokens —
@@ -837,7 +840,8 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
 
     // Quick-amount presets, mirroring the mockup's `fundQuick` chips.
     // Add: shares of what the goal still needs, never more than what is
-    // available to move. Withdraw: of what the goal currently holds.
+    // available to move (when that is known; the server checks anyway).
+    // Withdraw: of what the goal currently holds.
     final stillNeeded = goal.targetAmount - goal.currentAmount;
 
     // Scrollable so the open keyboard can't push it into an overflow.
@@ -850,10 +854,19 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
           children: [
             Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 4),
-            Text(
-              '${localizations.available}: ${formatMoney(availableBalance, goal.currency)}',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-            ),
+            if (available == null && !balanceProvider.balanceFailedIn(goal.currency))
+              Wrap(
+                children: [
+                  Text('${localizations.available}: ', style: availableStyle),
+                  AmountPlaceholder(style: availableStyle, spoken: true),
+                ],
+              )
+            else
+              Text(
+                '${localizations.available}: '
+                '${available == null ? unknownAmount : formatMoney(available, goal.currency)}',
+                style: availableStyle,
+              ),
             if (widget.canAdd && widget.canWithdraw) ...[
               const SizedBox(height: 18),
               Container(
@@ -943,7 +956,7 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
             Row(
               children: [0.25, 0.5, 1.0].map((frac) {
                 final amount = _isAdd
-                    ? math.min(stillNeeded * frac, availableBalance)
+                    ? math.min(stillNeeded * frac, available ?? double.infinity)
                     : goal.currentAmount * frac;
                 final text = formatAmountWithin(math.max(amount, 0), goal.currency);
                 final label = frac == 1.0 ? '100%' : '${(frac * 100).round()}%';

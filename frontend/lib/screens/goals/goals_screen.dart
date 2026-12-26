@@ -40,15 +40,13 @@ class GoalsScreen extends StatefulWidget {
 class _GoalsScreenState extends State<GoalsScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   GoalStatus? _filterStatus;
-  Currency _selectedCurrency = Currency.mmk;
+  // From the first frame on: another currency would show its total, 0.
+  late Currency _selectedCurrency = bookCurrency(context, listen: false);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      setState(() {
-        _selectedCurrency = bookCurrency(context, listen: false);
-      });
       _refreshData();
     });
   }

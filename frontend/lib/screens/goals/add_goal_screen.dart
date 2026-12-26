@@ -7,6 +7,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/widgets/amount_placeholder.dart';
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -123,17 +124,16 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
   @override
   Widget build(BuildContext context) {
     final transactionProvider = Provider.of<TransactionProvider>(context);
-    final availableBalance = transactionProvider.balance != null && transactionProvider.balance!.currency == _selectedCurrency
-        ? transactionProvider.balance!.availableBalance
-        : 0.0;
+    // Null: not known, which is not zero (loading, or it could not be loaded).
+    final availableBalance = transactionProvider.balanceIn(_selectedCurrency)?.availableBalance;
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
     // Available-for-goals header recalculates live as the initial amount changes.
     final enteredInitial = double.tryParse(_initialContributionController.text) ?? 0.0;
-    final remainingAfterInitial = availableBalance - enteredInitial;
 
     final onHeroMuted = AppTheme.jadeLabelFor(context);
+    final heroStyle = AppTheme.money(26, weight: FontWeight.w800, color: scheme.onPrimaryContainer);
 
     return FormGuard(
       saving: isSaving,
@@ -195,14 +195,17 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: onHeroMuted),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      formatMoney(availableBalance, _selectedCurrency),
-                      style: AppTheme.money(26, weight: FontWeight.w800, color: scheme.onPrimaryContainer),
-                    ),
-                    if (enteredInitial > 0) ...[
+                    if (availableBalance == null && !transactionProvider.balanceFailedIn(_selectedCurrency))
+                      AmountPlaceholder(style: heroStyle, spoken: true)
+                    else
+                      Text(
+                        availableBalance == null ? unknownAmount : formatMoney(availableBalance, _selectedCurrency),
+                        style: heroStyle,
+                      ),
+                    if (enteredInitial > 0 && availableBalance != null) ...[
                       const SizedBox(height: 4),
                       Text(
-                        localizations.leftAfterThisGoal(formatMoney(remainingAfterInitial, _selectedCurrency)),
+                        localizations.leftAfterThisGoal(formatMoney(availableBalance - enteredInitial, _selectedCurrency)),
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: onHeroMuted),
                       ),
                     ],
@@ -329,7 +332,8 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
                     if (amount == null || amount < 0) {
                       return localizations.pleaseEnterAValidAmount;
                     }
-                    if (amount > availableBalance) {
+                    // Not claimed while the balance is unknown: the server checks it.
+                    if (availableBalance != null && amount > availableBalance) {
                       return localizations.insufficientBalance;
                     }
                   }

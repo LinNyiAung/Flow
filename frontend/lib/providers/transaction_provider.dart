@@ -58,6 +58,12 @@ class TransactionProvider with ChangeNotifier {
   /// The last read of [balance] failed, with nothing read before.
   bool get balanceFailed => _balanceFailed && balance == null;
 
+  /// The balance when it is one in [currency]; null while that is not known.
+  Balance? balanceIn(Currency currency) => balance?.currency == currency ? balance : null;
+
+  /// The last try to load the balance failed, and there is none in [currency].
+  bool balanceFailedIn(Currency currency) => _balanceFailed && balanceIn(currency) == null;
+
   bool get isLoading => _isLoading;
   String? get error => _error;
   String? get writeError => _writeError;
