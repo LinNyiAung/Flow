@@ -7,6 +7,7 @@ import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// Parses a typed amount ("1,500.50", "-20"); null when it is not a number.
@@ -48,7 +49,7 @@ class AccountEditSheet extends StatefulWidget {
   State<AccountEditSheet> createState() => _AccountEditSheetState();
 }
 
-class _AccountEditSheetState extends State<AccountEditSheet> {
+class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
   late final TextEditingController _name = TextEditingController(text: widget.account?.name ?? '');
   late final TextEditingController _opening = TextEditingController(
       text: widget.account == null || widget.account!.openingBalance == 0
@@ -60,7 +61,6 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
   // (or kyat), else the first active one.
   late Currency _currency =
       widget.account?.currencyEnum ?? CurrencyDirectory.startingCurrency(widget.currency ?? Currency.mmk);
-  bool _saving = false;
   String? _error;
 
   @override
@@ -88,11 +88,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
       return;
     }
     final provider = context.read<AccountProvider>();
-    final navigator = Navigator.of(context);
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       final account = widget.account;
       if (account == null) {
@@ -100,13 +96,10 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
       } else {
         await provider.update(account.id, name: _name.text, kind: _kind, openingBalance: opening);
       }
-      if (mounted) navigator.pop();
+      closeForm();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _saving = false;
-        _error = e.toString().replaceAll('Exception: ', '');
-      });
+      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     }
   }
 
@@ -115,7 +108,9 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final editing = widget.account != null;
-    return Padding(
+    return FormGuard(
+      saving: isSaving,
+      child: Padding(
       padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
       child: SingleChildScrollView(
         child: Column(
@@ -173,13 +168,14 @@ class _AccountEditSheetState extends State<AccountEditSheet> {
             ],
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _saving ? null : _save,
-              child: _saving
+              onPressed: isSaving ? null : () => guardSave(_save),
+              child: isSaving
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : Text(l.save),
             ),
           ],
         ),
+      ),
       ),
     );
   }

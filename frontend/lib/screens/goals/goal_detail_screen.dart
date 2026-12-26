@@ -10,6 +10,7 @@ import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 import '../../models/goal.dart';
@@ -37,7 +38,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
   final _contributionController = TextEditingController();
   final _historyKey = GlobalKey<GoalHistorySectionState>();
   bool _isLoading = false;
-  bool _isContributionLoading = false; // NEW: Separate loading state for contribution dialog
+  bool _isContributionLoading = false; // The Manage funds sheet's own save state
   late Goal _currentGoal;
 
   @override
@@ -62,7 +63,9 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     }
   }
 
-  Future<void> _contributeToGoal(bool isAdd) async {
+  /// Adds to or takes from the goal, then closes [sheet] (whether it worked or
+  /// was refused); a typed amount that can't be sent leaves it open.
+  Future<void> _contributeToGoal(bool isAdd, ModalRoute<Object?>? sheet) async {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     if (_contributionController.text.isEmpty) {
@@ -88,10 +91,6 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       return;
     }
 
-    setState(() {
-      _isContributionLoading = true; // NEW: Set contribution loading state
-    });
-
     final goalProvider = Provider.of<GoalProvider>(context, listen: false);
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
@@ -101,15 +100,11 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     );
 
     if (!mounted) return;
-    setState(() {
-      _isContributionLoading = false; // NEW: Reset contribution loading state
-    });
-
     if (success) {
       await transactionProvider.fetchBalance();
       _contributionController.clear();
       if (!mounted) return;
-      Navigator.pop(context); // Close sheet
+      closeRoute(sheet);
       _historyKey.currentState?.reload(); // The new entry, alongside the new amount
       await _refreshGoalData(); // Refresh the goal data
       if (!mounted) return;
@@ -122,7 +117,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       );
     } else {
       if (!mounted) return;
-      Navigator.pop(context); // Close sheet
+      closeRoute(sheet);
       // Skipped when the app already said it (a Family-mode no_family).
       if (goalProvider.errorReported) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -162,9 +157,14 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
               : 0.0;
 
           Future<void> submit() async {
+            if (_isContributionLoading) return;
+            final sheet = ModalRoute.of(sheetContext);
             setSheetState(() => _isContributionLoading = true);
-            await _contributeToGoal(isAddMode);
-            if (mounted) setSheetState(() => _isContributionLoading = false);
+            await _contributeToGoal(isAddMode, sheet);
+            // Still open only when the amount could not be sent.
+            if (sheetContext.mounted && (sheet?.isActive ?? true)) {
+              setSheetState(() => _isContributionLoading = false);
+            }
           }
 
           // Mockup's segmented control tracks/thumbs use `--seg-track` /
@@ -183,7 +183,9 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           final quickBase = isAddMode ? availableBalance : _currentGoal.currentAmount;
 
           // Scrollable so the open keyboard can't push it into an overflow.
-          return SingleChildScrollView(
+          return FormGuard(
+            saving: _isContributionLoading,
+            child: SingleChildScrollView(
             child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -324,6 +326,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                 ),
               ),
             ],
+            ),
             ),
           );
         },
@@ -468,6 +471,8 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: () async {
+                      // A second tap while the sheet is closing.
+                      if (!(ModalRoute.of(sheetContext)?.isCurrent ?? false)) return;
                       if (nameController.text.trim().isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(

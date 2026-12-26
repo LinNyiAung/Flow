@@ -7,6 +7,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../models/goal.dart';
 import '../../providers/goal_provider.dart';
@@ -25,7 +26,7 @@ class AddGoalScreen extends StatefulWidget {
   _AddGoalScreenState createState() => _AddGoalScreenState();
 }
 
-class _AddGoalScreenState extends State<AddGoalScreen> {
+class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _targetAmountController = TextEditingController();
@@ -33,7 +34,6 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
 
   GoalType _selectedGoalType = GoalType.savings;
   DateTime? _targetDate;
-  bool _isLoading = false;
 
   Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
 
@@ -85,10 +85,6 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
   Future<void> _createGoal() async {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() {
-      _isLoading = true;
-    });
-
     final goalProvider = Provider.of<GoalProvider>(context, listen: false);
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
     final localizations = AppLocalizations.of(context);
@@ -104,14 +100,9 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
       currency: _selectedCurrency, // ADD THIS LINE
     );
 
-    setState(() {
-      _isLoading = false;
-    });
-
     if (success) {
       await transactionProvider.fetchBalance(currency: _selectedCurrency); // Refresh balance
-      if (!mounted) return;
-      Navigator.pop(context, true);
+      closeForm(true);
     } else {
       if (!mounted) return;
       // Skipped when the app already said it (a Family-mode no_family).
@@ -142,7 +133,9 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
     final onHeroMuted = AppTheme.jadeLabelFor(context);
     final accent = _accentColor(context);
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         // Mockup uses a close (X) glyph here, not a back arrow — this is a
         // modal creation flow, dismissed rather than navigated back from.
@@ -156,7 +149,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
             padding: const EdgeInsets.only(right: 8),
             child: Center(
               child: TextButton(
-                onPressed: _isLoading ? null : _createGoal,
+                onPressed: isSaving ? null : () => guardSave(_createGoal),
                 style: TextButton.styleFrom(
                   backgroundColor: scheme.primary,
                   foregroundColor: Colors.white,
@@ -164,7 +157,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                 ),
-                child: _isLoading
+                child: isSaving
                     ? const SizedBox(
                         height: 16,
                         width: 16,
@@ -388,6 +381,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/paused_feature.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// Admins invite someone by the email they signed up with. The invite can
@@ -24,12 +25,11 @@ class FamilyInviteScreen extends StatefulWidget {
   State<FamilyInviteScreen> createState() => _FamilyInviteScreenState();
 }
 
-class _FamilyInviteScreenState extends State<FamilyInviteScreen> {
+class _FamilyInviteScreenState extends State<FamilyInviteScreen> with SaveGuard {
   static final RegExp _emailShape = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
   final TextEditingController _email = TextEditingController();
   String? _link;
-  bool _sending = false;
   String? _emailError;
   String? _error;
 
@@ -48,24 +48,19 @@ class _FamilyInviteScreenState extends State<FamilyInviteScreen> {
       return;
     }
     final family = Provider.of<FamilyProvider>(context, listen: false);
-    final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     setState(() {
-      _sending = true;
       _emailError = null;
       _error = null;
     });
     final error = await family.invite(email, linkMemberId: _link);
     if (!mounted) return;
     if (error == null) {
-      navigator.pop();
+      closeForm();
       messenger.showSnackBar(SnackBar(content: Text(l.familyInviteSent(email))));
       return;
     }
-    setState(() {
-      _sending = false;
-      if (!family.lastErrorReported) _error = error;
-    });
+    if (!family.lastErrorReported) setState(() => _error = error);
   }
 
   @override
@@ -76,11 +71,13 @@ class _FamilyInviteScreenState extends State<FamilyInviteScreen> {
     // Who the invitee may already be: a name-only member, or a former member.
     final linkable = family.members.where((m) => m.isPlaceholder || m.isFormer).toList();
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         title: AppBarTitle(l.familyInviteAction),
         actions: [
-          AppBarSaveButton(key: FamilyInviteScreen.sendKey, label: l.familyInviteSend, saving: _sending, onPressed: _send),
+          AppBarSaveButton(key: FamilyInviteScreen.sendKey, label: l.familyInviteSend, saving: isSaving, onPressed: () => guardSave(_send)),
         ],
       ),
       body: ListView(
@@ -114,9 +111,7 @@ class _FamilyInviteScreenState extends State<FamilyInviteScreen> {
                 });
               }
             },
-            onSubmitted: (_) {
-              if (!_sending) _send();
-            },
+            onSubmitted: (_) => guardSave(_send),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -156,6 +151,7 @@ class _FamilyInviteScreenState extends State<FamilyInviteScreen> {
             ),
           ],
         ],
+      ),
       ),
     );
   }

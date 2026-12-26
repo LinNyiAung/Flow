@@ -14,6 +14,7 @@ import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -56,7 +57,7 @@ class EditTransactionScreen extends StatefulWidget {
   _EditTransactionScreenState createState() => _EditTransactionScreenState();
 }
 
-class _EditTransactionScreenState extends State<EditTransactionScreen> {
+class _EditTransactionScreenState extends State<EditTransactionScreen> with SaveGuard {
   late TextEditingController _descriptionController;
 
   late TransactionType _selectedType;
@@ -75,10 +76,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 
   bool _isDeleting = false;
 
-  // This screen's own save state. TransactionProvider.isLoading / error are
+  // This screen's own save error. TransactionProvider.isLoading / error are
   // shared with background fetches (e.g. Home refreshing), which must not
-  // disable Update or show their errors here.
-  bool _isSaving = false;
+  // disable Save (see SaveGuard) or show their errors here.
   String? _saveError;
 
   // Bumped on every category load so a slow response for a previous
@@ -540,7 +540,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// Opens the repeat this entry belongs to.
   Future<void> _openRepeat() async {
     final repeat = _repeat ?? await _loadRepeat();
-    if (repeat == null || !mounted) return;
+    if (repeat == null || !mounted || isSaving) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
   }
 
@@ -658,11 +658,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         ? memberRefName(localizations, widget.transaction.addedBy!, family)
         : null;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving || _isDeleting,
+      child: Scaffold(
       appBar: AppBar(
         // Laid out like New entry: back is the cancel, Save sits in the bar
         // (it used to be a button below the keypad, off-screen on phones).
-        leading: IconButton(icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+        leading: IconButton(icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.maybePop(context)),
         titleSpacing: 0,
         title: LayoutBuilder(
           builder: (context, constraints) {
@@ -678,11 +680,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             tooltip: localizations.deleteTransactionTitle,
             // Not while a save is in flight: deleting under it races the update.
             // Nor on someone else's family entry (see lockReason).
-            onPressed: _isSaving || !canChange ? null : _showDeleteSheet,
+            onPressed: isSaving || !canChange ? null : _showDeleteSheet,
           ),
           AppBarSaveButton(
             label: localizations.save,
-            saving: _isSaving,
+            saving: showsSpinner,
             onPressed: canChange ? _updateTransaction : null,
           ),
         ],
@@ -961,6 +963,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -1152,8 +1155,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   }
 
   // Function to handle the update transaction logic
-  void _updateTransaction() async {
-    if (_isSaving) return;
+  void _updateTransaction() => guardSave(_checkAndSave);
+
+  Future<void> _checkAndSave() async {
     final localizations = AppLocalizations.of(context);
 
     if (_amountText.isEmpty) {
@@ -1200,14 +1204,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     }
 
     // Family book: who it is for, only when it changed (null keeps it).
-    final original = widget.transaction.forWhom.toSet();
-    final forWhomChanged = _forWhom.length != original.length || !_forWhom.every(original.contains);
+    final forWhomChanged = !sameMembers(_forWhom, widget.transaction.forWhom);
     final forWhomToSend = showsFamilyBook(context, listen: false) && forWhomChanged ? _forWhom : null;
 
-    setState(() {
-      _isSaving = true;
-      _saveError = null;
-    });
+    setState(() => _saveError = null);
     final success = await transactionProvider.updateTransaction(
       transactionId: widget.transaction.id,
       type: _selectedType,
@@ -1228,16 +1228,13 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 
     if (success) {
       accounts?.load();
-      Navigator.pop(context, true);
+      closeForm(true);
     } else if (transactionProvider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: say so, then close; the caller reloads the list.
       _showError(transactionProvider.writeError ?? localizations.genericErrorOccurred);
-      Navigator.pop(context, EditTransactionScreen.changedResult);
+      closeForm(EditTransactionScreen.changedResult);
     } else {
-      setState(() {
-        _isSaving = false;
-        _saveError = transactionProvider.writeError;
-      });
+      setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar now, and the inline error box sits at the
       // bottom of the form, often scrolled out of view: say it where the
       // user is looking too (the same snackbar New entry uses for errors).
@@ -1287,16 +1284,19 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                     onPressed: _isDeleting
                         ? null
                         : () async {
+                            if (_isDeleting) return;
                             setSheetState(() => _isDeleting = true);
                             setState(() => _isDeleting = true);
                             final deleted = await _deleteTransaction();
-                            // Close the sheet first, then leave the screen with
-                            // 'deleted' so the caller refreshes its list.
-                            if (sheetContext.mounted) Navigator.pop(sheetContext);
-                            if (deleted && mounted) Navigator.pop(this.context, 'deleted');
-                            if (!deleted && mounted && _changedMeanwhile) {
-                              _showError(_saveError ?? localizations.genericErrorOccurred);
-                              Navigator.pop(this.context, EditTransactionScreen.changedResult);
+                            // Leave the screen (and this sheet) with 'deleted'
+                            // so the caller refreshes its list.
+                            if (deleted) {
+                              closeForm('deleted');
+                            } else if (_changedMeanwhile) {
+                              if (mounted) _showError(_saveError ?? localizations.genericErrorOccurred);
+                              closeForm(EditTransactionScreen.changedResult);
+                            } else if (sheetContext.mounted && (ModalRoute.of(sheetContext)?.isCurrent ?? false)) {
+                              Navigator.pop(sheetContext);
                             }
                           },
                     child: _isDeleting

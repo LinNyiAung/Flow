@@ -1,0 +1,104 @@
+import 'package:flutter/material.dart';
+import 'package:frontend/services/localization_service.dart';
+
+/// One save at a time for a form (a screen or the body of a sheet). The form
+/// sends through [guardSave], wraps itself in a [FormGuard] with [isSaving],
+/// and closes with [closeForm].
+mixin SaveGuard<T extends StatefulWidget> on State<T> {
+  bool _saving = false;
+  bool _closed = false;
+
+  /// A save is running (or it ended and the form is closing).
+  bool get isSaving => _saving;
+
+  /// Whether the Save button shows its spinner: not while the save waits for
+  /// the person's own answer, in a sheet or dialog on top of the form.
+  bool get showsSpinner => _saving && (_closed || (ModalRoute.of(context)?.isCurrent ?? true));
+
+  /// Runs [save], the whole of it: its checks, a question it asks, the request.
+  /// Locked from the call itself, so a second tap in the same frame does
+  /// nothing; unlocked however [save] ends, unless it closed the form. Does
+  /// nothing while something is open on top of the form.
+  Future<void> guardSave(Future<void> Function() save) async {
+    if (_saving || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    setState(() => _saving = true);
+    try {
+      await save();
+    } finally {
+      if (mounted && !_closed) setState(() => _saving = false);
+    }
+  }
+
+  /// Closes this form's own route with [result], and the sheets and dialogs
+  /// left open on top of it; a page opened on top stays. Does nothing when the
+  /// form is already closed.
+  void closeForm([Object? result]) {
+    if (mounted && closeRoute(ModalRoute.of(context), result)) _closed = true;
+  }
+}
+
+/// [SaveGuard.closeForm] for a form that is not a State of its own: closes
+/// [route], whatever is on top of it; false when it was already closed.
+bool closeRoute(ModalRoute<Object?>? route, [Object? result]) {
+  final navigator = route?.navigator;
+  if (route == null || navigator == null || !route.isActive) return false;
+  navigator.popUntil((r) => identical(r, route) || r is! PopupRoute);
+  if (route.isCurrent) {
+    navigator.pop(result);
+  } else {
+    navigator.removeRoute(route, result);
+  }
+  return true;
+}
+
+/// The frame of a form. While [saving] nothing in it can be tapped, typed in or
+/// reached with the keyboard, and back does nothing. With [hasChanges], back
+/// (the arrow through `Navigator.maybePop`, the phone's or the browser's) asks
+/// whether to discard them.
+class FormGuard extends StatelessWidget {
+  const FormGuard({super.key, required this.saving, this.hasChanges = false, required this.child});
+
+  final bool saving;
+  final bool hasChanges;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope<Object?>(
+      canPop: !saving && !hasChanges,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || saving) return;
+        final navigator = Navigator.of(context);
+        if (await confirmDiscardChanges(context) && context.mounted) navigator.pop();
+      },
+      child: AbsorbPointer(
+        absorbing: saving,
+        child: ExcludeFocus(excluding: saving, child: child),
+      ),
+    );
+  }
+}
+
+/// "Discard changes?" (Keep editing / Discard): true to discard.
+Future<bool> confirmDiscardChanges(BuildContext context) async {
+  final l = AppLocalizations.of(context);
+  final discard = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(l.discardChanges, style: const TextStyle(fontWeight: FontWeight.bold)),
+      content: Text(l.discardChangesAlert),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: Text(l.keepEditing),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          style: FilledButton.styleFrom(backgroundColor: Theme.of(dialogContext).colorScheme.error),
+          child: Text(l.discard),
+        ),
+      ],
+    ),
+  );
+  return discard ?? false;
+}

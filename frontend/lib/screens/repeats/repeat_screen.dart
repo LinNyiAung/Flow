@@ -25,6 +25,7 @@ import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// One repeat: its template (amount, category, account, note, who it is for)
@@ -40,7 +41,7 @@ class RepeatScreen extends StatefulWidget {
   State<RepeatScreen> createState() => _RepeatScreenState();
 }
 
-class _RepeatScreenState extends State<RepeatScreen> {
+class _RepeatScreenState extends State<RepeatScreen> with SaveGuard {
   late Repeat _repeat;
 
   // The form: the repeat's fields as edited so far.
@@ -65,8 +66,6 @@ class _RepeatScreenState extends State<RepeatScreen> {
   late String _note;
   late List<String> _forWhom;
   late RecurrenceConfig _schedule;
-
-  bool _saving = false;
 
   @override
   void initState() {
@@ -139,11 +138,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
                 (_repeat.paidFromAccountId != null && (_walletPicked || _currency != _repeat.currency))))
           'account_id': _payFrom,
         if (_note != (_repeat.note ?? '')) 'description': _note.isEmpty ? null : _note,
-        if (!_sameIds(_forWhom, _repeat.forWhom)) 'for_whom': _forWhom,
+        if (!sameMembers(_forWhom, _repeat.forWhom)) 'for_whom': _forWhom,
         if (_scheduleJson(_schedule) != _scheduleJson(_repeat.schedule)) 'schedule': _schedule.toJson(),
       };
-
-  bool _sameIds(List<String> a, List<String> b) => a.length == b.length && a.toSet().containsAll(b);
 
   void _say(String message) {
     ScaffoldMessenger.of(context)
@@ -155,7 +152,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
 
   Future<void> _save() async {
     var changes = _changes();
-    if (changes.isEmpty || _saving) return;
+    if (changes.isEmpty) return;
     final l = AppLocalizations.of(context);
     final provider = context.read<RepeatProvider>();
     // Personal book, new currency: the account must be in it (the server
@@ -173,19 +170,13 @@ class _RepeatScreenState extends State<RepeatScreen> {
       if (!chosen.proceed || !mounted) return;
       if (chosen.id != null) changes = {...changes, 'account_id': chosen.id};
     }
-    setState(() => _saving = true);
     try {
       final updated = await provider.update(_repeat.id, changes);
       if (!mounted) return;
-      setState(() {
-        _load(updated);
-        _saving = false;
-      });
+      setState(() => _load(updated));
       _say(l.repeatUpdated);
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      _say(_message(e));
+      if (mounted) _say(_message(e));
     }
   }
 
@@ -208,14 +199,16 @@ class _RepeatScreenState extends State<RepeatScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    try {
-      final stopped = await provider.stop(_repeat.id);
-      if (!mounted) return;
-      setState(() => _load(stopped));
-      _say(l.repeatNowStopped);
-    } catch (e) {
-      if (mounted) _say(_message(e));
-    }
+    await guardSave(() async {
+      try {
+        final stopped = await provider.stop(_repeat.id);
+        if (!mounted) return;
+        setState(() => _load(stopped));
+        _say(l.repeatNowStopped);
+      } catch (e) {
+        if (mounted) _say(_message(e));
+      }
+    });
   }
 
   Future<void> _editAmount() async {
@@ -405,7 +398,9 @@ class _RepeatScreenState extends State<RepeatScreen> {
       repeatScheduleText(_schedule, l),
       if (_schedule.endDate != null) AppDates.full(context, _schedule.endDate!),
     ].join(' · ');
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(repeatTitle(context, _repeat), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
@@ -413,8 +408,8 @@ class _RepeatScreenState extends State<RepeatScreen> {
             AppBarSaveButton(
               key: const ValueKey('repeat-save'),
               label: l.save,
-              saving: _saving,
-              onPressed: _changes().isEmpty ? null : _save,
+              saving: showsSpinner,
+              onPressed: _changes().isEmpty ? null : () => guardSave(_save),
             ),
         ],
       ),
@@ -572,6 +567,7 @@ class _RepeatScreenState extends State<RepeatScreen> {
             ),
           ],
         ],
+      ),
       ),
     );
   }

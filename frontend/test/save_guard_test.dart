@@ -1,0 +1,623 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/budget.dart';
+import 'package:frontend/models/goal.dart';
+import 'package:frontend/models/transaction.dart';
+import 'package:frontend/models/user.dart';
+import 'package:frontend/models/voice_image_models.dart';
+import 'package:frontend/providers/account_provider.dart';
+import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/providers/book_mode_provider.dart';
+import 'package:frontend/providers/budget_provider.dart';
+import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/providers/goal_provider.dart';
+import 'package:frontend/providers/plan_provider.dart';
+import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/accounts/account_edit_sheet.dart';
+import 'package:frontend/screens/accounts/move_money_screen.dart';
+import 'package:frontend/screens/budgets/edit_budget_screen.dart';
+import 'package:frontend/screens/family/family_ui.dart';
+import 'package:frontend/screens/goals/add_goal_screen.dart';
+import 'package:frontend/screens/goals/goal_detail_screen.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
+import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
+import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/voice_input_screen.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/save_guard.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final List<http.Request> _requests = [];
+
+/// While set, the answers to this method and path wait for it.
+(String, String)? _slow;
+late Completer<void> _gate;
+bool _refuse = false;
+late ThemeData _light;
+
+final _en = AppLocalizations(const Locale('en'));
+
+http.Response _json(Object? body, [int status = 200]) =>
+    http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
+
+Map<String, dynamic> _acct(String id, String name, String currency) => {
+      'id': id,
+      'name': name,
+      'kind': 'cash',
+      'currency': currency,
+      'opening_balance': 0,
+      'balance': 100000,
+      'position': 0,
+      'archived': false,
+    };
+
+const _entryJson = {
+  'id': 't1',
+  'book_id': 'u1',
+  'type': 'outflow',
+  'main_category': 'Food & Daily Living',
+  'sub_category': 'Restaurants',
+  'date': '2026-11-10T12:00:00Z',
+  'amount': 12,
+  'currency': 'mmk',
+  'created_at': '2026-11-10T12:00:00Z',
+  'updated_at': '2026-11-10T12:00:00Z',
+  'account_id': 'a',
+};
+
+final _goalJson = {
+  'id': 'g1',
+  'book_id': 'u1',
+  'name': 'Bike',
+  'target_amount': 500,
+  'current_amount': 100,
+  'goal_type': 'savings',
+  'status': 'active',
+  'progress_percentage': 20,
+  'created_at': '2026-11-10T12:00:00Z',
+  'updated_at': '2026-11-10T12:00:00Z',
+  'currency': 'mmk',
+};
+
+http.Response _answer(http.Request request) {
+  final path = request.url.path;
+  if (_refuse && request.method != 'GET') return _json({'detail': 'Not now'}, 400);
+  if (path == '/api/accounts' && request.method == 'GET') {
+    return _json({
+      'accounts': [_acct('a', 'Cash', 'mmk'), _acct('b', 'KBZPay', 'mmk')],
+      'last_used': {'mmk': 'a'},
+      'family_wallet': null,
+    });
+  }
+  if (path == '/api/accounts') return _json(_acct('n', 'New', 'mmk'));
+  if (path == '/api/transactions/batch-create') return _json({'transactions': [], 'moves': []});
+  if (path.startsWith('/api/transactions') && request.method != 'GET') return _json(_entryJson);
+  if (path == '/api/transactions') return _json([]);
+  if (path == '/api/moves') return _json({'move_id': 'mv1', 'kind': 'own_accounts'});
+  if (path.startsWith('/api/categories/')) {
+    return _json([
+      {
+        'main_category': 'Food & Daily Living',
+        'sub_categories': ['Restaurants'],
+      }
+    ]);
+  }
+  if (path == '/api/dashboard/balance') {
+    final one = {'currency': 'mmk', 'balance': 9000, 'available_balance': 9000};
+    return _json(request.url.queryParameters.containsKey('currency') ? one : {'balances': {'mmk': one}});
+  }
+  if (path.startsWith('/api/goals/') && path.endsWith('/history')) return _json({'items': [], 'total': 0});
+  if (path.startsWith('/api/goals')) return _json(_goalJson);
+  return _json({});
+}
+
+/// Holds back the answers to [method] [path] until `_gate` completes (made
+/// here, inside the test, so that it completes on the test's clock).
+void _hold(String method, String path) {
+  _slow = (method, path);
+  _gate = Completer<void>();
+}
+
+int _sent(String method, String path) =>
+    _requests.where((r) => r.method == method && r.url.path == path).length;
+
+/// The voice screen's recording pulse never ends, so no pumpAndSettle.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Object? _result;
+bool _returned = false;
+
+/// Opens [screen] (or, with [open], whatever that opens) from a first page.
+Future<void> _open(WidgetTester tester, Widget? screen, {Future<Object?> Function(BuildContext context)? open}) async {
+  tester.view.physicalSize = const Size(390 * 3, 1400 * 3);
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
+  _result = null;
+  _returned = false;
+  await tester.pumpWidget(MultiProvider(
+    providers: [
+      ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+      ChangeNotifierProvider<TransactionProvider>(create: (_) => TransactionProvider()),
+      ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
+      ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
+      ChangeNotifierProvider<GoalProvider>(create: (_) => GoalProvider()),
+      ChangeNotifierProvider<BudgetProvider>(create: (_) => BudgetProvider()),
+      ChangeNotifierProvider<FamilyProvider>(create: (_) => FamilyProvider()),
+      ChangeNotifierProvider<BookModeProvider>(create: (_) => BookModeProvider()),
+    ],
+    child: MaterialApp(
+      theme: _light,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en'), Locale('my')],
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () async {
+                _result = open != null
+                    ? await open(context)
+                    : await Navigator.push<Object?>(context, MaterialPageRoute(builder: (_) => screen!));
+                _returned = true;
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('open'));
+  await _settle(tester);
+}
+
+Finder _inBar(String text) => find.descendant(of: find.byType(AppBar), matching: find.text(text));
+
+Widget _newEntry() => AddTransactionScreen(
+      categoriesLoader: (_) async => [
+        Category(mainCategory: 'Food & Daily Living', subCategories: ['Restaurants']),
+      ],
+    );
+
+/// Ks12 on Restaurants.
+Future<void> _fillNewEntry(WidgetTester tester) async {
+  await tester.tap(find.text('Ks MMK'));
+  await tester.tap(find.text('Restaurants'));
+  await tester.tap(find.byKey(const ValueKey('keypad-1')));
+  await tester.tap(find.byKey(const ValueKey('keypad-2')));
+  await tester.pump();
+}
+
+Transaction _entry() {
+  final d = DateTime(2026, 11, 10, 12);
+  return Transaction(
+    id: 't1',
+    bookId: 'u1',
+    type: TransactionType.outflow,
+    mainCategory: 'Food & Daily Living',
+    subCategory: 'Restaurants',
+    date: d,
+    amount: 12,
+    currency: Currency.mmk,
+    createdAt: d,
+    updatedAt: d,
+    accountId: 'a',
+  );
+}
+
+final _read = ExtractedTransactionData(
+  type: TransactionType.outflow,
+  mainCategory: 'Food & Daily Living',
+  subCategory: 'Restaurants',
+  date: DateTime(2026, 11, 10),
+  amount: 12,
+  currency: Currency.mmk,
+  confidence: 0.9,
+);
+
+Budget _budget() => Budget(
+      id: 'b1',
+      bookId: 'u1',
+      name: 'November',
+      period: BudgetPeriod.monthly,
+      startDate: DateTime(2026, 11, 1),
+      endDate: DateTime(2026, 11, 30),
+      categoryBudgets: [
+        CategoryBudget(mainCategory: 'Food', allocatedAmount: 500, spentAmount: 0, percentageUsed: 0, isExceeded: false),
+      ],
+      totalBudget: 500,
+      totalSpent: 0,
+      remainingBudget: 500,
+      percentageUsed: 0,
+      status: BudgetStatus.active,
+      isActive: true,
+      createdAt: DateTime(2026, 11, 1),
+      updatedAt: DateTime(2026, 11, 1),
+      currency: Currency.mmk,
+    );
+
+/// A bare form: Save runs [save]; "sheet" and "page" open one on top.
+class _Form extends StatefulWidget {
+  const _Form(this.save);
+
+  final Future<void> Function(_FormState form) save;
+
+  @override
+  State<_Form> createState() => _FormState();
+}
+
+class _FormState extends State<_Form> with SaveGuard {
+  @override
+  Widget build(BuildContext context) => FormGuard(
+        saving: isSaving,
+        child: Scaffold(
+          body: Column(children: [
+            const Text('the form'),
+            TextButton(onPressed: () => guardSave(() => widget.save(this)), child: const Text('save')),
+            TextButton(
+              onPressed: () => showModalBottomSheet<void>(context: context, builder: (_) => const Text('the sheet')),
+              child: const Text('sheet'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('the page')))),
+              child: const Text('page'),
+            ),
+            Text(isSaving ? 'busy' : 'free'),
+          ]),
+        ),
+      );
+}
+
+void main() {
+  setUpAll(() async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    runZonedGuarded(() {
+      _light = AppTheme.light;
+      for (final w in FontWeight.values) {
+        GoogleFonts.manrope(fontWeight: w);
+        AppTheme.money(28, weight: w);
+      }
+    }, (error, _) {
+      if (!'$error'.contains('Manrope')) throw error;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  });
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({'access_token': 'tok'});
+    _requests.clear();
+    _slow = null;
+    _refuse = false;
+    ApiService.bookMode = BookMode.personal;
+    ApiService.httpClientOverride = MockClient((request) async {
+      _requests.add(request);
+      if (_slow == (request.method, request.url.path)) await _gate.future;
+      return _answer(request);
+    });
+  });
+
+  tearDown(() {
+    ApiService.httpClientOverride = null;
+    ApiService.bookMode = BookMode.personal;
+  });
+
+  group('the shared guard', () {
+    testWidgets('two taps in one frame save once, and the lock is released when the save ends', (tester) async {
+      var saves = 0;
+      final answer = Completer<void>();
+      await _open(tester, _Form((_) {
+        saves++;
+        return answer.future;
+      }));
+      await tester.tap(find.text('save'));
+      await tester.tap(find.text('save'));
+      await _settle(tester);
+      expect(saves, 1);
+      expect(find.text('busy'), findsOneWidget);
+      answer.complete();
+      await _settle(tester);
+      expect(find.text('free'), findsOneWidget);
+      await tester.tap(find.text('save'));
+      await _settle(tester);
+      expect(saves, 2);
+    });
+
+    testWidgets('while it saves nothing opens and back does nothing', (tester) async {
+      final answer = Completer<void>();
+      await _open(tester, _Form((_) => answer.future));
+      await tester.tap(find.text('save'));
+      await tester.pump();
+      await tester.tap(find.text('sheet'), warnIfMissed: false);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.text('the sheet'), findsNothing);
+      expect(find.text('the form'), findsOneWidget);
+      answer.complete();
+      await _settle(tester);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.text('the form'), findsNothing);
+    });
+
+    testWidgets('a sheet opened in the same tap as Save goes with the form, which returns its result', (tester) async {
+      final answer = Completer<void>();
+      await _open(tester, _Form((form) async {
+        await answer.future;
+        form.closeForm('saved');
+      }));
+      await tester.tap(find.text('save'));
+      await tester.tap(find.text('sheet'));
+      await _settle(tester);
+      expect(find.text('the sheet'), findsOneWidget);
+      answer.complete();
+      await _settle(tester);
+      expect(find.text('the sheet'), findsNothing);
+      expect(find.text('the form'), findsNothing);
+      expect(find.text('open'), findsOneWidget);
+      expect(_result, 'saved');
+    });
+
+    testWidgets('a page opened on top stays; only the form goes', (tester) async {
+      final answer = Completer<void>();
+      await _open(tester, _Form((form) async {
+        await answer.future;
+        form.closeForm('saved');
+      }));
+      await tester.tap(find.text('save'));
+      await tester.tap(find.text('page'));
+      await _settle(tester);
+      answer.complete();
+      await _settle(tester);
+      expect(find.text('the page'), findsOneWidget);
+      expect(_result, 'saved');
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('Save does nothing under a sheet that is already opening', (tester) async {
+      var saves = 0;
+      await _open(tester, _Form((_) async => saves++));
+      await tester.tap(find.text('sheet'));
+      await tester.tap(find.text('save'));
+      await _settle(tester);
+      expect(saves, 0);
+    });
+  });
+
+  group('New entry', () {
+    testWidgets('a second tap while the accounts are read stores one entry', (tester) async {
+      _hold('GET', '/api/accounts');
+      await _open(tester, _newEntry());
+      await _fillNewEntry(tester);
+      final save = tester.getCenter(_inBar(_en.save));
+      for (var i = 0; i < 2; i++) {
+        await tester.tapAt(save);
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      _gate.complete();
+      await _settle(tester);
+      expect(_sent('POST', '/api/transactions'), 1);
+      expect(_result, isTrue);
+    });
+
+    testWidgets('two taps in one frame store one entry', (tester) async {
+      await _open(tester, _newEntry());
+      await _fillNewEntry(tester);
+      await tester.tap(_inBar(_en.save));
+      await tester.tap(_inBar(_en.save));
+      await _settle(tester);
+      expect(_sent('POST', '/api/transactions'), 1);
+    });
+
+    testWidgets('a slow save: no sheet opens, back stays, then the form closes with its result', (tester) async {
+      _hold('POST', '/api/transactions');
+      await _open(tester, _newEntry());
+      await _fillNewEntry(tester);
+      await tester.tap(_inBar(_en.save));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('Restaurants').first, warnIfMissed: false);
+      await tester.tap(find.byIcon(Icons.close_rounded), warnIfMissed: false);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.text(_en.pickCategoryTitle), findsNothing);
+      expect(find.byType(AddTransactionScreen), findsOneWidget);
+      _gate.complete();
+      await _settle(tester);
+      expect(find.byType(AddTransactionScreen), findsNothing);
+      expect(_result, isTrue);
+    });
+
+    testWidgets('a category sheet opened with the same tap does not stay behind', (tester) async {
+      _hold('POST', '/api/transactions');
+      await _open(tester, _newEntry());
+      await _fillNewEntry(tester);
+      await tester.tap(_inBar(_en.save));
+      await tester.tap(find.byIcon(Icons.unfold_more_rounded));
+      await _settle(tester);
+      expect(find.text(_en.pickCategoryTitle), findsOneWidget);
+      _gate.complete();
+      await _settle(tester);
+      expect(find.text(_en.pickCategoryTitle), findsNothing);
+      expect(find.byType(AddTransactionScreen), findsNothing);
+      expect(_result, isTrue);
+    });
+
+    testWidgets('a cancelled account choice hands Save back', (tester) async {
+      await _open(tester, _newEntry());
+      await _fillNewEntry(tester);
+      await tester.tap(find.text('${Currency.thb.symbol} THB'));
+      await tester.pump();
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(_inBar(_en.save));
+        await _settle(tester);
+        expect(find.text(_en.accountName), findsOneWidget, reason: 'Add an account, try ${i + 1}');
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+        expect(find.text(_en.accountName), findsNothing);
+      }
+      expect(_sent('POST', '/api/transactions'), 0);
+    });
+
+    testWidgets('a refused save says why and can be sent again', (tester) async {
+      _refuse = true;
+      await _open(tester, _newEntry());
+      await _fillNewEntry(tester);
+      await tester.tap(_inBar(_en.save));
+      await _settle(tester);
+      expect(find.byType(AddTransactionScreen), findsOneWidget);
+      _refuse = false;
+      await tester.tap(_inBar(_en.save));
+      await _settle(tester);
+      expect(_sent('POST', '/api/transactions'), 2);
+      expect(_result, isTrue);
+    });
+  });
+
+  group('the other forms: two taps in one frame make one request, and the form closes', () {
+    Future<void> twice(WidgetTester tester, Finder save, String method, String path) async {
+      await tester.ensureVisible(save);
+      await tester.pump();
+      await tester.tap(save);
+      await tester.tap(save);
+      await _settle(tester);
+      expect(_sent(method, path), 1);
+      expect(_returned, isTrue, reason: 'the form closed');
+      expect(find.text('open'), findsOneWidget, reason: 'and nothing under it did');
+    }
+
+    testWidgets('Edit entry', (tester) async {
+      await _open(tester, EditTransactionScreen(transaction: _entry()));
+      await twice(tester, _inBar(_en.save), 'PUT', '/api/transactions/t1');
+      expect(_result, isTrue);
+    });
+
+    testWidgets('receipt review', (tester) async {
+      await _open(tester, ImageInputScreen(initialExtraction: _read));
+      await twice(tester, find.byType(FilledButton).last, 'POST', '/api/transactions');
+      expect(_result, isTrue);
+    });
+
+    testWidgets('voice review', (tester) async {
+      await _open(tester,
+          VoiceInputScreen(initialExtraction: MultipleExtractedTransactions(transactions: [_read], totalCount: 1, overallConfidence: 0.9)));
+      await twice(tester, find.byType(FilledButton).last, 'POST', '/api/transactions/batch-create');
+      expect(_result, isTrue);
+    });
+
+    testWidgets('Move money', (tester) async {
+      await _open(tester, const MoveMoneyScreen());
+      for (final (field, id) in [(MoveMoneyScreen.fromKey, 'a'), (MoveMoneyScreen.toKey, 'b')]) {
+        await tester.tap(find.byKey(field));
+        await _settle(tester);
+        await tester.tap(find.byKey(AccountPickerField.choiceKey(id)));
+        await _settle(tester);
+      }
+      await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), '500');
+      await twice(tester, find.byKey(MoveMoneyScreen.submitKey), 'POST', '/api/moves');
+      expect(_result, isTrue);
+    });
+
+    testWidgets('new goal', (tester) async {
+      await _open(tester, AddGoalScreen());
+      await tester.enterText(find.byType(TextFormField).at(0), 'Bike');
+      await tester.enterText(find.byType(TextFormField).at(1), '500');
+      await twice(tester, _inBar(_en.createGoal), 'POST', '/api/goals');
+      expect(_result, isTrue);
+    });
+
+    testWidgets('edit budget', (tester) async {
+      await _open(tester, EditBudgetScreen(budget: _budget(), categoriesLoader: (_) async => []));
+      await tester.tap(_inBar(_en.save));
+      await tester.tap(_inBar(_en.save));
+      await _settle(tester);
+      expect(_requests.where((r) => r.method == 'PUT').length, 1);
+    });
+
+    testWidgets('the account sheet', (tester) async {
+      await _open(tester, null, open: (context) async {
+        await AccountEditSheet.show(context);
+        return null;
+      });
+      await tester.enterText(find.byType(TextField).first, 'New');
+      await twice(tester, find.widgetWithText(FilledButton, _en.save), 'POST', '/api/accounts');
+    });
+
+    testWidgets('a family name', (tester) async {
+      final names = <String>[];
+      await _open(tester, null,
+          open: (context) => showModalBottomSheet<Object?>(
+                context: context,
+                builder: (_) => FamilyNameSheet(
+                  title: 'Rename',
+                  label: 'Name',
+                  fieldKey: const ValueKey('f'),
+                  saveKey: const ValueKey('s'),
+                  onSave: (name) async {
+                    names.add(name);
+                    return null;
+                  },
+                ),
+              ));
+      await tester.enterText(find.byKey(const ValueKey('f')), 'Aung');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('s')));
+      await tester.tap(find.byKey(const ValueKey('s')));
+      await _settle(tester);
+      expect(names, ['Aung']);
+      expect(_returned, isTrue);
+      expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('goal funds: the sheet closes, the goal stays, also when it was swiped away meanwhile', (tester) async {
+      for (final swiped in [false, true]) {
+        _requests.clear();
+        _hold('POST', '/api/goals/g1/contribute');
+        await _open(tester, GoalDetailScreen(goal: Goal.fromJson(_goalJson)));
+        await tester.tap(find.text(_en.manageFunds));
+        await _settle(tester);
+        await tester.enterText(find.byType(TextField), '50');
+        final add = find.widgetWithText(ElevatedButton, _en.add);
+        await tester.tap(add);
+        await tester.tap(add);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+        expect(find.byType(TextField), findsOneWidget, reason: 'back does not close it while it sends');
+        if (swiped) {
+          await tester.fling(find.byType(TextField), const Offset(0, 600), 2000, warnIfMissed: false);
+          await _settle(tester);
+          expect(find.byType(TextField), findsNothing);
+        }
+        _gate.complete();
+        await _settle(tester);
+        expect(_sent('POST', '/api/goals/g1/contribute'), 1);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.byType(GoalDetailScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  });
+}

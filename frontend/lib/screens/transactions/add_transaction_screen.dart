@@ -15,9 +15,11 @@ import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart'; // Import for date formatting
@@ -104,7 +106,7 @@ class AddTransactionScreen extends StatefulWidget {
   _AddTransactionScreenState createState() => _AddTransactionScreenState();
 }
 
-class _AddTransactionScreenState extends State<AddTransactionScreen> {
+class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGuard {
   final _descriptionController = TextEditingController();
 
   TransactionType _selectedType = TransactionType.outflow; // Default to outflow (expense)
@@ -118,10 +120,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   bool _isLoadingCategories = false;
   DateTime _selectedDate = DateTime.now(); // Default date is today
 
-  // This screen's own save state. TransactionProvider.isLoading / error are
+  // This screen's own save error. TransactionProvider.isLoading / error are
   // shared with background fetches (e.g. Home refreshing), which must not
-  // disable Save or show their errors here.
-  bool _isSaving = false;
+  // disable Save (see SaveGuard) or show their errors here.
   String? _saveError;
 
   TransactionRecurrence? _recurrence;
@@ -325,18 +326,18 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   bool _showsAccountField() => !_isDraft && Provider.of<AccountProvider?>(context) != null;
 
   Future<void> _goVoice() async {
-    if (showIfPaused(context, 'voice')) return;
+    if (isSaving || showIfPaused(context, 'voice')) return;
     // The entries go to the book the chip shows (R20).
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => VoiceInputScreen(book: book)));
-    if (result == true && mounted) Navigator.pop(context, true);
+    if (result == true) closeForm(true);
   }
 
   Future<void> _goScan() async {
-    if (showIfPaused(context, 'receipts')) return;
+    if (isSaving || showIfPaused(context, 'receipts')) return;
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => ImageInputScreen(book: book)));
-    if (result == true && mounted) Navigator.pop(context, true);
+    if (result == true) closeForm(true);
   }
 
   void _pressKey(String key) {
@@ -658,9 +659,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final isInflow = _selectedType == TransactionType.inflow;
     final typeInk = isInflow ? scheme.primary : scheme.error;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+        leading: IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
         titleSpacing: 0,
         // Same top-bar title as the other screens (one line, or two smaller
         // lines), so it never runs under the mic; dropped when the actions
@@ -681,7 +684,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             const SizedBox(width: 6),
             _appBarTonalIcon(icon: Icons.document_scanner_rounded, tooltip: localizations.scanReceipt, onTap: _goScan, pausedKey: 'receipts'),
           ],
-          AppBarSaveButton(label: localizations.save, saving: _isSaving, onPressed: _addTransaction),
+          AppBarSaveButton(label: localizations.save, saving: showsSpinner, onPressed: _addTransaction),
         ],
       ),
       // No inline text fields here (note / conversion use dialogs, which
@@ -729,6 +732,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             );
           },
         ),
+      ),
       ),
     );
   }
@@ -1411,7 +1415,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   }
 
   // Function to handle adding the transaction
-  void _addTransaction() async {
+  void _addTransaction() => guardSave(_checkAndSave);
+
+  Future<void> _checkAndSave() async {
     final localizations = AppLocalizations.of(context);
 
     if (_amountText.isEmpty) {
@@ -1451,8 +1457,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     if (draft != null) {
       // Checked by a person now, so never left unticked as "unsure". The
       // review screen saves it, in the draft's book.
-      Navigator.pop(
-        context,
+      closeForm(
         draft.copyWith(
           type: _selectedType,
           mainCategory: _selectedMainCategory,
@@ -1482,10 +1487,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     );
     if (!account.proceed || !mounted) return;
 
-    setState(() {
-      _isSaving = true;
-      _saveError = null;
-    });
+    setState(() => _saveError = null);
     // The current book's providers are refreshed by the caller; the mode
     // never changes here, even when the entry went to the other book.
     final success = await transactionProvider.createTransaction(
@@ -1508,12 +1510,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     if (success) {
       // The balances moved (and the server remembers the account used).
       accounts?.load();
-      Navigator.pop(context, true);
+      closeForm(true);
     } else {
-      setState(() {
-        _isSaving = false;
-        _saveError = transactionProvider.writeError;
-      });
+      setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom
       // of the form, often scrolled out of view: say it where the user is
       // looking too (as Edit transaction does).

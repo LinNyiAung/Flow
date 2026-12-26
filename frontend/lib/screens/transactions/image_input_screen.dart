@@ -17,6 +17,7 @@ import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
@@ -46,12 +47,11 @@ class ImageInputScreen extends StatefulWidget {
   _ImageInputScreenState createState() => _ImageInputScreenState();
 }
 
-class _ImageInputScreenState extends State<ImageInputScreen> {
+class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
   final ImagePicker _imagePicker = ImagePicker();
   XFile? _selectedImage;
   Uint8List? _imageBytes;
   bool _isProcessing = false;
-  bool _isSaving = false;
   ExtractedTransactionData? _extractedData;
   String? _error;
 
@@ -180,7 +180,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
   /// back; closing it changes nothing. Only this screen's Save creates it.
   Future<void> _editDetails() async {
     final data = _extractedData;
-    if (data == null || _isSaving) return;
+    if (data == null || isSaving) return;
     final edited = await Navigator.push<ExtractedTransactionData>(
       context,
       MaterialPageRoute(builder: (_) => AddTransactionScreen(draft: data, draftBook: widget.book)),
@@ -198,16 +198,13 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
       Provider.of<FamilyProvider?>(context, listen: false) != null;
 
   Future<void> _saveTransaction() async {
-    if (_extractedData == null || _isSaving) return;
+    if (_extractedData == null) return;
     if (_extractedData!.needsAmount) {
       setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
       return;
     }
 
-    setState(() {
-      _isSaving = true;
-      _error = null;
-    });
+    setState(() => _error = null);
 
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
@@ -222,11 +219,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
       selectedId: data.accountId,
       isIncome: data.type == TransactionType.inflow,
     );
-    if (!mounted) return;
-    if (!account.proceed) {
-      setState(() => _isSaving = false);
-      return;
-    }
+    if (!mounted || !account.proceed) return;
 
     final success = await transactionProvider.createTransaction(
       type: _extractedData!.type,
@@ -249,14 +242,10 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
     if (!mounted) return;
     if (success) {
       accounts?.load(); // the balances moved
-      // Back is blocked while saving (PopScope), so this pops this screen.
-      Navigator.pop(context, true);
+      closeForm(true);
     } else {
       final localizations = AppLocalizations.of(context);
-      setState(() {
-        _isSaving = false;
-        _error = transactionProvider.writeError ?? localizations.failedToSaveTransactionFallback;
-      });
+      setState(() => _error = transactionProvider.writeError ?? localizations.failedToSaveTransactionFallback);
     }
   }
 
@@ -264,7 +253,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     // Not while saving, nor while an extraction is running.
-    if (_isSaving || _isProcessing) return;
+    if (isSaving || _isProcessing) return;
 
     showAppBottomSheet<void>(
       context: context,
@@ -323,15 +312,13 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    // System back is blocked while the transaction is being saved, like the
-    // app bar's back button.
-    return PopScope(
-      canPop: !_isSaving,
+    return FormGuard(
+      saving: isSaving,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(
           icon: Icon(Icons.arrow_back_rounded),
-          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context),
         ),
         title: Text(localizations.imageInputTitle, style: TextStyle(fontSize: 18)),
       ),
@@ -413,7 +400,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
       children: [
         SizedBox(height: 16),
         GestureDetector(
-          onTap: (_isSaving || _isProcessing) ? null : _showImageSourceDialog,
+          onTap: (isSaving || _isProcessing) ? null : _showImageSourceDialog,
           child: CustomPaint(
             painter: _DashedRoundedRectPainter(color: scheme.outline, radius: 20),
             child: Container(
@@ -473,7 +460,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
         ),
         SizedBox(height: 14),
         OutlinedButton.icon(
-          onPressed: (_isSaving || _isProcessing) ? null : _showImageSourceDialog,
+          onPressed: (isSaving || _isProcessing) ? null : _showImageSourceDialog,
           icon: Icon(Icons.refresh_rounded),
           label: Text(localizations.chooseDifferentImageButton),
         ),
@@ -538,7 +525,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
           // Tap to enter / correct the amount. When the AI couldn't read
           // it (amount 0), it must be entered before saving.
           InkWell(
-            onTap: _isSaving ? null : _enterAmount,
+            onTap: isSaving ? null : _enterAmount,
             borderRadius: BorderRadius.circular(10),
             child: data.needsAmount
                 ? Container(
@@ -605,7 +592,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(
               key: ImageInputScreen.editKey,
-              onPressed: (_isSaving || _isProcessing) ? null : _editDetails,
+              onPressed: (isSaving || _isProcessing) ? null : _editDetails,
               icon: Icon(Icons.edit_note_rounded),
               label: Text(localizations.editDetailsButton),
             ),
@@ -646,15 +633,15 @@ class _ImageInputScreenState extends State<ImageInputScreen> {
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              onPressed: (_isSaving || data.needsAmount) ? null : _saveTransaction,
-              child: _isSaving
+              onPressed: (isSaving || data.needsAmount) ? null : () => guardSave(_saveTransaction),
+              child: showsSpinner
                   ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : Text(localizations.saveTransactionButton),
             ),
           ),
           SizedBox(height: 8),
           TextButton(
-            onPressed: (_isSaving || _isProcessing) ? null : _showImageSourceDialog,
+            onPressed: (isSaving || _isProcessing) ? null : _showImageSourceDialog,
             child: Text(localizations.useDifferentPhotoButton),
           ),
         ],

@@ -9,6 +9,7 @@ import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../models/budget.dart';
 import '../../providers/budget_provider.dart';
@@ -31,13 +32,12 @@ class EditBudgetScreen extends StatefulWidget {
   _EditBudgetScreenState createState() => _EditBudgetScreenState();
 }
 
-class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsRefresh {
+class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsRefresh, SaveGuard {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameController;
   late TextEditingController _descriptionController;
 
   late List<CategoryBudget> _categoryBudgets;
-  bool _isLoading = false;
 
   late bool _autoCreateEnabled;
   late bool _autoCreateWithAi;
@@ -164,8 +164,6 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
       return;
     }
 
-    setState(() => _isLoading = true);
-
     final totalBudget = _calculateTotalBudget();
 
     final success = await Provider.of<BudgetProvider>(context, listen: false)
@@ -181,10 +179,10 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
           autoCreateWithAi: _autoCreateWithAi,
         );
 
-    setState(() => _isLoading = false);
+    if (!mounted) return;
 
     if (success) {
-      Navigator.pop(context, true);
+      closeForm(true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(localizations.budgetUpdatedSuccessfully)),
       );
@@ -206,7 +204,9 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
     final scheme = Theme.of(context).colorScheme;
     final belowSpent = _categoriesBelowSpent;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(localizations.editBudget),
         leading: IconButton(
@@ -218,14 +218,14 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
             padding: const EdgeInsets.only(right: 12),
             child: Center(
               child: GestureDetector(
-                onTap: _isLoading ? null : _saveBudget,
+                onTap: isSaving ? null : () => guardSave(_saveBudget),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                   decoration: BoxDecoration(
-                    color: _isLoading ? scheme.outline : scheme.primary,
+                    color: isSaving ? scheme.outline : scheme.primary,
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: _isLoading
+                  child: isSaving
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -504,6 +504,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
             ],
           ],
         ),
+      ),
       ),
     );
   }

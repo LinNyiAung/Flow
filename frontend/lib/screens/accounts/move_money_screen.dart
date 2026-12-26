@@ -11,6 +11,7 @@ import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// Moves money between two of the person's accounts, or between one of them
@@ -65,13 +66,12 @@ class MoveMoneyScreen extends StatefulWidget {
   State<MoveMoneyScreen> createState() => _MoveMoneyScreenState();
 }
 
-class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
+class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
   final _amount = TextEditingController();
   final _note = TextEditingController();
   String? _fromId;
   String? _toId;
   DateTime _date = DateTime.now();
-  bool _busy = false;
   String? _error;
 
   @override
@@ -186,13 +186,10 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     final amount = _parsedAmount;
     final from = _fromId;
     final to = _toId;
-    if (amount == null || from == null || to == null || _busy) return;
+    if (amount == null || from == null || to == null) return;
     final l = AppLocalizations.of(context);
     final currency = _currency(provider);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       await ApiService.createMove(
         fromAccountId: from,
@@ -202,18 +199,12 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
         description: _note.text,
       );
       await provider.load();
-      if (mounted) Navigator.pop(context, true);
+      closeForm(true);
     } catch (e) {
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
-      if (e is ApiException && e.reported) {
-        setState(() => _busy = false);
-        return;
-      }
-      setState(() {
-        _busy = false;
-        _error = moveErrorMessage(l, e);
-      });
+      if (e is ApiException && e.reported) return;
+      setState(() => _error = moveErrorMessage(l, e));
     }
   }
 
@@ -224,9 +215,11 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     final provider = context.watch<AccountProvider>();
     final currency = _currency(provider);
     final decimals = currency?.decimals ?? 2;
-    final canSubmit = !_busy && _parsedAmount != null && _fromId != null && _toId != null;
+    final canSubmit = !isSaving && _parsedAmount != null && _fromId != null && _toId != null;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(title: Text(l.transferTitle)),
       body: SafeArea(
         // Nothing to move between: no active account, and no family wallet to
@@ -271,7 +264,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                     const SizedBox(height: 12),
                     InkWell(
                       key: MoveMoneyScreen.dateKey,
-                      onTap: _busy ? null : _pickDate,
+                      onTap: _pickDate,
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -330,14 +323,15 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
                     const SizedBox(height: 16),
                     FilledButton(
                       key: MoveMoneyScreen.submitKey,
-                      onPressed: canSubmit ? _submit : null,
-                      child: _busy
+                      onPressed: canSubmit ? () => guardSave(_submit) : null,
+                      child: showsSpinner
                           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                           : Text(l.transferMoveButton, textAlign: TextAlign.center),
                     ),
                   ],
                 ),
               ),
+      ),
       ),
     );
   }
@@ -357,7 +351,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> {
     }
     return InkWell(
       key: key,
-      onTap: _busy ? null : onTap,
+      onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

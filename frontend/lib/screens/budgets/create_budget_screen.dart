@@ -17,6 +17,7 @@ import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
@@ -52,7 +53,7 @@ class CreateBudgetScreen extends StatefulWidget {
   _CreateBudgetScreenState createState() => _CreateBudgetScreenState();
 }
 
-class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIconsRefresh {
+class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIconsRefresh, SaveGuard {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
@@ -65,7 +66,6 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
   DateTime? _endDate;
   List<CategoryBudget> _categoryBudgets = [];
 
-  bool _isLoading = false;
   bool _autoCreateEnabled = false;
   bool _autoCreateWithAi = false;
   Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
@@ -365,8 +365,6 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
       return;
     }
 
-    setState(() => _isLoading = true);
-
     final totalBudget = _calculateTotalBudget();
 
     final success = await Provider.of<BudgetProvider>(context, listen: false)
@@ -385,10 +383,10 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
           currency: _selectedCurrency,
         );
 
-    setState(() => _isLoading = false);
+    if (!mounted) return;
 
     if (success) {
-      Navigator.pop(context, true);
+      closeForm(true);
     } else {
       final budgets = Provider.of<BudgetProvider>(context, listen: false);
       // Skipped when the app already said it (a Family-mode no_family).
@@ -408,7 +406,9 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(localizations.createBudget),
         leading: IconButton(
@@ -420,14 +420,14 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             padding: const EdgeInsets.only(right: 12),
             child: Center(
               child: GestureDetector(
-                onTap: _isLoading ? null : _saveBudget,
+                onTap: isSaving ? null : () => guardSave(_saveBudget),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
                   decoration: BoxDecoration(
-                    color: _isLoading ? scheme.outline : scheme.primary,
+                    color: isSaving ? scheme.outline : scheme.primary,
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: _isLoading
+                  child: isSaving
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -675,6 +675,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             ],
           ],
         ),
+      ),
       ),
     );
   }

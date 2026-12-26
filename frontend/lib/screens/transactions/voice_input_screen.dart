@@ -18,6 +18,7 @@ import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
@@ -90,11 +91,10 @@ class VoiceInputScreen extends StatefulWidget {
 }
 
 class _VoiceInputScreenState extends State<VoiceInputScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, SaveGuard {
   final AudioRecorder _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   bool _isProcessing = false;
-  bool _isSaving = false;
   String? _transcribedText;
 
   /// The transcript and voice token of the recording whose extraction has not
@@ -402,7 +402,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   /// back, ticked; closing it changes nothing.
   Future<void> _editItem(int index) async {
     final data = _extractedData;
-    if (data == null || index >= data.transactions.length || _isSaving) return;
+    if (data == null || index >= data.transactions.length || isSaving) return;
     final edited = await Navigator.push<ExtractedTransactionData>(
       context,
       MaterialPageRoute(
@@ -419,7 +419,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   }
 
   Future<void> _saveAllTransactions() async {
-    if (_extractedData == null || _isSaving) return;
+    if (_extractedData == null) return;
     final selected = _selectedTransactions;
     if (selected.isEmpty) return;
     if (selected.any((t) => t.needsAmount)) {
@@ -432,12 +432,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       return;
     }
 
-    // Saving starts now, so a second tap while the accounts are read does
-    // nothing; every early return below hands the button back.
-    setState(() {
-      _isSaving = true;
-      _error = null;
-    });
+    setState(() => _error = null);
 
     // Each entry's account: the one read or picked, else the default (a
     // currency with no account asks for one first). In the family book only
@@ -453,11 +448,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         isIncome: t.type == TransactionType.inflow,
         walletOnly: true,
       );
-      if (!mounted) return;
-      if (!account.proceed) {
-        setState(() => _isSaving = false);
-        return;
-      }
+      if (!mounted || !account.proceed) return;
       entries.add(t.copyWith(accountId: account.id));
     }
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
@@ -480,7 +471,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
       final localizations = AppLocalizations.of(context);
       final messenger = ScaffoldMessenger.of(context);
-      final navigator = Navigator.of(context);
       await transactionProvider.fetchTransactions();
       await transactionProvider.fetchBalance();
 
@@ -489,13 +479,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         SnackBar(content: Text('${localizations.successfullySavedPrefix} ${selected.length} ${localizations.transactionsSuffix}')),
       );
 
-      if (mounted) navigator.pop(true);
+      closeForm(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _isSaving = false;
-        _error = e.toString().replaceAll('Exception: ', '');
-      });
+      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     }
   }
 
@@ -525,15 +512,13 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    // Back is blocked while saving, like the app-bar button, so the batch
-    // save can't finish on a screen that's already gone.
-    return PopScope(
-      canPop: !_isSaving,
+    return FormGuard(
+      saving: isSaving,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(
           icon: Icon(Icons.arrow_back_rounded),
-          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context),
         ),
         title: Text(localizations.voiceInputTitle, style: TextStyle(fontSize: 18)),
       ),
@@ -628,7 +613,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   /// Optional spoken-language toggle (Auto / English / မြန်မာ), default Auto.
   Widget _buildSpokenLanguagePicker(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
-    final enabled = !_isRecording && !_isProcessing && !_isSaving;
+    final enabled = !_isRecording && !_isProcessing && !isSaving;
     final options = <(String?, String)>[
       (null, localizations.voiceLanguageAuto),
       ('en', localizations.voiceLanguageEnglish),
@@ -670,7 +655,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     return Column(
       children: [
         GestureDetector(
-          onTap: _isSaving ? null : (_isRecording ? _stopRecording : (_isProcessing ? null : _startRecording)),
+          onTap: isSaving ? null : (_isRecording ? _stopRecording : (_isProcessing ? null : _startRecording)),
           child: AnimatedBuilder(
             animation: _pulseAnimation,
             builder: (context, child) {
@@ -842,7 +827,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                 index: index,
                 item: t,
                 isOn: isOn,
-                busy: _isSaving,
+                busy: isSaving,
                 onTick: () => setState(() => _selected[index] = !isOn),
                 onAmount: () => _enterAmount(index),
                 onFrom: (id) => _updateItem(index, (m) => m.copyWith(
@@ -861,7 +846,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
               // amount and the tick keep their own taps.
               child: InkWell(
                 key: VoiceInputScreen.itemKey(index),
-                onTap: _isSaving ? null : () => _editItem(index),
+                onTap: isSaving ? null : () => _editItem(index),
                 borderRadius: BorderRadius.circular(16),
                 child: Ink(
                   padding: const EdgeInsets.all(14),
@@ -911,7 +896,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                             children: [
                               // Tap to enter / correct the amount.
                               GestureDetector(
-                                onTap: _isSaving ? null : () => _enterAmount(index),
+                                onTap: isSaving ? null : () => _enterAmount(index),
                                 child: t.needsAmount
                                     ? StatusPill(
                                         label: localizations.amountNeededLabel,
@@ -937,7 +922,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                           // Ticks / unticks it for saving (the card opens the form).
                           IconButton(
                             key: VoiceInputScreen.tickKey(index),
-                            onPressed: _isSaving ? null : () => setState(() => _selected[index] = !isOn),
+                            onPressed: isSaving ? null : () => setState(() => _selected[index] = !isOn),
                             isSelected: isOn,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
@@ -957,7 +942,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
                           Padding(
                             padding: const EdgeInsets.only(top: 10),
                             child: InkWell(
-                              onTap: _isSaving ? null : () => _enterAmount(index),
+                              onTap: isSaving ? null : () => _enterAmount(index),
                               child: Text(
                                 localizations.amountNeededHint,
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
@@ -1061,8 +1046,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: (_isSaving || selectedCount == 0 || missingAmount || moveProblem != null) ? null : _saveAllTransactions,
-            child: _isSaving
+            onPressed: (isSaving || selectedCount == 0 || missingAmount || moveProblem != null)
+                ? null
+                : () => guardSave(_saveAllTransactions),
+            child: showsSpinner
                 ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1082,7 +1069,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         ),
         SizedBox(height: 8),
         TextButton(
-          onPressed: _isSaving ? null : _resetVoice,
+          onPressed: isSaving ? null : _resetVoice,
           child: Text(localizations.recordAgainButton),
         ),
       ],

@@ -13,6 +13,7 @@ import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// One leg of a move (between two of the person's accounts, or with the family
@@ -39,8 +40,7 @@ class MoveDetailView extends StatefulWidget {
   State<MoveDetailView> createState() => _MoveDetailViewState();
 }
 
-class _MoveDetailViewState extends State<MoveDetailView> {
-  bool _busy = false;
+class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
   String? _error;
 
   Future<void> _confirmUndo() async {
@@ -60,30 +60,23 @@ class _MoveDetailViewState extends State<MoveDetailView> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _undo();
+    await guardSave(_undo);
   }
 
   Future<void> _undo() async {
     final l = AppLocalizations.of(context);
     final transactions = Provider.of<TransactionProvider>(context, listen: false);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       await transactions.undoMove(widget.transaction.moveId!, context: context);
       if (mounted) Provider.of<AccountProvider?>(context, listen: false)?.load();
-      if (!mounted) return;
-      Navigator.pop(context, MoveDetailView.undoneResult);
+      closeForm(MoveDetailView.undoneResult);
     } catch (e) {
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
       if (e is ApiException && e.reported) return;
       final message = moveErrorMessage(l, e);
-      setState(() {
-        _busy = false;
-        _error = message;
-      });
+      setState(() => _error = message);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
   }
@@ -110,7 +103,9 @@ class _MoveDetailViewState extends State<MoveDetailView> {
     final isInflow = t.type == TransactionType.inflow;
     final addedBy = t.addedBy;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
         titleSpacing: 0,
@@ -214,8 +209,8 @@ class _MoveDetailViewState extends State<MoveDetailView> {
                     side: BorderSide(color: scheme.error),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   ),
-                  onPressed: _busy ? null : _confirmUndo,
-                  icon: _busy
+                  onPressed: isSaving ? null : _confirmUndo,
+                  icon: isSaving
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.undo_rounded),
                   label: Text(l.undoTransfer, textAlign: TextAlign.center),
@@ -225,6 +220,7 @@ class _MoveDetailViewState extends State<MoveDetailView> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
