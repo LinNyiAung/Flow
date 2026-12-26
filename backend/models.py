@@ -68,7 +68,7 @@ class UserResponse(BaseModel):
     created_at: datetime
     subscription_type: SubscriptionType
     subscription_expires_at: Optional[datetime] = None
-    default_currency: CurrencyCode = "usd"
+    default_currency: CurrencyCode = currency_list.SIGNUP_CURRENCY
     is_verified: bool = False
     has_claimed_free_trial: bool = False  # <-- NEW FIELD
     language: Optional[str] = None

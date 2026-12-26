@@ -183,6 +183,8 @@ def t_auth():
     c.put("/api/auth/profile", headers=H(S["A"]), json={"name": "Alice <3"})
     r = c.get("/api/auth/me", headers=H(S["A"]))
     ok("a new account starts in kyat", r.status_code == 200 and r.json()["default_currency"] == "mmk", r.text)
+    described = c.get("/openapi.json").json()["components"]["schemas"]["UserResponse"]["properties"]["default_currency"]
+    ok("the API describes kyat as an account's default currency too", described.get("default") == "mmk", described)
     r = c.put("/api/auth/currency", headers=H(S["A"]), json={"default_currency": "usd"})
     ok("update currency", r.status_code == 200 and r.json()["default_currency"] == "usd", r.text)
     r = c.put("/api/auth/language", headers=H(S["A"]), json={"language": "my"})
