@@ -16,6 +16,7 @@ Sections:
   export -- GET /api/reports/export.xlsx: the rows, the language, text that looks like a formula, a family's book, the
     plan, 10,000 entries and one more.
   screens -- a payment screenshot through the photo route: the account of the app, money in, a failed payment, the prompt.
+  several -- batch-create with 50 entries and one save key, and a new entry's split through it.
   migration -- down and up. Downgrades the SHARED e2e database and leaves it at head. Runs last.
 """
 import io
@@ -963,6 +964,61 @@ def section_screens():
     _run(body)
 
 
+# ------------------------------------------------------------------------------------------------------- several
+def section_several():
+    """Several at once: batch-create, with one save key, as the app's screens for several entries and a new entry's split
+    use it."""
+    def body(c, tag, made):
+        w = fd._setup(c, tag, made)
+        mum, dad, mid = w["mum"], w["dad"], w["mid"]
+        free = tf._registrar(c, tag, made)("Free", "free")
+        cash = fd._account(c, free, f"Purse {tag}", opening=100000)["id"]
+
+        def item(amount, key=GROC, note=None, **more):
+            cat = _cat(key)
+            return {"type": cat["type"], "category_id": cat["id"], "date": "2027-01-10T09:30:00", "amount": amount,
+                    "currency": "mmk", "description": note, **more}
+
+        def save(headers, items, key):
+            return c.post("/api/transactions/batch-create", headers={**headers, "Idempotency-Key": key},
+                          json={"transactions": items})
+
+        fifty = [item(n, SALARY if n % 10 == 0 else GROC, f"line {n}", date=f"2027-01-{n % 28 + 1:02d}T08:00:00",
+                      account_id=cash) for n in range(1, 51)]
+        key = str(uuid.uuid4())
+        first, again = (save(free["h"], fifty, key) for _ in range(2))
+        rows = _rows(free["book"])
+        check(first.status_code == 200 and again.status_code == 200 and len(rows) == 50
+              and [sorted(x["id"] for x in r.json()["transactions"]) for r in (first, again)] == [sorted(rows)] * 2,
+              "several: 50 entries with one key, sent twice, are stored once (Free plan, no AI)", _show(first, again))
+        check(sorted((float(x["amount"]), x["description"], x["account_id"]) for x in rows.values())
+              == [(float(n), f"line {n}", cash) for n in range(1, 51)], "several: each line as it was written")
+        want = 100000 + sum(n if n % 10 == 0 else -n for n in range(1, 51))
+        got = next(a["balance"] for a in c.get("/api/accounts", headers=free["h"]).json()["accounts"] if a["id"] == cash)
+        check(got == want, "several: the account's balance counts them once", (got, want))
+        r = save(free["h"], fifty[:3] + [item(-5, account_id=cash)], str(uuid.uuid4()))
+        check(r.status_code == 422 and len(_rows(free["book"])) == 50, "several: one bad line refuses all of them", _show(r))
+
+        # ---- a new entry split in the form: one date, one account, one save
+        for who, headers, book, more in (("personal", free["h"], free["book"], {"account_id": cash}),
+                                         ("family", fd._fam(dad), w["fbook"], {"for_whom": [mid["kid"]]})):
+            before = set(_rows(book))
+            parts = [item(6000, GROC, "vegetables", **more), item(3000.5, EATING, "lunch", **more),
+                     item(999.5, GROC, "soap", **more)]
+            key = str(uuid.uuid4())
+            answers = [save(headers, parts, key) for _ in range(2)]
+            new = {i: x for i, x in _rows(book).items() if i not in before}
+            check([r.status_code for r in answers] == [200, 200] and len(new) == 3
+                  and sum(x["amount"] for x in new.values()) == 10000 and len({x["account_id"] for x in new.values()}) == 1
+                  and len({x["date"] for x in new.values()}) == 1,
+                  f"several: a new entry split into three, stored once in a {who} book", _show(*answers))
+            if who == "family":
+                check({x["added_by_member_id"] for x in new.values()} == {mid["dad"]}
+                      and all(x.get("for_whom") == [mid["kid"]] for x in answers[0].json()["transactions"]),
+                      "several: in the family book each part is the member's, for whom they said", answers[0].json())
+    _run(body)
+
+
 # ------------------------------------------------------------------------------------------------------ migration
 def section_migration():
     """The migrations down and up again. Downgrades the SHARED e2e database and leaves it at head."""
@@ -989,7 +1045,7 @@ def section_migration():
 
 SECTIONS = {"search": section_search, "split": section_split, "alerts": section_split_alerts, "welcome": section_welcome,
             "reminder_setting": section_reminder_setting, "reminder": section_reminder, "export": section_export,
-            "screens": section_screens, "migration": section_migration}
+            "screens": section_screens, "several": section_several, "migration": section_migration}
 
 
 def main():
