@@ -760,16 +760,16 @@ def section_export():
         r = _export(c, h, currency="mmk")
         table = _table(r)
         head = ["Date", "Type", "Main category", "Category", "Description", "Amount", "Currency", "Account"]
-        moves = [x for x in table if x[1] == "Move"]
-        check([x for x in table if x[1] != "Move"] == [
+        moves = [x for x in table if x[1].startswith("Move")]
+        check([x for x in table if not x[1].startswith("Move")] == [
                   head,
                   [datetime(2027, 1, 1), "Inflow", main[salary["id"]]["name"], salary["name"], None, 1200000, "MMK",
                    bank["name"]],
                   [day, "Outflow", main[groc["id"]]["name"], groc["name"], "Tea", 4500.5, "MMK", purse["name"]],
                   [datetime(2027, 1, 31), "Outflow", main[groc["id"]]["name"], groc["name"], "last", 700, "MMK",
                    purse["name"]]]
-              and sorted((x[0], x[5], x[7]) for x in moves) == sorted((datetime(2027, 1, 20), 50, a["name"])
-                                                                      for a in (purse, bank))
+              and sorted((x[0], x[1], x[5], x[7]) for x in moves) == [
+                  (datetime(2027, 1, 20), "Move in", 50, bank["name"]), (datetime(2027, 1, 20), "Move out", 50, purse["name"])]
               and [x[0] for x in table[1:]] == sorted(x[0] for x in table[1:]),
               "export: a personal book's entries, oldest first, with the accounts and the moves", table)
         named = r.headers.get("content-disposition", "")
@@ -814,6 +814,8 @@ def section_export():
                                                          "currency", "account")] and None not in got[0]
               and got[1][1:4] == [my.get("export_outflow"), main[groc["id"]]["name_my"], groc["name_my"]],
               "export: the titles, types and categories in the person's language", got[:2])
+        check(len({my.get(f"export_{k}") for k in ("inflow", "outflow", "move_in", "move_out")} - {None}) == 4
+              and "export_move" not in my, "export: four different words for the types in Myanmar too")
 
         # ---- a family's book: who added it and who it is for, never an account
         fam = fd._fam(mum)
@@ -833,8 +835,34 @@ def section_export():
               and fd._wallet(c, mum)[1] not in everything,
               "export: no account in a family's file, not even the payer's own to the payer")
         paid = [x for x in _table(_export(c, h, currency="mmk")) if x[5] == 900]
-        check([(x[1], x[7]) for x in paid] == [("Move", bank["name"])], "export: the payer's own book has the money that left "
-              "their account", paid)
+        check([(x[1], x[7]) for x in paid] == [("Move out", bank["name"])], "export: the payer's own book has the money that "
+              "left their account", paid)
+
+        # ---- money into the family's wallet and back, and the file adds up to what the app says
+        wallet = fd._wallet(c, mum)[0]
+        for from_, to, amount in ((bank["id"], wallet, 3000), (wallet, bank["id"], 1000)):
+            r = c.post("/api/moves", headers=h, json={"from_account_id": from_, "to_account_id": to, "amount": amount,
+                                                      "date": "2027-01-21T08:00:00"})
+            check(r.status_code in (200, 201), "export: setup, a move with the family's wallet", _show(r))
+        mine, theirs = (_table(_export(c, x, start="2020-01-01", end="2030-01-01", currency="mmk"))[1:] for x in (h, fam))
+        for who, table, want in (("mum", mine, [("Move in", 1000), ("Move out", 3000)]),
+                                 ("family", theirs, [("Move in", 3000), ("Move out", 1000)])):
+            got = sorted((x[1], x[5]) for x in table if x[5] in (1000, 3000) and x[1].startswith("Move"))
+            check(got == want, f"export: a move says which way the money went ({who})", got)
+
+        def total(table, *types):
+            return round(sum(x[5] for x in table if x[1] in types), 2)
+        for who, headers, table in (("a personal", h, mine), ("a family's", fam, theirs)):
+            r = c.post("/api/reports/generate", headers=headers, json={
+                "period": "custom", "start_date": "2020-01-01", "end_date": "2030-01-01", "currency": "mmk"}).json()
+            got = (total(table, "Inflow"), total(table, "Outflow"), sum(x[1] in ("Inflow", "Outflow") for x in table))
+            want = (r.get("total_inflow"), r.get("total_outflow"), r.get("total_transactions"))
+            check(got == want and got[1] > 0, f"export: {who} file adds up to the report's money in and out", (got, want))
+        held = {a["name"]: a["balance"] for a in c.get("/api/accounts", headers=h).json()["accounts"]}
+        for a in (purse, bank):
+            rows = [x for x in mine if x[7] == a["name"]]
+            got = round(5000 + total(rows, "Inflow", "Move in") - total(rows, "Outflow", "Move out"), 2)
+            check(got == held[a["name"]], "export: an account's balance can be worked out from the file", (got, held))
         got = _code_of(_export(c, fd._fam(dad)))
         pdf = _code_of(c.post("/api/reports/download", headers=fd._fam(dad), json={"period": "month"}))
         check(got == pdf, "export: a member on the Free plan gets the same answer as for the PDF", (got, pdf))

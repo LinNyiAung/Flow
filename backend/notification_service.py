@@ -197,7 +197,8 @@ NOTIFICATION_TRANSLATIONS = {
         "export_for": "For",
         "export_inflow": "Inflow",
         "export_outflow": "Outflow",
-        "export_move": "Move",
+        "export_move_in": "Move in",
+        "export_move_out": "Move out",
         "export_whole_family": "Whole family",
         "export_too_long_msg": "There are more than {limit} entries in this period. Choose a shorter period.",
         # Push-only (no in-app notification, so not in NOTIFICATION_LINKS): sent once to a device whose sign-in expired.
@@ -403,7 +404,8 @@ NOTIFICATION_TRANSLATIONS = {
         "export_for": "ဘယ်သူ့အတွက်",
         "export_inflow": "ဝင်ငွေ",
         "export_outflow": "ထွက်ငွေ",
-        "export_move": "ငွေရွှေ့မှု",
+        "export_move_in": "ငွေရွှေ့မှု (ဝင်)",
+        "export_move_out": "ငွေရွှေ့မှု (ထွက်)",
         "export_whole_family": "မိသားစုတစ်ခုလုံး",
         "export_too_long_msg": "ဤကာလအတွင်း စာရင်း {limit} ခုထက် ပိုများနေပါသည်။ ပိုတိုသော ကာလကို ရွေးပါ။",
         # needs native review

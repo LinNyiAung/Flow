@@ -32,7 +32,7 @@ def entries_workbook(entries: List[Dict[str, Any]], language: str, *, accounts: 
     family = accounts is None
     columns = ["date", "type", "main_category", "category", "description", "amount", "currency",
                *(("added_by", "for") if family else ("account",))]
-    words = {key: translate(f"export_{key}", language) for key in ("inflow", "outflow", "move", "whole_family")}
+    words = {key: translate(f"export_{key}", language) for key in ("inflow", "outflow", "move_in", "move_out", "whole_family")}
 
     book = Workbook(write_only=True)
     sheet = book.create_sheet(_sheet_name(translate("export_sheet", language)))
@@ -66,7 +66,7 @@ def entries_workbook(entries: List[Dict[str, Any]], language: str, *, accounts: 
         day = e["date"].date()
         row = [
             number(day, _DATE_FORMAT) if day.year >= _FIRST_YEAR else text(day.isoformat()),
-            text(words["move"] if e.get("move_id") else words[e["type"]]),
+            text(words[("move_in" if e["type"] == "inflow" else "move_out") if e.get("move_id") else e["type"]]),
             text(category(e, "main_category")),
             text(category(e, "sub_category")),
             text(e.get("description")),
