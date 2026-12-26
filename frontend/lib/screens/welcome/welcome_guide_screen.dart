@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/navigation/close_screens.dart';
 import 'package:frontend/navigation/open_new_entry.dart';
 import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -68,6 +69,9 @@ class _Line {
   /// it was then.
   bool unsure = false;
 
+  /// What was in the field when it was last saved.
+  String saved = '';
+
   String name(AppLocalizations l) => brand ?? l.accountKindName(kind);
 }
 
@@ -120,6 +124,13 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
         if (_page == _Page.reminder) unawaited(_checkNotifications());
       });
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (widget.reopened && route != null) screenCloser[route] = _closeForNotice;
   }
 
   @override
@@ -256,6 +267,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
           ),
         );
       }
+      line.saved = line.amount.text;
       // Skipped meanwhile: what was not sent yet stays unsent.
       if (!mounted) return null;
     }
@@ -408,6 +420,16 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
       toHome ? navigator.popUntil((route) => route.isFirst) : navigator.pop();
     }
     if (addEntry) unawaited(openNewEntry(navigator));
+  }
+
+  /// A tapped notice closes the guide: asked first when an amount in it is not
+  /// saved.
+  Future<bool> _closeForNotice() async {
+    final unsaved = _lines.any((line) => line.amount.text.trim() != line.saved.trim());
+    if (unsaved && !await confirmDiscardChanges(context)) return false;
+    if (!mounted) return true;
+    _finish(toHome: false);
+    return true;
   }
 
   /// Home's figures again, once the guide is closed: [person] is who had it.

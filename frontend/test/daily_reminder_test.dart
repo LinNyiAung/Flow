@@ -27,6 +27,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_opener.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/utils/push_tap.dart';
+import 'package:frontend/widgets/save_guard.dart' show maybeStoredResult;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -62,8 +63,12 @@ Map<String, dynamic> _preferences() => {
       if (_knowsReminder) 'daily_reminder_time': _stored,
     };
 
+/// Every path that was asked for.
+final List<String> _paths = [];
+
 Future<http.Response> _serve(http.Request request) async {
   final path = request.url.path;
+  _paths.add(path);
   if (path == '/api/notifications/preferences' && request.method == 'PUT') {
     final body = jsonDecode(request.body) as Map<String, dynamic>;
     _sent.add(body);
@@ -545,6 +550,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('home'), findsOneWidget);
       expect(find.text(_en.transactionAdded), findsOneWidget);
+    });
+
+    testWidgets('an entry that may have been stored: the figures are read again, and nothing is said', (tester) async {
+      await _pump(tester, const Scaffold(body: Text('home')));
+      unawaited(_opener().open('daily_reminder'));
+      await tester.pumpAndSettle();
+      _paths.clear();
+      navigatorKey.currentState!.pop(maybeStoredResult);
+      await tester.pumpAndSettle();
+      expect(_paths, contains('/api/transactions'));
+      expect(find.text(_en.transactionAdded), findsNothing);
     });
 
     test('a push while the app is open: tapping it opens the form, whichever service was started last', () async {

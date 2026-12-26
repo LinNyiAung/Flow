@@ -103,6 +103,10 @@ class FCMService {
     );
   }
 
+  /// Test seam: the part of [initialize] that needs no Firebase.
+  @visibleForTesting
+  Future<void> initializeLocalNotificationsForTest() => _initializeLocalNotifications();
+
   /// Call this after the user logs in so their FCM token is registered.
   Future<void> sendTokenToBackend() async {
     if (PlatformInfo.isWeb) return;
