@@ -91,6 +91,9 @@ MediaType uploadContentType(String filename) {
 /// Error raised for any failed API call. [toString] keeps the historical
 /// `Exception: message` shape so existing `replaceAll('Exception: ', '')`
 /// call sites keep producing a clean message.
+/// One part of a split entry.
+typedef EntryPart = ({double amount, String? categoryId, String? description});
+
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
@@ -2471,6 +2474,28 @@ class ApiService {
           moves: [for (final json in (body['moves'] as List? ?? const [])) Map<String, dynamic>.from(json as Map)],
         ),
         fallback: 'Failed to create transactions',
+        book: bookOverride,
+        saveKey: saveKey,
+      );
+
+  /// Splits the stored entry [transactionId] into [parts], which add up to it:
+  /// it becomes the first of them, the others are new. Answers all, in order.
+  static Future<List<Transaction>> splitTransaction(
+    String transactionId, {
+    required List<EntryPart> parts,
+    BookMode? bookOverride,
+    String? saveKey,
+  }) =>
+      _store(
+        '/api/transactions/$transactionId/split',
+        {
+          'parts': [
+            for (final part in parts)
+              {'amount': part.amount, 'category_id': part.categoryId, 'description': part.description},
+          ],
+        },
+        read: (body) => [for (final json in body['transactions'] as List) Transaction.fromJson(json)],
+        fallback: 'Failed to split the transaction',
         book: bookOverride,
         saveKey: saveKey,
       );

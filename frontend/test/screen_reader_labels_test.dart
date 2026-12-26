@@ -65,10 +65,13 @@ import 'package:frontend/screens/subscription/subscription_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/several_entries_screen.dart';
+import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -227,6 +230,14 @@ ExtractedTransactionData _heard({String kind = 'entry'}) => ExtractedTransaction
       'kind': kind,
     });
 
+final _startOfSeveral = EntryStart(
+  type: TransactionType.outflow,
+  date: DateTime(2026, 12, 1),
+  currency: Currency.mmk,
+  amount: '1000',
+  note: 'Mohinga',
+);
+
 Future<List<Category>> _categories(TransactionType _) async => [
       Category(mainCategory: 'Food', subCategories: ['Lunch']),
     ];
@@ -243,6 +254,13 @@ final Map<String, Widget Function()> _screens = {
       ),
   'new entry': () => const AddTransactionScreen(categoriesLoader: _categories),
   'edit entry': () => EditTransactionScreen(transaction: Transaction.fromJson(_entry)),
+  'several entries': () => SeveralEntriesScreen(start: _startOfSeveral, categoriesLoader: _categories),
+  'split': () => SplitEntryScreen(
+        start: _startOfSeveral,
+        total: 500000,
+        book: BookMode.personal,
+        categoriesLoader: _categories,
+      ),
   'move money': () => const MoveMoneyScreen(),
   'budgets': () => BudgetsScreen(),
   'budget': () => BudgetDetailScreen(budget: Budget.fromJson(_budget)),

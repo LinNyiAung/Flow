@@ -32,6 +32,7 @@ import '../../models/voice_image_models.dart';
 import '../../services/api_service.dart';
 import '../../providers/transaction_provider.dart';
 import 'several_entries_screen.dart';
+import 'split_entry_screen.dart';
 import 'voice_input_screen.dart';
 import 'image_input_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
@@ -94,6 +95,9 @@ class AddTransactionScreen extends StatefulWidget {
 
   /// "Add several entries", with what is in the form as the first one.
   static const Key severalKey = ValueKey('add-several');
+
+  /// "Split" among the quick categories.
+  static const Key splitKey = ValueKey('add-split');
 
   /// Loads the category list for a type; [ApiService.getCategories] unless
   /// given (tests pass a fixed list).
@@ -395,6 +399,43 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       MaterialPageRoute(
         builder: (_) => SeveralEntriesScreen(
           start: _asStart(),
+          book: _targetBook(listen: false),
+          categoriesLoader: widget.categoriesLoader,
+        ),
+      ),
+    );
+    if (result == true) closeForm(true);
+  }
+
+  /// Whether it can be split: not a family bill paid from an own account (the
+  /// parts would be paid from the family wallet).
+  bool _canSplit() {
+    if (!_canBecomeSeveral()) return false;
+    final accounts = Provider.of<AccountProvider?>(context);
+    if (accounts == null || !_entryInFamilyBook()) return true;
+    return AccountPickerField.resolve(
+          accounts,
+          currency: _selectedCurrency,
+          isFamilyBook: true,
+          selectedId: _accountId,
+          isIncome: _selectedType == TransactionType.inflow,
+        ) ==
+        familyWalletId;
+  }
+
+  Future<void> _goSplit() async {
+    if (isSaving) return;
+    final total = ((_parsedAmount() ?? 0) * 100).round();
+    if (total <= 0) {
+      _showError(AppLocalizations.of(context).splitAmountFirst);
+      return;
+    }
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SplitEntryScreen(
+          start: _asStart(),
+          total: total,
           book: _targetBook(listen: false),
           categoriesLoader: widget.categoriesLoader,
         ),
@@ -929,23 +970,39 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                     height: 36,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
-                      children: _quickPickSubCategories().map((pick) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ActionChip(
-                            avatar: Icon(Icons.label_rounded, size: 16, color: scheme.primary),
-                            label: Text(categoryLabel(context, pick.$2, pick.$4)),
-                            labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
-                            backgroundColor: Theme.of(context).cardTheme.color,
-                            side: BorderSide(color: scheme.outline),
-                            onPressed: () => setState(() {
-                              _selectedMainCategory = pick.$1;
-                              _selectedSubCategory = pick.$2;
-                              _selectedCategoryId = pick.$3;
-                            }),
+                      children: [
+                        if (_canSplit())
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ActionChip(
+                              key: AddTransactionScreen.splitKey,
+                              avatar: Icon(Icons.call_split_rounded, size: 16, color: scheme.primary),
+                              label: Text(localizations.split),
+                              tooltip: localizations.splitHint,
+                              labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.primary),
+                              backgroundColor: Theme.of(context).cardTheme.color,
+                              side: BorderSide(color: scheme.primary),
+                              onPressed: _goSplit,
+                            ),
                           ),
-                        );
-                      }).toList(),
+                        ..._quickPickSubCategories().map((pick) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ActionChip(
+                              avatar: Icon(Icons.label_rounded, size: 16, color: scheme.primary),
+                              label: Text(categoryLabel(context, pick.$2, pick.$4)),
+                              labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                              backgroundColor: Theme.of(context).cardTheme.color,
+                              side: BorderSide(color: scheme.outline),
+                              onPressed: () => setState(() {
+                                _selectedMainCategory = pick.$1;
+                                _selectedSubCategory = pick.$2;
+                                _selectedCategoryId = pick.$3;
+                              }),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
                   ),
                 ),

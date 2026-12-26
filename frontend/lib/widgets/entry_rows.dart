@@ -6,9 +6,11 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
+import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_sign.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 
 /// What an entry form holds, handed on to a screen that makes several entries
 /// of it (Several entries, Split).
@@ -82,6 +84,16 @@ class EntryRow {
 /// The most digits an amount has before the point (as on the entry forms).
 const int _maxAmountDigits = 12;
 
+/// The smallest amount [currency] has, in hundredths: 100 for kyat, 1 for
+/// dollars.
+int smallestUnit(Currency currency) => switch (currency.decimals) { 0 => 100, 1 => 10, _ => 1 };
+
+/// [hundredths] as [formatMoney] shows it, with the cents that an older entry
+/// in a currency without them can have.
+String rowMoney(int hundredths, Currency currency) => hundredths % smallestUnit(currency) == 0
+    ? formatMoney(hundredths / 100, currency)
+    : '${currency.symbol}${NumberFormat('#,##0.00', 'en_US').format(hundredths / 100)}';
+
 /// A typed amount in whole hundredths, so that amounts add up exactly; or what
 /// is wrong with it. Decimals that [currency] does not have are wrong, unless
 /// [allowsHundredths] (an older kyat entry can have them).
@@ -108,8 +120,7 @@ const int _maxAmountDigits = 12;
     return (hundredths: null, problem: l.validationAmountInvalid);
   }
   final hundredths = (value * 100).round();
-  final smallest = switch (currency.decimals) { 0 => 100, 1 => 10, _ => 1 };
-  if (!allowsHundredths && hundredths % smallest != 0) {
+  if (!allowsHundredths && hundredths % smallestUnit(currency) != 0) {
     return (hundredths: null, problem: l.amountTooManyDecimals(currency.displayCode));
   }
   return (hundredths: hundredths, problem: null);

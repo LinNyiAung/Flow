@@ -228,6 +228,20 @@ class TransactionProvider with ChangeNotifier {
         bookOverride: bookOverride,
       );
 
+  /// Splits a stored entry into [parts] (see [ApiService.splitTransaction]).
+  Future<bool> splitTransaction(
+    String transactionId,
+    List<EntryPart> parts, {
+    BuildContext? context,
+    BookMode? bookOverride,
+    String? saveKey,
+  }) =>
+      _storeTogether(
+        (book) => ApiService.splitTransaction(transactionId, parts: parts, bookOverride: book, saveKey: saveKey),
+        context: context,
+        bookOverride: bookOverride,
+      );
+
   /// Sends several entries in one request ([send] gets the book when it is not
   /// the app's), and takes them into the list.
   Future<bool> _storeTogether(

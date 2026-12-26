@@ -8,6 +8,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/transactions/move_detail_view.dart';
+import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_icons.dart';
@@ -17,6 +18,7 @@ import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
 import 'package:frontend/widgets/entry_form_parts.dart';
+import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -47,6 +49,8 @@ class EditTransactionScreen extends StatefulWidget {
   /// (the entry was changed meanwhile): the screen closes and its caller
   /// reloads the list.
   static const String changedResult = 'entry_changed';
+
+  static const Key splitKey = ValueKey('entry-split');
 
   final Transaction transaction; // The transaction to be edited
 
@@ -427,6 +431,48 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     }
   }
 
+  /// Whether the server would split it: not a bill paid from a member's own
+  /// account (that payment belongs to the whole of it). The caller sees to it
+  /// that the entry may be changed.
+  bool get _canSplit => widget.transaction.paidByMoveId == null && widget.transaction.paidFromAccountId == null;
+
+  /// Divides the entry as it is stored over several categories.
+  Future<void> _split() async {
+    if (isSaving) return;
+    if (_hasChanges) {
+      _showError(AppLocalizations.of(context).splitSaveFirst);
+      return;
+    }
+    final t = widget.transaction;
+    final category = _chosenCategory();
+    var mayBeSplit = false;
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SplitEntryScreen(
+          transactionId: t.id,
+          start: EntryStart(
+            type: t.type,
+            date: t.date,
+            currency: t.currency,
+            // The parts are sent with their ids: one without is chosen again.
+            category: category?.id == null ? null : category,
+            note: t.description?.trim() ?? '',
+          ),
+          total: (t.amount * 100).round(),
+          book: _inFamilyBook(listen: false) ? BookMode.family : BookMode.personal,
+          onOutcomeUnknown: () => mayBeSplit = true,
+        ),
+      ),
+    );
+    if (result != null) {
+      closeForm(result);
+    } else if (mayBeSplit) {
+      // What this form shows may be the first part's by now.
+      closeForm(EditTransactionScreen.changedResult);
+    }
+  }
+
   Future<void> _openCategorySheet() async {
     final pick = await showCategorySheet(
       context,
@@ -789,6 +835,41 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                       ForWhomRow(
                         selected: _forWhom,
                         onChanged: (picked) => setState(() => _forWhom = picked),
+                      ),
+                    ],
+                    if (canChange && _canSplit) ...[
+                      Divider(height: 1, indent: 52),
+                      InkWell(
+                        key: EditTransactionScreen.splitKey,
+                        onTap: _split,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            children: [
+                              Icon(Icons.call_split_rounded, color: scheme.onSurface),
+                              SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      localizations.split,
+                                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                                    ),
+                                    SizedBox(height: 2),
+                                    Text(
+                                      localizations.splitHint,
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                     Divider(height: 1, indent: 52),
