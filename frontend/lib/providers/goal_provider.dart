@@ -9,6 +9,13 @@ class GoalProvider with ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   bool _errorReported = false;
+  String? _errorCode;
+
+  /// The contributions that got no answer, by goal, amount (negative: taken
+  /// out) and what the goal was shown to hold: the key each was sent with. The
+  /// same one sent again, also from a sheet opened anew, goes with the same key
+  /// and so is stored once. Once the goal shows another amount it is a new one.
+  final Map<(String, double, double?), String> _unanswered = {};
   MultiCurrencyGoalsSummary? _multiCurrencySummary;
 
   /// Bumped on [reset]; responses for an older session are discarded.
@@ -23,6 +30,8 @@ class GoalProvider with ChangeNotifier {
     _isLoading = false;
     _error = null;
     _errorReported = false;
+    _errorCode = null;
+    _unanswered.clear();
     notifyListeners();
   }
 
@@ -37,6 +46,10 @@ class GoalProvider with ChangeNotifier {
   /// `no_family`): a screen must not show it again.
   bool get errorReported => _errorReported;
 
+  /// The server's `detail.code` of the last error, or null. Decide from this,
+  /// never from [error].
+  String? get errorCode => _errorCode;
+
   List<Goal> get activeGoals => _goals.where((g) => g.status == GoalStatus.active).toList();
   List<Goal> get achievedGoals => _goals.where((g) => g.status == GoalStatus.achieved).toList();
 
@@ -47,7 +60,10 @@ class GoalProvider with ChangeNotifier {
 
   void _setError(String? error) {
     _error = error;
-    if (error == null) _errorReported = false;
+    if (error == null) {
+      _errorReported = false;
+      _errorCode = null;
+    }
     notifyListeners();
   }
 
@@ -55,8 +71,18 @@ class GoalProvider with ChangeNotifier {
   /// said it itself (see [errorReported]).
   void _setErrorFrom(Object e) {
     _errorReported = e is ApiException && e.reported;
+    _errorCode = e is ApiException ? e.code : null;
     _error = e.toString().replaceAll('Exception: ', '');
     notifyListeners();
+  }
+
+  /// Puts [goal] in place of its older copy in the list; false when the list
+  /// has none.
+  bool _replace(Goal goal) {
+    final index = _goals.indexWhere((g) => g.id == goal.id);
+    if (index == -1) return false;
+    _goals[index] = goal;
+    return true;
   }
 
   Future<void> fetchMultiCurrencySummary() async {
@@ -78,9 +104,11 @@ class GoalProvider with ChangeNotifier {
     required GoalType goalType,
     double initialContribution = 0.0,
     required Currency currency,  // NEW
+    String? saveKey,
   }) async {
     _setLoading(true);
     _setError(null);
+    final gen = _generation;
 
     try {
       final goal = await ApiService.createGoal(
@@ -90,14 +118,18 @@ class GoalProvider with ChangeNotifier {
         goalType: goalType,
         initialContribution: initialContribution,
         currency: currency,  // NEW
+        saveKey: saveKey,
       );
 
-      _goals.insert(0, goal);
+      // Signed out meanwhile: the list is not this person's any more.
+      if (gen != _generation) return true;
+      if (!_replace(goal)) _goals.insert(0, goal);
       await fetchSummary();
       await fetchMultiCurrencySummary();
       _setLoading(false);
       return true;
     } catch (e) {
+      if (gen != _generation) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;
@@ -140,8 +172,11 @@ class GoalProvider with ChangeNotifier {
   }
 
   Future<Goal?> getGoal(String goalId) async {
+    final gen = _generation;
     try {
-      return await ApiService.getGoal(goalId);
+      final goal = await ApiService.getGoal(goalId);
+      if (gen == _generation && _replace(goal)) notifyListeners();
+      return goal;
     } catch (e) {
       _setErrorFrom(e);
       return null;
@@ -183,29 +218,47 @@ class GoalProvider with ChangeNotifier {
     }
   }
 
+  /// [shownAmount]: what the goal holds on the screen it is sent from.
+  /// [saveKey]: the sheet's own, used unless this very contribution was already
+  /// sent without an answer (see [_unanswered]).
   Future<bool> contributeToGoal({
     required String goalId,
     required double amount,
+    double? shownAmount,
+    String? saveKey,
   }) async {
     _setLoading(true);
     _setError(null);
+    final gen = _generation;
+    final contribution = (goalId, amount, shownAmount);
+    final key = _unanswered[contribution] ?? saveKey;
 
     try {
       final updatedGoal = await ApiService.contributeToGoal(
         goalId: goalId,
         amount: amount,
+        saveKey: key,
       );
 
-      final index = _goals.indexWhere((g) => g.id == goalId);
-      if (index != -1) {
-        _goals[index] = updatedGoal;
-      }
+      // Signed out meanwhile: the list is not this person's any more.
+      if (gen != _generation) return true;
+      _unanswered.removeWhere((_, sentWith) => sentWith == key);
+      _replace(updatedGoal);
 
       await fetchSummary();
       await fetchMultiCurrencySummary();
       _setLoading(false);
       return true;
     } catch (e) {
+      if (gen == _generation && e is ApiException) {
+        if (e.outcomeUnknown && key != null) _unanswered[contribution] = key;
+        if (e.isAlreadySaved) {
+          _unanswered.removeWhere((_, sentWith) => sentWith == key);
+          // An earlier try was stored: read what it changed.
+          await Future.wait([getGoal(goalId), fetchSummary(), fetchMultiCurrencySummary()]);
+        }
+      }
+      if (gen != _generation) return false;
       _setErrorFrom(e);
       _setLoading(false);
       return false;
@@ -233,6 +286,7 @@ class GoalProvider with ChangeNotifier {
   void clearError() {
     _error = null;
     _errorReported = false;
+    _errorCode = null;
     notifyListeners();
   }
 }

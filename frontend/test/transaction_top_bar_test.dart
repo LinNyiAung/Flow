@@ -117,6 +117,7 @@ class _RejectingNewEntry extends TransactionProvider {
     List<String>? forWhom,
     String? accountId,
     BookMode? bookOverride,
+    String? saveKey,
   }) async =>
       false;
 }

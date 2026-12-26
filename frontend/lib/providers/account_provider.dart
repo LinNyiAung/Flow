@@ -127,9 +127,17 @@ class AccountProvider extends ChangeNotifier {
     required String kind,
     required Currency currency,
     double openingBalance = 0,
+    String? saveKey,
   }) async {
-    final account = await ApiService.createAccount(
-        name: name, kind: kind, currency: currency, openingBalance: openingBalance);
+    final Account account;
+    try {
+      account = await ApiService.createAccount(
+          name: name, kind: kind, currency: currency, openingBalance: openingBalance, saveKey: saveKey);
+    } on ApiException catch (e) {
+      // An earlier try was stored: read the list that has it.
+      if (e.isAlreadySaved) await load();
+      rethrow;
+    }
     await load();
     return account;
   }

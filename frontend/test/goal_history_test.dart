@@ -78,7 +78,8 @@ Goal _goal() => Goal(
 class _Goals extends GoalProvider {
   int contributions = 0;
   @override
-  Future<bool> contributeToGoal({required String goalId, required double amount}) async {
+  Future<bool> contributeToGoal(
+      {required String goalId, required double amount, double? shownAmount, String? saveKey}) async {
     contributions++;
     return true;
   }

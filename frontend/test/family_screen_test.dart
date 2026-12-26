@@ -91,7 +91,7 @@ class _FakeFamily extends FamilyProvider {
   @override
   Future<String?> deleteFamily(String confirmName) => _record('delete:$confirmName');
   @override
-  Future<String?> addPlaceholder(String displayName) => _record('placeholder:$displayName');
+  Future<String?> addPlaceholder(String displayName, {String? saveKey}) =>_record('placeholder:$displayName');
   @override
   Future<String?> updateMember(String memberId, {String? displayName, String? role}) =>
       _record('update:$memberId:${displayName ?? ''}:${role ?? ''}');

@@ -4,6 +4,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../providers/feedback_provider.dart';
+import '../../services/api_service.dart';
 import '../../services/localization_service.dart';
 
 class FeedbackScreen extends StatefulWidget {
@@ -60,11 +61,12 @@ class _FeedbackScreenState extends State<FeedbackScreen> with SaveGuard {
       return;
     }
 
-    final success = await Provider.of<FeedbackProvider>(context, listen: false)
-        .submitFeedback(
+    final provider = Provider.of<FeedbackProvider>(context, listen: false);
+    final success = await provider.submitFeedback(
       category: _selectedCategory,
       message: _messageController.text,
       rating: _rating > 0 ? _rating : null,
+      saveKey: saveKey,
     );
 
     if (success && mounted) {
@@ -72,12 +74,13 @@ class _FeedbackScreenState extends State<FeedbackScreen> with SaveGuard {
         SnackBar(content: Text(localizations.feedbackSubmittedSuccess)),
       );
       closeForm();
+    } else if (provider.errorCode == ApiService.alreadySavedCode) {
+      closeAlreadySaved(null, localizations.feedbackAlreadySent);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            Provider.of<FeedbackProvider>(context, listen: false).error ??
-                localizations.feedbackFailed,
+            provider.error ?? localizations.feedbackFailed,
           ),
         ),
       );

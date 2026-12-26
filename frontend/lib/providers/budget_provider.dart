@@ -22,6 +22,7 @@ class BudgetProvider with ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   bool _errorReported = false;
+  String? _errorCode;
   MultiCurrencyBudgetSummary? _multiCurrencySummary;
 
   /// Bumped on [reset]; responses for an older session are discarded.
@@ -59,6 +60,7 @@ class BudgetProvider with ChangeNotifier {
     _multiCurrencySummary = null;
     _isLoading = false;
     _error = null;
+    _errorCode = null;
     _planLimit = null;
     _views.clear();
     notifyListeners();
@@ -128,6 +130,10 @@ class BudgetProvider with ChangeNotifier {
   /// The last error is one the app already reported itself (a Family-mode
   /// `no_family`): a screen must not show it again.
   bool get errorReported => _errorReported;
+
+  /// The server's `detail.code` of the last error, or null. Decide from this,
+  /// never from [error].
+  String? get errorCode => _errorCode;
   MultiCurrencyBudgetSummary? get multiCurrencySummary => _multiCurrencySummary;
 
   /// Every budget of the book that runs today, also one over its limit, for
@@ -141,7 +147,10 @@ class BudgetProvider with ChangeNotifier {
 
   void _setError(String? error) {
     _error = error;
-    if (error == null) _errorReported = false;
+    if (error == null) {
+      _errorReported = false;
+      _errorCode = null;
+    }
     notifyListeners();
   }
 
@@ -149,6 +158,7 @@ class BudgetProvider with ChangeNotifier {
   /// said it itself (see [errorReported]).
   void _setErrorFrom(Object e) {
     _errorReported = e is ApiException && e.reported;
+    _errorCode = e is ApiException ? e.code : null;
     _error = e.toString().replaceAll('Exception: ', '');
     notifyListeners();
   }
@@ -210,6 +220,7 @@ class BudgetProvider with ChangeNotifier {
     bool autoCreateEnabled = false,
     bool autoCreateWithAi = false,
     required Currency currency,  // NEW - make it required
+    String? saveKey,
   }) async {
     _setLoading(true);
     _setError(null);
@@ -227,6 +238,7 @@ class BudgetProvider with ChangeNotifier {
         autoCreateEnabled: autoCreateEnabled,
         autoCreateWithAi: autoCreateWithAi,
         currency: currency,  // NEW
+        saveKey: saveKey,
       );
 
       if (gen != _generation) return true;
@@ -239,6 +251,11 @@ class BudgetProvider with ChangeNotifier {
       if (gen == _generation) _setLoading(false);
       return true;
     } catch (e) {
+      if (gen == _generation && e is ApiException && e.isAlreadySaved) {
+        // An earlier try was stored: read the budgets that have it.
+        _lastChange = ++_lastNumber;
+        await Future.wait([reload(), fetchSummary(currency: currency)]);
+      }
       if (gen != _generation) return false;
       _setErrorFrom(e);
       _setLoading(false);
@@ -405,6 +422,7 @@ class BudgetProvider with ChangeNotifier {
   void clearError() {
     _error = null;
     _errorReported = false;
+    _errorCode = null;
     notifyListeners();
   }
 }

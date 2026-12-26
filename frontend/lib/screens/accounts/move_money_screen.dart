@@ -239,10 +239,16 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
         amount: currency == null ? amount : double.parse(amount.toStringAsFixed(currency.decimals)),
         date: _date,
         description: _note.text,
+        saveKey: saveKey,
       );
       await provider.load();
       closeForm(true);
     } catch (e) {
+      if (e is ApiException && e.isAlreadySaved) {
+        await provider.load();
+        closeAlreadySaved(true);
+        return;
+      }
       if (!mounted) return;
       // A Family-mode `no_family`: the app goes back to Personal and says why.
       if (e is ApiException && e.reported) return;
