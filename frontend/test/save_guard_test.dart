@@ -14,15 +14,20 @@ import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
+import 'package:frontend/providers/feedback_provider.dart';
 import 'package:frontend/providers/goal_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
+import 'package:frontend/screens/budgets/create_budget_screen.dart';
 import 'package:frontend/screens/budgets/edit_budget_screen.dart';
 import 'package:frontend/screens/family/family_ui.dart';
 import 'package:frontend/screens/goals/add_goal_screen.dart';
 import 'package:frontend/screens/goals/goal_detail_screen.dart';
+import 'package:frontend/screens/settings/change_password_screen.dart';
+import 'package:frontend/screens/settings/edit_profile_screen.dart';
+import 'package:frontend/screens/settings/feedback_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
@@ -30,7 +35,9 @@ import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -117,6 +124,7 @@ http.Response _answer(http.Request request) {
     final one = {'currency': 'mmk', 'balance': 9000, 'available_balance': 9000};
     return _json(request.url.queryParameters.containsKey('currency') ? one : {'balances': {'mmk': one}});
   }
+  if (path == '/api/feedback') return _json({});
   if (path.startsWith('/api/goals/') && path.endsWith('/history')) return _json({'items': [], 'total': 0});
   if (path.startsWith('/api/goals')) return _json(_goalJson);
   return _json({});
@@ -143,7 +151,8 @@ Object? _result;
 bool _returned = false;
 
 /// Opens [screen] (or, with [open], whatever that opens) from a first page.
-Future<void> _open(WidgetTester tester, Widget? screen, {Future<Object?> Function(BuildContext context)? open}) async {
+Future<void> _open(WidgetTester tester, Widget? screen,
+    {Future<Object?> Function(BuildContext context)? open, AuthProvider? auth}) async {
   tester.view.physicalSize = const Size(390 * 3, 1400 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -151,13 +160,14 @@ Future<void> _open(WidgetTester tester, Widget? screen, {Future<Object?> Functio
   _returned = false;
   await tester.pumpWidget(MultiProvider(
     providers: [
-      ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+      ChangeNotifierProvider<AuthProvider>(create: (_) => auth ?? AuthProvider()),
       ChangeNotifierProvider<TransactionProvider>(create: (_) => TransactionProvider()),
       ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
       ChangeNotifierProvider<AccountProvider>(create: (_) => AccountProvider()),
       ChangeNotifierProvider<GoalProvider>(create: (_) => GoalProvider()),
       ChangeNotifierProvider<BudgetProvider>(create: (_) => BudgetProvider()),
       ChangeNotifierProvider<FamilyProvider>(create: (_) => FamilyProvider()),
+      ChangeNotifierProvider<FeedbackProvider>(create: (_) => FeedbackProvider()),
       ChangeNotifierProvider<BookModeProvider>(create: (_) => BookModeProvider()),
     ],
     child: MaterialApp(
@@ -289,6 +299,46 @@ class _FormState extends State<_Form> with SaveGuard {
       );
 }
 
+/// The account calls of the settings forms: each waits for [gate].
+class _Auth extends AuthProvider {
+  final gate = Completer<void>();
+  int calls = 0;
+
+  Future<bool> _answer() async {
+    calls++;
+    await gate.future;
+    return true;
+  }
+
+  @override
+  Future<bool> changePassword(
+          {required String currentPassword, required String newPassword, required String confirmPassword}) =>
+      _answer();
+
+  @override
+  Future<bool> updateProfile({required String name}) => _answer();
+
+  /// Refused.
+  @override
+  Future<bool> deleteAccount({required String password}) async => !await _answer();
+}
+
+/// The ways to put a sheet away by touch: a quick swipe and a slow drag, on its
+/// content and on its handle, and a tap above it.
+Future<void> _putAway(WidgetTester tester) async {
+  final top = tester.getTopLeft(find.byType(BottomSheet)) + Offset(tester.getSize(find.byType(BottomSheet)).width / 2, 0);
+  for (final from in [top + const Offset(0, 24), top + const Offset(0, 70)]) {
+    await tester.flingFrom(from, const Offset(0, 500), 2000);
+    await _settle(tester);
+    if (find.byType(BottomSheet).evaluate().isEmpty) return;
+    await tester.timedDragFrom(from, const Offset(0, 900), const Duration(seconds: 2));
+    await _settle(tester);
+    if (find.byType(BottomSheet).evaluate().isEmpty) return;
+  }
+  await tester.tapAt(const Offset(195, 10));
+  await _settle(tester);
+}
+
 void main() {
   setUpAll(() async {
     GoogleFonts.config.allowRuntimeFetching = false;
@@ -404,6 +454,222 @@ void main() {
       await _settle(tester);
       expect(saves, 0);
     });
+  });
+
+  group('a form in a sheet', () {
+    Future<void> openSheet(WidgetTester tester, Future<void> Function(_FormState form) save) => _open(tester, null,
+        open: (context) => showAppBottomSheet<Object?>(
+              context: context,
+              builder: (_) => SizedBox(height: 400, child: _Form(save)),
+            ));
+
+    testWidgets('cannot be put away while it saves, and can again after a refusal', (tester) async {
+      final answer = Completer<void>();
+      await openSheet(tester, (_) => answer.future);
+      await tester.tap(find.text('save'));
+      await tester.pump();
+      await _putAway(tester);
+      expect(find.text('the form'), findsOneWidget);
+      expect(find.text('busy'), findsOneWidget);
+
+      answer.complete();
+      await _settle(tester);
+      expect(find.text('free'), findsOneWidget);
+      await _putAway(tester);
+      expect(find.text('the form'), findsNothing);
+      expect(_returned, isTrue);
+    });
+
+    testWidgets('a question the save asks can be answered', (tester) async {
+      await openSheet(tester, (form) async {
+        final yes = await showDialog<bool>(
+          context: form.context,
+          builder: (context) => TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('yes')),
+        );
+        form.closeForm(yes);
+      });
+      await tester.tap(find.text('save'));
+      await _settle(tester);
+      await tester.tap(find.text('yes'));
+      await _settle(tester);
+      expect(find.text('the form'), findsNothing);
+      expect(_result, isTrue);
+    });
+
+    testWidgets('the account sheet shows a refusal, whatever was tried meanwhile', (tester) async {
+      _hold('POST', '/api/accounts');
+      _refuse = true;
+      await _open(tester, null, open: (context) async {
+        await AccountEditSheet.show(context);
+        return null;
+      });
+      await tester.enterText(find.byType(TextField).first, 'New');
+      await tester.tap(find.widgetWithText(FilledButton, _en.save));
+      await tester.pump();
+      await _putAway(tester);
+      _gate.complete();
+      await _settle(tester);
+      expect(find.text('Not now'), findsOneWidget);
+      expect(find.text('New'), findsOneWidget);
+    });
+  });
+
+  group('Manage funds', () {
+    const contribute = '/api/goals/g1/contribute';
+    final manage = find.ancestor(of: find.text(_en.manageFunds), matching: find.byWidgetPredicate((w) => w is ElevatedButton));
+    final add = find.widgetWithText(ElevatedButton, _en.add);
+
+    Future<void> openFunds(WidgetTester tester, String amount) async {
+      await tester.tap(manage);
+      await _settle(tester);
+      await tester.enterText(find.byType(TextField), amount);
+    }
+
+    /// Closes the sheet as a screen reader does, through its handle: the one
+    /// way that needs no touch on it.
+    Future<void> closeByHandle(WidgetTester tester) async {
+      final handle = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Dismiss'));
+      tester.widget<Semantics>(handle).properties.onTap!();
+      await _settle(tester);
+      expect(find.byType(TextField), findsNothing);
+    }
+
+    testWidgets('while one is sent another cannot be, also when its sheet is gone', (tester) async {
+      _hold('POST', contribute);
+      await _open(tester, GoalDetailScreen(goal: Goal.fromJson(_goalJson)));
+      await openFunds(tester, '50');
+      await tester.tap(add);
+      await tester.pump();
+      await closeByHandle(tester);
+
+      await tester.tap(manage);
+      await _settle(tester);
+      if (find.byType(TextField).evaluate().isNotEmpty) {
+        await tester.enterText(find.byType(TextField), '50');
+        await tester.tap(add);
+        await _settle(tester);
+      }
+      expect(_sent('POST', contribute), 1);
+      expect(find.byType(TextField), findsNothing);
+
+      _gate.complete();
+      await _settle(tester);
+      expect(find.text(_en.fundsAddedSuccessfully), findsOneWidget);
+      await openFunds(tester, '70');
+      expect(find.text('70'), findsOneWidget);
+    });
+
+    testWidgets('a refusal keeps the sheet and the amount, says why in it, and can be sent again', (tester) async {
+      _refuse = true;
+      await _open(tester, GoalDetailScreen(goal: Goal.fromJson(_goalJson)));
+      await openFunds(tester, '50');
+      await tester.tap(add);
+      await _settle(tester);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('Not now')), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('50'), findsOneWidget);
+
+      _refuse = false;
+      await tester.tap(add);
+      await _settle(tester);
+      expect(_sent('POST', contribute), 2);
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+
+    testWidgets('a refusal after the sheet is gone is said on the screen', (tester) async {
+      _hold('POST', contribute);
+      _refuse = true;
+      await _open(tester, GoalDetailScreen(goal: Goal.fromJson(_goalJson)));
+      await openFunds(tester, '50');
+      await tester.tap(add);
+      await tester.pump();
+      await closeByHandle(tester);
+      _gate.complete();
+      await _settle(tester);
+      expect(find.widgetWithText(SnackBar, 'Not now'), findsOneWidget);
+      expect(tester.widget<ElevatedButton>(manage).enabled, isTrue);
+    });
+  });
+
+  group('the category sheet of a budget', () {
+    final screens = {
+      'create': () => CreateBudgetScreen(),
+      'edit': () => EditBudgetScreen(
+            budget: _budget(),
+            categoriesLoader: (_) async => [
+              Category(mainCategory: 'Food & Daily Living', subCategories: ['Restaurants']),
+            ],
+          ),
+    };
+    final sheet = find.byType(BottomSheet);
+    Finder inSheet(String text) => find.descendant(of: sheet, matching: find.text(text));
+
+    Future<void> save(WidgetTester tester) async {
+      await tester.tap(find.descendant(of: sheet, matching: find.widgetWithText(FilledButton, _en.save)));
+      await _settle(tester);
+    }
+
+    Future<void> add(WidgetTester tester, String amount) async {
+      await tester.ensureVisible(find.text(_en.add));
+      await tester.tap(find.text(_en.add));
+      await _settle(tester);
+      await tester.tap(inSheet('Food & Daily Living'));
+      await tester.pump();
+      await tester.enterText(find.descendant(of: sheet, matching: find.byType(TextField)), amount);
+      await save(tester);
+    }
+
+    for (final MapEntry(key: name, value: screen) in screens.entries) {
+      testWidgets('$name: the amount of a line can be changed on its own', (tester) async {
+        await _open(tester, screen());
+        await add(tester, '500');
+        expect(sheet, findsNothing);
+        final edit = find.byTooltip(_en.editNamed('Food & Daily Living'));
+        await tester.ensureVisible(edit);
+        await tester.tap(edit);
+        await _settle(tester);
+        await tester.enterText(find.descendant(of: sheet, matching: find.byType(TextField)), '700');
+        await save(tester);
+        expect(sheet, findsNothing);
+        expect(find.text(formatMoney(700, Currency.mmk)), findsWidgets);
+      });
+
+      testWidgets('$name: what is wrong is said in the sheet', (tester) async {
+        await _open(tester, screen());
+        await add(tester, '500');
+        await add(tester, '600');
+        expect(inSheet(_en.categoryAlreadyExists), findsOneWidget);
+        // Another choice takes the message away.
+        await tester.tap(inSheet('Restaurants'));
+        await tester.pump();
+        expect(inSheet(_en.categoryAlreadyExists), findsNothing);
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+
+        await tester.tap(find.text(_en.add));
+        await _settle(tester);
+        await save(tester);
+        expect(inSheet(_en.validationMainCategoryRequired), findsOneWidget);
+        expect(inSheet(_en.enterAmount), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
+      });
+    }
+  });
+
+  testWidgets('the close arrow asks the route first', (tester) async {
+    for (final screen in [
+      CreateBudgetScreen(),
+      EditBudgetScreen(budget: _budget(), categoriesLoader: (_) async => []),
+      AddGoalScreen(),
+    ]) {
+      await _open(tester, PopScope(canPop: false, child: screen));
+      await tester.tap(find.byTooltip(_en.close));
+      await _settle(tester);
+      expect(find.byType(screen.runtimeType), findsOneWidget, reason: '${screen.runtimeType}');
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   group('New entry', () {
@@ -684,7 +950,67 @@ void main() {
       expect(find.text('open'), findsOneWidget);
     });
 
-    testWidgets('goal funds: the sheet closes, the goal stays, also when it was swiped away meanwhile', (tester) async {
+    testWidgets('feedback', (tester) async {
+      await _open(tester, FeedbackScreen());
+      await tester.tap(find.byIcon(Icons.star_border_rounded).last);
+      await tester.enterText(find.byType(TextFormField), 'It works very well');
+      await twice(tester, find.widgetWithText(FilledButton, _en.submitFeedback), 'POST', '/api/feedback');
+      expect(find.text(_en.feedbackSubmittedSuccess), findsOneWidget);
+    });
+
+    for (final (name, screen, save, values) in [
+      ('change password', () => ChangePasswordScreen(), _en.changePassword, ['old-pass', 'new-pass', 'new-pass']),
+      ('edit profile', () => EditProfileScreen(), _en.saveChanges, ['Aung']),
+    ]) {
+      testWidgets('$name, which cannot be left while it sends', (tester) async {
+        final auth = _Auth();
+        await _open(tester, screen(), auth: auth);
+        for (final (i, value) in values.indexed) {
+          await tester.enterText(find.byType(TextFormField).at(i), value);
+          await tester.pump();
+        }
+        final button = find.widgetWithText(FilledButton, save);
+        await tester.ensureVisible(button);
+        await tester.pump();
+        await tester.tap(button);
+        await tester.tap(button);
+        await tester.pump();
+        expect(auth.calls, 1);
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+        expect(find.text(_en.discardChanges), findsNothing);
+        expect(_returned, isFalse);
+        auth.gate.complete();
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(_result, isTrue);
+        expect(find.text('open'), findsOneWidget);
+      });
+    }
+
+    testWidgets('delete account: sent after the password, nothing else meanwhile, and Save is back after a refusal',
+        (tester) async {
+      final auth = _Auth();
+      await _open(tester, EditProfileScreen(), auth: auth);
+      await tester.enterText(find.byType(TextFormField), 'Aung');
+      await tester.pump();
+      await tester.tap(find.text(_en.deleteAccount));
+      await _settle(tester);
+      await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'secret');
+      await tester.tap(find.widgetWithText(FilledButton, _en.deleteAccount));
+      await _settle(tester);
+      expect(auth.calls, 1);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(_returned, isFalse);
+      auth.gate.complete();
+      await _settle(tester);
+      expect(find.widgetWithText(SnackBar, _en.failedToDeleteAccount), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, _en.saveChanges)).enabled, isTrue);
+    });
+
+    testWidgets('goal funds: the sheet closes, the goal stays, also when it was swiped meanwhile', (tester) async {
       for (final swiped in [false, true]) {
         _requests.clear();
         _hold('POST', '/api/goals/g1/contribute');
@@ -702,7 +1028,7 @@ void main() {
         if (swiped) {
           await tester.fling(find.byType(TextField), const Offset(0, 600), 2000, warnIfMissed: false);
           await _settle(tester);
-          expect(find.byType(TextField), findsNothing);
+          expect(find.byType(TextField), findsOneWidget, reason: 'nor does a swipe');
         }
         _gate.complete();
         await _settle(tester);

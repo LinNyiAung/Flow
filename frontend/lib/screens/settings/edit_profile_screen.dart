@@ -12,11 +12,10 @@ class EditProfileScreen extends StatefulWidget {
   _EditProfileScreenState createState() => _EditProfileScreenState();
 }
 
-class _EditProfileScreenState extends State<EditProfileScreen> {
+class _EditProfileScreenState extends State<EditProfileScreen> with SaveGuard {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
 
-  bool _isLoading = false;
   bool _hasChanges = false;
 
   @override
@@ -46,11 +45,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final localizations = AppLocalizations.of(context);
     if (!_formKey.currentState!.validate()) return;
     if (!_hasChanges) {
-      Navigator.pop(context);
+      closeForm();
       return;
     }
-
-    setState(() => _isLoading = true);
 
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
@@ -59,10 +56,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       );
 
       if (!mounted) return;
-      setState(() => _isLoading = false);
-
       if (success) {
-        Navigator.pop(context, true);
+        closeForm(true);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(authProvider.error ?? localizations.failedUpdateProfile)),
@@ -70,16 +65,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${localizations.errorOccurred} ${e.toString()}')),
       );
     }
-  }
-
-  Future<bool> _onWillPop() async {
-    if (!_hasChanges) return true;
-    return confirmDiscardChanges(context);
   }
 
   @override
@@ -89,26 +78,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final scheme = Theme.of(context).colorScheme;
     final localizations = AppLocalizations.of(context);
 
-    return PopScope(
-      canPop: !_hasChanges,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final shouldPop = await _onWillPop();
-        if (shouldPop && context.mounted) {
-          Navigator.pop(context);
-        }
-      },
+    return FormGuard(
+      saving: isSaving,
+      hasChanges: _hasChanges,
       child: Scaffold(
         appBar: AppBar(
           title: Text(localizations.editProfile),
           leading: IconButton(
             tooltip: localizations.goBack,
             icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: () async {
-              if (await _onWillPop() && context.mounted) {
-                Navigator.pop(context);
-              }
-            },
+            onPressed: () => Navigator.maybePop(context),
           ),
         ),
         body: Form(
@@ -237,8 +216,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               SizedBox(
                 height: 52,
                 child: FilledButton(
-                  onPressed: _isLoading || !_hasChanges ? null : _saveProfile,
-                  child: _isLoading
+                  onPressed: isSaving || !_hasChanges ? null : () => guardSave(_saveProfile),
+                  child: isSaving
                       ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -289,7 +268,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: _isLoading ? null : () => _showDeleteAccountDialog(context),
+                        onPressed: isSaving ? null : () => _showDeleteAccountDialog(context),
                         icon: Icon(Icons.delete_forever_rounded, color: scheme.error),
                         label: Text(
                           localizations.deleteAccount,
@@ -424,7 +403,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     if (password != null && password.isNotEmpty && mounted) {
       // ignore: use_build_context_synchronously
-      await _deleteAccount(this.context, password);
+      await guardSave(() => _deleteAccount(this.context, password));
     }
   }
 
@@ -440,12 +419,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    setState(() => _isLoading = true);
 
     try {
       final success = await authProvider.deleteAccount(password: password);
-
-      if (mounted) setState(() => _isLoading = false);
 
       if (success) {
         // Back to a single fresh AuthWrapper (shows login).
@@ -460,7 +436,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         );
       }
     } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
       messenger.showSnackBar(
         SnackBar(content: Text('${localizations.errorOccurred} ${e.toString()}')),
       );

@@ -140,7 +140,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
         leading: IconButton(
           tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.maybePop(context),
         ),
         actions: [
           Padding(

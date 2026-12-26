@@ -56,6 +56,9 @@ bool closeRoute(ModalRoute<Object?>? route, [Object? result]) {
 /// reached with the keyboard, and back does nothing. With [hasChanges], back
 /// (the arrow through `Navigator.maybePop`, the phone's or the browser's) asks
 /// whether to discard them.
+///
+/// A form in a bottom sheet also stays where it is while [saving]: the sheet
+/// can't be dragged away, by its handle either, so a refusal is always seen.
 class FormGuard extends StatelessWidget {
   const FormGuard({super.key, required this.saving, this.hasChanges = false, required this.child});
 
@@ -65,6 +68,10 @@ class FormGuard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final body = AbsorbPointer(
+      absorbing: saving,
+      child: ExcludeFocus(excluding: saving, child: child),
+    );
     return PopScope<Object?>(
       canPop: !saving && !hasChanges,
       onPopInvokedWithResult: (didPop, _) async {
@@ -72,12 +79,34 @@ class FormGuard extends StatelessWidget {
         final navigator = Navigator.of(context);
         if (await confirmDiscardChanges(context) && context.mounted) navigator.pop();
       },
-      child: AbsorbPointer(
-        absorbing: saving,
-        child: ExcludeFocus(excluding: saving, child: child),
-      ),
+      child: ModalRoute.of(context) is PopupRoute ? _TouchShield(on: saving, child: body) : body,
     );
   }
+}
+
+/// While [on], takes every touch on [child]'s route, also outside [child]: a
+/// bottom sheet closes on a drag without asking its [PopScope], and its handle
+/// and padding are not part of the form. Routes opened on top work as usual.
+class _TouchShield extends StatefulWidget {
+  const _TouchShield({required this.on, required this.child});
+
+  final bool on;
+  final Widget child;
+
+  @override
+  State<_TouchShield> createState() => _TouchShieldState();
+}
+
+class _TouchShieldState extends State<_TouchShield> {
+  final _shield = OverlayPortalController()..show();
+
+  @override
+  Widget build(BuildContext context) => OverlayPortal(
+        controller: _shield,
+        overlayChildBuilder: (_) =>
+            widget.on ? const AbsorbPointer(child: SizedBox.expand()) : const SizedBox.shrink(),
+        child: widget.child,
+      );
 }
 
 /// "Discard changes?" (Keep editing / Discard): true to discard.

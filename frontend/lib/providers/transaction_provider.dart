@@ -9,6 +9,9 @@ import '../providers/chat_provider.dart'; // Add this import for AI integration
 
 class TransactionProvider with ChangeNotifier {
   List<Transaction> _transactions = [];
+  // The server may have more entries than [_transactions]: the last fetch
+  // filled its limit.
+  bool _moreOnServer = false;
   // Every outflow from the last 7 days, for Home's Spending pace card (the
   // recent list above is capped, so it can miss days in a busy week).
   List<Transaction> _weekOutflows = [];
@@ -44,6 +47,7 @@ class TransactionProvider with ChangeNotifier {
   void reset() {
     _generation++;
     _transactions = [];
+    _moreOnServer = false;
     _weekOutflows = [];
     _balance = null;
     _isLoading = false;
@@ -94,8 +98,14 @@ class TransactionProvider with ChangeNotifier {
   }
 
   /// Puts [transaction] where the server lists it, replacing its older copy.
+  /// One older than every row here is left out while the server has more:
+  /// entries that are not loaded may come before it.
   void _place(Transaction transaction) {
     final others = [for (final t in _transactions) if (t.id != transaction.id) t];
+    if (_moreOnServer && _transactions.isNotEmpty && _newestFirst(transaction, _transactions.last) > 0) {
+      _transactions = others;
+      return;
+    }
     final before = others.indexWhere((t) => _newestFirst(transaction, t) < 0);
     _transactions = others..insert(before == -1 ? others.length : before, transaction);
   }
@@ -281,6 +291,7 @@ Future<bool> updateTransaction({
     );
     if (gen != _generation) return;
     _transactions = result;
+    _moreOnServer = result.length >= nonNullableLimit;
     _setLoading(false);
   } catch (e) {
     if (gen != _generation) return;

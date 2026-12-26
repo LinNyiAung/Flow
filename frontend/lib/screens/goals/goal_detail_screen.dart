@@ -39,22 +39,15 @@ class GoalDetailScreen extends StatefulWidget {
 }
 
 class _GoalDetailScreenState extends State<GoalDetailScreen> {
-  final _contributionController = TextEditingController();
   final _historyKey = GlobalKey<GoalHistorySectionState>();
   bool _isLoading = false;
-  bool _isContributionLoading = false; // The Manage funds sheet's own save state
+  bool _isContributing = false; // One contribution at a time, also when its sheet is gone
   late Goal _currentGoal;
 
   @override
   void initState() {
     super.initState();
     _currentGoal = widget.goal;
-  }
-
-  @override
-  void dispose() {
-    _contributionController.dispose();
-    super.dispose();
   }
 
   Future<void> _refreshGoalData() async {
@@ -67,25 +60,37 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     }
   }
 
-  /// Adds to or takes [amount] from the goal, then closes [sheet], whether it
-  /// worked or was refused.
-  Future<void> _contributeToGoal(double amount, bool isAdd, ModalRoute<Object?>? sheet) async {
+  /// Adds to or takes [amount] from the goal, then closes [sheet]; a refusal
+  /// is said in it, or here when it is gone.
+  Future<void> _contributeToGoal(_ManageFundsSheetState sheet, double amount, bool isAdd) async {
+    if (_isContributing) return;
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final goalProvider = Provider.of<GoalProvider>(context, listen: false);
     final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
 
-    final success = await goalProvider.contributeToGoal(
-      goalId: _currentGoal.id,
-      amount: isAdd ? amount : -amount,
-    );
+    setState(() => _isContributing = true);
+    try {
+      final success = await goalProvider.contributeToGoal(
+        goalId: _currentGoal.id,
+        amount: isAdd ? amount : -amount,
+      );
+      if (!success) {
+        // Skipped when the app already said it (a Family-mode no_family).
+        if (goalProvider.errorReported) {
+          sheet.closeForm();
+          return;
+        }
+        final reason = goalProvider.error ?? localizations.operationFailed;
+        if (!sheet.showRefusal(reason) && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(errorSnackBar(scheme, reason));
+        }
+        return;
+      }
 
-    if (!mounted) return;
-    if (success) {
       await transactionProvider.fetchBalance();
-      _contributionController.clear();
+      sheet.closeForm();
       if (!mounted) return;
-      closeRoute(sheet);
       _historyKey.currentState?.reload(); // The new entry, alongside the new amount
       await _refreshGoalData(); // Refresh the goal data
       if (!mounted) return;
@@ -96,231 +101,25 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-    } else {
-      if (!mounted) return;
-      closeRoute(sheet);
-      // Skipped when the app already said it (a Family-mode no_family).
-      if (goalProvider.errorReported) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        errorSnackBar(scheme, goalProvider.error ?? localizations.operationFailed),
-      );
+    } finally {
+      if (mounted) setState(() => _isContributing = false);
     }
   }
 
   void _showManageFundsSheet() {
-    final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-
     // Fetch balance for the goal's currency
-    transactionProvider.fetchBalance(currency: _currentGoal.currency);
+    Provider.of<TransactionProvider>(context, listen: false).fetchBalance(currency: _currentGoal.currency);
 
-    final localizations = AppLocalizations.of(context);
-    final canAdd = _currentGoal.status == GoalStatus.active;
-    // Family book: only admins take money out; a member can only add.
-    final canWithdraw = _currentGoal.currentAmount > 0 && canManageBudgetsGoals(context, listen: false);
-    final managesFunds = canManageBudgetsGoals(context, listen: false);
-
-    _isContributionLoading = false;
-    _contributionController.clear();
-    bool isAddMode = canAdd;
-    String? amountError;
-
-    showAppBottomSheet(
+    final canManage = canManageBudgetsGoals(context, listen: false);
+    showAppBottomSheet<void>(
       context: context,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
-          final scheme = Theme.of(sheetContext).colorScheme;
-          final balanceProvider = Provider.of<TransactionProvider>(sheetContext);
-          final availableBalance = balanceProvider.balance != null && balanceProvider.balance!.currency == _currentGoal.currency
-              ? balanceProvider.balance!.availableBalance
-              : 0.0;
-
-          Future<void> submit() async {
-            if (_isContributionLoading) return;
-            final typed = _contributionController.text.trim();
-            final amount = double.tryParse(typed);
-            if (amount == null || amount <= 0) {
-              setSheetState(() => amountError =
-                  typed.isEmpty ? localizations.validationAmountRequired : localizations.pleaseEnterAValidAmount);
-              return;
-            }
-            setSheetState(() => _isContributionLoading = true);
-            await _contributeToGoal(amount, isAddMode, ModalRoute.of(sheetContext));
-          }
-
-          // Mockup's segmented control tracks/thumbs use `--seg-track` /
-          // `--seg-thumb`, which are NOT the generic `--track`/card tokens —
-          // in dark mode `--seg-track` equals `--surface` (not `--track`)
-          // and `--seg-thumb` equals `--divider` (not `--surface`). Using
-          // the generic tokens here made the track glow light-grey and the
-          // selected thumb disappear against it in dark mode.
-          final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
-          final segTrackColor = isDark ? scheme.surface : AppTheme.trackFor(sheetContext);
-          final segThumbColor = isDark ? scheme.outlineVariant : Colors.white;
-
-          // Quick-amount presets, mirroring the mockup's `fundQuick` chips.
-          // Add: shares of what the goal still needs, never more than what is
-          // available to move. Withdraw: of what the goal currently holds.
-          final stillNeeded = _currentGoal.targetAmount - _currentGoal.currentAmount;
-
-          // Scrollable so the open keyboard can't push it into an overflow.
-          return FormGuard(
-            saving: _isContributionLoading,
-            child: SingleChildScrollView(
-            child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(managesFunds ? localizations.manageFunds : localizations.addMoney,
-                  style: Theme.of(sheetContext).textTheme.titleLarge),
-              const SizedBox(height: 4),
-              Text(
-                '${localizations.available}: ${formatMoney(availableBalance, _currentGoal.currency)}',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-              ),
-              if (canAdd && canWithdraw) ...[
-                const SizedBox(height: 18),
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(color: segTrackColor, borderRadius: BorderRadius.circular(12)),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: _isContributionLoading ? null : () => setSheetState(() => isAddMode = true),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: isAddMode ? segThumbColor : Colors.transparent,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              localizations.add,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: isAddMode ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: _isContributionLoading ? null : () => setSheetState(() => isAddMode = false),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: !isAddMode ? segThumbColor : Colors.transparent,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              localizations.withdraw,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: !isAddMode ? scheme.error : scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              // Mockup shows the amount as a single giant centered number
-              // (`{{ fundAmountStr }}`, 36/800) rather than a conventional
-              // labeled field — this keeps the real TextField (so typing,
-              // validation and parsing are untouched) but styles it to
-              // match that look.
-              TextField(
-                controller: _contributionController,
-                keyboardType: TextInputType.numberWithOptions(decimal: true),
-                enabled: !_isContributionLoading,
-                autofocus: true,
-                textAlign: TextAlign.center,
-                style: AppTheme.money(36, weight: FontWeight.w800, color: scheme.onSurface),
-                decoration: InputDecoration(
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                  errorText: amountError,
-                  errorMaxLines: 2,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
-                  hintText: '0',
-                  hintStyle: AppTheme.money(36, weight: FontWeight.w800, color: AppTheme.hintFor(context)),
-                  prefixText: '${_currentGoal.currency.symbol} ',
-                  prefixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                ),
-                onChanged: (_) {
-                  if (amountError != null) setSheetState(() => amountError = null);
-                },
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [0.25, 0.5, 1.0].map((frac) {
-                  final amount = isAddMode
-                      ? math.min(stillNeeded * frac, availableBalance)
-                      : _currentGoal.currentAmount * frac;
-                  final text = formatAmountWithin(math.max(amount, 0), _currentGoal.currency);
-                  final label = frac == 1.0 ? '100%' : '${(frac * 100).round()}%';
-                  final enabled = !_isContributionLoading && double.parse(text) > 0;
-                  return Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(right: frac == 1.0 ? 0 : 8),
-                      child: OutlinedButton(
-                        onPressed: enabled
-                            ? () => setSheetState(() {
-                                  _contributionController.text = text;
-                                  amountError = null;
-                                })
-                            : null,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: scheme.onSurface,
-                          side: BorderSide(color: scheme.outline),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                        child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _isContributionLoading ? null : submit,
-                  style: isAddMode ? null : AppTheme.errorButton(scheme),
-                  child: _isContributionLoading
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : Text(isAddMode ? localizations.add : localizations.withdraw),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: _isContributionLoading ? null : () => Navigator.pop(sheetContext),
-                  child: Text(localizations.dialogCancel),
-                ),
-              ),
-            ],
-            ),
-            ),
-          );
-        },
+      builder: (_) => _ManageFundsSheet(
+        goal: _currentGoal,
+        canAdd: _currentGoal.status == GoalStatus.active,
+        // Family book: only admins take money out; a member can only add.
+        canWithdraw: _currentGoal.currentAmount > 0 && canManage,
+        title: canManage ? AppLocalizations.of(context).manageFunds : AppLocalizations.of(context).addMoney,
+        onSubmit: _contributeToGoal,
       ),
     );
   }
@@ -683,7 +482,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: _isLoading ? null : _showManageFundsSheet, // NEW: Disable while loading
+                  onPressed: _isLoading || _isContributing ? null : _showManageFundsSheet,
                   icon: const Icon(Icons.account_balance_wallet_rounded),
                   label: Text(canManage ? localizations.manageFunds : localizations.addMoney),
                 ),
@@ -943,6 +742,255 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onTertiaryContainer, height: 1.4),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The Manage funds sheet: an amount to add to [goal] or take out of it, sent
+/// by [onSubmit], which closes the sheet or calls [_ManageFundsSheetState.showRefusal].
+class _ManageFundsSheet extends StatefulWidget {
+  const _ManageFundsSheet({
+    required this.goal,
+    required this.canAdd,
+    required this.canWithdraw,
+    required this.title,
+    required this.onSubmit,
+  });
+
+  final Goal goal;
+  final bool canAdd;
+  final bool canWithdraw;
+  final String title;
+  final Future<void> Function(_ManageFundsSheetState sheet, double amount, bool isAdd) onSubmit;
+
+  @override
+  State<_ManageFundsSheet> createState() => _ManageFundsSheetState();
+}
+
+class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
+  final _amount = TextEditingController();
+  late bool _isAdd = widget.canAdd;
+  String? _amountError;
+  String? _refusal;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _clearErrors() => setState(() => _amountError = _refusal = null);
+
+  void _setMode(bool isAdd) => setState(() {
+        _isAdd = isAdd;
+        _refusal = null;
+      });
+
+  /// Says why the amount was refused; false when the sheet is already closed.
+  bool showRefusal(String reason) {
+    if (!mounted || !(ModalRoute.of(context)?.isActive ?? false)) return false;
+    setState(() => _refusal = reason);
+    return true;
+  }
+
+  Future<void> _submit() async {
+    final localizations = AppLocalizations.of(context);
+    final typed = _amount.text.trim();
+    final amount = double.tryParse(typed);
+    if (amount == null || amount <= 0) {
+      setState(() => _amountError =
+          typed.isEmpty ? localizations.validationAmountRequired : localizations.pleaseEnterAValidAmount);
+      return;
+    }
+    _clearErrors();
+    await widget.onSubmit(this, amount, _isAdd);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final localizations = AppLocalizations.of(context);
+    final goal = widget.goal;
+    final scheme = Theme.of(context).colorScheme;
+    final balanceProvider = Provider.of<TransactionProvider>(context);
+    final availableBalance = balanceProvider.balance != null && balanceProvider.balance!.currency == goal.currency
+        ? balanceProvider.balance!.availableBalance
+        : 0.0;
+
+    // Mockup's segmented control tracks/thumbs use `--seg-track` /
+    // `--seg-thumb`, which are NOT the generic `--track`/card tokens —
+    // in dark mode `--seg-track` equals `--surface` (not `--track`)
+    // and `--seg-thumb` equals `--divider` (not `--surface`). Using
+    // the generic tokens here made the track glow light-grey and the
+    // selected thumb disappear against it in dark mode.
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final segTrackColor = isDark ? scheme.surface : AppTheme.trackFor(context);
+    final segThumbColor = isDark ? scheme.outlineVariant : Colors.white;
+
+    // Quick-amount presets, mirroring the mockup's `fundQuick` chips.
+    // Add: shares of what the goal still needs, never more than what is
+    // available to move. Withdraw: of what the goal currently holds.
+    final stillNeeded = goal.targetAmount - goal.currentAmount;
+
+    // Scrollable so the open keyboard can't push it into an overflow.
+    return FormGuard(
+      saving: isSaving,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              '${localizations.available}: ${formatMoney(availableBalance, goal.currency)}',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+            ),
+            if (widget.canAdd && widget.canWithdraw) ...[
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(color: segTrackColor, borderRadius: BorderRadius.circular(12)),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: isSaving ? null : () => _setMode(true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          decoration: BoxDecoration(
+                            color: _isAdd ? segThumbColor : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            localizations.add,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: _isAdd ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: isSaving ? null : () => _setMode(false),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          decoration: BoxDecoration(
+                            color: !_isAdd ? segThumbColor : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            localizations.withdraw,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: !_isAdd ? scheme.error : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 20),
+            // Mockup shows the amount as a single giant centered number
+            // (`{{ fundAmountStr }}`, 36/800) rather than a conventional
+            // labeled field — this keeps the real TextField (so typing,
+            // validation and parsing are untouched) but styles it to
+            // match that look.
+            TextField(
+              controller: _amount,
+              keyboardType: TextInputType.numberWithOptions(decimal: true),
+              enabled: !isSaving,
+              autofocus: true,
+              textAlign: TextAlign.center,
+              style: AppTheme.money(36, weight: FontWeight.w800, color: scheme.onSurface),
+              decoration: InputDecoration(
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                errorText: _amountError,
+                errorMaxLines: 2,
+                errorBorder: InputBorder.none,
+                focusedErrorBorder: InputBorder.none,
+                hintText: '0',
+                hintStyle: AppTheme.money(36, weight: FontWeight.w800, color: AppTheme.hintFor(context)),
+                prefixText: '${goal.currency.symbol} ',
+                prefixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+              ),
+              onChanged: (_) {
+                if (_amountError != null || _refusal != null) _clearErrors();
+              },
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [0.25, 0.5, 1.0].map((frac) {
+                final amount = _isAdd
+                    ? math.min(stillNeeded * frac, availableBalance)
+                    : goal.currentAmount * frac;
+                final text = formatAmountWithin(math.max(amount, 0), goal.currency);
+                final label = frac == 1.0 ? '100%' : '${(frac * 100).round()}%';
+                final enabled = !isSaving && double.parse(text) > 0;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: frac == 1.0 ? 0 : 8),
+                    child: OutlinedButton(
+                      onPressed: enabled
+                          ? () => setState(() {
+                                _amount.text = text;
+                                _amountError = _refusal = null;
+                              })
+                          : null,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: scheme.onSurface,
+                        side: BorderSide(color: scheme.outline),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            if (_refusal != null) ...[
+              const SizedBox(height: 14),
+              Text(_refusal!, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
+            ],
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: isSaving ? null : () => guardSave(_submit),
+                style: _isAdd ? null : AppTheme.errorButton(scheme),
+                child: isSaving
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      )
+                    : Text(_isAdd ? localizations.add : localizations.withdraw),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(context),
+                child: Text(localizations.dialogCancel),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

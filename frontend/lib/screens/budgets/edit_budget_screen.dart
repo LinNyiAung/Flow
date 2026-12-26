@@ -216,7 +216,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
         leading: IconButton(
           tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.maybePop(context),
         ),
         actions: [
           Padding(
@@ -718,6 +718,9 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   bool _isLoadingCategories = false;
   String? _amountError;
 
+  /// What is wrong with the chosen category, shown above Save.
+  String? _categoryError;
+
   @override
   void initState() {
     super.initState();
@@ -753,6 +756,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
         }
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoadingCategories = false);
       print("Error loading categories: $e");
     }
@@ -768,24 +772,16 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     final localizations = AppLocalizations.of(context);
 
     final kept = _main == null ? _keptLine : null;
-    if (_selectedMainCategory == null && kept == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(localizations.validationMainCategoryRequired)),
-      );
-      return;
-    }
-
+    final noCategory = _selectedMainCategory == null && kept == null;
     final amountText = _amountController.text;
     final amount = double.tryParse(amountText);
-    if (amountText.isEmpty) {
-      setState(() => _amountError = localizations.enterAmount);
-      return;
-    }
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError = localizations.enterValidAmount);
-      return;
-    }
-    setState(() => _amountError = null);
+    setState(() {
+      _categoryError = noCategory ? localizations.validationMainCategoryRequired : null;
+      _amountError = amountText.isEmpty
+          ? localizations.enterAmount
+          : (amount == null || amount <= 0 ? localizations.enterValidAmount : null);
+    });
+    if (noCategory || amount == null || amount <= 0) return;
 
     final candidate = kept != null
         ? CategoryBudget(
@@ -817,7 +813,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
           );
     final error = widget.validateDuplicate(candidate);
     if (error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      setState(() => _categoryError = error);
       return;
     }
 
@@ -857,6 +853,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
                   onTap: () {
                     setState(() {
                       _main = category;
+                      _categoryError = null;
                       _selectedSubCategory = null;
                       _selectedSubId = null;
                     });
@@ -909,6 +906,10 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
               if (_amountError != null) setState(() => _amountError = null);
             },
           ),
+          if (_categoryError != null) ...[
+            const SizedBox(height: 14),
+            Text(_categoryError!, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
+          ],
           const SizedBox(height: 18),
           SizedBox(
             width: double.infinity,
@@ -948,6 +949,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
       onTap: () => setState(() {
         _selectedSubCategory = choice?.$1;
         _selectedSubId = choice?.$2;
+        _categoryError = null;
       }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),

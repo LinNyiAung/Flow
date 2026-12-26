@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
@@ -90,6 +91,14 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// Lets the system open and read a picked file, outside the test's own clock.
+Future<void> _loadFile(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 Widget _receipt() => ImageInputScreen(initialPhoto: XFile.fromData(_photo, path: 'receipt.png'));
 
 Widget _voice() => VoiceInputScreen(initialRecording: (bytes: _recording, filename: 'recording.webm'));
@@ -155,6 +164,55 @@ void main() {
     second.complete(_json(_entry));
     await _settle(tester);
     expect(find.byKey(ImageInputScreen.editKey), findsOneWidget);
+  });
+
+  testWidgets('another photo being loaded: no Try again for the first, and one reading of the new one', (tester) async {
+    final file = File('${Directory.systemTemp.createTempSync('receipt').path}/second.png')..writeAsBytesSync(_photo);
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (_) async => file.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    _answers['/extract-from-image'] = [_json({'detail': _down}, 503), _json(_entry), _json(_entry)];
+    await _pump(tester, _receipt());
+    await tester.tap(find.text(_en.chooseDifferentImageButton));
+    await _settle(tester);
+    await tester.tap(find.text(_en.galleryListTileTitle));
+    // The file is read by the system, so not before runAsync below.
+    await _settle(tester);
+    if (_tryAgain.evaluate().isNotEmpty) await tester.tap(_tryAgain);
+    await _settle(tester);
+    expect(_sent('/extract-from-image'), hasLength(1));
+    expect(_tryAgain, findsNothing);
+    expect(find.text(_en.analyzingReceipt), findsOneWidget);
+
+    await _loadFile(tester);
+    final sent = _sent('/extract-from-image');
+    expect(sent, hasLength(2));
+    expect(_upload(sent[1]), contains('second.png'));
+    file.parent.deleteSync(recursive: true);
+    expect(find.byKey(ImageInputScreen.editKey), findsOneWidget);
+  });
+
+  testWidgets('a photo that cannot be loaded leaves the screen usable', (tester) async {
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (_) async => '${Directory.systemTemp.path}/not-there/photo.png');
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    _answers['/extract-from-image'] = [_json({'detail': _down}, 503)];
+    await _pump(tester, _receipt());
+    await tester.tap(find.text(_en.chooseDifferentImageButton));
+    await _settle(tester);
+    await tester.tap(find.text(_en.galleryListTileTitle));
+    await _settle(tester);
+    await _loadFile(tester);
+    expect(find.textContaining(_en.errorPickImage), findsOneWidget);
+    expect(find.text(_en.analyzingReceipt), findsNothing);
+    expect(
+        tester.widget<OutlinedButton>(find.ancestor(
+            of: find.text(_en.chooseDifferentImageButton), matching: find.byWidgetPredicate((w) => w is OutlinedButton))).enabled,
+        isTrue);
   });
 
   testWidgets('a receipt the plan refused has no Try again', (tester) async {
