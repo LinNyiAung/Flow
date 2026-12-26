@@ -74,13 +74,19 @@ Goal _goal(String id, String name, {DateTime? targetDate}) => Goal(
       currency: Currency.usd,
     );
 
+/// A person whose default currency is dollars.
+class _DollarPerson extends AuthProvider {
+  @override
+  Currency get defaultCurrency => Currency.usd;
+}
+
 Future<void> _pump(WidgetTester tester, Locale locale, {Widget? home}) async {
   tester.view.physicalSize = const Size(360 * 3, 1400 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MultiProvider(
     providers: [
-      ChangeNotifierProvider<AuthProvider>(create: (_) => AuthProvider()),
+      ChangeNotifierProvider<AuthProvider>(create: (_) => _DollarPerson()),
       ChangeNotifierProvider<GoalProvider>(
         create: (_) => _FakeGoals([
           _goal('g1', 'Laptop', targetDate: _overdueDate),
@@ -125,13 +131,19 @@ void main() {
     expect(find.text('LARGE PURCHASE'), findsNothing);
     expect(find.text(my.goalTypeLabel(GoalType.large_purchase)), findsOneWidget);
     expect(find.textContaining(RegExp(r'^of ')), findsNothing);
-    expect(find.text('${my.ofAmount(r'$5,800.00')} · 2 ${my.goals}'), findsOneWidget);
+    expect(find.text('${my.ofAmount(r'$5,800.00')} · ${my.goalCount(2)}'), findsOneWidget);
 
     final overdue = find.text(my.goalOverdueWasDue(AppDates.compactDayIn(_overdueDate, locale: 'my')));
     expect(overdue, findsOneWidget);
     expect(find.textContaining(RegExp(r'Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec')), findsNothing);
     // The overdue line wraps rather than ending in "…".
     expect(tester.renderObject<RenderParagraph>(overdue).didExceedMaxLines, isFalse);
+  });
+
+  test('one goal is "1 Goal"', () {
+    expect(AppLocalizations(const Locale('en')).goalCount(1), '1 Goal');
+    expect(AppLocalizations(const Locale('en')).goalCount(2), '2 Goals');
+    expect(AppLocalizations(const Locale('en')).goalCount(0), '0 Goals');
   });
 
   testWidgets('Myanmar 360: every filter chip is on screen', (tester) async {

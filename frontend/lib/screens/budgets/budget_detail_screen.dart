@@ -113,7 +113,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: scheme.error),
+                    style: AppTheme.errorButton(scheme),
                     onPressed: _isDeleting
                         ? null
                         : () async {
@@ -299,17 +299,20 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
       appBar: AppBar(
         title: Text(localizations.budgetDetails),
         leading: IconButton(
+          tooltip: localizations.goBack,
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
           if (canManage)
           IconButton(
+            tooltip: localizations.editBudget,
             icon: const Icon(Icons.edit_rounded),
             onPressed: _isDeleting ? null : () => _navigateToEditBudget(),
           ),
           if (canManage)
           IconButton(
+            tooltip: localizations.deleteBudget,
             icon: _isDeleting
                 ? SizedBox(
                     width: 20,

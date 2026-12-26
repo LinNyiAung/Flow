@@ -695,6 +695,31 @@ async def generation_checks(t, h):
               "run_report_failed_not_counted: every provider failing -> failed, the use is given back, the failed notice", (row, last))
         reset_ai()
 
+        # ---- which failures use up one of the day's attempts: not those where no AI company answered
+        async def adds_attempt(**kinds):
+            """Run a report with the fakes failing like this -> (its status, how many attempts it added)."""
+            since = datetime.now(UTC) - timedelta(hours=24)
+            had = await ci.count_attempts_since(h.book(uid), since)
+            stubenv.set_fake_ai(**kinds)
+            h.set_used(uid, 0)
+            r_ = await cis.run_report(await pending(preset="biggest_changes"))
+            reset_ai()
+            times = await ci.attempt_times_since(h.book(uid), since)
+            now_ = await ci.count_attempts_since(h.book(uid), since)
+            return (r_["status"], now_ - had) if len(times) == now_ else (r_["status"], len(times), now_)
+
+        for label, kinds in (("no credit at any company", dict(openai="billing", gemini="billing", claude="billing")),
+                             ("bad keys, down or model gone", dict(openai="auth", gemini="server", claude="model_not_found"))):
+            got = await adds_attempt(**kinds)
+            check(got == ("failed", 0), f"attempts_not_used_by_an_outage: {label}", got)
+        for label, want, kinds in (
+                ("one company's answer was paid for but unusable", "failed", dict(openai="billing", gemini="billing", claude="empty")),
+                ("one company timed out: it may have charged", "failed", dict(openai="billing", gemini="billing", claude="timeout")),
+                ("the request itself was wrong", "failed", dict(claude="bad_request")),
+                ("an off-topic instruction", "refused", dict(claude="off_topic"))):
+            got = await adds_attempt(**kinds)
+            check(got == (want, 1), f"attempts_used_by_other_failures: {label}", got)
+
         # ---- the model's text is stripped: blank -> failed, the marker near the start (or in a short answer) -> refused
         body_text = "## Summary\n" + "You spent most on groceries. " * 20
         long_report = body_text + "[[NOT_FINANCE]]"
@@ -1467,6 +1492,19 @@ async def route_checks(t, h):
                                                           "created_at", "completed_at", "has_myanmar"} for s in sums),
               "list_summaries_skip_text: no content, content_mm or figures are loaded", sums[:1])
 
+        # ---- an AI outage uses up no attempts: the person can ask again as soon as it is over
+        u, uh, _ = mk("api-outage")
+        stubenv.set_fake_ai(openai="billing", gemini="billing", claude="billing")
+        during = []
+        for i in range(cis.MAX_FAILED_ATTEMPTS_PER_DAY + 1):
+            r = post(uh, instruction=f"asked during the outage {i}")
+            during.append(wait(uh, r.json()["report"]["id"])["status"] if r.status_code == 202 else code(r))
+        reset_ai()
+        r = post(uh, instruction="asked after the outage")
+        d = wait(uh, r.json()["report"]["id"]) if r.status_code == 202 else {}
+        check(during == ["failed"] * (cis.MAX_FAILED_ATTEMPTS_PER_DAY + 1) and d.get("status") == "ready" and h.used(u) == 1,
+              "attempts_outage_over_http: six reports that failed for lack of AI credit lock nobody out", (during, r.text[:200]))
+
         # ---- a ready match is still served when the plan, the limit or a pending report would refuse a new one
         u, uh, _ = mk("api-served")
         first = create_ready(uh, instruction="served")
@@ -1600,18 +1638,18 @@ async def route_checks(t, h):
         g_u, gh, _ = mk("api-trfail")
         g_rid = create_ready(gh, instruction="to translate and fail")
         stubenv.set_fake_ai(openai="rate_limit", gemini="rate_limit", claude="rate_limit")
-        r429 = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
-        used_after_429 = h.used(g_u, feature="insight_translation")
+        r_limit = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
+        used_after_limit = h.used(g_u, feature="insight_translation")
         reset_ai()
         stubenv.set_fake_ai(openai="server", gemini="server", claude="server")
         r503 = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
         used_after_503 = h.used(g_u, feature="insight_translation")
         reset_ai()
-        check(r429.status_code == 429 and isinstance(r429.json()["detail"], str) and used_after_429 == 0
+        check(r_limit.status_code == 503 and r_limit.json()["detail"] == r503.json()["detail"] and used_after_limit == 0
               and r503.status_code == 503 and isinstance(r503.json()["detail"], str) and used_after_503 == 0
               and detail(gh, g_rid).json()["content_mm"] is None,
-              "translate_failure_gives_back: 429 for a rate limit, 503 otherwise, no use kept, nothing stored",
-              (r429.status_code, r429.text[:200], used_after_429, r503.status_code, r503.text[:200], used_after_503))
+              "translate_failure_gives_back: 503 when the AI companies are rate limited or down, no use kept, nothing stored",
+              (r_limit.status_code, r_limit.text[:200], used_after_limit, r503.status_code, r503.text[:200], used_after_503))
         r = c.post(f"{CREATE}/{g_rid}/translate", headers=gh)
         check(r.status_code == 200 and r.json()["content_mm"] and h.used(g_u, feature="insight_translation") == 1
               and c.post(f"{CREATE}/{g_rid}/translate", headers=gh).status_code == 200

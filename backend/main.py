@@ -9,7 +9,7 @@ from typing import Awaitable, Callable, List, Optional
 from fastapi import FastAPI, HTTPException, Request, status, Depends, Query, Path
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DBAPIError
@@ -54,6 +54,7 @@ from sql import families as families_db
 from sql import insights as insights_db
 from ai_chatbot import financial_chatbot, ChatServiceError
 from config import settings
+from security_headers import SECURITY_HEADERS, SecurityHeaders
 
 from transaction_routes import router as transaction_router
 from account_routes import router as account_router
@@ -118,7 +119,9 @@ from tz_utils import as_utc
 from user_zones import book_zone, user_zone
 
 # SafeJSONResponse: a stray NaN/inf in a response body is sanitised instead of a 500.
-app = FastAPI(title="Toe Pwar API", version="1.0.0", default_response_class=SafeJSONResponse)
+# The schema and its pages (/docs, /redoc) are only for development: no openapi_url turns all three off.
+app = FastAPI(title="Toe Pwar API", version="1.0.0", default_response_class=SafeJSONResponse,
+              openapi_url="/openapi.json" if settings.API_DOCS else None)
 
 app.include_router(transaction_router)
 app.include_router(account_router)
@@ -316,9 +319,18 @@ class RejectNulCharacters:
 
 
 app.add_middleware(RejectNulCharacters)
+app.add_middleware(SecurityHeaders)  # last added, so outermost: the answers of the middleware above carry them too
 
 
 # ==================== ERROR HANDLERS ====================
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception):
+    """Starlette's own plain 500, with the security headers: this answer is made outside every middleware. The error
+    is still raised after it, so the server logs the traceback as before."""
+    return PlainTextResponse("Internal Server Error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                             headers=SECURITY_HEADERS)
+
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -880,26 +892,15 @@ async def _translate_if_possible(insight: dict, user: dict, **options):
 def _insight_http_error(e: Exception, action: str) -> HTTPException:
     """
     Map an insight generation/translation failure to a client-safe HTTP error (never the
-    raw exception text): provider rate limit / quota (openai.RateLimitError, Gemini 429
-    RESOURCE_EXHAUSTED) -> 429 with Retry-After; other AI provider failures (including
-    out-of-credit / billing refusals) -> 503; anything else -> 500.
+    raw exception text): the AI providers can't answer (out of credit, rate limited, down) -> 503;
+    anything else -> 500. Never 429: that status is for the person's own allowance (PlanError).
     """
     from insights_service import InsightAIError, is_billing_error, is_rate_limit_error
 
     if is_billing_error(e):
         # Not transient and not the user's fault: make it obvious in the server logs.
         print(f"❌ AI provider refused for billing / out of credit while trying to {action}: {type(e).__name__}")
-        return HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"The AI service is temporarily unavailable, so we couldn't {action}. Please try again later.",
-        )
-    if is_rate_limit_error(e):
-        return HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="The AI service is busy right now (rate limit reached). Please try again in a few minutes.",
-            headers={"Retry-After": "60"},
-        )
-    if isinstance(e, InsightAIError):
+    if isinstance(e, InsightAIError) or is_billing_error(e) or is_rate_limit_error(e):
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"The AI service is temporarily unavailable, so we couldn't {action}. Please try again later.",
@@ -1014,7 +1015,7 @@ async def _free_monthly_insight(user: dict, latest: Optional[dict], book_id: str
     fallback = real or latest
     if _insight_has_content(fallback):
         return fallback
-    # Nothing stored to show: surface the failure (429 / 503 / 500) as for any first generation.
+    # Nothing stored to show: surface the failure (503 / 500) as for any first generation.
     if error is not None:
         raise error
     raise HTTPException(
@@ -1094,7 +1095,7 @@ async def get_insights(
                       f"({type(refresh_error).__name__}: {refresh_error}); showing the stored placeholder")
 
         if not latest_insight:
-            # Nothing stored at all: generation errors are surfaced (429/503/500).
+            # Nothing stored at all: generation errors are surfaced (503/500).
             print(f"🔄 No {insight_type} insight found, generating the first one for book {book_id}")
             latest_insight = await _generate_for(book, plan_user, insight_type)
             if not _insight_has_content(latest_insight):

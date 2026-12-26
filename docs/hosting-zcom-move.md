@@ -248,6 +248,15 @@ WantedBy=multi-user.target
 **Caddy** in `/etc/caddy/Caddyfile`. Replace the whole file:
 
 ```
+(security_headers) {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000"
+	}
+}
+
 api.toepwar.com {
 	reverse_proxy 127.0.0.1:8000 {
 		flush_interval -1
@@ -255,6 +264,7 @@ api.toepwar.com {
 }
 
 toepwar.com {
+	import security_headers
 	root * /srv/toepwar/landing
 	encode zstd gzip
 	header Cache-Control "no-cache"
@@ -266,6 +276,7 @@ www.toepwar.com {
 }
 
 app.toepwar.com {
+	import security_headers
 	root * /srv/toepwar/web
 	encode zstd gzip
 	header Cache-Control "no-cache"
@@ -274,6 +285,7 @@ app.toepwar.com {
 }
 
 admin.toepwar.com {
+	import security_headers
 	root * /srv/toepwar/admin
 	encode zstd gzip
 	header Cache-Control "no-cache"
@@ -284,6 +296,7 @@ admin.toepwar.com {
 
 What the less obvious lines do:
 - `flush_interval -1` sends the AI chat reply to the app as it's written, instead of holding it until the end.
+- `(security_headers)` is a snippet: nothing by itself, only what `import security_headers` puts into a site. It stops browsers guessing file types and showing our pages inside another site's frame, keeps full addresses from other sites, and makes browsers use HTTPS only. The `api` site doesn't import it: the backend sends the same headers itself, and they would arrive twice.
 - `try_files … /index.html` makes a reload on any page of the web app open the app. It replaces the Rewrite rule the web app had on Render.
 - `no-cache` makes browsers check for a new version on every visit, so an upload shows up straight away. Unchanged files still come back as a quick "not modified" reply.
 - Keep `flutter_service_worker.js` on the server, although the web app no longer uses it. Browsers that opened the site while it did (until December 2026) still have that helper, and its update is what moves them to the new version.
@@ -330,6 +343,76 @@ From now on:
 - **Web app or admin panel change:** run the upload script from step 8.
 
 **Update 2026-12-16:** deploys are now automatic on every push to `main`, with a database backup first. See `docs/auto-deploy.md`. The deploy script above is superseded: it now lives in git as `deploy/server/deploy.sh`, installed by hand as `/usr/local/sbin/toepwar-deploy` (run it by hand with `ssh toepwar sudo /usr/local/sbin/toepwar-deploy`). `/opt/toepwar/deploy.sh` is retired. The upload script from step 8 still works.
+
+**Update 2026-12-26: security headers on the live server.** The live Caddyfile uses the `118-27-149-56.sslip.io` names instead of `toepwar.com`. A deploy never touches this file, so do this once by hand. Nothing goes offline: the site keeps running on the old settings until step 4 has checked the new file.
+
+**Before you push these fixes**, look at two things in the admin panel. In **Currencies**, kyat (MMK) must be switched on, because new accounts now start in it. In **Texts**, if you ever changed the "budget has started" text, look at it again after the deploy: your words are now used only for budgets with their own dates (weekly, monthly and yearly budgets have a text each), and words that contain `{period}` are no longer used at all.
+
+1. Sign in, back up the file and open it. If you start again from here later, the first backup is kept:
+
+   ```bash
+   ssh toepwar
+   [ -e /etc/caddy/Caddyfile.bak-2026-12-26 ] || sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-2026-12-26
+   sudo nano /etc/caddy/Caddyfile
+   ```
+
+2. At the very top, paste the snippet. If the file starts with a block that has no name (`{ … }`), paste it right below that block:
+
+   ```
+   (security_headers) {
+   	header {
+   		X-Content-Type-Options nosniff
+   		X-Frame-Options DENY
+   		Referrer-Policy strict-origin-when-cross-origin
+   		Strict-Transport-Security "max-age=31536000"
+   	}
+   }
+   ```
+
+3. Type one line, `import security_headers`, as the first line inside each of these three sites. That line is all you type: the rest of this example is shortened (`…`) and only shows where the line goes, so don't paste it over the file.
+
+   ```
+   118-27-149-56.sslip.io {
+   	import security_headers
+   	…
+
+   app.118-27-149-56.sslip.io {
+   	import security_headers
+   	…
+
+   admin.118-27-149-56.sslip.io {
+   	import security_headers
+   	…
+   ```
+
+   Leave `api.118-27-149-56.sslip.io` as it is: the backend sends these headers itself.
+
+4. Save (Ctrl+O, Enter, Ctrl+X). Then check the file and load it, as one line, so that a file with a mistake is never loaded:
+
+   ```bash
+   sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+   ```
+
+   It must say "Valid configuration". If it doesn't, put the old file back at once with the "To go back" line below, and start again from step 1. The sites still work at that moment, but Caddy could not start again with the broken file, for example after a reboot.
+
+5. Check each site. Every address must print four lines, each header once (the API does so after its next deploy):
+
+   ```bash
+   for h in "" app. admin. api.; do
+     echo "== ${h}118-27-149-56.sslip.io"
+     curl -s -o /dev/null -D - "https://${h}118-27-149-56.sslip.io/" | grep -iE "nosniff|x-frame|referrer|strict-transport"
+   done
+   ```
+
+   Then open the web app and the admin panel once and sign in.
+
+To go back:
+
+```bash
+sudo cp /etc/caddy/Caddyfile.bak-2026-12-26 /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+One header outlives that: browsers that have seen `Strict-Transport-Security` insist on https for these addresses for up to a year. If you ever need to undo that too, don't remove the line but send `Strict-Transport-Security "max-age=0"` for a while, which makes each browser forget it on its next visit.
 
 ## Step 7. Switch the code to the new addresses (code change)
 

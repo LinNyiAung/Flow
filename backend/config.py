@@ -44,6 +44,9 @@ class Settings:
     # Public base URL of this API (used in e-mail verification links)
     PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://toepwar-t9vc.onrender.com").rstrip("/")
 
+    # API_DOCS=1 serves /docs, /redoc and /openapi.json (development only); without it they are 404
+    API_DOCS = os.getenv("API_DOCS") == "1"
+
     # Optional one-time super-admin bootstrap (only used when the admins collection is empty)
     ADMIN_BOOTSTRAP_EMAIL = os.getenv("ADMIN_BOOTSTRAP_EMAIL")
     ADMIN_BOOTSTRAP_PASSWORD = os.getenv("ADMIN_BOOTSTRAP_PASSWORD")

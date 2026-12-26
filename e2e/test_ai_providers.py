@@ -849,6 +849,9 @@ def error_checks():
     check(f is not None and f.kind == "billing", "classify_claude_billing_400", f)
     f = classify(stubenv.FakeAPIError(429, "insufficient_quota", "You exceeded your current quota"), "openai", "m")
     check(f is not None and f.kind == "billing", "classify: openai 429 insufficient_quota is billing, not rate_limit", f)
+    f = classify(stubenv.FakeAPIError(429, "credit_balance_exhausted", "You have no credits remaining. Add credits to "
+                                      "continue using the API."), "openai", "m")
+    check(f is not None and f.kind == "billing", "classify: openai 429 credit_balance_exhausted is billing, not rate_limit", f)
     f = classify(stubenv.FakeAPIError(402, "RESOURCE_EXHAUSTED", "prepayment credits are depleted"), "gemini", "m")
     check(f is not None and f.kind == "billing", "classify: gemini 402 RESOURCE_EXHAUSTED is billing", f)
     f = classify(stubenv.FakeAPIError(400, None, "The model `gpt-5x` does not exist"), "openai", "gpt-5x")
@@ -998,6 +1001,10 @@ def error_checks():
     billing = RuntimeError("Your credit balance is too low")
     check(ins.is_billing_error(billing) and not ins.is_rate_limit_error(billing),
           "insights_wrappers: billing wins over rate limit")
+    for no_credit in ("insufficient_quota", "credit_balance_exhausted"):
+        e = stubenv.FakeAPIError(429, no_credit, "You have no credits remaining.")
+        check(ins.is_billing_error(e) and not ins.is_rate_limit_error(e) and classify(e, "openai", "m").kind == "billing",
+              f"insights_wrappers: the code {no_credit} is billing, as classify says, not a rate limit")
     check(ins.is_rate_limit_error(stubenv.FakeAPIError(429, None, "x")), "insights_wrappers: 429 is a rate limit")
     wrapped = RuntimeError("outer")
     wrapped.__cause__ = ins.InsightAIError("inner", rate_limited=True)
@@ -3608,18 +3615,25 @@ async def insight_checks():
         check(r.status_code == 200 and r.json().get("id") == long_id, "all_fail: a stored real insight is shown (200)",
               f"{r.status_code} {r.text[:200]}")
 
-        # --- nothing stored and every provider fails: today's mapping (503 / 429 / 503 for billing), never a 500
+        # --- nothing stored and every provider fails: always 503 (429 is only the person's own allowance), never a 500
         uid3, U3 = premium_user("none")
         for kinds, want, label in (({"openai": "server", "gemini": "server", "claude": "server"}, 503, "server"),
-                                   ({"openai": "rate_limit", "gemini": "rate_limit", "claude": "rate_limit"}, 429, "rate limit"),
+                                   ({"openai": "rate_limit", "gemini": "rate_limit", "claude": "rate_limit"}, 503, "rate limit"),
                                    ({"openai": "billing", "gemini": "rate_limit", "claude": "server"}, 503, "billing")):
             admin_reset(c, AD)
             stubenv.set_fake_ai(**kinds)
             r = c.get("/api/insights", headers=U3, params={"insight_type": "weekly"})
-            check(r.status_code == want and "credit" not in r.text and "quota" not in r.text,
+            check(r.status_code == want and r.json().get("detail") == "The AI service is temporarily unavailable, so we "
+                  "couldn't get your insights. Please try again later.",
                   f"insights: every provider failing ({label}) with nothing stored -> {want}", f"{r.status_code} {r.text[:200]}")
-            if want == 429:
-                check(r.headers.get("retry-after") == "60", "insights: the 429 carries Retry-After: 60", dict(r.headers))
+            r = c.post("/api/insights/regenerate", headers=U3, params={"insight_type": "weekly"})
+            check(r.status_code == want and "temporarily unavailable" in str(r.json().get("detail")),
+                  f"insights: regenerate with every provider failing ({label}) -> {want}", f"{r.status_code} {r.text[:200]}")
+            # U's stored insight has no Myanmar text yet: translating it needs an AI call
+            db.insights.update_many({"user_id": uid}, {"$set": {"content_mm": None}})
+            r = c.post("/api/insights/translate-myanmar", headers=U, params={"insight_type": "weekly"})
+            check(r.status_code == want and "temporarily unavailable" in str(r.json().get("detail")),
+                  f"insights: translate with every provider failing ({label}) -> {want}", f"{r.status_code} {r.text[:200]}")
         check(n_rows(uid3) == 0, "insights: nothing is stored when every provider failed", n_rows(uid3))
         admin_reset(c, AD)
 

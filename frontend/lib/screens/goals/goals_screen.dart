@@ -3,13 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/models/user.dart';
-import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/blocking_progress.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
@@ -39,7 +40,7 @@ class GoalsScreen extends StatefulWidget {
 class _GoalsScreenState extends State<GoalsScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   GoalStatus? _filterStatus;
-  Currency _selectedCurrency = Currency.usd;
+  Currency _selectedCurrency = Currency.mmk;
 
   @override
   void initState() {
@@ -98,7 +99,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(localizations.goalDeletedSuccessfully),
-            backgroundColor: Theme.of(context).colorScheme.error,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -123,43 +123,12 @@ class _GoalsScreenState extends State<GoalsScreen> {
       appBar: AppBar(
         title: BookAppBarTitle(localizations.financialGoals, routeName: '/goals'),
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         actions: [
-          Consumer<NotificationProvider>(
-            builder: (context, notificationProvider, child) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.notifications_rounded),
-                      onPressed: () {
-                        Navigator.pushNamed(context, '/notifications');
-                      },
-                    ),
-                    if (notificationProvider.unreadCount > 0)
-                      Positioned(
-                        right: 6,
-                        top: 6,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
-                          constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                          child: Text(
-                            notificationProvider.unreadCount > 9 ? '9+' : '${notificationProvider.unreadCount}',
-                            style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
+          const NotificationBell(),
         ],
       ),
       body: RefreshIndicator(
@@ -245,7 +214,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                           Text(
                             currencySummary != null
                                 ? '${localizations.ofAmount(formatMoney(currencySummary.totalTarget, _selectedCurrency))}'
-                                    ' · ${currencySummary.activeGoals + currencySummary.achievedGoals} ${localizations.goals}'
+                                    ' · ${localizations.goalCount(currencySummary.activeGoals + currencySummary.achievedGoals)}'
                                 : localizations.ofAmount(formatMoney(0, _selectedCurrency)),
                             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
                           ),
@@ -443,10 +412,9 @@ class _GoalsScreenState extends State<GoalsScreen> {
       closeProgress();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${localizations.failedToLoadBalances} ${e.toString().replaceAll('Exception: ', '')}'),
-          backgroundColor: Theme.of(context).colorScheme.error,
-          behavior: SnackBarBehavior.floating,
+        errorSnackBar(
+          Theme.of(context).colorScheme,
+          '${localizations.failedToLoadBalances} ${e.toString().replaceAll('Exception: ', '')}',
         ),
       );
     }

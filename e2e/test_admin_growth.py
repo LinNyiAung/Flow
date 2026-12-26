@@ -45,7 +45,6 @@ Throwaway people and admins carry the prefix grw-.
 """
 import asyncio
 import os
-import subprocess
 import sys
 import threading
 import uuid
@@ -55,6 +54,7 @@ from decimal import Decimal
 os.environ.setdefault("E2E_FAKE_AI", "1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from alembic_fixture import run_alembic  # noqa: E402
 
 if stubenv.BACKEND not in sys.path:
     sys.path.insert(0, stubenv.BACKEND)
@@ -261,9 +261,8 @@ BEFORE_GROWTH = "f9b4c7d2e6a8"  # the revision the growth-and-money migration re
 
 def _alembic(*args):
     """Run an Alembic command against the e2e database -> (ok, tail of its output). As test_plans.alembic."""
-    p = subprocess.run([sys.executable, "-m", "alembic", "-c", "alembic.ini", *args], capture_output=True, text=True,
-                       cwd=stubenv.BACKEND, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=300)
-    return p.returncode == 0, (p.stdout + p.stderr)[-500:]
+    ok, out = run_alembic(*args)
+    return ok, out[-500:]
 
 
 def _revision():

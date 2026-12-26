@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -130,6 +132,9 @@ class FakeCustomInsightClient implements CustomInsightClient {
   CustomInsightCreateResult? createResult;
   CustomInsightRequest? lastRequest;
   int createCalls = 0;
+
+  /// While set, a create waits for it.
+  Completer<void>? createGate;
   int getCalls = 0;
   CustomInsight? translateResult;
   Object? translateError;
@@ -164,6 +169,7 @@ class FakeCustomInsightClient implements CustomInsightClient {
   Future<CustomInsightCreateResult> create(CustomInsightRequest request) async {
     createCalls++;
     lastRequest = request;
+    await createGate?.future;
     return createResult!;
   }
 
@@ -522,6 +528,29 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('You already have this insight, so here is the saved one.'), findsOneWidget);
+      expect(find.byKey(const Key('custom-report-body')), findsOneWidget);
+    });
+
+    testWidgets('two taps create once, and the form closes itself, not the date picker opened with it', (tester) async {
+      final fake = FakeCustomInsightClient()
+        ..createGate = Completer<void>()
+        ..createResult = CustomInsightCreateResult(report: _report(_json(id: 'old')), reused: true)
+        ..detail = _report(_json(id: 'old'));
+      await _pump(tester, const Scaffold(body: CustomInsightsTab()), fake: fake);
+      await tester.tap(find.byKey(const Key('custom-insight-new')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('custom-insight-create')));
+      await tester.tap(find.byKey(const Key('custom-insight-create')));
+      await tester.tap(find.byKey(const Key('custom-range-pick')));
+      await _settle(tester, false);
+      expect(find.byType(DateRangePickerDialog), findsOneWidget);
+      fake.createGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(fake.createCalls, 1);
+      expect(find.byKey(const Key('custom-insight-create')), findsNothing);
+      expect(find.byType(DateRangePickerDialog), findsNothing);
       expect(find.byKey(const Key('custom-report-body')), findsOneWidget);
     });
 

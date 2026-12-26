@@ -29,6 +29,9 @@ class BookChip extends StatelessWidget {
   /// ▾ (the sheet and the screen-reader label still name the book).
   static const double compactBelow = 80;
 
+  /// The width of that small chip.
+  static const double compactWidth = 52;
+
   /// With less room than this (but enough for the name) the ▾ goes first; a
   /// read-only family's lock always stays.
   static const double caretBelow = 120;
@@ -122,10 +125,11 @@ class BookChip extends StatelessWidget {
 }
 
 /// A book screen's top-bar title with the [BookChip] at its end, next to the
-/// screen's own actions. The title keeps room to be read (at least
-/// [AppBarTitle.minWidth], and 40% of the slot); the chip gets what is
-/// left, up to [BookChip.maxScreenShare] of the screen, and drops the name
-/// when that is too little. With no family it is just the title.
+/// screen's own actions. As long as the chip's icons fit, the title keeps room
+/// to be read (at least [AppBarTitle.minWidth], 40% of the slot, and what its
+/// words need on two lines); the chip gets what is left, up
+/// to [BookChip.maxScreenShare] of the screen, and drops the name when that is
+/// too little. With no family it is just the title.
 class BookAppBarTitle extends StatelessWidget {
   const BookAppBarTitle(this.title, {super.key, required this.routeName});
 
@@ -133,10 +137,12 @@ class BookAppBarTitle extends StatelessWidget {
   final String routeName;
 
   /// The chip's share of a title slot [available] wide, after [lead] (what
-  /// sits before the title text in the slot) and the gap.
-  static double chipRoom(double available, {double lead = 0}) {
+  /// sits before the title text in the slot) and the gap. [wanted]: the room
+  /// the title would like ([AppBarTitle.wantedWidth]).
+  static double chipRoom(double available, {double lead = 0, double wanted = 0}) {
     final forTitle = available - lead - _gap - BookChip.outerPadding;
-    return max(0, forTitle - max(AppBarTitle.minWidth, forTitle * 0.4));
+    final title = max(wanted, max(AppBarTitle.minWidth, forTitle * 0.4));
+    return max(0, forTitle - min(title, forTitle - BookChip.compactWidth));
   }
 
   static const double _gap = 8;
@@ -145,7 +151,7 @@ class BookAppBarTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!BookChip.shows(context)) return AppBarTitle(title);
     return LayoutBuilder(builder: (context, constraints) {
-      final chip = BookChip(routeName: routeName, maxWidth: chipRoom(constraints.maxWidth));
+      final chip = BookChip(routeName: routeName, maxWidth: chipRoom(constraints.maxWidth, wanted: AppBarTitle.wantedWidth(context, title)));
       return Row(
         children: [
           Expanded(child: AppBarTitle(title)),

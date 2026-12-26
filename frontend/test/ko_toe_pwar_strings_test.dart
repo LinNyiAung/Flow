@@ -69,6 +69,30 @@ void main() {
     }
   });
 
+  test('the privacy texts say where the records go, and promise nothing else about it', () {
+    for (final l in [en, my]) {
+      for (final text in [l.privacyPolicyBody, l.privacyDataSharingBody, l.privacyAiProcessingBody]) {
+        for (final company in ['Google', 'OpenAI', 'Anthropic']) {
+          expect(text, contains(company));
+        }
+      }
+      // Reports written without a tap are named too.
+      expect(l.privacyAiProcessingBody, allOf(contains('Plus'), contains('Pro')));
+    }
+    // A family book's are written for all its members, whoever pays for them.
+    expect(
+        en.privacyAiProcessingBody,
+        contains('• A member of your family book uses an AI feature in that book, '
+            'or its weekly or monthly insights are written\n'));
+    expect(my.privacyAiProcessingBody, contains('ထိုစာရင်း၏ အပတ်စဉ် သို့မဟုတ် လစဉ် သုံးသပ်ချက်များကို ရေးသောအခါ'));
+    expect(en.privacyPolicyBody, contains('for you or your family book'));
+    expect(my.privacyPolicyBody, contains('သင့်မိသားစုစာရင်းအတွက်'));
+    expect(en.privacyPolicyBody, isNot(contains('third parties')));
+    expect(my.privacyPolicyBody, isNot(contains('တတိယပါတီ')));
+    expect(en.privacyPolicySubtitle, contains('Dec 2026'));
+    expect(my.privacyPolicySubtitle, contains('ဒီဇင်ဘာ ၂၀၂၆'));
+  });
+
   test('a plan limit sentence still reads naturally with the new name', () {
     expect(en.planLimitReachedBody(en.planFeatureName('chat')), "You've used all of your Ko Toe Pwar chat.");
     expect(en.planLimitLockedBody(en.planFeatureName('chat')), "Ko Toe Pwar chat isn't part of your plan.");

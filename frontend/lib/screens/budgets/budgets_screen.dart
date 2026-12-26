@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/models/user.dart';
-import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_icons.dart';
@@ -12,6 +11,7 @@ import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:frontend/widgets/notification_bell.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/stat_tile.dart';
 import 'package:frontend/widgets/status_pill.dart';
@@ -118,51 +118,12 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
       appBar: AppBar(
         title: BookAppBarTitle(localizations.budgets, routeName: '/budgets'),
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         actions: [
-          Consumer<NotificationProvider>(
-            builder: (context, notificationProvider, child) {
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.notifications_rounded),
-                    onPressed: () {
-                      Navigator.pushNamed(context, '/notifications').then((_) {
-                        notificationProvider.fetchUnreadCount();
-                      });
-                    },
-                  ),
-                  if (notificationProvider.unreadCount > 0)
-                    Positioned(
-                      right: 6,
-                      top: 6,
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                        child: Text(
-                          notificationProvider.unreadCount > 9
-                              ? '9+'
-                              : '${notificationProvider.unreadCount}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
+          const NotificationBell(),
           const SizedBox(width: 4),
         ],
       ),

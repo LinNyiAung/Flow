@@ -91,7 +91,7 @@ class AuthProvider with ChangeNotifier {
   bool get isTrial => _user?.isTrial ?? false;
   DateTime? get trialEndsAt => _user?.trialEndsAt;
   DateTime? get subscriptionExpiresAt => _user?.subscriptionExpiresAt;
-  Currency get defaultCurrency => _user?.defaultCurrency ?? Currency.usd;
+  Currency get defaultCurrency => _user?.defaultCurrency ?? Currency.mmk;
 
   AuthProvider() {
     // Listen for silent FCM subscription_updated messages so the UI

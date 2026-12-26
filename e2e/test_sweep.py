@@ -1,7 +1,9 @@
 """Route-level sweeps against the running server: auth on every route, bad-input fuzzing, cross-user (IDOR) access."""
+import asyncio
 import json
 import os
 import re
+import subprocess
 import sys
 import uuid
 from collections import Counter
@@ -180,10 +182,91 @@ reflected = r.headers.get("access-control-allow-origin") == "https://evil.exampl
 rec("CORS", "arbitrary origin is not granted credentialed access", "BUG" if cred and reflected else "PASS",
     f"{r.status_code} allow-origin={r.headers.get('access-control-allow-origin')} allow-credentials={r.headers.get('access-control-allow-credentials')}")
 
+# ---------- 6. security headers: on every kind of answer, and a streamed one still arrives piece by piece
+WANT = {"x-content-type-options": "nosniff", "x-frame-options": "DENY",
+        "referrer-policy": "strict-origin-when-cross-origin", "strict-transport-security": "max-age=31536000"}
+
+
+def headers_ok(name, r):
+    got = {h: r.headers.get(h) for h in WANT}
+    rec("Headers", name, "PASS" if got == WANT else "BUG", f"{r.status_code} {got}")
+
+
+headers_ok("a public answer", c.get("/api/currencies"))
+headers_ok("a signed-in answer", c.get("/api/auth/me", headers=H(A)))
+headers_ok("a refusal without a sign-in", c.get("/api/auth/me"))
+headers_ok("a 404", c.get("/no-such-page"))
+headers_ok("a 422", c.post("/api/auth/login", json={}))
+headers_ok("a NUL character in the address (answered by a middleware)", c.get("/api/transactions?x=%00"))
+headers_ok("a CORS preflight (answered by a middleware)",
+           c.options("/api/auth/login", headers={"Origin": "https://app.example", "Access-Control-Request-Method": "POST"}))
+headers_ok("a static image", c.get("/static/email/ko-toe-pwar-wave-happy.png"))
+with c.stream("POST", "/api/chat/stream", headers=H(A), json={"message": "hi"}) as streamed:
+    headers_ok("the chat's streamed answer", streamed)
+    streamed.read()
+
+
+async def middleware_checks():
+    """In process: each piece of a stream is passed on before the next one is made; an unhandled error's 500."""
+    from security_headers import SecurityHeaders
+    sent, seen_when_made = [], []
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"referrer-policy", b"no-referrer")]})
+        for piece in (b"one", b"two"):
+            await send({"type": "http.response.body", "body": piece, "more_body": True})
+            seen_when_made.append(len(sent))
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    async def send(message):
+        sent.append(message)
+    await SecurityHeaders(app)({"type": "http"}, None, send)
+    rec("Headers", "a stream is not held back", "PASS" if seen_when_made == [2, 3] and len(sent) == 4 else "BUG",
+        seen_when_made)
+    got = dict(sent[0]["headers"])
+    rec("Headers", "a value the answer already set is kept",
+        "PASS" if got.get(b"referrer-policy") == b"no-referrer" and got.get(b"x-frame-options") == b"DENY" else "BUG", got)
+
+    async def boom():
+        raise RuntimeError("e2e: unhandled")
+    main.app.add_api_route("/e2e-boom", boom)
+    transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://e2e") as inside:
+        r = await inside.get("/e2e-boom")
+    rec("Headers", "an unhandled error is still the plain 500", "PASS" if (r.status_code, r.text) == (500, "Internal Server Error")
+        else "BUG", f"{r.status_code} {r.text[:100]}")
+    headers_ok("an unhandled error", r)
+
+
+asyncio.run(middleware_checks())
+
+# ---------- 7. the schema and its pages are off unless API_DOCS=1 (as here, see stubenv)
+DOCS_PATHS = ("/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect")
+rec("API docs", "with API_DOCS=1 they are served", "PASS" if all(c.get(p).status_code == 200 for p in DOCS_PATHS) else "BUG",
+    [c.get(p).status_code for p in DOCS_PATHS])
+PROBE = """
+import asyncio, json, os, sys
+sys.path.insert(0, sys.argv[1])
+import stubenv
+os.chdir(stubenv.BACKEND)
+sys.path.insert(0, stubenv.BACKEND)
+import httpx, main
+async def go():
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://e2e") as c:
+        return [(await c.get(p)).status_code for p in json.loads(sys.argv[2])]
+print("CODES", json.dumps(asyncio.run(go())))
+"""
+for value in ("", "0"):  # stubenv keeps a value that is set
+    p = subprocess.run([sys.executable, "-c", PROBE, HERE, json.dumps([*DOCS_PATHS, "/api/currencies"])], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", env={**os.environ, "API_DOCS": value}, timeout=300)
+    codes = next((json.loads(line[6:]) for line in p.stdout.splitlines() if line.startswith("CODES ")), None)
+    rec("API docs", f"with API_DOCS={value!r} they are 404 and the API answers", "PASS" if codes == [404] * 4 + [200] else "BUG",
+        f"{codes} {p.stderr[-200:]}")
+
 counts = Counter((s, st) for s, _, st, _ in RESULTS)
 for k, v in sorted(counts.items()):
     print(f"{k[0]:32} {k[1]:5} {v}")
 p = os.path.join(HERE, "api_results.json")
 data = json.load(open(p)) if os.path.exists(p) else {"results": []}
-data["results"] = [r for r in data["results"] if not str(r[0]).startswith(("Auth:", "IDOR:", "Fuzz:", "CORS"))] + RESULTS
+data["results"] = [r for r in data["results"] if not str(r[0]).startswith(("Auth:", "IDOR:", "Fuzz:", "CORS", "Headers", "API docs"))] + RESULTS
 json.dump(data, open(p, "w"), indent=1, default=str)

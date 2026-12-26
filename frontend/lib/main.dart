@@ -543,6 +543,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
               child: Material(
                 type: MaterialType.transparency,
                 child: IconButton(
+                  tooltip: AppLocalizations.of(context).goBack,
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () => setState(() => _showTesterSignIn = false),
                 ),

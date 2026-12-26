@@ -174,8 +174,8 @@ class AppLocalizations {
       'next5Occurrences': 'Next 5 Occurrences',
       'enterAmountBeforeConverting': 'Please enter amount first before converting',
       'preview': 'Preview:',
-      'pleaseFillAllFields': 'Please fill all fields',
-      'pleaseEnterAmountFirst': 'Please enter amount first',
+      'convertCurrencyRequired': 'Choose the currency to convert to',
+      'convertRateRequired': 'Enter the exchange rate',
       'pleaseEnterValidExchangeRate': 'Please enter a valid exchange rate',
       'pleaseEnterValidAmount': 'Please enter a valid amount first',
       'neverEnds': 'Never ends',
@@ -397,7 +397,6 @@ class AppLocalizations {
       'period': 'Period',
       'duration': 'Duration',
       'currencyC': 'Currency (Cannot be changed)',
-      'editingCategoriesRecalculateAlert': 'Editing categories will reset their spent amounts. Current spending will be recalculated.',
       'newTotalBudget': 'New Total Budget',
       'currentTotal': 'Current Total',
       'saveChanges': 'Save Changes',
@@ -439,6 +438,8 @@ class AppLocalizations {
       'avgMonthlyIncome': 'Avg Monthly Income',
       'avgMonthlyExpenses': 'Avg Monthly Expenses',
       'activeGoals': 'Active Goals',
+      'goalCountOne': '1 Goal',
+      'goalCount': '{count} Goals',
       'close': 'Close',
       'aiBudgetSuggestion': 'Budget ideas from Ko Toe Pwar',
       'budgetIdeasFailed': "Ko Toe Pwar couldn't get your budget ideas. Please try again.",
@@ -592,7 +593,7 @@ class AppLocalizations {
       'progressUpdates': 'Progress Updates',
       'notifiedMilestones': 'Notified at 25%, 50%, 75% milestones',
       'milestoneReached': 'Milestone Reached',
-      'thousandSavedTowardsGoal': 'Every \$1,000 saved towards goal',
+      'milestoneAmounts': 'Every Ks1,000,000 saved, or 1,000 in other currencies',
       'deadlineApproaching': 'Deadline Approaching',
       'reminders': 'Reminders at 14, 7, and 3 days before',
       'goalAchieved': 'Goal Achieved',
@@ -862,7 +863,7 @@ class AppLocalizations {
       'termsAndConditionsBody': 'By using Toe Pwar, you agree to:\n\n1. Use the app for personal financial management only\n\n2. Provide accurate information when creating transactions\n\n3. Keep your account credentials secure\n\n4. Not misuse AI features or attempt to manipulate the system\n\n5. Understand that financial insights are suggestions, not professional advice\n\n6. Accept that Plus and Pro features require an active plan\n\n7. Allow us to process your financial data to provide personalized insights',
       'privacyPolicyTitle': 'Privacy Policy',
       'yourPrivacyMattersTitle': 'Your Privacy Matters',
-      'privacyPolicyBody': 'We collect and use your data to:\n\n• Provide personalized financial insights\n• Improve our AI recommendations\n• Secure your account and transactions\n• Send important notifications about your finances\n\nWe protect your data by:\n\n• Encrypting all sensitive information\n• Never sharing your data with third parties without consent\n• Allowing you to delete your data at any time\n• Following industry-standard security practices\n\nYour financial data is stored securely and used only to enhance your experience with Toe Pwar.',
+      'privacyPolicyBody': 'We collect and use your data to:\n\n• Provide personalized financial insights\n• Improve our AI recommendations\n• Secure your account and transactions\n• Send important notifications about your finances\n\nWe protect your data by:\n\n• Encrypting all sensitive information\n• Allowing you to delete your data at any time\n• Following industry-standard security practices\n\nWhen you use an AI feature, such as chat, insights or a receipt photo, the records it needs are sent to the AI companies we use: Google, OpenAI and Anthropic. The same happens for insights written automatically for you or your family book, and for budgets set to be created with AI. Your records are sent to them only for these AI features.\n\nYour financial data is stored securely and used only to enhance your experience with Toe Pwar.',
       'resetPasswordTitle': 'Reset your password',
       'resetPasswordSubtitle': 'We\'ll email a six-digit code to the address on the account.',
       'emailAddressLabel': 'Email address',
@@ -888,7 +889,7 @@ class AppLocalizations {
       'saveAndSignInButton': 'Save and sign in',
 
       // Localization sweep — legal text + force update batch
-      'privacyPolicySubtitle': 'Your privacy matters to us · Last updated Jan 2025',
+      'privacyPolicySubtitle': 'Your privacy matters to us · Last updated Dec 2026',
       'privacyIntroTitle': '1. Introduction',
       'privacyIntroBody': 'Toe Pwar ("we," "our," or "us") is committed to protecting your privacy. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our mobile application.',
       'privacyInfoCollectTitle': '2. Information We Collect',
@@ -898,9 +899,9 @@ class AppLocalizations {
       'privacyDataSecurityTitle': '4. Data Security',
       'privacyDataSecurityBody': 'We implement industry-standard security measures:\n\n• Encryption of sensitive data in transit and at rest\n• Secure authentication mechanisms\n• Regular security audits\n• Access controls and monitoring\n• Secure data storage practices\n\nHowever, no method of transmission over the internet is 100% secure. We cannot guarantee absolute security.',
       'privacyDataSharingTitle': '5. Data Sharing',
-      'privacyDataSharingBody': 'We do not sell your personal information. We may share data only in these limited circumstances:\n\n• With your explicit consent\n• To comply with legal obligations\n• To protect our rights and prevent fraud\n• With service providers who assist our operations (under strict confidentiality agreements)\n\nThird-party service providers are contractually obligated to protect your data.',
+      'privacyDataSharingBody': 'We do not sell your personal information. We may share data only in these limited circumstances:\n\n• With your explicit consent\n• To comply with legal obligations\n• To protect our rights and prevent fraud\n• With service providers who assist our operations (under strict confidentiality agreements)\n• With the AI companies we use (Google, OpenAI and Anthropic), when an AI feature needs your records (see section 6)\n\nThird-party service providers are contractually obligated to protect your data.',
       'privacyAiProcessingTitle': '6. AI and Data Processing',
-      'privacyAiProcessingBody': 'Our AI features process your financial data to:\n\n• Analyze spending patterns\n• Generate personalized insights\n• Provide budget recommendations\n• Predict future trends\n\nWhen you ask the assistant a question or generate a budget, the relevant records are sent for that request. All AI processing is done with your data privacy in mind — we use aggregated and anonymized data to improve our AI models, and your records are not used to train anything beyond that request.',
+      'privacyAiProcessingBody': 'Our AI features process your financial data to:\n\n• Analyze spending patterns\n• Generate personalized insights\n• Provide budget recommendations\n• Predict future trends\n\nTo do this, we send the records a feature needs to the AI companies we use: Google, OpenAI and Anthropic. We send them only when:\n\n• You use an AI feature: chat, insights and their translation, receipt or voice entry, or budget suggestions\n• We write your weekly or monthly insights, which happens automatically on Plus and Pro\n• A budget that you or a member of your family book set to be created with AI is renewed\n• A member of your family book uses an AI feature in that book, or its weekly or monthly insights are written\n\nDepending on the feature, we send your question, photo or recording, and your entries, accounts, budgets, goals and name. For a family book, we also send its members\' names. All AI processing is done with your data privacy in mind — we use aggregated and anonymized data to improve our AI models, and your records are not used to train anything beyond that request.',
       'privacyYourRightsTitle': '7. Your Rights',
       'privacyYourRightsBody': 'You have the right to:\n\n• Access your personal information\n• Correct inaccurate data\n• Delete your account and data\n• Export your data\n• Opt-out of certain data processing\n• Withdraw consent at any time\n\nTo exercise these rights, contact us or use the app settings.',
       'privacyDataRetentionTitle': '8. Data Retention',
@@ -975,7 +976,6 @@ class AppLocalizations {
       'languageChangedToBurmese': 'Language changed to Myanmar',
       'languageSettingsTitle': 'Language Settings',
       'selectLanguageLabel': 'Select Language',
-      'languageRestartNotice': 'The app will restart to apply the new language',
       'failedToUpdatePreference': 'Failed to update preference',
       'monthlyInsightsTitle': 'Monthly Insights',
       'monthlyInsightsDesc': 'When your monthly insights are ready',
@@ -1120,7 +1120,6 @@ class AppLocalizations {
       'errorCategoryHidden': 'That category has been hidden. Please choose another one.',
       'sessionExpiredSignInAgain': 'Your session has expired. Please sign in again.',
       'insightsServerError': 'Our insights service is having trouble right now. Please try again in a moment.',
-      'insightsRateLimited': 'You have generated insights too many times. Please try again later.',
       'insightsGenericError': 'We could not load your insights. Please try again.',
       'errorDetailsLabel': 'Details',
       'checkEmailToVerify': 'Your email address is not verified yet. Check your inbox for the verification link, then sign in.',
@@ -1141,7 +1140,7 @@ class AppLocalizations {
       'tapEntryToCorrectHint': 'Tap an entry to correct it.',
       'editDetailsButton': 'Edit details',
       'amountAmbiguousFormat': 'Unclear amount. Use a dot for decimals, e.g. 1,500.50',
-      'insightsTemporarilyUnavailable': 'Insights are temporarily unavailable. Please try again in a few minutes.',
+      'insightsTemporarilyUnavailable': "Ko Toe Pwar can't do this right now. Please try again later.",
       'goalOverdue': 'Overdue',
       'goalOverdueWasDue': 'Overdue · was due {date}',
       'goalOverdueHint': 'The target date has passed. Extend the date to keep tracking this goal.',
@@ -1404,7 +1403,10 @@ class AppLocalizations {
       'wholeFamily': 'Whole family',
       'familySpending': 'Family spending',
       'familySpendingTotal': 'Spent on the family',
-      'familySpendingVsLast': 'vs {month}',
+      'familySpendingMore': '▲ {percent}% vs {month}',
+      'familySpendingLess': '▼ {percent}% vs {month}',
+      'familySpendingSame': 'Same as {month}',
+      'familySpendingNoneBefore': 'Nothing in {month}',
       'familySpendingNew': 'New',
       'familySpendingNoneThisMonth': 'No family spending this month.',
       'familySpendingNoneYet': 'No family spending yet. Spending you add in the family book shows here by person.',
@@ -1498,6 +1500,7 @@ class AppLocalizations {
       'moveFrom': 'From',
       'moveTo': 'To',
       'moveChooseAccount': 'Choose an account',
+      'moveMoreThanHeld': '{name} holds {amount}. Move anyway?',
       'moveBetweenMine': 'Between my accounts',
       'moveMoneyHint': 'Between your accounts, or with the family wallet',
       'moveIsPaymentNote': 'This paid a family bill. Delete the bill to take the payment back.',
@@ -1505,6 +1508,22 @@ class AppLocalizations {
       'voiceMoveChooseAccounts': 'Choose both accounts for each money move, or untick it, before saving.',
       'voiceMoveNeedsTwoAccounts': 'Moving money needs two accounts in the same currency. Untick the move to save the rest.',
       'voiceMoveAccountsLoadFailed': "Couldn't load your accounts.",
+      // Names of icon-only buttons, for screen readers and as tooltips.
+      'openMenu': 'Open menu',
+      'goBack': 'Back',
+      'notificationsUnread': 'Notifications, {count} unread',
+      'showPassword': 'Show password',
+      'hidePassword': 'Hide password',
+      'deleteLastDigit': 'Delete the last digit',
+      'sendMessage': 'Send',
+      'starsOutOfFive': '{count} of 5 stars',
+      'editNamed': 'Edit {name}',
+      'deleteNamed': 'Delete {name}',
+      'previousMonth': 'Previous month',
+      'nextMonth': 'Next month',
+      'clearDates': 'Clear the dates',
+      'removeEndDate': 'Remove the end date',
+      'saveThisOne': 'Save this one',
     },
     'my': {
       // Home Screen
@@ -1589,8 +1608,8 @@ class AppLocalizations {
       'next5Occurrences': 'နောက်ထပ် ၅ ကြိမ် ဖြစ်ပေါ်မည့်ရက်များ',
       'enterAmountBeforeConverting': 'မပြောင်းလဲမီ ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
       'preview': 'အကြိုကြည့်ရှုရန်:',
-      'pleaseFillAllFields': 'ကျေးဇူးပြု၍ အကွက်အားလုံးကို ဖြည့်ပါ',
-      'pleaseEnterAmountFirst': 'ကျေးဇူးပြု၍ ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
+      'convertCurrencyRequired': 'ပြောင်းလဲမည့် ငွေကြေးကို ရွေးပါ',
+      'convertRateRequired': 'ငွေလဲနှုန်းကို ထည့်ပါ',
       'pleaseEnterValidExchangeRate': 'ကျေးဇူးပြု၍ မှန်ကန်သော ငွေလဲနှုန်းကို ထည့်သွင်းပါ',
       'pleaseEnterValidAmount': 'ကျေးဇူးပြု၍ မှန်ကန်သော ပမာဏကို ဦးစွာ ထည့်သွင်းပါ',
       'neverEnds': 'ရပ်တန့်မည့်အချိန်မရှိပါ',
@@ -1808,7 +1827,6 @@ class AppLocalizations {
       'period': 'ကာလ',
       'duration': 'ကြာချိန်',
       'currencyC': 'ငွေကြေးအမျိုးအစား (ပြောင်းလဲ၍ မရပါ)',
-      'editingCategoriesRecalculateAlert': 'အမျိုးအစားများကို ပြင်ဆင်ခြင်းသည် သုံးစွဲထားသော ပမာဏများကို ပြန်လည်သတ်မှတ်မည်ဖြစ်သည် လက်ရှိသုံးစွဲမှုကို ပြန်လည်တွက်ချက်မည်',
       'newTotalBudget': 'စုစုပေါင်း ဘတ်ဂျက် အသစ်',
       'currentTotal': 'လက်ရှိ စုစုပေါင်း',
       'saveChanges': 'အပြောင်းအလဲများကို သိမ်းဆည်းရန်',
@@ -1849,6 +1867,8 @@ class AppLocalizations {
       'avgMonthlyIncome': 'ပျမ်းမျှ လစဉ် ဝင်ငွေ',
       'avgMonthlyExpenses': 'ပျမ်းမျှ လစဉ် အသုံးစရိတ်များ',
       'activeGoals': 'ဆောင်ရွက်ဆဲ ရည်မှန်းချက်များ',
+      'goalCountOne': 'ရည်မှန်းချက် 1 ခု',
+      'goalCount': 'ရည်မှန်းချက် {count} ခု',
       'close': 'ပိတ်ရန်',
       'aiBudgetSuggestion': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်',
       'budgetIdeasFailed': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်များကို ရယူ၍ မရပါ။ ထပ်ကြိုးစားပါ။',
@@ -1999,7 +2019,7 @@ class AppLocalizations {
       'progressUpdates': 'တိုးတက်မှု အပ်ဒိတ်များ',
       'notifiedMilestones': '၂၅%၊ ၅၀% နှင့် ၇၅% ရောက်ရှိချိန်များတွင် အသိပေးပါမည်',
       'milestoneReached': 'အောင်မြင်မှု တစ်ဆင့် ရရှိပါပြီ',
-      'thousandSavedTowardsGoal': 'ရည်မှန်းချက်အတွက် ဒေါ်လာ ၁,၀၀၀ စုဆောင်းတိုင်း',
+      'milestoneAmounts': 'Ks1,000,000 စုဆောင်းမိတိုင်း၊ အခြားငွေကြေးများတွင် 1,000 စုဆောင်းမိတိုင်း',
       'deadlineApproaching': 'နောက်ဆုံးရက် နီးလာသည်',
       'reminders': '၁၄၊ ၇၊ နှင့် ၃ ရက်အလိုတွင် သတိပေးချက်များ',
       'goalAchieved': 'ရည်မှန်းချက် အောင်မြင်ပြီ',
@@ -2263,7 +2283,7 @@ class AppLocalizations {
       'termsAndConditionsBody': 'တိုးပွားကို အသုံးပြုခြင်းဖြင့် သင်သည် အောက်ပါတို့ကို သဘောတူပါသည်−\n\n၁။ အက်ပ်ကို ကိုယ်ပိုင်ငွေကြေးစီမံခန့်ခွဲမှုအတွက်သာ အသုံးပြုမည်\n\n၂။ ငွေစာရင်းသွင်းမှုများပြုလုပ်ရာတွင် မှန်ကန်သောအချက်အလက်များကို ပေးမည်\n\n၃။ သင့်အကောင့်အထောက်အထားများကို လုံခြုံစွာထိန်းသိမ်းမည်\n\n၄။ AI ဝန်ဆောင်မှုများကို အလွဲသုံးစားမပြုလုပ်ခြင်း သို့မဟုတ် စနစ်ကို လှည့်ဖြားရန် မကြိုးစားခြင်း\n\n၅။ ငွေကြေးဆိုင်ရာ သုံးသပ်ချက်များသည် အကြံပြုချက်များသာဖြစ်ပြီး ကျွမ်းကျင်သူအကြံဉာဏ်မဟုတ်ကြောင်း နားလည်ခြင်း\n\n၆။ Plus နှင့် Pro အင်္ဂါရပ်များအတွက် တက်ကြွသော အစီအစဉ် လိုအပ်ကြောင်း လက်ခံခြင်း\n\n၇။ ကိုယ်ပိုင်ဆိုင်ရာသုံးသပ်ချက်များ ပေးရန် သင့်ငွေကြေးဒေတာကို ကျွန်ုပ်တို့ လုပ်ဆောင်ခွင့်ပြုခြင်း',
       'privacyPolicyTitle': 'ကိုယ်ရေးအချက်အလက်မူဝါဒ',
       'yourPrivacyMattersTitle': 'သင့်ကိုယ်ရေးကိုယ်တာ အရေးကြီးပါသည်',
-      'privacyPolicyBody': 'ကျွန်ုပ်တို့သည် သင့်ဒေတာကို အောက်ပါရည်ရွယ်ချက်များအတွက် စုဆောင်းအသုံးပြုပါသည်−\n\n• ကိုယ်ပိုင်ငွေကြေးအသိအမြင်များ ပေးရန်\n• ကျွန်ုပ်တို့၏ AI အကြံပြုချက်များ တိုးတက်စေရန်\n• သင့်အကောင့်နှင့် ငွေစာရင်းများကို လုံခြုံစေရန်\n• သင့်ငွေကြေးဆိုင်ရာ အရေးကြီးသတိပေးချက်များ ပေးပို့ရန်\n\nကျွန်ုပ်တို့သည် သင့်ဒေတာကို အောက်ပါအတိုင်း ကာကွယ်ပါသည်−\n\n• အထိန်းအသိမ်းလိုအပ်သော အချက်အလက်အားလုံးကို ကုဒ်ဖြင့်ကာကွယ်ခြင်း\n• သဘောတူညီချက်မရှိဘဲ သင့်ဒေတာကို တတိယပါတီများနှင့် ဘယ်တော့မှ မမျှဝေခြင်း\n• သင့်ဒေတာကို အချိန်မရွေး ဖျက်ခွင့်ပြုခြင်း\n• စက်မှုလုပ်ငန်းစံနှုန်းနှင့်ညီသော လုံခြုံရေးအလေ့အကျင့်များကို လိုက်နာခြင်း\n\nသင့်ငွေကြေးဒေတာကို လုံခြုံစွာသိမ်းဆည်းထားပြီး တိုးပွားနှင့် သင့်အတွေ့အကြုံကို မြှင့်တင်ရန်အတွက်သာ အသုံးပြုပါသည်။',
+      'privacyPolicyBody': 'ကျွန်ုပ်တို့သည် သင့်ဒေတာကို အောက်ပါရည်ရွယ်ချက်များအတွက် စုဆောင်းအသုံးပြုပါသည်−\n\n• ကိုယ်ပိုင်ငွေကြေးအသိအမြင်များ ပေးရန်\n• ကျွန်ုပ်တို့၏ AI အကြံပြုချက်များ တိုးတက်စေရန်\n• သင့်အကောင့်နှင့် ငွေစာရင်းများကို လုံခြုံစေရန်\n• သင့်ငွေကြေးဆိုင်ရာ အရေးကြီးသတိပေးချက်များ ပေးပို့ရန်\n\nကျွန်ုပ်တို့သည် သင့်ဒေတာကို အောက်ပါအတိုင်း ကာကွယ်ပါသည်−\n\n• အထိန်းအသိမ်းလိုအပ်သော အချက်အလက်အားလုံးကို ကုဒ်ဖြင့်ကာကွယ်ခြင်း\n• သင့်ဒေတာကို အချိန်မရွေး ဖျက်ခွင့်ပြုခြင်း\n• စက်မှုလုပ်ငန်းစံနှုန်းနှင့်ညီသော လုံခြုံရေးအလေ့အကျင့်များကို လိုက်နာခြင်း\n\nကိုတိုးပွားနှင့် စကားပြောခြင်း၊ သုံးသပ်ချက်များ သို့မဟုတ် ဘောက်ချာဓာတ်ပုံကဲ့သို့သော AI ဝန်ဆောင်မှုကို သင် အသုံးပြုသောအခါ၊ ၎င်းအတွက် လိုအပ်သော မှတ်တမ်းများကို ကျွန်ုပ်တို့ အသုံးပြုသည့် AI ကုမ္ပဏီများဖြစ်သော Google၊ OpenAI နှင့် Anthropic ထံ ပေးပို့ပါသည်။ သင့်အတွက် သို့မဟုတ် သင့်မိသားစုစာရင်းအတွက် အလိုအလျောက် ရေးပေးသော သုံးသပ်ချက်များနှင့် AI ဖြင့် ဖန်တီးရန် သတ်မှတ်ထားသော ဘတ်ဂျက်များအတွက်လည်း ထိုနည်းတူ ပေးပို့ပါသည်။ သင့်မှတ်တမ်းများကို ဤ AI ဝန်ဆောင်မှုများအတွက်သာ ၎င်းတို့ထံ ပေးပို့ပါသည်။\n\nသင့်ငွေကြေးဒေတာကို လုံခြုံစွာသိမ်းဆည်းထားပြီး တိုးပွားနှင့် သင့်အတွေ့အကြုံကို မြှင့်တင်ရန်အတွက်သာ အသုံးပြုပါသည်။',
       'resetPasswordTitle': 'သင့်စကားဝှက်ကို ပြန်လည်သတ်မှတ်ရန်',
       'resetPasswordSubtitle': 'အကောင့်ပေါ်ရှိ လိပ်စာသို့ ဂဏန်း ၆ လုံးပါ ကုဒ်ကို အီးမေးလ်ဖြင့် ပေးပို့ပါမည်။',
       'emailAddressLabel': 'အီးမေးလ်လိပ်စာ',
@@ -2289,7 +2309,7 @@ class AppLocalizations {
       'saveAndSignInButton': 'သိမ်းဆည်းပြီး အကောင့်ဝင်ရန်',
 
       // Localization sweep — legal text + force update batch
-      'privacyPolicySubtitle': 'သင့်ကိုယ်ရေးအချက်အလက်များကို ကျွန်ုပ်တို့ တန်ဖိုးထားပါသည် · နောက်ဆုံးမွမ်းမံသည့်ရက် ဇန်နဝါရီ ၂၀၂၅',
+      'privacyPolicySubtitle': 'သင့်ကိုယ်ရေးအချက်အလက်များကို ကျွန်ုပ်တို့ တန်ဖိုးထားပါသည် · နောက်ဆုံးမွမ်းမံသည့်ရက် ဒီဇင်ဘာ ၂၀၂၆',
       'privacyIntroTitle': '၁။ နိဒါန်း',
       'privacyIntroBody': 'Toe Pwar ("ကျွန်ုပ်တို့" သို့မဟုတ် "ကျွန်ုပ်တို့၏") သည် သင့်ကိုယ်ရေးအချက်အလက်များကို ကာကွယ်ရန် အလေးထား ဆောင်ရွက်ပါသည်။ ဤကိုယ်ရေးအချက်အလက်မူဝါဒတွင် ကျွန်ုပ်တို့၏ မိုဘိုင်းအက်ပလီကေးရှင်းကို အသုံးပြုစဉ် သင့်အချက်အလက်များကို ကျွန်ုပ်တို့ မည်သို့ စုဆောင်းသည်၊ အသုံးပြုသည်၊ ထုတ်ဖော်သည်၊ ကာကွယ်စောင့်ရှောက်သည် ဆိုသည်ကို ရှင်းလင်းဖော်ပြထားပါသည်။',
       'privacyInfoCollectTitle': '၂။ ကျွန်ုပ်တို့ စုဆောင်းသော အချက်အလက်များ',
@@ -2299,9 +2319,9 @@ class AppLocalizations {
       'privacyDataSecurityTitle': '၄။ ဒေတာလုံခြုံရေး',
       'privacyDataSecurityBody': 'ကျွန်ုပ်တို့သည် စက်မှုလုပ်ငန်း စံနှုန်းများနှင့်အညီ လုံခြုံရေးအစီအမံများကို အကောင်အထည်ဖော်ဆောင်ရွက်ပါသည်−\n\n• ပေးပို့နေစဉ်နှင့် သိမ်းဆည်းထားစဉ် အရေးကြီးသော ဒေတာများကို ကုဒ်ဝှက်ခြင်း\n• လုံခြုံသော အထောက်အထားစိစစ်မှု စနစ်များ\n• ပုံမှန်လုံခြုံရေး စစ်ဆေးမှုများ\n• ဝင်ရောက်ခွင့် ထိန်းချုပ်မှုနှင့် စောင့်ကြည့်မှု\n• လုံခြုံသော ဒေတာသိမ်းဆည်းမှု နည်းလမ်းများ\n\nသို့ရာတွင် အင်တာနက်မှတစ်ဆင့် ပေးပို့မှု မည်သည့်နည်းလမ်းမျှ ၁၀၀ ရာခိုင်နှုန်း လုံခြုံခြင်း မရှိပါ။ ကျွန်ုပ်တို့သည် လုံခြုံရေးကို အပြည့်အဝ အာမမခံနိုင်ပါ။',
       'privacyDataSharingTitle': '၅။ ဒေတာမျှဝေခြင်း',
-      'privacyDataSharingBody': 'ကျွန်ုပ်တို့သည် သင့်ကိုယ်ရေးအချက်အလက်များကို ရောင်းချခြင်း မပြုပါ။ အောက်ပါ ကန့်သတ်အခြေအနေများတွင်သာ ဒေတာများကို မျှဝေနိုင်ပါသည်−\n\n• သင့်ထံမှ တိကျသော သဘောတူညီချက် ရရှိပါက\n• ဥပဒေရေးရာ တာဝန်များကို လိုက်နာရန်\n• ကျွန်ုပ်တို့၏ အခွင့်အရေးများကို ကာကွယ်ရန်နှင့် လိမ်လည်မှုများကို တားဆီးရန်\n• ကျွန်ုပ်တို့၏ လုပ်ငန်းဆောင်ရွက်မှုများကို ကူညီပံ့ပိုးသော ဝန်ဆောင်မှုပေးသူများနှင့် (တင်းကျပ်သော လျှို့ဝှက်ချက် စာချုပ်များအောက်တွင်)\n\nတတိယပါတီ ဝန်ဆောင်မှုပေးသူများသည် သင့်ဒေတာကို ကာကွယ်ရန် စာချုပ်အရ တာဝန်ရှိပါသည်။',
+      'privacyDataSharingBody': 'ကျွန်ုပ်တို့သည် သင့်ကိုယ်ရေးအချက်အလက်များကို ရောင်းချခြင်း မပြုပါ။ အောက်ပါ ကန့်သတ်အခြေအနေများတွင်သာ ဒေတာများကို မျှဝေနိုင်ပါသည်−\n\n• သင့်ထံမှ တိကျသော သဘောတူညီချက် ရရှိပါက\n• ဥပဒေရေးရာ တာဝန်များကို လိုက်နာရန်\n• ကျွန်ုပ်တို့၏ အခွင့်အရေးများကို ကာကွယ်ရန်နှင့် လိမ်လည်မှုများကို တားဆီးရန်\n• ကျွန်ုပ်တို့၏ လုပ်ငန်းဆောင်ရွက်မှုများကို ကူညီပံ့ပိုးသော ဝန်ဆောင်မှုပေးသူများနှင့် (တင်းကျပ်သော လျှို့ဝှက်ချက် စာချုပ်များအောက်တွင်)\n• AI ဝန်ဆောင်မှုတစ်ခုက သင့်မှတ်တမ်းများကို လိုအပ်သောအခါ ကျွန်ုပ်တို့ အသုံးပြုသည့် AI ကုမ္ပဏီများ (Google၊ OpenAI နှင့် Anthropic) နှင့် (အပိုင်း ၆ ကို ကြည့်ပါ)\n\nတတိယပါတီ ဝန်ဆောင်မှုပေးသူများသည် သင့်ဒေတာကို ကာကွယ်ရန် စာချုပ်အရ တာဝန်ရှိပါသည်။',
       'privacyAiProcessingTitle': '၆။ AI နှင့် ဒေတာလုပ်ဆောင်မှု',
-      'privacyAiProcessingBody': 'ကျွန်ုပ်တို့၏ AI ဝန်ဆောင်မှုများသည် သင့်ငွေကြေးဆိုင်ရာ ဒေတာများကို အောက်ပါ ရည်ရွယ်ချက်များအတွက် အသုံးပြုပါသည်−\n\n• အသုံးစရိတ် ပုံစံများကို ခွဲခြမ်းစိတ်ဖြာရန်\n• သင့်အတွက် အထူးပြင်ဆင်ထားသော ထိုးထွင်းသိမြင်မှုများ ထုတ်ပေးရန်\n• ဘတ်ဂျက် အကြံပြုချက်များ ပေးရန်\n• အနာဂတ် လမ်းကြောင်းများကို ခန့်မှန်းရန်\n\nသင်က အကူအညီပေးစနစ်ကို မေးခွန်းမေးသောအခါ သို့မဟုတ် ဘတ်ဂျက်တစ်ခု ဖန်တီးသောအခါ၊ ထိုတောင်းဆိုမှုအတွက် သက်ဆိုင်သည့် မှတ်တမ်းများကိုသာ ပေးပို့ပါသည်။ AI လုပ်ဆောင်မှုအားလုံးကို သင့်ဒေတာ ကိုယ်ရေးအချက်အလက်ကို ဂရုစိုက်၍ ဆောင်ရွက်ပါသည် — ကျွန်ုပ်တို့၏ AI မော်ဒယ်များကို ပိုမိုကောင်းမွန်အောင် ပြုလုပ်ရန်အတွက် စုစည်းထားပြီး အမည်ဝှက်ထားသော ဒေတာများကိုသာ အသုံးပြုပြီး၊ သင့်မှတ်တမ်းများကို ထိုတောင်းဆိုမှုမှလွဲ၍ အခြားမည်သည့်နေရာတွင်မျှ လေ့ကျင့်ရန် အသုံးမပြုပါ။',
+      'privacyAiProcessingBody': 'ကျွန်ုပ်တို့၏ AI ဝန်ဆောင်မှုများသည် သင့်ငွေကြေးဆိုင်ရာ ဒေတာများကို အောက်ပါ ရည်ရွယ်ချက်များအတွက် အသုံးပြုပါသည်−\n\n• အသုံးစရိတ် ပုံစံများကို ခွဲခြမ်းစိတ်ဖြာရန်\n• သင့်အတွက် အထူးပြင်ဆင်ထားသော ထိုးထွင်းသိမြင်မှုများ ထုတ်ပေးရန်\n• ဘတ်ဂျက် အကြံပြုချက်များ ပေးရန်\n• အနာဂတ် လမ်းကြောင်းများကို ခန့်မှန်းရန်\n\nဤသို့ ဆောင်ရွက်ရန် ဝန်ဆောင်မှုတစ်ခုစီအတွက် လိုအပ်သော မှတ်တမ်းများကို ကျွန်ုပ်တို့ အသုံးပြုသည့် AI ကုမ္ပဏီများဖြစ်သော Google၊ OpenAI နှင့် Anthropic ထံ ပေးပို့ပါသည်။ အောက်ပါအချိန်များတွင်သာ ပေးပို့ပါသည်−\n\n• သင်က AI ဝန်ဆောင်မှုတစ်ခုကို အသုံးပြုသောအခါ− ကိုတိုးပွားနှင့် စကားပြောခြင်း၊ သုံးသပ်ချက်များနှင့် ၎င်းတို့၏ ဘာသာပြန်၊ ဘောက်ချာ သို့မဟုတ် အသံဖြင့် စာရင်းသွင်းခြင်း၊ ဘတ်ဂျက် အကြံပြုချက်များ\n• သင့်အပတ်စဉ် သို့မဟုတ် လစဉ် သုံးသပ်ချက်များကို ရေးသောအခါ (Plus နှင့် Pro တွင် အလိုအလျောက် ရေးပေးပါသည်)\n• AI ဖြင့် ဖန်တီးရန် သင် သို့မဟုတ် သင့်မိသားစုစာရင်းရှိ အဖွဲ့ဝင်တစ်ဦးက သတ်မှတ်ထားသော ဘတ်ဂျက်ကို အသစ် ပြန်ဖန်တီးသောအခါ\n• သင့်မိသားစုစာရင်းရှိ အဖွဲ့ဝင်တစ်ဦးက ထိုစာရင်းတွင် AI ဝန်ဆောင်မှုကို အသုံးပြုသောအခါ သို့မဟုတ် ထိုစာရင်း၏ အပတ်စဉ် သို့မဟုတ် လစဉ် သုံးသပ်ချက်များကို ရေးသောအခါ\n\nဝန်ဆောင်မှုအလိုက် သင့်မေးခွန်း၊ ဓာတ်ပုံ သို့မဟုတ် အသံသွင်းချက်နှင့် သင့်ငွေစာရင်းများ၊ အကောင့်များ၊ ဘတ်ဂျက်များ၊ ရည်မှန်းချက်များနှင့် အမည်ကို ပေးပို့ပါသည်။ မိသားစုစာရင်းအတွက်ဆိုလျှင် အဖွဲ့ဝင်များ၏ အမည်များကိုလည်း ပေးပို့ပါသည်။ AI လုပ်ဆောင်မှုအားလုံးကို သင့်ဒေတာ ကိုယ်ရေးအချက်အလက်ကို ဂရုစိုက်၍ ဆောင်ရွက်ပါသည် — ကျွန်ုပ်တို့၏ AI မော်ဒယ်များကို ပိုမိုကောင်းမွန်အောင် ပြုလုပ်ရန်အတွက် စုစည်းထားပြီး အမည်ဝှက်ထားသော ဒေတာများကိုသာ အသုံးပြုပြီး၊ သင့်မှတ်တမ်းများကို ထိုတောင်းဆိုမှုမှလွဲ၍ အခြားမည်သည့်နေရာတွင်မျှ လေ့ကျင့်ရန် အသုံးမပြုပါ။',
       'privacyYourRightsTitle': '၇။ သင့်အခွင့်အရေးများ',
       'privacyYourRightsBody': 'သင့်တွင် အောက်ပါအခွင့်အရေးများ ရှိပါသည်−\n\n• သင့်ကိုယ်ရေးအချက်အလက်များကို ကြည့်ရှုခွင့်\n• မမှန်ကန်သော ဒေတာများကို ပြင်ဆင်ခွင့်\n• သင့်အကောင့်နှင့် ဒေတာများကို ဖျက်ခွင့်\n• သင့်ဒေတာများကို ထုတ်ယူခွင့်\n• အချို့သောဒေတာ လုပ်ဆောင်မှုများမှ ပယ်ချခွင့်\n• သဘောတူညီချက်ကို အချိန်မရွေး ရုပ်သိမ်းခွင့်\n\nဤအခွင့်အရေးများကို အသုံးပြုရန် ကျွန်ုပ်တို့ထံ ဆက်သွယ်ပါ သို့မဟုတ် အက်ပ်ဆက်တင်များကို အသုံးပြုပါ။',
       'privacyDataRetentionTitle': '၈။ ဒေတာသိမ်းဆည်းမှု ကာလ',
@@ -2376,7 +2396,6 @@ class AppLocalizations {
       'languageChangedToBurmese': 'ဘာသာစကားကို မြန်မာသို့ပြောင်းလဲပြီးပါပြီ',
       'languageSettingsTitle': 'ဘာသာစကားဆက်တင်များ',
       'selectLanguageLabel': 'ဘာသာစကားရွေးချယ်ပါ',
-      'languageRestartNotice': 'ဘာသာစကားအသစ်ကိုအသုံးပြုရန် အက်ပ်ကိုပြန်လည်စတင်ပါမည်',
       'failedToUpdatePreference': 'ဆက်တင် ပြောင်းလဲခြင်း မအောင်မြင်ပါ',
       'monthlyInsightsTitle': 'လစဉ် သုံးသပ်ချက်များ',
       'monthlyInsightsDesc': 'သင့်လစဉ်သုံးသပ်ချက်များ အသင့်ဖြစ်သောအခါ',
@@ -2521,7 +2540,6 @@ class AppLocalizations {
       'errorCategoryHidden': 'ထိုအမျိုးအစားကို ဖျောက်ထားပါသည်။ အခြားတစ်ခု ရွေးပါ။',
       'sessionExpiredSignInAgain': 'သင်၏ အကောင့်ဝင်ထားမှု သက်တမ်းကုန်သွားပါပြီ။ ကျေးဇူးပြု၍ ထပ်မံ ဝင်ရောက်ပါ။',
       'insightsServerError': 'သုံးသပ်ချက် ဝန်ဆောင်မှုတွင် ယခု အခက်အခဲရှိနေပါသည်။ ခဏအကြာတွင် ထပ်ကြိုးစားပါ။',
-      'insightsRateLimited': 'သုံးသပ်ချက်များကို အကြိမ်များစွာ ထုတ်ယူပြီးပါပြီ။ နောက်မှ ထပ်ကြိုးစားပါ။',
       'insightsGenericError': 'သင့်သုံးသပ်ချက်များကို ဖော်ပြ၍ မရပါ။ ထပ်ကြိုးစားပါ။',
       'errorDetailsLabel': 'အသေးစိတ်',
       'checkEmailToVerify': 'သင့်အီးမေးလ်လိပ်စာကို အတည်မပြုရသေးပါ။ အတည်ပြုလင့်ခ်အတွက် သင့်စာဝင်ပုံးကို စစ်ဆေးပြီးမှ ဝင်ရောက်ပါ။',
@@ -2542,7 +2560,7 @@ class AppLocalizations {
       'tapEntryToCorrectHint': 'ပြင်ချင်တဲ့ စာရင်းကို နှိပ်ပါ။',
       'editDetailsButton': 'အသေးစိတ် ပြင်ရန်',
       'amountAmbiguousFormat': 'ပမာဏ မရှင်းလင်းပါ။ ဒဿမအတွက် အစက် (.) ကို သုံးပါ၊ ဥပမာ 1,500.50',
-      'insightsTemporarilyUnavailable': 'သုံးသပ်ချက်များကို ယာယီ အသုံးပြု၍ မရသေးပါ။ မိနစ်အနည်းငယ်အကြာတွင် ထပ်ကြိုးစားပါ။',
+      'insightsTemporarilyUnavailable': 'ကိုတိုးပွားက ယခု လုပ်ဆောင်ပေး၍ မရသေးပါ။ နောက်မှ ထပ်ကြိုးစားပါ။',
       'goalOverdue': 'ရက်လွန်',
       'goalOverdueWasDue': 'ရက်လွန်နေပြီ · သတ်မှတ်ရက် {date}',
       'goalOverdueHint': 'ပစ်မှတ်ရက် ကျော်လွန်သွားပါပြီ။ ဤရည်မှန်းချက်ကို ဆက်လက်ခြေရာခံရန် ရက်ကို တိုးပါ။',
@@ -2806,7 +2824,10 @@ class AppLocalizations {
       'wholeFamily': 'မိသားစုတစ်ခုလုံး',
       'familySpending': 'မိသားစု အသုံးစရိတ်',
       'familySpendingTotal': 'မိသားစုအတွက် သုံးစွဲငွေ',
-      'familySpendingVsLast': '{month} နှင့် နှိုင်းယှဉ်',
+      'familySpendingMore': '▲ {month}လထက် {percent}% ပိုများပါသည်',
+      'familySpendingLess': '▼ {month}လထက် {percent}% လျော့နည်းပါသည်',
+      'familySpendingSame': '{month}လနှင့် အတူတူ ဖြစ်ပါသည်',
+      'familySpendingNoneBefore': '{month}လတွင် သုံးစွဲမှု မရှိခဲ့ပါ',
       'familySpendingNew': 'အသစ်',
       'familySpendingNoneThisMonth': 'ဤလတွင် မိသားစု သုံးစွဲမှု မရှိပါ။',
       'familySpendingNoneYet':
@@ -2902,6 +2923,7 @@ class AppLocalizations {
       'moveFrom': 'ငွေထုတ်မည့်အကောင့်',
       'moveTo': 'ငွေလက်ခံမည့်အကောင့်',
       'moveChooseAccount': 'အကောင့် ရွေးပါ',
+      'moveMoreThanHeld': '{name} တွင် {amount} ရှိပါသည်။ ဆက်လက် ရွှေ့မလား?',
       'moveBetweenMine': 'ကိုယ်ပိုင်အကောင့်များအကြား',
       'moveMoneyHint': 'သင့်အကောင့်များအကြား၊ သို့မဟုတ် မိသားစုပိုက်ဆံအိတ်နှင့်',
       'moveIsPaymentNote': 'ဤငွေသည် မိသားစုဘေလ်တစ်ခုကို ပေးချေထားခြင်း ဖြစ်ပါတယ်။ ပြန်ရုပ်သိမ်းချင်ရင် ထိုဘေလ်ကို ဖျက်ပါ။',
@@ -2909,6 +2931,21 @@ class AppLocalizations {
       'voiceMoveChooseAccounts': 'ငွေရွှေ့မှုတစ်ခုချင်းစီအတွက် အကောင့်နှစ်ခုလုံးကို ရွေးပါ၊ ဒါမှမဟုတ် အမှန်ခြစ်ကို ဖြုတ်ပြီးမှ သိမ်းပါ။',
       'voiceMoveNeedsTwoAccounts': 'ငွေရွှေ့ဖို့ ငွေကြေးတူတဲ့ အကောင့်နှစ်ခု လိုပါတယ်။ ကျန်တာတွေကို သိမ်းချင်ရင် ဒီငွေရွှေ့မှုရဲ့ အမှန်ခြစ်ကို ဖြုတ်ပါ။',
       'voiceMoveAccountsLoadFailed': 'အကောင့်တွေကို မရယူနိုင်ပါ။',
+      'openMenu': 'မီနူး ဖွင့်ရန်',
+      'goBack': 'နောက်သို့',
+      'notificationsUnread': 'အကြောင်းကြားချက်များ၊ မဖတ်ရသေးသည် {count} ခု',
+      'showPassword': 'စကားဝှက်ကို ပြရန်',
+      'hidePassword': 'စကားဝှက်ကို ဖျောက်ရန်',
+      'deleteLastDigit': 'နောက်ဆုံးဂဏန်းကို ဖျက်ရန်',
+      'sendMessage': 'ပို့ရန်',
+      'starsOutOfFive': 'ကြယ် 5 ပွင့်တွင် {count} ပွင့်',
+      'editNamed': '{name} ကို ပြင်ဆင်ရန်',
+      'deleteNamed': '{name} ကို ဖျက်ရန်',
+      'previousMonth': 'ယခင်လ',
+      'nextMonth': 'နောက်လ',
+      'clearDates': 'ရက်စွဲများကို ရှင်းလင်းရန်',
+      'removeEndDate': 'ပြီးဆုံးမည့်ရက်ကို ဖယ်ရှားရန်',
+      'saveThisOne': 'ဤတစ်ခုကို သိမ်းရန်',
     }
   };
 
@@ -3000,8 +3037,8 @@ class AppLocalizations {
   String get next5Occurrences => translate('next5Occurrences');
   String get enterAmountBeforeConverting => translate('enterAmountBeforeConverting');
   String get preview => translate('preview');
-  String get pleaseFillAllFields => translate('pleaseFillAllFields');
-  String get pleaseEnterAmountFirst => translate('pleaseEnterAmountFirst');
+  String get convertCurrencyRequired => translate('convertCurrencyRequired');
+  String get convertRateRequired => translate('convertRateRequired');
   String get pleaseEnterValidExchangeRate => translate('pleaseEnterValidExchangeRate');
   String get pleaseEnterValidAmount => translate('pleaseEnterValidAmount');
   String get neverEnds => translate('neverEnds');
@@ -3236,7 +3273,6 @@ class AppLocalizations {
   String get period => translate('period');
   String get duration => translate('duration');
   String get currencyC => translate('currencyC');
-  String get editingCategoriesRecalculateAlert => translate('editingCategoriesRecalculateAlert');
   String get newTotalBudget => translate('newTotalBudget');
   String get currentTotal => translate('currentTotal');
   String get saveChanges => translate('saveChanges');
@@ -3284,6 +3320,10 @@ class AppLocalizations {
   String get avgMonthlyIncome => translate('avgMonthlyIncome');
   String get avgMonthlyExpenses => translate('avgMonthlyExpenses');
   String get activeGoals => translate('activeGoals');
+
+  /// "1 Goal", "2 Goals".
+  String goalCount(int count) =>
+      count == 1 ? translate('goalCountOne') : translate('goalCount').replaceAll('{count}', '$count');
   String get close => translate('close');
   String get aiBudgetSuggestion => translate('aiBudgetSuggestion');
   String get budgetIdeasFailed => translate('budgetIdeasFailed');
@@ -3327,6 +3367,24 @@ class AppLocalizations {
   String get accountMostSpentOn => translate('accountMostSpentOn');
   String get accountPreviousPeriod => translate('accountPreviousPeriod');
   String get accountNextPeriod => translate('accountNextPeriod');
+  String get openMenu => translate('openMenu');
+  String get goBack => translate('goBack');
+
+  /// The bell: "Notifications", with how many are unread.
+  String notificationsUnread(int count) =>
+      count > 0 ? translate('notificationsUnread').replaceAll('{count}', '$count') : notifications;
+  String get showPassword => translate('showPassword');
+  String get hidePassword => translate('hidePassword');
+  String get deleteLastDigit => translate('deleteLastDigit');
+  String get sendMessage => translate('sendMessage');
+  String starsOutOfFive(int count) => translate('starsOutOfFive').replaceAll('{count}', '$count');
+  String editNamed(String name) => translate('editNamed').replaceAll('{name}', name);
+  String deleteNamed(String name) => translate('deleteNamed').replaceAll('{name}', name);
+  String get previousMonth => translate('previousMonth');
+  String get nextMonth => translate('nextMonth');
+  String get clearDates => translate('clearDates');
+  String get removeEndDate => translate('removeEndDate');
+  String get saveThisOne => translate('saveThisOne');
   String accountBalanceTrend(String start, String end) =>
       translate('accountBalanceTrend').replaceAll('{start}', start).replaceAll('{end}', end);
   String accountShareSpoken(String percent, String currency) =>
@@ -3488,7 +3546,8 @@ class AppLocalizations {
   String get progressUpdates => translate('progressUpdates');
   String get notifiedMilestones => translate('notifiedMilestones');
   String get milestoneReached => translate('milestoneReached');
-  String get thousandSavedTowardsGoal => translate('thousandSavedTowardsGoal');
+  /// The server's own amounts (its notification service).
+  String get milestoneAmounts => translate('milestoneAmounts');
   String get deadlineApproaching => translate('deadlineApproaching');
   String get reminders => translate('reminders');
   String get goalAchieved => translate('goalAchieved');
@@ -3880,7 +3939,6 @@ class AppLocalizations {
   String get languageChangedToBurmese => translate('languageChangedToBurmese');
   String get languageSettingsTitle => translate('languageSettingsTitle');
   String get selectLanguageLabel => translate('selectLanguageLabel');
-  String get languageRestartNotice => translate('languageRestartNotice');
   String get failedToUpdatePreference => translate('failedToUpdatePreference');
   String get monthlyInsightsTitle => translate('monthlyInsightsTitle');
   String get monthlyInsightsDesc => translate('monthlyInsightsDesc');
@@ -4040,7 +4098,6 @@ class AppLocalizations {
   String get errorCategoryHidden => translate('errorCategoryHidden');
   String get sessionExpiredSignInAgain => translate('sessionExpiredSignInAgain');
   String get insightsServerError => translate('insightsServerError');
-  String get insightsRateLimited => translate('insightsRateLimited');
   String get insightsGenericError => translate('insightsGenericError');
   String get errorDetailsLabel => translate('errorDetailsLabel');
   String get checkEmailToVerify => translate('checkEmailToVerify');
@@ -4387,7 +4444,20 @@ class AppLocalizations {
   String get wholeFamily => translate('wholeFamily');
   String get familySpending => translate('familySpending');
   String get familySpendingTotal => translate('familySpendingTotal');
-  String familySpendingVsLast(String month) => translate('familySpendingVsLast').replaceAll('{month}', month);
+
+  /// This month's spending against [month]'s, [percent] more or (below 0) less;
+  /// null when nothing was spent then.
+  String familySpendingAgainst(int? percent, DateTime month) {
+    final key = switch (percent) {
+      null => 'familySpendingNoneBefore',
+      0 => 'familySpendingSame',
+      > 0 => 'familySpendingMore',
+      _ => 'familySpendingLess',
+    };
+    return translate(key).replaceAll('{percent}', '${percent?.abs()}').replaceAll('{month}', formatShortMonth(month));
+  }
+
+  /// Against a month with nothing in it, beside one row's amount.
   String get familySpendingNew => translate('familySpendingNew');
   String get familySpendingNoneThisMonth => translate('familySpendingNoneThisMonth');
   String get familySpendingNoneYet => translate('familySpendingNoneYet');
@@ -4453,6 +4523,10 @@ class AppLocalizations {
   String get moveFrom => translate('moveFrom');
   String get moveTo => translate('moveTo');
   String get moveChooseAccount => translate('moveChooseAccount');
+
+  /// Moving more than the account holds: [amount] is its balance, written out.
+  String moveMoreThanHeld(String name, String amount) =>
+      translate('moveMoreThanHeld').replaceAll('{amount}', amount).replaceAll('{name}', name);
   String get moveBetweenMine => translate('moveBetweenMine');
   String get moveMoneyHint => translate('moveMoneyHint');
 
@@ -4477,8 +4551,8 @@ class AppLocalizations {
 
   String formatYear(DateTime when) => DateFormat('y', dateLocaleFor(locale)).format(when);
 
-  /// "Apr", in this app language.
-  String formatShortMonth(DateTime month) => DateFormat('MMM', dateLocaleFor(locale)).format(month);
+  /// "Apr", in this app language ([AppDates.monthIn]).
+  String formatShortMonth(DateTime month) => AppDates.monthIn(month, locale: dateLocaleFor(locale));
 
   /// [AppDates.range] in this app language ("1 Oct – 31 Oct 2026"), in the
   /// device's local time.

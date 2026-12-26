@@ -14,7 +14,6 @@ runs at the same time: the backend suites run one after another) and always leav
 """
 import asyncio
 import os
-import subprocess
 import sys
 import uuid
 from datetime import date, datetime, timedelta, UTC
@@ -25,6 +24,7 @@ import stubenv  # noqa: E402
 os.chdir(stubenv.BACKEND)
 import httpx  # noqa: E402
 import psycopg  # noqa: E402
+from alembic_fixture import run_alembic  # noqa: E402
 
 BEFORE_PLANS = "a3f1c7d92b64"  # the revision this task's migration revises
 BEFORE_PLAN_HISTORY = "f9b3d5a7c1e4"  # the revision the plan-history migration revises: the nine users plan columns exist here
@@ -44,9 +44,8 @@ def connect():
 
 def alembic(*args):
     """Run an Alembic command against the e2e database -> (ok, tail of its output)."""
-    p = subprocess.run([sys.executable, "-m", "alembic", "-c", "alembic.ini", *args], capture_output=True, text=True,
-                       cwd=stubenv.BACKEND, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=300)
-    return p.returncode == 0, (p.stdout + p.stderr)[-500:]
+    ok, out = run_alembic(*args)
+    return ok, out[-500:]
 
 
 def current_revision(conn):

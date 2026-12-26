@@ -1,6 +1,6 @@
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:frontend/utils/date_format.dart';
 
 import '../models/transaction.dart';
 import '../models/user.dart';
@@ -53,7 +53,7 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
   String _dayLabel(BuildContext context, DateTime day, bool isToday) {
     if (isToday) return AppLocalizations.of(context).todayLabel;
     // The app's "10 Nov" day, with the weekday in front.
-    return DateFormat('EEE, d MMM', dateLocaleOf(context)).format(day);
+    return AppDates.weekdayIn(day, locale: dateLocaleOf(context));
   }
 
   void _select(int index) {

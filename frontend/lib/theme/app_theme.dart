@@ -71,6 +71,11 @@ class AppTheme {
   /// and reads as disabled when used as text on the dark surfaces.
   static Color accentFor(BuildContext context) => _isDark(context) ? darkAccent : jade;
 
+  /// A filled or elevated button that deletes, discards or takes away. Its
+  /// text is the scheme's onError: dark's error is a pale pink.
+  static ButtonStyle errorButton(ColorScheme scheme) =>
+      FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError);
+
   /// Series ramp for pies and stacked bars, light mode.
   static const chartRamp = <Color>[
     Color(0xFF0B6B54),
@@ -219,6 +224,7 @@ class AppTheme {
       brightness: Brightness.light,
       colorScheme: scheme,
       scaffoldBackgroundColor: surface,
+      hintColor: inkMuted2, // what an empty dropdown asks for
       textTheme: text,
       appBarTheme: AppBarTheme(
         toolbarHeight: 64,
@@ -389,6 +395,8 @@ class AppTheme {
       brightness: Brightness.dark,
       colorScheme: scheme,
       scaffoldBackgroundColor: scheme.surface,
+      hintColor: darkInkMuted,
+      canvasColor: darkCard, // a dropdown's open menu
       textTheme: darkText,
       cardTheme: base.cardTheme.copyWith(
         color: darkCard,

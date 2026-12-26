@@ -7,29 +7,25 @@ final RegExp _rateLimitHint = RegExp(
   caseSensitive: false,
 );
 
-/// True when [rawMessage] says the AI provider rate-limited the request.
-bool insightMessageLooksRateLimited(String? rawMessage) =>
-    rawMessage != null && _rateLimitHint.hasMatch(rawMessage);
+/// The AI can't answer just now, from the status and the raw message: the AI
+/// companies are down, busy or out of credit (502 / 503, or from an older server
+/// a 429 or a 500 naming one), or the server slowed the requests down (429).
+/// Never the plan's own allowance: that is a [PlanLimitException].
+bool insightAiUnavailable(int? statusCode, String? rawMessage) =>
+    statusCode == 429 ||
+    statusCode == 502 ||
+    statusCode == 503 ||
+    (rawMessage != null && _rateLimitHint.hasMatch(rawMessage));
 
 /// User-facing message for a failed insights request, chosen from the HTTP
 /// status code carried by the provider ([InsightProvider.errorStatusCode] /
 /// [InsightProvider.actionErrorStatusCode]).
-///
-/// * 429 → rate limited
-/// * a legacy 500 whose message mentions 429 / rate limit → rate limited
-///   (the message is checked before the status-code mapping)
-/// * 502 / 503 → temporarily unavailable (AI provider down / overloaded)
-/// * other 5xx → server error
 String insightErrorMessage(
   int? statusCode,
   AppLocalizations localizations, {
   String? rawMessage,
 }) {
-  if (statusCode == 429) return localizations.insightsRateLimited;
-  if (insightMessageLooksRateLimited(rawMessage)) {
-    return localizations.insightsRateLimited;
-  }
-  if (statusCode == 502 || statusCode == 503) {
+  if (insightAiUnavailable(statusCode, rawMessage)) {
     return localizations.insightsTemporarilyUnavailable;
   }
   if (statusCode != null && statusCode >= 500) {

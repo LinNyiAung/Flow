@@ -15,9 +15,12 @@ import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:frontend/widgets/convert_currency_dialog.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart'; // Import for date formatting
@@ -104,7 +107,7 @@ class AddTransactionScreen extends StatefulWidget {
   _AddTransactionScreenState createState() => _AddTransactionScreenState();
 }
 
-class _AddTransactionScreenState extends State<AddTransactionScreen> {
+class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGuard {
   final _descriptionController = TextEditingController();
 
   TransactionType _selectedType = TransactionType.outflow; // Default to outflow (expense)
@@ -118,10 +121,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   bool _isLoadingCategories = false;
   DateTime _selectedDate = DateTime.now(); // Default date is today
 
-  // This screen's own save state. TransactionProvider.isLoading / error are
+  // This screen's own save error. TransactionProvider.isLoading / error are
   // shared with background fetches (e.g. Home refreshing), which must not
-  // disable Save or show their errors here.
-  bool _isSaving = false;
+  // disable Save (see SaveGuard) or show their errors here.
   String? _saveError;
 
   TransactionRecurrence? _recurrence;
@@ -133,7 +135,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   /// Family book: who it was for (member ids); empty is Whole family.
   List<String> _forWhom = const [];
 
-  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.mmk);
 
   /// The account the person picked (an account id or `family_wallet`); null
   /// is the default for the currency and book, re-picked whenever either
@@ -151,6 +153,23 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   bool _initialCategoriesLoaded = false;
 
   bool get _isDraft => widget.draft != null;
+
+  /// Whether closing the form would lose something: an amount, a category or a
+  /// note; for a draft, anything that differs from what was read.
+  bool get _hasChanges {
+    final note = _descriptionController.text.trim();
+    final draft = widget.draft;
+    if (draft == null) return _amountText.isNotEmpty || _selectedMainCategory != null || note.isNotEmpty;
+    final readAmount = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
+    return _amountText != readAmount ||
+        _selectedType != draft.type ||
+        _selectedMainCategory != draft.mainCategory ||
+        _selectedSubCategory != draft.subCategory ||
+        _selectedCurrency != draft.currency ||
+        !DateUtils.isSameDay(_selectedDate, draft.date) ||
+        note != (draft.description?.trim() ?? '') ||
+        !sameMembers(_forWhom, draft.forWhom ?? const []);
+  }
 
   @override
   void initState() {
@@ -325,18 +344,18 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   bool _showsAccountField() => !_isDraft && Provider.of<AccountProvider?>(context) != null;
 
   Future<void> _goVoice() async {
-    if (showIfPaused(context, 'voice')) return;
+    if (isSaving || showIfPaused(context, 'voice')) return;
     // The entries go to the book the chip shows (R20).
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => VoiceInputScreen(book: book)));
-    if (result == true && mounted) Navigator.pop(context, true);
+    if (result == true) closeForm(true);
   }
 
   Future<void> _goScan() async {
-    if (showIfPaused(context, 'receipts')) return;
+    if (isSaving || showIfPaused(context, 'receipts')) return;
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => ImageInputScreen(book: book)));
-    if (result == true && mounted) Navigator.pop(context, true);
+    if (result == true) closeForm(true);
   }
 
   void _pressKey(String key) {
@@ -503,14 +522,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   ] else ...[
                     Row(
                       children: [
-                        InkWell(
-                          onTap: () => setSheetState(() => viewingMain = null),
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                            child: Icon(Icons.arrow_back_rounded, size: 20),
+                        Tooltip(
+                          message: localizations.goBack,
+                          child: InkWell(
+                            onTap: () => setSheetState(() => viewingMain = null),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
+                              child: Icon(Icons.arrow_back_rounded, size: 20),
+                            ),
                           ),
                         ),
                         SizedBox(width: 12),
@@ -658,9 +680,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final isInflow = _selectedType == TransactionType.inflow;
     final typeInk = isInflow ? scheme.primary : scheme.error;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      hasChanges: _hasChanges,
+      child: Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+        leading: IconButton(tooltip: localizations.close, icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
         titleSpacing: 0,
         // Same top-bar title as the other screens (one line, or two smaller
         // lines), so it never runs under the mic; dropped when the actions
@@ -681,7 +706,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             const SizedBox(width: 6),
             _appBarTonalIcon(icon: Icons.document_scanner_rounded, tooltip: localizations.scanReceipt, onTap: _goScan, pausedKey: 'receipts'),
           ],
-          AppBarSaveButton(label: localizations.save, saving: _isSaving, onPressed: _addTransaction),
+          AppBarSaveButton(label: localizations.save, saving: showsSpinner, onPressed: _addTransaction),
         ],
       ),
       // No inline text fields here (note / conversion use dialogs, which
@@ -729,6 +754,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             );
           },
         ),
+      ),
       ),
     );
   }
@@ -857,16 +883,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        InkWell(
-                          onTap: () {
-                            if (_amountText.isEmpty) {
-                              _showError(localizations.enterAmountBeforeConverting);
-                              return;
-                            }
-                            _showCurrencyConversionDialog();
-                          },
-                          borderRadius: BorderRadius.circular(12),
-                          child: Icon(Icons.currency_exchange_rounded, size: 16, color: scheme.primary),
+                        Tooltip(
+                          message: localizations.convertCurrency,
+                          child: InkWell(
+                            onTap: () {
+                              if (_amountText.isEmpty) {
+                                _showError(localizations.enterAmountBeforeConverting);
+                                return;
+                              }
+                              _showCurrencyConversionDialog();
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Icon(Icons.currency_exchange_rounded, size: 16, color: scheme.primary),
+                          ),
                         ),
                       ],
                     ),
@@ -1090,15 +1119,18 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                   ],
                                 ),
                               ),
-                              Switch(
-                                value: _recurrence?.enabled ?? false,
-                                onChanged: (value) {
-                                  if (value) {
-                                    _openRepeatSheet();
-                                  } else {
-                                    setState(() => _recurrence = null);
-                                  }
-                                },
+                              Semantics(
+                                label: localizations.repeatLabel,
+                                child: Switch(
+                                  value: _recurrence?.enabled ?? false,
+                                  onChanged: (value) {
+                                    if (value) {
+                                      _openRepeatSheet();
+                                    } else {
+                                      setState(() => _recurrence = null);
+                                    }
+                                  },
+                                ),
                               ),
                             ],
                           ),
@@ -1266,7 +1298,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 2)],
         ),
         child: label == '⌫'
-            ? Icon(Icons.backspace_rounded, size: 20)
+            ? Icon(Icons.backspace_rounded, size: 20, semanticLabel: AppLocalizations.of(context).deleteLastDigit)
             : FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
@@ -1275,143 +1307,34 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     );
   }
 
-  void _showCurrencyConversionDialog() {
-    final localizations = AppLocalizations.of(context);
-    final TextEditingController rateController = TextEditingController();
-    Currency? targetCurrency;
-
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final scheme = Theme.of(context).colorScheme;
-            return AlertDialog(
-              title: Text(localizations.convertCurrency),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(8)),
-                      child: Row(
-                        children: [
-                          Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
-                          Expanded(
-                            child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.labelFor(Localizations.localeOf(context).languageCode)}',
-                              textAlign: TextAlign.end,
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: 16),
-                    Text(localizations.convertTo, style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 8),
-                    DropdownButtonFormField<Currency>(
-                      isExpanded: true,
-                      hint: Text(localizations.selectTargetCurrency),
-                      value: targetCurrency,
-                      items: CurrencyDirectory.choices(own: widget.draft?.currency).where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(
-                            value: currency,
-                            child: Text(
-                                '${currency.symbol} - ${currency.labelFor(Localizations.localeOf(context).languageCode)}'));
-                      }).toList(),
-                      onChanged: (value) => setDialogState(() => targetCurrency = value),
-                    ),
-                    SizedBox(height: 16),
-                    Text(localizations.exchangeRate, style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 8),
-                    TextField(
-                      controller: rateController,
-                      keyboardType: TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        hintText: localizations.egExchangeRateHint,
-                        prefixText: '1 ${_selectedCurrency.symbol} = ',
-                        suffixText: targetCurrency?.symbol ?? '',
-                      ),
-                      onChanged: (_) => setDialogState(() {}),
-                    ),
-                    SizedBox(height: 12),
-                    if (targetCurrency != null && rateController.text.isNotEmpty && _amountText.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(localizations.preview, style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.jadeLabelFor(context))),
-                            SizedBox(height: 4),
-                            Text(
-                              '${formatMoney(_parsedAmount() ?? 0, _selectedCurrency)} → ${formatMoney((_parsedAmount() ?? 0) * (double.tryParse(rateController.text) ?? 1), targetCurrency!)}',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(localizations.dialogCancel)),
-                FilledButton(
-                  onPressed: () {
-                    if (targetCurrency == null || rateController.text.isEmpty) {
-                      _showError(localizations.pleaseFillAllFields);
-                      return;
-                    }
-                    if (_amountText.isEmpty) {
-                      _showError(localizations.pleaseEnterAmountFirst);
-                      return;
-                    }
-                    final rate = double.tryParse(rateController.text);
-                    if (rate == null || rate <= 0) {
-                      _showError(localizations.pleaseEnterValidExchangeRate);
-                      return;
-                    }
-                    Navigator.pop(dialogContext);
-                    _applyConversion(targetCurrency!, rate);
-                  },
-                  child: Text(localizations.convert),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _applyConversion(Currency targetCurrency, double exchangeRate) {
-    final currentAmount = _parsedAmount();
-    final localizations = AppLocalizations.of(context);
-    if (currentAmount == null) {
-      _showError(localizations.pleaseEnterValidAmount);
+  Future<void> _showCurrencyConversionDialog() async {
+    final amount = _parsedAmount();
+    if (amount == null) {
+      _showError(AppLocalizations.of(context).pleaseEnterValidAmount);
       return;
     }
+    final chosen = await showConvertCurrencyDialog(context,
+        from: _selectedCurrency, amount: amount, own: widget.draft?.currency);
+    if (chosen == null || !mounted) return;
 
-    final convertedAmount = currentAmount * exchangeRate;
-
+    final converted = amount * chosen.rate;
     setState(() {
-      _selectedCurrency = targetCurrency;
+      _selectedCurrency = chosen.currency;
       _accountId = null;
-      _amountText = _formatAmountForField(convertedAmount, targetCurrency);
+      _amountText = _formatAmountForField(converted, chosen.currency);
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${localizations.currencyConvertedMessage} ${formatMoney(convertedAmount, targetCurrency)}')),
+      SnackBar(
+        content: Text('${AppLocalizations.of(context).currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}'),
+      ),
     );
   }
 
   // Function to handle adding the transaction
-  void _addTransaction() async {
+  void _addTransaction() => guardSave(_checkAndSave);
+
+  Future<void> _checkAndSave() async {
     final localizations = AppLocalizations.of(context);
 
     if (_amountText.isEmpty) {
@@ -1451,8 +1374,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     if (draft != null) {
       // Checked by a person now, so never left unticked as "unsure". The
       // review screen saves it, in the draft's book.
-      Navigator.pop(
-        context,
+      closeForm(
         draft.copyWith(
           type: _selectedType,
           mainCategory: _selectedMainCategory,
@@ -1482,10 +1404,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     );
     if (!account.proceed || !mounted) return;
 
-    setState(() {
-      _isSaving = true;
-      _saveError = null;
-    });
+    setState(() => _saveError = null);
     // The current book's providers are refreshed by the caller; the mode
     // never changes here, even when the entry went to the other book.
     final success = await transactionProvider.createTransaction(
@@ -1508,12 +1427,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     if (success) {
       // The balances moved (and the server remembers the account used).
       accounts?.load();
-      Navigator.pop(context, true);
+      closeForm(true);
     } else {
-      setState(() {
-        _isSaving = false;
-        _saveError = transactionProvider.writeError;
-      });
+      setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom
       // of the form, often scrolled out of view: say it where the user is
       // looking too (as Edit transaction does).

@@ -4,10 +4,10 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_locale.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/money.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 /// One row of a goal's history: the signed amount, what it was (or who did
@@ -39,7 +39,8 @@ class GoalEntryTile extends StatelessWidget {
       GoalEntryKind.add || GoalEntryKind.withdraw || GoalEntryKind.other => name,
     };
 
-    return Row(
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
@@ -62,12 +63,18 @@ class GoalEntryTile extends StatelessWidget {
         ),
         if (!carriedOver) ...[
           const SizedBox(width: 12),
-          Text(
-            DateFormat('d MMM, h:mm a', dateLocaleOf(context)).format(entry.createdAt),
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+          // A long date (Myanmar, large text) wraps at half the row.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+            child: Text(
+              AppDates.dayTimeIn(entry.createdAt, locale: dateLocaleOf(context)),
+              textAlign: TextAlign.end,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+            ),
           ),
         ],
       ],
+      ),
     );
   }
 }

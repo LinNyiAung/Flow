@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/notifications_top_bar.dart';
 
 Future<int> _pump(WidgetTester tester, Locale locale, double width, {bool unread = true}) async {
@@ -35,8 +36,9 @@ Future<int> _pump(WidgetTester tester, Locale locale, double width, {bool unread
 
 void _expectTitleInFull(WidgetTester tester, String title, double width) {
   expect(tester.takeException(), isNull);
-  final f = find.text(title);
-  expect(f, findsOneWidget);
+  final f = find.descendant(of: find.byType(AppBarTitle), matching: find.byType(RichText));
+  // On two lines it has a line break between two syllables.
+  expect(tester.renderObject<RenderParagraph>(f).text.toPlainText().replaceAll('\n', ''), title);
   expect(tester.renderObject<RenderParagraph>(f).didExceedMaxLines, isFalse, reason: 'title cut off');
   final rect = tester.getRect(f);
   expect(rect.left, greaterThanOrEqualTo(0));

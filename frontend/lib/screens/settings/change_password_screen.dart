@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/widgets/progress_meter.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 
@@ -10,13 +11,12 @@ class ChangePasswordScreen extends StatefulWidget {
   _ChangePasswordScreenState createState() => _ChangePasswordScreenState();
 }
 
-class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
+class _ChangePasswordScreenState extends State<ChangePasswordScreen> with SaveGuard {
   final _formKey = GlobalKey<FormState>();
   final _currentPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
-  bool _isLoading = false;
   bool _obscureCurrentPassword = true;
   bool _obscureNewPassword = true;
   bool _obscureConfirmPassword = true;
@@ -68,8 +68,6 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     final localizations = AppLocalizations.of(context);
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isLoading = true);
-
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       final success = await authProvider.changePassword(
@@ -78,17 +76,16 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         confirmPassword: _confirmPasswordController.text,
       );
 
-      setState(() => _isLoading = false);
-
+      if (!mounted) return;
       if (success) {
-        Navigator.pop(context, true);
+        closeForm(true);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(authProvider.error ?? localizations.failedToChangePassword)),
         );
       }
     } catch (e) {
-      setState(() => _isLoading = false);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${localizations.errorOccurred} ${e.toString()}')),
       );
@@ -100,7 +97,9 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(title: Text(localizations.changePassword)),
       body: Form(
         key: _formKey,
@@ -143,6 +142,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 hintText: localizations.enterCurrentPassword,
                 prefixIcon: const Icon(Icons.lock_rounded),
                 suffixIcon: IconButton(
+                  tooltip: _obscureCurrentPassword ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(_obscureCurrentPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                   onPressed: () {
                     setState(() {
@@ -174,6 +174,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 hintText: localizations.enterNewPassword,
                 prefixIcon: const Icon(Icons.lock_reset_rounded),
                 suffixIcon: IconButton(
+                  tooltip: _obscureNewPassword ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(_obscureNewPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                   onPressed: () {
                     setState(() {
@@ -225,6 +226,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                 hintText: localizations.confirmYourNewPassword,
                 prefixIcon: const Icon(Icons.check_circle_outline_rounded),
                 suffixIcon: IconButton(
+                  tooltip: _obscureConfirmPassword ? localizations.showPassword : localizations.hidePassword,
                   icon: Icon(_obscureConfirmPassword ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                   onPressed: () {
                     setState(() {
@@ -265,8 +267,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             SizedBox(
               height: 52,
               child: FilledButton(
-                onPressed: _isLoading ? null : _changePassword,
-                child: _isLoading
+                onPressed: isSaving ? null : () => guardSave(_changePassword),
+                child: isSaving
                     ? const SizedBox(
                         height: 20,
                         width: 20,
@@ -282,12 +284,13 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             SizedBox(
               height: 52,
               child: OutlinedButton(
-                onPressed: _isLoading ? null : () => Navigator.pop(context),
+                onPressed: isSaving ? null : () => Navigator.pop(context),
                 child: Text(localizations.dialogCancel),
               ),
             ),
           ],
         ),
+      ),
       ),
     );
   }

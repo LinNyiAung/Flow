@@ -10,6 +10,7 @@ import 'package:frontend/screens/insights/custom_insight_form.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/custom_insight_text.dart';
 import 'package:frontend/widgets/book_switch.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
 
@@ -43,9 +44,9 @@ class _CustomInsightsTabState extends State<CustomInsightsTab> {
     if (!await confirmDeleteCustomInsight(context)) return;
     final gone = await provider.delete(report.id);
     if (gone || !mounted) return;
-    messenger.showSnackBar(SnackBar(
-      content: Text(customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt)),
-      backgroundColor: scheme.error,
+    messenger.showSnackBar(errorSnackBar(
+      scheme,
+      customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt),
     ));
   }
 

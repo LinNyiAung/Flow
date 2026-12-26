@@ -16,7 +16,9 @@ import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
@@ -52,7 +54,7 @@ class CreateBudgetScreen extends StatefulWidget {
   _CreateBudgetScreenState createState() => _CreateBudgetScreenState();
 }
 
-class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIconsRefresh {
+class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIconsRefresh, SaveGuard {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
@@ -65,10 +67,9 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
   DateTime? _endDate;
   List<CategoryBudget> _categoryBudgets = [];
 
-  bool _isLoading = false;
   bool _autoCreateEnabled = false;
   bool _autoCreateWithAi = false;
-  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.usd);
+  Currency _selectedCurrency = CurrencyDirectory.startingCurrency(Currency.mmk);
 
   @override
   void initState() {
@@ -250,11 +251,11 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     }
   }
 
-  String? _validateDuplicateCategory(CategoryBudget candidate) {
+  String? _validateDuplicateCategory(CategoryBudget candidate, {int? excludeIndex}) {
     final localizations = AppLocalizations.of(context);
     // The same category, by id (names from an older server).
-    for (var existingCat in _categoryBudgets) {
-      if (sameBudgetLine(existingCat, candidate)) {
+    for (final (i, existingCat) in _categoryBudgets.indexed) {
+      if (i != excludeIndex && sameBudgetLine(existingCat, candidate)) {
         return localizations.categoryAlreadyExists;
       }
     }
@@ -267,6 +268,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: _selectedCurrency,
         title: AppLocalizations.of(context).addCategoryBudget,
         validateDuplicate: _validateDuplicateCategory,
         onSave: (categoryBudget) {
@@ -282,9 +284,10 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     showAppBottomSheet<void>(
       context: context,
       builder: (context) => _CategoryCapSheet(
+        currency: _selectedCurrency,
         title: AppLocalizations.of(context).editCategoryBudget,
         initialCategory: _categoryBudgets[index],
-        validateDuplicate: _validateDuplicateCategory,
+        validateDuplicate: (candidate) => _validateDuplicateCategory(candidate, excludeIndex: index),
         onSave: (categoryBudget) {
           setState(() {
             _categoryBudgets[index] = categoryBudget;
@@ -365,8 +368,6 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
       return;
     }
 
-    setState(() => _isLoading = true);
-
     final totalBudget = _calculateTotalBudget();
 
     final success = await Provider.of<BudgetProvider>(context, listen: false)
@@ -385,10 +386,10 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
           currency: _selectedCurrency,
         );
 
-    setState(() => _isLoading = false);
+    if (!mounted) return;
 
     if (success) {
-      Navigator.pop(context, true);
+      closeForm(true);
     } else {
       final budgets = Provider.of<BudgetProvider>(context, listen: false);
       // Skipped when the app already said it (a Family-mode no_family).
@@ -408,26 +409,29 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(localizations.createBudget),
         leading: IconButton(
+          tooltip: localizations.close,
           icon: const Icon(Icons.close_rounded),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.maybePop(context),
         ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Center(
               child: GestureDetector(
-                onTap: _isLoading ? null : _saveBudget,
+                onTap: isSaving ? null : () => guardSave(_saveBudget),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
                   decoration: BoxDecoration(
-                    color: _isLoading ? scheme.outline : scheme.primary,
+                    color: isSaving ? scheme.outline : scheme.primary,
                     borderRadius: BorderRadius.circular(20),
                   ),
-                  child: _isLoading
+                  child: isSaving
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -676,6 +680,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -880,6 +885,8 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
 
   Widget _buildCategoryBudgetRow(CategoryBudget catBudget, int index, {required bool isFirst}) {
     final scheme = Theme.of(context).colorScheme;
+    final localizations = AppLocalizations.of(context);
+    final name = catBudget.labelIn(localizations.locale.languageCode);
     return Container(
       decoration: BoxDecoration(
         border: isFirst ? null : Border(top: BorderSide(color: scheme.outlineVariant)),
@@ -905,7 +912,7 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    catBudget.labelIn(AppLocalizations.of(context).locale.languageCode),
+                    name,
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -919,10 +926,12 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
               ),
             ),
             IconButton(
+              tooltip: localizations.editNamed(name),
               icon: Icon(Icons.edit_rounded, size: 18, color: scheme.primary),
               onPressed: () => _editCategoryBudget(index),
             ),
             IconButton(
+              tooltip: localizations.deleteNamed(name),
               icon: Icon(Icons.delete_rounded, size: 20, color: scheme.error),
               onPressed: () => _removeCategoryBudget(index),
             ),
@@ -937,12 +946,14 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
 /// used by both the create and edit budget flows.
 class _CategoryCapSheet extends StatefulWidget {
   final String title;
+  final Currency currency;
   final CategoryBudget? initialCategory;
   final String? Function(CategoryBudget candidate) validateDuplicate;
   final void Function(CategoryBudget) onSave;
 
   const _CategoryCapSheet({
     required this.title,
+    required this.currency,
     this.initialCategory,
     required this.validateDuplicate,
     required this.onSave,
@@ -962,11 +973,14 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   bool _isLoadingCategories = false;
   String? _amountError;
 
+  /// What is wrong with the chosen category, shown above Save.
+  String? _categoryError;
+
   @override
   void initState() {
     super.initState();
     if (widget.initialCategory != null) {
-      _amountController.text = widget.initialCategory!.allocatedAmount.toString();
+      _amountController.text = formatStoredAmount(widget.initialCategory!.allocatedAmount, widget.currency);
     }
     _loadCategories();
   }
@@ -976,6 +990,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
 
     try {
       final categories = await ApiService.getCategories(TransactionType.outflow);
+      if (!mounted) return;
 
       setState(() {
         _categories = categories;
@@ -992,6 +1007,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
         }
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoadingCategories = false);
       print("Error loading categories: $e");
     }
@@ -1006,24 +1022,16 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
   void _submit() {
     final localizations = AppLocalizations.of(context);
 
-    if (_selectedMainCategory == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(localizations.validationMainCategoryRequired)),
-      );
-      return;
-    }
-
+    final noCategory = _selectedMainCategory == null;
     final amountText = _amountController.text;
     final amount = double.tryParse(amountText);
-    if (amountText.isEmpty) {
-      setState(() => _amountError = localizations.enterAmount);
-      return;
-    }
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError = localizations.enterValidAmount);
-      return;
-    }
-    setState(() => _amountError = null);
+    setState(() {
+      _categoryError = noCategory ? localizations.validationMainCategoryRequired : null;
+      _amountError = amountText.isEmpty
+          ? localizations.enterAmount
+          : (amount == null || amount <= 0 ? localizations.enterValidAmount : null);
+    });
+    if (noCategory || amount == null || amount <= 0) return;
 
     final candidate = CategoryBudget(
       // A main's id for a main-only line, else the sub's id.
@@ -1042,7 +1050,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
     );
     final error = widget.validateDuplicate(candidate);
     if (error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      setState(() => _categoryError = error);
       return;
     }
 
@@ -1079,6 +1087,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
                   onTap: () {
                     setState(() {
                       _main = category;
+                      _categoryError = null;
                       _selectedSubCategory = null;
                       _selectedSubId = null;
                     });
@@ -1122,14 +1131,18 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
             controller: _amountController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
-              hintText: '0.00',
-              prefixIcon: const Icon(Icons.attach_money_rounded),
+              hintText: formatMoneyNumber(0, widget.currency),
+              prefixIcon: CurrencySign(widget.currency),
               errorText: _amountError,
             ),
             onChanged: (_) {
               if (_amountError != null) setState(() => _amountError = null);
             },
           ),
+          if (_categoryError != null) ...[
+            const SizedBox(height: 14),
+            Text(_categoryError!, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
+          ],
           const SizedBox(height: 18),
           SizedBox(
             width: double.infinity,
@@ -1155,6 +1168,7 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
       onTap: () => setState(() {
         _selectedSubCategory = choice?.$1;
         _selectedSubId = choice?.$2;
+        _categoryError = null;
       }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),

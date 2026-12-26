@@ -12,6 +12,7 @@ import 'package:frontend/utils/custom_insight_text.dart';
 import 'package:frontend/utils/safe_markdown.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/custom_insight_figures.dart';
+import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/insight_markdown.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -103,9 +104,9 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
       await showPlanLimitSheet(context, limit);
       return;
     }
-    messenger.showSnackBar(SnackBar(
-      content: Text(customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt)),
-      backgroundColor: scheme.error,
+    messenger.showSnackBar(errorSnackBar(
+      scheme,
+      customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt),
     ));
   }
 
@@ -125,9 +126,9 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
       return;
     }
     _deleting = false;
-    messenger.showSnackBar(SnackBar(
-      content: Text(customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt)),
-      backgroundColor: scheme.error,
+    messenger.showSnackBar(errorSnackBar(
+      scheme,
+      customErrorText(l, provider.lastErrorCode, provider.lastError ?? '', resetsAt: provider.lastErrorResetsAt),
     ));
   }
 

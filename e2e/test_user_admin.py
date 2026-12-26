@@ -314,7 +314,7 @@ def section_actions():
         check(r.status_code == 200 and r.json().get("default_currency") == "thb",
               "actions: the currency changes", f"{r.status_code} {r.text[:200]}")
         logs = _logs(uid, "user_profile_updated")
-        check(len(logs) == 2 and any(l["details"] == "default_currency: usd -> thb" for l in logs),
+        check(len(logs) == 2 and any(l["details"] == "default_currency: mmk -> thb" for l in logs),
               "actions: the currency change is logged", str(logs))
 
         # message

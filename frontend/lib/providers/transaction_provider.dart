@@ -9,6 +9,9 @@ import '../providers/chat_provider.dart'; // Add this import for AI integration
 
 class TransactionProvider with ChangeNotifier {
   List<Transaction> _transactions = [];
+  // The server may have more entries than [_transactions]: the last fetch
+  // filled its limit.
+  bool _moreOnServer = false;
   // Every outflow from the last 7 days, for Home's Spending pace card (the
   // recent list above is capped, so it can miss days in a busy week).
   List<Transaction> _weekOutflows = [];
@@ -44,6 +47,7 @@ class TransactionProvider with ChangeNotifier {
   void reset() {
     _generation++;
     _transactions = [];
+    _moreOnServer = false;
     _weekOutflows = [];
     _balance = null;
     _isLoading = false;
@@ -84,6 +88,27 @@ class TransactionProvider with ChangeNotifier {
     }
   }
 
+
+  /// The server's order: date, then when it was recorded, then id.
+  static int _newestFirst(Transaction a, Transaction b) {
+    final byDate = b.date.compareTo(a.date);
+    if (byDate != 0) return byDate;
+    final byCreated = b.createdAt.compareTo(a.createdAt);
+    return byCreated != 0 ? byCreated : b.id.compareTo(a.id);
+  }
+
+  /// Puts [transaction] where the server lists it, replacing its older copy.
+  /// One older than every row here is left out while the server has more:
+  /// entries that are not loaded may come before it.
+  void _place(Transaction transaction) {
+    final others = [for (final t in _transactions) if (t.id != transaction.id) t];
+    if (_moreOnServer && _transactions.isNotEmpty && _newestFirst(transaction, _transactions.last) > 0) {
+      _transactions = others;
+      return;
+    }
+    final before = others.indexWhere((t) => _newestFirst(transaction, t) < 0);
+    _transactions = others..insert(before == -1 ? others.length : before, transaction);
+  }
 
   // Note: filtered / paginated lists (Transactions screen, analytics) are
   // kept local to their screens — this list is Home's unfiltered recent set.
@@ -126,7 +151,7 @@ class TransactionProvider with ChangeNotifier {
       bookOverride: otherBook ? bookOverride : null,
     );
 
-    if (!otherBook) _transactions.insert(0, transaction);
+    if (!otherBook) _place(transaction);
     await Future.wait([fetchBalance(), fetchWeekSpending()]);
     
     _refreshAiData(context);
@@ -154,9 +179,11 @@ Future<bool> updateTransaction({
   BuildContext? context,
   List<String>? forWhom,
   String? accountId,
+  BookMode? bookOverride,
 }) async {
   _setLoading(true);
   _setWriteError(null);
+  final otherBook = bookOverride != null && bookOverride != ApiService.bookMode;
 
   try {
     final updatedTransaction = await ApiService.updateTransaction(
@@ -171,11 +198,14 @@ Future<bool> updateTransaction({
       currency: currency,  // NEW
       forWhom: forWhom,
       accountId: accountId,
+      bookOverride: bookOverride,
     );
 
-    final index = _transactions.indexWhere((t) => t.id == transactionId);
-    if (index != -1) {
-      _transactions[index] = updatedTransaction;
+    // One that wasn't listed joins only if it is newer than the oldest here;
+    // one of the other book never does.
+    final listed = _transactions.any((t) => t.id == transactionId);
+    if (listed || (!otherBook && _transactions.isNotEmpty && _newestFirst(updatedTransaction, _transactions.last) < 0)) {
+      _place(updatedTransaction);
     }
 
     await Future.wait([fetchBalance(), fetchWeekSpending()]);
@@ -192,12 +222,12 @@ Future<bool> updateTransaction({
 }
 
   // Delete a transaction - UPDATED with context parameter
-  Future<bool> deleteTransaction(String transactionId, {BuildContext? context}) async {
+  Future<bool> deleteTransaction(String transactionId, {BuildContext? context, BookMode? bookOverride}) async {
     _setLoading(true);
     _setWriteError(null);
 
     try {
-      await ApiService.deleteTransaction(transactionId);
+      await ApiService.deleteTransaction(transactionId, bookOverride: bookOverride);
       _transactions.removeWhere((t) => t.id == transactionId);
       await Future.wait([fetchBalance(), fetchWeekSpending()]);
       
@@ -261,6 +291,7 @@ Future<bool> updateTransaction({
     );
     if (gen != _generation) return;
     _transactions = result;
+    _moreOnServer = result.length >= nonNullableLimit;
     _setLoading(false);
   } catch (e) {
     if (gen != _generation) return;

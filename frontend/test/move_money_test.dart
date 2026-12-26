@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 final List<http.Request> _requests = [];
 late List<Map<String, dynamic>> _accounts;
 late bool _inFamily;
+late double _walletBalance;
 http.Response Function()? _moveAnswer;
 late ThemeData _light;
 
@@ -38,14 +39,14 @@ http.Response _json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
 
 Map<String, dynamic> _acct(String id, String name, String currency,
-        {int position = 0, bool archived = false, String kind = 'cash'}) =>
+        {int position = 0, bool archived = false, String kind = 'cash', double balance = 100000}) =>
     {
       'id': id,
       'name': name,
       'kind': kind,
       'currency': currency,
       'opening_balance': 0,
-      'balance': 100,
+      'balance': balance,
       'position': position,
       'archived': archived,
       'last_used_at': null,
@@ -185,6 +186,7 @@ void main() {
     _requests.clear();
     _moveAnswer = null;
     _inFamily = false;
+    _walletBalance = 100000;
     _accounts = [
       _acct('a', 'Cash', 'mmk'),
       _acct('b', 'KBZPay', 'mmk', position: 1, kind: 'mobile_wallet'),
@@ -202,7 +204,7 @@ void main() {
           'last_used': {},
           'family_wallet': _inFamily
               ? [
-                  {'id': 'w', 'currency': 'mmk', 'balance': 0}
+                  {'id': 'w', 'currency': 'mmk', 'balance': _walletBalance}
                 ]
               : null,
         });
@@ -306,6 +308,51 @@ void main() {
       await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
       expect(_posted()['from_account_id'], 'family_wallet');
       expect(_posted()['to_account_id'], 'b');
+    });
+
+    Future<void> fill(WidgetTester tester, String from, String to, String amount) async {
+      await _choose(tester, MoveMoneyScreen.fromKey, from);
+      await _choose(tester, MoveMoneyScreen.toKey, to);
+      await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), amount);
+      await tester.pump();
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+    }
+
+    Iterable<http.Request> moves() => _requests.where((r) => r.method == 'POST' && r.url.path == '/api/moves');
+
+    testWidgets('more than the account holds: asks first; Cancel sends nothing, going on sends it', (tester) async {
+      _accounts[1] = _acct('b', 'KBZPay', 'mmk', position: 1, balance: 245000);
+      Object? result;
+      await _pump(tester, const MoveMoneyScreen(), onResult: (r) => result = r);
+      await fill(tester, 'b', 'a', '300000');
+      const question = 'KBZPay holds Ks245,000. Move anyway?';
+      expect(find.text(question), findsOneWidget);
+      expect(moves(), isEmpty);
+
+      await _tap(tester, find.text(_en.dialogCancel));
+      expect(find.text(question), findsNothing);
+      expect(find.byType(MoveMoneyScreen), findsOneWidget);
+      expect(moves(), isEmpty);
+
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+      await _tap(tester, find.byKey(MoveMoneyScreen.moveAnywayKey));
+      expect(_posted()['amount'], 300000);
+      expect(result, isTrue);
+    });
+
+    testWidgets('all of what it holds is moved without a question', (tester) async {
+      await _pump(tester, const MoveMoneyScreen());
+      await fill(tester, 'a', 'b', '100000');
+      expect(_posted()['amount'], 100000);
+    });
+
+    testWidgets('the family wallet is asked about too, by its balance in the currency', (tester) async {
+      _inFamily = true;
+      _walletBalance = 500;
+      await _pump(tester, const MoveMoneyScreen());
+      await fill(tester, familyWalletId, 'b', '700');
+      expect(find.text(_en.moveMoreThanHeld(_en.accountFamilyWallet, 'Ks500')), findsOneWidget);
+      expect(moves(), isEmpty);
     });
 
     testWidgets('a refusal shows the server\'s message and the screen stays', (tester) async {

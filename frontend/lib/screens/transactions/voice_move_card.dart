@@ -224,6 +224,7 @@ class VoiceMoveCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 2),
                 IconButton(
+                  tooltip: l.saveThisOne,
                   key: VoiceMoveCard.tickKey(index),
                   onPressed: busy ? null : onTick,
                   isSelected: isOn,

@@ -15,6 +15,7 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/utils/enter_to_send.dart';
 import 'package:frontend/utils/safe_markdown.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -36,6 +37,7 @@ class AiChatScreen extends StatefulWidget {
 class _AiChatScreenState extends State<AiChatScreen>
     with TickerProviderStateMixin {
   final TextEditingController _messageController = TextEditingController();
+  late final EnterToSend _enterToSend = EnterToSend(controller: _messageController, onSend: _sendFromInput);
   final ScrollController _scrollController = ScrollController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late AnimationController _typingAnimationController;
@@ -111,10 +113,19 @@ class _AiChatScreenState extends State<AiChatScreen>
   @override
   void dispose() {
     _chatProvider?.removeListener(_showPlanLimitIfAny);
+    _enterToSend.dispose();
     _messageController.dispose();
     _scrollController.dispose();
     _typingAnimationController.dispose();
     super.dispose();
+  }
+
+  /// Enter in the input; nothing in an empty one, or while an answer is being
+  /// written.
+  void _sendFromInput() {
+    final chat = Provider.of<ChatProvider>(context, listen: false);
+    if (chat.isSendingMessage || chat.isStreaming || _messageController.text.trim().isEmpty) return;
+    _sendMessage();
   }
 
   void _sendMessage() {
@@ -175,6 +186,7 @@ class _AiChatScreenState extends State<AiChatScreen>
       drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
       appBar: AppBar(
         leading: IconButton(
+          tooltip: localizations.openMenu,
           icon: const Icon(Icons.menu_rounded),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
@@ -190,10 +202,15 @@ class _AiChatScreenState extends State<AiChatScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    localizations.aiAssistant,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    overflow: TextOverflow.ellipsis,
+                  // His whole name, smaller when the bar is crowded.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      localizations.aiAssistant,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 1,
+                    ),
                   ),
                   // In Family mode the line under his name says he answers
                   // about the family book (the book chip in the bar names
@@ -429,6 +446,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             ),
           ),
           IconButton(
+            tooltip: localizations.close,
             onPressed: chatProvider.dismissAdvancedNote,
             icon: Icon(Icons.close_rounded, color: scheme.tertiary, size: 18),
           ),
@@ -506,6 +524,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             ),
           ),
           IconButton(
+            tooltip: AppLocalizations.of(context).close,
             onPressed: chatProvider.clearError,
             icon: Icon(Icons.close_rounded, color: scheme.error, size: 18),
           ),
@@ -744,6 +763,7 @@ class _AiChatScreenState extends State<AiChatScreen>
               Expanded(
                 child: TextField(
                   controller: _messageController,
+                  focusNode: _enterToSend.focusNode,
                   enabled: !chatProvider.isStreaming,
                   decoration: InputDecoration(
                     hintText: chatProvider.isStreaming
@@ -758,7 +778,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                   ),
                   maxLines: null,
                   textCapitalization: TextCapitalization.sentences,
-                  onSubmitted: (_) => busy ? null : _sendMessage(),
+                  onSubmitted: (_) => _sendFromInput(),
                 ),
               ),
               const SizedBox(width: 8),
@@ -776,7 +796,12 @@ class _AiChatScreenState extends State<AiChatScreen>
                             valueColor: AlwaysStoppedAnimation<Color>(scheme.onPrimary),
                           ),
                         )
-                      : Icon(Icons.send_rounded, size: 20, color: scheme.onPrimary),
+                      : Icon(
+                          Icons.send_rounded,
+                          size: 20,
+                          color: scheme.onPrimary,
+                          semanticLabel: localizations.sendMessage,
+                        ),
                 ),
               ),
             ],
@@ -814,7 +839,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             ),
             const SizedBox(height: 18),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: scheme.error),
+              style: AppTheme.errorButton(scheme),
               onPressed: () {
                 Navigator.pop(sheetContext);
                 chatProvider.clearChatHistory();

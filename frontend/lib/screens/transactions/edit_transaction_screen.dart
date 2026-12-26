@@ -1,9 +1,9 @@
-import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -14,6 +14,8 @@ import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/widgets/convert_currency_dialog.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -50,13 +52,35 @@ class EditTransactionScreen extends StatefulWidget {
   /// among them (for its "From → To").
   final List<Transaction> siblings;
 
-  EditTransactionScreen({required this.transaction, this.siblings = const []});
+  /// The entry's book when it may not be the app's current one (an account's
+  /// history is the person's own in Family mode too); null: the current one.
+  final BookMode? book;
+
+  EditTransactionScreen({required this.transaction, this.siblings = const [], this.book});
+
+  /// Opens [transaction] (an entry, or a leg of a move). True when it was
+  /// changed there (edited, deleted, undone, or changed meanwhile elsewhere):
+  /// the caller reads its list again.
+  static Future<bool> open(
+    BuildContext context,
+    Transaction transaction, {
+    List<Transaction> siblings = const [],
+    BookMode? book,
+  }) async {
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EditTransactionScreen(transaction: transaction, siblings: siblings, book: book),
+      ),
+    );
+    return result == true || result == 'deleted' || result == MoveDetailView.undoneResult || result == changedResult;
+  }
 
   @override
   _EditTransactionScreenState createState() => _EditTransactionScreenState();
 }
 
-class _EditTransactionScreenState extends State<EditTransactionScreen> {
+class _EditTransactionScreenState extends State<EditTransactionScreen> with SaveGuard {
   late TextEditingController _descriptionController;
 
   late TransactionType _selectedType;
@@ -75,10 +99,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 
   bool _isDeleting = false;
 
-  // This screen's own save state. TransactionProvider.isLoading / error are
+  // This screen's own save error. TransactionProvider.isLoading / error are
   // shared with background fetches (e.g. Home refreshing), which must not
-  // disable Update or show their errors here.
-  bool _isSaving = false;
+  // disable Save (see SaveGuard) or show their errors here.
   String? _saveError;
 
   // Bumped on every category load so a slow response for a previous
@@ -127,6 +150,23 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     _selectedCurrency = widget.transaction.currency;
 
     _loadCategories(); // Load categories specific to the transaction's type
+  }
+
+  /// Whether the form differs from the entry as it was opened. The category is
+  /// compared by id where both have one: a renamed category is still the same.
+  bool get _hasChanges {
+    final t = widget.transaction;
+    final sameCategory = _selectedCategoryId != null && t.categoryId != null
+        ? _selectedCategoryId == t.categoryId
+        : _selectedMainCategory == t.mainCategory && _selectedSubCategory == t.subCategory;
+    return _amountText != _formatStoredAmount(t.amount, t.currency) ||
+        _selectedType != t.type ||
+        !sameCategory ||
+        _selectedCurrency != t.currency ||
+        !DateUtils.isSameDay(_selectedDate, t.date) ||
+        _descriptionController.text.trim() != (t.description?.trim() ?? '') ||
+        _accountId != _openingAccount ||
+        !sameMembers(_forWhom, t.forWhom);
   }
 
   // Load categories from the API based on the selected transaction type
@@ -406,14 +446,17 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                   ] else ...[
                     Row(
                       children: [
-                        InkWell(
-                          onTap: () => setSheetState(() => viewingMain = null),
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                            child: Icon(Icons.arrow_back_rounded, size: 20),
+                        Tooltip(
+                          message: localizations.goBack,
+                          child: InkWell(
+                            onTap: () => setSheetState(() => viewingMain = null),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
+                              child: Icon(Icons.arrow_back_rounded, size: 20),
+                            ),
                           ),
                         ),
                         SizedBox(width: 12),
@@ -528,7 +571,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     final repeatId = widget.transaction.repeatId;
     if (repeatId == null) return null;
     try {
-      final repeat = await ApiService.getRepeat(repeatId);
+      final repeat = await ApiService.getRepeat(repeatId, bookOverride: widget.book);
       if (mounted) setState(() => _repeat = repeat);
       return repeat;
     } catch (e) {
@@ -540,16 +583,25 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// Opens the repeat this entry belongs to.
   Future<void> _openRepeat() async {
     final repeat = _repeat ?? await _loadRepeat();
-    if (repeat == null || !mounted) return;
+    if (repeat == null || !mounted || isSaving) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
   }
+
+  /// Whether the entry is the family book's.
+  bool _inFamilyBook({bool listen = true}) =>
+      widget.book == null ? showsFamilyBook(context, listen: listen) : widget.book == BookMode.family;
+
+  /// Whether the entry's book is the one the app shows: a repeat opens only
+  /// then (its screen works on the app's book).
+  bool _inShownBook({bool listen = true}) =>
+      _inFamilyBook(listen: listen) == showsFamilyBook(context, listen: listen);
 
   /// The account the entry opens on. Personal book: its account. Family book:
   /// the payer's own account when I paid it (the response's `account_id` is the
   /// wallet; sending it back would drop the payment), else the family wallet.
   String? _openingAccountId() {
     final t = widget.transaction;
-    if (!showsFamilyBook(context, listen: false)) return t.accountId;
+    if (!_inFamilyBook(listen: false)) return t.accountId;
     return t.paidFromAccountId ?? familyWalletId;
   }
 
@@ -559,7 +611,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// new currency (the server moves both legs); with none, the field falls back
   /// to the Family wallet, which drops the payment, and says so by showing it.
   String? _accountForNewCurrency(Currency currency) {
-    if (widget.transaction.paidFromAccountId == null || !showsFamilyBook(context, listen: false)) return null;
+    if (widget.transaction.paidFromAccountId == null || !_inFamilyBook(listen: false)) return null;
     return Provider.of<AccountProvider?>(context, listen: false)?.defaultFor(currency.code)?.id;
   }
 
@@ -578,7 +630,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   /// without the accounts in the tree or where there is nothing to show.
   Widget _accountSection(AppLocalizations l) {
     if (Provider.of<AccountProvider?>(context) == null) return const SizedBox.shrink();
-    final familyBook = showsFamilyBook(context);
+    final familyBook = _inFamilyBook();
     final t = widget.transaction;
     final label = _selectedType == TransactionType.inflow ? l.accountReceivedInto : l.accountPaidFrom;
     if (familyBook) {
@@ -641,7 +693,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   Widget build(BuildContext context) {
     // Moves can't be edited: a read-only view, with Undo for its maker.
     if (widget.transaction.isMove) {
-      return MoveDetailView(transaction: widget.transaction, siblings: widget.siblings);
+      return MoveDetailView(transaction: widget.transaction, siblings: widget.siblings, book: widget.book);
     }
 
     final localizations = AppLocalizations.of(context);
@@ -649,7 +701,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     final isInflow = _selectedType == TransactionType.inflow;
     final typeInk = isInflow ? scheme.primary : scheme.error;
 
-    final familyBook = showsFamilyBook(context);
+    final familyBook = _inFamilyBook();
     final family = Provider.of<FamilyProvider?>(context);
     final readOnly = familyBook && (family?.readOnly ?? false);
     final canChange = !readOnly && canChangeEntry(widget.transaction, familyBook: familyBook, family: family);
@@ -658,11 +710,14 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         ? memberRefName(localizations, widget.transaction.addedBy!, family)
         : null;
 
-    return Scaffold(
+    return FormGuard(
+      saving: isSaving || _isDeleting,
+      hasChanges: canChange && _hasChanges,
+      child: Scaffold(
       appBar: AppBar(
         // Laid out like New entry: back is the cancel, Save sits in the bar
         // (it used to be a button below the keypad, off-screen on phones).
-        leading: IconButton(icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+        leading: IconButton(tooltip: localizations.goBack, icon: Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.maybePop(context)),
         titleSpacing: 0,
         title: LayoutBuilder(
           builder: (context, constraints) {
@@ -678,11 +733,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             tooltip: localizations.deleteTransactionTitle,
             // Not while a save is in flight: deleting under it races the update.
             // Nor on someone else's family entry (see lockReason).
-            onPressed: _isSaving || !canChange ? null : _showDeleteSheet,
+            onPressed: isSaving || !canChange ? null : _showDeleteSheet,
           ),
           AppBarSaveButton(
             label: localizations.save,
-            saving: _isSaving,
+            saving: showsSpinner,
             onPressed: canChange ? _updateTransaction : null,
           ),
         ],
@@ -900,7 +955,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
-                      onTap: _openRepeat,
+                      onTap: _inShownBook() ? _openRepeat : null,
                       child: Padding(
                         padding: const EdgeInsets.all(14),
                         child: Row(
@@ -917,7 +972,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                            if (_inShownBook()) Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
                           ],
                         ),
                       ),
@@ -960,6 +1015,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -1013,147 +1069,45 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
           boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 2)],
         ),
         child: label == '⌫'
-            ? Icon(Icons.backspace_rounded, size: 20)
+            ? Icon(Icons.backspace_rounded, size: 20, semanticLabel: AppLocalizations.of(context).deleteLastDigit)
             : Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
       ),
     );
   }
 
-  void _showCurrencyConversionDialog() {
-    final localizations = AppLocalizations.of(context);
-    final TextEditingController rateController = TextEditingController();
-    Currency? targetCurrency;
-
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final scheme = Theme.of(context).colorScheme;
-            return AlertDialog(
-              title: Text(localizations.convertCurrency),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(8)),
-                      child: Row(
-                        children: [
-                          Text(localizations.current, style: TextStyle(color: scheme.onSurfaceVariant)),
-                          Expanded(
-                            child: Text(
-                              '${_selectedCurrency.symbol} ${_selectedCurrency.labelFor(Localizations.localeOf(context).languageCode)}',
-                              textAlign: TextAlign.end,
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: 16),
-                    Text(localizations.convertTo, style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 8),
-                    DropdownButtonFormField<Currency>(
-                      isExpanded: true,
-                      hint: Text(localizations.selectTargetCurrency),
-                      value: targetCurrency,
-                      items: CurrencyDirectory.choices(own: widget.transaction.currency).where((c) => c != _selectedCurrency).map((currency) {
-                        return DropdownMenuItem(
-                            value: currency,
-                            child: Text(
-                                '${currency.symbol} - ${currency.labelFor(Localizations.localeOf(context).languageCode)}'));
-                      }).toList(),
-                      onChanged: (value) => setDialogState(() => targetCurrency = value),
-                    ),
-                    SizedBox(height: 16),
-                    Text(localizations.exchangeRate, style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 8),
-                    TextField(
-                      controller: rateController,
-                      keyboardType: TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        hintText: localizations.egExchangeRateHint,
-                        prefixText: '1 ${_selectedCurrency.symbol} = ',
-                        suffixText: targetCurrency?.symbol ?? '',
-                      ),
-                      onChanged: (_) => setDialogState(() {}),
-                    ),
-                    SizedBox(height: 12),
-                    if (targetCurrency != null && rateController.text.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(8)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(localizations.preview, style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.jadeLabelFor(context))),
-                            SizedBox(height: 4),
-                            Text(
-                              '${formatMoney(_parsedAmount() ?? 0, _selectedCurrency)} → ${formatMoney((_parsedAmount() ?? 0) * (double.tryParse(rateController.text) ?? 1), targetCurrency!)}',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(localizations.dialogCancel)),
-                FilledButton(
-                  onPressed: () async {
-                    if (targetCurrency == null || rateController.text.isEmpty) {
-                      _showError(localizations.pleaseFillAllFields);
-                      return;
-                    }
-                    final rate = double.tryParse(rateController.text);
-                    if (rate == null || rate <= 0) {
-                      _showError(localizations.pleaseEnterValidExchangeRate);
-                      return;
-                    }
-                    Navigator.pop(dialogContext);
-                    _convertCurrency(targetCurrency!, rate);
-                  },
-                  child: Text(localizations.convert),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _convertCurrency(Currency targetCurrency, double exchangeRate) {
-    final currentAmount = _parsedAmount();
-    final localizations = AppLocalizations.of(context);
-    if (currentAmount == null) {
-      _showError(localizations.pleaseEnterValidAmount);
+  /// Changes what is on the form only; Save sends it.
+  Future<void> _showCurrencyConversionDialog() async {
+    final amount = _parsedAmount();
+    if (amount == null) {
+      _showError(AppLocalizations.of(context).pleaseEnterValidAmount);
       return;
     }
+    final chosen = await showConvertCurrencyDialog(context,
+        from: _selectedCurrency, amount: amount, own: widget.transaction.currency);
+    if (chosen == null || !mounted) return;
 
-    final convertedAmount = currentAmount * exchangeRate;
-
-    // ONLY UPDATE LOCAL STATE - don't save to backend
+    final converted = amount * chosen.rate;
     setState(() {
-      _selectedCurrency = targetCurrency;
+      _selectedCurrency = chosen.currency;
       // Another currency needs another account: re-pick its default (back in
       // the entry's own currency, its own account again).
-      _accountId = targetCurrency == widget.transaction.currency ? _openingAccount : _accountForNewCurrency(targetCurrency);
-      _amountText = _formatAmountForField(convertedAmount, targetCurrency);
+      _accountId = chosen.currency == widget.transaction.currency
+          ? _openingAccount
+          : _accountForNewCurrency(chosen.currency);
+      _amountText = _formatAmountForField(converted, chosen.currency);
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${localizations.currencyConvertedMessage} ${formatMoney(convertedAmount, targetCurrency)}')),
+      SnackBar(
+        content: Text('${AppLocalizations.of(context).currencyConvertedMessage} ${formatMoney(converted, chosen.currency)}'),
+      ),
     );
   }
 
   // Function to handle the update transaction logic
-  void _updateTransaction() async {
-    if (_isSaving) return;
+  void _updateTransaction() => guardSave(_checkAndSave);
+
+  Future<void> _checkAndSave() async {
     final localizations = AppLocalizations.of(context);
 
     if (_amountText.isEmpty) {
@@ -1184,7 +1138,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     // id, which would drop their payment); a personal entry moved to a
     // currency with no account asks for one first.
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final inFamilyBook = showsFamilyBook(context, listen: false);
+    final inFamilyBook = _inFamilyBook(listen: false);
     String? accountToSend;
     final payer = inFamilyBook && widget.transaction.paidFromAccountId != null;
     if (accounts != null && (!inFamilyBook || _mayPickFamilyAccount()) && (payer || _accountId != _openingAccount)) {
@@ -1200,14 +1154,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     }
 
     // Family book: who it is for, only when it changed (null keeps it).
-    final original = widget.transaction.forWhom.toSet();
-    final forWhomChanged = _forWhom.length != original.length || !_forWhom.every(original.contains);
-    final forWhomToSend = showsFamilyBook(context, listen: false) && forWhomChanged ? _forWhom : null;
+    final forWhomChanged = !sameMembers(_forWhom, widget.transaction.forWhom);
+    final forWhomToSend = inFamilyBook && forWhomChanged ? _forWhom : null;
 
-    setState(() {
-      _isSaving = true;
-      _saveError = null;
-    });
+    setState(() => _saveError = null);
     final success = await transactionProvider.updateTransaction(
       transactionId: widget.transaction.id,
       type: _selectedType,
@@ -1223,21 +1173,20 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       context: context,
       forWhom: forWhomToSend,
       accountId: accountToSend,
+      bookOverride: widget.book,
     );
     if (!mounted) return;
 
     if (success) {
       accounts?.load();
-      Navigator.pop(context, true);
+      closeForm(true);
     } else if (transactionProvider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: say so, then close; the caller reloads the list.
+      accounts?.load();
       _showError(transactionProvider.writeError ?? localizations.genericErrorOccurred);
-      Navigator.pop(context, EditTransactionScreen.changedResult);
+      closeForm(EditTransactionScreen.changedResult);
     } else {
-      setState(() {
-        _isSaving = false;
-        _saveError = transactionProvider.writeError;
-      });
+      setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar now, and the inline error box sits at the
       // bottom of the form, often scrolled out of view: say it where the
       // user is looking too (the same snackbar New entry uses for errors).
@@ -1248,7 +1197,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   // Function to show the delete confirmation sheet
   void _showDeleteSheet() {
     final localizations = AppLocalizations.of(context);
-    final familyBook = showsFamilyBook(context, listen: false);
+    final familyBook = _inFamilyBook(listen: false);
     showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
@@ -1283,20 +1232,23 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: scheme.error),
+                    style: AppTheme.errorButton(scheme),
                     onPressed: _isDeleting
                         ? null
                         : () async {
+                            if (_isDeleting) return;
                             setSheetState(() => _isDeleting = true);
                             setState(() => _isDeleting = true);
                             final deleted = await _deleteTransaction();
-                            // Close the sheet first, then leave the screen with
-                            // 'deleted' so the caller refreshes its list.
-                            if (sheetContext.mounted) Navigator.pop(sheetContext);
-                            if (deleted && mounted) Navigator.pop(this.context, 'deleted');
-                            if (!deleted && mounted && _changedMeanwhile) {
-                              _showError(_saveError ?? localizations.genericErrorOccurred);
-                              Navigator.pop(this.context, EditTransactionScreen.changedResult);
+                            // Leave the screen (and this sheet) with 'deleted'
+                            // so the caller refreshes its list.
+                            if (deleted) {
+                              closeForm('deleted');
+                            } else if (_changedMeanwhile) {
+                              if (mounted) _showError(_saveError ?? localizations.genericErrorOccurred);
+                              closeForm(EditTransactionScreen.changedResult);
+                            } else if (sheetContext.mounted && (ModalRoute.of(sheetContext)?.isCurrent ?? false)) {
+                              Navigator.pop(sheetContext);
                             }
                           },
                     child: _isDeleting
@@ -1330,6 +1282,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     final success = await transactionProvider.deleteTransaction(
       widget.transaction.id,
       context: context,
+      bookOverride: widget.book,
     );
 
     if (success) {
@@ -1342,6 +1295,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       return true;
     } else {
       _changedMeanwhile = transactionProvider.writeErrorCode == EditTransactionScreen.changedResult;
+      if (_changedMeanwhile) accounts?.load();
       if (mounted) {
         setState(() {
           _isDeleting = false;

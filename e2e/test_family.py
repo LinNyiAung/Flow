@@ -31,6 +31,7 @@ from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stubenv  # noqa: E402,F401
+from people_fixture import start_in_usd  # noqa: E402
 from plan_fixture import set_plan_sql, move_plan_end_sql, in_days  # noqa: E402
 
 import httpx  # noqa: E402
@@ -253,6 +254,7 @@ def _registrar(c, tag, made):
         db.users.update_one({"email": email}, {"$set": {"is_verified": True}})
         token = c.post("/api/auth/login", json={"email": email, "password": "secret123"}).json()["access_token"]
         uid = db.users.find_one({"email": email})["_id"]
+        start_in_usd(uid)
         made.append(uid)
         expires = datetime.now(UTC) + timedelta(days=30) if plan != "free" else None
         set_plan_sql(uid, plan, expires)
@@ -3349,7 +3351,7 @@ def section_family_currency():
         if inv:
             c.post(f"/api/family/invites/{inv['id']}/accept", headers=M["h"])
         m_mid = (c.get("/api/family", headers=M["h"]).json().get("me") or {}).get("member_id")
-        check(bool(m_mid), "family currency: the member (default USD) joins the owner's family", m_mid)
+        check(bool(m_mid), "family currency: the member (whose own is USD) joins the owner's family", m_mid)
 
         def family_currency(u):
             return (c.get("/api/family", headers=u["h"]).json().get("family") or {}).get("currency")

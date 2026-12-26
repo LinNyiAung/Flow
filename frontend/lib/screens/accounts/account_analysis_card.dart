@@ -23,11 +23,16 @@ class AccountAnalysisCard extends StatefulWidget {
   final String currency;
   final AccountAnalysisLoader loader;
 
+  /// A new number reads the figures again (an entry changed); the old ones
+  /// stay until the new are here.
+  final int revision;
+
   const AccountAnalysisCard({
     super.key,
     required this.accountId,
     required this.currency,
     this.loader = ApiService.getAccountAnalysis,
+    this.revision = 0,
   });
 
   @override
@@ -61,10 +66,17 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void didUpdateWidget(AccountAnalysisCard old) {
+    super.didUpdateWidget(old);
+    if (old.revision != widget.revision) _load(keep: true);
+  }
+
+  /// [keep]: the figures shown stay until the new ones are here.
+  Future<void> _load({bool keep = false}) async {
     final request = ++_request;
     setState(() {
-      _figures = null;
+      if (!keep) _figures = null;
       _error = null;
     });
     try {
@@ -73,7 +85,10 @@ class _AccountAnalysisCardState extends State<AccountAnalysisCard> with Automati
       setState(() => _figures = figures);
     } catch (e) {
       if (!mounted || request != _request) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() {
+        _figures = null;
+        _error = e.toString().replaceAll('Exception: ', '');
+      });
     }
   }
 

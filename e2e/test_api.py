@@ -181,9 +181,12 @@ def t_auth():
     r = c.put("/api/auth/profile", headers=H(S["A"]), json={"name": ""})
     bug("empty profile name accepted", r.status_code == 200, r.status_code)
     c.put("/api/auth/profile", headers=H(S["A"]), json={"name": "Alice <3"})
-    r = c.put("/api/auth/currency", headers=H(S["A"]), json={"default_currency": "mmk"})
-    ok("update currency", r.status_code == 200 and r.json()["default_currency"] == "mmk", r.text)
-    c.put("/api/auth/currency", headers=H(S["A"]), json={"default_currency": "usd"})
+    r = c.get("/api/auth/me", headers=H(S["A"]))
+    ok("a new account starts in kyat", r.status_code == 200 and r.json()["default_currency"] == "mmk", r.text)
+    described = c.get("/openapi.json").json()["components"]["schemas"]["UserResponse"]["properties"]["default_currency"]
+    ok("the API describes kyat as an account's default currency too", described.get("default") == "mmk", described)
+    r = c.put("/api/auth/currency", headers=H(S["A"]), json={"default_currency": "usd"})
+    ok("update currency", r.status_code == 200 and r.json()["default_currency"] == "usd", r.text)
     r = c.put("/api/auth/language", headers=H(S["A"]), json={"language": "my"})
     ok("update language", r.status_code == 200, r.text)
 

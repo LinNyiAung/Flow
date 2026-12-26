@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 import app_control
 import custom_insights_service as cis
-from insights_service import InsightAIError, is_rate_limit_error, translate_insight_to_myanmar
+from insights_service import InsightAIError, translate_insight_to_myanmar
 from notification_service import translate as translate_text
 from plans import quota
 from plans.access import user_language
@@ -256,12 +256,7 @@ async def translate_custom_insight(report_id: str, book: Book = Depends(get_book
     except InsightAIError as e:
         await quota.give_back(reservation)
         logger.error("Custom insight %s: translation failed: %s", report_id, e)
-        if is_rate_limit_error(e):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="The AI service is busy right now (rate limit reached). Please try again in a few minutes.",
-                headers={"Retry-After": "60"})
-        raise HTTPException(
+        raise HTTPException(  # whatever the reason: a 429 would read as the person's own limit
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The AI service is temporarily unavailable, so we couldn't translate your insight. Please try again later.")
     except BaseException:

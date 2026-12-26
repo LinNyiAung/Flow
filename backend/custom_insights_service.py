@@ -28,6 +28,7 @@ from insights_service import (
     run_insight_model, _insight_profile as insight_profile,
 )
 import currency_list
+from ai_providers.errors import AllProvidersFailed
 from notification_service import notify_custom_insight_failed, notify_custom_insight_ready
 from plans import quota
 from sql import books as books_db
@@ -385,6 +386,17 @@ async def _notify(row: dict) -> None:
                                            refused=row["status"] == "refused", asker=asker)
 
 
+# The ways an AI company turns a request away before writing anything. Not "timeout": it may have written (and charged
+# for) an answer that never arrived.
+_UNPAID_FAILURES = frozenset({"auth", "billing", "rate_limit", "server", "model_not_found", "not_configured"})
+
+
+def no_ai_answered(e: InsightAIError) -> bool:
+    """True when every AI company turned the request away unanswered, so the failure is not the user's and cost nothing."""
+    cause = e.__cause__
+    return isinstance(cause, AllProvidersFailed) and all(f.kind in _UNPAID_FAILURES for f in cause.failures)
+
+
 async def _finish(report_id: str, status: str, **fields) -> dict | None:
     """finish() the report and, only if this call moved it out of pending, give the use back (in the same transaction)
     and send the notice (after it commits). Returns the final row."""
@@ -456,6 +468,8 @@ async def run_report(report_id: str) -> dict | None:
         raise
     except InsightAIError as e:  # every provider failed: expected, already detailed by the runner
         logger.error("Custom insight %s failed: %s", report_id, e)
+        if no_ai_answered(e):
+            fields = {"input_tokens": 0, "output_tokens": 0}  # not an attempt: see sql.custom_insights
     except TimeoutError:  # asyncio.wait_for above (asyncio.TimeoutError is TimeoutError)
         logger.error("Custom insight %s failed: the model took longer than %s", report_id, MODEL_TIMEOUT)
     except Exception:  # noqa: BLE001 - every failure ends the report as failed; a bug here needs its traceback
@@ -556,8 +570,8 @@ ATTEMPTS_WINDOW = timedelta(hours=24)
 
 
 def attempts_window_start(now: datetime) -> datetime:
-    """Failed / refused attempts created in the last 24 hours count towards the limit: a rolling window, so no zone
-    (which the client can change) can move it."""
+    """Failed / refused attempts created in the last 24 hours count towards the limit (not the reports no AI company
+    answered): a rolling window, so no zone (which the client can change) can move it."""
     return as_utc(now) - ATTEMPTS_WINDOW
 
 

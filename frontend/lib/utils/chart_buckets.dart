@@ -65,13 +65,13 @@ class ChartBuckets {
     final date = dateOf(key, bucket);
     switch (bucket) {
       case ChartBucket.dayWithWeekday:
-        return '${DateFormat('EEE', locale).format(date)}\n${DateFormat('d MMM', locale).format(date)}';
+        return '${DateFormat('EEE', locale).format(date)}\n${AppDates.dayMonthIn(date, locale: locale)}';
       case ChartBucket.day:
-        return DateFormat('d MMM', locale).format(date);
+        return AppDates.dayMonthIn(date, locale: locale);
       case ChartBucket.monthOfYear:
-        return DateFormat('MMM', locale).format(date);
+        return AppDates.monthIn(date, locale: locale);
       case ChartBucket.month:
-        return DateFormat('MMM y', locale).format(date);
+        return AppDates.monthYearIn(date, locale: locale);
       case ChartBucket.year:
         return DateFormat('y', locale).format(date);
     }

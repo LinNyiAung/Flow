@@ -1,10 +1,14 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
+import 'package:frontend/utils/line_breaks.dart';
 
 /// A top-bar title that is never cut off with "…".
 ///
-/// One line at the bar's own size when it fits. Otherwise (long Myanmar
-/// titles on a 360 px phone) two smaller lines; and if even that is too big
-/// for the bar, the two-line block is scaled down to fit.
+/// One line at the bar's own size when it fits, or a little smaller. Otherwise
+/// (long Myanmar titles on a 360 px phone) two smaller lines, broken at a space or, when the
+/// words are too long for that, between two Myanmar syllables; and if even that
+/// is too big for the bar, the two lines are scaled down to fit.
 class AppBarTitle extends StatelessWidget {
   const AppBarTitle(this.text, {super.key, this.style});
 
@@ -20,6 +24,11 @@ class AppBarTitle extends StatelessWidget {
   /// Size of the two-line form, relative to the bar's title size.
   static const double wrappedScale = 0.75;
 
+  /// The room [text] needs to be shown at the two-line size with no word
+  /// broken. From inside an app bar's title.
+  static double wantedWidth(BuildContext context, String text) =>
+      _TwoLines.of(context, text, const TextStyle()).width;
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -31,45 +40,94 @@ class AppBarTitle extends StatelessWidget {
             ? constraints.maxHeight
             : (AppBarTheme.of(context).toolbarHeight ?? kToolbarHeight);
 
-        final base = DefaultTextStyle.of(context).style.merge(style);
-        final direction = Directionality.of(context);
-        final scaler = MediaQuery.textScalerOf(context);
-        bool fits(TextStyle s, int maxLines) {
-          final painter = TextPainter(
-            text: TextSpan(text: text, style: s),
-            textDirection: direction,
-            textScaler: scaler,
-            maxLines: maxLines,
-          )..layout(maxWidth: constraints.maxWidth);
-          final ok = !painter.didExceedMaxLines && painter.height <= maxHeight;
-          painter.dispose();
-          return ok;
-        }
+        final whole = _painter(context, text, DefaultTextStyle.of(context).style.merge(style));
+        final fits = whole.width <= constraints.maxWidth && whole.height <= maxHeight;
+        whole.dispose();
+        if (fits) return oneLine;
 
-        if (fits(base, 1)) return oneLine;
-
-        final smaller = (style ?? const TextStyle()).copyWith(
-          fontSize: (base.fontSize ?? 22) * wrappedScale,
-          height: 1.25,
+        final lines = _TwoLines.of(context, text, style ?? const TextStyle(), maxWidth: constraints.maxWidth);
+        // The lines are measured, so nothing may break them again.
+        final twoLines = Text(
+          lines.text,
+          semanticsLabel: text,
+          style: lines.style,
+          softWrap: false,
+          overflow: TextOverflow.visible,
         );
-        // softWrap / overflow: AppBar's DefaultTextStyle turns wrapping off and
-        // asks for an ellipsis (which, with no maxLines, means one line).
-        final twoLines = Text(text, style: smaller, maxLines: 2, softWrap: true);
-        if (fits(base.merge(smaller), 2)) return twoLines;
-
-        // Still too big: every line of it, scaled down to fit the bar.
+        if (lines.width <= constraints.maxWidth && lines.height <= maxHeight) return twoLines;
         return SizedBox(
-          height: maxHeight,
+          width: min(constraints.maxWidth, lines.width),
+          height: min(maxHeight, lines.height),
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: AlignmentDirectional.centerStart,
-            child: SizedBox(
-              width: constraints.maxWidth,
-              child: Text(text, style: smaller, softWrap: true, overflow: TextOverflow.visible),
-            ),
+            child: twoLines,
           ),
         );
       },
     );
+  }
+}
+
+TextPainter _painter(BuildContext context, String text, TextStyle style) => TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+
+/// A title at the smaller size, on two lines (one when it fits or can't be
+/// broken), and how much room that takes.
+class _TwoLines {
+  const _TwoLines._(this.text, this.style, this.width, this.height);
+
+  final String text;
+
+  /// To merge over the bar's title style.
+  final TextStyle style;
+  final double width;
+  final double height;
+
+  /// Broken where the two lines are the most alike in width: at a space, or
+  /// between two syllables when there is none or the words are wider than
+  /// [maxWidth].
+  factory _TwoLines.of(BuildContext context, String text, TextStyle style, {double maxWidth = double.infinity}) {
+    final base = DefaultTextStyle.of(context).style.merge(style);
+    final smaller = style.copyWith(
+      fontSize: (base.fontSize ?? 22) * AppBarTitle.wrappedScale,
+      height: 1.25,
+    );
+    final drawn = base.merge(smaller);
+    double widthOf(String part) {
+      final painter = _painter(context, part, drawn);
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    (String, double)? best(List<int> offsets) {
+      (String, double)? found;
+      for (final at in offsets) {
+        final first = text.substring(0, at).trimRight();
+        final second = text.substring(at);
+        final width = max(widthOf(first), widthOf(second));
+        if (found == null || width < found.$2) found = ('$first\n$second', width);
+      }
+      return found;
+    }
+
+    String lines() {
+      if (maxWidth.isFinite && widthOf(text) <= maxWidth) return text;
+      final breaks = LineBreaks(text);
+      final atSpace = best(breaks.spaces);
+      if (atSpace != null && atSpace.$2 <= maxWidth) return atSpace.$1;
+      return best([...breaks.spaces, ...breaks.syllables])?.$1 ?? text;
+    }
+
+    final shown = lines();
+    final painter = _painter(context, shown, drawn);
+    final size = painter.size;
+    painter.dispose();
+    // Whole pixels up, so that rounding never takes a line's last letter.
+    return _TwoLines._(shown, smaller, size.width.ceilToDouble(), size.height);
   }
 }

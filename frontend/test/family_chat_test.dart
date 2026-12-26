@@ -22,6 +22,7 @@ import 'package:frontend/screens/insights/insights_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -397,15 +398,15 @@ void main() {
     Future<Insight> never({required String language, required String insightType}) => Completer<Insight>().future;
 
     testWidgets('Family mode: plain title, the book chip names the family', (tester) async {
-      await open(tester, fetcher: never, family: true);
-      expect(find.text(en.aiInsights), findsOneWidget);
+      await open(tester, fetcher: never, family: true, width: 560); // room for the title and the name
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.aiInsights), findsOneWidget);
       expect(find.textContaining(' · Aung family'), findsNothing);
       expect(find.descendant(of: find.byKey(BookChip.chipKey), matching: find.text('Aung family')), findsOneWidget);
     });
 
     testWidgets('Personal mode: plain title', (tester) async {
       await open(tester, fetcher: never, family: false);
-      expect(find.text(en.aiInsights), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is AppBarTitle && w.text == en.aiInsights), findsOneWidget);
     });
 
     testWidgets('Custom tab, nothing yet: says reports are shared with the family', (tester) async {

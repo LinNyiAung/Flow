@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, UTC
 
 import httpx
 
+from people_fixture import start_in_usd
 from plan_fixture import mark_trial_claimed_sql, set_plan_sql
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +43,7 @@ for key, a in ACCOUNTS.items():
     db.users.update_one({"email": a["email"]}, {"$set": {"is_verified": True, "language": a["language"]}})
     tokens[key] = c.post("/api/auth/login", json={"email": a["email"], "password": a["password"]}).json()["access_token"]
     a["id"] = db.users.find_one({"email": a["email"]})["_id"]
+    start_in_usd(a["id"])  # the app flows expect dollars on the home screen and in new budgets and goals
     if a["plan"] != "free":
         set_plan_sql(a["id"], a["plan"], datetime.now(UTC) + timedelta(days=200))
         mark_trial_claimed_sql(a["id"])

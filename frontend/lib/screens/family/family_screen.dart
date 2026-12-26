@@ -18,6 +18,7 @@ import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/paused_feature.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// The family (`/family`, from Settings): create one, or see and manage the
@@ -64,9 +65,8 @@ class FamilyScreen extends StatefulWidget {
   State<FamilyScreen> createState() => _FamilyScreenState();
 }
 
-class _FamilyScreenState extends State<FamilyScreen> {
+class _FamilyScreenState extends State<FamilyScreen> with SaveGuard {
   final TextEditingController _name = TextEditingController();
-  bool _creating = false;
 
   @override
   void initState() {
@@ -108,9 +108,12 @@ class _FamilyScreenState extends State<FamilyScreen> {
       );
     }
 
-    return Scaffold(
-      appBar: AppBar(title: AppBarTitle(l.familyTitle)),
-      body: body,
+    return FormGuard(
+      saving: isSaving,
+      child: Scaffold(
+        appBar: AppBar(title: AppBarTitle(l.familyTitle)),
+        body: body,
+      ),
     );
   }
 
@@ -120,7 +123,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final paid = Provider.of<AuthProvider>(context).isPaid;
-    final canCreate = paid && !_creating && _name.text.trim().isNotEmpty;
+    final canCreate = paid && !isSaving && _name.text.trim().isNotEmpty;
     final received = family.myInvites.length;
 
     return ListView(
@@ -160,8 +163,8 @@ class _FamilyScreenState extends State<FamilyScreen> {
                     key: FamilyScreen.createKey,
                     // While paused the button stays tappable so the tap can
                     // show the message (_create asks first).
-                    onPressed: canCreate || _createPaused(context) ? _create : null,
-                    child: _creating
+                    onPressed: canCreate || _createPaused(context) ? () => guardSave(_create) : null,
+                    child: isSaving
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : Text(l.familyCreateButton),
                   ),
@@ -232,10 +235,8 @@ class _FamilyScreenState extends State<FamilyScreen> {
   Future<void> _create() async {
     if (showIfPaused(context, 'family_new')) return;
     final family = Provider.of<FamilyProvider>(context, listen: false);
-    setState(() => _creating = true);
     final error = await family.createFamily(_name.text.trim());
     if (!mounted) return;
-    setState(() => _creating = false);
     if (error == null) {
       _name.clear();
       return;
@@ -685,29 +686,21 @@ class _HandOverSheet extends StatefulWidget {
   State<_HandOverSheet> createState() => _HandOverSheetState();
 }
 
-class _HandOverSheetState extends State<_HandOverSheet> {
+class _HandOverSheetState extends State<_HandOverSheet> with SaveGuard {
   FamilyMember? _to;
-  bool _busy = false;
   String? _error;
 
   Future<void> _confirm(FamilyMember to) async {
     final family = Provider.of<FamilyProvider>(context, listen: false);
-    final navigator = Navigator.of(context);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     final error = await family.transferOwnership(to.id);
     if (!mounted) return;
     if (error == null || family.lastErrorReported) {
-      navigator.pop();
+      closeForm();
       if (error == null) widget.onDone(to.displayName);
       return;
     }
-    setState(() {
-      _busy = false;
-      _error = error;
-    });
+    setState(() => _error = error);
   }
 
   @override
@@ -718,7 +711,9 @@ class _HandOverSheetState extends State<_HandOverSheet> {
     final candidates = family.members.where((m) => m.isAccount && m.isActive && !m.isMe && !m.isOwner).toList();
     final to = _to;
 
-    return Column(
+    return FormGuard(
+      saving: isSaving,
+      child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -749,12 +744,12 @@ class _HandOverSheetState extends State<_HandOverSheet> {
           const SizedBox(height: 20),
           FilledButton(
             key: FamilyScreen.handOverConfirmKey,
-            onPressed: _busy ? null : () => _confirm(to),
+            onPressed: isSaving ? null : () => guardSave(() => _confirm(to)),
             child: Text(l.familyHandOver, textAlign: TextAlign.center),
           ),
           const SizedBox(height: 8),
           TextButton(
-            onPressed: _busy ? null : () => setState(() => _to = null),
+            onPressed: isSaving ? null : () => setState(() => _to = null),
             child: Text(l.dialogCancel),
           ),
         ],
@@ -763,6 +758,7 @@ class _HandOverSheetState extends State<_HandOverSheet> {
           Text(_error!, style: TextStyle(fontSize: 13, color: scheme.error, height: 1.4)),
         ],
       ],
+      ),
     );
   }
 }
@@ -778,9 +774,8 @@ class _DeleteSheet extends StatefulWidget {
   State<_DeleteSheet> createState() => _DeleteSheetState();
 }
 
-class _DeleteSheetState extends State<_DeleteSheet> {
+class _DeleteSheetState extends State<_DeleteSheet> with SaveGuard {
   final TextEditingController _typed = TextEditingController();
-  bool _busy = false;
   String? _error;
 
   @override
@@ -793,32 +788,27 @@ class _DeleteSheetState extends State<_DeleteSheet> {
 
   Future<void> _delete() async {
     final family = Provider.of<FamilyProvider>(context, listen: false);
-    final navigator = Navigator.of(context);
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     final error = await family.deleteFamily(_typed.text.trim());
     if (!mounted) {
       if (error == null) widget.onDeleted();
       return;
     }
     if (error == null || family.lastErrorReported) {
-      navigator.pop();
+      closeForm();
       if (error == null) widget.onDeleted();
       return;
     }
-    setState(() {
-      _busy = false;
-      _error = error;
-    });
+    setState(() => _error = error);
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    return Column(
+    return FormGuard(
+      saving: isSaving,
+      child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -860,16 +850,17 @@ class _DeleteSheetState extends State<_DeleteSheet> {
         const SizedBox(height: 20),
         FilledButton(
           key: FamilyScreen.deleteConfirmKey,
-          style: FilledButton.styleFrom(backgroundColor: scheme.error),
-          onPressed: _matches && !_busy ? _delete : null,
+          style: AppTheme.errorButton(scheme),
+          onPressed: _matches && !isSaving ? () => guardSave(_delete) : null,
           child: Text(l.familyDelete, textAlign: TextAlign.center),
         ),
         const SizedBox(height: 8),
         TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
+          onPressed: isSaving ? null : () => Navigator.pop(context),
           child: Text(l.dialogCancel),
         ),
       ],
+      ),
     );
   }
 }
