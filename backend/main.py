@@ -9,7 +9,7 @@ from typing import Awaitable, Callable, List, Optional
 from fastapi import FastAPI, HTTPException, Request, status, Depends, Query, Path
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DBAPIError
@@ -54,6 +54,7 @@ from sql import families as families_db
 from sql import insights as insights_db
 from ai_chatbot import financial_chatbot, ChatServiceError
 from config import settings
+from security_headers import SECURITY_HEADERS, SecurityHeaders
 
 from transaction_routes import router as transaction_router
 from account_routes import router as account_router
@@ -118,7 +119,9 @@ from tz_utils import as_utc
 from user_zones import book_zone, user_zone
 
 # SafeJSONResponse: a stray NaN/inf in a response body is sanitised instead of a 500.
-app = FastAPI(title="Toe Pwar API", version="1.0.0", default_response_class=SafeJSONResponse)
+# The schema and its pages (/docs, /redoc) are only for development: no openapi_url turns all three off.
+app = FastAPI(title="Toe Pwar API", version="1.0.0", default_response_class=SafeJSONResponse,
+              openapi_url="/openapi.json" if settings.API_DOCS else None)
 
 app.include_router(transaction_router)
 app.include_router(account_router)
@@ -316,9 +319,18 @@ class RejectNulCharacters:
 
 
 app.add_middleware(RejectNulCharacters)
+app.add_middleware(SecurityHeaders)  # last added, so outermost: the answers of the middleware above carry them too
 
 
 # ==================== ERROR HANDLERS ====================
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception):
+    """Starlette's own plain 500, with the security headers: this answer is made outside every middleware. The error
+    is still raised after it, so the server logs the traceback as before."""
+    return PlainTextResponse("Internal Server Error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                             headers=SECURITY_HEADERS)
+
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_exception_handler(request: Request, exc: RequestValidationError):

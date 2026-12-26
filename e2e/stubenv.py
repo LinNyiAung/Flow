@@ -40,6 +40,7 @@ os.environ.update({
     "ADMIN_BOOTSTRAP_PASSWORD": "e2e-root-admin-pass",
     # Local throwaway PostgreSQL.
     "DATABASE_URL": os.environ.get("E2E_PG_URL", "postgresql://flow@127.0.0.1:54329/flow_e2e"),
+    "API_DOCS": os.environ.get("API_DOCS", "1"),  # test_sweep reads the schema; "0" is how the live server runs
     "SECRET_KEY": "e2e-local-secret-not-production",
     "OPENAI_API_KEY": "sk-e2e-stub",
     "GOOGLE_API_KEY": "e2e-stub",
