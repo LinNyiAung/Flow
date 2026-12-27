@@ -2912,20 +2912,25 @@ def _alerts_disk_rule():
 
 
 def _alerts_backup_rule():
-    """backup_late reads the stamp deploy/server/backup.sh writes: silent without one (or with a broken one), a Problem
-    when the last good backup is over 30 hours old, Fixed by the next good one."""
+    """backup_late reads the stamp deploy/server/backup.sh writes: silent without one (or with a broken one) as long
+    as backups were not set up either, a Problem when the last good backup is over 30 hours old, or the set-up when there
+    is none, Fixed by the next good one."""
     import tempfile
     import server_info
     _clear_of_alert_check()
-    saved = server_info.BACKUP_STAMP
+    saved = server_info.BACKUP_STAMP, server_info.BACKUP_SET_UP_STAMP
     began = datetime.now(UTC) - timedelta(seconds=1)
     with tempfile.TemporaryDirectory() as folder:
         stamp = os.path.join(folder, "last-ok")
         server_info.BACKUP_STAMP = stamp
+        server_info.BACKUP_SET_UP_STAMP = os.path.join(folder, "set-up")
 
-        def write(text):
-            with open(stamp, "w", encoding="utf-8") as f:
+        def write(text, path=stamp):
+            with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
+
+        def set_up(hours_ago):
+            write(f"{int((datetime.now(UTC) - timedelta(hours=hours_ago)).timestamp())}\n", server_info.BACKUP_SET_UP_STAMP)
 
         def made(hours_ago):
             write(f"{int((datetime.now(UTC) - timedelta(hours=hours_ago)).timestamp())} 1234 nightly-x.dump.age\n")
@@ -2950,8 +2955,17 @@ def _alerts_backup_rule():
             lines = _tg_with(start, "backup")
             check(fixed.get("resolved") == 1 and len(lines) == 2 and lines[1]["text"].startswith("Fixed: "),
                   "alerts: backup_late is Fixed by the next good backup", str((fixed, lines))[:300])
+            write("half a line")
+            set_up(29)
+            early = _alert_check(rules={"backup_late"})
+            set_up(31)
+            never = _alert_check(rules={"backup_late"})
+            lines = _tg_with(start, "backup")
+            check(early.get("opened") == 0 and never.get("opened") == 1 and "but no good backup is on record." in
+                  lines[-1]["text"], "alerts: backup_late also opens when backups were set up but none ever succeeded",
+                  str((early, never, lines[-1:]))[:300])
         finally:
-            server_info.BACKUP_STAMP = saved
+            server_info.BACKUP_STAMP, server_info.BACKUP_SET_UP_STAMP = saved
             db.sql("DELETE FROM alert_events WHERE rule = 'backup_late' AND opened_at >= %s", began)
 
 

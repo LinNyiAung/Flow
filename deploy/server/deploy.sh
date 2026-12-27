@@ -23,10 +23,12 @@ sudo -u toepwar git -C "$APP" reset --hard --quiet origin/main
 commit=$(sudo -u toepwar git -C "$APP" log -1 --format=%h)
 echo "Deploying $(sudo -u toepwar git -C "$APP" log -1 --oneline)"
 # The installed scripts don't update themselves; say so when git has a newer version
-for pair in deploy.sh:/usr/local/sbin/toepwar-deploy ci-entry.sh:/usr/local/sbin/toepwar-ci-entry; do
+for pair in deploy.sh:/usr/local/sbin/toepwar-deploy ci-entry.sh:/usr/local/sbin/toepwar-ci-entry \
+            backup.sh:/usr/local/sbin/toepwar-backup; do
+  [ "${pair%%:*}" != backup.sh ] || [ -e "${pair#*:}" ] || continue  # backups are set up separately (docs/backups.md)
   # Read as toepwar: root never follows paths inside the checkout
   if ! sudo -u toepwar cat "$APP/deploy/server/${pair%%:*}" | cmp -s - "${pair#*:}"; then
-    echo "::warning::${pair#*:} differs from deploy/server/${pair%%:*} in git. Reinstall it (docs/auto-deploy.md, Step 3)."
+    echo "::warning::${pair#*:} differs from deploy/server/${pair%%:*} in git. Reinstall it (docs/auto-deploy.md, Step 3; the backup script: docs/backups.md, Step 2)."
   fi
 done
 

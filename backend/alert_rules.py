@@ -195,11 +195,13 @@ async def _disk_low(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
 
 async def _backup_late(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
     last = server_info.last_backup()
-    if last is None:  # not set up here (docs/backups.md)
+    since = last or server_info.backups_set_up()
+    if since is None:  # not set up here (docs/backups.md)
         return Evaluation([])
-    if now - last > BACKUP_LATE:
-        return Evaluation([Finding("backup_late", "backup", "Nightly backup",
-                                   f"The last good backup outside the server is from {yangon_time(last)}.")], {"backup"})
+    if now - since > BACKUP_LATE:
+        detail = (f"The last good backup outside the server is from {yangon_time(last)}." if last else
+                  f"Backups were set up on {yangon_time(since)}, but no good backup is on record.")
+        return Evaluation([Finding("backup_late", "backup", "Nightly backup", detail)], {"backup"})
     return Evaluation([], {"backup"})
 
 

@@ -134,12 +134,23 @@ def disk() -> Optional[dict]:
 
 # Written by deploy/server/backup.sh after a copy is on Google Drive and was compared with ours: "<unix time> <bytes> <name>"
 BACKUP_STAMP = "/var/lib/toepwar-backup/last-ok"
+# Written by its setup, before the first backup: "<unix time>"
+BACKUP_SET_UP_STAMP = "/var/lib/toepwar-backup/set-up"
 
 
 def last_backup() -> Optional[datetime]:
     """When the last good off-server backup was made (UTC); None when none was ever made here or it can't be read."""
+    return _stamp(BACKUP_STAMP)
+
+
+def backups_set_up() -> Optional[datetime]:
+    """When the off-server backups were set up (UTC); None when they were not."""
+    return _stamp(BACKUP_SET_UP_STAMP)
+
+
+def _stamp(path: str) -> Optional[datetime]:
     try:
-        with open(BACKUP_STAMP, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return datetime.fromtimestamp(int(f.read().split()[0]), timezone.utc)
     except (OSError, ValueError, IndexError, OverflowError):
         return None
