@@ -56,6 +56,8 @@ List<String> _addresses({String lang = 'en'}) => [
       '/api/budgets?active_only=true',
       '/api/chat/history?limit=50',
       '/api/accounts',
+      '/api/categories/inflow',
+      '/api/categories/outflow',
     ];
 
 const _name = 'အေးအေး';
@@ -68,6 +70,9 @@ late double _held;
 
 /// The answer to `/api/opening`; null: as agreed.
 late FutureOr<http.Response> Function()? _opening;
+
+/// The answer to the renewal of the sign-in; null: the token `renewed`.
+late FutureOr<http.Response> Function()? _renewal;
 
 /// The answer to `/api/auth/me` itself; null: the person.
 late FutureOr<http.Response> Function()? _me;
@@ -140,6 +145,14 @@ Future<http.Response> _serve(http.Request request) async {
   _seen.add('${request.method} ${url.path}${url.hasQuery ? '?${url.query}' : ''}');
   _seenTokens.add(request.headers['Authorization']);
   if (url.path == '/api/opening') return await _opening?.call() ?? _agreed(url);
+  if (url.path == '/api/auth/renew-session') return await _renewal?.call() ?? _json(_bodyOf(url));
+  if (url.path == '/api/auth/login') {
+    return _json({
+      'access_token': 'bs-token',
+      'token_type': 'bearer',
+      'user': {..._bodyOf(Uri.parse('/api/auth/me')) as Map, 'id': 'u2', 'email': 'b@example.com'},
+    });
+  }
   if (url.path == '/api/auth/me') return await _me?.call() ?? _json(_bodyOf(url));
   if (request.method == 'POST' && url.path == '/api/transactions') return _json(_entry('new', 700));
   return _json(_bodyOf(url));
@@ -179,6 +192,7 @@ void main() {
     _held = 5000;
     _opening = null;
     _me = null;
+    _renewal = null;
     _leftOut = {};
     ApiService.httpClientOverride = MockClient(_serve);
   });
@@ -219,6 +233,8 @@ void main() {
       ApiService.getBudgets(activeOnly: true),
       ApiService.getChatHistory(limit: 50),
       ApiService.getAccounts(),
+      ApiService.getCategories(TransactionType.inflow),
+      ApiService.getCategories(TransactionType.outflow),
     ]);
     expect(money.balance!.balance, 5000);
     expect(money.transactions.single.description, _note);
@@ -354,7 +370,7 @@ void main() {
       await open();
       await save();
       await askAll();
-      expect(_asked, hasLength(12));
+      expect(_asked, hasLength(14));
     });
 
     test('when a chat message is sent, which goes its own way', () async {
@@ -386,17 +402,6 @@ void main() {
       (await SharedPreferences.getInstance()).setString('access_token', 't');
       await ApiService.getAccounts();
       expect(_count('GET /api/accounts'), 1);
-    });
-
-    test('when the sign-in is renewed', () async {
-      SharedPreferences.setMockInitialValues(
-          {'access_token': _tokenIssuedAt(DateTime.now().subtract(const Duration(days: 2)))});
-      await open();
-      await pumpEventQueue();
-      expect(await ApiService.getToken(), 'renewed');
-      await ApiService.getAccounts();
-      expect(_count('GET /api/accounts'), 1);
-      expect(_seenTokens.last, 'Bearer renewed');
     });
 
     test('when the opening answer comes after the sign-out', () async {
@@ -431,6 +436,111 @@ void main() {
     });
   });
 
+  group('a sign-in older than a day is renewed:', () {
+    const renewalRequest = 'POST /api/auth/renew-session';
+    late String old;
+
+    setUp(() {
+      old = _tokenIssuedAt(DateTime.now().subtract(const Duration(days: 2)));
+      SharedPreferences.setMockInitialValues({'access_token': old});
+    });
+
+    test('the new token gets all that the old one brought', () async {
+      await open();
+      await pumpEventQueue();
+      expect(await ApiService.getToken(), 'renewed');
+      await askAll();
+      expect(_seen, [_openingRequest, renewalRequest]);
+      expect(_seenTokens, everyElement('Bearer $old'));
+      // Each of them once, as ever.
+      await ApiService.getAccounts();
+      expect(_count('GET /api/accounts'), 1);
+      expect(_seenTokens.last, 'Bearer renewed');
+    });
+
+    test('while that is on its way the old one gets them', () async {
+      final late = Completer<http.Response>();
+      _renewal = () => late.future;
+      await open();
+      await pumpEventQueue();
+      await ApiService.getAccounts();
+      late.complete(_json({'access_token': 'renewed', 'token_type': 'bearer'}));
+      await pumpEventQueue();
+      expect(await ApiService.getToken(), 'renewed');
+      await ApiService.getFamily();
+      expect(_seen, [_openingRequest, renewalRequest]);
+    });
+
+    test('a renewal that fails leaves them to the old token', () async {
+      _renewal = () => http.Response('oops', 500);
+      await open();
+      await pumpEventQueue();
+      expect(await ApiService.getToken(), old);
+      await askAll();
+      expect(_seen, [_openingRequest, renewalRequest]);
+    });
+
+    test('a sign-out meanwhile leaves nothing, to neither token', () async {
+      final late = Completer<http.Response>();
+      _renewal = () => late.future;
+      final auth = await open();
+      await pumpEventQueue();
+      expect(_seen, [_openingRequest, renewalRequest]);
+      await auth.logout();
+      late.complete(_json({'access_token': 'renewed', 'token_type': 'bearer'}));
+      await pumpEventQueue();
+      expect(await ApiService.getToken(), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      for (final token in [old, 'renewed']) {
+        await prefs.setString('access_token', token);
+        await ApiService.getAccounts();
+      }
+      expect(_count('GET /api/accounts'), 2);
+    });
+
+    test('another person who signs in right after it gets nothing of them', () async {
+      final auth = await open();
+      await pumpEventQueue();
+      expect(await ApiService.getToken(), 'renewed');
+      expect(await auth.login(email: 'b@example.com', password: 'pw'), isTrue);
+      expect(auth.user!.id, 'u2');
+      _seen.clear();
+      _seenTokens.clear();
+      await askAll();
+      expect(_asked, hasLength(14));
+      expect(_seenTokens, everyElement('Bearer bs-token'));
+    });
+
+    test('answers of another sign-in do not go over', () async {
+      await ApiService.askOpening();
+      await (await SharedPreferences.getInstance()).setString('access_token', 'other');
+      expect(await ApiService.replaceTokenIfMatches('other', 'renewed'), isTrue);
+      await ApiService.getAccounts();
+      expect(_count('GET /api/accounts'), 1);
+    });
+
+    test('an opening still on its way then is not kept', () async {
+      final late = Completer<http.Response>();
+      _opening = () => late.future;
+      final opening = ApiService.askOpening();
+      await pumpEventQueue();
+      expect(await ApiService.replaceTokenIfMatches(old, 'renewed'), isTrue);
+      late.complete(_agreed(Uri.parse('/api/opening?lang=en')));
+      await opening;
+      await ApiService.getAccounts();
+      expect(_count('GET /api/accounts'), 1);
+      expect(_seenTokens.last, 'Bearer renewed');
+    });
+
+    test('a new password still drops them', () async {
+      await open();
+      await pumpEventQueue();
+      await ApiService.changePassword(currentPassword: 'a', newPassword: 'b', confirmPassword: 'b');
+      await ApiService.getAccounts();
+      expect(_count('GET /api/accounts'), 1);
+    });
+  });
+
   group('without the agreed answer the app goes on as before:', () {
     final answers = <String, http.Response Function()>{
       'an older server (404)': () => _json({'detail': 'Not Found'}, 404),
@@ -453,7 +563,7 @@ void main() {
         expect(auth.user!.name, _name);
         await askAll();
         expect(_count(_openingRequest), 1);
-        expect(_asked, hasLength(13));
+        expect(_asked, hasLength(15));
       });
     });
 
@@ -565,18 +675,14 @@ void main() {
     }
 
     /// Asked for all the same: the first look at the maintenance switch, which
-    /// doesn't wait for the sign-in, and Home's category icons.
-    const beside = [
-      'GET /api/app/config?lang=en',
-      'GET /api/categories/inflow',
-      'GET /api/categories/outflow',
-    ];
+    /// doesn't wait for the sign-in.
+    const early = 'GET /api/app/config?lang=en';
 
     testWidgets('opens on Home with one request for all that the opening brings', (tester) async {
       await start(tester);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.text('Ks5,000'), findsWidgets);
-      expect(_seen, unorderedEquals([...beside, _openingRequest]));
+      expect(_seen, unorderedEquals([early, _openingRequest]));
     });
 
     testWidgets('on a phone too, with its version check and its pushes', (tester) async {
@@ -588,8 +694,26 @@ void main() {
       expect(
           _seen,
           unorderedEquals([
-            ...beside,
+            early,
             _openingRequest,
+            'POST /api/app/check-version',
+            'POST /api/auth/update-fcm-token',
+          ]));
+    });
+
+    testWidgets('and with a sign-in older than a day', (tester) async {
+      PlatformInfo.isWeb = false;
+      FCMService().setTokenForTest('push-1');
+      SharedPreferences.setMockInitialValues(
+          {'access_token': _tokenIssuedAt(DateTime.now().subtract(const Duration(days: 2)))});
+      await start(tester);
+      expect(find.text('Ks5,000'), findsWidgets);
+      expect(
+          _seen,
+          unorderedEquals([
+            early,
+            _openingRequest,
+            'POST /api/auth/renew-session',
             'POST /api/app/check-version',
             'POST /api/auth/update-fcm-token',
           ]));
@@ -618,7 +742,7 @@ void main() {
       await start(tester);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.text('Ks5,000'), findsWidgets);
-      expect(_asked.toSet(), hasLength(13));
+      expect(_asked.toSet(), hasLength(15));
     });
 
     testWidgets('a suspended account sees its screen', (tester) async {

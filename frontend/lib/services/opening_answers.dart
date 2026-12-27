@@ -16,13 +16,15 @@ class OpeningAnswers {
 
   /// The calls the app makes by itself while it opens: they change nothing in
   /// the answers, so these stay. `update-fcm-token` registers this phone for
-  /// the pushes, `fcm-token` ends an earlier registration.
+  /// the pushes, `fcm-token` ends an earlier registration. After `renew-session`
+  /// the answers go over to the new token ([renewed]).
   static const Set<String> _startUpCalls = {
     '/api/auth/fcm-token',
     '/api/auth/update-fcm-token',
     '/api/app/check-version',
     '/api/auth/language',
     '/api/auth/welcome-done',
+    '/api/auth/renew-session',
   };
 
   /// The clock; tests replace it. Not a [Stopwatch], which may stand still
@@ -50,6 +52,18 @@ class OpeningAnswers {
   void drop() {
     _generation++;
     _parts = {};
+  }
+
+  /// The sign-in of [from] was renewed and is [to] from now on (both as in the
+  /// `Authorization` header): the same person's, so the answers brought for
+  /// [from] serve on. Any others are forgotten, and one still on its way with
+  /// them.
+  void renewed(String from, String to) {
+    if (_parts.isNotEmpty && _authorization == from) {
+      _authorization = to;
+    } else {
+      drop();
+    }
   }
 
   /// [drop], if [request] can change data on the server.

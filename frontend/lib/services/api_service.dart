@@ -721,7 +721,8 @@ class ApiService {
     }
   }
 
-  /// Stores [replacement] only if the stored token is still [expected] and
+  /// Stores [replacement], the renewed token of the same person, only if the
+  /// stored token is still [expected] and
   /// [cancelled] (when given) is false. Both are checked in the same
   /// synchronous step as the write, so a logout or sign-in that starts
   /// before it always wins. Returns whether the token was stored.
@@ -733,7 +734,7 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString('access_token') != expected) return false;
     if (cancelled != null && cancelled()) return false;
-    _opening.drop();
+    _opening.renewed('Bearer $expected', 'Bearer $replacement');
     // setString updates the cache before it returns its future.
     await prefs.setString('access_token', replacement);
     return true;
