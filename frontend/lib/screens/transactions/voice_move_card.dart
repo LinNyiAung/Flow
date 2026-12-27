@@ -8,6 +8,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/entries_save.dart';
 import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 
@@ -78,6 +79,7 @@ class VoiceMoveCard extends StatelessWidget {
     required this.onFrom,
     required this.onTo,
     required this.onDate,
+    this.isMarked = false,
   });
 
   static Key cardKey(int index) => ValueKey('voice-move-$index');
@@ -96,6 +98,9 @@ class VoiceMoveCard extends StatelessWidget {
   final ValueChanged<String> onFrom;
   final ValueChanged<String> onTo;
   final VoidCallback onDate;
+
+  /// It may be saved already.
+  final bool isMarked;
 
   Future<void> _pick(BuildContext context, List<Account> choices, String? current, ValueChanged<String> onPicked) async {
     final picked = await showModalBottomSheet<String>(
@@ -192,6 +197,7 @@ class VoiceMoveCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (isMarked) const SentBeforeNote(),
             Row(
               children: [
                 Container(

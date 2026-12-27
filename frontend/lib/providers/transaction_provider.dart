@@ -228,9 +228,11 @@ class TransactionProvider with ChangeNotifier {
   }
 }
 
-  /// Stores several entries at once: all of them, or none.
+  /// Stores several entries, and [moves] between the person's own accounts, at
+  /// once: all of them, or none.
   Future<bool> createTransactions(
     List<ExtractedTransactionData> entries, {
+    List<ExtractedTransactionData> moves = const [],
     BuildContext? context,
     BookMode? bookOverride,
     String? saveKey,
@@ -238,12 +240,14 @@ class TransactionProvider with ChangeNotifier {
       _storeTogether(
         (book) async => (await ApiService.batchCreateTransactions(
           transactions: entries,
+          moves: moves,
           bookOverride: book,
           saveKey: saveKey,
         ))
             .transactions,
         context: context,
         bookOverride: bookOverride,
+        readsList: moves.isNotEmpty,
       );
 
   /// Splits a stored entry into [parts] (see [ApiService.splitTransaction]).
@@ -261,11 +265,13 @@ class TransactionProvider with ChangeNotifier {
       );
 
   /// Sends several entries in one request ([send] gets the book when it is not
-  /// the app's), and takes them into the list.
+  /// the app's), and takes them into the list. [readsList]: the answer does not
+  /// hold all that is new in it (the two sides of a move).
   Future<bool> _storeTogether(
     Future<List<Transaction>> Function(BookMode? book) send, {
     BuildContext? context,
     BookMode? bookOverride,
+    bool readsList = false,
   }) async {
     _setLoading(true);
     _setWriteError(null);
@@ -277,7 +283,7 @@ class TransactionProvider with ChangeNotifier {
       if (gen != _generation) return true;
       if (!otherBook) stored.forEach(_place);
       if (context != null && context.mounted) _refreshAiData(context);
-      await Future.wait([fetchBalance(), fetchWeekSpending()]);
+      await Future.wait([if (readsList) fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
       _setLoading(false);
       return true;
     } catch (e) {

@@ -2,6 +2,7 @@ import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/widgets/added_entries.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/models/recurring_transaction.dart';
@@ -12,6 +13,7 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
+import 'package:frontend/widgets/entries_save.dart';
 import 'package:frontend/widgets/entry_form_parts.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -31,8 +33,6 @@ import 'package:intl/intl.dart'; // Import for date formatting
 import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
 import '../../services/api_service.dart';
-import '../../providers/transaction_provider.dart';
-import 'several_entries_screen.dart';
 import 'split_entry_screen.dart';
 import 'voice_input_screen.dart';
 import 'image_input_screen.dart';
@@ -67,9 +67,14 @@ double estimatedEntryHeaderHeight(TextScaler textScaler, {bool withBookChip = fa
   return fixed + text * 1.3 + chip + account;
 }
 
+/// Estimated height of the amount and its label alone, the last part of that
+/// header. ≈100 dp at scale 1.0.
+double _estimatedAmountHeight(TextScaler textScaler) => 28 + (textScaler.scale(13) + textScaler.scale(42)) * 1.3;
+
 /// Minimum body height for pinning the type toggle + amount above the
 /// scrolling area: header + full keypad + breathing room (≈460 dp at text
-/// scale 1.0; larger text needs more room, else everything scrolls).
+/// scale 1.0; larger text needs more room). With less room only the amount
+/// stays in sight, or everything scrolls.
 @visibleForTesting
 double pinnedHeaderMinHeight(TextScaler textScaler, {bool withBookChip = false, bool withAccountField = false}) =>
     estimatedEntryHeaderHeight(textScaler, withBookChip: withBookChip, withAccountField: withAccountField) +
@@ -89,13 +94,19 @@ extension FirstWhereOrNullExtension<E> on Iterable<E> {
 }
 
 class AddTransactionScreen extends StatefulWidget {
-  const AddTransactionScreen({super.key, this.categoriesLoader, this.draft, this.draftBook});
+  const AddTransactionScreen({
+    super.key,
+    this.categoriesLoader,
+    this.draft,
+    this.draftBook,
+    this.forReview = false,
+  });
 
   /// The "Adding to: Personal / (family name)" chip (members of a family only).
   static const Key bookChipKey = ValueKey('add-book-chip');
 
-  /// "Add several entries", with what is in the form as the first one.
-  static const Key severalKey = ValueKey('add-several');
+  /// Empties the form when other entries were added.
+  static const Key clearKey = ValueKey('add-clear');
 
   /// "Split" among the quick categories.
   static const Key splitKey = ValueKey('add-split');
@@ -108,18 +119,22 @@ class AddTransactionScreen extends StatefulWidget {
   /// to correct before its review screen saves it. Every field starts from
   /// it; Save checks as usual, then pops the corrected
   /// [ExtractedTransactionData] (nothing is created here). Close pops null.
-  /// No repeat, no voice / scan, and the book chip doesn't switch the book.
+  /// No repeat, no voice / scan, no other entries, and the book chip doesn't
+  /// switch the book.
   final ExtractedTransactionData? draft;
 
   /// Draft mode: the book the review screen was opened for; null: the app's
   /// current book.
   final BookMode? draftBook;
 
+  /// Draft mode for an entry typed on a review screen: the form starts empty.
+  final bool forReview;
+
   @override
   _AddTransactionScreenState createState() => _AddTransactionScreenState();
 }
 
-class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGuard {
+class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGuard, EntriesSave {
   final _descriptionController = TextEditingController();
 
   TransactionType _selectedType = TransactionType.outflow; // Default to outflow (expense)
@@ -130,7 +145,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// that sends no ids (then the names go alone).
   String? _selectedCategoryId;
   List<Category> _categories = []; // List to hold fetched categories
+  TransactionType? _categoriesType; // The type they are for
   bool _isLoadingCategories = false;
+  int _categoryRequest = 0; // An older answer must not replace a newer one
   DateTime _selectedDate = DateTime.now(); // Default date is today
 
   // This screen's own save error. TransactionProvider.isLoading / error are
@@ -159,19 +176,37 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   final GlobalKey _keypadAnchorKey = GlobalKey();
   final GlobalKey _keypadFirstRowKey = GlobalKey();
 
-  /// Whether the type toggle + amount are pinned above the scroll area
-  /// (decided per layout from the available height).
-  bool _headerPinned = false;
+  /// Whether the amount stays in sight above what scrolls (decided per layout
+  /// from the available height).
+  bool _amountPinned = false;
   bool _initialCategoriesLoaded = false;
 
-  bool get _isDraft => widget.draft != null;
+  /// The entries that "Add another entry" took from the form. They are saved
+  /// with the one in it, and may differ in everything but the book.
+  final List<HeldEntry> _added = [];
 
-  /// Whether closing the form would lose something: an amount, a category or a
-  /// note; for a draft, anything that differs from what was read.
+  /// What the entry in the form was when it was last sent, or taken back from
+  /// [_added] to correct it; null: a new one.
+  HeldEntry? _inForm;
+
+  @override
+  Iterable<HeldEntry> get heldEntries => [..._added, if (_formIsUsed && _inForm != null) _inForm!];
+
+  bool get _isDraft => widget.forReview || widget.draft != null;
+
+  /// The currency that the entry in the form came with.
+  Currency? get _ownCurrency => widget.draft?.currency ?? _inForm?.data.currency;
+
+  /// An amount, a category or a note is in the form.
+  bool get _formIsUsed =>
+      _amountText.isNotEmpty || _selectedMainCategory != null || _descriptionController.text.trim().isNotEmpty;
+
+  /// Whether closing the form would lose something: [_formIsUsed], or entries
+  /// that were added; for a draft, anything that differs from what was read.
   bool get _hasChanges {
     final note = _descriptionController.text.trim();
     final draft = widget.draft;
-    if (draft == null) return _amountText.isNotEmpty || _selectedMainCategory != null || note.isNotEmpty;
+    if (draft == null) return _formIsUsed || _added.isNotEmpty;
     final readAmount = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
     return _amountText != readAmount ||
         _selectedType != draft.type ||
@@ -202,7 +237,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // A draft keeps the currency it was read in.
-      if (!_isDraft) {
+      if (widget.draft == null) {
         setState(() {
           _selectedCurrency = CurrencyDirectory.startingCurrency(bookCurrency(context, listen: false));
         });
@@ -217,25 +252,25 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     _loadCategories(); // Load categories when the screen initializes
   }
 
-  // Load categories from the API based on the selected transaction type
-  Future<void> _loadCategories() async {
+  /// Whether [_categories] are those of the selected type: after a switch the
+  /// other type's stay in sight until the new ones are there, but can't be
+  /// picked.
+  bool get _categoriesFit => _categoriesType == _selectedType;
+
+  /// Loads the categories of the selected type; false when that failed.
+  Future<bool> _loadCategories() async {
+    final request = ++_categoryRequest;
+    final type = _selectedType;
     setState(() {
       _isLoadingCategories = true; // Show loading indicator
     });
 
     try {
-      final categories = await (widget.categoriesLoader ?? ApiService.getCategories)(_selectedType);
-      if (!mounted) return;
-      // A draft keeps its own category on the first load (type unchanged).
-      final keepDraftCategory = !_initialCategoriesLoaded && widget.draft?.type == _selectedType;
+      final categories = await (widget.categoriesLoader ?? ApiService.getCategories)(type);
+      if (!mounted || request != _categoryRequest) return false;
       setState(() {
         _categories = categories;
-        // Reset selected categories when type changes or categories load to ensure validity
-        if (!keepDraftCategory) {
-          _selectedMainCategory = null;
-          _selectedSubCategory = null;
-          _selectedCategoryId = null;
-        }
+        _categoriesType = type;
         _isLoadingCategories = false;
       });
       if (!_initialCategoriesLoaded) {
@@ -245,12 +280,15 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           if (mounted) _revealFirstKeypadRow();
         });
       }
+      return true;
     } catch (e) {
       debugPrint("Error loading categories: $e");
-      if (!mounted) return;
+      if (!mounted || request != _categoryRequest) return false;
       setState(() {
         _isLoadingCategories = false;
+        if (!_categoriesFit) _categories = const [];
       });
+      return false;
     }
   }
 
@@ -375,27 +413,190 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     _goOnAfter(result);
   }
 
-  /// Whether the entry can become several: not a draft (it is one of a list
-  /// already), not one that repeats, and not in a read-only family.
+  /// Whether there can be other entries beside this one: not for a draft (it
+  /// is one of a list already) or one that repeats, and not in a read-only
+  /// family.
   bool _canBecomeSeveral() =>
       !_isDraft && _recurrence?.enabled != true && !(_entryInFamilyBook() && (_familyOrNull()?.readOnly ?? false));
 
-  /// What is in the form, for a screen that goes on with it.
+  /// The accounts, to name one; null while they are not read.
+  AccountProvider? _accountsOrNull({bool listen = true}) {
+    final accounts = Provider.of<AccountProvider?>(context, listen: listen);
+    return accounts != null && accounts.loaded ? accounts : null;
+  }
+
+  /// The account of the entry in the form, as the page shows it: the wallet
+  /// beside other entries of the family. Null: the default, not known yet.
+  String? _shownAccount() {
+    final toFamily = _familyOrNull(listen: false) != null && _targetBook(listen: false) == BookMode.family;
+    if (toFamily && _added.isNotEmpty) return familyWalletId;
+    final accounts = _accountsOrNull(listen: false);
+    if (accounts == null) return _accountId;
+    return AccountPickerField.resolve(
+          accounts,
+          currency: _selectedCurrency,
+          isFamilyBook: toFamily,
+          selectedId: _accountId,
+          isIncome: _selectedType == TransactionType.inflow,
+        ) ??
+        _accountId;
+  }
+
+  /// What is wrong with the entry in the form; null: it can be saved.
+  String? _formProblem() {
+    final localizations = AppLocalizations.of(context);
+    if (_amountText.isEmpty) return localizations.validationAmountRequired;
+    final amount = _parsedAmount();
+    if (amount == null) return localizations.validationAmountInvalid;
+    if (amount <= 0) return localizations.validationAmountPositive;
+    if (_selectedMainCategory == null) return localizations.validationMainCategoryRequired;
+    if (_selectedSubCategory == null) return localizations.validationSubCategoryRequired;
+    // A read-only family takes no new entries (the server would refuse).
+    if (_targetBook(listen: false) == BookMode.family && (_familyOrNull(listen: false)?.readOnly ?? false)) {
+      return localizations.familyReadOnlyBanner;
+    }
+    return null;
+  }
+
+  /// The entry in the form, which has no [_formProblem].
+  ExtractedTransactionData _formData() {
+    final note = _descriptionController.text.trim();
+    final toFamily = _targetBook(listen: false) == BookMode.family && _familyOrNull(listen: false) != null;
+    return ExtractedTransactionData(
+      type: _selectedType,
+      mainCategory: _selectedMainCategory!,
+      subCategory: _selectedSubCategory!,
+      categoryId: _selectedCategoryId,
+      date: _selectedDate,
+      description: note.isEmpty ? null : note,
+      amount: _parsedAmount()!,
+      currency: _selectedCurrency,
+      // Checked by a person, so never left unticked as "unsure".
+      confidence: 1.0,
+      forWhom: toFamily ? _forWhom : null,
+      accountId: _accountId,
+    );
+  }
+
+  /// The entry in the form as one of several.
+  HeldEntry _takeFromForm() {
+    final entry = _inForm ?? HeldEntry(_formData());
+    final pick = _chosenCategory();
+    entry.data = _formData().copyWith(accountId: _shownAccount());
+    // The categories of its type may not be loaded again yet.
+    if (!(entry.category?.isSame(pick) ?? false)) entry.category = pick;
+    return entry;
+  }
+
+  /// Empties the form for the next entry: type, date, currency, account and
+  /// for whom stay.
+  void _clearForm() {
+    _inForm = null;
+    _amountText = '';
+    _selectedMainCategory = null;
+    _selectedSubCategory = null;
+    _selectedCategoryId = null;
+    _descriptionController.clear();
+    _saveError = null;
+  }
+
+  void _addAnother() {
+    if (isSaving) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    final problem = _formProblem();
+    if (problem != null) return _showError(problem);
+    // The form holds one of them too.
+    if (_added.length + 1 >= maxEntriesAtOnce) {
+      return _showError(AppLocalizations.of(context).severalFull(maxEntriesAtOnce));
+    }
+    setState(() {
+      _flippedBook = _targetBook(listen: false); // all go to one book, also when the app's changes
+      _added.add(_takeFromForm());
+      _clearForm();
+    });
+  }
+
+  /// Takes [entry] back into the form. What is in the form takes its place, or
+  /// if that is not complete, it stays and this answers what is missing.
+  String? _correct(HeldEntry entry) {
+    final index = _added.indexOf(entry);
+    if (index < 0) return null;
+    final problem = _formIsUsed ? _formProblem() : null;
+    if (problem != null) return AppLocalizations.of(context).finishEntryFirst(problem);
+    setState(() {
+      if (_formIsUsed) {
+        _added[index] = _takeFromForm();
+      } else {
+        _added.removeAt(index);
+      }
+      _clearForm();
+      final data = entry.data;
+      _inForm = entry;
+      _selectedType = data.type;
+      _selectedMainCategory = data.mainCategory;
+      _selectedSubCategory = data.subCategory;
+      _selectedCategoryId = data.categoryId;
+      _selectedDate = data.date;
+      _descriptionController.text = data.description ?? '';
+      _selectedCurrency = data.currency;
+      _amountText = _formatReadAmount(data.amount, data.currency);
+      _forWhom = data.forWhom ?? const [];
+      _accountId = data.accountId;
+    });
+    // Also when the other type's are still on their way.
+    if (!_categoriesFit || _isLoadingCategories) _loadCategories();
+    return null;
+  }
+
+  /// The total of the entries that were added.
+  String _addedTotal() => voiceSelectedTotal([for (final entry in _added) entry.data]);
+
+  void _openAdded() {
+    if (isSaving) return;
+    final localizations = AppLocalizations.of(context);
+    final toFamily = _familyOrNull(listen: false) != null && _targetBook(listen: false) == BookMode.family;
+    showAppBottomSheet<void>(
+      context: context,
+      builder: (_) => AddedEntriesSheet(
+        entries: _added,
+        total: _addedTotal,
+        isMarked: isMarked,
+        accountOf: (entry) {
+          final several = _added.length > 1 || _formIsUsed;
+          if (toFamily && several) return localizations.accountFamilyWallet;
+          final accounts = _accountsOrNull(listen: false);
+          if (accounts == null) return null;
+          final data = entry.data;
+          final id = AccountPickerField.resolve(
+            accounts,
+            currency: data.currency,
+            isFamilyBook: toFamily,
+            selectedId: data.accountId,
+            isIncome: data.type == TransactionType.inflow,
+          );
+          if (id == familyWalletId) return localizations.accountFamilyWallet;
+          return id == null ? null : accounts.byId(id)?.name;
+        },
+        onCorrect: _correct,
+        onRemove: (entry) => setState(() => _added.remove(entry)),
+      ),
+    );
+  }
+
+  /// What is in the form beside the amount, for Split.
   EntryStart _asStart() => EntryStart(
         type: _selectedType,
         date: _selectedDate,
         currency: _selectedCurrency,
         accountId: _accountId,
         forWhom: _forWhom,
-        amount: _amountText.endsWith('.') ? _amountText.substring(0, _amountText.length - 1) : _amountText,
         category: _chosenCategory(),
         note: _descriptionController.text.trim(),
         tries: tries,
-        mayBeStored: mayBeStored,
       );
 
-  /// Several entries or Split closed. One that was left after a try without an
-  /// answer leaves this form open; it says so when it is left itself.
+  /// A page that was opened from here closed. One that was left after a try
+  /// without an answer leaves this form open; it says so when it is left itself.
   void _goOnAfter(Object? result) {
     if (result == true) {
       closeForm(true);
@@ -404,25 +605,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     }
   }
 
-  Future<void> _goSeveral() async {
-    if (isSaving) return;
-    final result = await Navigator.push<Object?>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => SeveralEntriesScreen(
-          start: _asStart(),
-          book: _targetBook(listen: false),
-          categoriesLoader: widget.categoriesLoader,
-        ),
-      ),
-    );
-    _goOnAfter(result);
-  }
-
-  /// Whether it can be split: not a family bill paid from an own account (the
-  /// parts would be paid from the family wallet).
+  /// Whether it can be split: not beside other entries, and not a family bill
+  /// paid from an own account (the parts would be paid from the family wallet).
   bool _canSplit() {
-    if (!_canBecomeSeveral()) return false;
+    if (!_canBecomeSeveral() || _added.isNotEmpty) return false;
     final accounts = Provider.of<AccountProvider?>(context);
     if (accounts == null || !_entryInFamilyBook()) return true;
     return AccountPickerField.resolve(
@@ -453,6 +639,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         ),
       ),
     );
+    if (result == maybeStoredResult) noteSentElsewhere();
     _goOnAfter(result);
   }
 
@@ -563,10 +750,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// in view — never scroll the whole keypad up past the amount.
   void _revealFirstKeypadRow() => _revealAtBottom(_keypadFirstRowKey);
 
-  /// Amount tapped: with the header pinned the amount can't scroll away, so
-  /// reveal the whole keypad; otherwise only its first row.
+  /// Amount tapped: when it can't scroll away, reveal the whole keypad;
+  /// otherwise only its first row.
   void _scrollKeypadIntoView() =>
-      _revealAtBottom(_headerPinned ? _keypadAnchorKey : _keypadFirstRowKey);
+      _revealAtBottom(_amountPinned ? _keypadAnchorKey : _keypadFirstRowKey);
 
   Future<void> _editNote() async {
     final note = await showNoteDialog(context, _descriptionController.text);
@@ -574,9 +761,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   }
 
   Future<void> _openCategorySheet() async {
+    // Not read at the first try.
+    if (!_categoriesFit && !_isLoadingCategories) await _loadCategories();
+    if (!mounted) return;
     final pick = await showCategorySheet(
       context,
-      categories: _categories,
+      categories: _categoriesFit ? _categories : const [],
       loading: _isLoadingCategories,
       chosen: _chosenCategory(),
     );
@@ -643,14 +833,15 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           builder: (context, constraints) {
             if (constraints.maxWidth < AppBarTitle.minWidth) return const SizedBox.shrink();
             return AppBarTitle(
-              _isDraft ? localizations.editTransactionTitle : localizations.addTransactionTitle,
+              widget.draft != null ? localizations.editTransactionTitle : localizations.addTransactionTitle,
               style: const TextStyle(fontSize: 18),
             );
           },
         ),
         actions: [
-          // A draft already is Ko Toe Pwar's read: no second one from here.
-          if (!_isDraft) ...[
+          // A draft already is Ko Toe Pwar's read: no second one from here. And
+          // voice and scan save what they read by themselves, not with others.
+          if (!_isDraft && _added.isEmpty) ...[
             _appBarTonalIcon(icon: Icons.mic_rounded, tooltip: localizations.speakItTooltip, onTap: _goVoice, pausedKey: 'voice'),
             const SizedBox(width: 6),
             _appBarTonalIcon(icon: Icons.document_scanner_rounded, tooltip: localizations.scanReceipt, onTap: _goScan, pausedKey: 'receipts'),
@@ -662,31 +853,69 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       // handle the keyboard themselves); not resizing keeps the pinned/
       // scrolling layout below stable while a dialog's keyboard is open.
       resizeToAvoidBottomInset: false,
+      bottomNavigationBar: _added.isEmpty && !_canBecomeSeveral()
+          ? null
+          : AddedEntriesBar(
+              count: _added.length,
+              total: _addedTotal(),
+              marked: _added.any(isMarked),
+              onAdd: _canBecomeSeveral() ? _addAnother : null,
+              onOpen: _openAdded,
+            ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final header = _buildEntryHeader(localizations, scheme, typeInk);
+            final header = _buildEntryHeader(localizations, scheme);
+            final amount = _buildAmount(localizations, scheme, typeInk);
             final details = _buildEntryDetails(localizations, scheme);
             // Pin type toggle + currency + amount above the scroll area when
-            // there's room for them plus the keypad (e.g. 360×640 phones:
-            // ~512 dp body, ~190 dp header, 232 dp keypad), so the amount
-            // stays visible while typing on any keypad row. The header grows
-            // with the text scale, so the threshold does too (otherwise the
-            // scroll area could end up smaller than the keypad).
-            _headerPinned = constraints.maxHeight >=
-                pinnedHeaderMinHeight(MediaQuery.textScalerOf(context),
+            // there's room for them plus the keypad, so the amount stays
+            // visible while typing on any keypad row. The header grows with
+            // the text scale, so the threshold does too (otherwise the scroll
+            // area could end up smaller than the keypad).
+            final textScaler = MediaQuery.textScalerOf(context);
+            final headerPinned = constraints.maxHeight >=
+                pinnedHeaderMinHeight(textScaler,
                     withBookChip: _familyOrNull() != null, withAccountField: _showsAccountField());
-            if (_headerPinned) {
+            _amountPinned = headerPinned ||
+                constraints.maxHeight >= _estimatedAmountHeight(textScaler) + _kKeypadHeight + _kPinnedHeaderSlack;
+            if (headerPinned) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: header),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...header, amount]),
                   ),
                   Expanded(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: details),
+                    ),
+                  ),
+                ],
+              );
+            }
+            // Less room (360x640 phones with the account field and the bar
+            // below): the rest scrolls away and the amount alone stays.
+            if (_amountPinned) {
+              return CustomScrollView(
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: header),
+                    ),
+                  ),
+                  PinnedHeaderSliver(
+                    child: ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: amount),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                    sliver: SliverToBoxAdapter(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: details),
                     ),
                   ),
@@ -698,7 +927,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [...header, ...details],
+                children: [...header, amount, ...details],
               ),
             );
           },
@@ -710,17 +939,18 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
   /// "Adding to: Personal / (family name)": which book the entry goes to. Tapping
   /// it flips the book for this entry only (never for a draft: its book is the
-  /// review screen's).
+  /// review screen's; nor with other entries added: all go to one book).
   Widget _bookChip(AppLocalizations localizations, ColorScheme scheme, FamilyProvider family) {
     final target = _targetBook();
     final toFamily = target == BookMode.family;
+    final fixed = _isDraft || _added.isNotEmpty;
     final name = toFamily ? (family.family?.name.trim() ?? '') : localizations.bookPersonal;
     return Center(
       child: Semantics(
-        button: !_isDraft,
+        button: !fixed,
         child: InkWell(
           key: AddTransactionScreen.bookChipKey,
-          onTap: _isDraft
+          onTap: fixed
               ? null
               : () => setState(() {
                     _flippedBook = toFamily ? BookMode.personal : BookMode.family;
@@ -756,7 +986,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                     ),
                   ),
                 ),
-                if (!_isDraft) ...[
+                if (!fixed) ...[
                   const SizedBox(width: 6),
                   Icon(Icons.swap_horiz_rounded, size: 16, color: AppTheme.accentFor(context)),
                 ],
@@ -768,10 +998,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     );
   }
 
-  /// Book chip (members of a family), type toggle, currency chips and the
-  /// amount display.
-  List<Widget> _buildEntryHeader(AppLocalizations localizations, ColorScheme scheme, Color typeInk) {
+  /// Book chip (members of a family), type toggle, currency chips and account.
+  List<Widget> _buildEntryHeader(AppLocalizations localizations, ColorScheme scheme) {
     final family = _familyOrNull();
+    final accountLabel =
+        _selectedType == TransactionType.inflow ? localizations.accountReceivedInto : localizations.accountPaidFrom;
     return [
               if (family != null) ...[
                 _bookChip(localizations, scheme, family),
@@ -797,8 +1028,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                 builder: (_) => Wrap(
                   alignment: WrapAlignment.center,
                   spacing: 8,
-                  // A draft keeps the currency it was read in, even if switched off.
-                  children: CurrencyDirectory.choices(own: widget.draft?.currency)
+                  // An entry keeps its currency, even if switched off.
+                  children: CurrencyDirectory.choices(own: _ownCurrency)
                       .map((currency) => CurrencyPill(
                             currency: currency,
                             selected: currency == _selectedCurrency,
@@ -813,97 +1044,102 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
               ),
               if (_showsAccountField()) ...[
                 const SizedBox(height: 10),
-                AccountPickerField(
-                  currency: _selectedCurrency,
-                  isFamilyBook: _entryInFamilyBook(),
-                  selectedId: _accountId,
-                  isIncome: _selectedType == TransactionType.inflow,
-                  onChanged: (id) => setState(() => _accountId = id),
-                  label: _selectedType == TransactionType.inflow
-                      ? localizations.accountReceivedInto
-                      : localizations.accountPaidFrom,
-                ),
+                if (_entryInFamilyBook() && _added.isNotEmpty)
+                  WalletLine(label: accountLabel) // several at once: from the wallet only
+                else
+                  AccountPickerField(
+                    currency: _selectedCurrency,
+                    isFamilyBook: _entryInFamilyBook(),
+                    selectedId: _accountId,
+                    isIncome: _selectedType == TransactionType.inflow,
+                    onChanged: (id) => setState(() => _accountId = id),
+                    label: accountLabel,
+                  ),
               ],
-
-              // Amount display
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '${localizations.amountLabel} · ${_selectedCurrency.displayCode}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: localizations.convertCurrency,
-                          child: InkWell(
-                            onTap: () {
-                              if (_amountText.isEmpty) {
-                                _showError(localizations.enterAmountBeforeConverting);
-                                return;
-                              }
-                              _showCurrencyConversionDialog();
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Icon(Icons.currency_exchange_rounded, size: 16, color: AppTheme.accentFor(context)),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 8),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _scrollKeypadIntoView,
-                      // Long amounts (11–12 digits) and large text scales
-                      // shrink to the available width instead of overflowing.
-                      child: FittedBox(
-                        key: const ValueKey('amount-display'),
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              _selectedCurrency.symbol,
-                              maxLines: 1,
-                              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                            ),
-                            SizedBox(width: 4),
-                            Text(
-                              _displayAmount,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: AppTheme.money(
-                                42,
-                                weight: FontWeight.w800,
-                                color: _amountText.isEmpty ? scheme.onSurfaceVariant : typeInk,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
     ];
   }
+
+  /// The amount display, with its label.
+  Widget _buildAmount(AppLocalizations localizations, ColorScheme scheme, Color typeInk) => Padding(
+      padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  '${localizations.amountLabel} · ${_selectedCurrency.displayCode}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: localizations.convertCurrency,
+                child: InkWell(
+                  onTap: () {
+                    if (_amountText.isEmpty) {
+                      _showError(localizations.enterAmountBeforeConverting);
+                      return;
+                    }
+                    _showCurrencyConversionDialog();
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Icon(Icons.currency_exchange_rounded, size: 16, color: AppTheme.accentFor(context)),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 8),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _scrollKeypadIntoView,
+            // Long amounts (11–12 digits) and large text scales
+            // shrink to the available width instead of overflowing.
+            child: FittedBox(
+              key: const ValueKey('amount-display'),
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    _selectedCurrency.symbol,
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                  ),
+                  SizedBox(width: 4),
+                  Text(
+                    _displayAmount,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: AppTheme.money(
+                      42,
+                      weight: FontWeight.w800,
+                      color: _amountText.isEmpty ? scheme.onSurfaceVariant : typeInk,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
 
   /// Category, date / note / repeat, error and the keypad.
   List<Widget> _buildEntryDetails(
     AppLocalizations localizations,
     ColorScheme scheme,
   ) {
+    final notUsed = _entryInFamilyBook() && _added.isNotEmpty ? ownAccountPicked(_accountsOrNull(), _added) : null;
     return [
+              if (notUsed != null)
+                Padding(padding: const EdgeInsets.only(bottom: 10), child: WalletOnlyNote(account: notUsed)),
+              if (_formIsUsed && _inForm != null && isMarked(_inForm!)) const SentBeforeNote(),
               // Category picker
               InkWell(
                 onTap: () => _openCategorySheet(),
@@ -986,11 +1222,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                               labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
                               backgroundColor: Theme.of(context).cardTheme.color,
                               side: BorderSide(color: scheme.outline),
-                              onPressed: () => setState(() {
-                                _selectedMainCategory = pick.$1;
-                                _selectedSubCategory = pick.$2;
-                                _selectedCategoryId = pick.$3;
-                              }),
+                              onPressed: !_categoriesFit
+                                  ? null
+                                  : () => setState(() {
+                                        _selectedMainCategory = pick.$1;
+                                        _selectedSubCategory = pick.$2;
+                                        _selectedCategoryId = pick.$3;
+                                      }),
                             ),
                           );
                         }),
@@ -1066,8 +1304,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                         onChanged: (picked) => setState(() => _forWhom = picked),
                       ),
                     ],
-                    // A draft is one entry, saved by its review screen: no repeat.
-                    if (!_isDraft) ...[
+                    // A draft is one entry, saved by its review screen: no
+                    // repeat. Nor for several at once.
+                    if (!_isDraft && _added.isEmpty) ...[
                       Divider(height: 1, indent: 52),
                       InkWell(
                         onTap: _openRepeatSheet,
@@ -1167,13 +1406,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                   ],
                 ],
               ),
-              if (_canBecomeSeveral()) ...[
+              if (_added.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 TextButton.icon(
-                  key: AddTransactionScreen.severalKey,
-                  onPressed: _goSeveral,
-                  icon: const Icon(Icons.playlist_add_rounded),
-                  label: Text(localizations.severalEntries, textAlign: TextAlign.center),
+                  key: AddTransactionScreen.clearKey,
+                  onPressed: _formIsUsed ? () => setState(_clearForm) : null,
+                  icon: const Icon(Icons.backspace_outlined),
+                  label: Text(localizations.clearEntry, textAlign: TextAlign.center),
                 ),
               ],
     ];
@@ -1234,7 +1473,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       return;
     }
     final chosen = await showConvertCurrencyDialog(context,
-        from: _selectedCurrency, amount: amount, own: widget.draft?.currency);
+        from: _selectedCurrency, amount: amount, own: _ownCurrency);
     if (chosen == null || !mounted) return;
 
     final converted = amount * chosen.rate;
@@ -1252,124 +1491,76 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   }
 
   // Function to handle adding the transaction
-  void _addTransaction() => guardSave(_checkAndSave);
+  Future<void> _addTransaction() async {
+    var marked = false;
+    await guardSave(() async => marked = await _checkAndSave());
+    // Shows which ones to leave out.
+    if (marked && mounted && _added.isNotEmpty) _openAdded();
+  }
 
-  Future<void> _checkAndSave() async {
-    final localizations = AppLocalizations.of(context);
-
-    if (_amountText.isEmpty) {
-      _showError(localizations.validationAmountRequired);
-      return;
-    }
-    final amount = _parsedAmount();
-    if (amount == null) {
-      _showError(localizations.validationAmountInvalid);
-      return;
-    }
-    if (amount <= 0) {
-      _showError(localizations.validationAmountPositive);
-      return;
-    }
-    if (_selectedMainCategory == null) {
-      _showError(localizations.validationMainCategoryRequired);
-      return;
-    }
-    if (_selectedSubCategory == null) {
-      _showError(localizations.validationSubCategoryRequired);
-      return;
+  /// True when the form stays because an earlier try was stored (see
+  /// [saveEntries]).
+  Future<bool> _checkAndSave() async {
+    // An empty form is no entry when others were added.
+    final usesForm = _formIsUsed || _added.isEmpty;
+    final problem = usesForm ? _formProblem() : null;
+    if (problem != null) {
+      _showError(problem);
+      return false;
     }
 
-    final family = _familyOrNull(listen: false);
-    final current = _currentBook(listen: false);
-    final target = _targetBook(listen: false);
-    final toFamily = target == BookMode.family;
-    // A read-only family takes no new entries (the server would refuse).
-    if (toFamily && (family?.readOnly ?? false)) {
-      _showError(localizations.familyReadOnlyBanner);
-      return;
-    }
-
-    final description = _descriptionController.text.trim().isEmpty ? null : _descriptionController.text.trim();
-    final draft = widget.draft;
-    if (draft != null) {
+    if (_isDraft) {
       // Checked by a person now, so never left unticked as "unsure". The
       // review screen saves it, in the draft's book.
+      final data = _formData();
+      final draft = widget.draft;
       closeForm(
-        draft.copyWith(
-          type: _selectedType,
-          mainCategory: _selectedMainCategory,
-          subCategory: _selectedSubCategory,
-          categoryId: _selectedCategoryId,
-          date: _selectedDate,
-          description: description,
-          amount: amount,
-          currency: _selectedCurrency,
-          // The account that was read is in the currency that was read.
-          accountId: _selectedCurrency == draft.currency ? draft.accountId : null,
-          confidence: 1.0,
-          forWhom: toFamily && family != null ? _forWhom : null,
-        ),
+        draft == null
+            ? data
+            : draft.copyWith(
+                type: data.type,
+                mainCategory: data.mainCategory,
+                subCategory: data.subCategory,
+                categoryId: data.categoryId,
+                date: data.date,
+                description: data.description,
+                amount: data.amount,
+                currency: data.currency,
+                // The account that was read is in the currency that was read.
+                accountId: data.currency == draft.currency ? draft.accountId : null,
+                confidence: data.confidence,
+                forWhom: data.forWhom,
+              ),
       );
-      return;
+      return false;
     }
 
-    final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-
-    // A personal entry in a currency with no account asks for one first.
-    final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final account = await AccountPickerField.idForSave(
-      context,
-      currency: _selectedCurrency,
-      isFamilyBook: toFamily && family != null,
-      selectedId: _accountId,
-      isIncome: _selectedType == TransactionType.inflow,
-    );
-    if (!account.proceed || !mounted) return;
-
+    final book = _targetBook(listen: false);
+    final toFamily = book == BookMode.family && _familyOrNull(listen: false) != null;
+    final entry = usesForm ? _takeFromForm() : null;
     setState(() {
       _saveError = null;
-      // Stays the choice, so that trying again names the same account.
-      _accountId = account.id ?? _accountId;
+      _inForm = entry;
     });
     // The current book's providers are refreshed by the caller; the mode
-    // never changes here, even when the entry went to the other book.
-    final success = await transactionProvider.createTransaction(
-      forWhom: toFamily && family != null ? _forWhom : null,
-      bookOverride: target == current ? null : target,
-      type: _selectedType,
-      mainCategory: _selectedMainCategory!,
-      subCategory: _selectedSubCategory!,
-      categoryId: _selectedCategoryId,
-      date: _selectedDate,
-      description: description,
-      amount: amount,
-      currency: _selectedCurrency,
-      context: context,
+    // never changes here, even when the entries went to the other book.
+    final marked = await saveEntries(
+      [..._added, if (entry != null) entry],
+      book: book,
+      toFamily: toFamily,
       recurrence: _recurrence,
-      accountId: account.id,
-      saveKey: saveKey,
+      onError: (message) {
+        setState(() => _saveError = message);
+        // Save is in the top bar, and the inline error box sits at the bottom
+        // of the form, often scrolled out of view: say it where the user is
+        // looking too (as Edit transaction does).
+        _showError(message);
+      },
     );
-    if (!mounted) return;
-
-    if (success) {
-      // The balances moved (and the server remembers the account used).
-      accounts?.load();
-      closeForm(true);
-    } else if (transactionProvider.writeErrorCode == ApiService.alreadySavedCode) {
-      accounts?.load();
-      closeAlreadySaved(true);
-    } else {
-      if (transactionProvider.writeOutcomeUnknown) {
-        // One entry, which is never the same as rows (Several, Split).
-        tries.unanswered('');
-        noteMaybeStored();
-      }
-      setState(() => _saveError = transactionProvider.writeError);
-      // Save is in the top bar, and the inline error box sits at the bottom
-      // of the form, often scrolled out of view: say it where the user is
-      // looking too (as Edit transaction does).
-      _showError(_saveError ?? localizations.genericErrorOccurred);
-    }
+    if (!mounted) return false;
+    // The account that was used stays the choice, so that trying again names it.
+    if (entry != null && (_added.isEmpty || !toFamily)) setState(() => _accountId = entry.data.accountId);
+    return marked;
   }
 
   // Dispose of controllers to prevent memory leaks

@@ -16,8 +16,8 @@ import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/utils/text_limits.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 
-/// What an entry form holds, handed on to a screen that makes several entries
-/// of it (Several entries, Split).
+/// What an entry form holds, handed on to Split, which makes several entries
+/// of it.
 class EntryStart {
   const EntryStart({
     required this.type,
@@ -25,11 +25,9 @@ class EntryStart {
     required this.currency,
     this.accountId,
     this.forWhom = const [],
-    this.amount = '',
     this.category,
     this.note = '',
     this.tries,
-    this.mayBeStored = false,
   });
 
   final TransactionType type;
@@ -38,29 +36,22 @@ class EntryStart {
   final String? accountId;
   final List<String> forWhom;
 
-  /// As it was typed.
-  final String amount;
   final CategoryPick? category;
   final String note;
 
   /// The form's own save key and tries: one that may have been stored counts
   /// for the screen it is handed to as well.
   final SaveTries? tries;
-
-  /// A try to save the form got no answer.
-  final bool mayBeStored;
 }
 
 /// One amount with its category and note, in a form that has several.
 class EntryRow {
-  EntryRow({String amount = '', this.category, String note = '', this.wasSent = false})
-      : amount = TextEditingController(text: amount),
-        note = TextEditingController(text: note),
-        _startAmount = amount,
+  EntryRow({this.category, String note = ''})
+      : note = TextEditingController(text: note),
         _startNote = note,
         _startCategory = category;
 
-  final TextEditingController amount;
+  final TextEditingController amount = TextEditingController();
   final TextEditingController note;
 
   /// The most letters its note can have.
@@ -73,10 +64,6 @@ class EntryRow {
 
   CategoryPick? category;
 
-  /// It was in a try that got no answer: that one may be stored.
-  bool wasSent;
-
-  final String _startAmount;
   final String _startNote;
   final CategoryPick? _startCategory;
 
@@ -85,7 +72,7 @@ class EntryRow {
 
   /// Whether something was typed or picked here, beside what it came with.
   bool get hasChanges =>
-      amount.text != _startAmount ||
+      amount.text.isNotEmpty ||
       note.text != _startNote ||
       !(category?.isSame(_startCategory) ?? _startCategory == null);
 
@@ -157,14 +144,6 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
   /// After a Save that found something wrong, everything that is wrong shows.
   bool _showsProblems = false;
 
-  /// Whether the rows that were sent before say so: once the server said that
-  /// an earlier try was stored, another save would store them twice.
-  bool _showsSent = false;
-  void showSentRows() => setState(() => _showsSent = true);
-
-  /// A row that was sent before was removed: typed again it is not marked.
-  bool sentRowRemoved = false;
-
   TransactionType get rowsType;
   Currency get rowsCurrency;
 
@@ -184,7 +163,6 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
 
   void removeRow(EntryRow row) {
     rows.remove(row);
-    if (row.wasSent) sentRowRemoved = true;
     _removed.add(row);
     rowsChanged();
   }
@@ -245,16 +223,6 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
     return read != null;
   }
 
-  /// The type changed: money spent and money received have their own
-  /// categories. What was typed stays.
-  void clearCategories() {
-    for (final row in rows) {
-      row.category = null;
-    }
-    _categories = const [];
-    loadCategories();
-  }
-
   Future<void> _pickCategory(EntryRow row) async {
     FocusManager.instance.primaryFocus?.unfocus();
     // Not read yet, or not at the first try.
@@ -289,7 +257,6 @@ mixin EntryRowsForm<T extends StatefulWidget> on State<T> {
       onChanged: rowsChanged,
       onPickCategory: () => _pickCategory(row),
       onRemove: canRemove ? () => removeRow(row) : null,
-      sentBefore: _showsSent && row.wasSent,
       below: below,
     );
   }
@@ -317,7 +284,6 @@ class EntryRowCard extends StatelessWidget {
     this.loadingCategories = false,
     this.amountProblem,
     this.categoryProblem,
-    this.sentBefore = false,
     this.below,
   });
 
@@ -325,12 +291,11 @@ class EntryRowCard extends StatelessWidget {
   static Key categoryKey(int index) => ValueKey('row-category-$index');
   static Key noteKey(int index) => ValueKey('row-note-$index');
   static Key removeKey(int index) => ValueKey('row-remove-$index');
-  static Key sentKey(int index) => ValueKey('row-sent-$index');
 
   final EntryRow row;
   final int index;
 
-  /// "Entry 2", "Part 1".
+  /// "Part 1".
   final String name;
   final Currency currency;
   final VoidCallback onChanged;
@@ -342,8 +307,6 @@ class EntryRowCard extends StatelessWidget {
   final String? amountProblem;
   final String? categoryProblem;
 
-  /// Says that the row may be saved already.
-  final bool sentBefore;
   final Widget? below;
 
   @override
@@ -390,23 +353,6 @@ class EntryRowCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (sentBefore)
-              Padding(
-                key: sentKey(index),
-                padding: const EdgeInsets.only(right: 8, bottom: 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline_rounded, size: 18, color: scheme.error),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        l.rowSentBefore,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.error),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: wide

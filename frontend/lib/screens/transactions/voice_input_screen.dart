@@ -2,32 +2,26 @@ import 'package:frontend/utils/money.dart';
 import 'dart:typed_data';
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
-import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/providers/account_provider.dart';
-import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
-import 'package:frontend/utils/family_entries.dart';
-import 'package:frontend/widgets/account_picker_field.dart';
-import 'package:frontend/widgets/amount_entry_dialog.dart';
+import 'package:frontend/widgets/entries_save.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
 import 'package:frontend/widgets/save_guard.dart';
-import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../services/api_service.dart';
-import '../../providers/transaction_provider.dart';
 import '../../models/voice_image_models.dart';
-import 'add_transaction_screen.dart';
+import 'read_entries.dart';
 import 'voice_extraction.dart';
 import 'voice_move_card.dart';
 import 'voice_retry_hint.dart';
@@ -88,20 +82,26 @@ class VoiceInputScreen extends StatefulWidget {
   final VoiceRecording? initialRecording;
 
   /// Item [index]'s card: tapping it opens the entry form to correct it.
-  static Key itemKey(int index) => ValueKey('voice-item-$index');
+  static Key itemKey(int index) => ReadEntryCard.cardKey(index);
 
   /// Item [index]'s tick: ticks / unticks it for saving.
-  static Key tickKey(int index) => ValueKey('voice-item-tick-$index');
+  static Key tickKey(int index) => ReadEntryCard.tickKey(index);
+
+  /// "Start over", and what closes the recorder under the results.
+  static const Key startOverKey = ValueKey('voice-start-over');
+  static const Key cancelRecordingKey = ValueKey('voice-recording-cancel');
 
   @override
   _VoiceInputScreenState createState() => _VoiceInputScreenState();
 }
 
 class _VoiceInputScreenState extends State<VoiceInputScreen>
-    with TickerProviderStateMixin, SaveGuard {
+    with TickerProviderStateMixin, SaveGuard, EntriesSave, ReadEntries {
   final AudioRecorder _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   bool _isProcessing = false;
+
+  /// What was said in the recording that is being read.
   String? _transcribedText;
 
   /// The recording that could not be turned into text; "Try again" sends the
@@ -111,8 +111,17 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   /// The transcript and voice token of the recording whose extraction has not
   /// succeeded yet; set only while a retry is possible.
   VoiceExtraction? _extraction;
-  MultipleExtractedTransactions? _extractedData;
-  List<bool> _selected = [];
+
+  /// The recordings that were read into [entries]; the transcript is null only
+  /// in tests.
+  final List<({String? transcript, MultipleExtractedTransactions data})> _readings = [];
+
+  /// The recorder is open under the results, to add to them.
+  bool _addsRecording = false;
+  final GlobalKey _recorderKey = GlobalKey();
+
+  /// What went wrong with the recording, beside the recorder. What was read
+  /// before it stays.
   String? _error;
 
   /// Name sent with the upload; the extension tells the backend the format.
@@ -126,6 +135,12 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   late Animation<double> _pulseAnimation;
 
   @override
+  BookMode? get givenBook => widget.book;
+
+  /// The recorder is in use: what is on the page isn't all there is yet.
+  bool get _isBusy => _isRecording || _isProcessing;
+
+  @override
   void initState() {
     super.initState();
     _pulseController = AnimationController(
@@ -137,8 +152,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     );
     final initial = widget.initialExtraction;
     if (initial != null) {
-      _extractedData = _withoutFutureMoves(initial);
-      _selected = [for (final t in initial.transactions) t.confidence >= minPreselectedConfidence];
+      _takeIn(null, initial);
       _loadAccounts();
       return;
     }
@@ -148,6 +162,17 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       return;
     }
     _requestPermissions();
+  }
+
+  /// Adds what was read to the entries that are there.
+  void _takeIn(String? transcript, MultipleExtractedTransactions reading) {
+    final data = _withoutFutureMoves(reading);
+    if (_readings.isNotEmpty) isChanged = true;
+    _readings.add((transcript: transcript, data: data));
+    entries.addAll([
+      // An item the AI is unsure of starts unticked: the person ticks it after checking it.
+      for (final t in data.transactions) HeldEntry(t, isOn: t.confidence >= minPreselectedConfidence),
+    ]);
   }
 
   /// A move card names its accounts, so they are read once a reading is here.
@@ -163,12 +188,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     // The browser prompts for the microphone itself when recording starts.
     if (PlatformInfo.isWeb) return;
     await Permission.microphone.request();
-  }
-
-  /// [VoiceInputScreen.book] when it differs from the app's current book.
-  BookMode? get _bookOverride {
-    final book = widget.book;
-    return book != null && book != ApiService.bookMode ? book : null;
   }
 
   Future<void> _startRecording() async {
@@ -208,8 +227,6 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           _transcribedText = null;
           _extraction = null;
           _unheard = null;
-          _extractedData = null;
-          _selected = [];
         });
       } else if (PlatformInfo.isWeb) {
         // The browser said no (blocked or dismissed): say so instead of
@@ -325,13 +342,13 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       final extractedData = await extraction.extract();
       if (!mounted || !identical(_extraction, extraction)) return;
 
-      renewSaveKey();
+      noteNewReading();
       setState(() {
-        _extractedData = _withoutFutureMoves(extractedData);
-        // An item the AI is unsure of starts unticked: the person ticks it after checking it.
-        _selected = [for (final t in extractedData.transactions) t.confidence >= minPreselectedConfidence];
+        _takeIn(extraction.transcript, extractedData);
+        _transcribedText = null;
         _isProcessing = false;
         _extraction = null;
+        _addsRecording = false;
       });
       _loadAccounts();
     } catch (e) {
@@ -358,65 +375,60 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     await _runExtraction(extraction);
   }
 
-  List<ExtractedTransactionData> get _selectedTransactions {
-    if (_extractedData == null) return [];
-    final list = <ExtractedTransactionData>[];
-    for (var i = 0; i < _extractedData!.transactions.length; i++) {
-      if (i < _selected.length && _selected[i]) list.add(_extractedData!.transactions[i]);
+  /// Opens the recorder under the results: what is heard is added to them.
+  void _openRecorder() {
+    setState(() {
+      _addsRecording = true;
+      _transcribedText = null;
+      _error = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final recorder = _recorderKey.currentContext;
+      if (recorder == null) return;
+      Scrollable.ensureVisible(
+        recorder,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  /// Closes it again; what is being recorded, or could not be read, is dropped.
+  Future<void> _closeRecorder() async {
+    if (_isRecording) {
+      try {
+        await _audioRecorder.cancel();
+      } catch (e) {
+        debugPrint('Error cancelling the recording: $e');
+      }
+      if (!mounted) return;
     }
-    return list;
+    setState(() {
+      _isRecording = false;
+      _addsRecording = false;
+      _transcribedText = null;
+      _extraction = null;
+      _unheard = null;
+      _error = null;
+    });
   }
 
   /// The first ticked move that can't be saved yet (see [voiceMoveProblem]).
   VoiceMoveProblem? _moveProblem({bool listen = true}) {
     final accounts = Provider.of<AccountProvider?>(context, listen: listen);
-    for (final t in _selectedTransactions) {
-      if (!t.isMove) continue;
-      final problem = voiceMoveProblem(accounts, t);
+    for (final HeldEntry(:data) in ticked) {
+      if (!data.isMove) continue;
+      final problem = voiceMoveProblem(accounts, data);
       if (problem != null) return problem;
     }
     return null;
   }
 
-  /// The book the items go to is the family's (a wallet to pay from).
-  bool get _toFamilyBook =>
-      (widget.book ?? ApiService.bookMode) == BookMode.family &&
-      Provider.of<FamilyProvider?>(context, listen: false) != null;
-
-  void _updateItem(int index, ExtractedTransactionData Function(ExtractedTransactionData) change) {
-    final data = _extractedData;
-    if (data == null || index >= data.transactions.length) return;
-    final updated = List<ExtractedTransactionData>.of(data.transactions);
-    updated[index] = change(updated[index]);
-    setState(() => _extractedData = data.copyWith(transactions: updated));
-  }
-
-  /// Enter or correct the amount of item [index] (required when the AI
-  /// couldn't read it — the backend rejects amount <= 0).
-  Future<void> _enterAmount(int index) async {
-    final data = _extractedData;
-    if (data == null || index >= data.transactions.length) return;
-    final item = data.transactions[index];
-    final amount = await showAmountEntryDialog(
-      context,
-      currency: item.currency,
-      initialAmount: item.amount,
-    );
-    if (amount == null || !mounted || !identical(_extractedData, data)) return;
-    final updated = List<ExtractedTransactionData>.of(data.transactions);
-    updated[index] = item.copyWith(amount: amount);
-    setState(() {
-      _extractedData = data.copyWith(transactions: updated);
-      if (index < _selected.length) _selected[index] = true;
-    });
-  }
-
   /// Correct a move's date (Move money's picker and range).
-  Future<void> _pickMoveDate(int index) async {
-    final data = _extractedData;
-    if (data == null || index >= data.transactions.length) return;
+  Future<void> _pickMoveDate(HeldEntry entry) async {
     final bounds = DatePickerBounds.clamped(
-      initialDate: data.transactions[index].date,
+      initialDate: entry.data.date,
       firstDate: DateTime(2000),
       lastDate: DateTime.now(),
     );
@@ -426,119 +438,36 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       firstDate: bounds.firstDate,
       lastDate: bounds.lastDate,
     );
-    if (picked == null || !mounted || !identical(_extractedData, data)) return;
-    _updateItem(index, (m) => m.copyWith(date: pickedDay(picked, m.date)));
-  }
-
-  /// Correct item [index] in the full entry form (type, category, date,
-  /// currency, note, amount, for whom). Its Save brings the corrected item
-  /// back, ticked; closing it changes nothing.
-  Future<void> _editItem(int index) async {
-    final data = _extractedData;
-    if (data == null || index >= data.transactions.length || isSaving) return;
-    final edited = await Navigator.push<ExtractedTransactionData>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => AddTransactionScreen(draft: data.transactions[index], draftBook: widget.book),
-      ),
-    );
-    if (edited == null || !mounted || !identical(_extractedData, data)) return;
-    final updated = List<ExtractedTransactionData>.of(data.transactions);
-    updated[index] = edited;
-    setState(() {
-      _extractedData = data.copyWith(transactions: updated);
-      if (index < _selected.length) _selected[index] = true;
-    });
+    if (picked != null) changeEntry(entry, (m) => m.copyWith(date: pickedDay(picked, m.date)));
   }
 
   Future<void> _saveAllTransactions() async {
-    if (_extractedData == null) return;
-    final selected = _selectedTransactions;
-    if (selected.isEmpty) return;
-    if (selected.any((t) => t.needsAmount)) {
-      setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
-      return;
-    }
     final problem = _moveProblem(listen: false);
     if (problem != null) {
-      setState(() => _error = voiceMoveMessage(AppLocalizations.of(context), problem));
+      setState(() => saveError = voiceMoveMessage(AppLocalizations.of(context), problem));
       return;
     }
-
-    setState(() => _error = null);
-
-    // Each entry's account: the one read or picked, else the default (a
-    // currency with no account asks for one first). In the family book only
-    // the wallet: batch-create makes no family payments (Ruling F-I1).
-    final entries = <ExtractedTransactionData>[];
-    final toFamily = _toFamilyBook;
-    final data = _extractedData!;
-    final named = List<ExtractedTransactionData>.of(data.transactions);
-    for (var i = 0; i < named.length; i++) {
-      final t = named[i];
-      if (t.isMove || i >= _selected.length || !_selected[i]) continue;
-      final account = await AccountPickerField.idForSave(
-        context,
-        currency: t.currency,
-        isFamilyBook: toFamily,
-        selectedId: t.accountId,
-        isIncome: t.type == TransactionType.inflow,
-        walletOnly: true,
-      );
-      if (!mounted || !account.proceed) return;
-      entries.add(named[i] = t.copyWith(accountId: account.id));
-    }
-    // They stay the choice, so that trying again names the same accounts.
-    if (identical(_extractedData, data)) {
-      setState(() => _extractedData = data.copyWith(transactions: named));
-    }
+    // A move is sent with the sides that its card shows.
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final moves = [
-      for (final t in selected.where((t) => t.isMove))
-        t.copyWith(
-          accountId: voiceMoveSides(accounts, t).from,
-          toAccountId: voiceMoveSides(accounts, t).to,
-        ),
-    ];
-
-    try {
-      // One call for the entries and the moves; all or nothing.
-      await ApiService.batchCreateTransactions(
-          transactions: entries, moves: moves, bookOverride: _bookOverride, saveKey: saveKey);
-      if (!mounted) return;
-      accounts?.load(); // the balances moved
-
-      // Refresh transaction list and balance (of the current book, whichever
-      // book the entries went to)
-      final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-      await transactionProvider.fetchTransactions();
-      await transactionProvider.fetchBalance();
-
-      // Whoever opened this page says that it was saved.
-      closeForm(true);
-    } catch (e) {
-      if (!mounted) return;
-      if (e is ApiException && e.isAlreadySaved) {
-        // An earlier try was stored: read what it changed.
-        accounts?.load();
-        final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-        await Future.wait([transactionProvider.fetchTransactions(), transactionProvider.fetchBalance()]);
-        closeAlreadySaved(true);
-        return;
-      }
-      if (e is ApiException && e.outcomeUnknown) noteMaybeStored();
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+    for (final entry in ticked.where((entry) => entry.data.isMove)) {
+      final sides = voiceMoveSides(accounts, entry.data);
+      entry.data = entry.data.copyWith(accountId: sides.from, toAccountId: sides.to);
     }
+    // One call for the entries and the moves, also for one alone.
+    await saveTicked(together: true);
   }
 
-  void _resetVoice() {
+  /// Back to an empty page; asks first when there is something on it.
+  Future<void> _startOver() async {
+    if (entries.isNotEmpty && !await confirmDiscardChanges(context)) return;
+    if (!mounted) return;
     setState(() {
-      _transcribedText = null;
-      _extraction = null;
-      _extractedData = null;
-      _selected = [];
-      _error = null;
+      entries.clear();
+      _readings.clear();
+      isChanged = false;
+      saveError = null;
     });
+    await _closeRecorder();
   }
 
   @override
@@ -555,10 +484,11 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     final entryLocked =
         context.watch<PlanProvider>().isLocked(PlanFeature.entry);
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
+    final hasResults = _readings.isNotEmpty;
 
     return FormGuard(
       saving: isSaving,
+      hasChanges: isChanged || (entries.isNotEmpty && _isBusy),
       leaveResult: leaveResult,
       child: Scaffold(
       appBar: AppBar(
@@ -574,57 +504,16 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
           child: Column(
             children: [
-              if (entryLocked) _buildLockedUpsell(localizations),
+              if (entryLocked && !hasResults) _buildLockedUpsell(localizations),
 
-              if (!entryLocked) ...[
+              if (!entryLocked || hasResults) ...[
                 const PlanUsageLine(feature: PlanFeature.entry),
                 SizedBox(height: 16),
-                if (_extractedData == null) _buildRecordingArea(localizations),
-                if (_extractedData != null) _buildExtractedResults(localizations),
+                hasResults ? _buildExtractedResults(localizations) : _buildRecordingArea(localizations),
               ],
 
-              if (_error != null)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  margin: const EdgeInsets.only(top: 20),
-                  decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.error_outline_rounded, color: scheme.error),
-                          SizedBox(width: 12),
-                          Expanded(child: Text(_error!, style: TextStyle(color: scheme.onErrorContainer))),
-                        ],
-                      ),
-                      if (_unheard != null && !_isProcessing) ...[
-                        SizedBox(height: 8),
-                        FilledButton.icon(
-                          key: const ValueKey('voice-recording-retry'),
-                          onPressed: _retryTranscription,
-                          icon: Icon(Icons.refresh_rounded),
-                          label: Text(localizations.tryAgain),
-                        ),
-                      ],
-                      // The recording was transcribed but reading it failed:
-                      // retry with the same transcript, no new recording. The
-                      // "no extra entry" promise is made only while the voice
-                      // token is valid.
-                      if (_extraction != null && !_isProcessing && _extractedData == null) ...[
-                        VoiceRetryHint(extraction: _extraction!),
-                        SizedBox(height: 8),
-                        FilledButton.icon(
-                          key: const ValueKey('voice-extraction-retry'),
-                          onPressed: _retryExtraction,
-                          icon: Icon(Icons.refresh_rounded),
-                          label: Text(localizations.tryAgain),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+              if (hasResults && saveError != null) ReadErrorBox(saveError!),
+              if (!hasResults && _error != null) _buildRecordingError(localizations),
             ],
           ),
         ),
@@ -632,6 +521,35 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       ),
     );
   }
+
+  /// What went wrong with the recording, and "Try again" where that can help.
+  Widget _buildRecordingError(AppLocalizations localizations) => ReadErrorBox(
+        _error!,
+        children: [
+          if (_unheard != null && !_isProcessing) ...[
+            SizedBox(height: 8),
+            FilledButton.icon(
+              key: const ValueKey('voice-recording-retry'),
+              onPressed: _retryTranscription,
+              icon: Icon(Icons.refresh_rounded),
+              label: Text(localizations.tryAgain),
+            ),
+          ],
+          // The recording was transcribed but reading it failed: retry with
+          // the same transcript, no new recording. The "no extra entry"
+          // promise is made only while the voice token is valid.
+          if (_extraction != null && !_isProcessing) ...[
+            VoiceRetryHint(extraction: _extraction!),
+            SizedBox(height: 8),
+            FilledButton.icon(
+              key: const ValueKey('voice-extraction-retry'),
+              onPressed: _retryExtraction,
+              icon: Icon(Icons.refresh_rounded),
+              label: Text(localizations.tryAgain),
+            ),
+          ],
+        ],
+      );
 
   Widget _buildLockedUpsell(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
@@ -793,70 +711,75 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
   Widget _buildExtractedResults(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
-    final data = _extractedData!;
-    final selectedCount = _selected.where((s) => s).length;
-    final missingAmount = _selectedTransactions.any((t) => t.needsAmount);
+    final missingAmount = ticked.any((entry) => entry.data.needsAmount);
     final moveProblem = _moveProblem();
     final moveMessage = voiceMoveMessage(localizations, moveProblem);
-    final family = Provider.of<FamilyProvider?>(context);
+    // Nothing was added to what the one recording held.
+    final only = _readings.length == 1 && entries.length == _readings.single.data.transactions.length
+        ? _readings.single.data
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (_transcribedText != null)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            margin: const EdgeInsets.only(bottom: 14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardTheme.color,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.graphic_eq_rounded, color: AppTheme.accentFor(context), size: 16),
-                    SizedBox(width: 8),
-                    Text(localizations.whatYouSaidLabel, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant)),
-                  ],
-                ),
-                SizedBox(height: 6),
-                Text('"$_transcribedText"', style: TextStyle(fontSize: 13, height: 1.5)),
-              ],
-            ),
-          ),
-
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Text(
-                '${localizations.foundLabel} ${data.transactions.length} ${data.transactions.length > 1 ? localizations.transactions : localizations.transactionSingularLabel}',
-                style: Theme.of(context).textTheme.titleMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+        for (final (:transcript, data: _) in _readings)
+          if (transcript != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              margin: const EdgeInsets.only(bottom: 14),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardTheme.color,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.graphic_eq_rounded, color: AppTheme.accentFor(context), size: 16),
+                      SizedBox(width: 8),
+                      Text(localizations.whatYouSaidLabel, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
+                  SizedBox(height: 6),
+                  Text('"$transcript"', style: TextStyle(fontSize: 13, height: 1.5)),
+                ],
               ),
             ),
-            SizedBox(width: 8),
-            Text(localizations.fromOneRecordingLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
-          ],
+
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.end,
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            children: [
+              Text(
+                '${localizations.foundLabel} ${entries.length} ${entries.length > 1 ? localizations.transactions : localizations.transactionSingularLabel}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (only != null)
+                Text(localizations.fromOneRecordingLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant)),
+            ],
+          ),
         ),
-        SizedBox(height: 6),
-        Text(
-          '${localizations.confidenceLabel} ${(data.overallConfidence * 100).toStringAsFixed(0)}%',
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-        ),
-        if (data.analysis != null) ...[
+        if (only != null) ...[
           SizedBox(height: 6),
-          Text(data.analysis!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          Text(
+            '${localizations.confidenceLabel} ${(only.overallConfidence * 100).toStringAsFixed(0)}%',
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
         ],
+        for (final (transcript: _, :data) in _readings)
+          if (data.analysis != null) ...[
+            SizedBox(height: 6),
+            Text(data.analysis!, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          ],
         SizedBox(height: 10),
 
-        if (data.transactions.length > 1)
+        if (_readings.any((reading) => reading.data.transactions.length > 1))
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
@@ -876,237 +799,97 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           ),
         ),
 
-        Column(
-          children: List.generate(data.transactions.length, (index) {
-            final t = data.transactions[index];
-            final isOn = index < _selected.length ? _selected[index] : true;
-            if (t.isMove) {
-              return VoiceMoveCard(
-                key: VoiceMoveCard.cardKey(index),
-                index: index,
-                item: t,
-                isOn: isOn,
-                busy: isSaving,
-                onTick: () => setState(() => _selected[index] = !isOn),
-                onAmount: () => _enterAmount(index),
-                onFrom: (id) => _updateItem(index, (m) => m.copyWith(
-                      accountId: id,
-                      toAccountId: m.toAccountId == id ? null : m.toAccountId,
-                    )),
-                onTo: (id) => _updateItem(index, (m) => m.copyWith(toAccountId: id)),
-                onDate: () => _pickMoveDate(index),
-              );
-            }
-            final isInflow = t.type == TransactionType.inflow;
-            final amountColor = isInflow ? AppTheme.accentFor(context) : scheme.error;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              // Tapping the card opens the entry form to correct the item; the
-              // amount and the tick keep their own taps.
-              child: InkWell(
-                key: VoiceInputScreen.itemKey(index),
-                onTap: isSaving ? null : () => _editItem(index),
-                borderRadius: BorderRadius.circular(16),
-                child: Ink(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: isOn ? Theme.of(context).cardTheme.color : AppTheme.trackFor(context),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: isOn ? amountColor.withValues(alpha: 0.3) : scheme.outline),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: isInflow ? scheme.primaryContainer : scheme.errorContainer,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(isInflow ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, color: amountColor, size: 20),
-                          ),
-                          SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  t.subCategory,
-                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                SizedBox(height: 2),
-                                Text(
-                                  t.mainCategory,
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              // Tap to enter / correct the amount.
-                              GestureDetector(
-                                onTap: isSaving ? null : () => _enterAmount(index),
-                                child: t.needsAmount
-                                    ? StatusPill(
-                                        label: localizations.amountNeededLabel,
-                                        background: scheme.errorContainer,
-                                        foreground: scheme.error,
-                                        dense: true,
-                                      )
-                                    : Text(
-                                        formatMoney(t.amount, t.currency),
-                                        style: AppTheme.money(15, weight: FontWeight.w800, color: amountColor),
-                                      ),
-                              ),
-                              SizedBox(height: 4),
-                              StatusPill(
-                                label: '${(t.confidence * 100).toStringAsFixed(0)}%',
-                                background: _confidenceBg(context, t.confidence),
-                                foreground: _confidenceInk(context, t.confidence),
-                                dense: true,
-                              ),
-                            ],
-                          ),
-                          SizedBox(width: 2),
-                          // Ticks / unticks it for saving (the card opens the form).
-                          IconButton(
-                            tooltip: localizations.saveThisOne,
-                            key: VoiceInputScreen.tickKey(index),
-                            onPressed: isSaving ? null : () => setState(() => _selected[index] = !isOn),
-                            isSelected: isOn,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                            icon: Icon(
-                              isOn ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                              color: isOn ? amountColor : AppTheme.hintFor(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (isOn) ...[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Container(height: 1, color: scheme.outlineVariant),
-                        ),
-                        if (t.needsAmount)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: InkWell(
-                              onTap: isSaving ? null : () => _enterAmount(index),
-                              child: Text(
-                                localizations.amountNeededHint,
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
-                              ),
-                            ),
-                          ),
-                        // The date always (the AI may have resolved "yesterday" to the wrong day), its note under it.
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Text(
-                            AppDates.full(context, t.date),
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                          ),
-                        ),
-                        // The account it is paid from / received into.
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: AccountPickerField(
-                            currency: t.currency,
-                            isFamilyBook: _toFamilyBook,
-                            selectedId: t.accountId,
-                            isIncome: isInflow,
-                            // batch-create makes no family payments: only the wallet (Ruling F-I1)
-                            walletOnly: true,
-                            onChanged: (id) => _updateItem(index, (e) => e.copyWith(accountId: id)),
-                            label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
-                          ),
-                        ),
-                        // Chosen in the form (family book): who it was for.
-                        if (t.forWhom != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              '${localizations.forWhomLabel}: ${forWhomSummary(localizations, t.forWhom!, family)}',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
-                            ),
-                          ),
-                        if ((t.reasoning ?? '').trim().isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              t.reasoning!,
-                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4),
-                            ),
-                          ),
-                      ],
-                    ],
-                  ),
-                ),
+        for (final (index, entry) in entries.indexed)
+          if (entry.data.isMove)
+            VoiceMoveCard(
+              key: VoiceMoveCard.cardKey(index),
+              index: index,
+              item: entry.data,
+              isOn: entry.isOn,
+              isMarked: isMarked(entry),
+              busy: isSaving,
+              onTick: () => tickEntry(entry),
+              onAmount: () => enterAmount(entry),
+              onFrom: (id) => changeEntry(
+                entry,
+                (m) => m.copyWith(accountId: id, toAccountId: m.toAccountId == id ? null : m.toAccountId),
               ),
-            );
-          }),
-        ),
+              onTo: (id) => changeEntry(entry, (m) => m.copyWith(toAccountId: id)),
+              onDate: () => _pickMoveDate(entry),
+            )
+          else
+            ReadEntryCard(
+              index: index,
+              entry: entry,
+              isMarked: isMarked(entry),
+              busy: isSaving,
+              isFamilyBook: toFamilyBook,
+              // Saved as a batch, which makes no family payments (Ruling F-I1).
+              walletOnly: true,
+              onEdit: () => editEntry(entry),
+              onAmount: () => enterAmount(entry),
+              onTick: () => tickEntry(entry),
+              onAccount: (id) => changeEntry(entry, (e) => e.copyWith(accountId: id)),
+            ),
 
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          margin: const EdgeInsets.only(top: 4),
-          decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(16)),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Text(
-                  localizations.selectedTotalLabel,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.jadeLabel2For(context)),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        if (_addsRecording) ...[
+          Container(
+            key: _recorderKey,
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(16)),
+            child: Column(
+              children: [
+                _buildRecordingArea(localizations),
+                if (_error != null) _buildRecordingError(localizations),
+                TextButton(
+                  key: VoiceInputScreen.cancelRecordingKey,
+                  // Once sent it counts, whatever becomes of it.
+                  onPressed: isSaving || _isProcessing ? null : _closeRecorder,
+                  child: Text(localizations.dialogCancel),
                 ),
-              ),
-              SizedBox(width: 8),
-              Text(
-                voiceSelectedTotal(_selectedTransactions),
-                style: AppTheme.money(18, weight: FontWeight.w800, color: scheme.onPrimaryContainer),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ] else ...[
+          AddAnotherButton(
+            onPressed: isSaving
+                ? null
+                : () => addAnother([
+                      (
+                        icon: Icons.mic_rounded,
+                        title: localizations.voiceInput,
+                        subtitle: localizations.speakYourTransaction,
+                        onTap: _openRecorder,
+                      ),
+                    ]),
+          ),
+          SizedBox(height: 10),
+        ],
+
+        SelectedTotalBar(voiceSelectedTotal([for (final entry in ticked) entry.data])),
 
         SizedBox(height: 16),
-        if (missingAmount) ...[
-          Text(
-            localizations.amountNeededBeforeSaving,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
-          ),
-          SizedBox(height: 8),
-        ],
+        if (missingAmount) SaveBlockedText(localizations.amountNeededBeforeSaving),
+        if (isOverfull) SaveBlockedText(localizations.severalFull(maxEntriesAtOnce)),
         if (moveMessage != null) ...[
-          Text(
-            moveMessage,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
-          ),
+          SaveBlockedText(moveMessage),
           if (moveProblem == VoiceMoveProblem.accountsUnavailable)
-            TextButton.icon(
-              key: const ValueKey('voice-accounts-retry'),
-              onPressed: () => Provider.of<AccountProvider?>(context, listen: false)?.load(),
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(localizations.tryAgain),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TextButton.icon(
+                key: const ValueKey('voice-accounts-retry'),
+                onPressed: () => Provider.of<AccountProvider?>(context, listen: false)?.load(),
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(localizations.tryAgain),
+              ),
             ),
-          SizedBox(height: 8),
         ],
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: (isSaving || selectedCount == 0 || missingAmount || moveProblem != null)
+            onPressed: (isSaving || _isBusy || ticked.isEmpty || missingAmount || isOverfull || moveProblem != null)
                 ? null
                 : () => guardSave(_saveAllTransactions),
             child: showsSpinner
@@ -1129,24 +912,11 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         ),
         SizedBox(height: 8),
         TextButton(
-          onPressed: isSaving ? null : _resetVoice,
-          child: Text(localizations.recordAgainButton),
+          key: VoiceInputScreen.startOverKey,
+          onPressed: isSaving || _isBusy ? null : _startOver,
+          child: Text(localizations.startOver),
         ),
       ],
     );
-  }
-
-  Color _confidenceBg(BuildContext context, double confidence) {
-    final scheme = Theme.of(context).colorScheme;
-    if (confidence >= 0.8) return scheme.primaryContainer;
-    if (confidence >= 0.5) return scheme.tertiaryContainer;
-    return scheme.errorContainer;
-  }
-
-  Color _confidenceInk(BuildContext context, double confidence) {
-    final scheme = Theme.of(context).colorScheme;
-    if (confidence >= 0.8) return AppTheme.accentFor(context);
-    if (confidence >= 0.5) return scheme.tertiary;
-    return scheme.error;
   }
 }

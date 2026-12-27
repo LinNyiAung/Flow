@@ -20,7 +20,6 @@ import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/budgets/budget_detail_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
@@ -1754,22 +1753,6 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     _showSuccessSnackBar(localizations.transactionAdded);
                   }
                   _readIfMaybeStored(result);
-                },
-              ),
-              SizedBox(height: responsive.sp12),
-              _buildAddOption(
-                icon: Icons.playlist_add_rounded,
-                title: localizations.severalEntries,
-                subtitle: localizations.severalEntriesHint,
-                onTap: () async {
-                  Navigator.pop(context);
-                  final saved = await Navigator.push<Object?>(
-                    this.context,
-                    MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
-                  );
-                  // It says itself how many were saved.
-                  if (saved == true && mounted) _refreshData();
-                  _readIfMaybeStored(saved);
                 },
               ),
               SizedBox(height: responsive.sp12),
