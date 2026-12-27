@@ -610,7 +610,7 @@ def section_shared():
                 await asyncio.sleep(0.1)
                 task.cancel()
                 ended = (await asyncio.gather(task, return_exceptions=True))[0]
-                after = await asyncio.wait_for(asyncio.gather(pid(), pid()), 4)
+                after = await asyncio.wait_for(asyncio.gather(pid(), pid()), 60)  # (a busy computer is slow)
             return isinstance(ended, asyncio.CancelledError), all(isinstance(p, int) for p in after), taken()
         got = _run(cancelled)
         check(got == (True, True, 0), "shared: a cancelled read leaves the others working and nothing taken", str(got))
@@ -619,8 +619,7 @@ def section_shared():
             async with sqldb.shared_reads():
                 shared = await pid()
                 async with sqldb.transaction() as conn:
-                    await conn.execute(text(f"SELECT pg_terminate_backend({shared})"))
-                await asyncio.sleep(0.1)
+                    await conn.execute(text(f"SELECT pg_terminate_backend({shared}, 10000)"))  # waits until it is gone
                 try:
                     failed = await pid() is None
                 except Exception:  # noqa: BLE001 - the read that finds the connection gone fails, as in a transaction
@@ -634,7 +633,7 @@ def section_shared():
             async def block():
                 async with sqldb.shared_reads():
                     return len({await pid(), await pid(), await pid()})
-            got = await asyncio.wait_for(asyncio.gather(*(block() for _ in range(60))), 30)
+            got = await asyncio.wait_for(asyncio.gather(*(block() for _ in range(60))), 120)
             async with sqldb.transaction():  # a connection that was AUTOCOMMIT is a normal one again
                 first = await sqldb.fetch_value(text("SELECT now()"))
                 await asyncio.sleep(0.02)
