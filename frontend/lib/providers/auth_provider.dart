@@ -784,6 +784,10 @@ class AuthProvider with ChangeNotifier {
       token = await ApiService.getToken();
       if (superseded()) return;
       if (token != null) {
+        // What the app asks for from here on comes with this one request. No
+        // answer at all ends the check, like none to the next one.
+        await ApiService.askOpening();
+        if (superseded()) return;
         final user = await ApiService.getCurrentUser();
         await _loadWelcomeLeft();
         // A login / logout may have happened while /me was in flight.
