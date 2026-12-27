@@ -277,6 +277,14 @@ MAINTENANCE_OPEN_PREFIXES = (
     "/api/admin/", "/api/app/config", "/api/app/check-version", "/api/app/latest-android", "/api/plan/public",
     "/api/auth/login", "/api/auth/verify-email", "/api/auth/resend-verification", "/api/auth/forgot-password/",
 )
+MAINTENANCE_OPEN_GETS = ("/api/auth/me", "/api/opening")
+
+
+def open_in_maintenance(method: Optional[str], path: str) -> bool:
+    """Whether this address answers everyone during maintenance (testers get in everywhere)."""
+    if not path.startswith("/api/") or method == "OPTIONS":
+        return True
+    return path.startswith(MAINTENANCE_OPEN_PREFIXES) or (method == "GET" and path.rstrip("/") in MAINTENANCE_OPEN_GETS)
 
 
 def _bearer_email(scope) -> Optional[str]:
@@ -298,23 +306,17 @@ class MaintenanceGate:
     """
     ASGI middleware: while maintenance is on, the app API (/api/...) answers 503 with the owner's message in both
     languages. Left open: the admin API, the config/version/plan endpoints, sign-in and email steps, GET
-    /api/auth/me (older apps reach their home screen and show the message on the next action), CORS preflights,
-    anything outside /api/, and testers (by the email in the bearer token). Register it before CORSMiddleware so
-    CORS wraps it and the 503 carries CORS headers.
+    /api/auth/me (older apps reach their home screen and show the message on the next action), GET /api/opening (it
+    answers only the parts whose own address is open, see opening_routes), CORS preflights, anything outside /api/,
+    and testers (by the email in the bearer token). Register it before CORSMiddleware so CORS wraps it and the 503
+    carries CORS headers.
     """
 
     def __init__(self, app):
         self.app = app
 
     def _open(self, scope) -> bool:
-        path = scope.get("path", "")
-        if not path.startswith("/api/") or scope.get("method") == "OPTIONS":
-            return True
-        if path.startswith(MAINTENANCE_OPEN_PREFIXES):
-            return True
-        if scope.get("method") == "GET" and path.rstrip("/") == "/api/auth/me":
-            return True
-        return is_tester(_bearer_email(scope))
+        return open_in_maintenance(scope.get("method"), scope.get("path", "")) or is_tester(_bearer_email(scope))
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and maintenance_on() and not self._open(scope):

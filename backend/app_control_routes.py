@@ -173,8 +173,12 @@ async def app_config(lang: str = Query("en"), authorization: Optional[str] = Hea
     """What the app reads at start and on resume: maintenance, the paused features and the live announcement.
 
     No token needed: a signed-out caller gets maintenance and the paused list but no announcement."""
+    return await config_for(await _signed_in_user(authorization), lang)
+
+
+async def config_for(user: Optional[dict], lang: str) -> dict:
+    """The body of GET /api/app/config for this person (None: signed out)."""
     lang = "my" if lang == "my" else "en"
-    user = await _signed_in_user(authorization)
     on = app_control.maintenance_on()
     back_by = app_control.maintenance_back_by()
     announcement = None

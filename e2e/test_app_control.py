@@ -776,6 +776,17 @@ def section_maintenance():
         check(c.post("/api/auth/login", json={"email": user["email"], "password": "secret123"}).status_code == 200,
               "maintenance: sign-in stays open")
         check(c.get("/api/auth/me", headers=user_h).status_code == 200, "maintenance: GET /api/auth/me stays open")
+        r = c.get("/api/opening?lang=en", headers=user_h)
+        parts = r.json().get("parts", {}) if r.status_code == 200 else {}
+        check(set(parts) == {"/api/auth/me", "/api/app/config?lang=en"}
+              and all(c.get(k, headers=user_h).json() == v for k, v in parts.items()),
+              "maintenance: GET /api/opening answers only the two parts that stay open", f"{r.status_code} {r.text[:200]}")
+        r = c.get("/api/opening?lang=en", headers=tester_h)
+        check(r.status_code == 200 and len(r.json()["parts"]) == 13, "maintenance: a tester's opening has every part",
+              f"{r.status_code} {r.text[:200]}")
+        r, me = (c.get(p, headers={"Authorization": "Bearer not.a.token"}) for p in ("/api/opening", "/api/auth/me"))
+        check(r.status_code == me.status_code == 401 and r.json() == me.json(),
+              "maintenance: a bad token's opening is refused as GET /api/auth/me is", f"{r.status_code} {r.text[:200]}")
         r = c.get("/api/transactions", headers={**user_h, "Origin": "https://app.example.com"})
         check(r.status_code == 503 and "access-control-allow-origin" in r.headers,
               "maintenance: the 503 carries CORS headers")
