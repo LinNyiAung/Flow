@@ -205,6 +205,33 @@ def section_read_figures():
         usd = next((x for x in s.get("currency_summaries", []) if x["currency"] == "usd"), {})
         check(usd.get("total_spent") == 30, "read_figures: the all-currencies summary's usd total_spent is 30", usd)
 
+        # ---- budgets that cover the same spending: the summary's spent counts each entry once, the limits add up
+        o = _person(c, made, "Overlap")
+        _hold_jobs(o["id"], o["book"])
+        o_usd, o_mmk = _account(c, o, "usd", "O1"), _account(c, o, "mmk", "O2")
+        for name, lines, total, currency in (("All food", [food], 200, "usd"), ("Groceries", [groc, transport], 100, "usd"),
+                                             ("Kyat food", [food], 5000, "mmk")):
+            r = _create(c, o, [{"category_id": k, "allocated_amount": 50} for k in lines], total, name=name,
+                        currency=currency)
+            check(r.status_code == 200, f"overlap: the budget {name} is created", f"{r.status_code} {r.text[:200]}")
+        _entry(o["book"], o_usd, GROC, 30, mid)   # in both dollar budgets
+        _entry(o["book"], o_usd, REST, 20, mid)   # only in All food
+        _entry(o["book"], o_usd, FUEL, 7.5, mid)  # only in Groceries (its Transport line)
+        _entry(o["book"], o_mmk, GROC, 900, mid, currency="mmk")
+        own = {x["name"]: x["total_spent"] for x in c.get("/api/budgets", headers=o["h"]).json()}
+        check(own == {"All food": 50, "Groceries": 37.5, "Kyat food": 900},
+              "overlap: each budget's own total still counts all it covers", own)
+        s = c.get("/api/budgets/summary", params={"currency": "usd"}, headers=o["h"]).json()
+        check((s.get("total_spent"), s.get("total_allocated"), s.get("overall_remaining")) == (57.5, 300, 242.5),
+              "overlap: the summary's spent is 57.5 (not 87.5), of 300, 242.5 left", s)
+        s = c.get("/api/budgets/summary/all-currencies", headers=o["h"]).json()
+        got = {x["currency"]: (x["total_spent"], x["active_budgets"]) for x in s.get("currency_summaries", [])}
+        check(got == {"usd": (57.5, 2), "mmk": (900, 1)} and s.get("active_budgets") == 3 and s.get("total_budgets") == 3,
+              "overlap: the all-currencies summary counts once too, each currency on its own", s)
+        s = c.get("/api/budgets/summary", params={"currency": "thb"}, headers=o["h"])
+        check(s.status_code == 200 and s.json()["total_budgets"] == 0 and s.json()["total_spent"] == 0,
+              "overlap: a currency without budgets answers zeros", f"{s.status_code} {s.text[:200]}")
+
         # ---- a K0 line with K5 spent
         z = _person(c, made, "Zero")
         _hold_jobs(z["id"], z["book"])
