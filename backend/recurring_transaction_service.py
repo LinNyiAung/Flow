@@ -248,6 +248,32 @@ async def _repeat_account(repeat: dict) -> Optional[str]:
     return account["_id"]
 
 
+def _last_handled(repeat: dict) -> datetime:
+    """The last occurrence of the repeat that was handled: its pointer's date, at the repeat's own time of day."""
+    start = as_wall_clock(repeat["starts_at"])
+    pointer = repeat.get("last_created_date")
+    return datetime.combine(as_calendar_date(pointer), start.time()) if pointer else start
+
+
+def _has_work(repeat: dict, today: date) -> bool:
+    """True when _process_repeat has something to do for the repeat on `today`: the first step of its plan
+    (plan_due_occurrences) finds an occurrence, or that there are no more. Also when that can't be told."""
+    try:
+        upcoming = calculate_next_occurrence(_last_handled(repeat), RecurrenceConfig(**repeat["config"]))
+    except Exception:  # noqa: BLE001 - a bad row must not stop the others: the run deals with it (and logs it)
+        return True
+    return upcoming is None or upcoming.date() <= today
+
+
+async def no_copy_due(books: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (book id, its today, its zone), the books for which recurring_for_book has nothing to do: no active
+    repeat has a copy due or has reached its end."""
+    todays = {book_id: today for book_id, today, _ in books}
+    busy = {repeat["book_id"] for repeat in await repeats_db.active_schedules(list(todays))
+            if _has_work(repeat, todays[repeat["book_id"]])}
+    return set(todays) - busy
+
+
 async def _process_repeat(
     repeat: dict,
     now: datetime,
@@ -262,12 +288,8 @@ async def _process_repeat(
         logger.warning(f"Repeat {repeat['_id']}: invalid config, skipping: {e}")
         return 0
 
-    # The pointer is the date of the last occurrence handled; copies keep the repeat's start time of day.
-    start = as_wall_clock(repeat["starts_at"])
-    pointer = repeat.get("last_created_date")
-    last_created = datetime.combine(as_calendar_date(pointer), start.time()) if pointer else start
-
-    plan = plan_due_occurrences(last_created, config, today)
+    # Copies keep the repeat's start time of day.
+    plan = plan_due_occurrences(_last_handled(repeat), config, today)
     dates, ended = plan.dates, plan.ended
 
     if plan.skipped and plan.last_skipped is not None:

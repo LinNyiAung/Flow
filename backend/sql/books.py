@@ -12,13 +12,13 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, Optional, Sequence
 
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import insert, select, text, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql import families as families_db
 from sql import users as users_db
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction
-from sql.tables import books as b
+from sql.tables import books as b, family_members as fm
 
 _ROW = (b.c.id, b.c.kind, b.c.person_id, b.c.family_id, b.c.ai_data_stale)
 
@@ -59,6 +59,17 @@ async def personal_book_ids(person_ids: Sequence[str]) -> Dict[str, str]:
         return {}
     rows = await fetch_all(select(b.c.person_id, b.c.id).where(b.c.person_id.in_(list(person_ids))))
     return {r["person_id"]: r["id"] for r in rows}
+
+
+def books_of(who):
+    """SQL for the books whose reminders these people get (notification_service._books_of_person, for many at once):
+    their personal book, and their family's while they are its active member. `who`: a table with subject_id (a person)
+    and today; the rows: person_id, today, book_id."""
+    columns = (who.c.subject_id.label("person_id"), who.c.today, b.c.id.label("book_id"))
+    personal = select(*columns).select_from(who.join(b, b.c.person_id == who.c.subject_id))
+    family = select(*columns).select_from(who.join(fm, (fm.c.user_id == who.c.subject_id) & (fm.c.status == "active"))
+                                          .join(b, b.c.family_id == fm.c.family_id))
+    return union_all(personal, family).subquery("their_books")
 
 
 async def family_book_id(family_id: str) -> Optional[str]:

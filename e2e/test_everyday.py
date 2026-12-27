@@ -790,7 +790,7 @@ def section_reminder():
         _added(_post(c, aunt["h"], 100), noon)
         _added(_post(c, fd._fam(dad), 100), noon)
 
-        async def batches(fail_first=False):
+        async def batches(fails=None):
             import local_jobs
             from sql import local_job_runs as runs_db, transactions as transactions_db
             people, real, size, asked = runs_db.person_subjects, transactions_db.added_since, local_jobs.BATCH, []
@@ -800,7 +800,7 @@ def section_reminder():
 
             async def asks(pairs):
                 asked.append(len(pairs))
-                if fail_first and len(asked) == 1:
+                if fails == "all" or fails == "first" and len(asked) == 1:
                     raise RuntimeError("database down")
                 return await real(pairs)
             runs_db.person_subjects, transactions_db.added_since, local_jobs.BATCH = ours, asks, 2
@@ -810,13 +810,14 @@ def section_reminder():
                 return asked, got[JOB], got.failed[JOB]
             finally:
                 runs_db.person_subjects, transactions_db.added_since, local_jobs.BATCH = people, real, size
-        first = tf._backend_async(lambda: batches(fail_first=True))
-        check(first[0] == [2, 2, 1] and first[1:] == (3, 2), "reminder: a batch that can't be read fails alone", first)
+        none = tf._backend_async(lambda: batches(fails="all"))
+        check(none[1:] == (0, 5) and told() == [0] * 5,
+              "reminder: while nobody can be asked about, nobody is reminded and nobody's day is done", (none, told()))
+        first = tf._backend_async(lambda: batches(fails="first"))
         second = tf._backend_async(batches)
-        third = tf._backend_async(batches)
-        check(second == ([2], 2, 0) and third == ([], 0, 0) and told() == [1, 0, 0, 1, 1],
-              "reminder: and only that batch is asked for again; those who added something are done for the day",
-              (second, third, told()))
+        check(first[1:] == (5, 0) and second == ([], 0, 0) and told() == [1, 0, 0, 1, 1],
+              "reminder: the people of a batch that can't be read are asked about one by one; those who added something "
+              "aren't reminded, and everybody is done for the day", (first, second, told()))
     _run(body)
 
 

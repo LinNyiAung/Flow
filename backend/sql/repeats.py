@@ -8,7 +8,7 @@ last_created_date, status, stopped_on, for_whom: [member ids], created_at, updat
 writes that touch more than one table (insert_repeat, update_repeat) join the caller's transaction() or make their own.
 """
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import delete, exists, func, insert, select, update
 
@@ -116,6 +116,17 @@ async def active_for_book(book_id: str) -> List[Dict[str, Any]]:
     """The book's active repeats, ordered by id (the input of the book's repeats run)."""
     return await _docs(await fetch_all(
         _select_repeat().where(r.c.book_id == book_id, r.c.status == "active").order_by(r.c.id)))
+
+
+async def active_schedules(book_ids: Sequence[str]) -> List[Dict[str, Any]]:
+    """What decides when these books' active repeats make their next copy: {_id, book_id, config, starts_at,
+    last_created_date} of each, as in its doc. One query for all the books."""
+    config = [r.c[name] for name in _CONFIG_FIELDS]
+    rows = await fetch_all(select(r.c.id, r.c.book_id, r.c.starts_at, r.c.last_created_date, *config)
+                           .where(r.c.book_id.in_(list(book_ids)), r.c.status == "active"))
+    return [{"_id": row["id"], "book_id": row["book_id"], "starts_at": row["starts_at"],
+             "last_created_date": row["last_created_date"], "config": {name: row[name] for name in _CONFIG_FIELDS}}
+            for row in rows]
 
 
 async def update_repeat(repeat_id: str, book_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:

@@ -22,8 +22,10 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional, Sequence
 
+from sqlalchemy import cast, column, func
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
@@ -78,6 +80,14 @@ async def dispose_engine() -> None:
     if _engine is not None:
         await _engine.dispose()
         _engine = None
+
+
+def given_rows(name: str, columns: Mapping[str, Any], rows: Sequence[Sequence[Any]]):
+    """`rows` (one value per column) as a table a query can join: a set of subjects asked about in one query. columns:
+    {name: type}. Each column is sent as one array, so the statement is the same however many rows there are."""
+    arrays = [cast([row[i] for row in rows], ARRAY(type_)) for i, type_ in enumerate(columns.values())]
+    return (func.unnest(*arrays).table_valued(*(column(c, type_) for c, type_ in columns.items()), name=name)
+            .render_derived())
 
 
 def _as_dict(row) -> Dict[str, Any]:
