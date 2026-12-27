@@ -177,6 +177,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
   final GlobalKey _keypadAnchorKey = GlobalKey();
   final GlobalKey _keypadFirstRowKey = GlobalKey();
+  final GlobalKey _categoryKey = GlobalKey();
 
   /// Whether the amount stays in sight above what scrolls (decided per layout
   /// from the available height).
@@ -456,6 +457,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         _accountId;
   }
 
+  /// Says [problem] (of [_formProblem]), with the category in sight when that
+  /// is what is missing.
+  void _showProblem(String problem) {
+    _showError(problem);
+    if ((_parsedAmount() ?? 0) > 0 && _selectedSubCategory == null) _revealCategory();
+  }
+
   /// What is wrong with the entry in the form; null: it can be saved.
   String? _formProblem() {
     final localizations = AppLocalizations.of(context);
@@ -526,7 +534,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     if (isSaving) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     final problem = _formProblem();
-    if (problem != null) return _showError(problem);
+    if (problem != null) return _showProblem(problem);
     // The form holds one of them too.
     if (_added.length + 1 >= maxEntriesAtOnce) {
       return _showError(AppLocalizations.of(context).severalFull(maxEntriesAtOnce));
@@ -536,6 +544,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _added.add(_takeFromForm());
       _clearForm();
     });
+    _revealCategory();
     _loadCategoriesThatFit();
   }
 
@@ -546,6 +555,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       if (!await confirmDiscardChanges(context, message: message) || !mounted) return;
     }
     setState(_clearForm);
+    _revealCategory();
     _loadCategoriesThatFit();
   }
 
@@ -583,6 +593,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _forWhom = data.forWhom ?? const [];
       _accountId = data.accountId;
     });
+    _revealCategory();
     _loadCategoriesThatFit();
     return null;
   }
@@ -783,6 +794,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       curve: Curves.easeOut,
     );
   }
+
+  /// Scrolls back to the category when it is out of sight above, where the
+  /// keypad was typed on: the next entry starts there.
+  void _revealCategory() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final row = _categoryKey.currentContext;
+        if (!mounted || row == null) return;
+        Scrollable.ensureVisible(
+          row,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      });
 
   /// On open: on small phones the keypad starts below the fold. Reveal just
   /// its first row so the amount (and, when pinned, the type toggle) stays
@@ -1184,6 +1208,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
               if (_formIsUsed && _inForm != null && isMarked(_inForm!)) const SentBeforeNote(),
               // Category picker
               InkWell(
+                key: _categoryKey,
                 onTap: () => _openCategorySheet(),
                 borderRadius: BorderRadius.circular(16),
                 child: Container(
@@ -1547,7 +1572,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     final usesForm = _formIsUsed || _added.isEmpty;
     final problem = usesForm ? _formProblem() : null;
     if (problem != null) {
-      _showError(problem);
+      _showProblem(problem);
       return false;
     }
 

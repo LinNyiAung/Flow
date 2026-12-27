@@ -768,6 +768,30 @@ void main() {
     }
   });
 
+  testWidgets('the category comes back in sight for the next entry, and when it is what is missing', (tester) async {
+    await openScreen(tester, _screen, size: const Size(412, 860), family: FakeFamily());
+    final category = find.text(en.chooseCategoryFallback);
+    final amount = find.byKey(const ValueKey('amount-display'));
+    void inSight() => expect(tester.getRect(category).top, greaterThanOrEqualTo(tester.getRect(amount).bottom));
+    Future<void> typeFarDown(String digit) async {
+      await tester.ensureVisible(find.byKey(const ValueKey('keypad-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('keypad-$digit')));
+      await tester.pumpAndSettle();
+    }
+
+    await chooseCategory(tester);
+    await typeFarDown('5');
+    await addToList(tester);
+    inSight();
+
+    await typeFarDown('7');
+    expect(tester.getRect(category).top, lessThan(tester.getRect(amount).bottom), reason: 'the case this is about');
+    await addToList(tester);
+    expect(find.text(en.validationMainCategoryRequired), findsOneWidget);
+    inSight();
+  });
+
   // An overflow fails the test by itself.
   for (final (language, size, text, dark) in [
     ('en', const Size(320, 568), 1.0, false),
