@@ -121,9 +121,12 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     _currency = context.read<AuthProvider>().defaultCurrency;
     if (!PlatformInfo.isWeb) {
       // They may have been allowed in the phone's settings.
-      _lifecycleListener = AppLifecycleListener(onResume: () {
-        if (_page == _Page.reminder) unawaited(_checkNotifications());
-      });
+      _lifecycleListener = AppLifecycleListener(
+        onInactive: () => _phoneAsked = true,
+        onResume: () {
+          if (_page == _Page.reminder) unawaited(_checkNotifications());
+        },
+      );
     }
   }
 
@@ -182,11 +185,16 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   /// Asks for them, or opens the phone's settings when the phone no longer lets
   /// the app ask.
   Future<void> _allowNotifications() async {
+    _phoneAsked = false;
     final allowed = await NotificationService().requestPermissions();
     if (allowed) unawaited(FCMService().notificationsAllowed());
     if (mounted) setState(() => _notificationsOff = !allowed);
-    if (!allowed) await openAppSettings();
+    // Whoever has just said no to the phone's own question is left alone.
+    if (!allowed && !_phoneAsked) await openAppSettings();
   }
+
+  /// The phone put its question over the app.
+  bool _phoneAsked = false;
 
   bool _shows(_Page page) => switch (page) {
         _Page.accounts => !_hadAccounts,
@@ -312,8 +320,11 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
 
   /// Runs [work] with the page locked (Skip stays open); a problem it answers
   /// or throws is shown.
-  Future<void> _run(Future<String?> Function() work) async {
-    if (_busy) return;
+  Future<void> _run(Future<String?> Function() work) => _busy ? Future.value() : _running = _runLocked(work);
+
+  Future<void>? _running;
+
+  Future<void> _runLocked(Future<String?> Function() work) async {
     final navigator = Navigator.of(context);
     final auth = context.read<AuthProvider>();
     final person = auth.user?.id;
@@ -418,12 +429,20 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     if (addEntry) unawaited(openNewEntry(navigator));
   }
 
-  /// A tapped notice closes the guide: asked first when an amount in it is not
-  /// saved.
-  Future<bool> _closeForNotice() async {
+  /// A tapped notice closes the guide: after the save that is running, and
+  /// asked first when an amount in it is not saved.
+  Future<bool> _closeForNotice(bool Function() wanted) async {
+    while (_busy && mounted) {
+      await _running;
+      // Not saved, which the page says now.
+      if (_problem != null) return false;
+    }
+    if (!mounted) return true;
+    if (!wanted()) return false;
     final unsaved = _lines.any((line) => line.amount.text.trim() != line.saved.trim());
     if (unsaved && !await confirmDiscardChanges(context)) return false;
     if (!mounted) return true;
+    if (!wanted()) return false;
     _finish(toHome: false);
     return true;
   }

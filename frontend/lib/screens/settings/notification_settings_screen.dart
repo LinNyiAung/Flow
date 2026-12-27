@@ -327,7 +327,9 @@ class _NotificationSettingsScreenState
           if (_notificationsEnabled && _preferences != null)
             IconButton(
               icon: const Icon(Icons.restart_alt_rounded),
-              onPressed: _resetToDefaults,
+              // Not while a change of the reminder is on its way: the older one
+              // could be stored last.
+              onPressed: _savingReminder ? null : _resetToDefaults,
               tooltip: localizations.resetToDefaultsWQ,
             ),
         ],

@@ -381,6 +381,23 @@ void main() {
       expect(_isOn(tester), isTrue);
     });
 
+    testWidgets('no Reset while a change of it is being saved', (tester) async {
+      await _pump(tester, NotificationSettingsScreen());
+      final answer = Completer<http.Response>();
+      _nextPut = () => answer.future;
+      await tester.tap(_switch);
+      await tester.pump();
+      await tester.tap(find.byTooltip(_en.resetToDefaultsWQ), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AlertDialog), findsNothing);
+      _stored = '20:00';
+      answer.complete(_json(_preferences()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(_en.resetToDefaultsWQ));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
     testWidgets('one change at a time', (tester) async {
       await _pump(tester, NotificationSettingsScreen());
       final answer = Completer<http.Response>();

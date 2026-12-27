@@ -105,8 +105,10 @@ class _Goals extends GoalProvider {
 
 class _Family extends FamilyProvider {
   bool frozen = false;
+  bool known = true;
+  void tell() => notifyListeners();
   @override
-  bool get loaded => true;
+  bool get loaded => known;
   @override
   bool get inFamily => true;
   @override
@@ -288,7 +290,7 @@ void main() {
     expect(find.text('home'), findsOneWidget);
   });
 
-  testWidgets('a save that failed keeps its form; the notice opens after it is left', (tester) async {
+  testWidgets('a save that failed keeps its form, and ends the wait: no notice long after its tap', (tester) async {
     await _pump(tester);
     final saved = Completer<bool>();
     await _openForm(tester, save: () => saved.future);
@@ -303,7 +305,51 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(_en.discard));
     await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+    expect(find.text('the notice'), findsNothing);
+    expect(_books.mode, BookMode.family);
+    // The next tap is as good as any.
+    _tapNotice('budget_exceeded');
+    await tester.pumpAndSettle();
     expect(find.text('the notice'), findsOneWidget);
+  });
+
+  testWidgets('a notice waits for a save, and a newer one is opened: the older one is over', (tester) async {
+    await _pump(tester);
+    final saved = Completer<bool>();
+    await _openForm(tester, save: () => saved.future);
+    await tester.tap(find.text('save it'));
+    await tester.pump();
+    _tapNotice('budget_exceeded');
+    await tester.pumpAndSettle();
+    _tapNotice('daily_reminder', id: null);
+    await tester.pumpAndSettle();
+    expect(find.text('entry form'), findsOneWidget);
+    saved.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('entry form'), findsOneWidget);
+    expect(_books.mode, BookMode.family);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('the side menu of a page is open: the menu and the page close, and the notice opens', (tester) async {
+    await _pump(tester);
+    final page = GlobalKey<ScaffoldState>();
+    unawaited(navigatorKey.currentState!.push<void>(MaterialPageRoute(
+        builder: (_) => Scaffold(key: page, drawer: const Drawer(child: Text('menu')), body: const Text('a page')))));
+    await tester.pumpAndSettle();
+    page.currentState!.openDrawer();
+    await tester.pumpAndSettle();
+    expect(find.text('menu'), findsOneWidget);
+    _tapNotice('goal_achieved');
+    await tester.pumpAndSettle();
+    expect(find.text('the notice'), findsOneWidget);
+    expect(_books.mode, BookMode.personal);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
   });
 
   testWidgets('another person signs in while a notice waits: it is not opened for them', (tester) async {
@@ -349,6 +395,148 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(WelcomeGuideScreen, skipOffstage: false), findsNothing);
     expect(find.text('the notice'), findsOneWidget);
+  });
+
+  group('the guide opened from Settings is saving', () {
+    late Completer<http.Response> stored;
+
+    Future<void> saveAnAmount(WidgetTester tester) async {
+      stored = Completer();
+      ApiService.httpClientOverride = MockClient((request) async {
+        if (request.url.path != '/api/accounts') return http.Response('{}', 404);
+        if (request.method == 'POST') return stored.future;
+        return http.Response('{"accounts": [], "last_used": {}, "family_wallet": null}', 200);
+      });
+      await _pump(tester);
+      unawaited(navigatorKey.currentState!
+          .push<void>(MaterialPageRoute(builder: (_) => const WelcomeGuideScreen(reopened: true))));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byKey(WelcomeGuideScreen.nextKey));
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(find.byKey(WelcomeGuideScreen.amountKey('cash')), '5000');
+      await tester.tap(find.byKey(WelcomeGuideScreen.nextKey));
+      await tester.pump(const Duration(milliseconds: 100));
+      _tapNotice('budget_exceeded');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(_en.discardChanges), findsNothing);
+      expect(find.byType(WelcomeGuideScreen), findsOneWidget);
+    }
+
+    testWidgets('the notice opens once it is saved, without a question', (tester) async {
+      await saveAnAmount(tester);
+      stored.complete(http.Response(
+          '{"id": "n", "name": "Cash", "kind": "cash", "currency": "mmk", "opening_balance": 5000, "balance": 5000, '
+          '"position": 0, "archived": false}',
+          200));
+      await tester.pumpAndSettle();
+      expect(find.text(_en.discardChanges), findsNothing);
+      expect(find.byType(WelcomeGuideScreen, skipOffstage: false), findsNothing);
+      expect(find.text('the notice'), findsOneWidget);
+    });
+
+    testWidgets('a save that failed is shown, and ends the wait', (tester) async {
+      await saveAnAmount(tester);
+      stored.complete(http.Response('{"detail": "Not now"}', 400));
+      await tester.pumpAndSettle();
+      expect(find.text(_en.discardChanges), findsNothing);
+      expect(find.text('5000'), findsOneWidget);
+      expect(_books.mode, BookMode.family);
+    });
+
+    testWidgets('a newer notice over it is not closed by the end of the save', (tester) async {
+      await saveAnAmount(tester);
+      _tapNotice('budget_exceeded', family: true);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('the notice'), findsOneWidget);
+      stored.complete(http.Response('{"detail": "Not now"}', 400));
+      await tester.pumpAndSettle();
+      expect(find.text('the notice'), findsOneWidget);
+      expect(_books.mode, BookMode.family);
+    });
+  });
+
+  group("the remembered family book, when the family's answer comes late", () {
+    /// The app started in the personal book, with the family still unknown.
+    Future<FamilyProvider> start(WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({'access_token': 't', BookModeProvider.prefsKeyFor('u1'): 'family'});
+      await _pump(tester, mode: BookMode.personal);
+      _family.known = false;
+      await _books.load('u1');
+      expect(_books.isFamily, isFalse);
+      return _family;
+    }
+
+    Future<void> answers(WidgetTester tester) async {
+      _family.known = true;
+      _family.tell();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('nothing is open: it is applied at once', (tester) async {
+      await start(tester);
+      _family.known = true;
+      _family.tell();
+      expect(_books.isFamily, isTrue);
+    });
+
+    testWidgets('a form with something in it asks; kept, the person stays in this book until the next start',
+        (tester) async {
+      await start(tester);
+      await _openForm(tester);
+      await answers(tester);
+      expect(find.text(_en.discardChanges), findsOneWidget);
+      expect(_books.isFamily, isFalse);
+      // Said again meanwhile: one question.
+      _family.tell();
+      await tester.pumpAndSettle();
+      expect(find.text(_en.discardChanges), findsOneWidget);
+      await tester.tap(find.text(_en.keepEditing));
+      await tester.pumpAndSettle();
+      expect(find.text('1500'), findsOneWidget);
+      _family.tell();
+      await tester.pumpAndSettle();
+      expect(find.text(_en.discardChanges), findsNothing);
+      expect(_books.isFamily, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(BookModeProvider.prefsKeyFor('u1')), 'family', reason: 'still remembered');
+    });
+
+    testWidgets('discarded: the family book opens', (tester) async {
+      await start(tester);
+      await _openForm(tester);
+      await answers(tester);
+      await tester.tap(find.text(_en.discard));
+      await tester.pumpAndSettle();
+      expect(_form, findsNothing);
+      expect(_books.isFamily, isTrue);
+    });
+
+    testWidgets('a form that is being saved is waited for: the save belongs to the personal book', (tester) async {
+      await start(tester);
+      final saved = Completer<bool>();
+      await _openForm(tester, save: () => saved.future);
+      await tester.tap(find.text('save it'));
+      await tester.pump();
+      await answers(tester);
+      expect(_form, findsOneWidget);
+      expect(_books.isFamily, isFalse);
+      saved.complete(true);
+      await tester.pumpAndSettle();
+      expect(_books.isFamily, isTrue);
+    });
+
+    testWidgets('signed out meanwhile: nothing is applied', (tester) async {
+      await start(tester);
+      await _openForm(tester);
+      await answers(tester);
+      _books.reset();
+      await tester.tap(find.text(_en.discard));
+      await tester.pumpAndSettle();
+      expect(_books.isFamily, isFalse);
+    });
   });
 
   group('the daily reminder', () {

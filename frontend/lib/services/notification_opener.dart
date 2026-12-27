@@ -63,9 +63,9 @@ class NotificationOpener {
   final Widget Function(Goal goal) goalPage;
   final Widget Function() entryPage;
 
-  /// Bumped by every switch of the book: of the notices that wait for a form to
-  /// close, only the one tapped last is opened.
-  int _switches = 0;
+  /// Bumped by every notice: one that waits for a form to close is not opened
+  /// any more once another one was tapped.
+  int _opened = 0;
 
   /// Opens the screen for a notice of [type] ([subjectId]: the budget, goal,
   /// report or invitation it is about; [family]: it carries the family
@@ -75,6 +75,7 @@ class NotificationOpener {
   /// budget or goal was being fetched (it would open in the wrong book), or
   /// when the person stays with the form that is open.
   Future<bool> open(String type, {String? subjectId, bool family = false, VoidCallback? onClosed}) async {
+    _opened++;
     if (type == NotificationType.family_invite.name) {
       return _push(MaterialPageRoute<void>(builder: (_) => const FamilyInvitationsScreen()), onClosed);
     }
@@ -105,10 +106,9 @@ class NotificationOpener {
     if (books == null) return open();
     final navigator = navigatorKey.currentState;
     if (books.isFamily != family && navigator != null) {
-      final turn = ++_switches;
+      final turn = _opened;
       final person = books.userId;
-      if (!await closeScreensAboveHome(navigator)) return false;
-      if (turn != _switches || books.userId != person) return false;
+      if (!await closeScreensAboveHome(navigator, wanted: () => turn == _opened && books.userId == person)) return false;
     }
     Future<bool>? opening;
     await openInBookWith(books, family: family, open: () => opening = open());

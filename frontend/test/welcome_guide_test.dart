@@ -819,6 +819,42 @@ void main() {
       expect(push.asked, 0);
     });
 
+    testWidgets("refused in the phone's own question: not sent to its settings, only by the next tap", (tester) async {
+      PlatformInfo.isWeb = false;
+      var asks = true;
+      final asked = <String>[];
+      FakePush().install();
+      const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'openAppSettings') {
+          asked.add('settings');
+          return true;
+        }
+        if (call.method != 'requestPermissions') return 0;
+        asked.add('ask');
+        if (asks) {
+          // The phone's question goes over the app.
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+        return {(call.arguments as List).single: 0};
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      final auth = AuthProvider();
+      await auth.checkAuthStatus();
+      await _pump(tester, const WelcomeGuideScreen(), auth: auth);
+      for (var i = 0; i < 3; i++) {
+        await _tap(tester, _next);
+      }
+      await _tap(tester, find.text(_en.openSettings));
+      expect(asked, ['ask']);
+      expect(find.text(_en.dailyReminderBlocked), findsOneWidget);
+      // The phone doesn't ask any more.
+      asks = false;
+      await _tap(tester, find.text(_en.openSettings));
+      expect(asked, ['ask', 'ask', 'settings']);
+    });
+
     testWidgets('allowed when the guide asks: this device is registered for the notices right then', (tester) async {
       PlatformInfo.isWeb = false;
       var allowed = 0;
