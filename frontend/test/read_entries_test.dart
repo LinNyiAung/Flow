@@ -1,0 +1,652 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/family.dart';
+import 'package:frontend/models/voice_image_models.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
+import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
+import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/screens/transactions/voice_input_screen.dart';
+import 'package:frontend/screens/transactions/voice_move_card.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/entries_save.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'support/entry_rows_support.dart';
+
+/// Voice and photo: entries added to what was read, by another recording or
+/// photo or by typing. Nothing that is on the page goes when one of those
+/// fails, and nothing is stored twice.
+
+final _photo = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+Map<String, dynamic> _item(double amount, {String sub = 'Lunch', double confidence = 0.9, String kind = 'entry'}) => {
+      'type': 'outflow',
+      'main_category': 'Food',
+      'sub_category': sub,
+      'category_id': sub == 'Lunch' ? 'c-lunch' : 'c-groc',
+      'date': '2026-11-10T12:00:00',
+      'amount': amount,
+      'currency': 'mmk',
+      'confidence': confidence,
+      'kind': kind,
+      if (kind == 'move') ...{'account_id': 'a1', 'to_account_id': 'a2'},
+    };
+
+Map<String, dynamic> _heard(List<Map<String, dynamic>> items) =>
+    {'transactions': items, 'total_count': items.length, 'overall_confidence': 0.9};
+
+const _transcribe = 'transcribe-audio';
+const _fromText = 'extract-multiple-from-text';
+const _fromPhoto = 'extract-from-image';
+
+/// The answers of the reading, by the end of its path, first to last.
+final Map<String, List<FutureOr<http.Response> Function()>> _readings = {};
+
+/// The next recording holds [items].
+void _willHear(String said, List<Map<String, dynamic>> items) {
+  (_readings[_transcribe] ??= []).add(() => jsonAnswer({'transcription': said, 'voice_token': 't'}));
+  (_readings[_fromText] ??= []).add(() => jsonAnswer(_heard(items)));
+}
+
+void _willRead(FutureOr<http.Response> Function() answer) => (_readings[_fromPhoto] ??= []).add(answer);
+
+http.Response _limit() => jsonAnswer({
+      'detail': {'code': 'plan_limit_reached', 'feature': 'entry', 'message': 'Used up'}
+    }, 429);
+
+Widget _voice(List<Map<String, dynamic>> items) => TickerMode(
+      enabled: false, // its microphone never stops moving
+      child: VoiceInputScreen(initialExtraction: MultipleExtractedTransactions.fromJson(_heard(items))),
+    );
+
+Widget _scan([Map<String, dynamic>? item]) => TickerMode(
+      enabled: false,
+      child: ImageInputScreen(initialExtraction: ExtractedTransactionData.fromJson(item ?? _item(100))),
+    );
+
+/// Lets the system read a file, outside the test's own clock.
+Future<void> _load(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  await tester.pumpAndSettle();
+}
+
+final _addButton = find.byKey(AddAnotherButton.buttonKey);
+
+Future<void> _openRecorder(WidgetTester tester) async {
+  await tapOn(tester, _addButton);
+  await tapOn(tester, find.text(en.voiceInput).last);
+}
+
+Future<void> _record(WidgetTester tester) async {
+  await tapOn(tester, find.byIcon(Icons.mic_rounded));
+  await tapOn(tester, find.byIcon(Icons.stop_rounded));
+  await _load(tester);
+}
+
+/// Another recording, from the results.
+Future<void> _recordAnother(WidgetTester tester) async {
+  await _openRecorder(tester);
+  await _record(tester);
+}
+
+Future<void> _pickPhoto(WidgetTester tester) async {
+  await tapOn(tester, find.text(en.galleryListTileTitle));
+  await _load(tester);
+}
+
+/// Another photo, from the result.
+Future<void> _addPhoto(WidgetTester tester) async {
+  await tapOn(tester, _addButton);
+  await _pickPhoto(tester);
+}
+
+/// Another entry, typed in the entry form.
+Future<void> _type(WidgetTester tester, String amount, {String sub = 'Lunch'}) async {
+  await tapOn(tester, _addButton);
+  await tapOn(tester, find.text(en.manualEntry));
+  await typeEntry(tester, amount, sub: sub);
+  await tapSave(tester);
+}
+
+Finder _card(int index) => find.byKey(ReadEntryCard.cardKey(index));
+Finder _tick(int index) => find.byKey(ReadEntryCard.tickKey(index));
+Finder _on(int index, Finder what) => find.descendant(of: _card(index), matching: what);
+bool _isOn(WidgetTester tester, int index) => tester.widget<IconButton>(_tick(index)).isSelected!;
+
+final _saveButton = find.widgetWithText(FilledButton, en.saveTransactionButton);
+Future<void> _save(WidgetTester tester) => tapOn(tester, _saveButton);
+bool _canSave(WidgetTester tester) => tester.widget<FilledButton>(_saveButton).onPressed != null;
+
+List<http.Request> get _singles => [
+      for (final r in requests)
+        if (r.method == 'POST' && r.url.path == '/api/transactions') r
+    ];
+
+List<Object?> _amounts([int save = 0]) =>
+    [for (final e in bodyOf(saves[save])['transactions'] as List) (e as Map)['amount']];
+
+final _dialog = find.byType(AlertDialog);
+Future<void> _readIt(WidgetTester tester, String text) async {
+  expect(find.descendant(of: _dialog, matching: find.text(text)), findsOneWidget);
+  await tapOn(tester, find.descendant(of: _dialog, matching: find.byType(TextButton)));
+}
+
+void main() {
+  setUpAll(loadMyanmarFont);
+
+  setUp(() {
+    startServer();
+    startSaveOnceServer();
+    _readings.clear();
+    final server = ApiService.httpClientOverride!;
+    ApiService.httpClientOverride = MockClient((request) async {
+      final answers = _readings[request.url.path.split('/').last];
+      if (answers != null && answers.isNotEmpty) {
+        requests.add(request);
+        return answers.removeAt(0)();
+      }
+      return http.Response.fromStream(await server.send(http.Request(request.method, request.url)
+        ..headers.addAll(request.headers)
+        ..bodyBytes = request.bodyBytes));
+    });
+
+    final file = '${Directory.systemTemp.createTempSync('reading').path}/second.png';
+    File(file).writeAsBytesSync(_photo);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channels = <String, FutureOr<Object?> Function(String method)>{
+      'plugins.flutter.io/image_picker': (_) => file,
+      // The fonts wait for their folder for ever: they are not among the
+      // assets here, and must not be fetched.
+      'plugins.flutter.io/path_provider': (method) =>
+          method == 'getApplicationSupportDirectory' ? Completer<Object?>().future : Directory.systemTemp.path,
+      'flutter.baseflow.com/permissions/methods': (method) => method == 'requestPermissions' ? <int, int>{} : null,
+      'com.llfbandit.record/messages': (method) => switch (method) {
+            'hasPermission' => true,
+            'stop' => file,
+            _ => null,
+          },
+    };
+    for (final MapEntry(key: name, value: answer) in channels.entries) {
+      final channel = MethodChannel(name);
+      messenger.setMockMethodCallHandler(channel, (call) async => answer(call.method));
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+  });
+
+  group('voice', () {
+    testWidgets('what another recording holds is added; ticks and corrections stay', (tester) async {
+      await openScreen(tester, _voice([_item(100), _item(200, confidence: 0.3)]));
+      expect(find.text(en.fromOneRecordingLabel), findsOneWidget);
+      await tapOn(tester, _tick(0)); // not this one
+      await tapOn(tester, _card(1));
+      await press(tester, '5');
+      await tapSave(tester);
+      _willHear('groceries three hundred', [_item(300, sub: 'Groceries'), _item(400, confidence: 0.2)]);
+      await _recordAnother(tester);
+
+      expect(find.text('"groceries three hundred"'), findsOneWidget);
+      expect(find.text(en.fromOneRecordingLabel), findsNothing);
+      expect(find.text('${en.foundLabel} 4 ${en.transactions}'), findsOneWidget);
+      expect([for (var i = 0; i < 4; i++) _isOn(tester, i)], [false, true, true, false]);
+      expect(_on(1, find.text('Ks2,005')), findsOneWidget);
+      await _save(tester);
+      expect(_amounts(), [2005.0, 300.0]);
+      expect(find.text(en.savedTransactions(2)), findsOneWidget);
+      expect(closedWith, isTrue);
+    });
+
+    for (final (name, prepare, message) in [
+      (
+        'can not be turned into text',
+        () => (_readings[_transcribe] = [() => jsonAnswer({'detail': 'it is down'}, 503)]),
+        'it is down'
+      ),
+      (
+        'is silent',
+        () => (_readings[_transcribe] = [() => jsonAnswer({'transcription': '', 'voice_token': null})]),
+        en.voiceNothingHeard
+      ),
+      (
+        'can not be read',
+        () {
+          _willHear('three hundred', []);
+          _readings[_fromText]!.insert(0, () => jsonAnswer({'detail': 'it is down'}, 503));
+        },
+        'it is down'
+      ),
+    ]) {
+      testWidgets('another recording that $name: nothing goes, and it can be tried again or left', (tester) async {
+        await openScreen(tester, _voice([_item(100)]));
+        await tapOn(tester, _card(0));
+        await press(tester, '5');
+        await tapSave(tester);
+        prepare();
+        await _recordAnother(tester);
+        expect(find.text(message), findsOneWidget);
+        expect(_on(0, find.text('Ks1,005')), findsOneWidget);
+        expect(_canSave(tester), isTrue, reason: 'what is there can be saved without it');
+
+        // Again, and now it works.
+        _readings.clear();
+        _willHear('three hundred', [_item(300)]);
+        final again = find.text(en.tryAgain);
+        if (again.evaluate().isEmpty) {
+          await _record(tester);
+        } else {
+          await tapOn(tester, again);
+        }
+        expect(find.text(message), findsNothing);
+        expect(_on(1, find.text('Ks300')), findsOneWidget);
+        expect(_addButton, findsOneWidget);
+        await _save(tester);
+        expect(_amounts(), [1005.0, 300.0]);
+      });
+    }
+
+    testWidgets('a used up plan: a sheet says so, and nothing goes', (tester) async {
+      await openScreen(tester, _voice([_item(100)]));
+      _readings[_transcribe] = [_limit];
+      await _recordAnother(tester);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(_card(0), findsOneWidget);
+      await tapOn(tester, find.byKey(VoiceInputScreen.cancelRecordingKey));
+      expect(_addButton, findsOneWidget);
+      await _save(tester);
+      expect(_amounts(), [100.0]);
+    });
+
+    testWidgets('no Save while it is recorded; cancelled, it is not read', (tester) async {
+      await openScreen(tester, _voice([_item(100)]));
+      await _openRecorder(tester);
+      await tapOn(tester, find.byIcon(Icons.mic_rounded));
+      expect(_canSave(tester), isFalse);
+      await tapOn(tester, find.byKey(VoiceInputScreen.cancelRecordingKey));
+      expect(_canSave(tester), isTrue);
+      expect(find.byIcon(Icons.stop_rounded), findsNothing);
+      expect([for (final r in requests) if (r.url.path.endsWith(_transcribe)) r], isEmpty);
+    });
+
+    testWidgets('a typed one is added, ticked; a move goes along with them', (tester) async {
+      await openScreen(tester, _voice([_item(50, kind: 'move'), _item(100)]));
+      await _type(tester, '700', sub: 'Groceries');
+      expect(_isOn(tester, 2), isTrue);
+      expect(_on(2, find.text('Groceries')), findsOneWidget);
+      // The move changes nothing in the total.
+      expect(find.text('-Ks800'), findsOneWidget);
+      await _save(tester);
+      expect(_amounts(), [100.0, 700.0]);
+      expect(bodyOf(saves.single)['moves'], [
+        allOf(containsPair('from_account_id', 'a1'), containsPair('to_account_id', 'a2')),
+      ]);
+      expect(find.text(en.savedTransactions(3)), findsOneWidget);
+    });
+
+    testWidgets('the entry form left without Save adds nothing', (tester) async {
+      await openScreen(tester, _voice([_item(100)]));
+      await tapOn(tester, _addButton);
+      await tapOn(tester, find.text(en.manualEntry));
+      expect(find.text(en.addTransactionTitle), findsOneWidget);
+      await tapOn(tester, find.byTooltip(en.close));
+      expect(_card(1), findsNothing);
+    });
+
+    testWidgets('more than 50 can not be saved, a move counts; unticked they can', (tester) async {
+      await openScreen(tester, _voice([_item(5, kind: 'move'), for (var i = 0; i < 50; i++) _item(100)]));
+      expect(find.text(en.severalFull(maxEntriesAtOnce)), findsOneWidget);
+      expect(_canSave(tester), isFalse);
+      await tapOn(tester, _tick(50));
+      expect(find.text(en.severalFull(maxEntriesAtOnce)), findsNothing);
+      // Full: no other one is offered.
+      await tapOn(tester, _addButton);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text(en.severalFull(maxEntriesAtOnce)), findsOneWidget);
+      await waitForQuiet(tester);
+      await _save(tester);
+      expect(_amounts(), hasLength(49));
+    });
+
+    testWidgets('Start over asks first, then there is an empty page to record on', (tester) async {
+      await openScreen(tester, _voice([_item(100)]));
+      final startOver = find.byKey(VoiceInputScreen.startOverKey);
+      await tapOn(tester, startOver);
+      expect(find.text(en.discardChanges), findsOneWidget);
+      await tapOn(tester, find.text(en.keepEditing));
+      expect(_card(0), findsOneWidget);
+      await tapOn(tester, startOver);
+      await tapOn(tester, find.text(en.discard));
+      expect(_card(0), findsNothing);
+      _willHear('two hundred', [_item(200)]);
+      await _record(tester);
+      expect(_on(0, find.text('Ks200')), findsOneWidget);
+      expect(_card(1), findsNothing);
+      await _save(tester);
+      expect(_amounts(), [200.0]);
+    });
+  });
+
+  group('photo', () {
+    testWidgets('one entry looks and is saved as one', (tester) async {
+      await openScreen(tester, _scan());
+      expect(find.byKey(ImageInputScreen.editKey), findsOneWidget);
+      expect(_card(0), findsNothing);
+      await _save(tester);
+      expect(bodyOf(_singles.single), containsPair('amount', 100.0));
+      expect(saves, isEmpty);
+    });
+
+    testWidgets('another photo and a typed one: a list, saved together', (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer(_item(300, sub: 'Groceries')));
+      await _addPhoto(tester);
+      expect(find.byKey(ImageInputScreen.editKey), findsNothing);
+      expect(_on(0, find.text('Ks100')), findsOneWidget);
+      expect(_on(1, find.text('Groceries')), findsOneWidget);
+      expect(_on(1, find.byType(Image)), findsOneWidget);
+      await _type(tester, '700');
+      expect(find.text('-Ks1,100'), findsOneWidget);
+      await _save(tester);
+      expect(_amounts(), [100.0, 300.0, 700.0]);
+      expect(_singles, isEmpty);
+      expect(find.text(en.savedTransactions(3)), findsOneWidget);
+      expect(closedWith, isTrue);
+    });
+
+    testWidgets('with one ticked of several, that one is saved as one entry', (tester) async {
+      await openScreen(tester, _scan());
+      await _type(tester, '700');
+      await tapOn(tester, _tick(1));
+      await _save(tester);
+      expect(bodyOf(_singles.single), containsPair('amount', 100.0));
+      expect(saves, isEmpty);
+    });
+
+    testWidgets('another photo that can not be read: nothing goes; Try again sends the same one', (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer({'detail': 'it is down'}, 503));
+      await _addPhoto(tester);
+      expect(find.text('it is down'), findsOneWidget);
+      expect(find.text('Ks100'), findsOneWidget);
+      expect(_canSave(tester), isTrue);
+      final second = Completer<http.Response>();
+      _willRead(() => second.future);
+      await tapOn(tester, find.byKey(const ValueKey('receipt-retry')));
+      expect(_canSave(tester), isFalse, reason: 'it is being read');
+      expect(find.text('it is down'), findsNothing);
+      second.complete(jsonAnswer(_item(300)));
+      await tester.pumpAndSettle();
+      expect(_on(1, find.text('Ks300')), findsOneWidget);
+    });
+
+    testWidgets('or it is dropped, and the first one is saved', (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer({'detail': 'it is down'}, 503));
+      await _addPhoto(tester);
+      await tapOn(tester, find.byKey(ImageInputScreen.dropPhotoKey));
+      expect(find.text('it is down'), findsNothing);
+      expect(_addButton, findsOneWidget);
+      await _save(tester);
+      expect(bodyOf(_singles.single), containsPair('amount', 100.0));
+    });
+
+    testWidgets('a used up plan: a sheet says so, and nothing goes', (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(_limit);
+      await _addPhoto(tester);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Ks100'), findsOneWidget);
+      expect(_addButton, findsOneWidget);
+      expect(_canSave(tester), isTrue);
+    });
+
+    testWidgets('a different photo replaces its own entry alone, once it is read', (tester) async {
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer(_item(300)));
+      await _addPhoto(tester);
+      await _type(tester, '700');
+      expect(find.byKey(ImageInputScreen.otherPhotoKey(2)), findsNothing, reason: 'it was typed');
+
+      Future<void> another(FutureOr<http.Response> Function() answer) async {
+        _willRead(answer);
+        await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+        await _pickPhoto(tester);
+      }
+
+      await another(() => jsonAnswer({'detail': 'it is down'}, 503));
+      expect(_on(1, find.text('Ks300')), findsOneWidget, reason: 'nothing to put in its place');
+      await another(() => jsonAnswer(_item(500)));
+      expect(_on(0, find.text('Ks100')), findsOneWidget);
+      expect(_on(1, find.text('Ks500')), findsOneWidget);
+      expect(_on(2, find.text('Ks700')), findsOneWidget);
+      expect(_card(3), findsNothing);
+    });
+
+    testWidgets('family: several only from the wallet, and it says that the own account is not used', (tester) async {
+      await openScreen(tester, _scan(), family: FakeFamily(), mode: BookMode.family);
+      await chooseAccount(tester, 'a1');
+      expect(find.byKey(WalletOnlyNote.noteKey), findsNothing);
+      await _type(tester, '700');
+      expect(find.text(en.severalFromWallet('Cash')), findsOneWidget);
+      expect(_on(0, find.text(en.accountFamilyWallet)), findsOneWidget);
+      await _save(tester);
+      for (final e in bodyOf(saves.single)['transactions'] as List) {
+        expect(e, containsPair('account_id', familyWalletId));
+      }
+    });
+
+    testWidgets('family: one alone still can be paid from an own account', (tester) async {
+      await openScreen(tester, _scan(), family: FakeFamily(), mode: BookMode.family);
+      await chooseAccount(tester, 'a1');
+      await _type(tester, '700');
+      await tapOn(tester, _tick(1));
+      expect(find.byKey(WalletOnlyNote.noteKey), findsNothing);
+      await _save(tester);
+      expect(bodyOf(_singles.single), containsPair('account_id', 'a1'));
+    });
+  });
+
+  // What is the same on both pages.
+  for (final (name, page) in [('voice', () => _voice([_item(100)])), ('photo', () => _scan())]) {
+    group('$name: after a try without an answer', () {
+      testWidgets('an entry that was added since is not lost, and nothing is stored twice', (tester) async {
+        await openScreen(tester, page());
+        losesAnswers = 1;
+        await _save(tester);
+        expect(stored, [100]);
+        await _type(tester, '700');
+        await _save(tester);
+        await _readIt(tester, en.severalStillUnsaved);
+        expect(closedWith, notClosed);
+        expect(_on(0, find.byType(SentBeforeNote)), findsOneWidget);
+        expect(find.byType(SentBeforeNote), findsOneWidget);
+        // Without the one that is marked.
+        await tapOn(tester, _tick(0));
+        await _save(tester);
+        expect(stored, [100, 700]);
+        expect(closedWith, isTrue);
+      });
+
+      testWidgets('nor one of another reading: it goes on with the same key', (tester) async {
+        await openScreen(tester, page());
+        losesAnswers = 1;
+        await _save(tester);
+        if (name == 'voice') {
+          _willHear('three hundred', [_item(300)]);
+          await _recordAnother(tester);
+        } else {
+          _willRead(() => jsonAnswer(_item(300)));
+          await _addPhoto(tester);
+        }
+        await _save(tester);
+        await _readIt(tester, en.severalStillUnsaved);
+        expect(stored, [100]);
+        expect(_on(0, find.byType(SentBeforeNote)), findsOneWidget);
+        await tapOn(tester, _tick(0));
+        losesAnswers = 1;
+        await _save(tester);
+        await _save(tester);
+        expect(stored, [100, 300]);
+        expect(closedWith, isTrue);
+      });
+
+      testWidgets('the one that was sent unticked: the other is saved, also when the first try was stored',
+          (tester) async {
+        await openScreen(tester, page());
+        losesAnswers = 1;
+        await _save(tester);
+        await _type(tester, '700');
+        await tapOn(tester, _tick(0));
+        await _save(tester);
+        await _readIt(tester, en.severalStillUnsaved);
+        await _save(tester);
+        expect(stored, [100, 700]);
+      });
+
+      testWidgets('nothing changed: closed as saved', (tester) async {
+        await openScreen(tester, page());
+        losesAnswers = 1;
+        await _save(tester);
+        expect(find.text(en.saveMaybeStored), findsOneWidget);
+        await _save(tester);
+        expect(_dialog, findsNothing);
+        expect(stored, [100]);
+        expect(closedWith, isTrue);
+      });
+
+      testWidgets('corrected since: it stays, says so, and the card is marked', (tester) async {
+        await openScreen(tester, page());
+        losesAnswers = 1;
+        await _save(tester);
+        await tapOn(tester, name == 'voice' ? _card(0) : find.byKey(ImageInputScreen.editKey));
+        await press(tester, '0');
+        await tapSave(tester);
+        await _save(tester);
+        await _readIt(tester, en.oneStillUnsaved);
+        expect(closedWith, notClosed);
+        expect(find.text('Ks1,000'), findsWidgets);
+        expect(find.byType(SentBeforeNote), findsOneWidget);
+        expect(stored, [100]);
+      });
+    });
+
+    testWidgets('$name: leaving asks once something was added', (tester) async {
+      await openScreen(tester, page());
+      await _type(tester, '700');
+      await tester.tap(find.byTooltip(en.goBack));
+      await tester.pumpAndSettle();
+      expect(find.text(en.discardChanges), findsOneWidget);
+      await tapOn(tester, find.text(en.keepEditing));
+      expect(_card(1), findsOneWidget);
+      await tester.tap(find.byTooltip(en.goBack));
+      await tester.pumpAndSettle();
+      await tapOn(tester, find.text(en.discard));
+      expect(closedWith, isNull);
+    });
+
+    // An overflow fails the test by itself.
+    for (final (language, size, text, dark) in [
+      ('en', const Size(320, 568), 1.0, false),
+      ('my', const Size(320, 568), 1.0, true),
+      ('en', const Size(320, 568), 2.0, true),
+      ('my', const Size(320, 568), 2.0, false),
+      ('en', const Size(360, 640), 2.0, false),
+      ('my', const Size(360, 640), 2.0, true),
+    ]) {
+      testWidgets('$name fits: $language ${size.width}x${size.height}, text x$text${dark ? ', dark' : ''}',
+          (tester) async {
+        final l = language == 'my' ? my : en;
+        await openScreen(tester, page(),
+            locale: Locale(language), size: size, text: text, theme: dark ? ThemeData.dark() : null);
+        expect(tester.takeException(), isNull);
+        await tapOn(tester, _addButton);
+        expect(tester.takeException(), isNull);
+        await tapOn(tester, find.text(l.manualEntry));
+        await press(tester, '123456789012');
+        await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
+        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'အစားအသောက်' : 'Food'));
+        await tapOn(tester, find.widgetWithText(ListTile, language == 'my' ? 'ဟင်းသီးဟင်းရွက်နှင့် အိမ်သုံးကုန်' : 'Groceries'));
+        await tapSave(tester);
+        expect(_card(1), findsOneWidget);
+        // Another reading that fails.
+        await tapOn(tester, _addButton);
+        if (name == 'voice') {
+          _readings[_transcribe] = [() => jsonAnswer({'detail': 'it is down'}, 503)];
+          await tapOn(tester, find.text(l.voiceInput).last);
+          await _record(tester);
+        } else {
+          _willRead(() => jsonAnswer({'detail': 'it is down'}, 503));
+          await tapOn(tester, find.text(l.galleryListTileTitle));
+          await _load(tester);
+        }
+        expect(find.text('it is down'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        losesAnswers = 1;
+        await tapOn(tester, find.widgetWithText(FilledButton, l.saveTransactionButton));
+        await tapOn(tester, _tick(1));
+        await tapOn(tester, find.widgetWithText(FilledButton, l.saveTransactionButton));
+        await tapOn(tester, find.descendant(of: _dialog, matching: find.byType(TextButton)));
+        expect(find.byType(SentBeforeNote), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('voice: a marked move says so as well', (tester) async {
+    await openScreen(tester, _voice([_item(50, kind: 'move')]));
+    losesAnswers = 1;
+    await _save(tester);
+    await _type(tester, '700');
+    await _save(tester);
+    await _readIt(tester, en.severalStillUnsaved);
+    expect(find.descendant(of: find.byKey(VoiceMoveCard.cardKey(0)), matching: find.byType(SentBeforeNote)),
+        findsOneWidget);
+    expect(find.byType(SentBeforeNote), findsOneWidget);
+  });
+
+  testWidgets('opened from the entries list: how many were saved is said once', (tester) async {
+    await openScreen(tester, const TransactionsListScreen());
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tapOn(tester, find.text(en.scanReceipt));
+    _willRead(() => jsonAnswer(_item(300)));
+    await tapOn(tester, find.text(en.tapToAddImagePlaceholder));
+    // Its spinner turns until the photo is read.
+    await tester.tap(find.text(en.galleryListTileTitle));
+    await _load(tester);
+    await _type(tester, '700');
+    await _save(tester);
+    expect(find.byType(ImageInputScreen), findsNothing);
+    expect(find.text(en.savedTransactions(2)), findsOneWidget);
+    await waitForQuiet(tester);
+    expect(find.text(en.transactionAdded), findsNothing);
+    expect(stored, [300, 700]);
+  });
+
+  testWidgets('a typed entry starts from an empty form, without anything but the entry', (tester) async {
+    await openScreen(tester, _scan(_item(100)));
+    await tapOn(tester, _addButton);
+    await tapOn(tester, find.text(en.manualEntry));
+    expect(amountShown(tester), '0');
+    expect(find.byTooltip(en.speakItTooltip), findsNothing);
+    expect(find.byKey(AddTransactionScreen.splitKey), findsNothing);
+    expect(find.text(en.repeatLabel), findsNothing);
+    expect(find.byKey(AccountPickerField.fieldKey), findsNothing, reason: 'its card has it');
+    await press(tester, '5');
+    await tapOn(tester, find.byTooltip(en.close));
+    expect(find.text(en.discardChanges), findsOneWidget);
+  });
+}

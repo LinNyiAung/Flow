@@ -65,13 +65,14 @@ import 'package:frontend/screens/subscription/subscription_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/added_entries.dart';
+import 'package:frontend/widgets/entries_save.dart';
 import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:http/http.dart' as http;
@@ -233,11 +234,10 @@ ExtractedTransactionData _heard({String kind = 'entry'}) => ExtractedTransaction
       'kind': kind,
     });
 
-final _startOfSeveral = EntryStart(
+final _startOfSplit = EntryStart(
   type: TransactionType.outflow,
   date: DateTime(2026, 12, 1),
   currency: Currency.mmk,
-  amount: '1000',
   note: 'Mohinga',
 );
 
@@ -259,9 +259,19 @@ final Map<String, Widget Function()> screens = {
       ),
   'new entry': () => const AddTransactionScreen(categoriesLoader: _categories),
   'edit entry': () => EditTransactionScreen(transaction: Transaction.fromJson(_entry)),
-  'several entries': () => SeveralEntriesScreen(start: _startOfSeveral, categoriesLoader: _categories),
+  'added entries': () => Scaffold(
+        body: AddedEntriesSheet(
+          entries: [HeldEntry(_heard()), HeldEntry(_heard())],
+          total: () => '-Ks2,400',
+          accountOf: (_) => 'Cash',
+          isMarked: (_) => true,
+          onCorrect: (_) => null,
+          onRemove: (_) {},
+        ),
+        bottomNavigationBar: AddedEntriesBar(count: 2, total: '-Ks2,400', marked: true, onAdd: () {}, onOpen: () {}),
+      ),
   'split': () => SplitEntryScreen(
-        start: _startOfSeveral,
+        start: _startOfSplit,
         total: 500000,
         book: BookMode.personal,
         categoriesLoader: _categories,

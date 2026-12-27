@@ -248,7 +248,6 @@ void main() {
       await _tap(tester, find.text(en.doneLabel));
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
       expect(_splitChip, findsNothing);
-      expect(find.byKey(AddTransactionScreen.severalKey), findsNothing);
     });
 
     testWidgets('family book: from the wallet, for whom goes along; not when an own account pays', (tester) async {
