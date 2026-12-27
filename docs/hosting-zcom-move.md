@@ -187,7 +187,7 @@ sudo -u toepwar /opt/toepwar/venv/bin/pip install -r /opt/toepwar/app/backend/re
 | `TRUSTED_PROXY_IPS` | Leave unset. |
 | `FIREBASE_CREDENTIALS_JSON_STR` | Leave it out. Put the Firebase key in a file instead, as shown below the table. |
 | `SECRET_KEY` | Copy it as is, so existing sign-ins stay valid. |
-| everything else | Copy as is: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, the `*_MODEL` settings, `EMAIL_SENDER`, `EMAIL_PASSWORD`, `ADMIN_BOOTSTRAP_*`, any `AI_*` settings, and `SCHEDULER_TIMEZONE` and `DB_POOL_SIZE` if set. |
+| everything else | Copy as is: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, the `*_MODEL` settings, `EMAIL_SENDER`, `EMAIL_PASSWORD`, `ADMIN_BOOTSTRAP_*`, any `AI_*` settings, and `SCHEDULER_TIMEZONE` if set. |
 
 The Firebase key is a multi-line JSON value, which a settings file can't hold safely, so it goes in its own file. Paste the JSON from Render into `/etc/toepwar/firebase.json`, then add this line to `backend.env`:
 

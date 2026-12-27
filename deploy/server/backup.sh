@@ -232,5 +232,5 @@ case "${1:-}" in
   run) run "${2:-}" ;;
   status) status ;;
   test-restore) test_restore ;;
-  *) die "Usage: toepwar-backup setup | run | status | test-restore" ;;
+  *) die "Usage: toepwar-backup setup | run [smaller] | status | test-restore" ;;
 esac

@@ -117,7 +117,15 @@ This takes a few hours. You need what is in your password manager (the table at 
    apt-get install -y age
    cd /home/ubuntu
    sudo -u postgres dropdb --if-exists --force toepwar && sudo -u postgres createdb -O toepwar toepwar
+   ```
+
+   This line by itself; then paste the key and press Enter:
+
+   ```bash
    read -rsp "Private key: " key; echo
+   ```
+
+   ```bash
    set -o pipefail
    age -d -i <(printf '%s\n' "$key") backup.dump.age | (cd / && sudo -u postgres pg_restore --exit-on-error -d toepwar) && echo "RESTORED"
    unset key

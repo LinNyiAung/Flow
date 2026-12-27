@@ -515,8 +515,7 @@ def section_shared():
         async def pool_size():
             pool = sqldb.get_engine().sync_engine.pool
             return pool.size(), pool._max_overflow
-        if not (os.getenv("DB_POOL_SIZE") or os.getenv("DB_MAX_OVERFLOW")):
-            check(_run(pool_size) == (20, 0), "shared: the pool keeps 20 connections and opens none on top", str(_run(pool_size)))
+        check(_run(pool_size) == (20, 0), "shared: the pool keeps 20 connections and opens none on top", str(_run(pool_size)))
 
         async def one_connection():
             async with sqldb.shared_reads():
