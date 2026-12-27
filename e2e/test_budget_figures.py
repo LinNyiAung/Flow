@@ -225,8 +225,10 @@ def section_read_figures():
         check((s.get("total_spent"), s.get("total_allocated"), s.get("overall_remaining")) == (57.5, 300, 242.5),
               "overlap: the summary's spent is 57.5 (not 87.5), of 300, 242.5 left", s)
         s = c.get("/api/budgets/summary/all-currencies", headers=o["h"]).json()
-        got = {x["currency"]: (x["total_spent"], x["active_budgets"]) for x in s.get("currency_summaries", [])}
-        check(got == {"usd": (57.5, 2), "mmk": (900, 1)} and s.get("active_budgets") == 3 and s.get("total_budgets") == 3,
+        got = {x["currency"]: (x["total_spent"], x["total_budgets"]) for x in s.get("currency_summaries", [])}
+        # the kyat budget's one line (50) is exceeded: it still counts
+        check(got == {"usd": (57.5, 2), "mmk": (900, 1)}
+              and (s.get("total_budgets"), s.get("active_budgets"), s.get("exceeded_budgets")) == (3, 2, 1),
               "overlap: the all-currencies summary counts once too, each currency on its own", s)
         s = c.get("/api/budgets/summary", params={"currency": "thb"}, headers=o["h"])
         check(s.status_code == 200 and s.json()["total_budgets"] == 0 and s.json()["total_spent"] == 0,
