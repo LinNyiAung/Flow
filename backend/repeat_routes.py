@@ -1,11 +1,12 @@
-"""The repeats API: a book's repeating payments, listed, changed and stopped (spec:
+"""The repeats API: a book's repeating payments, listed, changed, stopped and deleted (spec:
 docs/superpowers/specs/2026-12-13-repeats-design.md). Copies are made by recurring_transaction_service; an entry
 starts a repeat through POST /api/transactions. The book comes from get_book (X-Book), as for entries.
 
 Who may act: changing needs a writable book, `can_change_entry` on the repeat and, while its copies are still paid from a
 member's own account (moves.repeat_payer), that member; a stopped repeat can't be changed. Stopping needs
-`can_change_entry` only (the repair rule: it works in a read-only family too). Refusals are HTTPException(status, {"code", "message"}) with the message
-repeat_<code>_msg in the caller's language."""
+`can_change_entry` only (the repair rule: it works in a read-only family too). Deleting needs a writable book and
+`can_change_entry`, and is only for a repeat that makes no more copies: its entries stay. Refusals are
+HTTPException(status, {"code", "message"}) with the message repeat_<code>_msg in the caller's language."""
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
@@ -85,6 +86,10 @@ def _can_stop(book: Book, repeat: Dict[str, Any], active_ids: Set[str]) -> bool:
     return can_change_entry(book, repeat, active_ids) and repeat["status"] == "active"
 
 
+def _can_delete(book: Book, repeat: Dict[str, Any], active_ids: Set[str]) -> bool:
+    return not book.read_only and can_change_entry(book, repeat, active_ids) and repeat["status"] != "active"
+
+
 async def _people(book: Book) -> Tuple[Dict[str, str], Set[str]]:
     """(member id -> display name of the family, ids of its active account members), from one query: former members
     keep their names; both are empty for a personal book."""
@@ -114,7 +119,8 @@ async def _response(book: Book, repeat: Dict[str, Any], people: Tuple[Dict[str, 
         schedule=RecurrenceConfig(**repeat["config"]), starts_at=repeat["starts_at"], status=repeat["status"],
         stopped_on=repeat.get("stopped_on"), next_date=_next_date(repeat),
         can_change=_can_change(book, repeat, _is_payer_blocked(book, paid), active_ids),
-        can_stop=_can_stop(book, repeat, active_ids))
+        can_stop=_can_stop(book, repeat, active_ids),
+        can_delete=_can_delete(book, repeat, active_ids))
 
 
 async def _get(book: Book, repeat_id: str) -> Dict[str, Any]:
@@ -250,3 +256,16 @@ async def stop_repeat_route(repeat_id: str = RepeatId, book: Book = Depends(get_
     if not await stop_repeat(repeat, local_today(await book_zone(book.id))):
         _refuse(book.person, 409, "stopped")  # stopped by someone else a moment ago
     return await _response(book, await _get(book, repeat_id), await _people(book))
+
+
+@router.delete("/{repeat_id}")
+async def delete_repeat_route(repeat_id: str = RepeatId, book: Book = Depends(get_book)) -> Dict[str, bool]:
+    """Delete a stopped or ended repeat (an active one is stopped first: 409 still_active). The entries it made stay as
+    plain entries, so no figure changes; for that reason a family keeps no record of it, as it does of a deleted entry."""
+    require_writable(book)
+    repeat = await _get(book, repeat_id)
+    await require_change_entry(book, repeat)
+    if not await repeats_db.delete_repeat(repeat_id, book.id):
+        await _get(book, repeat_id)  # 404 when someone else deleted it a moment ago
+        _refuse(book.person, 409, "still_active")
+    return {"deleted": True}

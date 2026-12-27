@@ -1,5 +1,6 @@
 from pydantic import BaseModel, EmailStr
-from pydantic import BeforeValidator as _BeforeValidator, Field as _Field, field_validator as _field_validator
+from pydantic import (BeforeValidator as _BeforeValidator, Field as _Field, StringConstraints as _StringConstraints,
+                      field_validator as _field_validator)
 from typing import Optional, List
 from typing import Annotated as _Annotated, Literal as _Literal
 from datetime import datetime
@@ -148,6 +149,15 @@ NonNegativeAmount = _MoneyAnnotated[float, _MoneyField(ge=0, le=MAX_MONEY_AMOUNT
 # Any finite amount (sign allowed).
 FiniteAmount = _MoneyAnnotated[float, _MoneyField(ge=-MAX_MONEY_AMOUNT, le=MAX_MONEY_AMOUNT, allow_inf_nan=False)]
 
+# What a person types, in characters. The app stops sooner (frontend/lib/utils/text_limits.dart: 500 and 100 letters as
+# a person counts them); a Myanmar letter with its marks is up to four characters here, so what the app lets through fits.
+MAX_NOTE_LENGTH = 2000
+MAX_NAME_LENGTH = 400
+# A note on an entry, a move, a repeat or a budget.
+NoteText = _Annotated[str, _StringConstraints(max_length=MAX_NOTE_LENGTH)]
+# The name of a goal or a budget: never empty, without the blanks round it.
+NameText = _Annotated[str, _StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME_LENGTH)]
+
 
 class TransactionCreate(BaseModel):
     type: TransactionType
@@ -156,7 +166,7 @@ class TransactionCreate(BaseModel):
     sub_category: Optional[str] = None
     category_id: Optional[str] = None
     date: WallClock  # the local date and time picked on the phone (an offset sent with it is dropped, not applied)
-    description: Optional[str] = None
+    description: Optional[NoteText] = None
     recurrence: Optional[TransactionRecurrence] = None  # enabled with a config: the entry starts a repeat
     amount: PositiveAmount
     currency: CurrencyCode = "usd"  # NEW
@@ -172,7 +182,7 @@ class TransactionUpdate(BaseModel):
     sub_category: Optional[str] = None
     category_id: Optional[str] = None  # wins over the names
     date: Optional[WallClock] = None
-    description: Optional[str] = None
+    description: Optional[NoteText] = None
     recurrence: Optional[TransactionRecurrence] = None  # ignored: a repeat is changed through the repeat itself
     amount: Optional[PositiveAmount] = None
     currency: Optional[CurrencyCode] = None  # NEW
@@ -245,6 +255,11 @@ class TransactionExtraction(BaseModel):
     kind: _Literal["entry", "move"] = "entry"
     account_id: Optional[str] = None
     to_account_id: Optional[str] = None
+
+    @_field_validator("description", mode="after")
+    @classmethod
+    def _note_can_be_saved(cls, v: Optional[str]) -> Optional[str]:
+        return v[:MAX_NOTE_LENGTH] if v else v
 
 class TextExtractionRequest(BaseModel):
     # At most about 7 minutes of speech (every character is paid for in the prompt).

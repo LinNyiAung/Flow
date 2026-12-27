@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, ConfigDict, Field
 
 import moves
-from models import PositiveAmount
+from models import NoteText, PositiveAmount
 from save_once import SaveOnce, save_once
 from tz_utils import WallClock
 from utils import get_current_user
@@ -21,7 +21,7 @@ class MoveBody(BaseModel):
     to_account_id: str = Field(min_length=1, max_length=64)
     amount: PositiveAmount
     date: WallClock  # the local date and time, as for a transaction
-    description: Optional[str] = None
+    description: Optional[NoteText] = None
 
 
 @moves_router.post("")

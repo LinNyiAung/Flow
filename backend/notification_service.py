@@ -172,6 +172,9 @@ NOTIFICATION_TRANSLATIONS = {
         "repeat_not_found_msg": "That repeat can't be found.",
         "repeat_stopped_msg": "This repeat is stopped, so it can't be changed. Make a new repeat instead.",
         "repeat_payer_only_msg": "Only the person who pays this repeat from their own account can change it. You can still stop it.",
+        "repeat_still_active_msg": "This repeat still makes entries. Stop it first, then you can delete it.",
+        "budget_no_category_msg": "A budget needs at least one category.",
+        "budget_category_repeated_msg": "{category} is in this budget twice. Keep only one of them.",
         "repeat_schedule_incomplete_msg": "Choose the day the repeat falls on (weekday, day of the month or date of the year).",
         "family_move_not_editable_msg": "A money move can't be changed. Undo it and make a new one.",
         "family_use_move_undo_msg": "This is a money move. Undo the move to remove both sides together.",
@@ -379,6 +382,9 @@ NOTIFICATION_TRANSLATIONS = {
         "repeat_not_found_msg": "ထိုထပ်တလဲလဲ စာရင်းကို မတွေ့ပါ။",
         "repeat_stopped_msg": "ဤထပ်တလဲလဲ စာရင်းကို ရပ်ထားပြီးဖြစ်သဖြင့် ပြင်၍မရပါ။ အသစ်တစ်ခု ပြုလုပ်ပါ။",
         "repeat_payer_only_msg": "ဤထပ်တလဲလဲ စာရင်းကို ကိုယ်ပိုင်အကောင့်မှ ပေးချေသူကိုယ်တိုင်သာ ပြင်နိုင်ပါသည်။ ရပ်ရန်မူ လုပ်နိုင်ပါသည်။",
+        "repeat_still_active_msg": "ဤထပ်တလဲလဲသည် စာရင်းများ ထည့်နေဆဲဖြစ်ပါသည်။ အရင်ရပ်ပြီးမှ ဖျက်နိုင်ပါမည်။",  # needs native review
+        "budget_no_category_msg": "ဘတ်ဂျက်တစ်ခုတွင် အနည်းဆုံး အမျိုးအစားတစ်ခု ပါရပါမည်။",  # needs native review
+        "budget_category_repeated_msg": "{category} သည် ဤဘတ်ဂျက်တွင် နှစ်ကြိမ်ပါနေပါသည်။ တစ်ခုသာ ထားပါ။",  # needs native review
         "repeat_schedule_incomplete_msg": "ထပ်တလဲလဲ ကျရောက်မည့်နေ့ (ရက်သတ္တပတ်နေ့၊ လ၏နေ့ သို့မဟုတ် နှစ်၏နေ့စွဲ) ကို ရွေးပါ။",
         "family_move_not_editable_msg": "ငွေရွှေ့မှုကို ပြင်၍မရပါ။ ပြန်ရုပ်သိမ်းပြီး အသစ်ပြုလုပ်ပါ။",
         "family_use_move_undo_msg": "ဤစာရင်းသည် ငွေရွှေ့မှုဖြစ်ပါသည်။ နှစ်ဘက်လုံးကို အတူဖယ်ရှားရန် ငွေရွှေ့မှုကို ပြန်ရုပ်သိမ်းပါ။",

@@ -18,7 +18,7 @@ import budget_alerts
 from plans import quota
 
 from budget_categories import allocation_key, line_fields
-from category_picking import pick_category
+from category_picking import category_refusal, pick_category
 from sql.categories import load_index
 from budget_models import AIBudgetRequest, AIBudgetSuggestion, BudgetCreate, BudgetPeriod, BudgetResponse, BudgetStatus, BudgetSummary, BudgetUpdate, CategoryBudget, CategoryBudgetIn, CurrencyBudgetSummary, MultiCurrencyBudgetSummary
 from budget_service import (
@@ -92,16 +92,28 @@ def _budget_response(b: dict) -> BudgetResponse:
     )
 
 
-async def _category_lines(lines: List[CategoryBudgetIn], keep=()) -> List[dict]:
+async def _category_lines(lines: List[CategoryBudgetIn], language: str, keep=()) -> List[dict]:
     """A request's lines as stored dicts: each line's category is picked by `category_id` or, from an older app, by its
     names (a blank sub means the main), and carries the ids and current names. A hidden category is refused unless the
-    budget already has it (`keep`: the ids of its lines)."""
+    budget already has it (`keep`: the ids of its lines). 422 in the caller's `language` when there is no line, or two
+    for one category (a main and a sub of it are two categories)."""
+    if not lines:
+        raise category_refusal("budget_no_category", translate("budget_no_category_msg", language))
     index = await load_index()
-    return [{**line.model_dump(),
-             **line_fields(index, pick_category(index, "outflow", line.category_id, line.main_category,
-                                                line.sub_category, f"Budget line #{n}: ", noun="budget lines",
-                                                allow_main=True, keep=keep))}
-            for n, line in enumerate(lines, 1)]
+    picked = [{**line.model_dump(),
+               **line_fields(index, pick_category(index, "outflow", line.category_id, line.main_category,
+                                                  line.sub_category, f"Budget line #{n}: ", noun="budget lines",
+                                                  allow_main=True, keep=keep))}
+              for n, line in enumerate(lines, 1)]
+    seen = set()
+    for line in picked:
+        key = allocation_key(line)
+        if key in seen:
+            en, my = (line["sub_category"] or line["main_category"]), (line["sub_category_my"] or line["main_category_my"])
+            raise category_refusal("budget_category_repeated", translate(
+                "budget_category_repeated_msg", language, category=my if language == "my" and my else en))
+        seen.add(key)
+    return picked
 
 
 def _currency(budget: dict) -> str:
@@ -222,7 +234,7 @@ async def _create_budget(budget_data: BudgetCreate, book: Book, once: SaveOnce) 
     require_admin(book)
     currency_list.require_active(budget_data.currency, book.person)
     try:
-        lines = await _category_lines(budget_data.category_budgets)
+        lines = await _category_lines(budget_data.category_budgets, user_language(book.person))
         budget_id = str(uuid.uuid4())
         now = datetime.now(UTC)
 
@@ -451,7 +463,7 @@ async def update_budget(
         if budget_data.category_budgets is not None:
             # A category the budget already has stays allowed even when it has been hidden since.
             keep = {allocation_key(c) for c in budget["category_budgets"]}
-            category_budgets = await _category_lines(budget_data.category_budgets, keep=keep)
+            category_budgets = await _category_lines(budget_data.category_budgets, user_language(book.person), keep=keep)
 
             update_data["category_budgets"] = category_budgets
             if budget_data.total_budget is None:

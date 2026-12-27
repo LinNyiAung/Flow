@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from models import AddedBy, CurrencyCode, PositiveAmount, TransactionType
+from models import AddedBy, CurrencyCode, NoteText, PositiveAmount, TransactionType
 from recurrence_models import RecurrenceConfig
 from tz_utils import CalendarDate, WallClock
 
@@ -16,7 +16,7 @@ class RepeatUpdate(BaseModel):
     category_id: Optional[str] = None
     account_id: Optional[str] = None  # the wallet or an account of the caller's, as for an entry; see repeat_routes
     currency: Optional[CurrencyCode] = None
-    description: Optional[str] = None
+    description: Optional[NoteText] = None
     for_whom: Optional[List[str]] = Field(default=None, max_length=100)  # [] = Whole family
     schedule: Optional[RecurrenceConfig] = None
 
@@ -48,3 +48,4 @@ class RepeatResponse(BaseModel):
     next_date: Optional[CalendarDate] = None  # the next copy's date; None unless active (or when none is left)
     can_change: bool
     can_stop: bool
+    can_delete: bool  # only one that makes no more copies (stopped or ended)

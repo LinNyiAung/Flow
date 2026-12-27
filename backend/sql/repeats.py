@@ -151,6 +151,13 @@ async def set_status(repeat_id: str, book_id: str, status: str, stopped_on: Opti
                                      updated_at=func.now())) > 0
 
 
+async def delete_repeat(repeat_id: str, book_id: str) -> bool:
+    """Delete a repeat that makes no more copies (stopped or ended); True when a row went. An active one is left alone,
+    also when it became active a moment ago. Its entries and notices stay, linked to nothing (SET NULL); who it was for
+    goes with it (CASCADE)."""
+    return await execute(delete(r).where(r.c.id == repeat_id, r.c.book_id == book_id, r.c.status != "active")) > 0
+
+
 async def entry_exists_on(book_id: str, repeat_id: str, start: datetime, end: datetime) -> bool:
     """True when the repeat has a copy dated within [start, end]: an entry with its repeat_id other than the first
     entry (the one with the repeat's own id)."""
