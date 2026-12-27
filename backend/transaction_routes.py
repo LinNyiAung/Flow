@@ -34,9 +34,7 @@ import entry_search
 from entry_search import SearchText
 from models import (
     AddedBy, CurrencyCode, MultipleTransactionExtraction, NoteText, PositiveAmount, TextExtractionRequest,
-    TransactionExtraction,
-    TransactionCreate, TransactionResponse, TransactionType,
-    TransactionUpdate
+    TransactionCreate, TransactionExtraction, TransactionResponse, TransactionType, TransactionUpdate
 )
 
 from notification_service import check_large_transaction

@@ -150,7 +150,7 @@ NonNegativeAmount = _MoneyAnnotated[float, _MoneyField(ge=0, le=MAX_MONEY_AMOUNT
 FiniteAmount = _MoneyAnnotated[float, _MoneyField(ge=-MAX_MONEY_AMOUNT, le=MAX_MONEY_AMOUNT, allow_inf_nan=False)]
 
 # What a person types, in characters. The app stops sooner (frontend/lib/utils/text_limits.dart: 500 and 100 letters as
-# a person counts them); a Myanmar letter with its marks is up to four characters here, so what the app lets through fits.
+# a person counts them); a Myanmar letter with its marks is usually two to four characters here, so a full note fits.
 MAX_NOTE_LENGTH = 2000
 MAX_NAME_LENGTH = 400
 # A note on an entry, a move, a repeat or a budget.
