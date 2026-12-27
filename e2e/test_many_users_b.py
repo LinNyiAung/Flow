@@ -825,7 +825,9 @@ def _opening_inside(owner, plain):
             taken.append(engine.pool.checkedout())
 
         def statement(conn, cursor, sql, *_):
-            if not sql.lstrip().upper().startswith("SELECT"):
+            # WITH ... SELECT reads too, unless something in it writes
+            words = set(sql.upper().split())
+            if not sql.lstrip().upper().startswith(("SELECT", "WITH")) or words & {"INSERT", "UPDATE", "DELETE", "MERGE"}:
                 writes.append((sql.split()[0].upper(), engine.pool.checkedout()))
         event.listen(engine, "checkout", checkout)
         event.listen(engine, "before_cursor_execute", statement)
