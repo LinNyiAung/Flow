@@ -62,7 +62,7 @@ def get_engine() -> AsyncEngine:
             raise RuntimeError("DATABASE_URL is not set")
         # 20 connections at most, all kept open once made. An overflow connection is closed as soon as it is given back,
         # so with 10 + 10 a burst opened new ones again and again, and that was most of its waiting. More than 20 is
-        # not free: Postgres allows 50 in all, and a deploy (two servers for a moment) and pg_dump need some too.
+        # not free: Postgres allows 50 in all, and a deploy's migration and pg_dump run beside the server.
         _engine = create_async_engine(
             _async_url(url),
             pool_size=int(os.getenv("DB_POOL_SIZE", "20")),
