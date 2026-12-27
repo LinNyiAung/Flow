@@ -153,6 +153,7 @@ class TermsAndConditionsScreen extends StatelessWidget {
 
   Widget _buildSection({required ColorScheme scheme, required String title, required String content}) {
     return Container(
+      width: double.infinity,
       margin: const EdgeInsets.only(bottom: 14),
       child: Card(
         child: Padding(
