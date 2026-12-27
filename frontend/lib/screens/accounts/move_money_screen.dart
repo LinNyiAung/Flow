@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -11,7 +10,9 @@ import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
@@ -77,6 +78,9 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
   DateTime _date = DateTime.now();
   String? _error;
 
+  /// Why the amount can't be taken, said at its field.
+  String? _amountProblem;
+
   @override
   void initState() {
     super.initState();
@@ -112,11 +116,6 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
     return null;
   }
 
-  double? get _parsedAmount {
-    final value = double.tryParse(_amount.text);
-    return value == null || value <= 0 ? null : value;
-  }
-
   Future<void> _pick({required bool from}) async {
     final provider = context.read<AccountProvider>();
     final l = AppLocalizations.of(context);
@@ -150,7 +149,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _error = null;
+      _error = _amountProblem = null;
       if (from) {
         _fromId = picked;
         // The to-side keeps its pick only while it is still on offer.
@@ -159,12 +158,6 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
         if (!stillOffered) _toId = null;
       } else {
         _toId = picked;
-      }
-      // Drop decimals the new currency does not have.
-      final decimals = _currency(provider)?.decimals;
-      if (decimals != null && _amount.text.contains('.')) {
-        final parts = _amount.text.split('.');
-        _amount.text = decimals == 0 ? parts.first : '${parts.first}.${parts[1].substring(0, parts[1].length.clamp(0, decimals))}';
       }
     });
   }
@@ -223,13 +216,18 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
 
   Future<void> _submit() async {
     final provider = context.read<AccountProvider>();
-    final amount = _parsedAmount;
     final from = _fromId;
     final to = _toId;
-    if (amount == null || from == null || to == null) return;
+    if (from == null || to == null) return;
     final l = AppLocalizations.of(context);
     final currency = _currency(provider);
-    setState(() => _error = null);
+    final read = readTypedAmount(_amount.text, currency, l);
+    setState(() {
+      _error = null;
+      _amountProblem = read.problem;
+    });
+    final amount = read.value;
+    if (amount == null) return;
     final short = currency == null ? null : _heldBelow(provider, l, amount, currency);
     if (short != null && !await _confirmBelowZero(l, short.$1, formatMoney(short.$2, currency!))) return;
     try {
@@ -263,7 +261,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
     final provider = context.watch<AccountProvider>();
     final currency = _currency(provider);
     final decimals = currency?.decimals ?? 2;
-    final canSubmit = !isSaving && _parsedAmount != null && _fromId != null && _toId != null;
+    final canSubmit = !isSaving && _amount.text.trim().isNotEmpty && _fromId != null && _toId != null;
 
     return FormGuard(
       saving: isSaving,
@@ -300,14 +298,16 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
                       controller: _amount,
                       textAlign: TextAlign.center,
                       keyboardType: TextInputType.numberWithOptions(decimal: decimals > 0),
-                      inputFormatters: [_AmountFormatter(decimals: decimals)],
+                      inputFormatters: const [AmountDigitsFormatter()],
                       style: AppTheme.money(28, weight: FontWeight.w800, color: scheme.onSurface),
                       decoration: InputDecoration(
                         labelText: currency == null ? l.amountLabel : '${l.amountLabel} · ${currency.displayCode}',
                         prefixText: currency == null ? null : '${currency.symbol} ',
                         hintText: '0',
+                        errorText: _amountProblem,
+                        errorMaxLines: 10,
                       ),
-                      onChanged: (_) => setState(() => _error = null),
+                      onChanged: (_) => setState(() => _error = _amountProblem = null),
                     ),
                     const SizedBox(height: 12),
                     InkWell(
@@ -434,19 +434,5 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
         ),
       ),
     );
-  }
-}
-
-/// Digits only, with at most [decimals] after the point (0: whole numbers, no
-/// point); 12 digits before it at most. An edit that doesn't fit is ignored.
-class _AmountFormatter extends TextInputFormatter {
-  _AmountFormatter({required this.decimals});
-
-  final int decimals;
-
-  @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final pattern = decimals == 0 ? RegExp(r'^\d{0,12}$') : RegExp('^\\d{0,12}(\\.\\d{0,$decimals})?\$');
-    return pattern.hasMatch(newValue.text) ? newValue : oldValue;
   }
 }

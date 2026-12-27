@@ -7,7 +7,9 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/amount_placeholder.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -86,6 +88,9 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
     }
   }
 
+  ({double? value, String? problem}) _amount(TextEditingController field, AppLocalizations l, {bool zero = false}) =>
+      readTypedAmount(field.text, _selectedCurrency, l, zero: zero);
+
   Future<void> _createGoal() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -95,12 +100,10 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
 
     final success = await goalProvider.createGoal(
       name: _nameController.text.trim(),
-      targetAmount: double.parse(_targetAmountController.text),
+      targetAmount: _amount(_targetAmountController, localizations).value!,
       targetDate: _targetDate,
       goalType: _selectedGoalType,
-      initialContribution: _initialContributionController.text.isNotEmpty
-          ? double.parse(_initialContributionController.text)
-          : 0.0,
+      initialContribution: _amount(_initialContributionController, localizations, zero: true).value ?? 0.0,
       currency: _selectedCurrency, // ADD THIS LINE
       saveKey: saveKey,
     );
@@ -130,7 +133,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
     final scheme = Theme.of(context).colorScheme;
 
     // Available-for-goals header recalculates live as the initial amount changes.
-    final enteredInitial = double.tryParse(_initialContributionController.text) ?? 0.0;
+    final enteredInitial = _amount(_initialContributionController, localizations, zero: true).value ?? 0.0;
 
     final onHeroMuted = AppTheme.jadeLabelFor(context);
     final heroStyle = AppTheme.money(26, weight: FontWeight.w800, color: scheme.onPrimaryContainer);
@@ -298,7 +301,9 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
               TextFormField(
                 controller: _targetAmountController,
                 keyboardType: TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [AmountDigitsFormatter()],
                 decoration: InputDecoration(
+                  errorMaxLines: 10,
                   hintText: formatMoneyNumber(0, _selectedCurrency),
                   prefixIcon: CurrencySign(_selectedCurrency),
                 ),
@@ -306,11 +311,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
                   if (value == null || value.isEmpty) {
                     return localizations.pleaseEnterTargetAmount;
                   }
-                  final amount = double.tryParse(value);
-                  if (amount == null || amount <= 0) {
-                    return localizations.pleaseEnterAValidAmount;
-                  }
-                  return null;
+                  return _amount(_targetAmountController, localizations).problem;
                 },
               ),
 
@@ -321,17 +322,18 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
               TextFormField(
                 controller: _initialContributionController,
                 keyboardType: TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [AmountDigitsFormatter()],
                 decoration: InputDecoration(
+                  errorMaxLines: 10,
                   hintText: formatMoneyNumber(0, _selectedCurrency),
                   prefixIcon: CurrencySign(_selectedCurrency),
                 ),
                 onChanged: (_) => setState(() {}),
                 validator: (value) {
                   if (value != null && value.isNotEmpty) {
-                    final amount = double.tryParse(value);
-                    if (amount == null || amount < 0) {
-                      return localizations.pleaseEnterAValidAmount;
-                    }
+                    final read = _amount(_initialContributionController, localizations, zero: true);
+                    final amount = read.value;
+                    if (amount == null) return read.problem;
                     // Not claimed while the balance is unknown: the server checks it.
                     if (availableBalance != null && amount > availableBalance) {
                       return localizations.insufficientBalance;

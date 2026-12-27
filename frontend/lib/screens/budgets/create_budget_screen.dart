@@ -15,7 +15,9 @@ import 'package:frontend/utils/category_groups.dart';
 import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/utils/family_permissions.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
+import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/save_guard.dart';
@@ -1027,14 +1029,14 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
 
     final noCategory = _selectedMainCategory == null;
     final amountText = _amountController.text;
-    final amount = double.tryParse(amountText);
+    final read = readTypedAmount(amountText, widget.currency, localizations,
+        stored: widget.initialCategory?.allocatedAmount);
+    final amount = read.value;
     setState(() {
       _categoryError = noCategory ? localizations.validationMainCategoryRequired : null;
-      _amountError = amountText.isEmpty
-          ? localizations.enterAmount
-          : (amount == null || amount <= 0 ? localizations.enterValidAmount : null);
+      _amountError = amountText.isEmpty ? localizations.enterAmount : read.problem;
     });
-    if (noCategory || amount == null || amount <= 0) return;
+    if (noCategory || amount == null) return;
 
     final candidate = CategoryBudget(
       // A main's id for a main-only line, else the sub's id.
@@ -1133,10 +1135,12 @@ class _CategoryCapSheetState extends State<_CategoryCapSheet> {
           TextField(
             controller: _amountController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: const [AmountDigitsFormatter()],
             decoration: InputDecoration(
               hintText: formatMoneyNumber(0, widget.currency),
               prefixIcon: CurrencySign(widget.currency),
               errorText: _amountError,
+              errorMaxLines: 10,
             ),
             onChanged: (_) {
               if (_amountError != null) setState(() => _amountError = null);

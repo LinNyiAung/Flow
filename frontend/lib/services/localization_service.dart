@@ -385,7 +385,6 @@ class AppLocalizations {
       'allNoFilter': 'All (no filter)',
       'budgetAmount': 'Budget Amount',
       'enterAmount': 'Please enter amount',
-      'enterValidAmount': 'Please enter valid amount',
       'notesThisBudget': 'Notes about this budget',
       'egMonthlyExpenses': 'e.g., Monthly Expenses',
       'egTravelingHolidaySeason': 'e.g., "Traveling this week" or "Holiday season"',
@@ -1900,7 +1899,6 @@ class AppLocalizations {
       'allNoFilter': 'အားလုံး',
       'budgetAmount': 'ဘတ်ဂျက် ပမာဏ',
       'enterAmount': 'ကျေးဇူးပြု၍ ပမာဏကို ထည့်သွင်းပါ',
-      'enterValidAmount': 'ကျေးဇူးပြု၍ မှန်ကန်သော ပမာဏကို ထည့်သွင်းပါ',
       'notesThisBudget': 'ဤဘတ်ဂျက်နှင့်ပတ်သက်သော မှတ်စုများ',
       'egMonthlyExpenses': 'ဥပမာ၊ လစဉ် အသုံးစရိတ်များ',
       'egTravelingHolidaySeason': 'ဥပမာ၊ "ဒီတစ်ပတ် ခရီးသွားမယ်" သို့မဟုတ် "အားလပ်ရက် ရာသီ"',
@@ -3427,7 +3425,6 @@ class AppLocalizations {
   String get allNoFilter => translate('allNoFilter');
   String get budgetAmount => translate('budgetAmount');
   String get enterAmount => translate('enterAmount');
-  String get enterValidAmount => translate('enterValidAmount');
   String get notesThisBudget => translate('notesThisBudget');
   String get egMonthlyExpenses => translate('egMonthlyExpenses');
   String get egTravelingHolidaySeason => translate('egTravelingHolidaySeason');

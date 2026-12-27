@@ -8,10 +8,12 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
+import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:frontend/widgets/amount_placeholder.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
@@ -217,10 +219,12 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                 TextField(
                   controller: targetAmountController,
                   keyboardType: TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: const [AmountDigitsFormatter()],
                   decoration: InputDecoration(
                     labelText: localizations.targetAmount,
                     prefixIcon: CurrencySign(_currentGoal.currency),
                     errorText: amountError,
+                    errorMaxLines: 10,
                   ),
                   onChanged: (_) {
                     if (amountError != null) setDialogState(() => amountError = null);
@@ -284,12 +288,13 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                     onPressed: () async {
                       // A second tap while the sheet is closing.
                       if (!(ModalRoute.of(sheetContext)?.isCurrent ?? false)) return;
-                      final targetAmount = double.tryParse(targetAmountController.text.trim());
-                      final validAmount = targetAmount != null && targetAmount > 0;
-                      if (nameController.text.trim().isEmpty || !validAmount) {
+                      final (value: targetAmount, problem: amountProblem) = readTypedAmount(
+                          targetAmountController.text, _currentGoal.currency, localizations,
+                          stored: _currentGoal.targetAmount);
+                      if (nameController.text.trim().isEmpty || targetAmount == null) {
                         setDialogState(() {
                           nameError = nameController.text.trim().isEmpty ? localizations.enterAGoalName : null;
-                          amountError = validAmount ? null : localizations.pleaseEnterAValidAmount;
+                          amountError = amountProblem;
                         });
                         return;
                       }
@@ -806,10 +811,12 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
   Future<void> _submit() async {
     final localizations = AppLocalizations.of(context);
     final typed = _amount.text.trim();
-    final amount = double.tryParse(typed);
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError =
-          typed.isEmpty ? localizations.validationAmountRequired : localizations.pleaseEnterAValidAmount);
+    // All of what the goal holds can be taken out, whatever its decimals.
+    final read = readTypedAmount(typed, widget.goal.currency, localizations,
+        stored: _isAdd ? null : widget.goal.currentAmount);
+    final amount = read.value;
+    if (amount == null) {
+      setState(() => _amountError = typed.isEmpty ? localizations.validationAmountRequired : read.problem);
       return;
     }
     _clearErrors();
@@ -929,6 +936,7 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
             TextField(
               controller: _amount,
               keyboardType: TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: const [AmountDigitsFormatter()],
               enabled: !isSaving,
               autofocus: true,
               textAlign: TextAlign.center,
@@ -940,7 +948,7 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
                 focusedBorder: InputBorder.none,
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
                 errorText: _amountError,
-                errorMaxLines: 2,
+                errorMaxLines: 10,
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
                 hintText: '0',

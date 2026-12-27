@@ -276,12 +276,17 @@ void main() {
       expect(accounts.accounts, isNotEmpty);
     });
 
-    testWidgets('kyat is whole: a decimal point is not taken', (tester) async {
+    testWidgets('kyat is whole: a decimal point is marked, not dropped (12.5 is not 125)', (tester) async {
       await _pump(tester, const MoveMoneyScreen());
       await _choose(tester, MoveMoneyScreen.fromKey, 'a');
-      await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), '12.5');
-      await tester.pump();
-      expect(tester.widget<TextField>(find.byKey(MoveMoneyScreen.amountKey)).controller!.text, isNot(contains('.')));
+      await _choose(tester, MoveMoneyScreen.toKey, 'b');
+      for (final typed in ['12.', '12.5']) {
+        await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), typed);
+        await tester.pump();
+      }
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+      expect(find.text(_en.amountTooManyDecimals('MMK')), findsOneWidget);
+      expect(_requests.where((r) => r.method == 'POST'), isEmpty);
     });
 
     testWidgets('the family wallet is on offer to a member, and goes as the literal family_wallet', (tester) async {

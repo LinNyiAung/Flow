@@ -15,10 +15,10 @@ import 'package:frontend/services/fcm_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/utils/refresh_home.dart';
-import 'package:frontend/widgets/amount_entry_dialog.dart';
+import 'package:frontend/utils/typed_amount.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/daily_reminder_card.dart';
-import 'package:frontend/widgets/entry_rows.dart' show smallestUnit;
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -230,16 +230,9 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
         amounts[line] = null;
         continue;
       }
-      final read = parseAmountInput(text);
-      // Nothing in it is an amount too, here.
-      final amount = read.error == AmountInputError.notPositive ? 0.0 : read.value;
-      final problem = amount == null
-          ? (read.error == AmountInputError.ambiguous ? l.amountAmbiguousFormat : l.pleaseEnterAValidAmount)
-          : (amount * 100).round() % smallestUnit(_currency) != 0
-              ? l.amountTooManyDecimals(_currency.displayCode)
-              : null;
-      if (problem != null) return '${line.name(l)}: $problem';
-      amounts[line] = amount;
+      final read = readTypedAmount(text, _currency, l, zero: true);
+      if (read.problem != null) return '${line.name(l)}: ${read.problem}';
+      amounts[line] = read.value;
     }
     for (final MapEntry(key: line, value: amount) in amounts.entries) {
       if (line.account == null) {
