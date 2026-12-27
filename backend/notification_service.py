@@ -25,6 +25,20 @@ from user_zones import person_zone
 # (covers a missed run without spamming long-running legacy budgets on rollout).
 BUDGET_NOW_ACTIVE_LOOKBACK_DAYS = 2
 
+# Unusual spending (analyze_unusual_spending): the last 7 days against a usual week, the average of the weeks before them.
+UNUSUAL_USUAL_WEEKS = 4
+UNUSUAL_MIN_ENTRIES = 5  # expenses in those weeks, below which nothing is usual yet
+
+# Payment reminders (_detect_recurring_payments_for_book): a payment that comes back monthly.
+PAYMENT_DAYS = 90  # days of expenses read
+PAYMENT_MIN_ENTRIES = 10  # expenses in them, below which no pattern is looked for
+PAYMENT_EVERY = (28, 32)  # days between two payments, on average
+PAYMENT_DUE_IN = (2, 4)  # days before the next one expected
+
+# The jobs' questions for many people at once (nothing_... below) are asked before the runs they stand in for. A run that
+# reads the clock itself starts at most this much later (it follows its batch's question).
+RUN_WITHIN = timedelta(hours=1)
+
 # Strong references to fire-and-forget tasks (FCM sends). The event loop only keeps weak
 # references, so un-referenced tasks can be garbage-collected before they finish.
 _background_tasks: set = set()
@@ -841,6 +855,17 @@ async def goal_deadline_reminders_for_person(person_id: str, today: date, tz: tz
             except Exception as e:
                 print(f"❌ Error checking target date for goal {goal.get('_id')} for {person_id}: {e}")
 
+
+def _all_but(subjects: List[Tuple[str, date, tzinfo]], busy: Set[str]) -> Set[str]:
+    return {subject_id for subject_id, _, _ in subjects} - busy
+
+
+async def no_goal_reminder_due(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (person id, their today, their zone), those goal_deadline_reminders_for_person has nothing to tell."""
+    return _all_but(people, await goals_db.people_to_remind([(person_id, today) for person_id, today, _ in people],
+                                                            tunables.get("goal_reminder_days")))
+
+
 async def send_budget_alert(book_id: str, budget: dict, level: int, category_name: Optional[str]) -> None:
     """The notice of a budget alert: `budget_threshold` for level 80, `budget_exceeded` for 100. category_name: the
     line's label, or None for the whole budget. The caller decides that it is due (budget_alerts.check_book)."""
@@ -897,6 +922,12 @@ async def budget_ending_reminders_for_person(person_id: str, today: date, tz: tz
             print(f"❌ Error checking budget end for {budget.get('_id')} for {person_id}: {e}")
 
 
+async def no_budget_ending(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (person id, their today, their zone), those budget_ending_reminders_for_person has nothing to tell."""
+    return _all_but(people, await budgets_db.people_to_remind_of_end(
+        [(person_id, today) for person_id, today, _ in people], tunables.get("budget_ending_soon_days")))
+
+
 async def budget_now_active_for_book(book_id: str, today: date, tz: tzinfo) -> None:
     """The book's daily "budget now active" check (local_jobs, 09:00 on the book's clock): budgets whose start date
     (at most BUDGET_NOW_ACTIVE_LOOKBACK_DAYS before the book's `today`) has arrived and that were never announced. This
@@ -919,6 +950,18 @@ async def budget_now_active_for_book(book_id: str, today: date, tz: tzinfo) -> N
         await budget_alerts.check_book(book_id)
     except Exception as e:
         print(f"❌ Error in the daily budget alert check of book {book_id}: {e}")
+
+
+async def nothing_to_announce(books: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (book id, its today, its zone), the books budget_now_active_for_book has nothing to do for: no started
+    budget to announce, and no alert of a running one left unsent."""
+    import budget_alerts  # local: budget_alerts imports this module
+
+    busy = await budgets_db.books_to_announce([(book_id, today) for book_id, today, _ in books],
+                                              BUDGET_NOW_ACTIVE_LOOKBACK_DAYS)
+    busy |= await budget_alerts.books_to_check([(book_id, tz) for book_id, _, tz in books if book_id not in busy],
+                                               RUN_WITHIN)
+    return _all_but(books, busy)
 
 
 async def notify_budget_now_active_once(budget: Dict) -> bool:
@@ -1059,14 +1102,14 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
             include_transfers=False,
         )
 
-        last_month_start = wall_now - timedelta(days=35)
+        last_month_start = wall_now - timedelta(days=7 * (UNUSUAL_USUAL_WEEKS + 1))
         last_month_end = this_week_start
         last_month_transactions = await transactions_db.find_transactions(
             book_id, type_="outflow", currency=currency, date_from=last_month_start, date_before=last_month_end,
             include_transfers=False,
         )
 
-        if len(last_month_transactions) < 5:
+        if len(last_month_transactions) < UNUSUAL_MIN_ENTRIES:
             continue
 
         # Grouped by the main category's id; the notice shows the main's current name
@@ -1082,8 +1125,6 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
         for t in last_month_transactions:
             last_month_by_category[t["main_category_id"]] += t["amount"]
 
-        weeks_in_last_month = 4
-
         week_multiple = tunables.get("unusual_week_multiple")
         min_diff = tunables.amount_for("unusual_week_min_diff", currency)
         if min_diff is None:  # no bar for this currency: skip its check
@@ -1093,7 +1134,7 @@ async def analyze_unusual_spending(book_id: str, tz: Optional[tzinfo] = None):
             if main_id not in last_month_by_category:
                 continue
 
-            weekly_avg = last_month_by_category[main_id] / weeks_in_last_month
+            weekly_avg = last_month_by_category[main_id] / UNUSUAL_USUAL_WEEKS
 
             if this_week_amount > weekly_avg * week_multiple and this_week_amount - weekly_avg > min_diff:
                 # The main's id is the dedupe key (category_id), so a rename
@@ -1135,12 +1176,12 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
     currencies = await transactions_db.currencies(book_id)
 
     for currency in currencies:
-        ninety_days_ago = local_now(tz, now) - timedelta(days=90)
+        first = local_now(tz, now) - timedelta(days=PAYMENT_DAYS)
         transactions = await transactions_db.find_transactions(
-            book_id, type_="outflow", currency=currency, date_from=ninety_days_ago, include_transfers=False
+            book_id, type_="outflow", currency=currency, date_from=first, include_transfers=False
         )
 
-        if len(transactions) < 10:
+        if len(transactions) < PAYMENT_MIN_ENTRIES:
             continue
 
         recurring_patterns = defaultdict(list)
@@ -1180,13 +1221,13 @@ async def _detect_recurring_payments_for_book(book_id: str, now: datetime, today
                 continue
 
             avg_interval = sum(intervals) / len(intervals)
-            if not (28 <= avg_interval <= 32):
+            if not (PAYMENT_EVERY[0] <= avg_interval <= PAYMENT_EVERY[1]):
                 continue
 
             next_expected = occurrences[-1]["date"] + timedelta(days=int(avg_interval))
             days_until_due = days_until(next_expected, today)
 
-            if not (2 <= days_until_due <= 4):
+            if not (PAYMENT_DUE_IN[0] <= days_until_due <= PAYMENT_DUE_IN[1]):
                 continue
 
             existing = await notifications_db.exists(
@@ -1220,6 +1261,14 @@ async def payment_reminders_for_person(person_id: str, today: date, tz: tzinfo) 
         await _detect_recurring_payments_for_book(book_id, datetime.now(UTC), today, tz)
 
 
+async def no_payment_due(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (person id, their today, their zone), those payment_reminders_for_person surely has nothing to tell."""
+    now = datetime.now(UTC)
+    return _all_but(people, await transactions_db.people_with_payment_due(
+        [(person_id, today, local_now(tz, now)) for person_id, today, tz in people], days=PAYMENT_DAYS,
+        min_entries=PAYMENT_MIN_ENTRIES, every=PAYMENT_EVERY, due_in=PAYMENT_DUE_IN, slack=RUN_WITHIN))
+
+
 async def daily_reminder_for_person(person_id: str, today: date, tz: tzinfo) -> None:
     """The person's daily reminder to write down what they spent (local_jobs, at the time they chose on their clock, for
     those who are not in added_something_today). A run can be repeated, after an error or by a later tick when the
@@ -1241,6 +1290,16 @@ async def unusual_spending_for_person(person_id: str, today: date, tz: tzinfo) -
     book_id = await books_db.personal_book_id(person_id)
     if book_id:
         await analyze_unusual_spending(book_id, tz)
+
+
+async def no_unusual_week(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (person id, their today, their zone), those unusual_spending_for_person surely has nothing to tell."""
+    now = datetime.now(UTC)
+    return _all_but(people, await transactions_db.people_with_unusual_week(
+        [(person_id, local_now(tz, now)) for person_id, _, tz in people], usual_weeks=UNUSUAL_USUAL_WEEKS,
+        min_entries=UNUSUAL_MIN_ENTRIES, multiple=tunables.get("unusual_week_multiple"),
+        min_diffs=tunables.get("unusual_week_min_diff"), slack=RUN_WITHIN))
+
 
 async def _notify_insights_generated(book_id: str, notification_type: str, title_key: str, msg_key: str,
                                      label_en: str, label_my: str):

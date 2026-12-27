@@ -8,11 +8,11 @@ mid-run: a later tick that day claims it again (each job's own duplicate guards 
 from datetime import date, datetime, time, timedelta
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import Date, Text, and_, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sql import users as users_db
-from sql.db import execute, fetch_all
+from sql.db import execute, fetch_all, given_rows
 from sql.tables import books, family_members as fm, local_job_runs as r, users
 
 # An unfinished claim this old is taken as left by a dead process. Longer than any run (an insight's AI call takes
@@ -48,7 +48,9 @@ async def finish_unrun(job: str, subjects: Sequence[Tuple[str, date]]) -> None:
     """Record the job's day as done for these (subject_id, local_date), which had nothing to be done: claimed and
     finished in one statement."""
     if subjects:
-        await execute(pg_insert(r).values([dict(job=job, subject_id=s, local_date=d, done_at=func.now()) for s, d in subjects])
+        who = given_rows("who", {"subject_id": Text, "local_date": Date}, subjects)
+        rows = select(literal(job), who.c.subject_id, who.c.local_date, func.now())
+        await execute(pg_insert(r).from_select([r.c.job, r.c.subject_id, r.c.local_date, r.c.done_at], rows)
                       .on_conflict_do_update(index_elements=[r.c.job, r.c.subject_id, r.c.local_date],
                                              set_={"done_at": func.now()}, where=r.c.done_at.is_(None)))
 

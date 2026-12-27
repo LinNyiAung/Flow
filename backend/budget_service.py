@@ -803,6 +803,13 @@ async def budget_rollovers_for_book(book_id: str, today: date, tz: tzinfo) -> Di
     return stats
 
 
+async def nothing_to_roll_over(books: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (book id, its today, its zone), the books for which budget_rollovers_for_book has no candidate. Whether
+    a candidate's next budget can be made now (one of the same name, a claim still held) is left to the run."""
+    todays = {book_id: today for book_id, today, _ in books}
+    return set(todays) - await budgets_db.books_to_roll_over(list(todays.items()))
+
+
 def calculate_total_budget_excluding_subcategories(category_budgets: List[Dict]) -> float:
     """
     Calculate total budget excluding sub-categories that fall under main categories.

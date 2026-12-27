@@ -20,8 +20,15 @@ Subjects:
 A job with `own_times` (the daily reminder) has no time of its own: it is due from the time each subject set for
 itself (OwnTime), and only for the subjects that set one. Everything else (claims, retries) is the same.
 
-A job with `nothing_to_do` asks first, for many subjects in one query, who needs no run today: at 20:00 most people's
-daily reminder is due at once, and most of them have added something.
+A job with `nothing_to_do` asks first, for many subjects in one or a few queries, who needs no run today: at 09:00
+everybody's reminders are due at once, and nearly nobody has a goal or a budget about to end. Every daily job has one.
+Its answer may only name a subject whose run would certainly do nothing (no notice, entry, budget or alert): whenever
+that isn't sure, the subject is left to the handler, which decides as it always did. So the question's conditions follow
+the handler's, on each subject's own today; a change to one belongs in the other too.
+
+The server has one small CPU and answers the app from the same process, so a tick leaves room for the people using it: a
+job runs a few subjects at a time (`at_once`), and after each run and each question the tick rests as long as that took,
+within a limit (_give_way).
 """
 import asyncio
 import logging
@@ -40,7 +47,10 @@ from tz_utils import as_utc, local_now, utc_now, zone_for
 
 logger = logging.getLogger(__name__)
 
-TICK_CONCURRENCY = 5  # handlers of one job running at once (the insight jobs call the AI)
+AT_ONCE = 2  # handlers of one daily job running at once: they need the CPU and the database
+INSIGHTS_AT_ONCE = 5  # of an insight job: they mostly wait for the AI
+REST_AT_MOST = 0.1  # seconds: the longest pause after a run (_give_way)
+REST_AT_MOST_BATCH = 1.0  # and after a question: there are few, but each is work for hundreds of subjects at once
 LAST_TICK = time(23, 45)  # of a day, on every clock (scheduler.py: every 15 minutes, as every zone's offset is)
 BATCH = 500  # subjects asked about in one `nothing_to_do` query
 KEEP_CLAIMS_DAYS = 7  # claims of local dates this many days before the tick's UTC date are deleted
@@ -69,7 +79,8 @@ class LocalJob:
     (never cached); `default_at` is the time without one, and the time of a job with no `time_key`. `own_times` reads
     {subject id: (time, when it was set)} for a job each subject sets the time of: `default_at` then only orders it
     among the jobs of a tick. `nothing_to_do` takes [(subject id, its today, its zone)] and answers the ids that need no
-    run today: their day is recorded as done, and `handler` never sees them."""
+    run today, only the certain ones: their day is recorded as done, and `handler` never sees them. `at_once`: how many
+    of its handlers run at the same time."""
     id: str
     default_at: time
     subject: Literal["person", "book"]
@@ -79,6 +90,7 @@ class LocalJob:
     time_key: Optional[str] = None
     own_times: Optional[Callable[[], Awaitable[Dict[str, Tuple[time, datetime]]]]] = None
     nothing_to_do: Optional[Callable[[List[Tuple[str, date, tzinfo]]], Awaitable[Set[str]]]] = None
+    at_once: int = AT_ONCE
 
     @property
     def at(self) -> time:
@@ -101,7 +113,7 @@ def _cron_job(job_id: str, insight_type: str, time_key: str, handler) -> LocalJo
     weekday = _WEEKDAYS.index(cron["day_of_week"]) if "day_of_week" in cron else None
     default_at = next(s.default for s in tunables.CATALOGUE if s.key == time_key)  # the catalogue's default, "HH:MM"
     return LocalJob(job_id, time(int(default_at[:2]), int(default_at[3:])), "book", handler, weekday=weekday,
-                    day=cron.get("day"), time_key=time_key)
+                    day=cron.get("day"), time_key=time_key, at_once=INSIGHTS_AT_ONCE)
 
 
 # Times: the reminders at reminders_time (default 09:00), unusual spending at unusual_spending_time (08:00), the weekly
@@ -109,17 +121,22 @@ def _cron_job(job_id: str, insight_type: str, time_key: str, handler) -> LocalJo
 # settings (tunables); budget rollovers (00:30) and recurring transactions (06:00) are fixed.
 LOCAL_JOBS: List[LocalJob] = [
     LocalJob("goal_deadline_reminders", time(9, 0), "person", ns.goal_deadline_reminders_for_person,
-             time_key="reminders_time"),
+             time_key="reminders_time", nothing_to_do=ns.no_goal_reminder_due),
     LocalJob("budget_ending_reminders", time(9, 0), "person", ns.budget_ending_reminders_for_person,
-             time_key="reminders_time"),
-    LocalJob("payment_reminders", time(9, 0), "person", ns.payment_reminders_for_person, time_key="reminders_time"),
-    LocalJob("unusual_spending", time(8, 0), "person", ns.unusual_spending_for_person, time_key="unusual_spending_time"),
+             time_key="reminders_time", nothing_to_do=ns.no_budget_ending),
+    LocalJob("payment_reminders", time(9, 0), "person", ns.payment_reminders_for_person, time_key="reminders_time",
+             nothing_to_do=ns.no_payment_due),
+    LocalJob("unusual_spending", time(8, 0), "person", ns.unusual_spending_for_person, time_key="unusual_spending_time",
+             nothing_to_do=ns.no_unusual_week),
     # Read through the module on every tick, as the subjects are.
     LocalJob("daily_reminder", time(20, 0), "person", ns.daily_reminder_for_person,
              own_times=lambda: runs_db.daily_reminder_times(), nothing_to_do=ns.added_something_today),
-    LocalJob("budget_now_active", time(9, 0), "book", ns.budget_now_active_for_book, time_key="reminders_time"),
-    LocalJob("budget_rollovers", time(0, 30), "book", bs.budget_rollovers_for_book),
-    LocalJob("recurring_transactions", time(6, 0), "book", rts.recurring_for_book),
+    LocalJob("budget_now_active", time(9, 0), "book", ns.budget_now_active_for_book, time_key="reminders_time",
+             nothing_to_do=ns.nothing_to_announce),
+    LocalJob("budget_rollovers", time(0, 30), "book", bs.budget_rollovers_for_book,
+             nothing_to_do=bs.nothing_to_roll_over),
+    LocalJob("recurring_transactions", time(6, 0), "book", rts.recurring_for_book,
+             nothing_to_do=rts.no_copy_due),
     _cron_job("weekly_insights", "weekly", "weekly_report_time", ins.weekly_insight_for_book),
     _cron_job("monthly_insights", "monthly", "monthly_report_time", ins.monthly_insight_for_book),
 ]
@@ -144,45 +161,64 @@ class TickResult(dict):
 RunOutcome = Literal["ran", "skipped", "failed"]
 
 
-async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo, slots: asyncio.Semaphore) -> RunOutcome:
+async def _give_way(since: float, at_most: float = REST_AT_MOST) -> None:
+    """Rest as long as the work begun at `since` (the event loop's clock) took, up to `at_most` seconds: the requests waiting
+    meanwhile get the CPU and the database. When the server is busy the work takes longer, and so does the rest."""
+    await asyncio.sleep(min(asyncio.get_running_loop().time() - since, at_most))
+
+
+async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo) -> RunOutcome:
     """Claim the job's day for the subject and run it: "ran" when it ran (the claim is then recorded as done),
     "skipped" when it was claimed already, "failed" when the handler raised (logged, and its claim released, so the
     next tick runs it again). A claim that raises (a database error) is logged and runs nothing ("skipped"); nothing is
     released, and the next tick tries the claim again. A claim left unfinished by a process that died is taken over
     once stale (runs_db.STALE_AFTER)."""
-    async with slots:
+    try:
+        claimed = await runs_db.claim(job.id, subject_id, today)
+    except Exception:  # noqa: BLE001 - one subject's failure must not stop the others
+        logger.exception(f"Could not claim local job {job.id} for {subject_id} on {today}; the next tick tries again")
+        return "skipped"
+    if not claimed:
+        return "skipped"
+    try:
+        await job.handler(subject_id, today, tz)
+    except Exception:  # noqa: BLE001 - one subject's failure must not stop the others
+        logger.exception(f"Local job {job.id} failed for {subject_id} on {today}; the next tick retries it")
         try:
-            claimed = await runs_db.claim(job.id, subject_id, today)
-        except Exception:  # noqa: BLE001 - one subject's failure must not stop the others
-            logger.exception(f"Could not claim local job {job.id} for {subject_id} on {today}; the next tick tries again")
-            return "skipped"
-        if not claimed:
-            return "skipped"
-        try:
-            await job.handler(subject_id, today, tz)
-        except Exception:  # noqa: BLE001 - one subject's failure must not stop the others
-            logger.exception(f"Local job {job.id} failed for {subject_id} on {today}; the next tick retries it")
-            try:
-                await runs_db.release(job.id, subject_id, today)
-            except Exception:  # noqa: BLE001
-                logger.exception(f"Could not release the claim of {job.id} for {subject_id} on {today}")
-            return "failed"
-        try:
-            await runs_db.finish(job.id, subject_id, today)
-        except Exception:  # noqa: BLE001 - it ran: at worst a stale claim is taken over later (guards stop repeats)
-            logger.exception(f"Could not record {job.id} for {subject_id} on {today} as done")
-        return "ran"
+            await runs_db.release(job.id, subject_id, today)
+        except Exception:  # noqa: BLE001
+            logger.exception(f"Could not release the claim of {job.id} for {subject_id} on {today}")
+        return "failed"
+    try:
+        await runs_db.finish(job.id, subject_id, today)
+    except Exception:  # noqa: BLE001 - it ran: at worst a stale claim is taken over later (guards stop repeats)
+        logger.exception(f"Could not record {job.id} for {subject_id} on {today} as done")
+    return "ran"
 
 
-async def _run_all(job: LocalJob, due: List[Tuple[str, date, tzinfo]], slots: asyncio.Semaphore) -> List[RunOutcome]:
+async def _run_in_turn(job: LocalJob, due: List[Tuple[str, date, tzinfo]]) -> List[RunOutcome]:
+    """_run for each of these, `job.at_once` at a time, giving way after each."""
+    slots = asyncio.Semaphore(job.at_once)
+
+    async def turn(subject: Tuple[str, date, tzinfo]) -> RunOutcome:
+        async with slots:
+            started = asyncio.get_running_loop().time()
+            outcome = await _run(job, *subject)
+            await _give_way(started)
+            return outcome
+    return await asyncio.gather(*(turn(subject) for subject in due))
+
+
+async def _run_all(job: LocalJob, due: List[Tuple[str, date, tzinfo]]) -> List[RunOutcome]:
     """Run the job for these (subject id, its today, its zone). With `nothing_to_do` they are asked about in batches
     first. A batch that can't be asked about is logged and "failed": nothing of it is claimed, the next tick tries
     again."""
     if job.nothing_to_do is None:
-        return await asyncio.gather(*(_run(job, *subject, slots) for subject in due))
+        return await _run_in_turn(job, due)
     outcomes: List[RunOutcome] = []
     for i in range(0, len(due), BATCH):
         batch = due[i:i + BATCH]
+        started = asyncio.get_running_loop().time()
         try:
             needless = await job.nothing_to_do(batch)
             await runs_db.finish_unrun(job.id, [(subject_id, today) for subject_id, today, _ in batch
@@ -192,7 +228,8 @@ async def _run_all(job: LocalJob, due: List[Tuple[str, date, tzinfo]], slots: as
             outcomes += ["failed"] * len(batch)
             continue
         outcomes += ["ran"] * len(needless)
-        outcomes += await asyncio.gather(*(_run(job, *subject, slots) for subject in batch if subject[0] not in needless))
+        await _give_way(started, REST_AT_MOST_BATCH)
+        outcomes += await _run_in_turn(job, [subject for subject in batch if subject[0] not in needless])
     return outcomes
 
 
@@ -208,8 +245,11 @@ async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequ
         "person": await runs_db.person_subjects() if "person" in needed else [],
         "book": await runs_db.book_subjects() if "book" in needed else [],
     }
-    zones: Dict[Optional[str], tzinfo] = {}
-    slots = asyncio.Semaphore(TICK_CONCURRENCY)
+    clocks: Dict[Optional[str], Tuple[tzinfo, datetime]] = {}  # each zone and its wall clock at `now`
+    for _, zone_name in subjects["person"] + subjects["book"]:
+        if zone_name not in clocks:
+            tz = zone_for(zone_name)
+            clocks[zone_name] = tz, local_now(tz, now)
     counts = {job.id: 0 for job in jobs}
     failed = {job.id: 0 for job in jobs}
     for job in sorted(jobs, key=lambda j: j.at):
@@ -224,17 +264,16 @@ async def run_due_local_jobs(now: Optional[datetime] = None, jobs: Optional[Sequ
                 logger.exception(f"Could not read the times of local job {job.id}; the next tick tries again")
                 failed[job.id] = 1
                 continue
+        due_zones = {name for name, (_, wall) in clocks.items() if job.is_due(wall)}  # not used with own_times
         for subject_id, zone_name in subjects[job.subject]:
-            if zone_name not in zones:
-                zones[zone_name] = zone_for(zone_name)
-            tz = zones[zone_name]
-            wall = local_now(tz, now)
-            if job.is_due(wall) if job.own_times is None else subject_id in own and own[subject_id].is_due(now, tz):
+            tz, wall = clocks[zone_name]
+            if (zone_name in due_zones if job.own_times is None
+                    else subject_id in own and own[subject_id].is_due(now, tz)):
                 candidates.append((subject_id, tz, wall.date()))
         claimed = (await runs_db.claimed_for(job.id, {local_date for _, _, local_date in candidates})
                    if candidates else set())
         outcomes = await _run_all(job, [(subject_id, local_date, tz) for subject_id, tz, local_date in candidates
-                                        if (subject_id, local_date) not in claimed], slots)
+                                        if (subject_id, local_date) not in claimed])
         counts[job.id] = sum(1 for outcome in outcomes if outcome == "ran")
         failed[job.id] = sum(1 for outcome in outcomes if outcome == "failed")
     try:
