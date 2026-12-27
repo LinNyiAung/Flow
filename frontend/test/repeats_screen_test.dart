@@ -333,6 +333,17 @@ void main() {
       });
     }
 
+    testWidgets('Delete and its question fit a narrow phone in Myanmar', (tester) async {
+      _repeats = [repeat('r1', status: 'stopped', canStop: false, canDelete: true)];
+      await _openFromList(tester, 'Rent', lang: 'my', width: 320);
+      await tester.ensureVisible(find.byKey(const ValueKey('repeat-delete')));
+      await tester.tap(find.byKey(const ValueKey('repeat-delete')));
+      await tester.pumpAndSettle();
+      final my = AppLocalizations(const Locale('my'));
+      expect(find.text(my.repeatDeleteBody), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Delete then Cancel deletes nothing', (tester) async {
       _repeats = [repeat('r1', status: 'stopped', canStop: false, canDelete: true)];
       await _openFromList(tester, 'Rent');
