@@ -1,4 +1,4 @@
-"""GET /api/opening: what the app asks for when it is opened, in one answer instead of 14 requests.
+"""GET /api/opening: what the app asks for when it is opened, in one answer instead of 15 requests.
 
 {"parts": {"<path?query>": <the body GET of that address answers>}}, always for the personal book (X-Book is ignored).
 The keys are the addresses the app itself asks for, so it can answer its own requests from them. The live server has one

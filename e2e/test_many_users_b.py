@@ -650,7 +650,7 @@ def section_shared():
 
 # --------------------------------------------------------------------------------------------------------- opening
 def _opening_keys(zone, currency, lang="en"):
-    """The 14 addresses, with the week's dates as the phone in `zone` writes them now."""
+    """The 15 addresses, with the week's dates as the phone in `zone` writes them now."""
     from urllib.parse import quote
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo(zone)).date()
@@ -719,7 +719,7 @@ def section_opening():
     def compare(who, h, zone, currency, lang="en"):
         parts = opening(h, lang)
         want = _opening_keys(zone, currency, lang)
-        check(set(parts) == want, f"opening: {who}: the 14 addresses", f"{set(parts) ^ want}")
+        check(set(parts) == want, f"opening: {who}: the 15 addresses", f"{set(parts) ^ want}")
         for key, part in parts.items():
             own = c.get(key, headers=h)
             check(own.status_code == 200 and own.json() == part,
@@ -833,9 +833,9 @@ def _opening_inside(owner, plain):
         status, keys = await ask(h)
         return status, len(keys), len(taken), writes, engine.pool.checkedout()
     got = _run(lambda: cost(plain["h"]))
-    check(got == (200, 14, 2, [], 0), "opening: two connections in turn (the sign-in, the parts) and no write", str(got))
+    check(got == (200, 15, 2, [], 0), "opening: two connections in turn (the sign-in, the parts) and no write", str(got))
     got = _run(lambda: cost(owner["h"]))
-    check(got == (200, 14, 3, [("UPDATE", 1)], 0),
+    check(got == (200, 15, 3, [("UPDATE", 1)], 0),
           "opening: a family adds one write (its expired invites), made when no other connection is held", str(got))
 
     everything = _opening_keys("Pacific/Kiritimati", "mmk")  # the zone saved for the owner above
