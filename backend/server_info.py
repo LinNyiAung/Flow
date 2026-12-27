@@ -132,6 +132,19 @@ def disk() -> Optional[dict]:
             "pct": round(usage.used * 100.0 / usage.total, 1)}
 
 
+# Written by deploy/server/backup.sh after a copy is on Google Drive and was compared with ours: "<unix time> <bytes> <name>"
+BACKUP_STAMP = "/var/lib/toepwar-backup/last-ok"
+
+
+def last_backup() -> Optional[datetime]:
+    """When the last good off-server backup was made (UTC); None when none was ever made here or it can't be read."""
+    try:
+        with open(BACKUP_STAMP, encoding="utf-8") as f:
+            return datetime.fromtimestamp(int(f.read().split()[0]), timezone.utc)
+    except (OSError, ValueError, IndexError, OverflowError):
+        return None
+
+
 def _meminfo(content: str) -> dict:
     out = {}
     for line in content.splitlines():

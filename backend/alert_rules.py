@@ -58,6 +58,7 @@ MAX_MESSAGES = 10
 BROADCAST_WINDOW = timedelta(hours=24)
 DISK_PCT = 90  # a problem at 90% or more used
 DISK_FIXED_PCT = 85  # fixed only below 85%: usage moving around 90% doesn't send a Problem / Fixed pair each time
+BACKUP_LATE = timedelta(hours=30)  # one a night, with room for a slow night and a server restart
 EMAIL_FAILURES = 3
 WELL_STATES = ("working", "unused")  # AI provider states that mean "not broken" (an aged-out error is not news)
 COST_MIN_USD = 1.0
@@ -192,6 +193,16 @@ async def _disk_low(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
     return Evaluation([])  # between 85% and 90%: an open problem stays open, silently (hysteresis)
 
 
+async def _backup_late(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
+    last = server_info.last_backup()
+    if last is None:  # not set up here (docs/backups.md)
+        return Evaluation([])
+    if now - last > BACKUP_LATE:
+        return Evaluation([Finding("backup_late", "backup", "Nightly backup",
+                                   f"The last good backup outside the server is from {yangon_time(last)}.")], {"backup"})
+    return Evaluation([], {"backup"})
+
+
 async def _broadcast_failed(now: datetime, ctx: Dict[str, Any]) -> Evaluation:
     b = broadcasts.c
     rows = await fetch_all(select(b.id, b.title, b.status, b.send_at)
@@ -236,6 +247,7 @@ EVALUATORS: Dict[str, Callable[[datetime, Dict[str, Any]], Awaitable[Evaluation]
     "ai_provider_failing": _ai_provider_failing,
     "email_failing": _email_failing,
     "disk_low": _disk_low,
+    "backup_late": _backup_late,
     "broadcast_failed": _broadcast_failed,
     "ai_cost_high": _ai_cost_high,
     "cost_cap_reached": _cost_cap_reached,

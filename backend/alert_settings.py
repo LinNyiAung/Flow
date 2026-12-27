@@ -62,6 +62,8 @@ RULES = (
     Rule("email_failing", "Emails are failing", "The last 3 emails the server tried to send failed",
          email=False, email_allowed=False),
     Rule("disk_low", "The server's disk is nearly full", "90% or more of the server's disk is used"),
+    Rule("backup_late", "The nightly backup didn't run",
+         "The last good backup outside the server is more than 30 hours old (once backups are set up)"),
     Rule("broadcast_failed", "A scheduled broadcast didn't go out",
          "A scheduled broadcast was missed or failed (last 24 h)"),
     Rule("ai_cost_high", "Unusual AI cost",

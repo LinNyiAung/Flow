@@ -2179,8 +2179,8 @@ ALERTS_URL = "/api/admin/alerts"
 TG_TOKEN_MARK = "SECRET"  # the stub's TELEGRAM_BOT_TOKEN holds it (e2e-telegram-SECRET-token)
 TG_CHAT = "e2e-chat-4242"  # the stub's TELEGRAM_CHAT_ID
 ALERT_TEST_TEXT = "Test: alerts from Toe Pwar reach you here."
-RULE_IDS = ["job_failed", "ai_provider_failing", "email_failing", "disk_low", "broadcast_failed", "ai_cost_high",
-            "cost_cap_reached"]
+RULE_IDS = ["job_failed", "ai_provider_failing", "email_failing", "disk_low", "backup_late", "broadcast_failed",
+            "ai_cost_high", "cost_cap_reached"]
 DEFAULT_INCLUDE = {"new_people", "requests_waiting", "failed_jobs", "ai_cost", "new_feedback", "plans_ending"}
 
 
@@ -2911,6 +2911,50 @@ def _alerts_disk_rule():
         db.sql("DELETE FROM alert_events WHERE rule = 'disk_low' AND opened_at >= %s", began)
 
 
+def _alerts_backup_rule():
+    """backup_late reads the stamp deploy/server/backup.sh writes: silent without one (or with a broken one), a Problem
+    when the last good backup is over 30 hours old, Fixed by the next good one."""
+    import tempfile
+    import server_info
+    _clear_of_alert_check()
+    saved = server_info.BACKUP_STAMP
+    began = datetime.now(UTC) - timedelta(seconds=1)
+    with tempfile.TemporaryDirectory() as folder:
+        stamp = os.path.join(folder, "last-ok")
+        server_info.BACKUP_STAMP = stamp
+
+        def write(text):
+            with open(stamp, "w", encoding="utf-8") as f:
+                f.write(text)
+
+        def made(hours_ago):
+            write(f"{int((datetime.now(UTC) - timedelta(hours=hours_ago)).timestamp())} 1234 nightly-x.dump.age\n")
+
+        try:
+            start = _outbox_len()
+            quiet = [_alert_check(rules={"backup_late"})]
+            write("half a line")
+            quiet.append(_alert_check(rules={"backup_late"}))
+            made(29)
+            quiet.append(_alert_check(rules={"backup_late"}))
+            check([x.get("opened") for x in quiet] == [0, 0, 0] and not _tg_with(start, "backup"),
+                  "alerts: backup_late says nothing without backups set up, or with one from last night", str(quiet))
+            made(31)
+            late = _alert_check(rules={"backup_late"})
+            lines = _tg_with(start, "backup")
+            check(late.get("opened") == 1 and len(lines) == 1 and lines[0]["text"].startswith(
+                "Problem: The nightly backup didn't run\nThe last good backup outside the server is from "),
+                "alerts: backup_late opens when the last good backup is over 30 hours old", str((late, lines))[:300])
+            made(0)
+            fixed = _alert_check(rules={"backup_late"})
+            lines = _tg_with(start, "backup")
+            check(fixed.get("resolved") == 1 and len(lines) == 2 and lines[1]["text"].startswith("Fixed: "),
+                  "alerts: backup_late is Fixed by the next good backup", str((fixed, lines))[:300])
+        finally:
+            server_info.BACKUP_STAMP = saved
+            db.sql("DELETE FROM alert_events WHERE rule = 'backup_late' AND opened_at >= %s", began)
+
+
 def _alerts_provider_rule():
     """ai_provider_failing on synthetic provider items with test ids (the stub's own check never looks at them)."""
     from ai_providers import status as ai_status
@@ -3189,7 +3233,7 @@ def section_alerts():
         made_admins.append(sid)
         steps = [lambda: _alerts_once_each(c, sh), _alerts_alert_after, _alerts_once_rule, _alerts_rule_failure_isolated,
                  _alerts_no_channel, _alerts_cost_cap, _alerts_many, _alerts_broadcast_rule, _alerts_cost_rule,
-                 _alerts_disk_rule, _alerts_provider_rule, _alerts_schedule, lambda: _alerts_quiet_closes(c, sh),
+                 _alerts_disk_rule, _alerts_backup_rule, _alerts_provider_rule, _alerts_schedule, lambda: _alerts_quiet_closes(c, sh),
                  lambda: _alerts_put_survives_close_failure(sid)]
         for step in steps:
             try:
