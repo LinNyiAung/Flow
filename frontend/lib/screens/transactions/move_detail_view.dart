@@ -47,6 +47,21 @@ class MoveDetailView extends StatefulWidget {
 class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
   String? _error;
 
+  bool _familyBook({bool listen = true}) =>
+      widget.book == null ? showsFamilyBook(context, listen: listen) : widget.book == BookMode.family;
+
+  @override
+  void initState() {
+    super.initState();
+    // The names of the two accounts, when no screen has read them yet (a page
+    // that was reloaded). The family book shows none.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _familyBook(listen: false)) return;
+      final accounts = Provider.of<AccountProvider?>(context, listen: false);
+      if (accounts != null && !accounts.loaded && !accounts.isLoading) accounts.load();
+    });
+  }
+
   Future<void> _confirmUndo() async {
     final l = AppLocalizations.of(context);
     final confirmed = await showAppBottomSheet<bool>(
@@ -90,7 +105,7 @@ class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final t = widget.transaction;
-    final familyBook = widget.book == null ? showsFamilyBook(context) : widget.book == BookMode.family;
+    final familyBook = _familyBook();
     final family = Provider.of<FamilyProvider?>(context);
     final mine = madeMove(t, familyBook: familyBook, family: family);
     final payment = t.moveKind == 'family_payment';

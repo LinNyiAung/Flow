@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/screens/settings/change_password_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
-import 'package:frontend/utils/book_currency.dart';
+import 'package:frontend/utils/refresh_home.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/app_logo.dart';
@@ -12,10 +13,8 @@ import 'package:frontend/widgets/plan_badge.dart';
 import 'package:provider/provider.dart';
 import '../../providers/account_provider.dart';
 import '../../providers/auth_provider.dart';
-import '../../providers/budget_provider.dart';
 import '../../providers/family_provider.dart';
 import '../../providers/theme_provider.dart';
-import '../../providers/transaction_provider.dart';
 import '../../widgets/app_drawer.dart';
 import 'edit_profile_screen.dart';
 
@@ -49,19 +48,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// that open Accounts or a list do on return.
   Future<void> _openAccounts() async {
     await Navigator.pushNamed(context, '/accounts');
-    if (!mounted) return;
-    final transactions = Provider.of<TransactionProvider?>(context, listen: false);
-    final budgets = Provider.of<BudgetProvider?>(context, listen: false);
-    final currency = bookCurrency(context, listen: false);
-    await Future.wait([
-      if (transactions != null) ...[
-        transactions.fetchTransactions(limit: 30),
-        transactions.fetchWeekSpending(),
-        transactions.fetchBalance(currency: currency),
-      ],
-      // A correction is an entry too, so budget figures can change.
-      if (budgets != null) budgets.reload(),
-    ]);
+    // A correction is an entry too, so budget figures can change.
+    if (mounted) await refreshHomeFigures(context);
   }
 
   @override
@@ -350,6 +338,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: localizations.aboutToePwar,
                   subtitle: localizations.appVersion,
                   onTap: () => _showAboutDialog(context),
+                ),
+                const Divider(),
+                AppListRow(
+                  icon: Icons.waving_hand_rounded,
+                  title: localizations.welcomeGuide,
+                  subtitle: localizations.welcomeGuideHint,
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => const WelcomeGuideScreen(reopened: true)),
+                  ),
+                  trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
                 ),
                 const Divider(),
                 AppListRow(

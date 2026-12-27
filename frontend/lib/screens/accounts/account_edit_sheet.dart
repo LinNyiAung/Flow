@@ -1,18 +1,16 @@
 import 'package:frontend/services/currency_directory.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/typed_amount.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
-
-/// Parses a typed amount ("1,500.50", "-20"); null when it is not a number.
-double? parseAccountAmount(String text) => double.tryParse(text.trim().replaceAll(',', ''));
 
 /// An opening balance as typed into the edit field: the currency's decimals at
 /// least, two at most, no grouping ("1000" for kyat, "12.50" for dollars,
@@ -82,11 +80,17 @@ class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
     // An opening balance the person did not touch is not sent: the stored one
     // stays, also when it was changed on another device since.
     final untouched = widget.account != null && _opening.text == _initialOpening;
-    final opening =
-        untouched ? null : (_opening.text.trim().isEmpty ? 0.0 : parseAccountAmount(_opening.text));
-    if (opening == null && !untouched) {
-      setState(() => _error = l.pleaseEnterAValidAmount);
-      return;
+    double? opening;
+    if (!untouched) {
+      final read = _opening.text.trim().isEmpty
+          ? (value: 0.0, problem: null)
+          : readTypedAmount(_opening.text, _currency, l,
+              zero: true, minus: true, stored: widget.account?.openingBalance);
+      if (read.value == null) {
+        setState(() => _error = read.problem);
+        return;
+      }
+      opening = read.value;
     }
     final provider = context.read<AccountProvider>();
     setState(() => _error = null);
@@ -133,6 +137,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
             ),
             DropdownButtonFormField<String>(
               value: _kind,
+              isExpanded: true,
               decoration: InputDecoration(labelText: l.accountKind),
               items: [
                 for (final k in accountKinds)
@@ -141,7 +146,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
                     child: Row(children: [
                       Icon(accountKindIcon(k), size: 20),
                       const SizedBox(width: 10),
-                      Text(l.accountKindName(k)),
+                      Expanded(child: Text(l.accountKindName(k), overflow: TextOverflow.ellipsis)),
                     ]),
                   ),
               ],
@@ -165,7 +170,7 @@ class _AccountEditSheetState extends State<AccountEditSheet> with SaveGuard {
             TextField(
               controller: _opening,
               keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,\-]'))],
+              inputFormatters: const [AmountDigitsFormatter()],
               decoration: InputDecoration(labelText: l.accountOpeningBalance),
             ),
             if (_error != null) ...[

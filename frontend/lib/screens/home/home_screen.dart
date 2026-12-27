@@ -14,11 +14,13 @@ import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/providers/insight_provider.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/budgets/budget_detail_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
@@ -127,6 +129,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     );
     final budgetProvider = Provider.of<BudgetProvider>(context, listen: false);
     final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+    // Their names are on the personal book's Recent rows (a family row never
+    // carries one).
+    final accounts =
+        showsFamilyBook(context, listen: false) ? null : Provider.of<AccountProvider?>(context, listen: false);
 
     // The book's currency (a family book's is the family's)
     final defaultCurrency = bookCurrency(context, listen: false);
@@ -151,6 +157,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
       // cached yet — the insight teaser only ever reads whatever's
       // already in InsightProvider from a prior visit this session.)
       chatProvider.loadChatHistory(),
+      if (accounts != null && !accounts.loaded && !accounts.isLoading) accounts.load(),
     ]);
   }
 
@@ -176,6 +183,15 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         initialEndDate: day,
         initialCurrency: currency,
       ));
+
+  /// A form was left after a save without an answer: the entries may be there.
+  void _readIfMaybeStored(Object? result) {
+    if (result != maybeStoredResult || !mounted) return;
+    // Before the rest, which reads the accounts only when nothing else does.
+    Provider.of<AccountProvider?>(context, listen: false)?.load();
+    Provider.of<ChatProvider>(context, listen: false).refreshAiData();
+    _refreshData();
+  }
 
   Future<void> _openTransactionsList(TransactionsListScreen screen) async {
     await Navigator.push(
@@ -1713,89 +1729,111 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     showAppBottomSheet<void>(
       context: context,
       builder: (context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              localizations.addTransaction,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            SizedBox(height: responsive.sp20),
-            _buildAddOption(
-              icon: Icons.edit_rounded,
-              title: localizations.manualEntry,
-              subtitle: localizations.typeTransactionDetails,
-              onTap: () async {
-                Navigator.pop(context);
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => AddTransactionScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showSuccessSnackBar(localizations.transactionAdded);
-                }
-              },
-            ),
-            SizedBox(height: responsive.sp12),
-            _buildAddOption(
-              icon: Icons.mic_rounded,
-              title: localizations.voiceInput,
-              subtitle: localizations.speakYourTransaction,
-              feature: PlanFeature.entry,
-              pausedKey: 'voice',
-              onTap: () async {
-                Navigator.pop(context);
-                if (showIfPaused(this.context, 'voice')) return;
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => VoiceInputScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showSuccessSnackBar(localizations.transactionAdded);
-                }
-              },
-            ),
-            SizedBox(height: responsive.sp12),
-            _buildAddOption(
-              icon: Icons.document_scanner_rounded,
-              title: localizations.scanReceipt,
-              subtitle: localizations.takeUploadPhoto,
-              feature: PlanFeature.entry,
-              pausedKey: 'receipts',
-              onTap: () async {
-                Navigator.pop(context);
-                if (showIfPaused(this.context, 'receipts')) return;
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => ImageInputScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showSuccessSnackBar(localizations.transactionAdded);
-                }
-              },
-            ),
-            SizedBox(height: responsive.sp12),
-            _buildAddOption(
-              icon: Icons.swap_horiz_rounded,
-              title: localizations.transferMoveButton,
-              subtitle: localizations.moveMoneyHint,
-              onTap: () async {
-                Navigator.pop(context);
-                final moved = await Navigator.push<bool>(
-                  this.context,
-                  MaterialPageRoute(builder: (_) => const MoveMoneyScreen()),
-                );
-                if (moved == true && mounted) {
-                  _refreshData();
-                  _showSuccessSnackBar(localizations.transferDone);
-                }
-              },
-            ),
-          ],
+        // Scrolls where the options are higher than the phone (large text).
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                localizations.addTransaction,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              SizedBox(height: responsive.sp20),
+              _buildAddOption(
+                icon: Icons.edit_rounded,
+                title: localizations.manualEntry,
+                subtitle: localizations.typeTransactionDetails,
+                onTap: () async {
+                  Navigator.pop(context);
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => AddTransactionScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showSuccessSnackBar(localizations.transactionAdded);
+                  }
+                  _readIfMaybeStored(result);
+                },
+              ),
+              SizedBox(height: responsive.sp12),
+              _buildAddOption(
+                icon: Icons.playlist_add_rounded,
+                title: localizations.severalEntries,
+                subtitle: localizations.severalEntriesHint,
+                onTap: () async {
+                  Navigator.pop(context);
+                  final saved = await Navigator.push<Object?>(
+                    this.context,
+                    MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
+                  );
+                  // It says itself how many were saved.
+                  if (saved == true && mounted) _refreshData();
+                  _readIfMaybeStored(saved);
+                },
+              ),
+              SizedBox(height: responsive.sp12),
+              _buildAddOption(
+                icon: Icons.mic_rounded,
+                title: localizations.voiceInput,
+                subtitle: localizations.speakYourTransaction,
+                feature: PlanFeature.entry,
+                pausedKey: 'voice',
+                onTap: () async {
+                  Navigator.pop(context);
+                  if (showIfPaused(this.context, 'voice')) return;
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => VoiceInputScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showSuccessSnackBar(localizations.transactionAdded);
+                  }
+                  _readIfMaybeStored(result);
+                },
+              ),
+              SizedBox(height: responsive.sp12),
+              _buildAddOption(
+                icon: Icons.document_scanner_rounded,
+                title: localizations.scanReceipt,
+                subtitle: localizations.takeUploadPhoto,
+                feature: PlanFeature.entry,
+                pausedKey: 'receipts',
+                onTap: () async {
+                  Navigator.pop(context);
+                  if (showIfPaused(this.context, 'receipts')) return;
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ImageInputScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showSuccessSnackBar(localizations.transactionAdded);
+                  }
+                  _readIfMaybeStored(result);
+                },
+              ),
+              SizedBox(height: responsive.sp12),
+              _buildAddOption(
+                icon: Icons.swap_horiz_rounded,
+                title: localizations.transferMoveButton,
+                subtitle: localizations.moveMoneyHint,
+                onTap: () async {
+                  Navigator.pop(context);
+                  final moved = await Navigator.push<bool>(
+                    this.context,
+                    MaterialPageRoute(builder: (_) => const MoveMoneyScreen()),
+                  );
+                  if (moved == true && mounted) {
+                    _refreshData();
+                    _showSuccessSnackBar(localizations.transferDone);
+                  }
+                },
+              ),
+            ],
+          ),
         );
       },
     );
@@ -1821,6 +1859,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         icon: icon,
         title: title,
         subtitle: subtitle,
+        subtitleLines: 2,
         onTap: onTap,
         trailing: Icon(
           isLocked ? Icons.lock_rounded : Icons.chevron_right_rounded,

@@ -139,6 +139,10 @@ class User {
   /// Server-side UI language preference ('en' | 'my'), when provided.
   final String? language;
 
+  /// The welcome guide has been seen or skipped. True when the server doesn't
+  /// say (an older one).
+  final bool welcomeDone;
+
   User({
     required this.id,
     required this.name,
@@ -152,6 +156,7 @@ class User {
     this.isVerified = false,
     this.hasClaimedFreeTrial = false,
     this.language,
+    this.welcomeDone = true,
   });
 
   User copyWith({
@@ -166,6 +171,7 @@ class User {
     bool? isVerified,
     bool? hasClaimedFreeTrial,
     String? language,
+    bool? welcomeDone,
   }) {
     return User(
       id: id,
@@ -183,6 +189,7 @@ class User {
       isVerified: isVerified ?? this.isVerified,
       hasClaimedFreeTrial: hasClaimedFreeTrial ?? this.hasClaimedFreeTrial,
       language: language ?? this.language,
+      welcomeDone: welcomeDone ?? this.welcomeDone,
     );
   }
 
@@ -215,6 +222,7 @@ class User {
       isVerified: json['is_verified'] ?? false,
       hasClaimedFreeTrial: json['has_claimed_free_trial'] == true,
       language: json['language'] is String ? json['language'] as String : null,
+      welcomeDone: json['welcome_done'] != false,
     );
   }
 
@@ -232,6 +240,7 @@ class User {
       'is_verified': isVerified,
       'has_claimed_free_trial': hasClaimedFreeTrial,
       if (language != null) 'language': language,
+      'welcome_done': welcomeDone,
     };
   }
 }

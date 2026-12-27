@@ -67,6 +67,14 @@ class AccountProvider extends ChangeNotifier {
     return loading;
   }
 
+  /// [load], for when the list in hand is known to be old (a change may have
+  /// been stored without an answer): until it is read again, and if it can't
+  /// be, it is not [loaded], so that nobody takes it for the server's.
+  Future<void> readAgain() {
+    _loaded = false;
+    return load();
+  }
+
   Future<void> _load(int seq) async {
     final generation = _generation;
     _loading = true;

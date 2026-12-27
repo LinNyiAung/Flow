@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/user.dart';
+import 'package:frontend/models/transaction.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/goal_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
@@ -12,6 +13,18 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _NoBalanceFetch extends TransactionProvider {
+  /// Nothing at hand, and known to be so: while it is not known the line is not
+  /// there.
+  @override
+  Balance? get balance => Balance(
+        currency: Currency.mmk,
+        balance: 0,
+        availableBalance: 0,
+        allocatedToGoals: 0,
+        totalInflow: 0,
+        totalOutflow: 0,
+      );
+
   @override
   Future<void> fetchBalance({Currency? currency}) async {}
 }

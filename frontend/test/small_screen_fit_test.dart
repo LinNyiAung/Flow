@@ -24,7 +24,9 @@ import 'package:frontend/screens/charts/inflow_analytics_screen.dart';
 import 'package:frontend/screens/charts/outflow_analytics_screen.dart';
 import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/insights/insights_screen.dart';
+import 'package:frontend/screens/settings/notification_settings_screen.dart';
 import 'package:frontend/screens/settings/settings_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -107,10 +109,18 @@ List<Map<String, dynamic>> _budgets() {
   ];
 }
 
+/// False for a person who has none yet.
+bool _hasAccounts = true;
+
 final _server = MockClient((request) async => http.Response(
-      jsonEncode(request.url.path == '/api/budgets' ? _budgets() : {
+      jsonEncode(request.url.path == '/api/budgets' ? _budgets() : request.url.path == '/api/notifications/preferences' ? {
+        'user_id': 'u1',
+        'preferences': <String, dynamic>{},
+        'updated_at': '2026-12-20T12:00:00Z',
+        'daily_reminder_time': '20:00',
+      } : {
         'accounts': [
-          for (final (i, name) in ['Cash at home', 'KBZPay', 'Savings at the bank', 'WavePay'].indexed)
+          for (final (i, name) in [if (_hasAccounts) ...['Cash at home', 'KBZPay', 'Savings at the bank', 'WavePay']].indexed)
             {
               'id': 'a$i',
               'name': name,
@@ -407,6 +417,7 @@ void main() {
     ApiService.httpClientOverride = _server;
     _problems.clear();
     _collecting = true;
+    _hasAccounts = true;
   });
   tearDown(() => ApiService.httpClientOverride = null);
 
@@ -454,6 +465,69 @@ void main() {
             await tester.tap(find.text(l.dialogCancel));
             await tester.pumpAndSettle();
             expect(find.byType(BottomSheet), findsNothing);
+          });
+          _expectNoProblems();
+        });
+
+        testWidgets('Notification settings, the daily reminder on ($at)', (tester) async {
+          // Notifications allowed on the phone.
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 1);
+          await _show(tester, NotificationSettingsScreen(), phone: phone, scale: scale, language: language,
+              then: () async {
+            await _lookThrough(tester);
+            await tester.scrollUntilVisible(find.byKey(NotificationSettingsScreen.reminderTimeKey), -200,
+                scrollable: find.byType(Scrollable).first);
+          });
+          _expectNoProblems();
+        });
+
+        testWidgets('Notification settings, not allowed on the phone ($at)', (tester) async {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 0);
+          await _show(tester, NotificationSettingsScreen(), phone: phone, scale: scale, language: language,
+              then: () async {
+            expect(find.text(l.dailyReminderBlocked, skipOffstage: false), findsOneWidget);
+            await _lookThrough(tester);
+            await _reach(tester, find.text(l.openSettings));
+          });
+          _expectNoProblems();
+        });
+
+        testWidgets('The welcome guide, page by page ($at)', (tester) async {
+          _hasAccounts = false;
+          // Not allowed on the phone: the reminder's page says so.
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 0);
+          await _show(tester, const WelcomeGuideScreen(), phone: phone, scale: scale, language: language,
+              then: () async {
+            final next = find.byKey(WelcomeGuideScreen.nextKey);
+            for (final title in [
+              l.welcomeHelloTitle,
+              l.welcomeCurrencyTitle,
+              l.welcomeAccountsTitle,
+              l.welcomeReminderTitle,
+              l.welcomeReadyTitle,
+            ]) {
+              expect(find.text(title), findsOneWidget);
+              await _lookThrough(tester);
+              await _reach(tester, find.byKey(WelcomeGuideScreen.skipKey));
+              if (title == l.welcomeAccountsTitle) {
+                // What can go wrong here is said under the last field.
+                await tester.enterText(find.byKey(WelcomeGuideScreen.amountKey('wave')), '1.234');
+                await _tap(tester, next);
+                await _lookThrough(tester);
+                await _reach(tester, find.byKey(WelcomeGuideScreen.goOnKey));
+                await tester.enterText(find.byKey(WelcomeGuideScreen.amountKey('wave')), '');
+              }
+              if (title == l.welcomeReminderTitle) await _reach(tester, find.text(l.openSettings));
+              if (title == l.welcomeReadyTitle) {
+                await _reach(tester, find.text(l.welcomeFirstEntry));
+                await _reach(tester, find.text(l.welcomeGoHome));
+              } else {
+                await _tap(tester, next);
+              }
+            }
           });
           _expectNoProblems();
         });

@@ -34,12 +34,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
 import '../models/transaction.dart';
 
-/// A downloaded PDF report: the raw bytes plus the filename the server chose.
-class ReportPdf {
+/// A downloaded report, PDF or Excel: the raw bytes plus the filename the
+/// server chose.
+class ReportFile {
+  static const String pdf = 'application/pdf';
+  static const String excel = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
   final Uint8List bytes;
   final String filename;
+  final String mimeType;
 
-  const ReportPdf({required this.bytes, required this.filename});
+  const ReportFile({required this.bytes, required this.filename, this.mimeType = pdf});
 }
 
 /// The newest published Android build, for the web "Get the Android app" link.
@@ -51,15 +56,15 @@ class AndroidDownload {
 }
 
 /// Extracts the filename from a `Content-Disposition` header, falling back to
-/// `financial_report.pdf` when the header is missing or carries no filename.
-String reportFilenameFromContentDisposition(String? header) {
+/// [fallback] when the header is missing or carries no filename.
+String reportFilenameFromContentDisposition(String? header, {String fallback = 'financial_report.pdf'}) {
   if (header != null) {
     final match = RegExp(r'filename="?([^"]+)"?').firstMatch(header);
     if (match != null) {
       return match.group(1)!;
     }
   }
-  return 'financial_report.pdf';
+  return fallback;
 }
 
 /// The multipart content type for an uploaded recording or photo, chosen from
@@ -87,6 +92,9 @@ MediaType uploadContentType(String filename) {
       return MediaType('application', 'octet-stream');
   }
 }
+
+/// One part of a split entry.
+typedef EntryPart = ({double amount, String? categoryId, String? description});
 
 /// Error raised for any failed API call. [toString] keeps the historical
 /// `Exception: message` shape so existing `replaceAll('Exception: ', '')`
@@ -1095,6 +1103,15 @@ class ApiService {
     }
   }
 
+  /// The person has seen (or skipped) the welcome guide. Safe to repeat.
+  static Future<void> markWelcomeDone() async {
+    final response = await _client.post(
+      Uri.parse('$baseUrl/api/auth/welcome-done'),
+      headers: await _getHeaders(),
+    );
+    if (response.statusCode != 200) throw apiError(response, 'Failed to close the welcome guide');
+  }
+
   static Future<User> updateProfile({required String name}) async {
     final response = await _client.put(
       Uri.parse('$baseUrl/api/auth/profile'),
@@ -1290,6 +1307,24 @@ class ApiService {
     }
   }
 
+  /// Sets the daily reminder to [time] ("HH:MM" on the person's own clock), or
+  /// turns it off (null), and nothing else. True once the server says that it
+  /// has that time; false from an older one, which leaves the field out of its
+  /// answer (and refuses a request without `preferences`, so none are sent).
+  static Future<bool> setDailyReminder(String? time) async {
+    const failed = 'Failed to update the daily reminder';
+    final response = await _client.put(
+      Uri.parse('$baseUrl/api/notifications/preferences'),
+      headers: await _getHeaders(),
+      body: jsonEncode({'preferences': <String, bool>{}, 'daily_reminder_time': time}),
+    );
+    if (response.statusCode != 200) throw apiError(response, failed);
+    final stored = NotificationPreferencesResponse.fromJson(jsonDecode(response.body));
+    if (!stored.knowsReminder) return false;
+    if (stored.dailyReminderTime != time) throw ApiException(failed);
+    return true;
+  }
+
   static Future<void> resetNotificationPreferences() async {
     final response = await _client.post(
       Uri.parse('$baseUrl/api/notifications/preferences/reset'),
@@ -1397,6 +1432,7 @@ class ApiService {
     DateTime? endDate,
     Currency? currency, // NEW
     String? repeatId,
+    String? search,
   }) async {
     String url = '$baseUrl/api/transactions?limit=$limit&skip=$skip';
 
@@ -1409,6 +1445,9 @@ class ApiService {
     }
     if (repeatId != null) {
       url += '&repeat_id=${Uri.encodeComponent(repeatId)}';
+    }
+    if (search != null && search.isNotEmpty) {
+      url += '&search=${Uri.encodeComponent(search)}';
     }
     // Transaction dates are local date-times, so the start bound is too. The
     // end is the last day included (its time is ignored), sent as a day: the
@@ -2223,7 +2262,7 @@ class ApiService {
     }
   }
 
-  static Future<ReportPdf> downloadReportPdf({
+  static Future<ReportFile> downloadReportPdf({
     required ReportPeriod period,
     DateTime? startDate,
     DateTime? endDate,
@@ -2253,7 +2292,7 @@ class ApiService {
     );
 
     if (response.statusCode == 200) {
-      return ReportPdf(
+      return ReportFile(
         bytes: response.bodyBytes,
         filename: reportFilenameFromContentDisposition(
           response.headers['content-disposition'],
@@ -2262,6 +2301,31 @@ class ApiService {
     } else {
       throw apiError(response, 'Failed to download report');
     }
+  }
+
+  /// The open book's entries in [currency] from [startDate] to [endDate], both
+  /// included, as an Excel file. An older server answers 404.
+  static Future<ReportFile> downloadEntriesExcel({
+    required DateTime startDate,
+    required DateTime endDate,
+    required Currency currency,
+  }) async {
+    final start = toCalendarDateString(startDate);
+    final end = toCalendarDateString(endDate);
+    final response = await _client.get(
+      Uri.parse('$baseUrl/api/reports/export.xlsx')
+          .replace(queryParameters: {'start_date': start, 'end_date': end, 'currency': currency.code}),
+      headers: await _getHeaders(),
+    );
+    if (response.statusCode != 200) throw apiError(response, 'Failed to make the Excel file');
+    return ReportFile(
+      bytes: response.bodyBytes,
+      mimeType: ReportFile.excel,
+      filename: reportFilenameFromContentDisposition(
+        response.headers['content-disposition'],
+        fallback: 'entries_${currency.code}_${start}_$end.xlsx',
+      ),
+    );
   }
 
   static Future<MultiCurrencyFinancialReport> generateMultiCurrencyReport({
@@ -2470,6 +2534,38 @@ class ApiService {
         book: bookOverride,
         saveKey: saveKey,
       );
+
+  /// Splits the stored entry [transactionId] into [parts], which add up to it:
+  /// it becomes the first of them, the others are new. Answers all, in order.
+  static Future<List<Transaction>> splitTransaction(
+    String transactionId, {
+    required List<EntryPart> parts,
+    BookMode? bookOverride,
+    String? saveKey,
+  }) async {
+    try {
+      return await _store(
+        '/api/transactions/$transactionId/split',
+        {
+          'parts': [
+            for (final part in parts)
+              {'amount': part.amount, 'category_id': part.categoryId, 'description': part.description},
+          ],
+        },
+        read: (body) => [for (final json in body['transactions'] as List) Transaction.fromJson(json)],
+        fallback: 'Failed to split the transaction',
+        book: bookOverride,
+        saveKey: saveKey,
+      );
+    } on ApiException catch (e) {
+      // A server from before splitting has no such route. It says so with its
+      // framework's own words; an entry that is gone has others.
+      if (e.statusCode == 405 || (e.statusCode == 404 && e.message == 'Not Found')) {
+        throw ApiException(_strings.splitNotYet, statusCode: e.statusCode);
+      }
+      rethrow;
+    }
+  }
 
   static Future<AIBudgetSuggestion> getAIBudgetSuggestions({
     required BudgetPeriod period,

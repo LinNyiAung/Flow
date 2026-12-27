@@ -33,5 +33,10 @@ class DatePickerBounds {
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 }
 
+/// The date that a form holds after [picked]. The picker gives midnight; the
+/// day that is there already ([held]) stays as it is, with its time.
+DateTime pickedDay(DateTime picked, DateTime held) =>
+    DatePickerBounds._day(picked) == DatePickerBounds._day(held) ? held : picked;
+
 /// The later of [a] and [b].
 DateTime laterDate(DateTime a, DateTime b) => a.isAfter(b) ? a : b;

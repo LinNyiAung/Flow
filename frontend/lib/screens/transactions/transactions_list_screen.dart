@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -9,10 +12,13 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
 import 'package:frontend/utils/family_entries.dart';
+import 'package:frontend/utils/read_again.dart';
+import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
@@ -21,6 +27,7 @@ import 'package:frontend/widgets/app_list_row.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/notification_bell.dart';
+import 'package:frontend/widgets/read_only_banner.dart';
 import 'package:provider/provider.dart';
 import '../../models/transaction.dart';
 import '../../services/api_service.dart';
@@ -66,6 +73,15 @@ class TransactionsListScreen extends StatefulWidget {
   /// What the chip calls the repeat.
   final String? initialRepeatName;
 
+  static const Key searchKey = ValueKey('entries-search');
+  static const Key clearSearchKey = ValueKey('entries-search-clear');
+
+  /// How long the typing rests before it is searched.
+  static const Duration searchPause = Duration(milliseconds: 400);
+
+  /// The longest text the server searches for, in its own count (code points).
+  static const int maxSearchLength = 100;
+
   @override
   _TransactionsListScreenState createState() => _TransactionsListScreenState();
 }
@@ -91,11 +107,24 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
   // shared TransactionProvider made Home's Recent list / pace chart show
   // the filtered subset after coming back.
   List<Transaction> _transactions = [];
-  bool _isLoading = false;
+  bool _isLoading = true; // the first load starts right after the first frame
+
+  /// What [_transactions] answers (the filters and the search); null until a
+  /// load worked, and after one that failed: then nothing is known.
+  Object? _shown;
 
   /// Bumped for every new (filtered) load; older responses are dropped.
   int _requestId = 0;
 
+  final TextEditingController _searchController = TextEditingController();
+
+  /// The text the list was last asked for; empty: no search.
+  String _search = '';
+
+  /// Runs while the person types, until the text is searched.
+  Timer? _searchTimer;
+
+  String get _typedSearch => _searchController.text.trim();
 
   @override
   void initState() {
@@ -111,9 +140,27 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     _scrollController.addListener(_onScroll);
   }
 
+  /// Searches once the typing rests. From here on an answer to the older text
+  /// is dropped, also when it is still on its way.
+  void _onSearchChanged(String _) {
+    if (_searchTimer == null && _typedSearch == _search) return;
+    _searchTimer?.cancel();
+    _requestId++;
+    _isLoadingMore = false;
+    _searchTimer = Timer(TransactionsListScreen.searchPause, _fetchTransactionsWithFilter);
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _fetchTransactionsWithFilter();
+  }
+
+  Object get _query => (_selectedFilterType, _apiStartDate, _apiEndDate, _selectedCurrency, _repeatId, _search);
+
   void _onScroll() {
     if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
-      if (!_isLoadingMore && _hasMoreData) {
+      // Not while a new text waits to be searched: that starts a new list.
+      if (!_isLoadingMore && _hasMoreData && _searchTimer == null) {
         _loadMoreTransactions();
       }
     }
@@ -137,6 +184,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         endDate: _apiEndDate,
         currency: _selectedCurrency,
         repeatId: _repeatId,
+        search: _search,
         limit: limit,
         skip: 0,
       );
@@ -172,9 +220,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       ? null
       : DateTime(_selectedEndDate!.year, _selectedEndDate!.month, _selectedEndDate!.day);
 
+  /// The first page for the filters and the text as they are now.
   Future<void> _fetchTransactionsWithFilter() async {
+    _searchTimer?.cancel();
+    _searchTimer = null;
     final requestId = ++_requestId;
     setState(() {
+      _search = _typedSearch;
       _currentLimit = 50;
       _hasMoreData = true;
       _isLoadingMore = false;
@@ -188,12 +240,14 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         endDate: _apiEndDate,
         currency: _selectedCurrency,
         repeatId: _repeatId,
+        search: _search,
         limit: _currentLimit,
         skip: 0,
       );
       if (!mounted || requestId != _requestId) return;
       setState(() {
         _transactions = result;
+        _shown = _query;
         _isLoading = false;
         _hasMoreData = result.length >= _currentLimit;
       });
@@ -202,6 +256,10 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       setState(() {
         _isLoading = false;
         _hasMoreData = false;
+        // What was listed for the same question stays.
+        if (_shown == _query) return;
+        _shown = null;
+        _transactions = [];
       });
       _showLoadError(e);
     }
@@ -209,6 +267,8 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
+    _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -277,69 +337,98 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     showAppBottomSheet(
       context: context,
       builder: (sheetContext) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(localizations.addTransaction, style: Theme.of(context).textTheme.titleLarge),
-            SizedBox(height: 16),
-            AppListRow(
-              icon: Icons.edit_rounded,
-              iconBg: scheme.secondaryContainer,
-              title: localizations.manualEntry,
-              subtitle: localizations.typeTransactionDetails,
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => AddTransactionScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showAddedSnackBar();
-                }
-              },
-            ),
-            _buildAiOptionRow(
-              icon: Icons.mic_rounded,
-              title: localizations.voiceInput,
-              subtitle: localizations.speakYourTransaction,
-              pausedKey: 'voice',
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                if (showIfPaused(context, 'voice')) return;
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => VoiceInputScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showAddedSnackBar();
-                }
-              },
-            ),
-            _buildAiOptionRow(
-              icon: Icons.document_scanner_rounded,
-              title: localizations.scanReceipt,
-              subtitle: localizations.takeUploadPhoto,
-              pausedKey: 'receipts',
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                if (showIfPaused(context, 'receipts')) return;
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => ImageInputScreen()),
-                );
-                if (result == true) {
-                  _refreshData();
-                  _showAddedSnackBar();
-                }
-              },
-            ),
-          ],
+        // Scrolls where the options are higher than the phone (large text).
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(localizations.addTransaction, style: Theme.of(context).textTheme.titleLarge),
+              SizedBox(height: 16),
+              AppListRow(
+                icon: Icons.edit_rounded,
+                iconBg: scheme.secondaryContainer,
+                title: localizations.manualEntry,
+                subtitle: localizations.typeTransactionDetails,
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => AddTransactionScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showAddedSnackBar();
+                  }
+                  _readIfMaybeStored(result);
+                },
+              ),
+              AppListRow(
+                icon: Icons.playlist_add_rounded,
+                iconBg: scheme.secondaryContainer,
+                title: localizations.severalEntries,
+                subtitle: localizations.severalEntriesHint,
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final saved = await Navigator.push<Object?>(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
+                  );
+                  // It says itself how many were saved.
+                  if (saved == true && mounted) _refreshData();
+                  _readIfMaybeStored(saved);
+                },
+              ),
+              _buildAiOptionRow(
+                icon: Icons.mic_rounded,
+                title: localizations.voiceInput,
+                subtitle: localizations.speakYourTransaction,
+                pausedKey: 'voice',
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  if (showIfPaused(context, 'voice')) return;
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => VoiceInputScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showAddedSnackBar();
+                  }
+                  _readIfMaybeStored(result);
+                },
+              ),
+              _buildAiOptionRow(
+                icon: Icons.document_scanner_rounded,
+                title: localizations.scanReceipt,
+                subtitle: localizations.takeUploadPhoto,
+                pausedKey: 'receipts',
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  if (showIfPaused(context, 'receipts')) return;
+                  final result = await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ImageInputScreen()),
+                  );
+                  if (result == true) {
+                    _refreshData();
+                    _showAddedSnackBar();
+                  }
+                  _readIfMaybeStored(result);
+                },
+              ),
+            ],
+          ),
         );
       },
     );
+  }
+
+  /// A form was left after a save without an answer: the entries may be there.
+  void _readIfMaybeStored(Object? result) {
+    if (result != maybeStoredResult || !mounted) return;
+    readEntriesAgain(context);
+    _refreshData();
   }
 
   void _showAddedSnackBar() {
@@ -367,6 +456,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
       iconBg: scheme.secondaryContainer,
       title: title,
       subtitle: subtitle,
+      subtitleLines: 2,
       onTap: onTap,
       trailing: isLocked
           ? Padding(
@@ -409,71 +499,130 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
           const NotificationBell(),
         ],
       ),
-      body: Column(
-        children: [
-          _buildFilterBar(hasActiveFilters),
-          _buildCountRow(transactions, localizations, scheme),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _refreshData,
-              color: scheme.primary,
-              child: _isLoading
-                  ? Center(child: CircularProgressIndicator())
-                  : transactions.isEmpty
-                      ? _buildEmptyState(localizations, filtered: hasActiveFilters)
-                      : ListView(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                color: Theme.of(context).cardTheme.color,
-                                borderRadius: BorderRadius.circular(16),
-                                boxShadow: [
-                                  BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1)),
-                                ],
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: Column(
-                                children: [
-                                  for (final t in transactions) ...[
-                                    _buildTransactionRow(t),
-                                    if (t != transactions.last) Divider(height: 1),
+      body: LayoutBuilder(
+        builder: (context, constraints) => Column(
+          children: [
+            // Scrolls when it would leave no room for the entries (a small phone
+            // with the keyboard open, large text).
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.6),
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    _buildSearchField(localizations),
+                    _buildFilterBar(hasActiveFilters),
+                    _buildCountRow(transactions, localizations, scheme),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _refreshData,
+                color: scheme.primary,
+                child: _isLoading
+                    ? Center(child: CircularProgressIndicator(semanticsLabel: localizations.loadingFigures))
+                    : transactions.isEmpty
+                        ? _buildEmptyState(localizations, filtered: hasActiveFilters)
+                        : ListView(
+                            controller: _scrollController,
+                            // A short list can be pulled down too.
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).cardTheme.color,
+                                  borderRadius: BorderRadius.circular(16),
+                                  boxShadow: [
+                                    BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1)),
                                   ],
-                                ],
-                              ),
-                            ),
-                            if (_hasMoreData)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 24),
-                                child: Center(
-                                  child: Column(
-                                    children: [
-                                      SizedBox(
-                                        width: 24,
-                                        height: 24,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
-                                      ),
-                                      SizedBox(height: 12),
-                                      Text(
-                                        localizations.loadingMoreIndicator,
-                                        style: Theme.of(context).textTheme.labelMedium,
-                                      ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  children: [
+                                    for (final t in transactions) ...[
+                                      _buildTransactionRow(t),
+                                      if (t != transactions.last) Divider(height: 1),
                                     ],
-                                  ),
+                                  ],
                                 ),
                               ),
-                            SizedBox(height: 100),
-                          ],
-                        ),
+                              if (_hasMoreData)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 24),
+                                  child: Center(
+                                    child: Column(
+                                      children: [
+                                        SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+                                        ),
+                                        SizedBox(height: 12),
+                                        Text(
+                                          localizations.loadingMoreIndicator,
+                                          style: Theme.of(context).textTheme.labelMedium,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              SizedBox(height: 100),
+                            ],
+                          ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      // Nothing can be added to a read-only family (as on Home).
+      floatingActionButton: isFamilyReadOnly(context)
+          ? null
+          : FloatingActionButton(
+              onPressed: _navigateToAddTransaction,
+              tooltip: localizations.addTransactionFabTooltip,
+              child: Icon(Icons.add_rounded),
+            ),
+    );
+  }
+
+  /// Finds entries by their note, category, account or amount (the server
+  /// looks), together with the filters below it.
+  Widget _buildSearchField(AppLocalizations localizations) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: ListenableBuilder(
+        listenable: _searchController,
+        // The hint is the field's name; a text in the field hides it.
+        builder: (context, _) => Semantics(
+          label: _searchController.text.isEmpty ? null : localizations.searchEntries,
+          child: TextField(
+            key: TransactionsListScreen.searchKey,
+            controller: _searchController,
+            onChanged: _onSearchChanged,
+            onSubmitted: (_) {
+              if (_searchTimer != null) _fetchTransactionsWithFilter();
+            },
+            textInputAction: TextInputAction.search,
+            inputFormatters: [_SearchLength()],
+            decoration: InputDecoration(
+              hintText: localizations.searchEntries,
+              hintMaxLines: 1,
+              isDense: true,
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _searchController.text.isEmpty
+                  ? null
+                  : IconButton(
+                      key: TransactionsListScreen.clearSearchKey,
+                      tooltip: localizations.clearSearch,
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: _clearSearch,
+                    ),
             ),
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _navigateToAddTransaction,
-        tooltip: localizations.addTransactionFabTooltip,
-        child: Icon(Icons.add_rounded),
+        ),
       ),
     );
   }
@@ -718,11 +867,17 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     );
   }
 
+  /// How many are listed, and their net total. Empty (and as high) while they
+  /// are not known: before the first answer, while another list is read and
+  /// after a load that failed.
   Widget _buildCountRow(List<Transaction> transactions, AppLocalizations localizations, ColorScheme scheme) {
+    final known = _shown != null && !_isLoading;
     final count = transactions.length;
-    final countLabel = count == 1
-        ? localizations.oneTransactionLabel
-        : '$count ${localizations.transactionsCountSuffix}';
+    final countLabel = !known
+        ? ''
+        : count == 1
+            ? localizations.oneTransactionLabel
+            : '$count ${localizations.transactionsCountSuffix}';
 
     // A total is only meaningful in a single currency. If the user hasn't
     // filtered to one but every visible entry happens to share one anyway
@@ -732,7 +887,9 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     final totalCurrency = _selectedCurrency ?? (currencies.length == 1 ? currencies.first : null);
 
     String totalLabel;
-    if (totalCurrency != null) {
+    if (!known) {
+      totalLabel = '';
+    } else if (totalCurrency != null) {
       totalLabel = transactionsNetTotal(transactions, totalCurrency);
     } else {
       totalLabel = count == 0 ? '' : localizations.mixedCurrenciesLabel;
@@ -770,11 +927,64 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
         physics: const AlwaysScrollableScrollPhysics(),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Center(child: _emptyStateContent(localizations, scheme, filtered: filtered)),
+          child: Center(
+            child: _shown == null
+                ? _loadFailed(localizations)
+                : _search.isNotEmpty
+                    ? _noMatch(localizations, scheme, filtered: filtered)
+                    : _emptyStateContent(localizations, scheme, filtered: filtered),
+          ),
         ),
       ),
     );
   }
+
+  /// The list could not be read: that says nothing about what there is.
+  Widget _loadFailed(AppLocalizations localizations) => Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          children: [
+            Text(
+              localizations.entriesLoadFailed,
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _refreshData,
+              child: Text(localizations.tryAgain, textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      );
+
+  Widget _noMatch(AppLocalizations localizations, ColorScheme scheme, {required bool filtered}) => Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          children: [
+            Icon(Icons.search_off_rounded, size: 48, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 16),
+            Text(
+              localizations.searchNoMatch(_search),
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            if (filtered) ...[
+              const SizedBox(height: 8),
+              Text(
+                localizations.searchNoMatchFiltered,
+                style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+                textAlign: TextAlign.center,
+              ),
+            ],
+            const SizedBox(height: 16),
+            OutlinedButton(
+              onPressed: _clearSearch,
+              child: Text(localizations.clearSearch, textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      );
 
   Widget _emptyStateContent(AppLocalizations localizations, ColorScheme scheme, {required bool filtered}) {
     return Padding(
@@ -855,30 +1065,56 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
             )
           : categoryLabel(context, transaction.subCategory, transaction.subCategoryMy),
       subtitle: subtitle,
+      // The search looks in the note too: it shows why the entry is here.
+      note: _search.isEmpty ? null : transaction.description?.trim(),
       subtitleIcon: !isMove && transaction.repeatId != null ? Icons.repeat_rounded : null,
       onTap: () => _navigateToEditTransaction(transaction),
-      trailing: Padding(
+      trailing: Container(
+        // With large text on a small phone a long amount is drawn smaller,
+        // so that there is room for what the entry is.
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.42),
         padding: const EdgeInsets.only(left: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '${isInflow ? '+' : '-'}${formatMoney(transaction.amount, transaction.currency)}',
-              style: AppTheme.money(15, weight: FontWeight.w700, color: moneyColor),
-            ),
-            SizedBox(height: 2),
-            Text(
-              AppDates.compactDay(context, transaction.date),
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-            ),
-          ],
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${isInflow ? '+' : '-'}${formatMoney(transaction.amount, transaction.currency)}',
+                style: AppTheme.money(15, weight: FontWeight.w700, color: moneyColor),
+              ),
+              SizedBox(height: 2),
+              Text(
+                AppDates.compactDay(context, transaction.date),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
   void _navigateToEditTransaction(Transaction transaction) async {
+    // Else the keyboard comes back with the list.
+    FocusManager.instance.primaryFocus?.unfocus();
     if (await EditTransactionScreen.open(context, transaction, siblings: _transactions)) _refreshData();
+  }
+}
+
+/// Cuts what the server would refuse as too long.
+class _SearchLength extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (newValue.text.runes.length <= TransactionsListScreen.maxSearchLength) return newValue;
+    final kept = StringBuffer();
+    var length = 0;
+    for (final character in newValue.text.characters) {
+      length += character.runes.length;
+      if (length > TransactionsListScreen.maxSearchLength) break;
+      kept.write(character);
+    }
+    return TextEditingValue(text: '$kept', selection: TextSelection.collapsed(offset: kept.length));
   }
 }

@@ -65,10 +65,14 @@ import 'package:frontend/screens/subscription/subscription_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/several_entries_screen.dart';
+import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
+import 'package:frontend/screens/welcome/welcome_guide_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/notification_bell.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -194,7 +198,9 @@ Object? _answer(String path) {
   if (path == '/api/goals') return [_goal];
   if (path == '/api/transactions') return [_entry];
   if (path == '/api/repeats') return {'items': [_repeat], 'repeats': [_repeat]};
-  if (path == '/api/notifications/preferences') return {'user_id': 'u1', 'preferences': <String, dynamic>{}, 'updated_at': _at};
+  if (path == '/api/notifications/preferences') {
+    return {'user_id': 'u1', 'preferences': <String, dynamic>{}, 'updated_at': _at, 'daily_reminder_time': '20:00'};
+  }
   if (path == '/api/notifications') {
     return [
       {
@@ -227,6 +233,14 @@ ExtractedTransactionData _heard({String kind = 'entry'}) => ExtractedTransaction
       'kind': kind,
     });
 
+final _startOfSeveral = EntryStart(
+  type: TransactionType.outflow,
+  date: DateTime(2026, 12, 1),
+  currency: Currency.mmk,
+  amount: '1000',
+  note: 'Mohinga',
+);
+
 Future<List<Category>> _categories(TransactionType _) async => [
       Category(mainCategory: 'Food', subCategories: ['Lunch']),
     ];
@@ -243,6 +257,13 @@ final Map<String, Widget Function()> _screens = {
       ),
   'new entry': () => const AddTransactionScreen(categoriesLoader: _categories),
   'edit entry': () => EditTransactionScreen(transaction: Transaction.fromJson(_entry)),
+  'several entries': () => SeveralEntriesScreen(start: _startOfSeveral, categoriesLoader: _categories),
+  'split': () => SplitEntryScreen(
+        start: _startOfSeveral,
+        total: 500000,
+        book: BookMode.personal,
+        categoriesLoader: _categories,
+      ),
   'move money': () => const MoveMoneyScreen(),
   'budgets': () => BudgetsScreen(),
   'budget': () => BudgetDetailScreen(budget: Budget.fromJson(_budget)),
@@ -295,6 +316,7 @@ final Map<String, Widget Function()> _screens = {
   'currency': () => CurrencySettingsScreen(),
   'theme': () => ThemeSettingsScreen(),
   'plans': () => SubscriptionScreen(),
+  'welcome guide': () => const WelcomeGuideScreen(),
 };
 
 /// What shows that these came with something in them (not an error page).
@@ -431,6 +453,32 @@ void main() {
       await settle();
       expect(find.byTooltip(l.goBack), findsOneWidget);
       expect(_unnamed(tester), isEmpty);
+      handle.dispose();
+    });
+
+    testWidgets('the welcome guide, every page ($lang)', (tester) async {
+      final l = AppLocalizations(Locale(lang));
+      final usual = ApiService.httpClientOverride!;
+      // A person with no accounts is asked for them.
+      ApiService.httpClientOverride = MockClient((request) async => request.url.path == '/api/accounts'
+          ? http.Response('{"accounts": []}', 200)
+          : http.Response.fromStream(await usual.send(http.Request(request.method, request.url))));
+      final handle = tester.ensureSemantics();
+      await _pump(tester, const WelcomeGuideScreen(), lang);
+      for (var page = 1; page <= 5; page++) {
+        expect(find.bySemanticsLabel(l.welcomePage(page, 5)), findsOneWidget);
+        expect(_unnamed(tester), isEmpty, reason: 'page $page');
+        if (page == 3) {
+          for (final name in [l.accountKindName('cash'), l.accountKindName('bank'), 'KBZPay', 'WavePay']) {
+            expect(find.bySemanticsLabel(name), findsOneWidget);
+          }
+        }
+        if (page == 5) break;
+        await tester.tap(find.byKey(WelcomeGuideScreen.nextKey));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
       handle.dispose();
     });
 

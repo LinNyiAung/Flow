@@ -4,6 +4,7 @@ import 'package:frontend/models/recurring_transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:provider/provider.dart';
 import '../models/transaction.dart';
+import '../models/voice_image_models.dart';
 import '../services/api_service.dart';
 import '../providers/chat_provider.dart'; // Add this import for AI integration
 
@@ -35,6 +36,7 @@ class TransactionProvider with ChangeNotifier {
   // to report why *its* save failed.
   String? _writeError;
   String? _writeErrorCode;
+  bool _writeOutcomeUnknown = false;
 
   List<Transaction> get transactions => _transactions;
 
@@ -56,6 +58,12 @@ class TransactionProvider with ChangeNotifier {
   /// The last read of [balance] failed, with nothing read before.
   bool get balanceFailed => _balanceFailed && balance == null;
 
+  /// The balance when it is one in [currency]; null while that is not known.
+  Balance? balanceIn(Currency currency) => balance?.currency == currency ? balance : null;
+
+  /// The last try to load the balance failed, and there is none in [currency].
+  bool balanceFailedIn(Currency currency) => _balanceFailed && balanceIn(currency) == null;
+
   bool get isLoading => _isLoading;
   String? get error => _error;
   String? get writeError => _writeError;
@@ -63,6 +71,9 @@ class TransactionProvider with ChangeNotifier {
   /// The server's `detail.code` of the last failed write (e.g.
   /// `entry_changed`), or null. Decide from this, never from [writeError].
   String? get writeErrorCode => _writeErrorCode;
+
+  /// Whether the last failed write got no answer that says if it was stored.
+  bool get writeOutcomeUnknown => _writeOutcomeUnknown;
 
   /// Clears all per-user state (called on logout / user switch).
   void reset() {
@@ -79,6 +90,7 @@ class TransactionProvider with ChangeNotifier {
     _error = null;
     _writeError = null;
     _writeErrorCode = null;
+    _writeOutcomeUnknown = false;
     notifyListeners();
   }
 
@@ -96,9 +108,10 @@ class TransactionProvider with ChangeNotifier {
 
   // Error state for create/update/delete: sets both the shared [error] (kept
   // for existing listeners) and [writeError].
-  void _setWriteError(String? error, {String? code}) {
+  void _setWriteError(String? error, {String? code, bool outcomeUnknown = false}) {
     _writeError = error;
     _writeErrorCode = error == null ? null : code;
+    _writeOutcomeUnknown = outcomeUnknown;
     _setError(error);
   }
 
@@ -113,6 +126,14 @@ class TransactionProvider with ChangeNotifier {
     }
   }
 
+  /// Reads what a save changes: it was stored, or may have been, without this
+  /// provider being told what.
+  Future<void> readAgain(BuildContext context) {
+    _refreshAiData(context);
+    return _readFigures();
+  }
+
+  Future<void> _readFigures() => Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
 
   /// The server's order: date, then when it was recorded, then id.
   static int _newestFirst(Transaction a, Transaction b) {
@@ -192,16 +213,90 @@ class TransactionProvider with ChangeNotifier {
     if (gen == _generation && e is ApiException && e.isAlreadySaved) {
       // An earlier try was stored: read what it changed.
       if (context != null && context.mounted) _refreshAiData(context);
-      await Future.wait([fetchTransactions(), fetchBalance(), fetchWeekSpending()]);
+      await _readFigures();
     }
     // Another person's, or another book's, by now; the reason a family entry
     // was refused is still the form's to show.
     if (gen != _generation && !(e is ApiException && e.reported)) return false;
-    _setWriteError(e.toString().replaceAll('Exception: ', ''), code: e is ApiException ? e.code : null);
+    _setWriteError(
+      e.toString().replaceAll('Exception: ', ''),
+      code: e is ApiException ? e.code : null,
+      outcomeUnknown: e is ApiException && e.outcomeUnknown,
+    );
     _setLoading(false);
     return false;
   }
 }
+
+  /// Stores several entries at once: all of them, or none.
+  Future<bool> createTransactions(
+    List<ExtractedTransactionData> entries, {
+    BuildContext? context,
+    BookMode? bookOverride,
+    String? saveKey,
+  }) =>
+      _storeTogether(
+        (book) async => (await ApiService.batchCreateTransactions(
+          transactions: entries,
+          bookOverride: book,
+          saveKey: saveKey,
+        ))
+            .transactions,
+        context: context,
+        bookOverride: bookOverride,
+      );
+
+  /// Splits a stored entry into [parts] (see [ApiService.splitTransaction]).
+  Future<bool> splitTransaction(
+    String transactionId,
+    List<EntryPart> parts, {
+    BuildContext? context,
+    BookMode? bookOverride,
+    String? saveKey,
+  }) =>
+      _storeTogether(
+        (book) => ApiService.splitTransaction(transactionId, parts: parts, bookOverride: book, saveKey: saveKey),
+        context: context,
+        bookOverride: bookOverride,
+      );
+
+  /// Sends several entries in one request ([send] gets the book when it is not
+  /// the app's), and takes them into the list.
+  Future<bool> _storeTogether(
+    Future<List<Transaction>> Function(BookMode? book) send, {
+    BuildContext? context,
+    BookMode? bookOverride,
+  }) async {
+    _setLoading(true);
+    _setWriteError(null);
+    final gen = _generation;
+    final otherBook = bookOverride != null && bookOverride != ApiService.bookMode;
+    try {
+      final stored = await send(otherBook ? bookOverride : null);
+      // Signed out meanwhile: the list is not this person's any more.
+      if (gen != _generation) return true;
+      if (!otherBook) stored.forEach(_place);
+      if (context != null && context.mounted) _refreshAiData(context);
+      await Future.wait([fetchBalance(), fetchWeekSpending()]);
+      _setLoading(false);
+      return true;
+    } catch (e) {
+      if (gen == _generation && e is ApiException && e.isAlreadySaved) {
+        // An earlier try was stored: read what it changed.
+        if (context != null && context.mounted) _refreshAiData(context);
+        await _readFigures();
+      }
+      // As in [createTransaction].
+      if (gen != _generation && !(e is ApiException && e.reported)) return false;
+      _setWriteError(
+        e.toString().replaceAll('Exception: ', ''),
+        code: e is ApiException ? e.code : null,
+        outcomeUnknown: e is ApiException && e.outcomeUnknown,
+      );
+      _setLoading(false);
+      return false;
+    }
+  }
 
   // Update an existing transaction - UPDATED with context parameter
 Future<bool> updateTransaction({

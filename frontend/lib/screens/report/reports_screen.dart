@@ -43,12 +43,23 @@ typedef BreakdownLoader = Future<FamilyBreakdown> Function({
 });
 
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key, ReportLoader? reportLoader, BreakdownLoader? breakdownLoader})
-      : reportLoader = reportLoader ?? _apiReport,
+  const ReportsScreen({
+    super.key,
+    ReportLoader? reportLoader,
+    BreakdownLoader? breakdownLoader,
+    this.saveFile = saveReportFile,
+    this.openFile = OpenFilex.open,
+  })  : reportLoader = reportLoader ?? _apiReport,
         breakdownLoader = breakdownLoader ?? _apiBreakdown;
+
+  static const Key excelRowKey = ValueKey('export-excel');
 
   final ReportLoader reportLoader;
   final BreakdownLoader breakdownLoader;
+
+  /// Where an exported file goes, and what opens it (tests pass fakes).
+  final Future<String?> Function(ReportFile file) saveFile;
+  final Future<OpenResult> Function(String path) openFile;
 
   static Future<FamilyBreakdown> _apiBreakdown({
     required DateTime start,
@@ -67,6 +78,11 @@ class ReportsScreen extends StatefulWidget {
 
   @override
   _ReportsScreenState createState() => _ReportsScreenState();
+}
+
+/// There is nothing in the period to put in a file.
+class _NoEntries implements Exception {
+  const _NoEntries();
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
@@ -204,8 +220,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
-  Future<void> _downloadReport() async {
+  /// The PDF of [report], the one on the screen: another period may have been
+  /// chosen since, whose report is not there (yet). Null: no single report is
+  /// shown, and what is chosen counts.
+  Future<void> _downloadReport(FinancialReport? report) async {
     final localizations = AppLocalizations.of(context);
+    if (report != null) {
+      // The server works out the days of a week, a month or a year from its
+      // today: one that has ended by now is asked for by its days.
+      final today = DateUtils.dateOnly(DateTime.now());
+      final running = !today.isBefore(DateUtils.dateOnly(report.startDate)) && !today.isAfter(report.endDate);
+      return _export(
+        () => ApiService.downloadReportPdf(
+          period: running ? report.period : ReportPeriod.custom,
+          startDate: report.startDate,
+          endDate: report.endDate,
+          currency: report.currency,
+        ),
+        saved: localizations.reportDownloadedSuccessfully,
+        failed: (e) => '${localizations.errorDownloadReport} ${_message(e)}',
+      );
+    }
     if (_selectedPeriod == ReportPeriod.custom &&
         (_customStartDate == null || _customEndDate == null)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -214,7 +249,57 @@ class _ReportsScreenState extends State<ReportsScreen> {
       return;
     }
 
-    // PDF export is not in every plan (Free): send those users to the
+    await _export(
+      () => ApiService.downloadReportPdf(
+        period: _selectedPeriod,
+        startDate: _customStartDate,
+        endDate: _customEndDate,
+        currency: _selectedCurrency,
+      ),
+      saved: localizations.reportDownloadedSuccessfully,
+      failed: (e) => '${localizations.errorDownloadReport} ${_message(e)}',
+    );
+  }
+
+  /// The entries behind [report] as an Excel file: its days and its currency.
+  Future<void> _downloadExcel(FinancialReport report) {
+    final localizations = AppLocalizations.of(context);
+    return _export(
+      () async {
+        // The report leaves out moves, which the file has: with nothing in the
+        // report, look whether there is anything at all.
+        if (report.totalTransactions == 0) {
+          final any = await ApiService.getTransactions(
+              limit: 1, startDate: report.startDate, endDate: report.endDate, currency: report.currency);
+          // The screen closes when the other book is opened, whose entries the
+          // file would have.
+          if (any.isEmpty || !mounted) throw const _NoEntries();
+        }
+        return ApiService.downloadEntriesExcel(
+            startDate: report.startDate, endDate: report.endDate, currency: report.currency);
+      },
+      saved: localizations.excelSaved,
+      failed: (e) => switch (e) {
+        _NoEntries() => localizations.excelNoEntries,
+        ApiException(statusCode: 404) => localizations.excelUnavailable,
+        // Its message says what to do.
+        ApiException(code: 'export_too_long') => _message(e),
+        _ => '${localizations.excelFailed} ${_message(e)}',
+      },
+    );
+  }
+
+  String _message(Object e) => e.toString().replaceAll('Exception: ', '');
+
+  /// Gets a file and saves it, or says what went wrong.
+  Future<void> _export(
+    Future<ReportFile> Function() fetch, {
+    required String saved,
+    required String Function(Object error) failed,
+  }) async {
+    final localizations = AppLocalizations.of(context);
+
+    // Export is not in every plan (Free): send those users to the
     // Upgrade screen instead of letting the server reject the request.
     // Until the plan has loaded, a user without a paid plan counts as locked.
     final isPaid = Provider.of<AuthProvider>(context, listen: false).isPaid;
@@ -228,13 +313,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     setState(() => _isDownloading = true);
 
     try {
-      final pdf = await ApiService.downloadReportPdf(
-        period: _selectedPeriod,
-        startDate: _customStartDate,
-        endDate: _customEndDate,
-        currency: _selectedCurrency,
-      );
-      final path = await saveReportPdf(pdf);
+      final path = await widget.saveFile(await fetch());
 
       if (!mounted) return;
       setState(() => _isDownloading = false);
@@ -242,12 +321,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
       // On the web the browser handles the download: there is no path to open.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(localizations.reportDownloadedSuccessfully),
+          content: Text(saved),
           action: path == null
               ? null
               : SnackBarAction(
                   label: localizations.open,
-                  onPressed: () => OpenFilex.open(path),
+                  onPressed: () => _open(path),
                 ),
         ),
       );
@@ -260,13 +339,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
         Navigator.pushNamed(context, '/subscription');
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        errorSnackBar(
-          Theme.of(context).colorScheme,
-          '${localizations.errorDownloadReport} ${e.toString().replaceAll('Exception: ', '')}',
-        ),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(errorSnackBar(Theme.of(context).colorScheme, failed(e)));
     }
+  }
+
+  Future<void> _open(String path) async {
+    final result = await widget.openFile(path);
+    // Many phones have nothing that opens an Excel file.
+    if (result.type != ResultType.noAppToOpen || !mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(AppLocalizations.of(context).noAppToOpenFile)));
   }
 
   @override
@@ -300,7 +382,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   )
                 : IconButton(
                     icon: const Icon(Icons.ios_share_rounded),
-                    tooltip: localizations.downloadPDF,
+                    tooltip: localizations.exportThisReport,
                     onPressed: _showExportSheet,
                   ),
         ],
@@ -408,107 +490,95 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _showExportSheet() async {
     final scheme = Theme.of(context).colorScheme;
     final localizations = AppLocalizations.of(context);
-    final accent = _accentColor(context);
     final report = _report;
 
     await showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(localizations.exportThisReport, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            if (report != null)
-              Text(
-                '${AppDates.range(context, report.startDate, report.endDate)} · '
-                '${report.currency.displayCode} · ${localizations.entriesCount(report.totalTransactions)}',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-              ),
-            const SizedBox(height: 18),
-            Card(
-              margin: EdgeInsets.zero,
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  InkWell(
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _downloadReport();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(color: scheme.errorContainer, shape: BoxShape.circle),
-                            child: Icon(Icons.picture_as_pdf_rounded, color: scheme.error, size: 22),
+        Widget row(IconData icon, Color color, Color behind, String title, String subtitle, VoidCallback export,
+                {Key? key, IconData end = Icons.download_rounded}) =>
+            MergeSemantics(
+              key: key,
+              child: Semantics(
+                button: true,
+                child: InkWell(
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    export();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(color: behind, shape: BoxShape.circle),
+                          child: Icon(icon, color: color, size: 22),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitle,
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('PDF', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  localizations.chartsCategoryTablesDailyAverages,
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(Icons.download_rounded, size: 20, color: scheme.onSurfaceVariant),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(end, size: 20, color: scheme.onSurfaceVariant),
+                      ],
                     ),
                   ),
-                  Divider(height: 1, indent: 70, color: Theme.of(context).dividerTheme.color),
-                  InkWell(
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _downloadReport();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-                            child: Icon(Icons.share_rounded, color: accent, size: 22),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(localizations.sendItOn, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  localizations.samePdfToViberOrEmail,
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(Icons.chevron_right_rounded, size: 20, color: scheme.onSurfaceVariant),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
+            );
+        final line = Divider(height: 1, indent: 70, color: Theme.of(context).dividerTheme.color);
+
+        // Higher than a small phone when the text is large.
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(localizations.exportThisReport,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              if (report != null)
+                Text(
+                  '${AppDates.range(context, report.startDate, report.endDate)} · '
+                  '${report.currency.displayCode} · ${localizations.entriesCount(report.totalTransactions)}',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+                ),
+              const SizedBox(height: 18),
+              Card(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    row(Icons.picture_as_pdf_rounded, scheme.error, scheme.errorContainer, 'PDF',
+                        localizations.chartsCategoryTablesDailyAverages, () => _downloadReport(report)),
+                    if (report != null) ...[
+                      line,
+                      row(Icons.table_chart_rounded, scheme.primary, scheme.primaryContainer, 'Excel',
+                          localizations.excelOneRowEach, () => _downloadExcel(report),
+                          key: ReportsScreen.excelRowKey),
+                    ],
+                    line,
+                    row(Icons.share_rounded, _accentColor(context), scheme.secondaryContainer, localizations.sendItOn,
+                        localizations.samePdfToViberOrEmail, () => _downloadReport(report),
+                        end: Icons.chevron_right_rounded),
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -1046,8 +1116,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: Text(
                 '${AppDates.range(context, report.startDate, report.endDate)} · '
-                '${report.totalTransactions} ${localizations.transactions.toLowerCase()} · '
-                '${report.currencyReports.length} ${localizations.currencies.toLowerCase()}',
+                '${localizations.entriesCount(report.totalTransactions)} · '
+                '${localizations.currenciesCount(report.currencyReports.length)}',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1098,7 +1168,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '${currencyReport.totalTransactions} ${localizations.txnsAbbrev}',
+                    localizations.entriesCount(currencyReport.totalTransactions),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
                 ],

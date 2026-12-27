@@ -10,13 +10,16 @@ import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
+import 'package:frontend/widgets/entry_form_parts.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
@@ -28,6 +31,8 @@ import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
 import '../../services/api_service.dart';
 import '../../providers/transaction_provider.dart';
+import 'several_entries_screen.dart';
+import 'split_entry_screen.dart';
 import 'voice_input_screen.dart';
 import 'image_input_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
@@ -87,6 +92,12 @@ class AddTransactionScreen extends StatefulWidget {
 
   /// The "Adding to: Personal / (family name)" chip (members of a family only).
   static const Key bookChipKey = ValueKey('add-book-chip');
+
+  /// "Add several entries", with what is in the form as the first one.
+  static const Key severalKey = ValueKey('add-several');
+
+  /// "Split" among the quick categories.
+  static const Key splitKey = ValueKey('add-split');
 
   /// Loads the category list for a type; [ApiService.getCategories] unless
   /// given (tests pass a fixed list).
@@ -287,11 +298,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   }
 
 
-  /// Whether [choice] under the main named [main] is the chosen category: by
-  /// id, or by the names when either side has no id.
-  bool _isChosen(String? main, (String, String?) choice) {
-    if (choice.$2 != null && _selectedCategoryId != null) return choice.$2 == _selectedCategoryId;
-    return main == _selectedMainCategory && choice.$1 == _selectedSubCategory;
+  /// The chosen category, with what it is shown with; null until a sub is
+  /// chosen.
+  CategoryPick? _chosenCategory() {
+    final main = _selectedMainCategory;
+    final sub = _selectedSubCategory;
+    if (main == null || sub == null) return null;
+    final (mainMy, subMy) = _chosenNamesMy();
+    final listed = _categories.firstWhereOrNull((c) => c.subById(_selectedCategoryId) != null) ??
+        _categories.firstWhereOrNull((c) => c.mainCategory == main);
+    return CategoryPick(main: main, sub: sub, id: _selectedCategoryId, mainMy: mainMy, subMy: subMy, icon: listed?.icon);
   }
 
   // Function to show the date picker dialog
@@ -313,7 +329,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     // If a date was picked and it's different from the current selection, update the state
     if (picked != null && picked != _selectedDate) {
       setState(() {
-        _selectedDate = picked;
+        _selectedDate = pickedDay(picked, _selectedDate);
       });
     }
   }
@@ -348,14 +364,95 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     // The entries go to the book the chip shows (R20).
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => VoiceInputScreen(book: book)));
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
   }
 
   Future<void> _goScan() async {
     if (isSaving || showIfPaused(context, 'receipts')) return;
     final book = _targetBook(listen: false);
     final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => ImageInputScreen(book: book)));
-    if (result == true) closeForm(true);
+    _goOnAfter(result);
+  }
+
+  /// Whether the entry can become several: not a draft (it is one of a list
+  /// already), not one that repeats, and not in a read-only family.
+  bool _canBecomeSeveral() =>
+      !_isDraft && _recurrence?.enabled != true && !(_entryInFamilyBook() && (_familyOrNull()?.readOnly ?? false));
+
+  /// What is in the form, for a screen that goes on with it.
+  EntryStart _asStart() => EntryStart(
+        type: _selectedType,
+        date: _selectedDate,
+        currency: _selectedCurrency,
+        accountId: _accountId,
+        forWhom: _forWhom,
+        amount: _amountText.endsWith('.') ? _amountText.substring(0, _amountText.length - 1) : _amountText,
+        category: _chosenCategory(),
+        note: _descriptionController.text.trim(),
+        tries: tries,
+        mayBeStored: mayBeStored,
+      );
+
+  /// Several entries or Split closed. One that was left after a try without an
+  /// answer leaves this form open; it says so when it is left itself.
+  void _goOnAfter(Object? result) {
+    if (result == true) {
+      closeForm(true);
+    } else if (result == maybeStoredResult && mounted) {
+      noteMaybeStored();
+    }
+  }
+
+  Future<void> _goSeveral() async {
+    if (isSaving) return;
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SeveralEntriesScreen(
+          start: _asStart(),
+          book: _targetBook(listen: false),
+          categoriesLoader: widget.categoriesLoader,
+        ),
+      ),
+    );
+    _goOnAfter(result);
+  }
+
+  /// Whether it can be split: not a family bill paid from an own account (the
+  /// parts would be paid from the family wallet).
+  bool _canSplit() {
+    if (!_canBecomeSeveral()) return false;
+    final accounts = Provider.of<AccountProvider?>(context);
+    if (accounts == null || !_entryInFamilyBook()) return true;
+    return AccountPickerField.resolve(
+          accounts,
+          currency: _selectedCurrency,
+          isFamilyBook: true,
+          selectedId: _accountId,
+          isIncome: _selectedType == TransactionType.inflow,
+        ) ==
+        familyWalletId;
+  }
+
+  Future<void> _goSplit() async {
+    if (isSaving) return;
+    final total = ((_parsedAmount() ?? 0) * 100).round();
+    if (total <= 0) {
+      _showError(AppLocalizations.of(context).splitAmountFirst);
+      return;
+    }
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SplitEntryScreen(
+          start: _asStart(),
+          total: total,
+          book: _targetBook(listen: false),
+          categoriesLoader: widget.categoriesLoader,
+        ),
+      ),
+    );
+    _goOnAfter(result);
   }
 
   void _pressKey(String key) {
@@ -496,148 +593,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     }
   }
 
-  void _openCategorySheet({String? initialMain}) {
-    final localizations = AppLocalizations.of(context);
-    String? viewingMain = initialMain;
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final scheme = Theme.of(context).colorScheme;
-            final currentMainData =
-                viewingMain == null ? null : _categories.firstWhereOrNull((c) => c.mainCategory == viewingMain);
-            return SizedBox(
-              height: MediaQuery.of(context).size.height * 0.7,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (viewingMain == null) ...[
-                    Text(localizations.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
-                    SizedBox(height: 4),
-                    Text(
-                      localizations.thenChooseSubCategoryHint,
-                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-                    ),
-                  ] else ...[
-                    Row(
-                      children: [
-                        Tooltip(
-                          message: localizations.goBack,
-                          child: InkWell(
-                            onTap: () => setSheetState(() => viewingMain = null),
-                            borderRadius: BorderRadius.circular(18),
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                              child: Icon(Icons.arrow_back_rounded, size: 20),
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                categoryLabel(context, viewingMain!, currentMainData?.nameMy),
-                                style: Theme.of(context).textTheme.titleMedium,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                localizations.chooseSubCategoryTitle,
-                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  SizedBox(height: 14),
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardTheme.color,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: viewingMain == null
-                          ? (_categories.isEmpty
-                              ? Center(
-                                  child: _isLoadingCategories
-                                      ? CircularProgressIndicator()
-                                      : Text(localizations.noCategoriesLabel, style: TextStyle(color: scheme.onSurfaceVariant)),
-                                )
-                              : ListView.separated(
-                                  itemCount: _categories.length,
-                                  separatorBuilder: (_, __) => Divider(height: 1, indent: 66),
-                                  itemBuilder: (context, index) {
-                                    final cat = _categories[index];
-                                    return ListTile(
-                                      leading: Container(
-                                        width: 36,
-                                        height: 36,
-                                        decoration: BoxDecoration(
-                                          color: scheme.secondaryContainer,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: scheme.primary),
-                                      ),
-                                      title: Text(
-                                        categoryLabel(context, cat.mainCategory, cat.nameMy),
-                                        style: TextStyle(fontWeight: FontWeight.w600),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      subtitle: Text(
-                                        '${cat.subCategories.length} ${localizations.subCategoriesCountLabel}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                                      onTap: () => setSheetState(() => viewingMain = cat.mainCategory),
-                                    );
-                                  },
-                                ))
-                          : ListView.separated(
-                              itemCount: currentMainData == null ? 0 : currentMainData.subChoices.length,
-                              separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
-                              itemBuilder: (context, index) {
-                                final choice = currentMainData!.subChoices[index];
-                                final sub = choice.$1;
-                                final isSelected = _isChosen(viewingMain, choice);
-                                return ListTile(
-                                  title: Text(
-                                    categoryLabel(
-                                        context, sub, currentMainData.subs.firstWhereOrNull((s) => s.name == sub)?.nameMy),
-                                    style: TextStyle(fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  trailing: isSelected ? Icon(Icons.check_circle_rounded, color: scheme.primary) : null,
-                                  onTap: () {
-                                    setState(() {
-                                      _selectedMainCategory = viewingMain;
-                                      _selectedSubCategory = sub;
-                                      _selectedCategoryId = choice.$2;
-                                    });
-                                    Navigator.pop(sheetContext);
-                                  },
-                                );
-                              },
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+  Future<void> _openCategorySheet() async {
+    final pick = await showCategorySheet(
+      context,
+      categories: _categories,
+      loading: _isLoadingCategories,
+      chosen: _chosenCategory(),
     );
+    if (pick == null || !mounted) return;
+    setState(() {
+      _selectedMainCategory = pick.main;
+      _selectedSubCategory = pick.sub;
+      _selectedCategoryId = pick.id;
+    });
   }
 
   void _openRepeatSheet() {
@@ -683,6 +651,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     return FormGuard(
       saving: isSaving,
       hasChanges: _hasChanges,
+      leaveResult: leaveResult,
       child: Scaffold(
       appBar: AppBar(
         leading: IconButton(tooltip: localizations.close, icon: Icon(Icons.close_rounded), onPressed: () => Navigator.maybePop(context)),
@@ -829,15 +798,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                 const SizedBox(height: 10),
               ],
               // Type segmented control
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(12)),
-                child: Row(
-                  children: [
-                    Expanded(child: _typeSegment(localizations.outflow, TransactionType.outflow)),
-                    Expanded(child: _typeSegment(localizations.inflow, TransactionType.inflow)),
-                  ],
-                ),
+              EntryTypeToggle(
+                selected: _selectedType,
+                onChanged: (type) {
+                  setState(() {
+                    _selectedType = type;
+                    _selectedMainCategory = null;
+                    _selectedSubCategory = null;
+                    _selectedCategoryId = null;
+                  });
+                  _loadCategories();
+                },
               ),
               SizedBox(height: 12),
 
@@ -848,7 +819,15 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                   spacing: 8,
                   // A draft keeps the currency it was read in, even if switched off.
                   children: CurrencyDirectory.choices(own: widget.draft?.currency)
-                      .map((currency) => _currencyPill(currency))
+                      .map((currency) => CurrencyPill(
+                            currency: currency,
+                            selected: currency == _selectedCurrency,
+                            onTap: () => setState(() {
+                              if (currency != _selectedCurrency) _accountId = null; // re-pick the default
+                              _selectedCurrency = currency;
+                              _amountText = _trimAmountTo(_amountText, currency);
+                            }),
+                          ))
                       .toList(),
                 ),
               ),
@@ -1003,23 +982,39 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                     height: 36,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
-                      children: _quickPickSubCategories().map((pick) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ActionChip(
-                            avatar: Icon(Icons.label_rounded, size: 16, color: scheme.primary),
-                            label: Text(categoryLabel(context, pick.$2, pick.$4)),
-                            labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
-                            backgroundColor: Theme.of(context).cardTheme.color,
-                            side: BorderSide(color: scheme.outline),
-                            onPressed: () => setState(() {
-                              _selectedMainCategory = pick.$1;
-                              _selectedSubCategory = pick.$2;
-                              _selectedCategoryId = pick.$3;
-                            }),
+                      children: [
+                        if (_canSplit())
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ActionChip(
+                              key: AddTransactionScreen.splitKey,
+                              avatar: Icon(Icons.call_split_rounded, size: 16, color: scheme.primary),
+                              label: Text(localizations.split),
+                              tooltip: localizations.splitHint,
+                              labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.primary),
+                              backgroundColor: Theme.of(context).cardTheme.color,
+                              side: BorderSide(color: scheme.primary),
+                              onPressed: _goSplit,
+                            ),
                           ),
-                        );
-                      }).toList(),
+                        ..._quickPickSubCategories().map((pick) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ActionChip(
+                              avatar: Icon(Icons.label_rounded, size: 16, color: scheme.primary),
+                              label: Text(categoryLabel(context, pick.$2, pick.$4)),
+                              labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
+                              backgroundColor: Theme.of(context).cardTheme.color,
+                              side: BorderSide(color: scheme.outline),
+                              onPressed: () => setState(() {
+                                _selectedMainCategory = pick.$1;
+                                _selectedSubCategory = pick.$2;
+                                _selectedCategoryId = pick.$3;
+                              }),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
                   ),
                 ),
@@ -1192,36 +1187,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                   ],
                 ],
               ),
+              if (_canBecomeSeveral()) ...[
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  key: AddTransactionScreen.severalKey,
+                  onPressed: _goSeveral,
+                  icon: const Icon(Icons.playlist_add_rounded),
+                  label: Text(localizations.severalEntries, textAlign: TextAlign.center),
+                ),
+              ],
     ];
-  }
-
-  Widget _currencyPill(Currency currency) {
-    final selected = _selectedCurrency == currency;
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: () => setState(() {
-        if (currency != _selectedCurrency) _accountId = null; // re-pick the default
-        _selectedCurrency = currency;
-        _amountText = _trimAmountTo(_amountText, currency);
-      }),
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? scheme.primaryContainer : Theme.of(context).cardTheme.color,
-          borderRadius: BorderRadius.circular(8),
-          border: selected ? null : Border.all(color: scheme.outline),
-        ),
-        child: Text(
-          '${currency.symbol} ${currency.displayCode}',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _appBarTonalIcon({
@@ -1246,41 +1221,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     );
     // Paused by the owner: greyed, still tappable (the tap shows the message).
     return pausedKey == null ? button : PausedLook(featureKey: pausedKey, child: button);
-  }
-
-  Widget _typeSegment(String label, TransactionType type) {
-    final selected = _selectedType == type;
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: () {
-        if (_selectedType != type) {
-          setState(() {
-            _selectedType = type;
-            _selectedMainCategory = null;
-            _selectedSubCategory = null;
-            _selectedCategoryId = null;
-          });
-          _loadCategories();
-        }
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? Theme.of(context).cardTheme.color : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: selected ? [BoxShadow(color: const Color(0x14101815), blurRadius: 2)] : null,
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
   }
 
   /// One keypad key; its width comes from the parent Row (Expanded).
@@ -1384,6 +1324,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           description: description,
           amount: amount,
           currency: _selectedCurrency,
+          // The account that was read is in the currency that was read.
+          accountId: _selectedCurrency == draft.currency ? draft.accountId : null,
           confidence: 1.0,
           forWhom: toFamily && family != null ? _forWhom : null,
         ),
@@ -1437,6 +1379,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       accounts?.load();
       closeAlreadySaved(true);
     } else {
+      if (transactionProvider.writeOutcomeUnknown) {
+        // One entry, which is never the same as rows (Several, Split).
+        tries.unanswered('');
+        noteMaybeStored();
+      }
       setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom
       // of the form, often scrolled out of view: say it where the user is

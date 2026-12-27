@@ -10,8 +10,11 @@ import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/budgets/budgets_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/hero_card.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -43,6 +46,9 @@ class _FakeNotifications extends NotificationProvider {
 
 Future<void> _pump(WidgetTester tester, Widget home, {BudgetProvider? budgets, bool settle = true}) async {
   SharedPreferences.setMockInitialValues({});
+  // The server has no entries (a list that can't be read says something else).
+  ApiService.httpClientOverride = MockClient((_) async => http.Response('[]', 200));
+  addTearDown(() => ApiService.httpClientOverride = null);
   tester.view.physicalSize = const Size(390 * 3, 900 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -100,7 +106,6 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
-  // No server in tests: the list loads empty.
   testWidgets('Transactions with no filter: "No transactions yet" and the + hint', (tester) async {
     await _pump(tester, TransactionsListScreen());
     expect(find.text(l.noTransactions), findsOneWidget);

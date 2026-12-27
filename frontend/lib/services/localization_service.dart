@@ -113,7 +113,7 @@ class AppLocalizations {
       'voiceInput': 'Voice Input',
       'speakYourTransaction': 'Speak your transaction',
       'scanReceipt': 'Scan Receipt',
-      'takeUploadPhoto': 'Take or upload receipt photo',
+      'takeUploadPhoto': 'Receipt or payment screenshot',
       'transactionAdded': 'Transaction added successfully!',
       'transactionUpdated': 'Transaction updated successfully!',
       'transactionDeleted': 'Transaction deleted successfully!',
@@ -208,12 +208,12 @@ class AppLocalizations {
       // Additions for Image Input Screen
       'imageInputTitle': 'Image Input',
       'planFeatureLockedTitle': 'Not included in your plan',
-      'planUpgradeDescImg': 'Upgrade your plan to scan receipts',
+      'planUpgradeDescImg': 'Upgrade your plan to scan a receipt or payment screenshot',
       'upgradeNowButton': 'Upgrade Now',
-      'tapToAddImagePlaceholder': 'Tap to add receipt image',
+      'tapToAddImagePlaceholder': 'Tap to add a receipt or payment screenshot',
       'cameraOrGalleryPlaceholder': 'Camera or Gallery',
       'chooseDifferentImageButton': 'Choose Different Image',
-      'analyzingReceipt': 'Analyzing receipt...',
+      'analyzingReceipt': 'Reading your photo...',
       'extractedTransactionTitle': 'Extracted Transaction',
       'dataLabelType': 'Type',
       'dataLabelAmount': 'Amount',
@@ -227,9 +227,9 @@ class AppLocalizations {
       'errorPickImage': 'Failed to pick image:',
       'chooseImageSourceModalTitle': 'Choose Image Source',
       'cameraListTileTitle': 'Camera',
-      'cameraListTileSubtitle': 'Take a photo of receipt',
+      'cameraListTileSubtitle': 'Take a photo of a receipt',
       'galleryListTileTitle': 'Gallery',
-      'galleryListTileSubtitle': 'Choose from gallery',
+      'galleryListTileSubtitle': 'Receipt photo or payment screenshot',
 
       // Additions for Voice Input Screen
       'voiceInputTitle': 'Voice Input',
@@ -385,7 +385,6 @@ class AppLocalizations {
       'allNoFilter': 'All (no filter)',
       'budgetAmount': 'Budget Amount',
       'enterAmount': 'Please enter amount',
-      'enterValidAmount': 'Please enter valid amount',
       'notesThisBudget': 'Notes about this budget',
       'egMonthlyExpenses': 'e.g., Monthly Expenses',
       'egTravelingHolidaySeason': 'e.g., "Traveling this week" or "Holiday season"',
@@ -429,7 +428,6 @@ class AppLocalizations {
       'overByAmount': 'Over by {amount}',
       'approachingBudgetLimit': 'Approaching Budget Limit',
       'used': 'Used',
-      'categories': 'categories',
       'deleting': 'deleting',
 
       //ai budget suggestion screen
@@ -520,7 +518,6 @@ class AppLocalizations {
       'selectStartEndDates': 'Please select both start and end dates',
       'reportDownloadedSuccessfully': 'Report downloaded successfully!',
       'open': 'Open',
-      'downloadPDF': 'Download PDF',
       'currencyR': 'Currency:',
       'generatingReport': 'Generating report...',
       'selectDatesToGenerateReport': 'Select both dates to generate report',
@@ -539,7 +536,8 @@ class AppLocalizations {
       'multiCurrencyReport': 'Multi-Currency Report',
       'overview': 'Overview',
       'totalTransactions': 'Total Transactions',
-      'currencies': 'Currencies',
+      'oneCurrency': '1 currency',
+      'currenciesCount': '{n} currencies',
       'allGoals': 'All Goals',
       'avgDailyIncome': 'Avg. Daily Income',
       'avgDailyExpenses': 'Avg. Daily Expenses',
@@ -776,7 +774,6 @@ class AppLocalizations {
       'thenChooseSubCategoryHint': 'Then choose a sub-category inside it',
       'chooseSubCategoryTitle': 'Choose a sub-category',
       'noCategoriesLabel': 'No categories',
-      'subCategoriesCountLabel': 'sub-categories',
       'chooseCategoryFallback': 'Choose a category',
       'categoryAndSubCategoryFallback': 'Category and sub-category',
       'repeatLabel': 'Repeat',
@@ -810,13 +807,13 @@ class AppLocalizations {
       'speakItTooltip': 'Speak it',
       'keepItButton': 'Keep it',
       'currencyConvertedMessage': 'Currency converted! Amount updated to',
-      'addAReceiptTitle': 'Add a receipt',
+      'addAReceiptTitle': 'Add a receipt or payment screenshot',
       'whatWeReadLabel': 'WHAT WE READ',
       'whatWeReadDescription': 'Merchant, date, amount and category — nothing is saved until you confirm.',
       'useDifferentPhotoButton': 'Use a different photo',
       'failedToSaveTransactionFallback': 'Failed to save transaction',
-      'successfullySavedPrefix': 'Successfully saved',
-      'transactionsSuffix': 'transaction(s)',
+      'savedOneTransaction': 'Successfully saved 1 transaction',
+      'savedTransactions': 'Successfully saved {n} transactions',
       'whatYouSaidLabel': 'WHAT YOU SAID',
       'fromOneRecordingLabel': 'from one recording',
       'foundLabel': 'Found',
@@ -1035,7 +1032,6 @@ class AppLocalizations {
       'sendItOn': 'Send it on',
       'samePdfToViberOrEmail': 'Same PDF, straight to Viber or email',
       'ofTotal': 'of total',
-      'txnsAbbrev': 'txns',
       'welcomeToPlusCelebration': '🎉 Welcome to Plus!',
       'oneMonthFreePlusAccess': 'You now have 1 month of free Plus access. Enjoy all features!',
       'letsGo': 'Let\'s go!',
@@ -1529,6 +1525,90 @@ class AppLocalizations {
       'clearDates': 'Clear the dates',
       'removeEndDate': 'Remove the end date',
       'saveThisOne': 'Save this one',
+      'removeNamed': 'Remove {name}',
+      // Search in the entries list
+      'searchEntries': 'Search entries',
+      'clearSearch': 'Clear search',
+      'searchNoMatch': 'Nothing matches "{text}"',
+      'searchNoMatchFiltered': 'The filters above are on too, so they may be hiding it.',
+      'entriesLoadFailed': 'Your entries could not be loaded.',
+      // Several entries at once, and splitting one
+      'severalEntries': 'Add several entries',
+      'severalEntriesHint': 'Type them in one list and save them together',
+      'severalNone': 'Type at least one entry first.',
+      'severalFull': 'You can add up to {n} entries at once.',
+      'severalFromWallet': 'You chose {account}, but several entries at once can only use the Family wallet. To use {account}, save each entry on its own.',
+      'notSavedYet': 'Not saved yet',
+      'severalStillUnsaved': 'An earlier try had already been saved, so these entries are not saved yet. The rows that may be saved already are marked. Remove those that are, then save the rest.',
+      'severalLookFirst': 'An earlier try had already been saved, so these entries are not saved yet. Some of them may be saved already, also ones that are not marked. If you are not sure, close this page and look in the list first.',
+      'rowSentBefore': 'Sent before: it may be saved already.',
+      'splitStillUnsaved': 'An earlier try had already been saved, so these parts are not saved yet. If you save them now, they are added as well. To divide the saved entry instead, close this page and open that entry in the list.',
+      'splitLookFirst': 'An earlier try had already been saved, so these parts are not saved yet. If you save them now, they are added as well. Instead, close this page and correct what was saved in the list.',
+      'splitAlreadyDone': 'An earlier try had already divided this entry, so these parts are not saved. Close this page and correct the saved parts in the list.',
+      'splitNotYet': 'Splitting is not available yet. Nothing was changed. Please try again later.',
+      'rowsToFix': 'Some rows are not complete. Fix what is marked in red.',
+      'entryNumbered': 'Entry {n}',
+      'amountTooManyDecimals': 'Too many decimals for {currency}',
+      'split': 'Split',
+      'splitHint': 'Divide it over several categories',
+      'splitTitle': 'Split entry',
+      'splitExplain': 'Each part becomes an entry of its own, with the same date and account.',
+      'splitTotal': 'To divide: {amount}',
+      'splitLeft': 'Left to divide: {amount}',
+      'splitOver': 'Too much by {amount}',
+      'splitDone': 'All divided',
+      'splitPart': 'Part {n}',
+      'splitTakeRest': 'Make this part {amount}',
+      'splitAddPart': 'Add a part',
+      'splitNeedsTwo': 'A split needs at least two parts.',
+      'splitAmountFirst': 'Enter the amount first, then split it.',
+      'splitSaveFirst': 'Save your changes first, then split the entry.',
+      // Daily reminder
+      'dailyReminder': 'Daily reminder',
+      'dailyReminderDesc': 'Asks once a day whether you spent anything',
+      'dailyReminderTime': 'Reminder time',
+      'dailyReminderResetNote': 'Your daily reminder will be turned off.',
+      'dailyReminderUnavailable': 'The daily reminder is not available yet.',
+      'dailyReminderBlocked': 'Notifications are off for this app on your phone, so the reminder will not come.',
+      // Welcome guide
+      'welcomeGuide': 'Welcome guide',
+      'welcomeGuideHint': 'Go through the first steps again',
+      'welcomePage': 'Page {n} of {total}',
+      'welcomeSkip': 'Skip',
+      'welcomeNext': 'Next',
+      'welcomeGoOn': 'Go on without saving',
+      'welcomeHelloTitle': 'Welcome to Toe Pwar',
+      'welcomeHelloBody':
+          'I am Ko Toe Pwar. Write down the money that comes in and what you spend, and I will show you where it goes. Budgets, goals and a family book are here when you want them.',
+      'welcomeCurrencyTitle': 'Your main currency',
+      'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
+      'welcomeAccountsTitle': 'What do you have now?',
+      'welcomeAccountsBody':
+          'Fill in only what you like. Each one becomes an account, and you can change it later.',
+      'welcomeReminderTitle': 'A reminder each day?',
+      'welcomeReminderBody':
+          'Spending is easiest to remember on the same day. I can ask you once a day, at the time you choose.',
+      'welcomeReminderNotRead': 'Your reminder could not be loaded.',
+      'welcomeReadyTitle': 'All ready!',
+      'welcomeReadyBody': 'Add your first entry now, or have a look around first.',
+      'welcomeFirstEntry': 'Add my first entry',
+      'welcomeGoHome': 'Go to Home',
+      // Excel export
+      'excelOneRowEach': 'Every entry, one row each',
+      'excelSaved': 'Excel file downloaded',
+      'excelFailed': 'The Excel file could not be downloaded:',
+      'excelNoEntries': 'There are no entries in this period.',
+      'excelUnavailable': 'Excel files are not available yet.',
+      'noAppToOpenFile': 'There is no app on this phone that opens this file.',
+      // Counts, and what could not be read
+      'oneCategory': '1 category',
+      'categoriesCount': '{n} categories',
+      'oneSubCategory': '1 sub-category',
+      'subCategoriesCount': '{n} sub-categories',
+      'oneMonth': '1 month',
+      'monthsCount': '{n} months',
+      'repeatStaysAsItIs': 'Only this entry is deleted. Its repeat stays as it is in Repeats.',
+      'goalsLoadFailed': 'Your goals could not be loaded.',
     },
     'my': {
       // Home Screen
@@ -1553,7 +1633,7 @@ class AppLocalizations {
       'voiceInput': 'အသံဖြင့် ထည့်ရန်',
       'speakYourTransaction': 'သင့်ငွေစာရင်းအချက်အလက်ကို ပြောပါ',
       'scanReceipt': 'ဘောက်ချာ စကင်ဖတ်ရန်',
-      'takeUploadPhoto': 'ဘောက်ချာ ဓာတ်ပုံ ရိုက်ယူ / တင်ရန်',
+      'takeUploadPhoto': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့', // needs native review
       'transactionAdded': 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ထည့်သွင်းပြီးပါပြီ',
       'transactionUpdated': 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ပြင်ဆင်ပြီးပါပြီ',
       'transactionDeleted': 'ငွေစာရင်းသွင်းကို အောင်မြင်စွာ ဖျက်ပြီးပါပြီ',
@@ -1647,12 +1727,12 @@ class AppLocalizations {
       // Additions for Image Input Screen
       'imageInputTitle': 'ပုံ ထည့်သွင်းခြင်း',
       'planFeatureLockedTitle': 'သင့်အစီအစဉ်တွင် မပါဝင်ပါ',
-      'planUpgradeDescImg': 'ပြေစာများ စကင်ဖတ်ရန် သင့်အစီအစဉ်ကို အဆင့်မြှင့်ပါ',
+      'planUpgradeDescImg': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ကို စကင်ဖတ်ရန် သင့်အစီအစဉ်ကို အဆင့်မြှင့်ပါ', // needs native review
       'upgradeNowButton': 'အဆင့်မြှင့်ပါ',
-      'tapToAddImagePlaceholder': 'ဘောင်ချာပုံ ထည့်ရန် နှိပ်ပါ',
+      'tapToAddImagePlaceholder': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန် နှိပ်ပါ', // needs native review
       'cameraOrGalleryPlaceholder': 'ကင်မရာ သို့မဟုတ် ဓာတ်ပုံပြခန်း',
       'chooseDifferentImageButton': 'အခြားပုံကို ရွေးပါ',
-      'analyzingReceipt': 'ဘောင်ချာကို ခွဲခြမ်းစိတ်ဖြာနေသည်...',
+      'analyzingReceipt': 'သင့်ပုံကို ဖတ်နေသည်...', // needs native review
       'extractedTransactionTitle': 'ထုတ်ယူထားသော ငွေစာရင်းသွင်းမှု',
       'dataLabelType': 'အမျိုးအစား',
       'dataLabelAmount': 'ပမာဏ',
@@ -1666,9 +1746,9 @@ class AppLocalizations {
       'errorPickImage': 'ပုံရွေးရန် မအောင်မြင်ပါ:',
       'chooseImageSourceModalTitle': 'ပုံအရင်းမြစ်ကို ရွေးချယ်ပါ',
       'cameraListTileTitle': 'ကင်မရာ',
-      'cameraListTileSubtitle': 'ဘောင်ချာ ဓာတ်ပုံရိုက်ပါ',
+      'cameraListTileSubtitle': 'ဘောက်ချာ ဓာတ်ပုံရိုက်ပါ',
       'galleryListTileTitle': 'ဓာတ်ပုံပြခန်း',
-      'galleryListTileSubtitle': 'ဓာတ်ပုံပြခန်းမှ ရွေးချယ်ပါ',
+      'galleryListTileSubtitle': 'ဘောက်ချာပုံ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့', // needs native review
 
       // Additions for Voice Input Screen
       'voiceInputTitle': 'အသံဖြင့် ထည့်ခြင်း',
@@ -1821,7 +1901,6 @@ class AppLocalizations {
       'allNoFilter': 'အားလုံး',
       'budgetAmount': 'ဘတ်ဂျက် ပမာဏ',
       'enterAmount': 'ကျေးဇူးပြု၍ ပမာဏကို ထည့်သွင်းပါ',
-      'enterValidAmount': 'ကျေးဇူးပြု၍ မှန်ကန်သော ပမာဏကို ထည့်သွင်းပါ',
       'notesThisBudget': 'ဤဘတ်ဂျက်နှင့်ပတ်သက်သော မှတ်စုများ',
       'egMonthlyExpenses': 'ဥပမာ၊ လစဉ် အသုံးစရိတ်များ',
       'egTravelingHolidaySeason': 'ဥပမာ၊ "ဒီတစ်ပတ် ခရီးသွားမယ်" သို့မဟုတ် "အားလပ်ရက် ရာသီ"',
@@ -1863,7 +1942,6 @@ class AppLocalizations {
       'overByAmount': '{amount} ကျော်နေသည်',
       'approachingBudgetLimit': 'ဘတ်ဂျက် ကန့်သတ်ချက်သို့ နီးကပ်လာသည်',
       'used': 'အသုံးပြုပြီး',
-      'categories': 'အမျိုးအစား',
       'deleting': 'ဖျက်နေသည်',
 
       //ai budget suggestion screen
@@ -1952,7 +2030,6 @@ class AppLocalizations {
       'selectStartEndDates': 'ကျေးဇူးပြု၍ စတင်မည့်ရက်နှင့် ပြီးဆုံးမည့်ရက် နှစ်ခုလုံးကို ရွေးချယ်ပါ',
       'reportDownloadedSuccessfully': 'အစီရင်ခံစာ အောင်မြင်စွာ ဒေါင်းလုဒ်လုပ်ပြီးပါပြီ',
       'open': 'ဖွင့်ရန်',
-      'downloadPDF': 'PDF ဒေါင်းလုဒ်လုပ်ရန်',
       'currencyR': 'ငွေကြေး:',
       'generatingReport': 'အစီရင်ခံစာ ထုတ်လုပ်နေသည်...',
       'selectDatesToGenerateReport': 'အစီရင်ခံစာ ထုတ်လုပ်ရန် ရက်စွဲနှစ်ခုလုံးကို ရွေးချယ်ပါ',
@@ -1971,7 +2048,8 @@ class AppLocalizations {
       'multiCurrencyReport': 'ငွေကြေးမျိုးစုံ အစီရင်ခံစာ',
       'overview': 'ခြုံငုံကြည့်ရှုမှု',
       'totalTransactions': 'စုစုပေါင်း ငွေစာရင်းသွင်းမှုများ',
-      'currencies': 'ငွေကြေးအမျိုးအစားများ',
+      'oneCurrency': 'ငွေကြေး 1 မျိုး', // needs native review
+      'currenciesCount': 'ငွေကြေး {n} မျိုး', // needs native review
       'allGoals': 'ရည်မှန်းချက်များ အားလုံး',
       'avgDailyIncome': 'ပျမ်းမျှ နေ့စဉ် ဝင်ငွေ',
       'avgDailyExpenses': 'ပျမ်းမျှ နေ့စဉ် အသုံးစရိတ်',
@@ -2201,7 +2279,6 @@ class AppLocalizations {
       'thenChooseSubCategoryHint': 'ထို့နောက် ၎င်း၏ အမျိုးအစားခွဲကို ရွေးချယ်ပါ',
       'chooseSubCategoryTitle': 'အမျိုးအစားခွဲ ရွေးချယ်ပါ',
       'noCategoriesLabel': 'အမျိုးအစားများ မရှိပါ',
-      'subCategoriesCountLabel': 'အမျိုးအစားခွဲများ',
       'chooseCategoryFallback': 'အမျိုးအစားတစ်ခု ရွေးပါ',
       'categoryAndSubCategoryFallback': 'အမျိုးအစားနှင့် အမျိုးအစားခွဲ',
       'repeatLabel': 'ထပ်တလဲလဲ',
@@ -2235,13 +2312,13 @@ class AppLocalizations {
       'speakItTooltip': 'အသံဖြင့် ပြောပါ',
       'keepItButton': 'ဆက်ထားမည်',
       'currencyConvertedMessage': 'ငွေကြေး ပြောင်းလဲပြီးပါပြီ! ပမာဏကို ပြောင်းလဲထားသည်',
-      'addAReceiptTitle': 'ဘောက်ချာ ထည့်ရန်',
+      'addAReceiptTitle': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန်', // needs native review
       'whatWeReadLabel': 'ကျွန်ုပ်တို့ ဖတ်ရှုရရှိသည်များ',
       'whatWeReadDescription': 'ဆိုင်အမည်၊ ရက်စွဲ၊ ပမာဏနှင့် အမျိုးအစား — သင်အတည်ပြုမှသာ မှတ်တမ်းတင်ပါမည်။',
       'useDifferentPhotoButton': 'အခြားဓာတ်ပုံကို သုံးရန်',
       'failedToSaveTransactionFallback': 'ငွေစာရင်းသွင်းမှု သိမ်းဆည်းရန် မအောင်မြင်ပါ',
-      'successfullySavedPrefix': 'အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ',
-      'transactionsSuffix': 'ငွေစာရင်း(များ)',
+      'savedOneTransaction': 'ငွေစာရင်း 1 ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
+      'savedTransactions': 'ငွေစာရင်း {n} ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
       'whatYouSaidLabel': 'သင်ပြောခဲ့သည်များ',
       'fromOneRecordingLabel': 'အသံဖမ်းယူမှု တစ်ခုမှ',
       'foundLabel': 'တွေ့ရှိသည်',
@@ -2460,7 +2537,6 @@ class AppLocalizations {
       'sendItOn': 'ပို့ဆက်ရန်',
       'samePdfToViberOrEmail': 'PDF အတူတူပါပဲ၊ Viber သို့မဟုတ် အီးမေးလ်သို့ တိုက်ရိုက်ပို့ရန်',
       'ofTotal': 'စုစုပေါင်း၏',
-      'txnsAbbrev': 'စာရင်း',
       'welcomeToPlusCelebration': '🎉 Plus သို့ ကြိုဆိုပါတယ်!',
       'oneMonthFreePlusAccess': 'သင့်တွင် ယခု ၁ လ အခမဲ့ Plus အသုံးပြုခွင့် ရရှိပါပြီ။ လုပ်ဆောင်ချက်အားလုံးကို ခံစားလိုက်ပါ!',
       'letsGo': 'စလိုက်ကြရအောင်!',
@@ -2956,6 +3032,90 @@ class AppLocalizations {
       'clearDates': 'ရက်စွဲများကို ရှင်းလင်းရန်',
       'removeEndDate': 'ပြီးဆုံးမည့်ရက်ကို ဖယ်ရှားရန်',
       'saveThisOne': 'ဤတစ်ခုကို သိမ်းရန်',
+      'removeNamed': '{name} ကို ဖယ်ရှားရန်', // needs native review
+      // Search in the entries list
+      'searchEntries': 'စာရင်းများတွင် ရှာရန်', // needs native review
+      'clearSearch': 'ရှာဖွေမှုကို ရှင်းလင်းရန်', // needs native review
+      'searchNoMatch': '"{text}" နှင့် ကိုက်ညီသော စာရင်း မရှိပါ', // needs native review
+      'searchNoMatchFiltered': 'အပေါ်က စစ်ထုတ်မှုများလည်း ဖွင့်ထားသဖြင့် ၎င်းတို့ကြောင့် မပေါ်ခြင်း ဖြစ်နိုင်ပါသည်။', // needs native review
+      'entriesLoadFailed': 'သင်၏ ငွေစာရင်းများကို တင်၍ မရပါ။',
+      // Several entries at once, and splitting one
+      'severalEntries': 'စာရင်းများစွာ ထည့်ရန်', // needs native review
+      'severalEntriesHint': 'စာရင်းများကို တစ်နေရာတည်းတွင် ရိုက်ထည့်ပြီး တစ်ခါတည်း သိမ်းပါ', // needs native review
+      'severalNone': 'အနည်းဆုံး စာရင်းတစ်ခု အရင် ထည့်ပါ။', // needs native review
+      'severalFull': 'တစ်ကြိမ်လျှင် စာရင်း {n} ခုအထိ ထည့်နိုင်ပါသည်။', // needs native review
+      'severalFromWallet': '{account} ကို ရွေးထားသော်လည်း စာရင်းများစွာကို တစ်ခါတည်း ထည့်ရာတွင် မိသားစု ပိုက်ဆံအိတ်ကိုသာ သုံးနိုင်ပါသည်။ {account} ကို သုံးလိုပါက စာရင်းတစ်ခုချင်းစီ သိမ်းပါ။', // needs native review
+      'notSavedYet': 'မသိမ်းရသေးပါ', // needs native review
+      'severalStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤစာရင်းများကို မသိမ်းရသေးပါ။ သိမ်းပြီးသား ဖြစ်နိုင်သော အတန်းများကို မှတ်သားပြထားပါသည်။ သိမ်းပြီးသားများကို ဖယ်ရှားပြီး ကျန်သည်များကို သိမ်းပါ။', // needs native review
+      'severalLookFirst': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤစာရင်းများကို မသိမ်းရသေးပါ။ အချို့မှာ မှတ်သားမပြထားသော်လည်း သိမ်းပြီးသား ဖြစ်နိုင်ပါသည်။ မသေချာပါက ဤစာမျက်နှာကို ပိတ်ပြီး စာရင်းများထဲတွင် အရင်ကြည့်ပါ။', // needs native review
+      'rowSentBefore': 'အရင်က ပို့ထားပြီး သိမ်းပြီးသား ဖြစ်နိုင်ပါသည်။', // needs native review
+      'splitStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းရသေးပါ။ ယခု သိမ်းပါက ၎င်းတို့ကိုပါ ထပ်ထည့်ပါမည်။ သိမ်းပြီးသား စာရင်းကို ခွဲလိုပါက ဤစာမျက်နှာကို ပိတ်ပြီး ထိုစာရင်းကို စာရင်းများထဲတွင် ဖွင့်ပါ။', // needs native review
+      'splitLookFirst': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းရသေးပါ။ ယခု သိမ်းပါက ၎င်းတို့ကိုပါ ထပ်ထည့်ပါမည်။ ထိုသို့ မလုပ်ဘဲ ဤစာမျက်နှာကို ပိတ်ပြီး သိမ်းထားသည်များကို စာရင်းများထဲတွင် ပြင်ပါ။', // needs native review
+      'splitAlreadyDone': 'အရင်တစ်ကြိမ်က ဤစာရင်းကို ခွဲပြီးသား ဖြစ်နေသဖြင့် ဤအပိုင်းများကို မသိမ်းပါ။ ဤစာမျက်နှာကို ပိတ်ပြီး သိမ်းထားသော အပိုင်းများကို စာရင်းများထဲတွင် ပြင်ပါ။', // needs native review
+      'splitNotYet': 'စာရင်းခွဲခြင်းကို မသုံးနိုင်သေးပါ။ မည်သည့်အရာမျှ မပြောင်းလဲပါ။ နောက်မှ ထပ်ကြိုးစားပါ။', // needs native review
+      'rowsToFix': 'မပြည့်စုံသေးသော အတန်းများ ရှိပါသည်။ အနီရောင်ဖြင့် ပြထားသည်များကို ပြင်ပါ။', // needs native review
+      'entryNumbered': 'စာရင်း {n}', // needs native review
+      'amountTooManyDecimals': '{currency} အတွက် ဒဿမဂဏန်း များနေသည်', // needs native review
+      'split': 'ခွဲရန်', // needs native review
+      'splitHint': 'အမျိုးအစားများစွာသို့ ခွဲဝေရန်', // needs native review
+      'splitTitle': 'စာရင်းကို ခွဲရန်', // needs native review
+      'splitExplain': 'အပိုင်းတစ်ခုချင်းစီသည် ရက်စွဲနှင့် အကောင့်တူသော သီးခြားစာရင်း ဖြစ်သွားပါမည်။', // needs native review
+      'splitTotal': 'ခွဲဝေရန် ပမာဏ: {amount}', // needs native review
+      'splitLeft': 'ခွဲဝေရန် ကျန်ငွေ: {amount}', // needs native review
+      'splitOver': '{amount} ပိုနေသည်', // needs native review
+      'splitDone': 'အားလုံး ခွဲဝေပြီးပါပြီ', // needs native review
+      'splitPart': 'အပိုင်း {n}', // needs native review
+      'splitTakeRest': 'ဤအပိုင်းကို {amount} ထားရန်', // needs native review
+      'splitAddPart': 'အပိုင်း ထပ်ထည့်ရန်', // needs native review
+      'splitNeedsTwo': 'ခွဲရန် အနည်းဆုံး အပိုင်းနှစ်ခု လိုပါသည်။', // needs native review
+      'splitAmountFirst': 'ပမာဏကို အရင်ထည့်ပြီးမှ ခွဲပါ။', // needs native review
+      'splitSaveFirst': 'ပြင်ဆင်ချက်များကို အရင်သိမ်းပြီးမှ စာရင်းကို ခွဲပါ။', // needs native review
+      // Daily reminder
+      'dailyReminder': 'နေ့စဉ် သတိပေးချက်', // needs native review
+      'dailyReminderDesc': 'ယနေ့ ငွေသုံးခဲ့သလားဟု တစ်နေ့တစ်ကြိမ် မေးပေးမည်', // needs native review
+      'dailyReminderTime': 'သတိပေးမည့် အချိန်', // needs native review
+      'dailyReminderResetNote': 'သင်၏ နေ့စဉ် သတိပေးချက်ကို ပိတ်ပါမည်။', // needs native review
+      'dailyReminderUnavailable': 'နေ့စဉ် သတိပေးချက်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
+      'dailyReminderBlocked': 'သင့်ဖုန်းတွင် ဤအက်ပ်၏ အကြောင်းကြားချက်များကို ပိတ်ထားသဖြင့် သတိပေးချက် ရောက်လာမည် မဟုတ်ပါ။', // needs native review
+      // Welcome guide
+      'welcomeGuide': 'ကြိုဆိုလမ်းညွှန်', // needs native review
+      'welcomeGuideHint': 'ပထမအဆင့်များကို ပြန်ကြည့်ရန်', // needs native review
+      'welcomePage': 'စာမျက်နှာ {total} ခုအနက် {n}', // needs native review
+      'welcomeSkip': 'ကျော်ရန်', // needs native review
+      'welcomeNext': 'ရှေ့သို့', // needs native review
+      'welcomeGoOn': 'မသိမ်းဘဲ ရှေ့ဆက်ရန်', // needs native review
+      'welcomeHelloTitle': 'တိုးပွားမှ ကြိုဆိုပါတယ်', // needs native review
+      'welcomeHelloBody':
+          'ကျွန်တော် ကိုတိုးပွားပါ။ ဝင်ငွေနဲ့ သုံးငွေကို မှတ်ထားပါ၊ ငွေတွေ ဘယ်ရောက်သွားလဲ ကျွန်တော် ပြပေးပါမယ်။ ဘတ်ဂျက်၊ ရည်မှန်းချက်နဲ့ မိသားစုစာအုပ်ကိုလည်း လိုတဲ့အခါ သုံးနိုင်ပါတယ်။', // needs native review
+      'welcomeCurrencyTitle': 'သင် အဓိကသုံးသော ငွေကြေး', // needs native review
+      'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
+      'welcomeAccountsTitle': 'အခု ဘယ်လောက် ရှိပါသလဲ', // needs native review
+      'welcomeAccountsBody':
+          'ဖြည့်ချင်တာကိုပဲ ဖြည့်ပါ။ တစ်ခုချင်းစီသည် အကောင့်တစ်ခု ဖြစ်လာမည်ဖြစ်ပြီး နောက်မှ ပြင်နိုင်ပါတယ်။', // needs native review
+      'welcomeReminderTitle': 'နေ့တိုင်း သတိပေးရမလား', // needs native review
+      'welcomeReminderBody':
+          'သုံးငွေကို သုံးတဲ့နေ့မှာပဲ မှတ်ရင် အလွယ်ဆုံးပါ။ သင်ရွေးတဲ့ အချိန်မှာ တစ်နေ့တစ်ကြိမ် ကျွန်တော် မေးပေးနိုင်ပါတယ်။', // needs native review
+      'welcomeReminderNotRead': 'သင်၏ သတိပေးချက်ကို တင်၍ မရပါ။', // needs native review
+      'welcomeReadyTitle': 'အားလုံး အဆင်သင့်ပါပြီ', // needs native review
+      'welcomeReadyBody': 'ပထမဆုံး စာရင်းကို အခုထည့်ပါ၊ သို့မဟုတ် အရင်ဆုံး လျှောက်ကြည့်ပါ။', // needs native review
+      'welcomeFirstEntry': 'ပထမဆုံး စာရင်း ထည့်ရန်', // needs native review
+      'welcomeGoHome': 'ပင်မစာမျက်နှာသို့', // needs native review
+      // Excel export
+      'excelOneRowEach': 'စာရင်းတစ်ခုကို တစ်ကြောင်းစီ', // needs native review
+      'excelSaved': 'Excel ဖိုင် ဒေါင်းလုဒ်လုပ်ပြီးပါပြီ', // needs native review
+      'excelFailed': 'Excel ဖိုင် ဒေါင်းလုဒ်လုပ်၍ မရပါ:', // needs native review
+      'excelNoEntries': 'ဤကာလတွင် စာရင်း မရှိပါ။', // needs native review
+      'excelUnavailable': 'Excel ဖိုင်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
+      'noAppToOpenFile': 'ဤဖိုင်ကို ဖွင့်နိုင်သော အက်ပ် ဤဖုန်းတွင် မရှိပါ။', // needs native review
+      // Counts, and what could not be read
+      'oneCategory': 'အမျိုးအစား 1 ခု', // needs native review
+      'categoriesCount': 'အမျိုးအစား {n} ခု', // needs native review
+      'oneSubCategory': 'အမျိုးအစားခွဲ 1 ခု', // needs native review
+      'subCategoriesCount': 'အမျိုးအစားခွဲ {n} ခု', // needs native review
+      'oneMonth': '1 လ', // needs native review
+      'monthsCount': '{n} လ', // needs native review
+      'repeatStaysAsItIs': 'ဤစာရင်းကိုသာ ဖျက်မည်။ ၎င်း၏ ထပ်တလဲလဲသည် ထပ်တလဲလဲများ တွင် ရှိမြဲရှိမည်။', // needs native review
+      'goalsLoadFailed': 'သင်၏ ရည်မှန်းချက်များကို တင်၍ မရပါ။', // needs native review
     }
   };
 
@@ -3269,7 +3429,6 @@ class AppLocalizations {
   String get allNoFilter => translate('allNoFilter');
   String get budgetAmount => translate('budgetAmount');
   String get enterAmount => translate('enterAmount');
-  String get enterValidAmount => translate('enterValidAmount');
   String get notesThisBudget => translate('notesThisBudget');
   String get egMonthlyExpenses => translate('egMonthlyExpenses');
   String get egTravelingHolidaySeason => translate('egTravelingHolidaySeason');
@@ -3318,7 +3477,6 @@ class AppLocalizations {
   String overByAmount(String amount) => translate('overByAmount').replaceAll('{amount}', amount);
   String get approachingBudgetLimit => translate('approachingBudgetLimit');
   String get used => translate('used');
-  String get categories => translate('categories');
   String get deleting => translate('deleting');
   
 
@@ -3482,7 +3640,6 @@ class AppLocalizations {
   String get selectStartEndDates => translate('selectStartEndDates');
   String get reportDownloadedSuccessfully => translate('reportDownloadedSuccessfully');
   String get open => translate('open');
-  String get downloadPDF => translate('downloadPDF');
   String get currencyR => translate('currencyR');
   String get generatingReport => translate('generatingReport');
   String get selectDatesToGenerateReport => translate('selectDatesToGenerateReport');
@@ -3501,7 +3658,8 @@ class AppLocalizations {
   String get multiCurrencyReport => translate('multiCurrencyReport');
   String get overview => translate('overview');
   String get totalTransactions => translate('totalTransactions');
-  String get currencies => translate('currencies');
+  String currenciesCount(int n) =>
+      n == 1 ? translate('oneCurrency') : translate('currenciesCount').replaceAll('{n}', '$n');
   String get allGoals => translate('allGoals');
   String get avgDailyIncome => translate('avgDailyIncome');
   String get avgDailyExpenses => translate('avgDailyExpenses');
@@ -3749,7 +3907,6 @@ class AppLocalizations {
   String get thenChooseSubCategoryHint => translate('thenChooseSubCategoryHint');
   String get chooseSubCategoryTitle => translate('chooseSubCategoryTitle');
   String get noCategoriesLabel => translate('noCategoriesLabel');
-  String get subCategoriesCountLabel => translate('subCategoriesCountLabel');
   String get chooseCategoryFallback => translate('chooseCategoryFallback');
   String get categoryAndSubCategoryFallback => translate('categoryAndSubCategoryFallback');
   String get repeatLabel => translate('repeatLabel');
@@ -3788,8 +3945,8 @@ class AppLocalizations {
   String get whatWeReadDescription => translate('whatWeReadDescription');
   String get useDifferentPhotoButton => translate('useDifferentPhotoButton');
   String get failedToSaveTransactionFallback => translate('failedToSaveTransactionFallback');
-  String get successfullySavedPrefix => translate('successfullySavedPrefix');
-  String get transactionsSuffix => translate('transactionsSuffix');
+  String savedTransactions(int n) =>
+      n == 1 ? translate('savedOneTransaction') : translate('savedTransactions').replaceAll('{n}', '$n');
   String get whatYouSaidLabel => translate('whatYouSaidLabel');
   String get fromOneRecordingLabel => translate('fromOneRecordingLabel');
   String get foundLabel => translate('foundLabel');
@@ -4008,7 +4165,6 @@ class AppLocalizations {
   String get sendItOn => translate('sendItOn');
   String get samePdfToViberOrEmail => translate('samePdfToViberOrEmail');
   String get ofTotal => translate('ofTotal');
-  String get txnsAbbrev => translate('txnsAbbrev');
   String get welcomeToPlusCelebration => translate('welcomeToPlusCelebration');
   String get oneMonthFreePlusAccess => translate('oneMonthFreePlusAccess');
   String get letsGo => translate('letsGo');
@@ -4551,6 +4707,95 @@ class AppLocalizations {
   String get voiceMoveChooseAccounts => translate('voiceMoveChooseAccounts');
   String get voiceMoveNeedsTwoAccounts => translate('voiceMoveNeedsTwoAccounts');
   String get voiceMoveAccountsLoadFailed => translate('voiceMoveAccountsLoadFailed');
+
+  String removeNamed(String name) => translate('removeNamed').replaceAll('{name}', name);
+
+  // Search in the entries list
+  String get searchEntries => translate('searchEntries');
+  String get clearSearch => translate('clearSearch');
+  String searchNoMatch(String text) => translate('searchNoMatch').replaceAll('{text}', text);
+  String get searchNoMatchFiltered => translate('searchNoMatchFiltered');
+  String get entriesLoadFailed => translate('entriesLoadFailed');
+
+  // Several entries at once, and splitting one
+  String get severalEntries => translate('severalEntries');
+  String get severalEntriesHint => translate('severalEntriesHint');
+  String get severalNone => translate('severalNone');
+  String severalFull(int n) => translate('severalFull').replaceAll('{n}', '$n');
+  String severalFromWallet(String account) => translate('severalFromWallet').replaceAll('{account}', account);
+  String get notSavedYet => translate('notSavedYet');
+  String get severalStillUnsaved => translate('severalStillUnsaved');
+  String get severalLookFirst => translate('severalLookFirst');
+  String get rowSentBefore => translate('rowSentBefore');
+  String get splitStillUnsaved => translate('splitStillUnsaved');
+  String get splitLookFirst => translate('splitLookFirst');
+  String get splitAlreadyDone => translate('splitAlreadyDone');
+  String get splitNotYet => translate('splitNotYet');
+  String get rowsToFix => translate('rowsToFix');
+  String entryNumbered(int n) => translate('entryNumbered').replaceAll('{n}', '$n');
+  String amountTooManyDecimals(String currency) =>
+      translate('amountTooManyDecimals').replaceAll('{currency}', currency);
+  String get split => translate('split');
+  String get splitHint => translate('splitHint');
+  String get splitTitle => translate('splitTitle');
+  String get splitExplain => translate('splitExplain');
+  String splitTotal(String amount) => translate('splitTotal').replaceAll('{amount}', amount);
+  String splitLeft(String amount) => translate('splitLeft').replaceAll('{amount}', amount);
+  String splitOver(String amount) => translate('splitOver').replaceAll('{amount}', amount);
+  String get splitDone => translate('splitDone');
+  String splitPart(int n) => translate('splitPart').replaceAll('{n}', '$n');
+  String splitTakeRest(String amount) => translate('splitTakeRest').replaceAll('{amount}', amount);
+  String get splitAddPart => translate('splitAddPart');
+  String get splitNeedsTwo => translate('splitNeedsTwo');
+  String get splitAmountFirst => translate('splitAmountFirst');
+  String get splitSaveFirst => translate('splitSaveFirst');
+
+  // Daily reminder
+  String get dailyReminder => translate('dailyReminder');
+  String get dailyReminderDesc => translate('dailyReminderDesc');
+  String get dailyReminderTime => translate('dailyReminderTime');
+  String get dailyReminderResetNote => translate('dailyReminderResetNote');
+  String get dailyReminderUnavailable => translate('dailyReminderUnavailable');
+  String get dailyReminderBlocked => translate('dailyReminderBlocked');
+
+  // Welcome guide
+  String get welcomeGuide => translate('welcomeGuide');
+  String get welcomeGuideHint => translate('welcomeGuideHint');
+  String welcomePage(int n, int total) =>
+      translate('welcomePage').replaceAll('{n}', '$n').replaceAll('{total}', '$total');
+  String get welcomeSkip => translate('welcomeSkip');
+  String get welcomeNext => translate('welcomeNext');
+  String get welcomeGoOn => translate('welcomeGoOn');
+  String get welcomeHelloTitle => translate('welcomeHelloTitle');
+  String get welcomeHelloBody => translate('welcomeHelloBody');
+  String get welcomeCurrencyTitle => translate('welcomeCurrencyTitle');
+  String get welcomeCurrencyBody => translate('welcomeCurrencyBody');
+  String get welcomeAccountsTitle => translate('welcomeAccountsTitle');
+  String get welcomeAccountsBody => translate('welcomeAccountsBody');
+  String get welcomeReminderTitle => translate('welcomeReminderTitle');
+  String get welcomeReminderBody => translate('welcomeReminderBody');
+  String get welcomeReminderNotRead => translate('welcomeReminderNotRead');
+  String get welcomeReadyTitle => translate('welcomeReadyTitle');
+  String get welcomeReadyBody => translate('welcomeReadyBody');
+  String get welcomeFirstEntry => translate('welcomeFirstEntry');
+  String get welcomeGoHome => translate('welcomeGoHome');
+
+  // Excel export
+  String get excelOneRowEach => translate('excelOneRowEach');
+  String get excelSaved => translate('excelSaved');
+  String get excelFailed => translate('excelFailed');
+  String get excelNoEntries => translate('excelNoEntries');
+  String get excelUnavailable => translate('excelUnavailable');
+  String get noAppToOpenFile => translate('noAppToOpenFile');
+
+  // Counts, and what could not be read
+  String categoriesCount(int n) =>
+      n == 1 ? translate('oneCategory') : translate('categoriesCount').replaceAll('{n}', '$n');
+  String subCategoriesCount(int n) =>
+      n == 1 ? translate('oneSubCategory') : translate('subCategoriesCount').replaceAll('{n}', '$n');
+  String monthsCount(int n) => n == 1 ? translate('oneMonth') : translate('monthsCount').replaceAll('{n}', '$n');
+  String get repeatStaysAsItIs => translate('repeatStaysAsItIs');
+  String get goalsLoadFailed => translate('goalsLoadFailed');
 
   /// A plan date (when an allowance resets, when a request was made) in the
   /// device's local time: [AppDates.full] in this app language ("1 Dec 2026";

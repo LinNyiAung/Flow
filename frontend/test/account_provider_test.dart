@@ -70,6 +70,20 @@ void main() {
     expect(p.totals(), {'mmk': 6070.0, 'usd': 12.5});
   });
 
+  test('readAgain: the old list is nobody\'s answer until the new one is there', () async {
+    final p = AccountProvider();
+    await p.load();
+    final reading = p.readAgain();
+    expect(p.loaded, isFalse);
+    await reading;
+    expect(p.loaded, isTrue);
+
+    ApiService.httpClientOverride = MockClient((_) async => throw http.ClientException('gone'));
+    await p.readAgain();
+    expect(p.loaded, isFalse);
+    expect(p.error, isNotNull);
+  });
+
   test('a person outside a family has no family wallet', () async {
     overview['family_wallet'] = null;
     final p = AccountProvider();
