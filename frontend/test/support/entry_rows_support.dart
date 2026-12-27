@@ -156,6 +156,52 @@ void startServer() {
   addTearDown(() => ApiService.httpClientOverride = null);
 }
 
+/// What the server of [startSaveOnceServer] stored: the amount of each entry.
+final List<double> stored = [];
+
+/// So many of its next saves are stored, and their answers lost.
+int losesAnswers = 0;
+
+/// Its accounts can't be read.
+bool accountsFail = false;
+
+/// Call after [startServer]: new entries are stored by the server's own rule. A
+/// key belongs to the first request that comes with it; the same one again is
+/// answered as stored, another one is refused (409).
+void startSaveOnceServer() {
+  stored.clear();
+  losesAnswers = 0;
+  accountsFail = false;
+  final byKey = <String, String>{};
+  ApiService.httpClientOverride = MockClient((request) async {
+    final path = request.url.path;
+    if (path == '/api/accounts' && accountsFail) {
+      requests.add(request);
+      throw const SocketException('down');
+    }
+    final together = path == '/api/transactions/batch-create';
+    if (request.method != 'POST' || !(together || path == '/api/transactions')) return _serve(request);
+    requests.add(request);
+    final sent = '$path ${request.headers['X-Book']} ${request.body}';
+    final body = bodyOf(request);
+    final amounts = [
+      for (final one in together ? [...body['transactions'] as List, ...body['moves'] as List] : [body])
+        ((one as Map)['amount'] as num).toDouble(),
+    ];
+    final first = byKey.putIfAbsent(keyOf(request)!, () {
+      stored.addAll(amounts);
+      return sent;
+    });
+    if (first != sent) return refusal(409, 'already_saved');
+    if (losesAnswers > 0) {
+      losesAnswers--;
+      throw const SocketException('gone');
+    }
+    final answer = [for (final (i, amount) in amounts.indexed) entryJson('new$i', with_: {'amount': amount})];
+    return jsonAnswer(together ? {'transactions': answer, 'moves': []} : answer.single);
+  });
+}
+
 class _Auth extends AuthProvider {
   _Auth(this.currency);
   final Currency currency;

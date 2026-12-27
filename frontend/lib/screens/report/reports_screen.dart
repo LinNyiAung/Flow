@@ -1116,8 +1116,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: Text(
                 '${AppDates.range(context, report.startDate, report.endDate)} · '
-                '${report.totalTransactions} ${localizations.transactions.toLowerCase()} · '
-                '${report.currencyReports.length} ${localizations.currencies.toLowerCase()}',
+                '${localizations.entriesCount(report.totalTransactions)} · '
+                '${localizations.currenciesCount(report.currencyReports.length)}',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1168,7 +1168,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '${currencyReport.totalTransactions} ${localizations.txnsAbbrev}',
+                    localizations.entriesCount(currencyReport.totalTransactions),
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                   ),
                 ],

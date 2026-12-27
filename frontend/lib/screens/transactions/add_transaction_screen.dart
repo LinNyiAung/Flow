@@ -329,7 +329,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     // If a date was picked and it's different from the current selection, update the state
     if (picked != null && picked != _selectedDate) {
       setState(() {
-        _selectedDate = picked;
+        _selectedDate = pickedDay(picked, _selectedDate);
       });
     }
   }
@@ -389,7 +389,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         amount: _amountText.endsWith('.') ? _amountText.substring(0, _amountText.length - 1) : _amountText,
         category: _chosenCategory(),
         note: _descriptionController.text.trim(),
-        saveKey: saveKey,
+        tries: tries,
         mayBeStored: mayBeStored,
       );
 
@@ -1324,6 +1324,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           description: description,
           amount: amount,
           currency: _selectedCurrency,
+          // The account that was read is in the currency that was read.
+          accountId: _selectedCurrency == draft.currency ? draft.accountId : null,
           confidence: 1.0,
           forWhom: toFamily && family != null ? _forWhom : null,
         ),
@@ -1377,7 +1379,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       accounts?.load();
       closeAlreadySaved(true);
     } else {
-      if (transactionProvider.writeOutcomeUnknown) noteMaybeStored();
+      if (transactionProvider.writeOutcomeUnknown) {
+        // One entry, which is never the same as rows (Several, Split).
+        tries.unanswered('');
+        noteMaybeStored();
+      }
       setState(() => _saveError = transactionProvider.writeError);
       // Save is in the top bar, and the inline error box sits at the bottom
       // of the form, often scrolled out of view: say it where the user is

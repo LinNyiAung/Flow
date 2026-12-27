@@ -124,8 +124,9 @@ class AccountPickerField extends StatefulWidget {
   /// The account to send when saving. Reads the accounts first if they were
   /// never loaded. A personal entry in a currency with no account opens "Add an
   /// account" first and goes on with the new one; [AccountSaveChoice.proceed]
-  /// is false when that was dismissed. Without an [AccountProvider] it
-  /// proceeds with no id (the server picks).
+  /// is false when that was dismissed. While the accounts can't be read it is
+  /// [selectedId], which the page shows once they are; none: the server picks,
+  /// as without an [AccountProvider].
   static Future<AccountSaveChoice> idForSave(
     BuildContext context, {
     required Currency currency,
@@ -137,8 +138,10 @@ class AccountPickerField extends StatefulWidget {
     final provider = Provider.of<AccountProvider?>(context, listen: false);
     if (provider == null) return const AccountSaveChoice(proceed: true);
     if (!provider.loaded) await provider.load();
-    // Still unread (the request failed): the server picks the default.
-    if (!provider.loaded) return const AccountSaveChoice(proceed: true);
+    if (!provider.loaded) {
+      final id = _walletOnly(isFamilyBook, isIncome, walletOnly) ? familyWalletId : selectedId;
+      return AccountSaveChoice(proceed: true, id: id);
+    }
     String? id = resolve(provider,
         currency: currency,
         isFamilyBook: isFamilyBook,

@@ -62,6 +62,10 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
   late final BookMode _book =
       widget.book ?? Provider.of<BookModeProvider?>(context, listen: false)?.mode ?? BookMode.personal;
 
+  /// Rows were sent from another visit, or as parts, and may be stored: they
+  /// can't be marked when they are typed again here.
+  late final bool _sentElsewhere;
+
   @override
   TransactionType get rowsType => _type;
 
@@ -75,8 +79,9 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
   void initState() {
     super.initState();
     final start = widget.start;
+    _sentElsewhere = start?.tries?.hadRows ?? false;
     if (start != null) {
-      if (start.saveKey != null) useSaveKey(start.saveKey!);
+      if (start.tries != null) useTries(start.tries!);
       final first = EntryRow(
         amount: start.amount,
         category: start.category,
@@ -136,17 +141,13 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
       firstDate: bounds.firstDate,
       lastDate: bounds.lastDate,
     );
-    if (picked != null && mounted) setState(() => _date = picked);
+    if (picked != null && mounted) setState(() => _date = pickedDay(picked, _date));
   }
 
-  Future<void> _checkAndSave() async {
-    final l = AppLocalizations.of(context);
-    if (usedRows.isEmpty) return _showError(l.severalNone);
-    if (!checkRows()) return _showError(l.rowsToFix);
-
+  /// The rows as entries; null when the person did not add the account that
+  /// they need.
+  Future<List<ExtractedTransactionData>?> _entries() async {
     final toFamily = _toFamily(listen: false);
-    final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    final provider = Provider.of<TransactionProvider>(context, listen: false);
     // Asks for an account first where there is none in the currency. In the
     // family book only the wallet: a batch makes no family payments.
     final account = await AccountPickerField.idForSave(
@@ -157,11 +158,10 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
       isIncome: _type == TransactionType.inflow,
       walletOnly: true,
     );
-    if (!account.proceed || !mounted) return;
+    if (!account.proceed || !mounted) return null;
     // Stays the choice, so that trying again names the same account.
     if (!toFamily) _accountId = account.id ?? _accountId;
-
-    final entries = [
+    return [
       for (final row in usedRows)
         ExtractedTransactionData(
           type: _type,
@@ -177,6 +177,18 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
           accountId: account.id,
         ),
     ];
+  }
+
+  Future<void> _checkAndSave() async {
+    final l = AppLocalizations.of(context);
+    if (usedRows.isEmpty) return _showError(l.severalNone);
+    if (!checkRows()) return _showError(l.rowsToFix);
+
+    final accounts = Provider.of<AccountProvider?>(context, listen: false);
+    final provider = Provider.of<TransactionProvider>(context, listen: false);
+    final typed = asTyped([_book.name, _type.name, _currency.code, DateUtils.dateOnly(_date).toString(), _forWhom]);
+    final entries = await _entries();
+    if (entries == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final saved = await provider.createTransactions(
       entries,
@@ -188,20 +200,22 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
     if (saved) {
       accounts?.load(); // the balances moved
       messenger.showSnackBar(
-        SnackBar(content: Text('${l.successfullySavedPrefix} ${entries.length} ${l.transactionsSuffix}')),
+        SnackBar(content: Text(l.savedTransactions(entries.length))),
       );
       closeForm(true);
     } else if (provider.writeErrorCode == ApiService.alreadySavedCode) {
+      accounts?.load();
+      if (tries.wereAll(typed)) return closeAlreadySaved(true);
       // An earlier try with this key, from here or from the form, was stored
       // with other things in it. What is on the page is not, and stays.
-      accounts?.load();
       showSentRows();
-      await stayUnsaved(l.severalStillUnsaved);
+      await stayUnsaved(_sentElsewhere || sentRowRemoved ? l.severalLookFirst : l.severalStillUnsaved);
     } else {
       if (provider.writeOutcomeUnknown) {
         for (final row in usedRows) {
           row.wasSent = true;
         }
+        tries.unanswered(typed, rows: true);
         noteMaybeStored();
       }
       _showError(provider.writeError ?? l.genericErrorOccurred);

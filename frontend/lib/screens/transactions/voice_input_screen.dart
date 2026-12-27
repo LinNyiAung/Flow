@@ -427,7 +427,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       lastDate: bounds.lastDate,
     );
     if (picked == null || !mounted || !identical(_extractedData, data)) return;
-    _updateItem(index, (m) => m.copyWith(date: picked));
+    _updateItem(index, (m) => m.copyWith(date: pickedDay(picked, m.date)));
   }
 
   /// Correct item [index] in the full entry form (type, category, date,
@@ -518,7 +518,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
       // Show success message
       messenger.showSnackBar(
-        SnackBar(content: Text('${localizations.successfullySavedPrefix} ${selected.length} ${localizations.transactionsSuffix}')),
+        SnackBar(content: Text(localizations.savedTransactions(selected.length))),
       );
 
       closeForm(true);

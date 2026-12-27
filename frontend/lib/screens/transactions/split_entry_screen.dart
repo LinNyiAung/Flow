@@ -58,6 +58,9 @@ class SplitEntryScreen extends StatefulWidget {
 class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, EntryRowsForm {
   EntryStart get _start => widget.start;
 
+  /// The account the parts of a new entry are paid from; null is the default.
+  late String? _accountId = _start.accountId;
+
   @override
   TransactionType get rowsType => _start.type;
 
@@ -77,7 +80,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
   @override
   void initState() {
     super.initState();
-    if (_start.saveKey != null) useSaveKey(_start.saveKey!);
+    if (_start.tries != null) useTries(_start.tries!);
     addRow(EntryRow(category: _start.category, note: _start.note));
     addRow(EntryRow());
     loadCategories();
@@ -85,6 +88,42 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// The parts of a new entry as entries of their own; null when the person did
+  /// not add the account that they need.
+  Future<List<ExtractedTransactionData>?> _entries(List<EntryRow> parts) async {
+    final family = Provider.of<FamilyProvider?>(context, listen: false);
+    final toFamily = widget.book == BookMode.family && (family?.inFamily ?? false);
+    // As the new entry form does, but never from an own account in the
+    // family book: a batch makes no family payments.
+    final account = await AccountPickerField.idForSave(
+      context,
+      currency: _start.currency,
+      isFamilyBook: toFamily,
+      selectedId: _accountId,
+      isIncome: _start.type == TransactionType.inflow,
+      walletOnly: true,
+    );
+    if (!account.proceed || !mounted) return null;
+    // Stays the choice, so that trying again names the same account.
+    if (!toFamily) _accountId = account.id ?? _accountId;
+    return [
+      for (final part in parts)
+        ExtractedTransactionData(
+          type: _start.type,
+          mainCategory: part.category!.main,
+          subCategory: part.category!.sub,
+          categoryId: part.category!.id,
+          date: _start.date,
+          description: _noteOf(part),
+          amount: amountOf(part).hundredths! / 100,
+          currency: _start.currency,
+          confidence: 1,
+          forWhom: toFamily ? _start.forWhom : null,
+          accountId: account.id,
+        ),
+    ];
   }
 
   Future<void> _checkAndSave() async {
@@ -97,38 +136,19 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
     final provider = Provider.of<TransactionProvider>(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
     final id = widget.transactionId;
+    final typed = asTyped([
+      widget.book.name,
+      _start.type.name,
+      _start.currency.code,
+      DateUtils.dateOnly(_start.date).toString(),
+      _start.forWhom,
+    ]);
     final bool saved;
     if (id == null) {
-      final family = Provider.of<FamilyProvider?>(context, listen: false);
-      final toFamily = widget.book == BookMode.family && (family?.inFamily ?? false);
-      // As the new entry form does, but never from an own account in the
-      // family book: a batch makes no family payments.
-      final account = await AccountPickerField.idForSave(
-        context,
-        currency: _start.currency,
-        isFamilyBook: toFamily,
-        selectedId: _start.accountId,
-        isIncome: _start.type == TransactionType.inflow,
-        walletOnly: true,
-      );
-      if (!account.proceed || !mounted) return;
+      final entries = await _entries(parts);
+      if (entries == null || !mounted) return;
       saved = await provider.createTransactions(
-        [
-          for (final part in parts)
-            ExtractedTransactionData(
-              type: _start.type,
-              mainCategory: part.category!.main,
-              subCategory: part.category!.sub,
-              categoryId: part.category!.id,
-              date: _start.date,
-              description: _noteOf(part),
-              amount: amountOf(part).hundredths! / 100,
-              currency: _start.currency,
-              confidence: 1,
-              forWhom: toFamily ? _start.forWhom : null,
-              accountId: account.id,
-            ),
-        ],
+        entries,
         context: context,
         bookOverride: widget.book,
         saveKey: saveKey,
@@ -150,21 +170,31 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
     if (saved) {
       accounts?.load(); // the balances moved
       messenger.showSnackBar(
-        SnackBar(content: Text('${l.successfullySavedPrefix} ${parts.length} ${l.transactionsSuffix}')),
+        SnackBar(content: Text(l.savedTransactions(parts.length))),
       );
       closeForm(true);
     } else if (provider.writeErrorCode == ApiService.alreadySavedCode) {
+      accounts?.load();
+      if (tries.wereAll(typed)) return closeAlreadySaved(true);
       // An earlier try with this key was stored with other things in it. The
       // parts on the page are not, and stay.
-      accounts?.load();
-      await stayUnsaved(id == null ? l.splitStillUnsaved : l.splitAlreadyDone);
+      final text = id != null
+          ? l.splitAlreadyDone
+          // Parts may be stored by now, and then there is no whole entry to divide.
+          : tries.hadRows
+              ? l.splitLookFirst
+              : l.splitStillUnsaved;
+      await stayUnsaved(text);
     } else if (provider.writeErrorCode == EditTransactionScreen.changedResult) {
       // Changed meanwhile: the parts are not of this entry any more.
       accounts?.load();
       _showError(provider.writeError ?? l.genericErrorOccurred);
       closeForm(EditTransactionScreen.changedResult);
     } else {
-      if (provider.writeOutcomeUnknown) noteMaybeStored();
+      if (provider.writeOutcomeUnknown) {
+        tries.unanswered(typed, rows: true);
+        noteMaybeStored();
+      }
       _showError(provider.writeError ?? l.genericErrorOccurred);
     }
   }
