@@ -1271,9 +1271,11 @@ async def no_payment_due(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
 
 async def daily_reminder_for_person(person_id: str, today: date, tz: tzinfo) -> None:
     """The person's daily reminder to write down what they spent (local_jobs, at the time they chose on their clock, for
-    those who are not in added_something_today). A run can be repeated, after an error or by a later tick when the
-    process died: one stored since their midnight is this day's."""
+    those who added nothing today: asked here too, for when the many could not be asked about at once). A run can be
+    repeated, after an error or by a later tick when the process died: one stored since their midnight is this day's."""
     if await notifications_db.exists(person_id, "daily_reminder", since=local_midnight_utc(today, tz)):
+        return
+    if await added_something_today([(person_id, today, tz)]):
         return
     await create_person_notification_from_key(person_id, "daily_reminder", "daily_reminder_title", "daily_reminder_msg")
 

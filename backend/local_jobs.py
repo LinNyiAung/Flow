@@ -24,11 +24,13 @@ A job with `nothing_to_do` asks first, for many subjects in one or a few queries
 everybody's reminders are due at once, and nearly nobody has a goal or a budget about to end. Every daily job has one.
 Its answer may only name a subject whose run would certainly do nothing (no notice, entry, budget or alert): whenever
 that isn't sure, the subject is left to the handler, which decides as it always did. So the question's conditions follow
-the handler's, on each subject's own today; a change to one belongs in the other too.
+the handler's, on each subject's own today; a change to one belongs in the other too. The question is only a shortcut:
+when it fails, the handler runs for everybody it was about, so every handler must be right without it.
 
 The server has one small CPU and answers the app from the same process, so a tick leaves room for the people using it: a
 job runs a few subjects at a time (`at_once`), and after each run and each question the tick rests as long as that took,
-within a limit (_give_way).
+within a limit (_give_way). Runs that mostly wait for the AI (the insight jobs, `waits_for_ai`) go more at a time: they
+hardly need the CPU, and one by one they would hold up the rest of the tick.
 """
 import asyncio
 import logging
@@ -48,7 +50,7 @@ from tz_utils import as_utc, local_now, utc_now, zone_for
 logger = logging.getLogger(__name__)
 
 AT_ONCE = 2  # handlers of one daily job running at once: they need the CPU and the database
-INSIGHTS_AT_ONCE = 5  # of an insight job: they mostly wait for the AI
+AI_AT_ONCE = 5  # of an insight job, and of the runs a daily job names in waits_for_ai: they mostly wait for the AI
 REST_AT_MOST = 0.1  # seconds: the longest pause after a run (_give_way)
 REST_AT_MOST_BATCH = 1.0  # and after a question: there are few, but each is work for hundreds of subjects at once
 LAST_TICK = time(23, 45)  # of a day, on every clock (scheduler.py: every 15 minutes, as every zone's offset is)
@@ -80,7 +82,8 @@ class LocalJob:
     {subject id: (time, when it was set)} for a job each subject sets the time of: `default_at` then only orders it
     among the jobs of a tick. `nothing_to_do` takes [(subject id, its today, its zone)] and answers the ids that need no
     run today, only the certain ones: their day is recorded as done, and `handler` never sees them. `at_once`: how many
-    of its handlers run at the same time."""
+    of its handlers run at the same time. `waits_for_ai` takes the same as `nothing_to_do` and answers the ids whose run
+    mostly waits for the AI: these run after the batch's others, AI_AT_ONCE at a time."""
     id: str
     default_at: time
     subject: Literal["person", "book"]
@@ -91,6 +94,7 @@ class LocalJob:
     own_times: Optional[Callable[[], Awaitable[Dict[str, Tuple[time, datetime]]]]] = None
     nothing_to_do: Optional[Callable[[List[Tuple[str, date, tzinfo]]], Awaitable[Set[str]]]] = None
     at_once: int = AT_ONCE
+    waits_for_ai: Optional[Callable[[List[Tuple[str, date, tzinfo]]], Awaitable[Set[str]]]] = None
 
     @property
     def at(self) -> time:
@@ -113,7 +117,7 @@ def _cron_job(job_id: str, insight_type: str, time_key: str, handler) -> LocalJo
     weekday = _WEEKDAYS.index(cron["day_of_week"]) if "day_of_week" in cron else None
     default_at = next(s.default for s in tunables.CATALOGUE if s.key == time_key)  # the catalogue's default, "HH:MM"
     return LocalJob(job_id, time(int(default_at[:2]), int(default_at[3:])), "book", handler, weekday=weekday,
-                    day=cron.get("day"), time_key=time_key, at_once=INSIGHTS_AT_ONCE)
+                    day=cron.get("day"), time_key=time_key, at_once=AI_AT_ONCE)
 
 
 # Times: the reminders at reminders_time (default 09:00), unusual spending at unusual_spending_time (08:00), the weekly
@@ -134,7 +138,7 @@ LOCAL_JOBS: List[LocalJob] = [
     LocalJob("budget_now_active", time(9, 0), "book", ns.budget_now_active_for_book, time_key="reminders_time",
              nothing_to_do=ns.nothing_to_announce),
     LocalJob("budget_rollovers", time(0, 30), "book", bs.budget_rollovers_for_book,
-             nothing_to_do=bs.nothing_to_roll_over),
+             nothing_to_do=bs.nothing_to_roll_over, waits_for_ai=bs.rollovers_waiting_for_ai),
     LocalJob("recurring_transactions", time(6, 0), "book", rts.recurring_for_book,
              nothing_to_do=rts.no_copy_due),
     _cron_job("weekly_insights", "weekly", "weekly_report_time", ins.weekly_insight_for_book),
@@ -196,9 +200,9 @@ async def _run(job: LocalJob, subject_id: str, today: date, tz: tzinfo) -> RunOu
     return "ran"
 
 
-async def _run_in_turn(job: LocalJob, due: List[Tuple[str, date, tzinfo]]) -> List[RunOutcome]:
-    """_run for each of these, `job.at_once` at a time, giving way after each."""
-    slots = asyncio.Semaphore(job.at_once)
+async def _run_in_turn(job: LocalJob, due: List[Tuple[str, date, tzinfo]], at_once: int) -> List[RunOutcome]:
+    """_run for each of these, `at_once` at a time, giving way after each."""
+    slots = asyncio.Semaphore(at_once)
 
     async def turn(subject: Tuple[str, date, tzinfo]) -> RunOutcome:
         async with slots:
@@ -209,27 +213,40 @@ async def _run_in_turn(job: LocalJob, due: List[Tuple[str, date, tzinfo]]) -> Li
     return await asyncio.gather(*(turn(subject) for subject in due))
 
 
+async def _run_left_over(job: LocalJob, due: List[Tuple[str, date, tzinfo]]) -> List[RunOutcome]:
+    """Run the job for these, those that wait for the AI apart from the others (`waits_for_ai`). When that can't be
+    read (logged), all of them run as the others do."""
+    slow: Set[str] = set()
+    if job.waits_for_ai is not None and due:
+        try:
+            slow = await job.waits_for_ai(due)
+        except Exception:  # noqa: BLE001 - it only says how many run at a time
+            logger.exception(f"Could not ask which runs of local job {job.id} wait for the AI")
+    return (await _run_in_turn(job, [subject for subject in due if subject[0] not in slow], job.at_once)
+            + await _run_in_turn(job, [subject for subject in due if subject[0] in slow], AI_AT_ONCE))
+
+
 async def _run_all(job: LocalJob, due: List[Tuple[str, date, tzinfo]]) -> List[RunOutcome]:
     """Run the job for these (subject id, its today, its zone). With `nothing_to_do` they are asked about in batches
-    first. A batch that can't be asked about is logged and "failed": nothing of it is claimed, the next tick tries
-    again."""
+    first. For a batch that can't be asked about (logged) the handler runs for everybody: slower, but nobody's day is
+    lost to a fault in the shortcut."""
     if job.nothing_to_do is None:
-        return await _run_in_turn(job, due)
+        return await _run_left_over(job, due)
     outcomes: List[RunOutcome] = []
     for i in range(0, len(due), BATCH):
         batch = due[i:i + BATCH]
         started = asyncio.get_running_loop().time()
+        needless: Set[str] = set()
         try:
             needless = await job.nothing_to_do(batch)
             await runs_db.finish_unrun(job.id, [(subject_id, today) for subject_id, today, _ in batch
                                                 if subject_id in needless])
-        except Exception:  # noqa: BLE001 - the other batches and jobs must run
-            logger.exception(f"Could not ask who local job {job.id} has something to do for; the next tick tries again")
-            outcomes += ["failed"] * len(batch)
-            continue
+        except Exception:  # noqa: BLE001 - the shortcut failed, not the job
+            logger.exception(f"Could not ask who local job {job.id} has nothing to do for; it runs for all {len(batch)}")
+            needless = set()
         outcomes += ["ran"] * len(needless)
         await _give_way(started, REST_AT_MOST_BATCH)
-        outcomes += await _run_in_turn(job, [subject for subject in batch if subject[0] not in needless])
+        outcomes += await _run_left_over(job, [subject for subject in batch if subject[0] not in needless])
     return outcomes
 
 

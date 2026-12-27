@@ -3,11 +3,14 @@ test_calendar_dates runs this as its section `quiet`.
 
 The proof is a comparison. The same crowd is made twice: people on both sides of the date line, each with one thing that
 is just inside or just outside what a job looks for (every edge day of the goal, budget, payment and repeat windows,
-notices they had already, alerts recorded already, a member of a family whose book has the thing), and people with random
-books. For one crowd every handler runs for everybody, for the other only for those the question leaves over; what both
+notices they had already, alerts recorded already, other currencies, moves among the entries, suspended people, a member of
+a family whose book has the thing), and people with random books. For one crowd every handler runs for everybody, for the other only for those the question leaves over; what both
 crowds have afterwards (notices, budgets, entries, repeats, alerts) must be the same. Then once more with changed admin
 settings. A case also says whether its person must reach the handler (True), must not (False), or may (None: the question
 leaves what it isn't sure of to the handler).
+
+The handlers read the clock themselves, up to notification_service.RUN_WITHIN after the question: that allowance has a
+check of its own (_run_later), as the comparison runs them right away.
 """
 import dataclasses
 import json
@@ -29,7 +32,7 @@ class Crowd:
 
     def __init__(self, db, prefix, now):
         self.db, self.prefix, self.now = db, prefix, now
-        self.people, self.books, self.families = [], [], []
+        self.people, self.books, self.families, self.moves, self.accounts = [], [], [], [], set()
         self.expect = []  # (job, subject id, whether the handler must run)
         cats = db.sql("SELECT s.id, s.parent_id FROM categories s WHERE s.parent_id IS NOT NULL AND s.type = 'outflow' "
                       "AND NOT s.hidden ORDER BY s.parent_id, s.id")
@@ -102,10 +105,30 @@ class Crowd:
                     "VALUES (%s, 0, %s, %s)", bid, line or self.main, limit)
         return bid
 
-    def spend(self, book, at, amount, description=None, category=None, kind="outflow"):
-        self.db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, description, account_id) "
-                    "VALUES (%s, %s, %s, %s, %s, 'usd', %s, %s, %s)", self.id("tx"), book, kind, category or self.sub,
-                    amount, at, description, f"{book}-acc")
+    def account(self, book, currency):
+        """The book's account of this currency (made when first asked for)."""
+        if currency == "usd":
+            return f"{book}-acc"
+        account = f"{book}-acc-{currency}"
+        if account not in self.accounts:
+            self.accounts.add(account)
+            self.db.sql("INSERT INTO accounts (id, book_id, kind, name, currency) VALUES (%s, %s, 'cash', 'Cash', %s)",
+                        account, book, currency)
+        return account
+
+    def move(self, kind):
+        mid = self.id("move")
+        self.moves.append(mid)
+        self.db.sql("INSERT INTO money_moves (id, kind) VALUES (%s, %s)", mid, kind)
+        return mid
+
+    def spend(self, book, at, amount, description=None, category=None, kind="outflow", currency="usd", move=None, paid_by=None):
+        """An entry. move: it is a leg of a move of this kind (never spending); paid_by: a family's entry that a member
+        paid with a move of this kind (spending as any other)."""
+        self.db.sql("INSERT INTO transactions (id, book_id, type, category_id, amount, currency, date, description, account_id, "
+                    "move_id, paid_by_move_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", self.id("tx"), book, kind,
+                    category or self.sub, amount, currency, at, description, self.account(book, currency),
+                    move and self.move(move), paid_by and self.move(paid_by))
 
     def repeat(self, book, last, start=None, frequency="daily", status="active", **columns):
         columns = {"id": self.id("repeat"), "book_id": book, "type": "outflow", "category_id": self.sub, "amount": 5,
@@ -137,6 +160,7 @@ class Crowd:
             self.actives(tag, zone, wall.date())
             self.rollovers(tag, zone, wall.date())
             self.repeats(tag, zone, wall.date())
+            self.untold(tag, zone, wall)
         self.families_with()
         self.random_books()
 
@@ -172,13 +196,13 @@ class Crowd:
             self.notice(pid, kind, 9 * DAY, budget_id=self.budget(book, today - 9 * DAY, today + DAY))
 
     def payments(self, tag, zone, wall):
-        def payer(label, must, days_ago, names=("Netflix",), others=12, **kw):
-            """A payment made these days ago (each named in turn), among `others` other expenses."""
+        def payer(label, must, days_ago, names=("Netflix",), others=12, among="usd", **kw):
+            """A payment made these days ago (each named in turn), among `others` other expenses in the currency `among`."""
             pid, book = self.case(f"{tag}-pay-{label}", zone, PAYMENT, must)
             for i, ago in enumerate(days_ago):
                 self.spend(book, wall - timedelta(days=ago, hours=1), 15, names[i % len(names)], **kw)
             for i in range(others):
-                self.spend(book, wall - timedelta(days=3 + i, hours=2), 4, f"thing {i}")
+                self.spend(book, wall - timedelta(days=3 + i, hours=2), 4, f"thing {i}", currency=among)
             return pid, book
         for last in (24, 25, 26, 27, 28, 29, 30):  # the last one, 30 days after the one before: due in 6 .. 0 days
             payer(f"last-{last}", True if 26 <= last <= 28 else None if last == 25 else False, (last + 30, last))
@@ -200,6 +224,16 @@ class Crowd:
         payer("no-words", True, (57, 27), (None, "  "), category=self.other)
         payer("vague", None, (57, 27), ("payment",))
         payer("income", False, (57, 27), kind="inflow")
+        payer("kyats", True, (57, 27), among="mmk", currency="mmk")
+        payer("few-of-each", False, (57, 27), others=8, among="mmk")  # ten expenses, but two currencies
+        _, book = payer("one-of-each", False, (57,))  # the same payment, each time in another currency
+        self.spend(book, wall - timedelta(days=27, hours=1), 15, "Netflix", currency="mmk")
+        for i in range(12):
+            self.spend(book, wall - timedelta(days=3 + i, hours=2), 4, f"thing {i}", currency="mmk")
+        for kind in ("own_accounts", "family_wallet", "family_payment"):  # money moved, not spent
+            payer(f"by-{kind}", False, (57, 27), move=kind)
+        _, book = payer("too-few-without-moves", False, (57, 27), others=7)
+        self.spend(book, wall - timedelta(days=5), 4, "to the bank", move="own_accounts")
         pid, _ = payer("reminded", None, (57, 27))
         self.notice(pid, "payment_reminder", 2 * DAY, label="netflix", currency="usd")
         _, book = payer("oldest-drops", None, (57, 26))  # the oldest leaves the 90 days in half an hour
@@ -208,12 +242,12 @@ class Crowd:
         self.spend(book, wall - 90 * DAY - timedelta(hours=3), 15, "Netflix")
 
     def weeks(self, tag, zone, wall):
-        def spender(label, must, this_week, before=(100, 100, 100, 100, 100), at=2, category=None):
-            """This much this week, after these entries in the four weeks before."""
+        def spender(label, must, this_week, before=(100, 100, 100, 100, 100), at=2, category=None, among=("usd",), **kw):
+            """This much this week, after these entries in the four weeks before (in the currencies `among` in turn)."""
             pid, book = self.case(f"{tag}-week-{label}", zone, UNUSUAL, must)
             for i, amount in enumerate(before):
-                self.spend(book, wall - timedelta(days=9 + 5 * i), amount)
-            self.spend(book, wall - timedelta(days=at), this_week, category=category)
+                self.spend(book, wall - timedelta(days=9 + 5 * i), amount, currency=among[i % len(among)])
+            self.spend(book, wall - timedelta(days=at), this_week, category=category, currency=kw.pop("currency", among[0]), **kw)
             return pid, book
         usual = 125  # a week: 500 in four; unusual from over 187.50 and over 50 more
         for amount, must in ((100, False), (187, False), (187.5, None), (187.52, True), (500, True)):
@@ -227,6 +261,16 @@ class Crowd:
         spender("in-two-days", False, 900, at=-2)
         _, book = spender("leaving-the-week", None, 10)  # what was in the week at the question may be before it at the run
         self.spend(book, wall - timedelta(days=7) + timedelta(minutes=30), 200)
+        kyats = (100000,) * 5  # a week: 125,000; the bar is 50,000 more
+        spender("kyats", True, 300000, kyats, among=("mmk",))
+        spender("kyats-small", False, 900, among=("mmk",))  # over the dollar's bar only
+        spender("no-bar", False, 300000, kyats, among=("thb",))  # `run` gives the baht no bar
+        spender("two-currencies", False, 900, among=("usd", "mmk"))  # five entries, too few in each
+        spender("other-currency", False, 300000, currency="mmk")  # nothing is usual in kyats yet
+        for kind in ("own_accounts", "family_wallet", "family_payment"):
+            spender(f"by-{kind}", False, 900, move=kind)
+        _, book = spender("four-and-a-move", False, 900, (100,) * 4)
+        self.spend(book, wall - timedelta(days=12), 100, move="own_accounts")
         pid, _ = spender("told", None, 4 * usual)
         self.notice(pid, "unusual_spending", 2 * DAY, category_id=self.main, currency="usd")
 
@@ -239,10 +283,10 @@ class Crowd:
         pid, book = self.case(f"{tag}-starts-told", zone, ACTIVE, True)  # only flagged: the notice is there
         self.notice(pid, "budget_now_active", budget_id=self.budget(book, today, today + DAY, started_notified=False))
 
-        def spent(label, must, amount, recorded=(), first=-5, last=5, **kw):
+        def spent(label, must, amount, recorded=(), first=-5, last=5, spend_in="usd", move=None, **kw):
             _, book = self.case(f"{tag}-alert-{label}", zone, ACTIVE, must)
             bid = self.budget(book, today + first * DAY, today + last * DAY, **kw)
-            self.spend(book, datetime.combine(today + (first + last) // 2 * DAY, time(10)), amount)
+            self.spend(book, datetime.combine(today + (first + last) // 2 * DAY, time(10)), amount, currency=spend_in, move=move)
             for line, level in recorded:
                 self.db.sql("INSERT INTO budget_alerts (budget_id, line, level) VALUES (%s, %s, %s)", bid, line, level)
         line, whole = self.main, ""
@@ -259,6 +303,10 @@ class Crowd:
         spent("last-day", True, 90, limit=100, first=-6, last=0)
         spent("finished", False, 90, limit=100, first=-6, last=-1)
         spent("not-yet", False, 90, limit=100, first=1, last=5)
+        spent("kyats", True, 90, limit=100, currency="mmk", spend_in="mmk")
+        spent("other-currency", False, 90, limit=100, spend_in="mmk")
+        spent("moved", False, 90, limit=100, move="own_accounts")
+        spent("paid-for-family", False, 90, limit=100, move="family_payment")  # it is the family's spending
 
     def rollovers(self, tag, zone, today):
         def finished(label, must, end=-1, name="Food", **kw):
@@ -268,6 +316,8 @@ class Crowd:
         finished("yesterday", True)
         finished("today", False, end=0)
         finished("long-ago", True, end=-40)
+        finished("with-ai", True, auto_create_with_ai=True)  # on Free: made without it
+        finished("kyats", True, currency="mmk")
         finished("off", False, auto_create_enabled=False)
         finished("claimed", None, auto_create_claimed_at=self.now - timedelta(minutes=1))
         finished("stale-claim", True, auto_create_claimed_at=self.now - timedelta(minutes=11))
@@ -305,6 +355,30 @@ class Crowd:
         self.repeat(book, today)
         self.repeat(book, today - DAY)
 
+    def untold(self, tag, zone, wall):
+        """People who get no notice, whatever is due: suspended, or with their notices off. Their budgets and repeats go
+        on, and who is told is the handler's business, so every handler still runs for them."""
+        today = wall.date()
+        kinds = ("goal_approaching_date", "budget_ending_soon", "payment_reminder", "unusual_spending", "budget_now_active",
+                 "budget_threshold", "budget_exceeded", "budget_auto_created", "recurring_transaction_created")
+        for label in ("suspended", "muted"):
+            pid, book = self.person(f"{tag}-{label}", zone)
+            if label == "suspended":
+                self.db.sql("UPDATE users SET suspended_at = now() WHERE id = %s", pid)
+            else:
+                self.db.sql("INSERT INTO notification_preferences (user_id, preferences) VALUES (%s, %s::jsonb)", pid,
+                            json.dumps(dict.fromkeys(kinds, False)))
+            self.goal(book, today + 3 * DAY)
+            self.budget(book, today - DAY, today + DAY, limit=100, started_notified=False, name="New")
+            self.budget(book, today - 7 * DAY, today - DAY, auto_create_enabled=True, name="Over")
+            self.repeat(book, today - DAY)
+            for ago in (57, 27):
+                self.spend(book, wall - timedelta(days=ago, hours=1), 15, "Netflix")
+            for ago in range(8, 20):
+                self.spend(book, wall - timedelta(days=ago), 10, f"thing {ago}")
+            self.spend(book, wall - timedelta(hours=1), 900)
+            self.expect += [(job, pid if job in PERSON_JOBS else book, True) for job in JOBS]
+
     def families_with(self):
         """Families whose owner and member are never on the same day: the member's reminders come from the family's book,
         on the member's own day; a book's jobs run on the owner's."""
@@ -336,6 +410,15 @@ class Crowd:
             for ago in (57, 27, *range(3, 15)):
                 self.spend(book, datetime.combine(days[member_zone] - ago * DAY, time(10)), 90, "Netflix")
             self.expect += [(PAYMENT, owner, False), (PAYMENT, member, False), (UNUSUAL, member, False)]
+            # a member paid from their own account: the family's spending, not theirs
+            owner, _ = self.person(f"fam-{label}-pays-owner", owner_zone)
+            member, own = self.person(f"fam-{label}-pays-member", member_zone)
+            book, noon = self.family(f"fam-{label}-pays", owner, [member]), time(12)
+            for where, on, kw in ((book, days[owner_zone], {"paid_by": "family_payment"}),
+                                  (own, days[member_zone], {"move": "family_payment"})):
+                self.budget(where, on - 3 * DAY, on + 9 * DAY, limit=100)
+                self.spend(where, datetime.combine(on - DAY, noon), 90, **kw)
+            self.expect += [(ACTIVE, book, True), (ACTIVE, own, False)]
 
     def random_books(self):
         """People with random books (the same in every copy), whom the questions know nothing about."""
@@ -348,7 +431,8 @@ class Crowd:
             today = wall.date()
             for _ in range(rng.randrange(8, 30)):
                 self.spend(book, wall - timedelta(days=rng.randrange(0, 95), hours=rng.randrange(1, 23)),
-                           rng.choice([5, 20, 60, 200]), rng.choice(words), rng.choice([self.sub, self.other]))
+                           rng.choice([5, 20, 60, 200]), rng.choice(words), rng.choice([self.sub, self.other]),
+                           currency=rng.choice(["usd", "usd", "usd", "thb"]), move=rng.choice([None] * 9 + ["own_accounts"]))
             every = rng.randrange(26, 35)
             last = rng.randrange(22, 32)
             for ago in (last, last + every):
@@ -388,6 +472,7 @@ class Crowd:
         }
 
     def remove(self):
+        self.db.sql("DELETE FROM money_moves WHERE id = ANY(%s)", self.moves)
         self.db.sql("DELETE FROM families WHERE id = ANY(%s)", self.families)
         self.db.sql("DELETE FROM users WHERE id = ANY(%s)", self.people)
         self.db.sql("DELETE FROM local_job_runs WHERE subject_id = ANY(%s)", self.people + self.books)
@@ -489,7 +574,7 @@ def _plain_text(db, check):
 
 
 def _failing(db, check, backend_async):
-    """A question that can't be asked: nobody of the job is run or recorded, the other jobs go on, the next tick asks."""
+    """A question that can't be asked: the handler runs for everybody instead, and nobody's day is lost."""
     crowd = Crowd(db, f"qf{uuid.uuid4().hex[:6]}-", datetime.now(UTC))
     try:
         today = crowd.now.astimezone(ZoneInfo("Asia/Yangon")).date()
@@ -511,57 +596,178 @@ def _failing(db, check, backend_async):
                 goals_db.people_to_remind = real
             return first, await _tick(crowd, ask=True)
         (first, calls), (second, calls2) = backend_async(ticks)
-        check(first.failed[f"quiet-{GOAL}"] == 2 and first[f"quiet-{GOAL}"] == 0 and calls[GOAL] == []
+        told = db.sql("SELECT user_id FROM notifications WHERE type = 'goal_approaching_date' AND user_id = ANY(%s)", crowd.people)
+        check(first[f"quiet-{GOAL}"] == 2 and not any(first.failed.values()) and sorted(calls[GOAL]) == sorted(crowd.people)
+              and [t["user_id"] for t in told] == [crowd.people[0]]
               and first[f"quiet-{ENDING}"] == 2 and calls[ENDING] == [crowd.people[0]]
-              and second[f"quiet-{GOAL}"] == 2 and calls2[GOAL] == [crowd.people[0]] and second[f"quiet-{ENDING}"] == 0,
-              "quiet: a question that fails runs and records nobody, the other jobs go on, and the next tick asks again",
-              (first, first.failed, calls, second, calls2))
+              and second[f"quiet-{GOAL}"] == 0 and calls2[GOAL] == [],
+              "quiet: when the question fails the handler runs for everybody, and the day is done",
+              (first, first.failed, calls, told, second, calls2))
     finally:
         crowd.remove()
 
 
 def _turns(check, backend_async):
-    """How many handlers run at once, and that a tick rests after each."""
+    """How many handlers run at once, and that a tick rests after each and after a question."""
     import local_jobs
     from sql import local_job_runs as runs_db
 
-    async def go(at_once):
-        running, most, rests = [], [], []
+    async def go(fields):
+        running, most, rests = [], [], []  # most: (subject, how many were running with it)
         real_claim, real_finish, real_rest = runs_db.claim, runs_db.finish, local_jobs._give_way
 
         async def handler(subject_id, today, tz):
             import asyncio
             running.append(subject_id)
-            most.append(len(running))
+            most.append((int(subject_id), len(running)))
             await asyncio.sleep(0.02)
             running.remove(subject_id)
 
         async def yes(*a):
             return True
 
-        async def rest(since):
-            rests.append(since)
-            await real_rest(since)
+        async def rest(since, *at_most):
+            rests.append(at_most)
+            await real_rest(since, *at_most)
         runs_db.claim, runs_db.finish, local_jobs._give_way = yes, yes, rest
         try:
-            job = local_jobs.LocalJob("quiet-turns", time(0, 0), "person", handler, **at_once)
+            job = local_jobs.LocalJob("quiet-turns", time(0, 0), "person", handler, **fields)
             out = await local_jobs._run_all(job, [(str(i), date(2026, 1, 1), UTC) for i in range(12)])
         finally:
             runs_db.claim, runs_db.finish, local_jobs._give_way = real_claim, real_finish, real_rest
-        return out == ["ran"] * 12, max(most), len(rests)
+        return out == ["ran"] * 12, most, rests
+
+    async def fails(due):
+        raise RuntimeError("database down")
+
+    async def first_six(due):
+        return {subject_id for subject_id, _, _ in due if int(subject_id) < 6}
+
+    def summed(got):
+        return got[0], max(n for _, n in got[1]), len(got[2])
     insights = {j.id: j.at_once for j in local_jobs.INSIGHT_JOBS}
     daily = {j.at_once for j in local_jobs.DAILY_JOBS}
-    got = backend_async(lambda: go({})), backend_async(lambda: go({"at_once": 5}))
+    got = summed(backend_async(lambda: go({}))), summed(backend_async(lambda: go({"at_once": 5})))
+    failed = backend_async(lambda: go({"nothing_to_do": fails, "waits_for_ai": fails}))
+    check(summed(failed) == (True, 2, 13) and failed[2][0] == (local_jobs.REST_AT_MOST_BATCH,),
+          "quiet: after a question that failed the tick rests too, before it runs everybody", failed)
+    ok, order, _ = backend_async(lambda: go({"waits_for_ai": first_six}))
+    check(ok and [i >= 6 for i, _ in order] == [True] * 6 + [False] * 6 and max(n for _, n in order[:6]) == 2
+          and max(n for _, n in order[6:]) == 5, "quiet: the runs that wait for the AI go five at a time, after the others", order)
     check(got == ((True, 2, 12), (True, 5, 12)) and daily == {2} and set(insights.values()) == {5},
           "quiet: a daily job runs two people at a time and an insight job five, resting after each", (got, daily, insights))
     check(all(j.nothing_to_do for j in local_jobs.DAILY_JOBS), "quiet: every daily job asks who has nothing to do")
+
+
+def _by_ai(db, check, backend_async):
+    """Which rollovers wait for the AI: a finished budget that asks for its ideas, while these aren't paused."""
+    import app_control
+    import budget_service
+    crowd, zone = Crowd(db, f"qi{uuid.uuid4().hex[:6]}-", datetime.now(UTC)), ZoneInfo("Asia/Yangon")
+    try:
+        today, books = crowd.now.astimezone(zone).date(), {}
+        for label, over, with_ai in (("plain", True, [False]), ("ai", True, [True]), ("both", True, [False, True]),
+                                     ("running", False, [True])):
+            _, books[label] = crowd.person(label, "Asia/Yangon")
+            for i, ai in enumerate(with_ai):
+                crowd.budget(books[label], today - 6 * DAY, today - DAY if over else today, name=f"B{i}",
+                             auto_create_enabled=True, auto_create_with_ai=ai)
+        due = [(book, today, zone) for book in books.values()]
+        got, real = backend_async(lambda: budget_service.rollovers_waiting_for_ai(due)), app_control.is_paused
+        app_control.is_paused = lambda what: what == "budget_ideas"
+        try:
+            paused = backend_async(lambda: budget_service.rollovers_waiting_for_ai(due))
+        finally:
+            app_control.is_paused = real
+        check(got == {books["ai"], books["both"]} and paused == set(), "quiet: which rollovers wait for the AI", (got, paused))
+    finally:
+        crowd.remove()
+
+
+def _run_later(db, check, backend_async):
+    """The handler runs up to an hour after the question and reads the clock then. Here something becomes due only in
+    between: at T (23:30) the handler would tell nobody, at T + 50 minutes it does. So the question at T must leave each of
+    them over, or they are missed."""
+    import budget_alerts
+    import notification_service as ns
+    import tz_utils
+    zone = ZoneInfo("Asia/Yangon")
+    today = datetime.now(zone).date()
+    asked = datetime.combine(today, time(23, 30), tzinfo=zone)
+    wall, soon = asked.replace(tzinfo=None), timedelta(minutes=30)
+
+    def payer(crowd, book):
+        """The oldest payment leaves the 90 days: then they are 30 days apart, before that 20 on average."""
+        for ago in (timedelta(days=90) - soon, *(timedelta(days=d, hours=1) for d in (87, 57, 27))):
+            crowd.spend(book, wall - ago, 15, "Netflix")
+        for i in range(12):
+            crowd.spend(book, wall - timedelta(days=3 + i), 4, f"thing {i}")
+
+    def week(before, *others):
+        def make(crowd, book):
+            for i in range(before):
+                crowd.spend(book, wall - timedelta(days=9 + 5 * i), 100)
+            for at, amount in others:
+                crowd.spend(book, at, amount)
+        return make
+    this_week = (wall - 2 * DAY, 900)
+
+    def alert(crowd, book):
+        crowd.budget(book, today + DAY, today + 9 * DAY, limit=100)
+        crowd.spend(book, datetime.combine(today + DAY, time(10)), 90)
+    cases = (
+        ("an old payment leaves the 90 days", PAYMENT, payer),
+        ("the fifth usual expense leaves the week", UNUSUAL, week(4, this_week, (wall - 7 * DAY + soon, 100))),
+        ("a big old expense leaves the usual weeks", UNUSUAL, week(5, this_week, (wall - 35 * DAY + soon, 5000))),
+        ("an expense planned for tomorrow is of this week after midnight", UNUSUAL,
+         week(5, (datetime.combine(today + DAY, time(10)), 900))),
+        ("a budget starts at midnight, spent already", ACTIVE, alert),
+    )
+    handlers = {PAYMENT: (ns.no_payment_due, ns.payment_reminders_for_person),
+                UNUSUAL: (ns.no_unusual_week, ns.unusual_spending_for_person),
+                ACTIVE: (ns.nothing_to_announce, ns.budget_now_active_for_book)}
+
+    def at(now, run):
+        """run() with this instant as the clock of the notices and the alerts."""
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+        real = ns.datetime, tz_utils.utc_now, budget_alerts.utc_now
+        ns.datetime, tz_utils.utc_now, budget_alerts.utc_now = Clock, *[lambda: now.astimezone(UTC)] * 2
+        try:
+            return backend_async(run)
+        finally:
+            ns.datetime, tz_utils.utc_now, budget_alerts.utc_now = real
+    crowd = Crowd(db, f"ql{uuid.uuid4().hex[:6]}-", datetime.now(UTC))
+    try:
+        for i, (what, job, make) in enumerate(cases):
+            pid, book = crowd.person(f"later-{i}", "Asia/Yangon")
+            make(crowd, book)
+            ask, handler = handlers[job]
+            subject = (pid if job in PERSON_JOBS else book), today, zone
+
+            def told():
+                return db.sql("SELECT count(*) AS n FROM notifications WHERE user_id = %s", pid)[0]["n"]
+            left_over = at(asked, lambda: ask([subject])) == set()
+            at(asked, lambda: handler(*subject))
+            early = told()
+            at(asked + timedelta(minutes=50), lambda: handler(*subject))
+            check(left_over and (early, told()) == (0, 1),
+                  f"quiet: whoever has something to be told only by the time their run starts is left over: {what}",
+                  {"left over": left_over, "notices at the question": early, "and 50 minutes later": told()})
+    finally:
+        crowd.remove()
 
 
 def run(db, check, backend_async, with_values):
     _plain_text(db, check)
     _turns(check, backend_async)
     _failing(db, check, backend_async)
-    _compare(db, check, backend_async, "usual settings", expect_cases=True)
+    _by_ai(db, check, backend_async)
+    _run_later(db, check, backend_async)
+    with with_values({"unusual_week_min_diff": {"usd": 50, "mmk": 50000}}):  # the defaults, but no bar for the baht
+        _compare(db, check, backend_async, "usual settings", expect_cases=True)
     with with_values({"goal_reminder_days": [30, 5], "budget_ending_soon_days": 1, "unusual_week_multiple": 3,
                       "unusual_week_min_diff": {"usd": 20}}):
         _compare(db, check, backend_async, "changed settings", expect_cases=False)

@@ -270,6 +270,11 @@ async def books_to_roll_over(books: Sequence[Tuple[str, date]]) -> Set[str]:
     return await _books_where(books, _to_roll_over)
 
 
+async def books_to_roll_over_with_ai(books: Sequence[Tuple[str, date]]) -> Set[str]:
+    """Of these (book id, its today), those with any of rollover_candidates that asks for the AI's ideas."""
+    return await _books_where(books, lambda today: (*_to_roll_over(today), b.c.auto_create_with_ai.is_(True)))
+
+
 async def books_to_announce(books: Sequence[Tuple[str, date]], lookback_days: int) -> Set[str]:
     """Of these (book id, its today), those with any of now_active_candidates (looking back this many days)."""
     return await _books_where(books, lambda today: _to_announce(today - lookback_days, today))
