@@ -35,6 +35,15 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
   /// current book.
   BookMode? get givenBook;
 
+  BookMode? _heldBook;
+
+  /// The book the entries go to. All to one: it stays while there are entries,
+  /// also when the app's changes.
+  BookMode get book => givenBook ?? (entries.isEmpty ? null : _heldBook) ?? ApiService.bookMode;
+
+  /// Call it before entries come into the page.
+  void holdBook() => _heldBook = book;
+
   @override
   Iterable<HeldEntry> get heldEntries => entries;
 
@@ -45,7 +54,7 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
 
   /// The book is the family's (a wallet to pay from).
   bool get toFamilyBook =>
-      (givenBook ?? ApiService.bookMode) == BookMode.family &&
+      book == BookMode.family &&
       Provider.of<FamilyProvider?>(context, listen: false) != null;
 
   /// Corrects [entry]; [ticks]: it is one to save now.
@@ -81,14 +90,15 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
   /// closing it changes nothing. Only this page's Save creates it.
   Future<void> editEntry(HeldEntry entry) async {
     if (isSaving) return;
-    final edited = await _openForm(AddTransactionScreen(draft: entry.data, draftBook: givenBook));
+    final edited = await _openForm(AddTransactionScreen(draft: entry.data, draftBook: book));
     if (edited != null) changeEntry(entry, (_) => edited, ticks: true);
   }
 
   /// Another entry, typed in the entry form.
   Future<void> typeEntry() async {
-    final typed = await _openForm(AddTransactionScreen(forReview: true, draftBook: givenBook));
+    final typed = await _openForm(AddTransactionScreen(forReview: true, draftBook: book));
     if (typed == null || !mounted) return;
+    holdBook();
     setState(() {
       entries.add(HeldEntry(typed));
       isChanged = true;
@@ -126,7 +136,7 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
     setState(() => saveError = null);
     await saveEntries(
       saving,
-      book: givenBook ?? ApiService.bookMode,
+      book: book,
       toFamily: toFamilyBook,
       together: together,
       onError: (message) => setState(() => saveError = message),

@@ -217,9 +217,9 @@ class _Notifications extends NotificationProvider {
 }
 
 class FakeFamily extends FamilyProvider {
-  FakeFamily({bool readOnly = false}) {
+  FakeFamily({bool readOnly = false, Currency? currency}) {
     debugApply(FamilyOverview(
-      family: Family(id: 'f', name: 'Aung family', readOnly: readOnly),
+      family: Family(id: 'f', name: 'Aung family', readOnly: readOnly, currency: currency),
       myMemberId: 'm1',
       myRole: 'member',
       members: const [

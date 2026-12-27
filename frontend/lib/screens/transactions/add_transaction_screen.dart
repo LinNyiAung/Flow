@@ -127,7 +127,8 @@ class AddTransactionScreen extends StatefulWidget {
   /// current book.
   final BookMode? draftBook;
 
-  /// Draft mode for an entry typed on a review screen: the form starts empty.
+  /// Draft mode for an entry typed on a review screen: the form starts empty,
+  /// in [draftBook] and its currency.
   final bool forReview;
 
   @override
@@ -232,14 +233,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _selectedCurrency = draft.currency;
       _amountText = draft.needsAmount ? '' : _formatReadAmount(draft.amount, draft.currency);
       _forWhom = draft.forWhom ?? const [];
-      _flippedBook = widget.draftBook;
     }
+    // Also for one that is typed there: the review screen saves it to its book.
+    _flippedBook = widget.draftBook;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // A draft keeps the currency it was read in.
       if (widget.draft == null) {
         setState(() {
-          _selectedCurrency = CurrencyDirectory.startingCurrency(bookCurrency(context, listen: false));
+          _selectedCurrency = CurrencyDirectory.startingCurrency(
+              bookCurrency(context, book: widget.draftBook, listen: false));
         });
       }
       // On small phones the keypad starts below the fold — reveal its first

@@ -169,6 +169,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     final data = _withoutFutureMoves(reading);
     if (_readings.isNotEmpty) isChanged = true;
     _readings.add((transcript: transcript, data: data));
+    holdBook();
     entries.addAll([
       // An item the AI is unsure of starts unticked: the person ticks it after checking it.
       for (final t in data.transactions) HeldEntry(t, isOn: t.confidence >= minPreselectedConfidence),

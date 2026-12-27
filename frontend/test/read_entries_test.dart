@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
+import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
+import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
 import 'package:frontend/screens/transactions/read_entries.dart';
@@ -16,8 +18,10 @@ import 'package:frontend/screens/transactions/voice_move_card.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/entries_save.dart';
+import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
 
 import 'support/entry_rows_support.dart';
 
@@ -541,6 +545,97 @@ void main() {
         expect(find.byType(SentBeforeNote), findsOneWidget);
         expect(stored, [100]);
       });
+    });
+
+    group('$name: which book', () {
+      Widget opened(BookMode? book) => TickerMode(
+            enabled: false,
+            child: name == 'voice'
+                ? VoiceInputScreen(
+                    book: book, initialExtraction: MultipleExtractedTransactions.fromJson(_heard([_item(100)])))
+                : ImageInputScreen(book: book, initialExtraction: ExtractedTransactionData.fromJson(_item(100))),
+          );
+      BookMode other(BookMode mode) => mode == BookMode.family ? BookMode.personal : BookMode.family;
+      Future<void> appGoesTo(WidgetTester tester, BookMode mode) async {
+        // What the app root does on a change (closing the pages) is not here.
+        await Provider.of<BookModeProvider>(tester.element(_addButton), listen: false).setMode(mode);
+        await tester.pumpAndSettle();
+      }
+
+      /// Types one, and checks that the form is in [book], then saves both.
+      Future<void> typeAndSave(WidgetTester tester, BookMode book, {Future<void> Function()? meanwhile}) async {
+        final toFamily = book == BookMode.family;
+        await tapOn(tester, _addButton);
+        await tapOn(tester, find.text(en.manualEntry));
+        void isIn() {
+          expect(
+              find.descendant(
+                  of: find.byKey(AddTransactionScreen.bookChipKey, skipOffstage: false),
+                  matching: find.text(en.addingToBook(toFamily ? 'Aung family' : en.bookPersonal), skipOffstage: false),
+                  skipOffstage: false),
+              findsOneWidget);
+          expect(find.byKey(ForWhomPicker.rowKey, skipOffstage: false), toFamily ? findsOneWidget : findsNothing);
+        }
+
+        isIn();
+        // The book is the page's.
+        await tester.ensureVisible(find.byKey(AddTransactionScreen.bookChipKey, skipOffstage: false));
+        await tester.tap(find.byKey(AddTransactionScreen.bookChipKey), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        isIn();
+        await typeEntry(tester, '700');
+        if (toFamily) {
+          await tapOn(tester, find.byKey(ForWhomPicker.rowKey));
+          await tapOn(tester, find.byKey(ForWhomPicker.memberKey('m2')));
+          await tapOn(tester, find.byKey(ForWhomPicker.doneKey));
+        }
+        await meanwhile?.call();
+        isIn();
+        await tapSave(tester);
+        await _save(tester);
+        expect(saves.single.headers['X-Book'], toFamily ? 'family' : null);
+        final sent = bodyOf(saves.single)['transactions'] as List;
+        expect([for (final e in sent) (e as Map)['amount']], [100.0, 700.0]);
+        for (final e in sent) {
+          expect(e, containsPair('account_id', toFamily ? familyWalletId : 'a1'));
+        }
+        expect((sent.last as Map)['for_whom'], toFamily ? ['m2'] : null);
+      }
+
+      testWidgets('what is typed starts in the currency of its book, not of the app\'s', (tester) async {
+        for (final (book, currency) in [(BookMode.family, 'USD'), (BookMode.personal, 'MMK')]) {
+          await openScreen(tester, opened(book), family: FakeFamily(currency: Currency.usd), mode: other(book));
+          await tapOn(tester, _addButton);
+          await tapOn(tester, find.text(en.manualEntry));
+          expect(find.textContaining('· $currency'), findsOneWidget);
+        }
+      });
+
+      for (final app in BookMode.values) {
+        testWidgets('opened for the ${other(app).name} book while the app shows the ${app.name} one', (tester) async {
+          await openScreen(tester, opened(other(app)), family: FakeFamily(), mode: app);
+          await typeAndSave(tester, other(app));
+        });
+
+        testWidgets('opened in the ${app.name} book of the app, which changes while something is typed',
+            (tester) async {
+          await openScreen(tester, opened(null), family: FakeFamily(), mode: app);
+          final books = Provider.of<BookModeProvider>(tester.element(_addButton), listen: false);
+          await typeAndSave(tester, app, meanwhile: () async {
+            await books.setMode(other(app));
+            await tester.pumpAndSettle();
+          });
+        });
+
+        testWidgets('opened for the ${app.name} book, and the app changes before something is typed', (tester) async {
+          for (final given in [null, app]) {
+            requests.clear();
+            await openScreen(tester, opened(given), family: FakeFamily(), mode: app);
+            await appGoesTo(tester, other(app));
+            await typeAndSave(tester, app);
+          }
+        });
+      }
     });
 
     testWidgets('$name: leaving asks once something was added', (tester) async {

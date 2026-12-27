@@ -89,6 +89,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     super.initState();
     final initial = widget.initialExtraction;
     if (initial != null) {
+      holdBook();
       entries.add(HeldEntry(initial));
       return;
     }
@@ -171,6 +172,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
       if (!mounted || !identical(_reading, reading)) return;
       setState(() {
         final entry = HeldEntry(data);
+        holdBook();
         final index = reading.replaces == null ? -1 : entries.indexOf(reading.replaces!);
         if (index >= 0) {
           _photos.remove(entries[index]);
