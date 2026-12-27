@@ -23,7 +23,6 @@ import '../../services/api_service.dart';
 import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
 import 'read_entries.dart';
-import 'voice_input_screen.dart' show voiceSelectedTotal;
 
 /// A photo that is being read, or could not be: for the entry it [replaces],
 /// or for another one.
@@ -58,8 +57,8 @@ class ImageInputScreen extends StatefulWidget {
   /// "Edit details": opens the entry form to correct what was read.
   static const Key editKey = ValueKey('receipt-edit');
 
-  /// In a list: another photo for entry [index]; and what drops a photo that
-  /// could not be read.
+  /// In a list: another photo for entry [index]; and what drops a photo that is
+  /// being read or could not be.
   static Key otherPhotoKey(int index) => ValueKey('receipt-other-photo-$index');
   static const Key dropPhotoKey = ValueKey('receipt-drop-photo');
 
@@ -70,6 +69,7 @@ class ImageInputScreen extends StatefulWidget {
 class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, EntriesSave, ReadEntries {
   final ImagePicker _imagePicker = ImagePicker();
   bool _isProcessing = false;
+  bool _isOpening = false; // The file of a photo is being read, a moment
 
   /// The photo that each of [entries] was read from; a typed one has none.
   final Map<HeldEntry, Uint8List> _photos = {};
@@ -113,17 +113,19 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     if (!mounted) return;
     setState(() {
       _isProcessing = true;
+      _isOpening = true;
       _error = null;
     });
     final Uint8List bytes;
     try {
       bytes = await image.readAsBytes();
     } catch (_) {
-      if (mounted) setState(() => _isProcessing = false);
+      if (mounted) setState(() => _isProcessing = _isOpening = false);
       rethrow;
     }
     if (!mounted) return;
     setState(() {
+      _isOpening = false;
       // Alone on the page it makes room at once; one of several stays until
       // there is something to put in its place.
       if (replaces != null && entries.length == 1) _remove(replaces);
@@ -197,6 +199,17 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
       await handlePlanLimitError(context, e);
     }
   }
+
+  /// Whether another photo is taking the place of [entry]; while its file is
+  /// being read, that may be any.
+  bool _isReplaced(HeldEntry entry) => _isOpening || identical(_reading?.replaces, entry);
+
+  /// Drops the photo that is being read or could not be; an answer that comes
+  /// later finds that it is not [_reading] any more. What was read before stays.
+  void _dropPhoto() => setState(() {
+        _reading = null;
+        _isProcessing = false;
+      });
 
   /// "Try again" after a failed reading: the same photo.
   void _retryImage() {
@@ -318,12 +331,11 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
           _thumbnail(reading.bytes, width: double.infinity, height: 96),
           if (_isProcessing) _buildScanningPlaceholder(localizations),
           if (error != null) _buildReadingError(localizations, error),
-          if (!_isProcessing)
-            TextButton(
-              key: ImageInputScreen.dropPhotoKey,
-              onPressed: isSaving ? null : () => setState(() => _reading = null),
-              child: Text(localizations.dialogCancel),
-            ),
+          TextButton(
+            key: ImageInputScreen.dropPhotoKey,
+            onPressed: isSaving || _isOpening ? null : _dropPhoto,
+            child: Text(localizations.dialogCancel),
+          ),
         ],
       ),
     );
@@ -360,7 +372,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
             index: index,
             entry: entry,
             isMarked: isMarked(entry),
-            busy: isSaving,
+            // Nor while its photo is being replaced: a correction would go with it.
+            busy: isSaving || _isReplaced(entry),
             isFamilyBook: toFamilyBook,
             walletOnly: walletOnly,
             onEdit: () => editEntry(entry),

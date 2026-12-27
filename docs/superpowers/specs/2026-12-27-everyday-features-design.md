@@ -107,6 +107,8 @@ receipt. Only the stub is used in tests: how well the real AI reads such screens
 
 ## 7. Several entries at once
 
+*Replaced on 2026-12-28: this separate page is gone; several entries are now added on the manual, voice and photo screens.*
+
 A screen "Add several entries", opened from where voice and photo are offered. On top, shared by all: spent or received, the
 date, the currency, the account (personal book). Below, one row per entry: amount, category, note. A new empty row is there as
 soon as the last one is used; rows can be removed; the number of entries and the total are shown. Save sends the used rows

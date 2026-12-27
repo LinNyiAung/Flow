@@ -31,11 +31,12 @@ class CategoryPick {
 
 /// Picks a category in a bottom sheet: the main ones, then the subs of the one
 /// tapped. Null when it was closed without picking. [chosen] is ticked;
-/// [loading] says that [categories] is empty because it is still being read.
+/// [loading] gives the list when it is still being read: until then the sheet
+/// shows [categories], or that it is loading when there are none.
 Future<CategoryPick?> showCategorySheet(
   BuildContext context, {
   required List<Category> categories,
-  bool loading = false,
+  Future<List<Category>>? loading,
   CategoryPick? chosen,
 }) {
   final localizations = AppLocalizations.of(context);
@@ -43,146 +44,152 @@ Future<CategoryPick?> showCategorySheet(
   return showAppBottomSheet<CategoryPick>(
     context: context,
     builder: (sheetContext) {
-      return StatefulBuilder(
-        builder: (context, setSheetState) {
-          final scheme = Theme.of(context).colorScheme;
-          final main = viewing;
-          return SizedBox(
-            height: MediaQuery.of(context).size.height * 0.7,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (main == null)
-                  // Large text on a small phone leaves room for the list.
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.25),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(localizations.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
-                          SizedBox(height: 4),
-                          Text(
-                            localizations.thenChooseSubCategoryHint,
-                            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  Row(
-                    children: [
-                      Tooltip(
-                        message: localizations.goBack,
-                        child: InkWell(
-                          onTap: () => setSheetState(() => viewing = null),
-                          borderRadius: BorderRadius.circular(18),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                            child: Icon(Icons.arrow_back_rounded, size: 20),
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: 12),
-                      Expanded(
+      return FutureBuilder<List<Category>>(
+        future: loading,
+        initialData: categories,
+        builder: (context, read) => StatefulBuilder(
+          builder: (context, setSheetState) {
+            final shown = read.data ?? categories;
+            final isLoading = read.connectionState == ConnectionState.waiting;
+            final scheme = Theme.of(context).colorScheme;
+            final main = viewing;
+            return SizedBox(
+              height: MediaQuery.of(context).size.height * 0.7,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (main == null)
+                    // Large text on a small phone leaves room for the list.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.25),
+                      child: SingleChildScrollView(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Text(localizations.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
+                            SizedBox(height: 4),
                             Text(
-                              categoryLabel(context, main.mainCategory, main.nameMy),
-                              style: Theme.of(context).textTheme.titleMedium,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              localizations.chooseSubCategoryTitle,
-                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                              localizations.thenChooseSubCategoryHint,
+                              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                SizedBox(height: 14),
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: main == null
-                        ? (categories.isEmpty
-                            ? Center(
-                                child: loading
-                                    ? CircularProgressIndicator()
-                                    : Text(localizations.noCategoriesLabel, style: TextStyle(color: scheme.onSurfaceVariant)),
-                              )
-                            : ListView.separated(
-                                itemCount: categories.length,
-                                separatorBuilder: (_, __) => Divider(height: 1, indent: 66),
-                                itemBuilder: (context, index) {
-                                  final cat = categories[index];
-                                  return ListTile(
-                                    leading: Container(
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: scheme.secondaryContainer,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: AppTheme.accentFor(sheetContext)),
-                                    ),
-                                    title: Text(
-                                      categoryLabel(context, cat.mainCategory, cat.nameMy),
-                                      style: TextStyle(fontWeight: FontWeight.w600),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    subtitle: Text(
-                                      localizations.subCategoriesCount(cat.subCategories.length),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                                    onTap: () => setSheetState(() => viewing = cat),
-                                  );
-                                },
-                              ))
-                        : ListView.separated(
-                            itemCount: main.subChoices.length,
-                            separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
-                            itemBuilder: (context, index) {
-                              final (name, id) = main.subChoices[index];
-                              final pick = CategoryPick(
-                                main: main.mainCategory,
-                                sub: name,
-                                id: id,
-                                mainMy: main.nameMy,
-                                subMy: main.subById(id)?.nameMy,
-                                icon: main.icon,
-                              );
-                              return ListTile(
-                                title: Text(
-                                  categoryLabel(context, name, pick.subMy),
-                                  style: TextStyle(fontWeight: FontWeight.w600),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                trailing: pick.isSame(chosen) ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext)) : null,
-                                onTap: () => Navigator.pop(sheetContext, pick),
-                              );
-                            },
+                    )
+                  else
+                    Row(
+                      children: [
+                        Tooltip(
+                          message: localizations.goBack,
+                          child: InkWell(
+                            onTap: () => setSheetState(() => viewing = null),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
+                              child: Icon(Icons.arrow_back_rounded, size: 20),
+                            ),
                           ),
+                        ),
+                        SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                categoryLabel(context, main.mainCategory, main.nameMy),
+                                style: Theme.of(context).textTheme.titleMedium,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                localizations.chooseSubCategoryTitle,
+                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  SizedBox(height: 14),
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).cardTheme.color,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: main == null
+                          ? (shown.isEmpty
+                              ? Center(
+                                  child: isLoading
+                                      ? CircularProgressIndicator()
+                                      : Text(localizations.noCategoriesLabel, style: TextStyle(color: scheme.onSurfaceVariant)),
+                                )
+                              : ListView.separated(
+                                  itemCount: shown.length,
+                                  separatorBuilder: (_, __) => Divider(height: 1, indent: 66),
+                                  itemBuilder: (context, index) {
+                                    final cat = shown[index];
+                                    return ListTile(
+                                      leading: Container(
+                                        width: 36,
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          color: scheme.secondaryContainer,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: AppTheme.accentFor(sheetContext)),
+                                      ),
+                                      title: Text(
+                                        categoryLabel(context, cat.mainCategory, cat.nameMy),
+                                        style: TextStyle(fontWeight: FontWeight.w600),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        localizations.subCategoriesCount(cat.subCategories.length),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                                      onTap: () => setSheetState(() => viewing = cat),
+                                    );
+                                  },
+                                ))
+                          : ListView.separated(
+                              itemCount: main.subChoices.length,
+                              separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
+                              itemBuilder: (context, index) {
+                                final (name, id) = main.subChoices[index];
+                                final pick = CategoryPick(
+                                  main: main.mainCategory,
+                                  sub: name,
+                                  id: id,
+                                  mainMy: main.nameMy,
+                                  subMy: main.subById(id)?.nameMy,
+                                  icon: main.icon,
+                                );
+                                return ListTile(
+                                  title: Text(
+                                    categoryLabel(context, name, pick.subMy),
+                                    style: TextStyle(fontWeight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  trailing: pick.isSame(chosen) ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext)) : null,
+                                  onTap: () => Navigator.pop(sheetContext, pick),
+                                );
+                              },
+                            ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          );
-        },
+                ],
+              ),
+            );
+          },
+        ),
       );
     },
   );

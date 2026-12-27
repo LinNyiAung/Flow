@@ -10,8 +10,8 @@ import 'package:provider/provider.dart';
 /// currency (its owner's default, so every member sees the same); otherwise,
 /// or while the family's currency isn't known, the person's own default.
 ///
-/// [book]: another book than the app's current one. [listen]: rebuild when the person, the mode or the family changes (as
-/// `Provider.of`).
+/// [book]: another book than the app's current one. [listen]: rebuild when the
+/// person, the mode or the family changes (as `Provider.of`).
 Currency bookCurrency(BuildContext context, {BookMode? book, bool listen = true}) {
   final own = Provider.of<AuthProvider>(context, listen: listen).defaultCurrency;
   final books = Provider.of<BookModeProvider?>(context, listen: listen);

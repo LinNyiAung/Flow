@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/family.dart';
@@ -323,9 +325,123 @@ void main() {
       expect(_inEntry(0, 'Ks1,005'), findsOneWidget);
       expect(_inEntry(0, 'Groceries'), findsOneWidget);
     });
+
+    for (final (how, leave) in [
+      ('put back', addToList),
+      (
+        'cleared',
+        (WidgetTester tester) async {
+          await tapOn(tester, find.byKey(AddTransactionScreen.clearKey));
+          await tapOn(tester, find.text(en.discard));
+        }
+      ),
+    ]) {
+      testWidgets('once it is $how, the next new one is again like those before it, not like the corrected one',
+          (tester) async {
+        await openScreen(tester, _screen);
+        await _addEntry(tester, '100');
+        await _addEntry(tester, '150');
+        await tapOn(tester, find.text(en.inflow));
+        await tapOn(tester, find.byType(CurrencyPill).at(1));
+        await tapOn(tester, find.byIcon(Icons.event_rounded));
+        await tapOn(tester, find.text(DateTime.now().day == 12 ? '13' : '12').last);
+        await tapOn(tester, find.text('OK'));
+        await press(tester, '5');
+        await chooseCategory(tester, 'Salary', 'Work');
+        await addToList(tester);
+
+        // Two are corrected, one after the other.
+        for (final amount in ['100', '150']) {
+          await openList(tester);
+          await tester.tap(_entry(0));
+          await tester.pumpAndSettle();
+          expect(amountShown(tester), amount);
+        }
+        await leave(tester);
+        await press(tester, '7');
+        await chooseCategory(tester, 'Salary', 'Work');
+        await tapSave(tester);
+        final sent = _sent();
+        final last = sent.singleWhere((e) => e['amount'] == 7.0);
+        final before = sent.singleWhere((e) => e['amount'] == 5.0);
+        expect(sent.singleWhere((e) => e['amount'] == 100.0)['type'], 'outflow');
+        expect(before['date'], isNot(sent.first['date']));
+        for (final kept in ['type', 'currency', 'date', 'account_id']) {
+          expect(last[kept], before[kept], reason: kept);
+        }
+        expect(last, containsPair('type', 'inflow'));
+        expect(last, containsPair('currency', 'usd'));
+      });
+    }
+
+    testWidgets('the account and for whom are again what they were', (tester) async {
+      await openScreen(tester, _screen);
+      await chooseAccount(tester, 'a2');
+      await _addEntry(tester, '100');
+      await chooseAccount(tester, 'a1');
+      await openList(tester);
+      await tester.tap(_entry(0));
+      await tester.pumpAndSettle();
+      await addToList(tester);
+      await typeEntry(tester, '200');
+      await tapSave(tester);
+      expect([for (final e in _sent()) e['account_id']], ['a2', 'a1']);
+
+      requests.clear();
+      await openScreen(tester, _screen, family: FakeFamily(), mode: BookMode.family);
+      await _addEntry(tester, '100');
+      await tapOn(tester, find.byKey(ForWhomPicker.rowKey));
+      await tapOn(tester, find.byKey(ForWhomPicker.memberKey('m2')));
+      await tapOn(tester, find.byKey(ForWhomPicker.doneKey));
+      await openList(tester);
+      await tester.tap(_entry(0));
+      await tester.pumpAndSettle();
+      await addToList(tester);
+      await typeEntry(tester, '200');
+      await tapSave(tester);
+      expect([for (final e in _sent()) e['for_whom']], [
+        [],
+        ['m2']
+      ]);
+    });
+
+    testWidgets('one that was in the list is cleared only after a question, a new one at once', (tester) async {
+      await openScreen(tester, _screen);
+      await _addEntry(tester, '100');
+      await _addEntry(tester, '200');
+      await press(tester, '7');
+      await tapOn(tester, find.byKey(AddTransactionScreen.clearKey));
+      expect(amountShown(tester), '0');
+
+      await openList(tester);
+      await tester.tap(_entry(0));
+      await tester.pumpAndSettle();
+      await tapOn(tester, find.byKey(AddTransactionScreen.clearKey));
+      expect(find.text(en.clearAddedAlert), findsOneWidget);
+      await tapOn(tester, find.text(en.keepEditing));
+      expect(amountShown(tester), '100');
+      await tapOn(tester, find.byKey(AddTransactionScreen.clearKey));
+      await tapOn(tester, find.text(en.discard));
+      expect(amountShown(tester), '0');
+      await tapSave(tester);
+      expect(bodyOf(_singles.single), containsPair('amount', 200.0));
+    });
   });
 
   group('saving', () {
+    testWidgets('accounts that can not be read are tried once, not once for each entry', (tester) async {
+      accountsFail = true;
+      await openScreen(tester, _screen);
+      for (final amount in ['100', '200', '300']) {
+        await _addEntry(tester, amount);
+      }
+      requests.clear();
+      await tapSave(tester);
+      expect(_sent(), hasLength(3));
+      final before = requests.takeWhile((r) => r.method != 'POST');
+      expect([for (final r in before) if (r.url.path == '/api/accounts') r], hasLength(1));
+    });
+
     testWidgets('the list and the form go in one request, each with its own type, day, currency and account',
         (tester) async {
       await openScreen(tester, _screen);
@@ -456,6 +572,38 @@ void main() {
       await chooseCategory(tester);
       expect(find.text('Lunch'), findsWidgets);
     });
+
+    for (final failedBefore in [false, true]) {
+      testWidgets(
+          'the category sheet opens while they are read, and fills${failedBefore ? '; also after a try that failed' : ''}',
+          (tester) async {
+        var fails = failedBefore;
+        final answer = Completer<List<Category>>();
+        await openScreen(
+          tester,
+          AddTransactionScreen(categoriesLoader: (_) => fails ? Future.error('down') : answer.future),
+        );
+        fails = false;
+        await tester.ensureVisible(find.byIcon(Icons.unfold_more_rounded));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.unfold_more_rounded));
+        await tester.pump();
+        final sheet = find.byType(BottomSheet);
+        expect(sheet, findsOneWidget, reason: 'at once: there is nothing to tap twice');
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.descendant(of: sheet, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+        answer.complete([
+          Category(mainCategory: 'Food', subCategories: ['Lunch'])
+        ]);
+        await tester.pumpAndSettle();
+        expect(sheet, findsOneWidget);
+        await tapOn(tester, find.widgetWithText(ListTile, 'Food'));
+        await tapOn(tester, find.widgetWithText(ListTile, 'Lunch'));
+        expect(sheet, findsNothing);
+        expect(find.byIcon(Icons.unfold_more_rounded), findsOneWidget);
+        expect(find.text(en.chooseCategoryFallback), findsNothing);
+      });
+    }
   });
 
   group('leaving', () {
@@ -518,6 +666,18 @@ void main() {
       await typeEntry(tester, '200');
       await tapSave(tester);
       expect([for (final e in _sent()) e['account_id']], [familyWalletId, familyWalletId]);
+    });
+
+    testWidgets('it is still said while the one with that account is in the form', (tester) async {
+      await openFamily(tester);
+      await chooseAccount(tester, 'a1');
+      await _addEntry(tester, '100');
+      await _addEntry(tester, '200');
+      await openList(tester);
+      await tester.tap(_entry(0));
+      await tester.pumpAndSettle();
+      expect(amountShown(tester), '100');
+      expect(find.text(en.severalFromWallet('Cash')), findsOneWidget);
     });
 
     testWidgets('one alone in the list can be paid from the own account that was picked', (tester) async {

@@ -9,9 +9,11 @@ import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/save_guard.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 /// The most entries that are saved at once.
@@ -48,6 +50,28 @@ String? ownAccountPicked(AccountProvider? accounts, Iterable<HeldEntry> entries)
   }
   return null;
 }
+
+/// The "Selected total" line: inflows minus outflows of the entries in
+/// [selected]. A move is not spending or income, so it never counts.
+///
+/// In one currency it's the app's money format ("-Ks5,700", "+$15.50").
+/// Mixed currencies can't share a symbol, so it's the plain number
+/// ("+15.50"), with no sign once it rounds to zero ("0.00", not "-0.00").
+String voiceSelectedTotal(List<ExtractedTransactionData> selected) {
+  selected = [for (final t in selected) if (!t.isMove) t];
+  double total = 0;
+  for (final t in selected) {
+    total += t.type == TransactionType.inflow ? t.amount : -t.amount;
+  }
+  final currencies = selected.map((t) => t.currency).toSet();
+  if (currencies.length == 1) return formatMoney(total, currencies.first, showPlus: true);
+
+  final number = _mixedTotalFormat.format(total.abs());
+  if (number == _mixedTotalFormat.format(0)) return number;
+  return '${total < 0 ? '-' : '+'}$number';
+}
+
+final _mixedTotalFormat = NumberFormat('#,##0.00', 'en_US');
 
 /// The save of the pages that hold one entry or several (the new entry form,
 /// voice, photo): all or none, each stored once. Entries can be added,
@@ -125,7 +149,13 @@ mixin EntriesSave<T extends StatefulWidget> on State<T>, SaveGuard<T> {
     final typed = _asTyped(entries, book, recurrence);
 
     final sending = <ExtractedTransactionData>[];
-    for (final entry in entries.where((e) => !e.data.isMove)) {
+    final toSend = entries.where((e) => !e.data.isMove);
+    // Once for all: each try can take long when the server doesn't answer.
+    if (toSend.isNotEmpty && accounts != null && !accounts.loaded) {
+      await accounts.load();
+      if (!mounted) return false;
+    }
+    for (final entry in toSend) {
       final data = entry.data;
       // Asks for an account first where there is none in the currency. Several
       // for the family only from its wallet: a batch makes no family payments.
@@ -136,6 +166,7 @@ mixin EntriesSave<T extends StatefulWidget> on State<T>, SaveGuard<T> {
         selectedId: data.accountId,
         isIncome: data.type == TransactionType.inflow,
         walletOnly: !alone,
+        loads: false,
       );
       if (!account.proceed || !mounted) return false;
       sending.add(data.copyWith(accountId: account.id));

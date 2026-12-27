@@ -494,14 +494,17 @@ class ReadEntryCard extends StatelessWidget {
                 // The account it is paid from / received into.
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
-                  child: AccountPickerField(
-                    currency: t.currency,
-                    isFamilyBook: isFamilyBook,
-                    selectedId: t.accountId,
-                    isIncome: isInflow,
-                    walletOnly: walletOnly,
-                    onChanged: onAccount,
-                    label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
+                  child: IgnorePointer(
+                    ignoring: busy,
+                    child: AccountPickerField(
+                      currency: t.currency,
+                      isFamilyBook: isFamilyBook,
+                      selectedId: t.accountId,
+                      isIncome: isInflow,
+                      walletOnly: walletOnly,
+                      onChanged: onAccount,
+                      label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
+                    ),
                   ),
                 ),
                 // Chosen in the form (family book): who it was for.

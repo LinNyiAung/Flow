@@ -1539,6 +1539,7 @@ class AppLocalizations {
       // Several entries at once, and splitting one
       'addAnotherEntry': 'Add another entry',
       'clearEntry': 'Clear this entry',
+      'clearAddedAlert': 'This entry was already in your list. If you clear it, it is not saved.',
       'finishEntryFirst': 'First finish or clear the entry in the form. {problem}',
       'startOver': 'Start over',
       'severalFull': 'You can add up to {n} entries at once.',
@@ -3052,6 +3053,7 @@ class AppLocalizations {
       // Several entries at once, and splitting one
       'addAnotherEntry': 'နောက်ထပ် စာရင်းတစ်ခု ထည့်ရန်', // needs native review
       'clearEntry': 'ဤစာရင်းကို ရှင်းလင်းရန်', // needs native review
+      'clearAddedAlert': 'ဤစာရင်းကို ထည့်ပြီးသား ဖြစ်ပါသည်။ ရှင်းလင်းပါက ၎င်းကို သိမ်းမည် မဟုတ်ပါ။', // needs native review
       'finishEntryFirst': 'ဖြည့်လက်စ စာရင်းကို အရင် ပြီးအောင်ဖြည့်ပါ သို့မဟုတ် ရှင်းလင်းပါ။ {problem}', // needs native review
       'startOver': 'အစမှ ပြန်စရန်', // needs native review
       'severalFull': 'တစ်ကြိမ်လျှင် စာရင်း {n} ခုအထိ ထည့်နိုင်ပါသည်။', // needs native review
@@ -4736,6 +4738,7 @@ class AppLocalizations {
   // Several entries at once, and splitting one
   String get addAnotherEntry => translate('addAnotherEntry');
   String get clearEntry => translate('clearEntry');
+  String get clearAddedAlert => translate('clearAddedAlert');
   String finishEntryFirst(String problem) => translate('finishEntryFirst').replaceAll('{problem}', problem);
   String get startOver => translate('startOver');
   String severalFull(int n) => translate('severalFull').replaceAll('{n}', '$n');

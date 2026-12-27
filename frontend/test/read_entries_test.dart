@@ -76,9 +76,13 @@ Widget _scan([Map<String, dynamic>? item]) => TickerMode(
       child: ImageInputScreen(initialExtraction: ExtractedTransactionData.fromJson(item ?? _item(100))),
     );
 
+/// What was asked of the recorder, and the answers that are kept waiting.
+final List<String> _recorder = [];
+final Map<String, Completer<void>> _recorderWaits = {};
+
 /// Lets the system read a file, outside the test's own clock.
 Future<void> _load(WidgetTester tester) async {
-  for (var i = 0; i < 10; i++) {
+  for (var i = 0; i < 20; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -153,6 +157,8 @@ void main() {
     startServer();
     startSaveOnceServer();
     _readings.clear();
+    _recorder.clear();
+    _recorderWaits.clear();
     final server = ApiService.httpClientOverride!;
     ApiService.httpClientOverride = MockClient((request) async {
       final answers = _readings[request.url.path.split('/').last];
@@ -175,11 +181,11 @@ void main() {
       'plugins.flutter.io/path_provider': (method) =>
           method == 'getApplicationSupportDirectory' ? Completer<Object?>().future : Directory.systemTemp.path,
       'flutter.baseflow.com/permissions/methods': (method) => method == 'requestPermissions' ? <int, int>{} : null,
-      'com.llfbandit.record/messages': (method) => switch (method) {
-            'hasPermission' => true,
-            'stop' => file,
-            _ => null,
-          },
+      'com.llfbandit.record/messages': (method) async {
+        _recorder.add(method);
+        await _recorderWaits[method]?.future;
+        return switch (method) { 'hasPermission' => true, 'stop' => file, _ => null };
+      },
     };
     for (final MapEntry(key: name, value: answer) in channels.entries) {
       final channel = MethodChannel(name);
@@ -281,6 +287,43 @@ void main() {
       expect(_canSave(tester), isTrue);
       expect(find.byIcon(Icons.stop_rounded), findsNothing);
       expect([for (final r in requests) if (r.url.path.endsWith(_transcribe)) r], isEmpty);
+    });
+
+    for (final (step, isMade) in [('hasPermission', false), ('start', true), ('stop', true)]) {
+      testWidgets('cancelled while the recorder is busy with "$step": dropped, not read, and another can be made',
+          (tester) async {
+        await openScreen(tester, _voice([_item(100)]));
+        await _openRecorder(tester);
+        if (step == 'stop') await tapOn(tester, find.byIcon(Icons.mic_rounded));
+        final wait = _recorderWaits[step] = Completer();
+        await tapOn(tester, find.byIcon(step == 'stop' ? Icons.stop_rounded : Icons.mic_rounded));
+        expect(_recorder.last, step);
+        expect(_canSave(tester), isFalse);
+        await tapOn(tester, find.byKey(VoiceInputScreen.cancelRecordingKey));
+        expect(_canSave(tester), isTrue);
+        wait.complete();
+        await _load(tester);
+        expect(_recorder.contains('start'), isMade);
+        expect(_recorder.sublist(_recorder.indexOf(step) + 1), ['cancel', 'dispose']);
+        expect(find.byIcon(Icons.stop_rounded), findsNothing);
+        expect([for (final r in requests) if (r.url.path.endsWith(_transcribe)) r], isEmpty);
+
+        _willHear('tea', [_item(300)]);
+        await _recordAnother(tester);
+        expect(_on(1, find.text('Ks300')), findsOneWidget);
+      });
+    }
+
+    testWidgets('a second tap while the microphone starts does not start it twice', (tester) async {
+      await openScreen(tester, _voice([_item(100)]));
+      await _openRecorder(tester);
+      final wait = _recorderWaits['hasPermission'] = Completer();
+      await tapOn(tester, find.byIcon(Icons.mic_rounded));
+      await tapOn(tester, find.byIcon(Icons.mic_rounded));
+      wait.complete();
+      await tester.pumpAndSettle();
+      expect(_recorder.where((m) => m == 'start'), hasLength(1));
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
     });
 
     testWidgets('a typed one is added, ticked; a move goes along with them', (tester) async {
@@ -436,6 +479,57 @@ void main() {
       expect(_on(1, find.text('Ks500')), findsOneWidget);
       expect(_on(2, find.text('Ks700')), findsOneWidget);
       expect(_card(3), findsNothing);
+    });
+
+    testWidgets('one that is being read can be cancelled; its late answer is ignored', (tester) async {
+      await openScreen(tester, _scan());
+      for (final late in [() => jsonAnswer(_item(300)), _limit]) {
+        final answer = Completer<http.Response>();
+        _willRead(() => answer.future);
+        await _addPhoto(tester);
+        expect(_canSave(tester), isFalse);
+        await tapOn(tester, find.byKey(ImageInputScreen.dropPhotoKey));
+        expect(_canSave(tester), isTrue);
+        expect(_addButton, findsOneWidget);
+        answer.complete(late());
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.text('Ks300'), findsNothing);
+      }
+      await _save(tester);
+      expect(bodyOf(_singles.single), containsPair('amount', 100.0));
+    });
+
+    testWidgets('an entry whose photo is being replaced can not be corrected meanwhile, the others can',
+        (tester) async {
+      bool isBusy(int index) => tester
+          .widget<ReadEntryCard>(find.ancestor(of: _card(index), matching: find.byType(ReadEntryCard)))
+          .busy;
+      await openScreen(tester, _scan());
+      _willRead(() => jsonAnswer(_item(300)));
+      await _addPhoto(tester);
+      final answer = Completer<http.Response>();
+      _willRead(() => answer.future);
+      await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+      await _pickPhoto(tester);
+      expect(isBusy(1), isTrue);
+      expect(isBusy(0), isFalse);
+      expect(tester.widget<IconButton>(_tick(1)).onPressed, isNull);
+      await tester.ensureVisible(_on(1, find.byType(AccountPickerField)));
+      await tester.pumpAndSettle();
+      await tester.tap(_on(1, find.byType(AccountPickerField)), warnIfMissed: false);
+      await tester.tap(_on(1, find.text('Ks300')), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(AddTransactionScreen), findsNothing);
+
+      // Cancelled: it is as it was, and can be corrected again.
+      await tapOn(tester, find.byKey(ImageInputScreen.dropPhotoKey));
+      answer.complete(jsonAnswer(_item(500)));
+      await tester.pumpAndSettle();
+      expect(_on(1, find.text('Ks300')), findsOneWidget);
+      expect(isBusy(1), isFalse);
     });
 
     testWidgets('family: several only from the wallet, and it says that the own account is not used', (tester) async {

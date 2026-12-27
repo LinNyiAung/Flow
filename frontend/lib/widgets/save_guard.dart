@@ -75,7 +75,6 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// [FormGuard].
   void noteMaybeStored() => setState(() => _maybeStored = true);
 
-  bool get mayBeStored => _maybeStored;
   Object? get leaveResult => _maybeStored ? maybeStoredResult : null;
 
   /// For a form that stays open with what is in it although the server says
@@ -237,14 +236,15 @@ class _TouchShieldState extends State<_TouchShield> {
       );
 }
 
-/// "Discard changes?" (Keep editing / Discard): true to discard.
-Future<bool> confirmDiscardChanges(BuildContext context) async {
+/// "Discard changes?" (Keep editing / Discard): true to discard. [message] in
+/// place of the common text.
+Future<bool> confirmDiscardChanges(BuildContext context, {String? message}) async {
   final l = AppLocalizations.of(context);
   final discard = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(l.discardChanges, style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: Text(l.discardChangesAlert),
+      content: Text(message ?? l.discardChangesAlert),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),

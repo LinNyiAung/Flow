@@ -1,10 +1,8 @@
-import 'package:frontend/utils/money.dart';
 import 'dart:typed_data';
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/models/family.dart';
-import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/providers/account_provider.dart';
@@ -25,29 +23,6 @@ import 'read_entries.dart';
 import 'voice_extraction.dart';
 import 'voice_move_card.dart';
 import 'voice_retry_hint.dart';
-import 'package:intl/intl.dart';
-
-/// The "Selected total" line: inflows minus outflows of the entries in
-/// [selected]. A move is not spending or income, so it never counts.
-///
-/// In one currency it's the app's money format ("-Ks5,700", "+$15.50").
-/// Mixed currencies can't share a symbol, so it's the plain number
-/// ("+15.50"), with no sign once it rounds to zero ("0.00", not "-0.00").
-String voiceSelectedTotal(List<ExtractedTransactionData> selected) {
-  selected = [for (final t in selected) if (!t.isMove) t];
-  double total = 0;
-  for (final t in selected) {
-    total += t.type == TransactionType.inflow ? t.amount : -t.amount;
-  }
-  final currencies = selected.map((t) => t.currency).toSet();
-  if (currencies.length == 1) return formatMoney(total, currencies.first, showPlus: true);
-
-  final number = _mixedTotalFormat.format(total.abs());
-  if (number == _mixedTotalFormat.format(0)) return number;
-  return '${total < 0 ? '-' : '+'}$number';
-}
-
-final _mixedTotalFormat = NumberFormat('#,##0.00', 'en_US');
 
 /// The AI's confidence an item needs to start ticked; below it the person ticks it after checking it.
 const double minPreselectedConfidence = 0.5;
@@ -97,8 +72,13 @@ class VoiceInputScreen extends StatefulWidget {
 
 class _VoiceInputScreenState extends State<VoiceInputScreen>
     with TickerProviderStateMixin, SaveGuard, EntriesSave, ReadEntries {
-  final AudioRecorder _audioRecorder = AudioRecorder();
+
+  /// The recorder of the recording that is being made, from the tap on the
+  /// microphone on. Each has its own: one that was cancelled while the
+  /// microphone was starting or stopping finds that it is not wanted any more.
+  AudioRecorder? _recorder;
   bool _isRecording = false;
+  bool _isStopping = false;
   bool _isProcessing = false;
 
   /// What was said in the recording that is being read.
@@ -138,7 +118,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   BookMode? get givenBook => widget.book;
 
   /// The recorder is in use: what is on the page isn't all there is yet.
-  bool get _isBusy => _isRecording || _isProcessing;
+  bool get _isBusy => _recorder != null || _isProcessing;
 
   @override
   void initState() {
@@ -191,15 +171,37 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     await Permission.microphone.request();
   }
 
+  bool _isWanted(AudioRecorder recorder) => mounted && identical(_recorder, recorder);
+
+  /// Lets go of the recorder, and drops what it has recorded or is starting to.
+  void _dropRecorder() {
+    final recorder = _recorder;
+    _recorder = null;
+    _isRecording = false;
+    _isStopping = false;
+    if (recorder == null) return;
+    // They wait for the start or stop that is under way.
+    recorder
+        .cancel()
+        .catchError((Object e) => debugPrint('Error cancelling the recording: $e'))
+        .whenComplete(recorder.dispose)
+        .catchError((Object e) => debugPrint('Error closing the recorder: $e'));
+  }
+
   Future<void> _startRecording() async {
+    if (_recorder != null) return; // the microphone is starting
     final localizations = AppLocalizations.of(context);
+    final recorder = AudioRecorder();
+    setState(() => _recorder = recorder);
     try {
-      if (await _audioRecorder.hasPermission()) {
+      final allowed = await recorder.hasPermission();
+      if (!_isWanted(recorder)) return;
+      if (allowed) {
         final AudioEncoder encoder;
         final String path;
         if (PlatformInfo.isWeb) {
           // Records in the browser; stop() returns a blob URL.
-          encoder = await _audioRecorder.isEncoderSupported(AudioEncoder.wav)
+          encoder = await recorder.isEncoderSupported(AudioEncoder.wav)
               ? AudioEncoder.wav
               : AudioEncoder.opus;
           path = '';
@@ -212,7 +214,8 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           _recordingFilename = 'recording.wav';
         }
 
-        await _audioRecorder.start(
+        if (!_isWanted(recorder)) return;
+        await recorder.start(
           RecordConfig(
             encoder: encoder,
             sampleRate: 16000,
@@ -220,7 +223,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           ),
           path: path,
         );
-        if (!mounted) return;
+        if (!_isWanted(recorder)) return;
 
         setState(() {
           _isRecording = true;
@@ -229,18 +232,21 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           _extraction = null;
           _unheard = null;
         });
-      } else if (PlatformInfo.isWeb) {
-        // The browser said no (blocked or dismissed): say so instead of
-        // leaving the button looking dead.
-        if (!mounted) return;
+      } else {
         setState(() {
-          _error = localizations.microphoneAccessDenied;
-          _unheard = null;
+          _dropRecorder();
+          // The browser said no (blocked or dismissed): say so instead of
+          // leaving the button looking dead.
+          if (PlatformInfo.isWeb) {
+            _error = localizations.microphoneAccessDenied;
+            _unheard = null;
+          }
         });
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!_isWanted(recorder)) return;
       setState(() {
+        _dropRecorder();
         _error = '${localizations.errorStartRecording} ${e.toString()}';
         _unheard = null;
       });
@@ -248,28 +254,23 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   }
 
   Future<void> _stopRecording() async {
+    final recorder = _recorder;
+    if (recorder == null || _isStopping) return;
+    _isStopping = true;
     final localizations = AppLocalizations.of(context);
     try {
-      final path = await _audioRecorder.stop();
-      if (!mounted) return;
-
-      setState(() {
-        _isRecording = false;
-        _isProcessing = path != null;
-      });
-
-      if (path != null) {
-        // XFile reads both an Android file path and a web blob URL.
-        final bytes = await XFile(path).readAsBytes();
-        if (!mounted) return;
-        await _transcribe((bytes: bytes, filename: _recordingFilename));
-      }
+      final path = await recorder.stop();
+      if (!_isWanted(recorder)) return;
+      // XFile reads both an Android file path and a web blob URL.
+      final bytes = path == null ? null : await XFile(path).readAsBytes();
+      if (!_isWanted(recorder)) return;
+      setState(_dropRecorder);
+      if (bytes != null) await _transcribe((bytes: bytes, filename: _recordingFilename));
     } catch (e) {
-      if (!mounted) return;
+      if (!_isWanted(recorder)) return;
       setState(() {
+        _dropRecorder();
         _error = '${localizations.errorStopRecording} ${e.toString()}';
-        _isRecording = false;
-        _isProcessing = false;
       });
     }
   }
@@ -396,17 +397,9 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
   }
 
   /// Closes it again; what is being recorded, or could not be read, is dropped.
-  Future<void> _closeRecorder() async {
-    if (_isRecording) {
-      try {
-        await _audioRecorder.cancel();
-      } catch (e) {
-        debugPrint('Error cancelling the recording: $e');
-      }
-      if (!mounted) return;
-    }
+  void _closeRecorder() {
     setState(() {
-      _isRecording = false;
+      _dropRecorder();
       _addsRecording = false;
       _transcribedText = null;
       _extraction = null;
@@ -468,13 +461,13 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       isChanged = false;
       saveError = null;
     });
-    await _closeRecorder();
+    _closeRecorder();
   }
 
   @override
   void dispose() {
     _pulseController.dispose();
-    _audioRecorder.dispose();
+    _dropRecorder();
     super.dispose();
   }
 

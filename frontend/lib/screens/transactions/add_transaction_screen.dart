@@ -148,6 +148,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   List<Category> _categories = []; // List to hold fetched categories
   TransactionType? _categoriesType; // The type they are for
   bool _isLoadingCategories = false;
+  Future<void> _categoriesLoad = Future.value(); // The last one that was started
   int _categoryRequest = 0; // An older answer must not replace a newer one
   DateTime _selectedDate = DateTime.now(); // Default date is today
 
@@ -185,6 +186,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// The entries that "Add another entry" took from the form. They are saved
   /// with the one in it, and may differ in everything but the book.
   final List<HeldEntry> _added = [];
+
+  /// The type, day, currency, account and for whom that stood in the form when
+  /// an entry was taken back from [_added] to correct it: the next new one goes
+  /// on with these, not with those of the corrected one. Null: none was.
+  ({TransactionType type, DateTime date, Currency currency, String? accountId, List<String> forWhom})? _before;
 
   /// What the entry in the form was when it was last sent, or taken back from
   /// [_added] to correct it; null: a new one.
@@ -260,8 +266,15 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   /// picked.
   bool get _categoriesFit => _categoriesType == _selectedType;
 
-  /// Loads the categories of the selected type; false when that failed.
-  Future<bool> _loadCategories() async {
+  /// Loads the categories of the selected type.
+  Future<void> _loadCategories() => _categoriesLoad = _readCategories();
+
+  /// Also when those of the other type are still on their way.
+  void _loadCategoriesThatFit() {
+    if (!_categoriesFit || _isLoadingCategories) _loadCategories();
+  }
+
+  Future<void> _readCategories() async {
     final request = ++_categoryRequest;
     final type = _selectedType;
     setState(() {
@@ -270,7 +283,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
     try {
       final categories = await (widget.categoriesLoader ?? ApiService.getCategories)(type);
-      if (!mounted || request != _categoryRequest) return false;
+      if (!mounted || request != _categoryRequest) return;
       setState(() {
         _categories = categories;
         _categoriesType = type;
@@ -283,15 +296,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           if (mounted) _revealFirstKeypadRow();
         });
       }
-      return true;
     } catch (e) {
       debugPrint("Error loading categories: $e");
-      if (!mounted || request != _categoryRequest) return false;
+      if (!mounted || request != _categoryRequest) return;
       setState(() {
         _isLoadingCategories = false;
         if (!_categoriesFit) _categories = const [];
       });
-      return false;
     }
   }
 
@@ -492,8 +503,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
   }
 
   /// Empties the form for the next entry: type, date, currency, account and
-  /// for whom stay.
+  /// for whom stay, or are again what they were before an entry was corrected.
   void _clearForm() {
+    if (_before case final before?) {
+      _selectedType = before.type;
+      _selectedDate = before.date;
+      _selectedCurrency = before.currency;
+      _accountId = before.accountId;
+      _forWhom = before.forWhom;
+      _before = null;
+    }
     _inForm = null;
     _amountText = '';
     _selectedMainCategory = null;
@@ -517,6 +536,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _added.add(_takeFromForm());
       _clearForm();
     });
+    _loadCategoriesThatFit();
+  }
+
+  /// "Clear this entry"; asks first when it was one of [_added].
+  Future<void> _clearEntry() async {
+    if (_before != null) {
+      final message = AppLocalizations.of(context).clearAddedAlert;
+      if (!await confirmDiscardChanges(context, message: message) || !mounted) return;
+    }
+    setState(_clearForm);
+    _loadCategoriesThatFit();
   }
 
   /// Takes [entry] back into the form. What is in the form takes its place, or
@@ -533,6 +563,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
         _added.removeAt(index);
       }
       _clearForm();
+      _before = (
+        type: _selectedType,
+        date: _selectedDate,
+        currency: _selectedCurrency,
+        accountId: _accountId,
+        forWhom: _forWhom,
+      );
       final data = entry.data;
       _inForm = entry;
       _selectedType = data.type;
@@ -546,8 +583,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _forWhom = data.forWhom ?? const [];
       _accountId = data.accountId;
     });
-    // Also when the other type's are still on their way.
-    if (!_categoriesFit || _isLoadingCategories) _loadCategories();
+    _loadCategoriesThatFit();
     return null;
   }
 
@@ -765,12 +801,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
 
   Future<void> _openCategorySheet() async {
     // Not read at the first try.
-    if (!_categoriesFit && !_isLoadingCategories) await _loadCategories();
-    if (!mounted) return;
+    if (!_categoriesFit && !_isLoadingCategories) _loadCategories();
+    List<Category> fitting() => _categoriesFit ? _categories : const [];
     final pick = await showCategorySheet(
       context,
-      categories: _categoriesFit ? _categories : const [],
-      loading: _isLoadingCategories,
+      categories: fitting(),
+      loading: _isLoadingCategories ? _categoriesLoad.then((_) => fitting()) : null,
       chosen: _chosenCategory(),
     );
     if (pick == null || !mounted) return;
@@ -1138,7 +1174,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     AppLocalizations localizations,
     ColorScheme scheme,
   ) {
-    final notUsed = _entryInFamilyBook() && _added.isNotEmpty ? ownAccountPicked(_accountsOrNull(), _added) : null;
+    // Also of the one that is being corrected.
+    final corrected = _before == null ? null : _inForm;
+    final beside = [..._added, if (corrected != null) corrected];
+    final notUsed = _entryInFamilyBook() && _added.isNotEmpty ? ownAccountPicked(_accountsOrNull(), beside) : null;
     return [
               if (notUsed != null)
                 Padding(padding: const EdgeInsets.only(bottom: 10), child: WalletOnlyNote(account: notUsed)),
@@ -1413,7 +1452,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                 const SizedBox(height: 12),
                 TextButton.icon(
                   key: AddTransactionScreen.clearKey,
-                  onPressed: _formIsUsed ? () => setState(_clearForm) : null,
+                  onPressed: _formIsUsed ? _clearEntry : null,
                   icon: const Icon(Icons.backspace_outlined),
                   label: Text(localizations.clearEntry, textAlign: TextAlign.center),
                 ),
