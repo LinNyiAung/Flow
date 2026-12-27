@@ -127,7 +127,8 @@ class AccountPickerField extends StatefulWidget {
   /// account" first and goes on with the new one; [AccountSaveChoice.proceed]
   /// is false when that was dismissed. While the accounts can't be read it is
   /// [selectedId], which the page shows once they are; none: the server picks,
-  /// as without an [AccountProvider].
+  /// as without an [AccountProvider]. [loads] false: whoever saves several
+  /// entries has tried to read them already.
   static Future<AccountSaveChoice> idForSave(
     BuildContext context, {
     required Currency currency,
@@ -135,10 +136,11 @@ class AccountPickerField extends StatefulWidget {
     String? selectedId,
     bool isIncome = false,
     bool walletOnly = false,
+    bool loads = true,
   }) async {
     final provider = Provider.of<AccountProvider?>(context, listen: false);
     if (provider == null) return const AccountSaveChoice(proceed: true);
-    if (!provider.loaded) await provider.load();
+    if (loads && !provider.loaded) await provider.load();
     if (!provider.loaded) {
       final id = _walletOnly(isFamilyBook, isIncome, walletOnly) ? familyWalletId : selectedId;
       return AccountSaveChoice(proceed: true, id: id);

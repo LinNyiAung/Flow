@@ -12,21 +12,31 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
-import 'package:frontend/widgets/amount_entry_dialog.dart';
-import 'package:frontend/widgets/app_bottom_sheet.dart';
-import 'package:frontend/widgets/app_list_row.dart';
+import 'package:frontend/widgets/entries_save.dart';
 import 'package:frontend/widgets/plan_limit_sheet.dart';
 import 'package:frontend/widgets/plan_usage_line.dart';
 import 'package:frontend/widgets/save_guard.dart';
-import 'package:frontend/widgets/status_pill.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../services/api_service.dart';
-import '../../providers/transaction_provider.dart';
 import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
-import 'add_transaction_screen.dart';
+import 'read_entries.dart';
+
+/// A photo that is being read, or could not be: for the entry it [replaces],
+/// or for another one.
+class _Reading {
+  _Reading(this.image, this.bytes, {this.replaces});
+
+  final XFile image;
+  final Uint8List bytes;
+  final HeldEntry? replaces;
+
+  /// Why it could not be read; null while it is being read, and after a plan
+  /// limit (a sheet explained that).
+  String? error;
+}
 
 class ImageInputScreen extends StatefulWidget {
   const ImageInputScreen({super.key, this.book, this.initialExtraction, this.initialPhoto});
@@ -47,23 +57,42 @@ class ImageInputScreen extends StatefulWidget {
   /// "Edit details": opens the entry form to correct what was read.
   static const Key editKey = ValueKey('receipt-edit');
 
+  /// In a list: another photo for entry [index]; and what drops a photo that is
+  /// being read or could not be.
+  static Key otherPhotoKey(int index) => ValueKey('receipt-other-photo-$index');
+  static const Key dropPhotoKey = ValueKey('receipt-drop-photo');
+
   @override
   _ImageInputScreenState createState() => _ImageInputScreenState();
 }
 
-class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
+class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, EntriesSave, ReadEntries {
   final ImagePicker _imagePicker = ImagePicker();
-  XFile? _selectedImage;
-  Uint8List? _imageBytes;
   bool _isProcessing = false;
-  ExtractedTransactionData? _extractedData;
+  bool _isOpening = false; // The file of a photo is being read, a moment
+
+  /// The photo that each of [entries] was read from; a typed one has none.
+  final Map<HeldEntry, Uint8List> _photos = {};
+
+  /// What was read before it stays while another photo is read, and when that
+  /// fails.
+  _Reading? _reading;
+
+  /// The camera or the gallery gave no photo.
   String? _error;
+
+  @override
+  BookMode? get givenBook => widget.book;
 
   @override
   void initState() {
     super.initState();
-    _extractedData = widget.initialExtraction;
-    if (_extractedData != null) return;
+    final initial = widget.initialExtraction;
+    if (initial != null) {
+      holdBook();
+      entries.add(HeldEntry(initial));
+      return;
+    }
     final photo = widget.initialPhoto;
     if (photo != null) {
       _readPhoto(photo);
@@ -79,259 +108,140 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     await Permission.photos.request();
   }
 
-  Future<void> _readPhoto(XFile image) async {
+  /// Reads [image] for the entry it [replaces], or for another one.
+  Future<void> _readPhoto(XFile image, {HeldEntry? replaces}) async {
     if (!mounted) return;
-    // From here on the photo before this one can't be read again.
-    _extractionId++;
     setState(() {
       _isProcessing = true;
+      _isOpening = true;
       _error = null;
     });
     final Uint8List bytes;
     try {
       bytes = await image.readAsBytes();
     } catch (_) {
-      if (mounted) setState(() => _isProcessing = false);
+      if (mounted) setState(() => _isProcessing = _isOpening = false);
       rethrow;
     }
     if (!mounted) return;
     setState(() {
-      _selectedImage = image;
-      _imageBytes = bytes;
-      _error = null;
-      _extractedData = null;
+      _isOpening = false;
+      // Alone on the page it makes room at once; one of several stays until
+      // there is something to put in its place.
+      if (replaces != null && entries.length == 1) _remove(replaces);
+      _reading = _Reading(image, bytes, replaces: replaces);
     });
     await _processImage();
   }
 
-  Future<void> _pickImageFromCamera() async {
+  void _remove(HeldEntry entry) {
+    entries.remove(entry);
+    _photos.remove(entry);
+    if (entries.isEmpty) isChanged = false;
+  }
+
+  Future<void> _pickImage(ImageSource source, {HeldEntry? replaces}) async {
     final localizations = AppLocalizations.of(context);
     try {
-      final XFile? image = await _imagePicker.pickImage(
-        source: ImageSource.camera,
-        imageQuality: 85,
-      );
-      if (image != null) await _readPhoto(image);
+      final XFile? image = await _imagePicker.pickImage(source: source, imageQuality: 85);
+      if (image != null) await _readPhoto(image, replaces: replaces);
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '${localizations.errorCaptureImage} ${e.toString()}';
+        final problem =
+            source == ImageSource.camera ? localizations.errorCaptureImage : localizations.errorPickImage;
+        _error = '$problem ${e.toString()}';
       });
     }
   }
 
-  Future<void> _pickImageFromGallery() async {
-    final localizations = AppLocalizations.of(context);
-    try {
-      final XFile? image = await _imagePicker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 85,
-      );
-      if (image != null) await _readPhoto(image);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '${localizations.errorPickImage} ${e.toString()}';
-      });
-    }
-  }
-
-  /// Bumped per extraction; a result for an older image (or arriving after
-  /// the screen was closed) is ignored.
-  int _extractionId = 0;
-
+  /// Reads the photo of [_reading], also again after it failed.
   Future<void> _processImage() async {
-    final image = _selectedImage;
-    final bytes = _imageBytes;
-    if (image == null || bytes == null) return;
-    final requestId = ++_extractionId;
-
+    final reading = _reading;
+    if (reading == null) return;
     setState(() {
       _isProcessing = true;
       _error = null;
+      reading.error = null;
     });
 
     try {
       // Can take up to 90 s.
-      final extractedData = await ApiService.extractTransactionFromImage(
-        bytes,
-        filename: image.name,
+      final data = await ApiService.extractTransactionFromImage(
+        reading.bytes,
+        filename: reading.image.name,
       );
-      if (!mounted || requestId != _extractionId) return;
-      renewSaveKey();
+      if (!mounted || !identical(_reading, reading)) return;
       setState(() {
-        _extractedData = extractedData;
+        final entry = HeldEntry(data);
+        holdBook();
+        final index = reading.replaces == null ? -1 : entries.indexOf(reading.replaces!);
+        if (index >= 0) {
+          _photos.remove(entries[index]);
+          entries.removeAt(index);
+        }
+        noteNewReading();
+        if (entries.isNotEmpty) isChanged = true;
+        entries.insert(index >= 0 ? index : entries.length, entry);
+        _photos[entry] = reading.bytes;
+        _reading = null;
         _isProcessing = false;
       });
     } catch (e) {
-      if (!mounted || requestId != _extractionId) return;
+      if (!mounted || !identical(_reading, reading)) return;
+      final limited = e is PlanLimitException;
       setState(() {
-        // A plan limit is explained by the sheet below, not by the error box.
-        _error = e is PlanLimitException
-            ? null
-            : e.toString().replaceAll('Exception: ', '');
+        // A plan limit is explained by the sheet below, not by an error box.
+        reading.error = limited ? null : e.toString().replaceAll('Exception: ', '');
+        if (limited && entries.isNotEmpty) _reading = null;
         _isProcessing = false;
       });
       await handlePlanLimitError(context, e);
     }
   }
 
+  /// Whether another photo is taking the place of [entry]; while its file is
+  /// being read, that may be any.
+  bool _isReplaced(HeldEntry entry) => _isOpening || identical(_reading?.replaces, entry);
+
+  /// Drops the photo that is being read or could not be; an answer that comes
+  /// later finds that it is not [_reading] any more. What was read before stays.
+  void _dropPhoto() => setState(() {
+        _reading = null;
+        _isProcessing = false;
+      });
+
   /// "Try again" after a failed reading: the same photo.
   void _retryImage() {
     if (!_isProcessing) _processImage();
   }
 
-  /// Enter or correct the extracted amount (required when the AI couldn't
-  /// read one — the backend rejects amount <= 0).
-  Future<void> _enterAmount() async {
-    final data = _extractedData;
-    if (data == null) return;
-    final amount = await showAmountEntryDialog(
-      context,
-      currency: data.currency,
-      initialAmount: data.amount,
-    );
-    if (amount == null || !mounted || !identical(_extractedData, data)) return;
-    setState(() => _extractedData = data.copyWith(amount: amount));
-  }
-
-  /// Correct the receipt in the full entry form (type, category, date,
-  /// currency, note, amount, for whom). Its Save brings the corrected entry
-  /// back; closing it changes nothing. Only this screen's Save creates it.
-  Future<void> _editDetails() async {
-    final data = _extractedData;
-    if (data == null || isSaving) return;
-    final edited = await Navigator.push<ExtractedTransactionData>(
-      context,
-      MaterialPageRoute(builder: (_) => AddTransactionScreen(draft: data, draftBook: widget.book)),
-    );
-    if (edited == null || !mounted || !identical(_extractedData, data)) return;
-    setState(() {
-      _extractedData = edited;
-      _error = null;
-    });
-  }
-
-  /// The receipt goes to the family's book (a wallet to pay from).
-  bool get _toFamilyBook =>
-      (widget.book ?? ApiService.bookMode) == BookMode.family &&
-      Provider.of<FamilyProvider?>(context, listen: false) != null;
-
-  Future<void> _saveTransaction() async {
-    if (_extractedData == null) return;
-    if (_extractedData!.needsAmount) {
-      setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
-      return;
-    }
-
-    setState(() => _error = null);
-
-    final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-    final accounts = Provider.of<AccountProvider?>(context, listen: false);
-    var data = _extractedData!;
-
-    // The account read from the receipt or picked, else the default (a
-    // currency with no account asks for one first).
-    final account = await AccountPickerField.idForSave(
-      context,
-      currency: data.currency,
-      isFamilyBook: _toFamilyBook,
-      selectedId: data.accountId,
-      isIncome: data.type == TransactionType.inflow,
-    );
-    if (!mounted || !account.proceed) return;
-    // Stays the choice, so that trying again names the same account.
-    data = data.copyWith(accountId: account.id ?? data.accountId);
-    setState(() => _extractedData = data);
-
-    final success = await transactionProvider.createTransaction(
-      type: data.type,
-      mainCategory: data.mainCategory,
-      subCategory: data.subCategory,
-      categoryId: data.categoryId,
-      date: data.date,
-      description: data.description,
-      amount: data.amount,
-      currency: data.currency, // Use detected currency from AI
-      // Chosen in the entry form (family book); null is not sent.
-      forWhom: data.forWhom,
-      context: context,
-      // New entry's flipped book; the provider sends it only when it differs
-      // from the current book, and then leaves the current list alone.
-      bookOverride: widget.book,
-      accountId: account.id,
-      saveKey: saveKey,
-    );
-
-    if (!mounted) return;
-    if (success) {
-      accounts?.load(); // the balances moved
-      closeForm(true);
-    } else if (transactionProvider.writeErrorCode == ApiService.alreadySavedCode) {
-      accounts?.load();
-      closeAlreadySaved(true);
-    } else {
-      if (transactionProvider.writeOutcomeUnknown) noteMaybeStored();
-      final localizations = AppLocalizations.of(context);
-      setState(() => _error = transactionProvider.writeError ?? localizations.failedToSaveTransactionFallback);
-    }
-  }
-
-  void _showImageSourceDialog() {
+  /// The ways to add a photo, for the entry it [replaces] or for another one.
+  List<AddChoice> _photoChoices({HeldEntry? replaces}) {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
+    return [
+      (
+        icon: Icons.photo_camera_rounded,
+        title: localizations.cameraListTileTitle,
+        subtitle: localizations.cameraListTileSubtitle,
+        onTap: () => _pickImage(ImageSource.camera, replaces: replaces),
+      ),
+      (
+        icon: Icons.photo_library_rounded,
+        title: localizations.galleryListTileTitle,
+        subtitle: localizations.galleryListTileSubtitle,
+        onTap: () => _pickImage(ImageSource.gallery, replaces: replaces),
+      ),
+    ];
+  }
+
+  void _showImageSourceDialog({HeldEntry? replaces}) {
     // Not while saving, nor while an extraction is running.
     if (isSaving || _isProcessing) return;
-
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        // Scrolls: with large text it is higher than a small phone.
-        return SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(localizations.addAReceiptTitle, style: Theme.of(context).textTheme.titleLarge),
-              SizedBox(height: 16),
-              Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardTheme.color,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: const Color(0x14101815), blurRadius: 3, offset: Offset(0, 1))],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    AppListRow(
-                      icon: Icons.photo_camera_rounded,
-                      iconBg: scheme.secondaryContainer,
-                      title: localizations.cameraListTileTitle,
-                      subtitle: localizations.cameraListTileSubtitle,
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        _pickImageFromCamera();
-                      },
-                    ),
-                    Divider(height: 1, indent: 70),
-                    AppListRow(
-                      icon: Icons.photo_library_rounded,
-                      iconBg: scheme.secondaryContainer,
-                      title: localizations.galleryListTileTitle,
-                      subtitle: localizations.galleryListTileSubtitle,
-                      subtitleLines: 2,
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        _pickImageFromGallery();
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    showAddChoices(
+      context,
+      title: AppLocalizations.of(context).addAReceiptTitle,
+      choices: _photoChoices(replaces: replaces),
     );
   }
 
@@ -342,10 +252,13 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     final entryLocked =
         context.watch<PlanProvider>().isLocked(PlanFeature.entry);
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
+    final only = entries.length == 1 ? entries.single : null;
+    // What is above the only entry: its photo, or the one that is being read.
+    final photo = entries.isEmpty ? _reading?.bytes : _photos[only];
 
     return FormGuard(
       saving: isSaving,
+      hasChanges: isChanged || (entries.isNotEmpty && _reading != null),
       leaveResult: leaveResult,
       child: Scaffold(
       appBar: AppBar(
@@ -361,48 +274,23 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
           child: Column(
             children: [
-              if (entryLocked) _buildLockedUpsell(localizations),
+              if (entryLocked && entries.isEmpty) _buildLockedUpsell(localizations),
 
-              if (!entryLocked) ...[
+              if (!entryLocked || entries.isNotEmpty) ...[
                 const PlanUsageLine(feature: PlanFeature.entry),
-                if (_imageBytes == null) _buildEmptyCapture(localizations),
-                if (_imageBytes != null) _buildImagePreview(localizations),
-
-                if (_isProcessing) _buildScanningPlaceholder(localizations),
-
-                if (_extractedData != null) _buildExtractedResult(localizations),
+                if (entries.length < 2) ...[
+                  if (photo == null) _buildEmptyCapture(localizations),
+                  if (photo != null) _buildImagePreview(localizations, photo, only),
+                  if (entries.isEmpty && _isProcessing) _buildScanningPlaceholder(localizations),
+                  if (only != null) _buildExtractedResult(localizations, only),
+                ] else
+                  _buildList(localizations),
               ],
 
-              if (_error != null)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  margin: const EdgeInsets.only(top: 20),
-                  decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.error_outline_rounded, color: scheme.error),
-                          SizedBox(width: 12),
-                          Expanded(child: Text(_error!, style: TextStyle(color: scheme.onErrorContainer))),
-                        ],
-                      ),
-                      // The photo above was not read: send the same one again
-                      // (the server counts only a reading that worked).
-                      if (_imageBytes != null && _extractedData == null && !_isProcessing) ...[
-                        SizedBox(height: 8),
-                        FilledButton.icon(
-                          key: const ValueKey('receipt-retry'),
-                          onPressed: _retryImage,
-                          icon: Icon(Icons.refresh_rounded),
-                          label: Text(localizations.tryAgain),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+              if (entries.isEmpty && !_isProcessing && _reading?.error != null)
+                _buildReadingError(localizations, _reading!.error!),
+              if (_error != null) ReadErrorBox(_error!),
+              if (saveError != null && entries.isNotEmpty) ReadErrorBox(saveError!),
             ],
           ),
         ),
@@ -410,6 +298,129 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       ),
     );
   }
+
+  /// The photo was not read: send the same one again (the server counts only a
+  /// reading that worked).
+  Widget _buildReadingError(AppLocalizations localizations, String error) => ReadErrorBox(
+        error,
+        children: [
+          SizedBox(height: 8),
+          FilledButton.icon(
+            key: const ValueKey('receipt-retry'),
+            onPressed: _retryImage,
+            icon: Icon(Icons.refresh_rounded),
+            label: Text(localizations.tryAgain),
+          ),
+        ],
+      );
+
+  /// "Add another entry" under what was read; the photo for it, while that is
+  /// being read or could not be.
+  Widget _buildAddAnother(AppLocalizations localizations) {
+    final reading = _reading;
+    if (reading == null) {
+      return AddAnotherButton(onPressed: isSaving || _isProcessing ? null : () => addAnother(_photoChoices()));
+    }
+    final error = _isProcessing ? null : reading.error;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        children: [
+          _thumbnail(reading.bytes, width: double.infinity, height: 96),
+          if (_isProcessing) _buildScanningPlaceholder(localizations),
+          if (error != null) _buildReadingError(localizations, error),
+          TextButton(
+            key: ImageInputScreen.dropPhotoKey,
+            onPressed: isSaving || _isOpening ? null : _dropPhoto,
+            child: Text(localizations.dialogCancel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _thumbnail(Uint8List bytes, {required double width, required double height}) => ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.memory(bytes, width: width, height: height, fit: BoxFit.cover),
+      );
+
+  /// Two entries or more: cards with a tick, saved together.
+  Widget _buildList(AppLocalizations localizations) {
+    final missingAmount = ticked.any((entry) => entry.data.needsAmount);
+    // Several for the family only from its wallet: a batch makes no family
+    // payments. One alone still can be paid from an own account.
+    final walletOnly = ticked.length > 1;
+    final notUsed =
+        toFamilyBook && walletOnly ? ownAccountPicked(Provider.of<AccountProvider?>(context), ticked) : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(height: 16),
+        Text(localizations.entriesCount(entries.length), style: Theme.of(context).textTheme.titleMedium),
+        SizedBox(height: 6),
+        Text(
+          localizations.tapEntryToCorrectHint,
+          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+        SizedBox(height: 10),
+        if (notUsed != null)
+          Padding(padding: const EdgeInsets.only(bottom: 10), child: WalletOnlyNote(account: notUsed)),
+        for (final (index, entry) in entries.indexed)
+          ReadEntryCard(
+            index: index,
+            entry: entry,
+            isMarked: isMarked(entry),
+            // Nor while its photo is being replaced: a correction would go with it.
+            busy: isSaving || _isReplaced(entry),
+            isFamilyBook: toFamilyBook,
+            walletOnly: walletOnly,
+            onEdit: () => editEntry(entry),
+            onAmount: () => enterAmount(entry),
+            onTick: () => tickEntry(entry),
+            onAccount: (id) => changeEntry(entry, (e) => e.copyWith(accountId: id)),
+            footer: _photos[entry] == null ? null : _photoRow(localizations, index, entry),
+          ),
+        _buildAddAnother(localizations),
+        SizedBox(height: 10),
+        SelectedTotalBar(voiceSelectedTotal([for (final entry in ticked) entry.data])),
+        SizedBox(height: 16),
+        if (missingAmount) SaveBlockedText(localizations.amountNeededBeforeSaving),
+        if (isOverfull) SaveBlockedText(localizations.severalFull(maxEntriesAtOnce)),
+        _saveButton(localizations, off: ticked.isEmpty || missingAmount || isOverfull),
+      ],
+    );
+  }
+
+  /// The photo that [entry] was read from, with "Use a different photo".
+  Widget _photoRow(AppLocalizations localizations, int index, HeldEntry entry) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Row(
+          children: [
+            _thumbnail(_photos[entry]!, width: 44, height: 44),
+            SizedBox(width: 8),
+            Flexible(
+              child: TextButton(
+                key: ImageInputScreen.otherPhotoKey(index),
+                onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: entry),
+                child: Text(localizations.useDifferentPhotoButton),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _saveButton(AppLocalizations localizations, {required bool off}) => SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          // Not while a photo is being read: it belongs to what is saved.
+          onPressed: (isSaving || _isProcessing || off) ? null : () => guardSave(saveTicked),
+          child: showsSpinner
+              ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : Text(localizations.saveTransactionButton),
+        ),
+      );
 
   Widget _buildLockedUpsell(AppLocalizations localizations) {
     final scheme = Theme.of(context).colorScheme;
@@ -501,17 +512,17 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     );
   }
 
-  Widget _buildImagePreview(AppLocalizations localizations) {
+  Widget _buildImagePreview(AppLocalizations localizations, Uint8List photo, HeldEntry? entry) {
     return Column(
       children: [
         SizedBox(height: 16),
         ClipRRect(
           borderRadius: BorderRadius.circular(20),
-          child: Image.memory(_imageBytes!, width: double.infinity, height: 220, fit: BoxFit.cover),
+          child: Image.memory(photo, width: double.infinity, height: 220, fit: BoxFit.cover),
         ),
         SizedBox(height: 14),
         OutlinedButton.icon(
-          onPressed: (isSaving || _isProcessing) ? null : _showImageSourceDialog,
+          onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: entry),
           icon: Icon(Icons.refresh_rounded),
           label: Text(localizations.chooseDifferentImageButton),
         ),
@@ -544,9 +555,9 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     );
   }
 
-  Widget _buildExtractedResult(AppLocalizations localizations) {
+  Widget _buildExtractedResult(AppLocalizations localizations, HeldEntry entry) {
     final scheme = Theme.of(context).colorScheme;
-    final data = _extractedData!;
+    final data = entry.data;
     final isInflow = data.type == TransactionType.inflow;
     final amountColor = isInflow ? AppTheme.accentFor(context) : scheme.error;
 
@@ -562,21 +573,18 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (isMarked(entry)) const SentBeforeNote(),
           Row(
             children: [
               Expanded(child: Text(localizations.extractedTransactionTitle, style: Theme.of(context).textTheme.titleMedium)),
-              StatusPill(
-                label: '${(data.confidence * 100).toStringAsFixed(0)}%',
-                background: _confidenceBg(context, data.confidence),
-                foreground: _confidenceInk(context, data.confidence),
-              ),
+              ConfidencePill(data.confidence),
             ],
           ),
           SizedBox(height: 12),
           // Tap to enter / correct the amount. When the AI couldn't read
           // it (amount 0), it must be entered before saving.
           InkWell(
-            onTap: isSaving ? null : _enterAmount,
+            onTap: isSaving ? null : () => enterAmount(entry),
             borderRadius: BorderRadius.circular(10),
             child: data.needsAmount
                 ? Container(
@@ -633,17 +641,17 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
           const SizedBox(height: 4),
           AccountPickerField(
             currency: data.currency,
-            isFamilyBook: _toFamilyBook,
+            isFamilyBook: toFamilyBook,
             selectedId: data.accountId,
             isIncome: isInflow,
-            onChanged: (id) => setState(() => _extractedData = data.copyWith(accountId: id)),
+            onChanged: (id) => changeEntry(entry, (e) => e.copyWith(accountId: id)),
             label: isInflow ? localizations.accountReceivedInto : localizations.accountPaidFrom,
           ),
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(
               key: ImageInputScreen.editKey,
-              onPressed: (isSaving || _isProcessing) ? null : _editDetails,
+              onPressed: (isSaving || _isProcessing) ? null : () => editEntry(entry),
               icon: Icon(Icons.edit_note_rounded),
               label: Text(localizations.editDetailsButton),
             ),
@@ -673,26 +681,14 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
               ),
             ),
           ],
-          SizedBox(height: 20),
-          if (data.needsAmount) ...[
-            Text(
-              localizations.amountNeededBeforeSaving,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
-            ),
-            SizedBox(height: 8),
-          ],
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: (isSaving || data.needsAmount) ? null : () => guardSave(_saveTransaction),
-              child: showsSpinner
-                  ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : Text(localizations.saveTransactionButton),
-            ),
-          ),
+          SizedBox(height: 14),
+          _buildAddAnother(localizations),
+          SizedBox(height: 16),
+          if (data.needsAmount) SaveBlockedText(localizations.amountNeededBeforeSaving),
+          _saveButton(localizations, off: data.needsAmount || !entry.isOn),
           SizedBox(height: 8),
           TextButton(
-            onPressed: (isSaving || _isProcessing) ? null : _showImageSourceDialog,
+            onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: entry),
             child: Text(localizations.useDifferentPhotoButton),
           ),
         ],
@@ -726,20 +722,6 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
         ],
       ),
     );
-  }
-
-  Color _confidenceBg(BuildContext context, double confidence) {
-    final scheme = Theme.of(context).colorScheme;
-    if (confidence >= 0.8) return scheme.primaryContainer;
-    if (confidence >= 0.5) return scheme.tertiaryContainer;
-    return scheme.errorContainer;
-  }
-
-  Color _confidenceInk(BuildContext context, double confidence) {
-    final scheme = Theme.of(context).colorScheme;
-    if (confidence >= 0.8) return AppTheme.accentFor(context);
-    if (confidence >= 0.5) return scheme.tertiary;
-    return scheme.error;
   }
 }
 

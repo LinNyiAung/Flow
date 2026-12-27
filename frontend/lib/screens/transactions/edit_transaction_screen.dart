@@ -98,6 +98,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   String? _selectedCategoryId;
   List<Category> _categories = []; // List to hold fetched categories
   bool _isLoadingCategories = false;
+  Future<void> _categoriesLoad = Future.value(); // The last one that was started
   late DateTime _selectedDate; // Will be initialized with the transaction's date
 
   late Currency _selectedCurrency;
@@ -183,7 +184,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   }
 
   // Load categories from the API based on the selected transaction type
-  Future<void> _loadCategories() async {
+  Future<void> _loadCategories() => _categoriesLoad = _readCategories();
+
+  Future<void> _readCategories() async {
     final requestId = ++_categoryRequestId;
     setState(() {
       _isLoadingCategories = true; // Show loading indicator
@@ -458,8 +461,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   Future<void> _openCategorySheet() async {
     final pick = await showCategorySheet(
       context,
-      categories: _categories,
-      loading: _isLoadingCategories,
+      // Not those of the other type meanwhile.
+      categories: _isLoadingCategories ? const [] : _categories,
+      loading: _isLoadingCategories ? _categoriesLoad.then((_) => _categories) : null,
       chosen: _chosenCategory(),
     );
     if (pick == null || !mounted) return;

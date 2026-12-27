@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
-import 'package:frontend/screens/transactions/voice_input_screen.dart';
+import 'package:frontend/widgets/entries_save.dart';
 
 ExtractedTransactionData _e(TransactionType type, double amount, Currency currency) => ExtractedTransactionData(
       type: type,
