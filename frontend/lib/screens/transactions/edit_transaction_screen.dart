@@ -621,7 +621,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final isInflow = _selectedType == TransactionType.inflow;
-    final typeInk = isInflow ? scheme.primary : scheme.error;
+    final typeInk = isInflow ? AppTheme.accentFor(context) : scheme.error;
 
     final familyBook = _inFamilyBook();
     final family = Provider.of<FamilyProvider?>(context);

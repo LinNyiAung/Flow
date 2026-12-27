@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../providers/app_version_provider.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 
 /// Shown as a full-screen block when `force_update = true`.
 /// The user cannot dismiss this screen — they must tap the download button.
@@ -108,7 +109,7 @@ class _ForceUpdateScreenState extends State<ForceUpdateScreen> {
                       color: scheme.primaryContainer,
                       borderRadius: BorderRadius.circular(28),
                     ),
-                    child: Icon(Icons.system_update_rounded, size: 48, color: scheme.primary),
+                    child: Icon(Icons.system_update_rounded, size: 48, color: AppTheme.accentFor(context)),
                   ),
                   const SizedBox(height: 24),
 
@@ -192,7 +193,7 @@ class _ForceUpdateScreenState extends State<ForceUpdateScreen> {
                         const SizedBox(width: 8),
                         Text(
                           latestVersion,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: scheme.primary),
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.accentFor(context)),
                         ),
                       ],
                     ),

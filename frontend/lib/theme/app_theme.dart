@@ -136,6 +136,10 @@ class AppTheme {
     fontFeatures: fontFeatures,
   ).copyWith(fontFamilyFallback: myanmarFallback);
 
+  /// A chip's label: white on the green fill once chosen, [ink] before.
+  static Color _chipInk(Color ink) =>
+      WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : ink);
+
   /// Amounts only — keeps digits in vertical columns.
   static TextStyle money(
     double size, {
@@ -286,7 +290,7 @@ class AppTheme {
         backgroundColor: surface,
         selectedColor: jade,
         side: const BorderSide(color: outline),
-        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: ink),
+        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: _chipInk(ink)),
         secondarySelectedColor: jade,
         showCheckmark: false,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -447,7 +451,7 @@ class AppTheme {
         selectedColor: darkPrimary,
         secondarySelectedColor: darkPrimary,
         side: const BorderSide(color: darkOutline),
-        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: darkInk),
+        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: _chipInk(darkInk)),
       ),
       inputDecorationTheme: base.inputDecorationTheme.copyWith(
         fillColor: darkCard,
@@ -461,8 +465,32 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: darkPrimary, width: 1.5),
+          borderSide: const BorderSide(color: darkAccent, width: 1.5),
         ),
+        // Only the focused label; every other state keeps Material's colour.
+        floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+          (s) => s.contains(WidgetState.focused) && !s.contains(WidgetState.error)
+              ? const TextStyle(color: darkAccent)
+              : const TextStyle(),
+        ),
+      ),
+      // Material draws all of these in `primary` too, a button fill in dark.
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: darkAccent,
+        selectionHandleColor: darkAccent,
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) && !s.contains(WidgetState.disabled) ? darkAccent : null,
+        ),
+      ),
+      expansionTileTheme: const ExpansionTileThemeData(iconColor: darkAccent),
+      // Today's number and ring; the chosen day stays white on the button fill.
+      datePickerTheme: DatePickerThemeData(
+        todayForegroundColor: WidgetStateProperty.resolveWith((s) {
+          if (s.contains(WidgetState.selected)) return Colors.white;
+          return s.contains(WidgetState.disabled) ? darkAccent.withValues(alpha: 0.38) : darkAccent;
+        }),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: darkAccent,
@@ -488,6 +516,7 @@ class AppTheme {
         contentTextStyle: darkText.bodyMedium,
       ),
       listTileTheme: const ListTileThemeData(
+        selectedColor: darkAccent,
         iconColor: darkInkMuted,
         textColor: darkInk,
       ),

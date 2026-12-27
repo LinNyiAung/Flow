@@ -170,9 +170,12 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
 
     if (saved) {
       accounts?.load(); // the balances moved
-      messenger.showSnackBar(
-        SnackBar(content: Text(l.savedTransactions(parts.length))),
-      );
+      // A new entry: whoever opened its form says that it was added.
+      if (id != null) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(l.savedTransactions(parts.length))),
+        );
+      }
       closeForm(true);
     } else if (provider.writeErrorCode == ApiService.alreadySavedCode) {
       accounts?.load();

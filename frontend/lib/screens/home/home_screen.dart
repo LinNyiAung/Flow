@@ -287,6 +287,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
         // RefreshIndicator allows pull-to-refresh functionality
         child: RefreshIndicator(
           onRefresh: _pullToRefresh,
+          color: AppTheme.accentFor(context),
           child: CustomScrollView(
             // Use CustomScrollView for flexible layouts with slivers
             slivers: [
@@ -393,13 +394,13 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                           style: TextStyle(
                             fontSize: responsive.fs13,
                             fontWeight: FontWeight.w600,
-                            color: scheme.primary,
+                            color: AppTheme.accentFor(context),
                           ),
                         ),
                         Icon(
                           Icons.chevron_right_rounded,
                           size: responsive.icon18,
-                          color: scheme.primary,
+                          color: AppTheme.accentFor(context),
                         ),
                       ],
                     ),
@@ -682,7 +683,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
           label: AppLocalizations.of(context).inflow,
           loading: loading,
           value: figure(balance?.totalInflow),
-          iconColor: scheme.primary,
+          iconColor: AppTheme.accentFor(context),
         ),
         StatTile(
           icon: Icons.arrow_downward_rounded,
@@ -745,13 +746,13 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     style: TextStyle(
                       fontSize: responsive.fs13,
                       fontWeight: FontWeight.w600,
-                      color: scheme.primary,
+                      color: AppTheme.accentFor(context),
                     ),
                   ),
                   Icon(
                     Icons.chevron_right_rounded,
                     size: responsive.icon18,
-                    color: scheme.primary,
+                    color: AppTheme.accentFor(context),
                   ),
                 ],
               ),
@@ -777,7 +778,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     final localizations = AppLocalizations.of(context);
     final over = budget.percentageUsed > 100;
     final tint = over ? scheme.errorContainer : scheme.secondaryContainer;
-    final ink = over ? scheme.error : scheme.primary;
+    final ink = over ? scheme.error : AppTheme.accentFor(context);
     final daysRemaining = budget.daysLeftOn(DateTime.now());
 
     return Row(
@@ -889,13 +890,13 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                     style: TextStyle(
                       fontSize: responsive.fs13,
                       fontWeight: FontWeight.w600,
-                      color: scheme.primary,
+                      color: AppTheme.accentFor(context),
                     ),
                   ),
                   Icon(
                     Icons.chevron_right_rounded,
                     size: responsive.icon18,
-                    color: scheme.primary,
+                    color: AppTheme.accentFor(context),
                   ),
                 ],
               ),
@@ -918,9 +919,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     ResponsiveHelper responsive,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    // Reads too dark against the tinted circle in dark mode, so this mirrors
-    // goals_screen.dart's own _accentColor helper rather than plain primary.
-    final accent = Theme.of(context).brightness == Brightness.dark ? scheme.secondary : scheme.primary;
+    final accent = AppTheme.accentFor(context);
 
     final IconData goalIcon;
     switch (goal.goalType) {
@@ -1296,10 +1295,10 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     final scheme = Theme.of(context).colorScheme;
     final isInflow = transaction.type == TransactionType.inflow;
     final tint = isInflow ? scheme.primaryContainer : scheme.errorContainer;
-    final ink = isInflow ? scheme.primary : scheme.error;
+    final ink = isInflow ? AppTheme.accentFor(context) : scheme.error;
     // Per the component spec: outflow amounts stay neutral onSurface, only
     // inflow is coloured — the icon tint above still signals direction.
-    final moneyColor = isInflow ? scheme.primary : scheme.onSurface;
+    final moneyColor = isInflow ? AppTheme.accentFor(context) : scheme.onSurface;
     // A move leg: the move icon and "From → To", never its category; in the
     // family book, who moved the money. An entry: its category, and the account
     // it is on (Personal) or "Paid by (name)" (Family).
@@ -1366,7 +1365,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                         Icon(
                           Icons.repeat_rounded,
                           size: responsive.icon16,
-                          color: scheme.primary,
+                          color: AppTheme.accentFor(context),
                         ),
                         SizedBox(width: 4),
                         Flexible(
@@ -1374,7 +1373,7 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                             localizations.partOfRepeat,
                             style: TextStyle(
                               fontSize: responsive.fs11,
-                              color: scheme.primary,
+                              color: AppTheme.accentFor(context),
                               fontWeight: FontWeight.w500,
                             ),
                             maxLines: 1,
@@ -1664,14 +1663,14 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
                               Icon(
                                 Icons.arrow_upward_rounded,
                                 size: responsive.icon16,
-                                color: scheme.primary,
+                                color: AppTheme.accentFor(context),
                               ),
                               SizedBox(width: 4),
                               Text(
                                 formatMoney(balance.totalInflow, currency),
                                 style: TextStyle(
                                   fontSize: responsive.fs13,
-                                  color: scheme.primary,
+                                  color: AppTheme.accentFor(context),
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),

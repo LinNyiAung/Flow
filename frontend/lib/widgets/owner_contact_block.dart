@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/contact_details.dart';
 
 /// "Contact us directly": the owner's email (tap: opens the email app), Viber
@@ -169,7 +170,7 @@ class _ContactLine extends StatelessWidget {
           mainAxisAlignment:
               centered ? MainAxisAlignment.center : MainAxisAlignment.start,
           children: [
-            Icon(icon, size: 18, color: scheme.primary),
+            Icon(icon, size: 18, color: AppTheme.accentFor(context)),
             const SizedBox(width: 8),
             Text(
               '$label: ',
@@ -181,9 +182,9 @@ class _ContactLine extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: scheme.primary,
+                  color: AppTheme.accentFor(context),
                   decoration: TextDecoration.underline,
-                  decorationColor: scheme.primary,
+                  decorationColor: AppTheme.accentFor(context),
                 ),
               ),
             ),

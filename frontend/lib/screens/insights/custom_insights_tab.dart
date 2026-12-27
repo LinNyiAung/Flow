@@ -8,6 +8,7 @@ import 'package:frontend/providers/custom_insight_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/insights/custom_insight_form.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/custom_insight_text.dart';
 import 'package:frontend/widgets/book_switch.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
@@ -64,6 +65,7 @@ class _CustomInsightsTabState extends State<CustomInsightsTab> {
 
     return RefreshIndicator(
       onRefresh: _refresh,
+      color: AppTheme.accentFor(context),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 130),

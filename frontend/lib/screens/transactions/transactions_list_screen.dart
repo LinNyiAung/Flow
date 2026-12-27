@@ -519,7 +519,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _refreshData,
-                color: scheme.primary,
+                color: AppTheme.accentFor(context),
                 child: _isLoading
                     ? Center(child: CircularProgressIndicator(semanticsLabel: localizations.loadingFigures))
                     : transactions.isEmpty
@@ -558,7 +558,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                                         SizedBox(
                                           width: 24,
                                           height: 24,
-                                          child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.accentFor(context)),
                                         ),
                                         SizedBox(height: 12),
                                         Text(
@@ -716,7 +716,6 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
 
   void _pickTypeFilter() {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final options = <TransactionType?>[null, TransactionType.inflow, TransactionType.outflow];
 
     showAppBottomSheet<void>(
@@ -736,7 +735,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                 TransactionType.outflow => localizations.outflow,
               }),
               trailing: _selectedFilterType == type
-                  ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                  ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext))
                   : null,
               onTap: () {
                 setState(() => _selectedFilterType = type);
@@ -788,7 +787,6 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
 
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final options = <Currency?>[null, ...CurrencyDirectory.all];
 
     showAppBottomSheet<void>(
@@ -808,7 +806,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     : '${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}',
               ),
               trailing: _selectedCurrency == currency
-                  ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                  ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext))
                   : null,
               onTap: () {
                 setState(() => _selectedCurrency = currency);
@@ -1021,11 +1019,11 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final isInflow = transaction.type == TransactionType.inflow;
-    final amountColor = isInflow ? scheme.primary : scheme.error;
+    final amountColor = isInflow ? AppTheme.accentFor(context) : scheme.error;
     // Per the component spec: outflow amounts stay neutral onSurface, only
     // inflow is coloured — colouring both halves makes every row read like
     // an alert. The icon tint above still signals direction.
-    final moneyColor = isInflow ? scheme.primary : scheme.onSurface;
+    final moneyColor = isInflow ? AppTheme.accentFor(context) : scheme.onSurface;
 
     // A move leg: the move icon and "From → To", never its category; in the
     // family book, who moved the money.

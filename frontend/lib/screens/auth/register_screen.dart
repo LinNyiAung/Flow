@@ -329,7 +329,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                   children: [
                     TextSpan(text: localizations.alreadyHaveAccountPrefix),
-                    TextSpan(text: localizations.signIn, style: TextStyle(fontWeight: FontWeight.w700, color: scheme.primary)),
+                    TextSpan(text: localizations.signIn, style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context))),
                   ],
                 ),
               ),
@@ -445,7 +445,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 TextSpan(text: localizations.nothingArrivedPrefix),
                 TextSpan(
                   text: localizations.useDifferentAddressLink,
-                  style: TextStyle(fontWeight: FontWeight.w700, color: scheme.primary),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
                   recognizer: _tapGesture(() => setState(() => _showVerify = false)),
                 ),
                 const TextSpan(text: '.'),
@@ -522,7 +522,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         return AlertDialog(
           title: Row(
             children: [
-              Icon(Icons.description_rounded, color: dialogScheme.primary),
+              Icon(Icons.description_rounded, color: AppTheme.accentFor(context)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -569,7 +569,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         return AlertDialog(
           title: Row(
             children: [
-              Icon(Icons.privacy_tip_rounded, color: dialogScheme.primary),
+              Icon(Icons.privacy_tip_rounded, color: AppTheme.accentFor(context)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

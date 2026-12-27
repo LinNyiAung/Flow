@@ -88,6 +88,18 @@ async def spend_by_budget(budgets: Sequence[Dict[str, Any]]) -> Dict[str, Tuple[
     return result
 
 
+async def spent_once(book_id: str, budget_ids: Sequence[str]) -> Dict[str, float]:
+    """{currency: spent} over these budgets of the book together: an entry that several of them cover counts once (the
+    budgets' own totals added up would count it once for each). A currency with no such entry is left out."""
+    if not budget_ids:
+        return {}
+    covered = exists().where(b.c.id.in_(list(budget_ids)), _COUNTED, a.c.budget_id == b.c.id, _ON_LINE)
+    rows = await fetch_all(select(t.c.currency, func.sum(t.c.amount).label("spent"))
+                           .select_from(t.join(_tx_cat, _tx_cat.c.id == t.c.category_id))
+                           .where(t.c.book_id == book_id, covered).group_by(t.c.currency))
+    return {r["currency"]: round(float(r["spent"] or 0), 2) for r in rows}
+
+
 def _attach_figures(doc: Dict[str, Any], line_spent: Dict[str, float], total_spent: float, tz: tzinfo,
                     now: datetime) -> None:
     """Set the figures and the status on a budget document: each line's spent, percentage and is_exceeded first, then

@@ -78,7 +78,7 @@ class FamilySectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4, bottom: 10),
       child: Text(
         title,
-        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
       ),
     );
   }
@@ -113,7 +113,7 @@ class FamilyMemberRow extends StatelessWidget {
               child: Icon(
                 member.isPlaceholder ? Icons.person_outline_rounded : Icons.person_rounded,
                 size: 22,
-                color: muted ? scheme.onSurfaceVariant : scheme.primary,
+                color: muted ? scheme.onSurfaceVariant : AppTheme.accentFor(context),
               ),
             ),
             const SizedBox(width: 14),
@@ -280,7 +280,7 @@ class FamilyConfirmSheet extends StatelessWidget {
             color: destructive ? scheme.errorContainer : scheme.primaryContainer,
             shape: BoxShape.circle,
           ),
-          child: Icon(icon, color: destructive ? scheme.error : scheme.primary, size: 26),
+          child: Icon(icon, color: destructive ? scheme.error : AppTheme.accentFor(context), size: 26),
         ),
         const SizedBox(height: 14),
         Text(title, style: Theme.of(context).textTheme.titleLarge),

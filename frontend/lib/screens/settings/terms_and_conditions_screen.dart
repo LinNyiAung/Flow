@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 
 class TermsAndConditionsScreen extends StatelessWidget {
   @override
@@ -131,12 +132,12 @@ class TermsAndConditionsScreen extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.check_circle_outline_rounded, color: scheme.primary, size: 22),
+                  Icon(Icons.check_circle_outline_rounded, color: AppTheme.accentFor(context), size: 22),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       localizations.termsAcceptanceNotice,
-                      style: TextStyle(fontSize: 13, color: scheme.primary, fontWeight: FontWeight.w600),
+                      style: TextStyle(fontSize: 13, color: AppTheme.accentFor(context), fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
@@ -152,6 +153,7 @@ class TermsAndConditionsScreen extends StatelessWidget {
 
   Widget _buildSection({required ColorScheme scheme, required String title, required String content}) {
     return Container(
+      width: double.infinity,
       margin: const EdgeInsets.only(bottom: 14),
       child: Card(
         child: Padding(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 /// The routes the app starts with (MaterialApp.onGenerateInitialRoutes): the
@@ -85,7 +86,7 @@ class _AfterSessionRestoredState extends State<AfterSessionRestored> {
     return Scaffold(
       body: Center(
         child: CircularProgressIndicator(
-          valueColor: AlwaysStoppedAnimation<Color>(Theme.of(context).colorScheme.primary),
+          valueColor: AlwaysStoppedAnimation<Color>(AppTheme.accentFor(context)),
         ),
       ),
     );

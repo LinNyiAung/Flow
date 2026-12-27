@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,7 @@ bool _bArchived = false;
 List<Map<String, dynamic>>? _accounts; // in place of the usual three
 double _openingA = 1000.0;
 List<Map<String, dynamic>>? _wallets;
+Duration _putTime = Duration.zero; // how long the server takes to save an order
 
 http.Response _json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -75,6 +77,7 @@ void main() {
     requests.clear();
     _deleteRefused = false;
     _wallets = null;
+    _putTime = Duration.zero;
     _failGetsFrom = 0;
     _getCount = 0;
     _bArchived = false;
@@ -82,6 +85,11 @@ void main() {
     _openingA = 1000.0;
     ApiService.httpClientOverride = MockClient((request) async {
       requests.add(request);
+      if (request.method == 'PUT' && _putTime > Duration.zero) {
+        await Future<void>.delayed(_putTime);
+        final ids = (jsonDecode(request.body)['ids'] as List).cast<String>();
+        _accounts = [for (final id in ids) _accounts!.firstWhere((a) => a['id'] == id)];
+      }
       if (request.method == 'GET' && request.url.path == '/api/accounts') {
         _getCount++;
         if (_failGetsFrom != 0 && _getCount >= _failGetsFrom) return _json({'detail': 'down'}, 500);
@@ -314,6 +322,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
     expect(find.byIcon(Icons.more_vert), findsNWidgets(2));
+  });
+
+  testWidgets('a drag with the mouse draws no error when the pointer is over the row as it lands', (tester) async {
+    _accounts = [for (final (i, id) in ['a', 'b', 'c', 'd'].indexed) acct(id, 'Account $id', 'mmk', 100, position: i)];
+    _putTime = const Duration(milliseconds: 150);
+    await _pump(tester);
+    await tester.tap(find.text('Change order'));
+    await tester.pumpAndSettle();
+    final handle = tester.getCenter(find.byIcon(Icons.drag_handle_rounded).first);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: handle);
+    await mouse.down(handle);
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 6; i++) {
+      await mouse.moveBy(const Offset(0, 16));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    await mouse.moveBy(const Offset(-200, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await mouse.moveBy(const Offset(200, 0));
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.takeException(), isNull);
+    }
+    expect(jsonDecode(requests.singleWhere((r) => r.method == 'PUT').body), {
+      'ids': ['b', 'a', 'c', 'd']
+    });
+    // What a handle is for is read out.
+    expect(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Drag to reorder'), findsNWidgets(4));
   });
 
   testWidgets('one account has no order to change', (tester) async {

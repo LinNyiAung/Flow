@@ -196,13 +196,6 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
     }
   }
 
-  /// Maps to the mockup's `var(--accent)` token — a lighter mint in dark
-  /// mode, distinct from `--primary` (used for filled buttons). Neither
-  /// light nor dark [ColorScheme] exposes this role directly, so it's
-  /// derived from the theme's own accent constants.
-  Color _accentColor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? AppTheme.darkAccent : AppTheme.jade;
-
   Map<String, double> _getCategoryData() {
     Map<String, double> categoryTotals = {};
 
@@ -290,6 +283,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
+        color: AppTheme.accentFor(context),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
@@ -479,7 +473,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
     final scheme = Theme.of(context).colorScheme;
     final categories = data.keys.toList()..sort((a, b) => data[b]!.compareTo(data[a]!));
 
-    final accent = _accentColor(context);
+    final accent = AppTheme.accentFor(context);
 
     return categories.map((category) {
       final amount = data[category]!;
@@ -691,7 +685,6 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
 
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
 
     showAppBottomSheet<void>(
       context: context,
@@ -708,7 +701,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
                 contentPadding: EdgeInsets.zero,
                 title: Text('${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}'),
                 trailing: _selectedCurrency == currency
-                    ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                    ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext))
                     : null,
                 onTap: () {
                   setState(() {
@@ -846,7 +839,7 @@ class _InflowAnalyticsScreenState extends State<InflowAnalyticsScreen>
         barRods: [
           BarChartRodData(
             toY: data[keys[i]]!,
-            color: isPeak ? _accentColor(context) : scheme.secondaryContainer,
+            color: isPeak ? AppTheme.accentFor(context) : scheme.secondaryContainer,
             width: barWidth(plotWidth, keys.length, touched: isTouched),
             borderRadius: BorderRadius.circular(4),
           ),

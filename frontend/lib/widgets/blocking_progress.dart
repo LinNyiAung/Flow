@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/theme/app_theme.dart';
 
 /// Shows a modal spinner that the Android back button can't dismiss and
 /// returns a callback that closes exactly that spinner.
@@ -15,7 +16,7 @@ VoidCallback showBlockingProgress(BuildContext context) {
     builder: (dialogContext) => PopScope(
       canPop: false,
       child: Center(
-        child: CircularProgressIndicator(color: Theme.of(dialogContext).colorScheme.primary),
+        child: CircularProgressIndicator(color: AppTheme.accentFor(dialogContext)),
       ),
     ),
   );

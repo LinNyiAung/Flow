@@ -5,6 +5,7 @@ import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/money.dart';
@@ -478,7 +479,7 @@ class EntryRowCard extends StatelessWidget {
                     Icon(
                       pick == null ? Icons.category_rounded : iconForCategory(pick.icon, pick.main),
                       size: 20,
-                      color: pick == null ? scheme.onSurfaceVariant : scheme.primary,
+                      color: pick == null ? scheme.onSurfaceVariant : AppTheme.accentFor(context),
                     ),
                   const SizedBox(width: 8),
                   Expanded(

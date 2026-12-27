@@ -462,7 +462,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
               ),
               child: Column(
                 children: [
-                  Icon(Icons.add_a_photo_rounded, size: 48, color: scheme.primary),
+                  Icon(Icons.add_a_photo_rounded, size: 48, color: AppTheme.accentFor(context)),
                   SizedBox(height: 14),
                   Text(
                     localizations.tapToAddImagePlaceholder,
@@ -528,7 +528,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(20)),
       child: Column(
         children: [
-          Icon(Icons.document_scanner_rounded, size: 40, color: scheme.primary),
+          Icon(Icons.document_scanner_rounded, size: 40, color: AppTheme.accentFor(context)),
           SizedBox(height: 14),
           Text(localizations.analyzingReceipt, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
           SizedBox(height: 14),
@@ -536,7 +536,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
             width: 160,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(color: scheme.primary, backgroundColor: scheme.primaryContainer),
+              child: LinearProgressIndicator(color: AppTheme.accentFor(context), backgroundColor: scheme.primaryContainer),
             ),
           ),
         ],
@@ -548,7 +548,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     final scheme = Theme.of(context).colorScheme;
     final data = _extractedData!;
     final isInflow = data.type == TransactionType.inflow;
-    final amountColor = isInflow ? scheme.primary : scheme.error;
+    final amountColor = isInflow ? AppTheme.accentFor(context) : scheme.error;
 
     return Container(
       width: double.infinity,
@@ -737,7 +737,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
 
   Color _confidenceInk(BuildContext context, double confidence) {
     final scheme = Theme.of(context).colorScheme;
-    if (confidence >= 0.8) return scheme.primary;
+    if (confidence >= 0.8) return AppTheme.accentFor(context);
     if (confidence >= 0.5) return scheme.tertiary;
     return scheme.error;
   }

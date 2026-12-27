@@ -102,7 +102,6 @@ class VoiceMoveCard extends StatelessWidget {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) {
-        final scheme = Theme.of(sheetContext).colorScheme;
         return SafeArea(
           child: ListView(
             shrinkWrap: true,
@@ -112,7 +111,7 @@ class VoiceMoveCard extends StatelessWidget {
                   key: AccountPickerField.choiceKey(a.id),
                   leading: Icon(accountKindIcon(a.kind)),
                   title: Text(a.name),
-                  trailing: a.id == current ? Icon(Icons.check_rounded, color: scheme.primary) : null,
+                  trailing: a.id == current ? Icon(Icons.check_rounded, color: AppTheme.accentFor(sheetContext)) : null,
                   onTap: () => Navigator.pop(sheetContext, a.id),
                 ),
             ],
@@ -180,7 +179,7 @@ class VoiceMoveCard extends StatelessWidget {
     final from = named(sides.from);
     final to = named(sides.to);
     final loading = provider != null && !provider.loaded;
-    final color = scheme.primary;
+    final color = AppTheme.accentFor(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Ink(

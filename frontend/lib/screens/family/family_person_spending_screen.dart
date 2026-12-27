@@ -87,6 +87,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
       appBar: AppBar(title: Text(_name(l))),
       body: RefreshIndicator(
         onRefresh: _load,
+        color: AppTheme.accentFor(context),
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: _body(l)),
       ),
     );
@@ -212,7 +213,7 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
                   toY: data.trend[i].amount,
                   width: 18,
                   borderRadius: BorderRadius.circular(4),
-                  color: i == data.trend.length - 1 ? scheme.primary : scheme.primary.withValues(alpha: 0.45),
+                  color: i == data.trend.length - 1 ? AppTheme.accentFor(context) : AppTheme.accentFor(context).withValues(alpha: 0.45),
                 ),
               ]),
           ],

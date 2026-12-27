@@ -139,7 +139,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
                 title: Text(c.name),
                 subtitle: c.archived ? Text(l.accountArchivedTag) : null,
                 trailing: c.id == current
-                    ? Icon(Icons.check_rounded, color: Theme.of(sheetContext).colorScheme.primary)
+                    ? Icon(Icons.check_rounded, color: AppTheme.accentFor(sheetContext))
                     : null,
                 onTap: () => Navigator.pop(sheetContext, c.id),
               ),

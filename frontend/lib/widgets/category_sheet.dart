@@ -134,7 +134,7 @@ Future<CategoryPick?> showCategorySheet(
                                         color: scheme.secondaryContainer,
                                         shape: BoxShape.circle,
                                       ),
-                                      child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: scheme.primary),
+                                      child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: AppTheme.accentFor(sheetContext)),
                                     ),
                                     title: Text(
                                       categoryLabel(context, cat.mainCategory, cat.nameMy),
@@ -172,7 +172,7 @@ Future<CategoryPick?> showCategorySheet(
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                trailing: pick.isSame(chosen) ? Icon(Icons.check_circle_rounded, color: scheme.primary) : null,
+                                trailing: pick.isSame(chosen) ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext)) : null,
                                 onTap: () => Navigator.pop(sheetContext, pick),
                               );
                             },

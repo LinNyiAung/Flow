@@ -236,7 +236,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> with SaveGuard {
                   '$messageLength${localizations.charCountMinimumSuffix}',
                   style: TextStyle(
                     fontSize: 11,
-                    color: messageLength >= 10 ? scheme.primary : AppTheme.hintFor(context),
+                    color: messageLength >= 10 ? AppTheme.accentFor(context) : AppTheme.hintFor(context),
                     fontWeight: FontWeight.w600,
                   ),
                 ),

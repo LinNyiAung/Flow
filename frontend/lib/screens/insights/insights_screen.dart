@@ -208,6 +208,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
             )
           : RefreshIndicator(
               onRefresh: _fetchInsights,
+              color: AppTheme.accentFor(context),
               child: typeLocked
                   ? _buildLockedBody(insightProvider)
                   : _buildInsightBody(insightProvider),
@@ -383,10 +384,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final Color accent;
     final String label;
     if (score >= 80) {
-      accent = scheme.primary;
+      accent = AppTheme.accentFor(context);
       label = localizations.healthScoreExcellent;
     } else if (score >= 60) {
-      accent = scheme.primary;
+      accent = AppTheme.accentFor(context);
       label = localizations.healthScoreGood;
     } else if (score >= 40) {
       accent = scheme.tertiary;

@@ -108,7 +108,6 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
   Widget build(BuildContext context) {
     final budgetProvider = Provider.of<BudgetProvider>(context);
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       key: _scaffoldKey,
@@ -129,7 +128,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _refreshData,
-        color: scheme.primary,
+        color: AppTheme.accentFor(context),
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
@@ -154,7 +153,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                 child: Container(
                   height: 200,
                   alignment: Alignment.center,
-                  child: CircularProgressIndicator(color: scheme.primary),
+                  child: CircularProgressIndicator(color: AppTheme.accentFor(context)),
                 ),
               )
             else if (budgetProvider.budgets.isEmpty)
@@ -322,7 +321,6 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
 
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final options = <Currency?>[null, ...CurrencyDirectory.all];
 
     showAppBottomSheet<void>(
@@ -342,7 +340,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                     : '${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}',
               ),
               trailing: _selectedCurrency == currency
-                  ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                  ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext))
                   : null,
               onTap: () {
                 setState(() => _selectedCurrency = currency);
@@ -585,7 +583,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                   color: scheme.primaryContainer,
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.savings_rounded, size: 40, color: scheme.primary),
+                child: Icon(Icons.savings_rounded, size: 40, color: AppTheme.accentFor(context)),
               ),
             SizedBox(height: none ? 16 : 20),
             Text(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/models/app_config.dart';
 import 'package:frontend/models/plan_status.dart';
@@ -205,6 +206,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: planProvider.refresh,
+                    color: AppTheme.accentFor(context),
                     child: SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
@@ -452,7 +454,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               child: pending?.plan == plan
                   ? Row(
                       children: [
-                        Icon(Icons.check_circle_outline_rounded, color: scheme.primary, size: 22),
+                        Icon(Icons.check_circle_outline_rounded, color: AppTheme.accentFor(context), size: 22),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
@@ -696,14 +698,14 @@ class _UpgradeRequestDialogState extends State<UpgradeRequestDialog> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 2 : 1),
+            border: Border.all(color: selected ? AppTheme.accentFor(context) : scheme.outlineVariant, width: selected ? 2 : 1),
           ),
           child: Row(
             children: [
               Icon(
                 selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
                 size: 20,
-                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                color: selected ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -919,7 +921,7 @@ class PlanComparisonTable extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                       ),
                     ),
                   ],
@@ -1059,7 +1061,7 @@ class PlanComparisonTable extends StatelessWidget {
     if (limit.isIncluded || limit.quota == null) {
       return Semantics(
         label: l.planIncluded,
-        child: Icon(Icons.check_rounded, size: 20, color: scheme.primary),
+        child: Icon(Icons.check_rounded, size: 20, color: AppTheme.accentFor(context)),
       );
     }
     return Column(

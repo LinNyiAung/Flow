@@ -252,7 +252,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     // box's border error-red until the next edit clears it.
     final submittedPinTheme = defaultPinTheme.copyWith(
       decoration: defaultPinTheme.decoration!.copyWith(
-        border: Border.all(color: scheme.primary.withValues(alpha: 0.45)),
+        border: Border.all(color: AppTheme.accentFor(context).withValues(alpha: 0.45)),
       ),
     );
     final errorPinTheme = defaultPinTheme.copyWith(
@@ -282,7 +282,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
               defaultPinTheme: defaultPinTheme,
               focusedPinTheme: defaultPinTheme.copyWith(
                 decoration: defaultPinTheme.decoration!.copyWith(
-                  border: Border.all(color: scheme.primary, width: 1.5),
+                  border: Border.all(color: AppTheme.accentFor(context), width: 1.5),
                 ),
               ),
               submittedPinTheme: submittedPinTheme,
@@ -329,7 +329,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                         ? SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.accentFor(context)),
                           )
                         : GestureDetector(
                             onTap: _resend,

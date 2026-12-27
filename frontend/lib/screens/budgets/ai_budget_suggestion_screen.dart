@@ -98,7 +98,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
       builder: (context) => AlertDialog(
         title: Row(
           children: [
-            Icon(Icons.analytics_rounded, color: Theme.of(context).colorScheme.primary),
+            Icon(Icons.analytics_rounded, color: AppTheme.accentFor(context)),
             const SizedBox(width: 12),
             Expanded(child: Text(localizations.analysisSummary)),
           ],
@@ -171,7 +171,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
               color: scheme.secondaryContainer,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, color: scheme.primary, size: 20),
+            child: Icon(icon, color: AppTheme.accentFor(context), size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -465,7 +465,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
               Row(
                 children: [
                   // Rule-based suggestions (too little data, or no AI could answer) aren't Ko Toe Pwar's analysis.
-                  Icon(_suggestion!.usedAi ? Icons.psychology_rounded : Icons.history_rounded, color: scheme.primary),
+                  Icon(_suggestion!.usedAi ? Icons.psychology_rounded : Icons.history_rounded, color: AppTheme.accentFor(context)),
                   const SizedBox(width: 8),
                   // Expanded: a long heading (Myanmar's) wraps on a narrow phone instead of overflowing the row.
                   Expanded(

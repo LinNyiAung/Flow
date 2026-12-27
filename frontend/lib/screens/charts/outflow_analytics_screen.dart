@@ -198,13 +198,6 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
     }
   }
 
-  /// Maps to the mockup's `var(--accent)` token — a lighter mint in dark
-  /// mode, distinct from `--primary` (used for filled buttons). Neither
-  /// light nor dark [ColorScheme] exposes this role directly, so it's
-  /// derived from the theme's own accent constants.
-  Color _accentColor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? AppTheme.darkAccent : AppTheme.jade;
-
   // Largest category first — donut slices, legend rows and the composition
   // insight all iterate this same map in insertion order, so sorting once
   // here keeps them all consistent with each other and with the mockup's
@@ -290,6 +283,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
+        color: AppTheme.accentFor(context),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
@@ -367,7 +361,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                                 Text(localizations.spendingByCategory, style: Theme.of(context).textTheme.titleMedium),
                                 Text(
                                   _getPeriodLabel(),
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _accentColor(context)),
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.accentFor(context)),
                                 ),
                               ],
                             ),
@@ -677,7 +671,6 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
 
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
 
     showAppBottomSheet<void>(
       context: context,
@@ -694,7 +687,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
                 contentPadding: EdgeInsets.zero,
                 title: Text('${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}'),
                 trailing: _selectedCurrency == currency
-                    ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                    ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext))
                     : null,
                 onTap: () {
                   setState(() {
@@ -885,7 +878,7 @@ class _OutflowAnalyticsScreenState extends State<OutflowAnalyticsScreen>
         barRods: [
           BarChartRodData(
             toY: data[keys[i]]!,
-            color: isPeak ? _accentColor(context) : scheme.secondaryContainer,
+            color: isPeak ? AppTheme.accentFor(context) : scheme.secondaryContainer,
             width: barWidth(plotWidth, keys.length, touched: isTouched),
             borderRadius: BorderRadius.circular(4),
           ),

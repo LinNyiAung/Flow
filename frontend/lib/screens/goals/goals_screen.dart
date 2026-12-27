@@ -23,15 +23,6 @@ import 'add_goal_screen.dart';
 import 'goal_detail_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
 
-/// Mockup's `--accent`: identical to `--primary` in light, but a distinct,
-/// brighter teal in dark (used for icon tints, meter fills, percentage
-/// labels sitting on tonal/card surfaces). `scheme.primary` alone reads too
-/// dark in dark mode wherever the mockup specifies `var(--accent)`.
-Color _accentColor(BuildContext context) {
-  final theme = Theme.of(context);
-  return theme.brightness == Brightness.dark ? theme.colorScheme.secondary : theme.colorScheme.primary;
-}
-
 class GoalsScreen extends StatefulWidget {
   @override
   _GoalsScreenState createState() => _GoalsScreenState();
@@ -131,7 +122,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _refreshData,
-        color: scheme.primary,
+        color: AppTheme.accentFor(context),
         child: CustomScrollView(
           slivers: [
             // Family mode, no rights to change goals: why there is no + button.
@@ -220,7 +211,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                           ProgressMeter(
                             value: currencySummary != null ? currencySummary.overallProgress / 100 : 0,
                             height: 8,
-                            overrideColor: _accentColor(context),
+                            overrideColor: AppTheme.accentFor(context),
                           ),
                         ],
                       ),
@@ -255,7 +246,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: 200,
-                  child: Center(child: CircularProgressIndicator(color: scheme.primary)),
+                  child: Center(child: CircularProgressIndicator(color: AppTheme.accentFor(context))),
                 ),
               )
             else if (goalProvider.loadFailed(statusFilter: _filterStatus, currency: _selectedCurrency))
@@ -343,7 +334,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         color: isSelected ? scheme.primaryContainer : scheme.surface,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: isSelected ? scheme.primary : scheme.outline,
+                          color: isSelected ? AppTheme.accentFor(sheetContext) : scheme.outline,
                           width: isSelected ? 1.5 : 1,
                         ),
                       ),
@@ -439,7 +430,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
       ),
       selectedColor: scheme.primary,
       backgroundColor: scheme.surface,
-      side: BorderSide(color: scheme.primary),
+      side: BorderSide(color: isSelected ? scheme.primary : AppTheme.accentFor(context)),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     );
   }
@@ -447,7 +438,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
   Widget _buildGoalCard(Goal goal) {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final accent = _accentColor(context);
+    final accent = AppTheme.accentFor(context);
 
     IconData goalIcon;
     switch (goal.goalType) {

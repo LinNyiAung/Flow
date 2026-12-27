@@ -3,6 +3,7 @@ import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/platform/user_agent.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Whether to show the "Get the Android app" link: only in a browser, and not
@@ -131,13 +132,13 @@ class _AndroidDownloadLinkState extends State<AndroidDownloadLink> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.android_rounded, size: 20, color: scheme.primary),
+                  Icon(Icons.android_rounded, size: 20, color: AppTheme.accentFor(context)),
                   const SizedBox(width: 6),
                   Text(
                     localizations.getAndroidApp,
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: scheme.primary,
+                      color: AppTheme.accentFor(context),
                     ),
                   ),
                 ],

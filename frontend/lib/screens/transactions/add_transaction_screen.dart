@@ -646,7 +646,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final isInflow = _selectedType == TransactionType.inflow;
-    final typeInk = isInflow ? scheme.primary : scheme.error;
+    final typeInk = isInflow ? AppTheme.accentFor(context) : scheme.error;
 
     return FormGuard(
       saving: isSaving,
@@ -778,7 +778,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                 ),
                 if (!_isDraft) ...[
                   const SizedBox(width: 6),
-                  Icon(Icons.swap_horiz_rounded, size: 16, color: scheme.primary),
+                  Icon(Icons.swap_horiz_rounded, size: 16, color: AppTheme.accentFor(context)),
                 ],
               ],
             ),
@@ -873,7 +873,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                               _showCurrencyConversionDialog();
                             },
                             borderRadius: BorderRadius.circular(12),
-                            child: Icon(Icons.currency_exchange_rounded, size: 16, color: scheme.primary),
+                            child: Icon(Icons.currency_exchange_rounded, size: 16, color: AppTheme.accentFor(context)),
                           ),
                         ),
                       ],
@@ -1001,7 +1001,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
                           return Padding(
                             padding: const EdgeInsets.only(right: 8),
                             child: ActionChip(
-                              avatar: Icon(Icons.label_rounded, size: 16, color: scheme.primary),
+                              avatar: Icon(Icons.label_rounded, size: 16, color: AppTheme.accentFor(context)),
                               label: Text(categoryLabel(context, pick.$2, pick.$4)),
                               labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
                               backgroundColor: Theme.of(context).cardTheme.color,

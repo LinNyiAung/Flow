@@ -4,6 +4,7 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/repeat_provider.dart';
 import 'package:frontend/screens/repeats/repeat_screen.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/family_entries.dart';
@@ -43,6 +44,7 @@ class _RepeatsScreenState extends State<RepeatsScreen> {
           ? Center(child: _emptyState(l, provider))
           : RefreshIndicator(
               onRefresh: provider.load,
+              color: AppTheme.accentFor(context),
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 24),
                 children: [

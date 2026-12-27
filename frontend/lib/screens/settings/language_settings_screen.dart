@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../services/localization_service.dart';
@@ -64,7 +65,6 @@ class _LanguageSettingsScreenState extends State<LanguageSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final isBurmese = _selectedLanguage == 'my';
     // Manrope has no Myanmar glyphs and Padauk ships weight 400/700 only, so
     // Burmese strings here are set explicitly in Padauk with a weight snapped
@@ -85,8 +85,8 @@ class _LanguageSettingsScreenState extends State<LanguageSettingsScreen> {
             child: Text(
               localizations.selectLanguageLabel,
               style: isBurmese
-                  ? GoogleFonts.padauk(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary, height: 1.6)
-                  : TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary),
+                  ? GoogleFonts.padauk(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context), height: 1.6)
+                  : TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
             ),
           ),
 
@@ -150,7 +150,7 @@ class _LanguageSettingsScreenState extends State<LanguageSettingsScreen> {
                 ],
               ),
             ),
-            if (isSelected) Icon(Icons.check_circle_rounded, color: scheme.primary, size: 22),
+            if (isSelected) Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(context), size: 22),
           ],
         ),
       ),

@@ -185,7 +185,7 @@ const _repeat = {
   'can_stop': true,
 };
 
-Object? _answer(String path) {
+Object? answer(String path) {
   if (path == '/api/accounts') {
     return {
       'accounts': [
@@ -245,7 +245,9 @@ Future<List<Category>> _categories(TransactionType _) async => [
       Category(mainCategory: 'Food', subCategories: ['Lunch']),
     ];
 
-final Map<String, Widget Function()> _screens = {
+/// The app's screens, each with something in it; dark_accent_test.dart opens
+/// them too, with [answer] and [pumpScreen].
+final Map<String, Widget Function()> screens = {
   'login': () => const LoginScreen(),
   'register': () => RegisterScreen(),
   'forgot password': () => const ForgotPasswordScreen(),
@@ -354,7 +356,7 @@ List<String> _unnamed(WidgetTester tester) {
   return found;
 }
 
-Future<void> _pump(WidgetTester tester, Widget screen, String lang, {int unread = 12}) async {
+Future<void> pumpScreen(WidgetTester tester, Widget screen, String lang, {int unread = 12, ThemeData? theme}) async {
   // High enough for every screen to be built whole.
   tester.view.physicalSize = const Size(800, 4000);
   tester.view.devicePixelRatio = 1;
@@ -384,6 +386,7 @@ Future<void> _pump(WidgetTester tester, Widget screen, String lang, {int unread 
       ],
       child: MaterialApp(
         locale: Locale(lang),
+        theme: theme,
         localizationsDelegates: const [
           AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
@@ -409,7 +412,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('flutter.baseflow.com/permissions/methods'), (_) async => 1);
     ApiService.httpClientOverride = MockClient((request) async {
-      final body = _answer(request.url.path);
+      final body = answer(request.url.path);
       return http.Response(jsonEncode(body ?? {'detail': 'nothing here'}), body == null ? 404 : 200,
           headers: {'content-type': 'application/json; charset=utf-8'});
     });
@@ -417,10 +420,10 @@ void main() {
   tearDown(() => ApiService.httpClientOverride = null);
 
   for (final lang in ['en', 'my']) {
-    for (final MapEntry(key: name, value: build) in _screens.entries) {
+    for (final MapEntry(key: name, value: build) in screens.entries) {
       testWidgets('$name ($lang): everything that can be tapped has a name', (tester) async {
         final handle = tester.ensureSemantics();
-        await _pump(tester, build(), lang);
+        await pumpScreen(tester, build(), lang);
         expect(find.byType(Scaffold), findsWidgets);
         if (_shows[name] case final text?) expect(find.textContaining(text), findsWidgets);
         if (name == 'notification settings') expect(find.byType(Switch), findsAtLeastNWidgets(5));
@@ -438,13 +441,13 @@ void main() {
         }
       }
 
-      await _pump(tester, const HomeScreen(), lang);
+      await pumpScreen(tester, const HomeScreen(), lang);
       await tester.tap(find.byTooltip(l.openMenu));
       await settle();
       expect(find.byType(Drawer), findsOneWidget);
       expect(_unnamed(tester), isEmpty);
 
-      await _pump(tester, const AddTransactionScreen(categoriesLoader: _categories), lang);
+      await pumpScreen(tester, const AddTransactionScreen(categoriesLoader: _categories), lang);
       expect(find.bySemanticsLabel(l.deleteLastDigit), findsOneWidget);
       expect(find.byTooltip(l.convertCurrency), findsOneWidget);
       await tester.tap(find.byIcon(Icons.category_rounded).first);
@@ -464,7 +467,7 @@ void main() {
           ? http.Response('{"accounts": []}', 200)
           : http.Response.fromStream(await usual.send(http.Request(request.method, request.url))));
       final handle = tester.ensureSemantics();
-      await _pump(tester, const WelcomeGuideScreen(), lang);
+      await pumpScreen(tester, const WelcomeGuideScreen(), lang);
       for (var page = 1; page <= 5; page++) {
         expect(find.bySemanticsLabel(l.welcomePage(page, 5)), findsOneWidget);
         expect(_unnamed(tester), isEmpty, reason: 'page $page');
@@ -486,7 +489,7 @@ void main() {
       final l = AppLocalizations(Locale(lang));
       final handle = tester.ensureSemantics();
       Future<String> bell(int unread) async {
-        await _pump(tester, Scaffold(key: UniqueKey(), appBar: AppBar(actions: const [NotificationBell()])), lang,
+        await pumpScreen(tester, Scaffold(key: UniqueKey(), appBar: AppBar(actions: const [NotificationBell()])), lang,
             unread: unread);
         final data = tester.getSemantics(find.byType(IconButton)).getSemanticsData();
         return '${data.label}${data.tooltip}';

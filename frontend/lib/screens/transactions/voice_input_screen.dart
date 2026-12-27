@@ -511,16 +511,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       // Refresh transaction list and balance (of the current book, whichever
       // book the entries went to)
       final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-      final localizations = AppLocalizations.of(context);
-      final messenger = ScaffoldMessenger.of(context);
       await transactionProvider.fetchTransactions();
       await transactionProvider.fetchBalance();
 
-      // Show success message
-      messenger.showSnackBar(
-        SnackBar(content: Text(localizations.savedTransactions(selected.length))),
-      );
-
+      // Whoever opened this page says that it was saved.
       closeForm(true);
     } catch (e) {
       if (!mounted) return;
@@ -762,7 +756,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         _buildSpokenLanguagePicker(localizations),
         SizedBox(height: 24),
 
-        if (_isProcessing) Padding(padding: const EdgeInsets.only(top: 8), child: CircularProgressIndicator(color: scheme.primary)),
+        if (_isProcessing) Padding(padding: const EdgeInsets.only(top: 8), child: CircularProgressIndicator(color: AppTheme.accentFor(context))),
 
         if (_transcribedText != null) ...[
           SizedBox(height: 20),
@@ -779,7 +773,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
               children: [
                 Row(
                   children: [
-                    Icon(Icons.graphic_eq_rounded, color: scheme.primary, size: 18),
+                    Icon(Icons.graphic_eq_rounded, color: AppTheme.accentFor(context), size: 18),
                     SizedBox(width: 8),
                     Text(
                       localizations.transcriptionTitle,
@@ -824,7 +818,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
               children: [
                 Row(
                   children: [
-                    Icon(Icons.graphic_eq_rounded, color: scheme.primary, size: 16),
+                    Icon(Icons.graphic_eq_rounded, color: AppTheme.accentFor(context), size: 16),
                     SizedBox(width: 8),
                     Text(localizations.whatYouSaidLabel, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant)),
                   ],
@@ -904,7 +898,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
               );
             }
             final isInflow = t.type == TransactionType.inflow;
-            final amountColor = isInflow ? scheme.primary : scheme.error;
+            final amountColor = isInflow ? AppTheme.accentFor(context) : scheme.error;
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               // Tapping the card opens the entry form to correct the item; the
@@ -1151,7 +1145,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
 
   Color _confidenceInk(BuildContext context, double confidence) {
     final scheme = Theme.of(context).colorScheme;
-    if (confidence >= 0.8) return scheme.primary;
+    if (confidence >= 0.8) return AppTheme.accentFor(context);
     if (confidence >= 0.5) return scheme.tertiary;
     return scheme.error;
   }

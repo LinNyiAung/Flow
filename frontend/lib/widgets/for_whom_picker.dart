@@ -95,7 +95,7 @@ class _Option extends StatelessWidget {
               ExcludeSemantics(
                 child: Icon(
                   selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                  color: selected ? scheme.primary : scheme.outline,
+                  color: selected ? AppTheme.accentFor(context) : scheme.outline,
                 ),
               ),
             ],

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../providers/app_control_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/localization_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/android_download_link.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/error_snack_bar.dart';
@@ -221,7 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           TextSpan(text: localizations.newHerePrefix),
                           TextSpan(
                             text: localizations.createAnAccount,
-                            style: TextStyle(fontWeight: FontWeight.w700, color: scheme.primary),
+                            style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
                           ),
                         ],
                       ),
@@ -327,7 +328,7 @@ class _LoginScreenState extends State<LoginScreen> {
         children: [
           Row(
             children: [
-              Icon(Icons.mark_email_unread_rounded, color: scheme.primary, size: 20),
+              Icon(Icons.mark_email_unread_rounded, color: AppTheme.accentFor(context), size: 20),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

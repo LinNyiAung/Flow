@@ -34,7 +34,7 @@ class StatTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final labelStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant);
     final valueStyle = AppTheme.money(17, weight: FontWeight.w700, color: scheme.onSurface);
-    final iconWidget = Icon(icon, size: 18, color: iconColor ?? scheme.primary);
+    final iconWidget = Icon(icon, size: 18, color: iconColor ?? AppTheme.accentFor(context));
     return Container(
       padding: EdgeInsets.symmetric(horizontal: stacked ? 10 : 14, vertical: 12),
       decoration: BoxDecoration(

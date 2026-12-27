@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/localization_service.dart';
+import '../../theme/app_theme.dart';
 
 class ThemeSettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final themeProvider = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
@@ -19,7 +19,7 @@ class ThemeSettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.only(left: 4, bottom: 10),
             child: Text(
               localizations.theme,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
             ),
           ),
           Card(
@@ -102,7 +102,7 @@ class ThemeSettingsScreen extends StatelessWidget {
                 ],
               ),
             ),
-            if (isSelected) Icon(Icons.check_circle_rounded, color: scheme.primary, size: 22),
+            if (isSelected) Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(context), size: 22),
           ],
         ),
       ),

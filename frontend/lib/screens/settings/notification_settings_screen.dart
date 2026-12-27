@@ -448,7 +448,7 @@ class _NotificationSettingsScreenState
                     padding: const EdgeInsets.only(left: 4, bottom: 10),
                     child: Text(
                       localizations.notificationTypes,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
                     ),
                   ),
 
@@ -460,7 +460,7 @@ class _NotificationSettingsScreenState
                       _NotificationToggleInfo(
                         key: 'goal_progress',
                         icon: Icons.trending_up_rounded,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                         title: localizations.progressUpdates,
                         description: localizations.notifiedMilestones,
                         value: _preferences!.goalProgress,
@@ -502,7 +502,7 @@ class _NotificationSettingsScreenState
                       _NotificationToggleInfo(
                         key: 'budget_started',
                         icon: Icons.play_circle_filled_rounded,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                         title: localizations.budgetStarted,
                         description: localizations.whenNewBudgetBegins,
                         value: _preferences!.budgetStarted,
@@ -534,7 +534,7 @@ class _NotificationSettingsScreenState
                       _NotificationToggleInfo(
                         key: 'budget_auto_created',
                         icon: Icons.autorenew_rounded,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                         title: localizations.autoCreatedBudget,
                         description: localizations.budgetCreatedAutomatically,
                         value: _preferences!.budgetAutoCreated,
@@ -542,7 +542,7 @@ class _NotificationSettingsScreenState
                       _NotificationToggleInfo(
                         key: 'budget_now_active',
                         icon: Icons.check_circle_rounded,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                         title: localizations.budgetNowActive,
                         description: localizations.whenBudgetBecomesActive,
                         value: _preferences!.budgetNowActive,
@@ -560,7 +560,7 @@ class _NotificationSettingsScreenState
                       _NotificationToggleInfo(
                         key: 'weekly_insights_generated',
                         icon: Icons.insights_rounded,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                         title: localizations.weeklyInsights,
                         description: localizations.whenWeeklyInsightsReady,
                         value: _preferences!.weeklyInsightsGenerated,
@@ -611,7 +611,7 @@ class _NotificationSettingsScreenState
                       _NotificationToggleInfo(
                         key: 'recurring_transaction_created',
                         icon: Icons.repeat_rounded,
-                        color: scheme.primary,
+                        color: AppTheme.accentFor(context),
                         title: localizations.recurringCreated,
                         description: localizations.whenRecurringTransactionsCreated,
                         value: _preferences!.recurringTransactionCreated,
@@ -655,7 +655,7 @@ class _NotificationSettingsScreenState
           padding: const EdgeInsets.only(left: 2, bottom: 8),
           child: Row(
             children: [
-              Icon(icon, size: 18, color: scheme.primary),
+              Icon(icon, size: 18, color: AppTheme.accentFor(context)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

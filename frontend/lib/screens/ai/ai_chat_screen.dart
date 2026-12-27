@@ -150,13 +150,6 @@ class _AiChatScreenState extends State<AiChatScreen>
     });
   }
 
-  /// Maps to the mockup's `var(--accent)` token — a lighter mint in dark
-  /// mode, distinct from `--primary` (used for filled buttons). Neither
-  /// light nor dark [ColorScheme] exposes this role directly, so it's
-  /// derived from the theme's own accent constants.
-  Color _accentColor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? AppTheme.darkAccent : AppTheme.jade;
-
   void _autoScrollDuringStreaming() {
     if (_scrollController.hasClients) {
       final maxScroll = _scrollController.position.maxScrollExtent;
@@ -218,7 +211,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                   Consumer<ChatProvider>(
                     builder: (context, chatProvider, child) {
                       final inFamilyBook = bookFamilyName(context) != null;
-                      final color = chatProvider.isStreaming ? scheme.primary : scheme.onSurfaceVariant;
+                      final color = chatProvider.isStreaming ? AppTheme.accentFor(context) : scheme.onSurfaceVariant;
                       final style = TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color);
                       if (inFamilyBook) {
                         return Row(
@@ -469,7 +462,7 @@ class _AiChatScreenState extends State<AiChatScreen>
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: selected ? scheme.primaryContainer : Colors.transparent,
-              border: Border.all(color: selected ? scheme.primary : scheme.outline),
+              border: Border.all(color: selected ? AppTheme.accentFor(context) : scheme.outline),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
@@ -598,7 +591,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                   ),
                 ),
                 const SizedBox(width: 10),
-                Icon(Icons.north_east_rounded, size: 18, color: _accentColor(context)),
+                Icon(Icons.north_east_rounded, size: 18, color: AppTheme.accentFor(context)),
               ],
             ),
           ),
@@ -654,7 +647,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                             ),
                             if (isStreamingMessage) ...[
                               const SizedBox(width: 3),
-                              Container(width: 7, height: 15, color: _accentColor(context)),
+                              Container(width: 7, height: 15, color: AppTheme.accentFor(context)),
                             ],
                           ],
                         ),
@@ -787,7 +780,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                 child: Container(
                   width: 40,
                   height: 40,
-                  decoration: BoxDecoration(color: _accentColor(context), shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
                   child: busy
                       ? Padding(
                           padding: const EdgeInsets.all(10),
