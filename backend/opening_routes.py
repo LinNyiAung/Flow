@@ -1,4 +1,4 @@
-"""GET /api/opening: what the app asks for when it is opened, in one answer instead of 13 requests.
+"""GET /api/opening: what the app asks for when it is opened, in one answer instead of 14 requests.
 
 {"parts": {"<path?query>": <the body GET of that address answers>}}, always for the personal book (X-Book is ignored).
 The keys are the addresses the app itself asks for, so it can answer its own requests from them. The live server has one
@@ -11,7 +11,7 @@ gets the real answer. During maintenance that is every part but /api/auth/me and
 import json
 import logging
 from datetime import datetime, time, timedelta
-from typing import Any, Awaitable, Callable, Dict, List, NamedTuple
+from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Optional
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
@@ -37,11 +37,18 @@ router = APIRouter(prefix="/api", tags=["opening"])
 
 _CURRENCY = TypeAdapter(CurrencyCode)  # refuses a currency the list doesn't have, as the balance's route does
 
+_CATEGORIES = "/api/categories/{transaction_type}"
+
 
 class Part(NamedTuple):
     path: str
     query: Dict[str, Any]
     answer: Callable[[Callable], Awaitable[Any]]  # what the part's route returns, given that route's function
+    template: Optional[str] = None  # the route's path when it isn't the address itself (it has a parameter)
+
+    @property
+    def route_path(self) -> str:
+        return self.template or self.path
 
     @property
     def key(self) -> str:
@@ -74,12 +81,14 @@ def _parts(request: Request, user: dict, lang: str) -> List[Part]:
                              start_date=week_start, end_date=today_start)),
         Part("/api/dashboard/balance", {"currency": currency},
              lambda get: get(book=book, currency=_CURRENCY.validate_python(currency))),
-        Part("/api/goals/summary/all-currencies", {}, lambda get: get(book=book)),
+        Part("/api/goals/summary", {}, lambda get: get(book=book)),
         Part("/api/goals", {"status_filter": "active"}, lambda get: get(book=book, status_filter=GoalStatus.ACTIVE)),
         Part("/api/notifications/unread-count", {}, lambda get: get(current_user=user)),
         Part("/api/budgets", {"active_only": "true"}, lambda get: get(book=book, active_only=True)),
         Part("/api/chat/history", {"limit": 50}, lambda get: get(book=book, limit=50)),
         Part("/api/accounts", {}, lambda get: get(user=user)),
+        Part("/api/categories/inflow", {}, lambda get: get(TransactionType.INFLOW), _CATEGORIES),
+        Part("/api/categories/outflow", {}, lambda get: get(TransactionType.OUTFLOW), _CATEGORIES),
     ]
 
 
@@ -87,7 +96,7 @@ _routes: Dict[str, RouteContext] = {}  # the parts' own GET routes by path, fill
 
 
 def _route(app: FastAPI, path: str) -> RouteContext:
-    """The app's own GET route of this address. Looked up in the app: some of them live in main, which imports us."""
+    """The app's own GET route of this path. Looked up in the app: some of them live in main, which imports us."""
     if path not in _routes:
         _routes[path] = next(r for r in iter_route_contexts(app.routes) if r.path == path and "GET" in (r.methods or ()))
     return _routes[path]
@@ -110,7 +119,7 @@ async def opening(request: Request, lang: str = Query("en"), user: dict = Depend
     async with shared_reads():  # nothing in it may write: see shared_reads
         for part in parts:
             try:
-                answers[part.key] = await part.answer(_route(request.app, part.path).endpoint)
+                answers[part.key] = await part.answer(_route(request.app, part.route_path).endpoint)
             except Exception:  # noqa: BLE001 - one part never costs the others
                 logger.exception("Opening: %s left out", part.path)
 
@@ -118,7 +127,7 @@ async def opening(request: Request, lang: str = Query("en"), user: dict = Depend
     for part in parts:
         if part.key in answers:
             try:
-                body = await _body(_route(request.app, part.path), answers[part.key])
+                body = await _body(_route(request.app, part.route_path), answers[part.key])
             except Exception:  # noqa: BLE001
                 logger.exception("Opening: %s left out", part.path)
                 continue

@@ -650,14 +650,14 @@ def section_shared():
 
 # --------------------------------------------------------------------------------------------------------- opening
 def _opening_keys(zone, currency, lang="en"):
-    """The 13 addresses, with the week's dates as the phone in `zone` writes them now."""
+    """The 14 addresses, with the week's dates as the phone in `zone` writes them now."""
     from urllib.parse import quote
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo(zone)).date()
     week = quote(f"{today - timedelta(days=6)}T00:00:00.000", safe="")
     return {"/api/auth/me", f"/api/app/config?lang={lang}", "/api/plan", "/api/family", "/api/transactions?limit=30&skip=0",
             f"/api/transactions?limit=10000&skip=0&transaction_type=outflow&start_date={week}&end_date={today}",
-            f"/api/dashboard/balance?currency={currency}", "/api/goals/summary/all-currencies",
+            f"/api/dashboard/balance?currency={currency}", "/api/goals/summary", "/api/categories/inflow", "/api/categories/outflow",
             "/api/goals?status_filter=active", "/api/notifications/unread-count", "/api/budgets?active_only=true",
             "/api/chat/history?limit=50", "/api/accounts"}
 
@@ -719,7 +719,7 @@ def section_opening():
     def compare(who, h, zone, currency, lang="en"):
         parts = opening(h, lang)
         want = _opening_keys(zone, currency, lang)
-        check(set(parts) == want, f"opening: {who}: the 13 addresses", f"{set(parts) ^ want}")
+        check(set(parts) == want, f"opening: {who}: the 14 addresses", f"{set(parts) ^ want}")
         for key, part in parts.items():
             own = c.get(key, headers=h)
             check(own.status_code == 200 and own.json() == part,
@@ -745,7 +745,9 @@ def section_opening():
         check(len(parts["/api/transactions?limit=30&skip=0"]) == 12 and len(week(parts)) == 8
               and len(parts["/api/accounts"]["accounts"]) >= 2 and len(parts["/api/budgets?active_only=true"]) == 1
               and len(parts["/api/goals?status_filter=active"]) == 1
-              and len(parts["/api/goals/summary/all-currencies"]["currency_summaries"]) == 2
+              and parts["/api/goals/summary"]["total_goals"] == 2
+              and any(m["main_category"] == "Employment Income" for m in parts["/api/categories/inflow"])
+              and any(m["main_category"] == "Food & Daily Living" for m in parts["/api/categories/outflow"])
               and len(parts["/api/chat/history?limit=50"]) == 1 and len(parts["/api/family"]["members"]) == 2
               and parts["/api/notifications/unread-count"]["unread_count"] >= 2 and parts["/api/plan"]["plan"] == "plus",
               "opening: the parts hold the person's things (the week: 7 days of spending)",
@@ -831,9 +833,9 @@ def _opening_inside(owner, plain):
         status, keys = await ask(h)
         return status, len(keys), len(taken), writes, engine.pool.checkedout()
     got = _run(lambda: cost(plain["h"]))
-    check(got == (200, 13, 2, [], 0), "opening: two connections in turn (the sign-in, the parts) and no write", str(got))
+    check(got == (200, 14, 2, [], 0), "opening: two connections in turn (the sign-in, the parts) and no write", str(got))
     got = _run(lambda: cost(owner["h"]))
-    check(got == (200, 13, 3, [("UPDATE", 1)], 0),
+    check(got == (200, 14, 3, [("UPDATE", 1)], 0),
           "opening: a family adds one write (its expired invites), made when no other connection is held", str(got))
 
     everything = _opening_keys("Pacific/Kiritimati", "mmk")  # the zone saved for the owner above
@@ -852,7 +854,7 @@ def _opening_inside(owner, plain):
     for name, module, attribute, fake, missing in (
             ("a database error", goal_routes.goals_db, "list_goals", broken, {"/api/goals?status_filter=active"}),
             ("a broken row", goal_routes.goals_db, "list_goals", unreadable,
-             {"/api/goals?status_filter=active", "/api/goals/summary/all-currencies"}),
+             {"/api/goals?status_filter=active", "/api/goals/summary"}),
             ("a route's own 500", main.notifications_db, "unread_count", no_count, {"/api/notifications/unread-count"})):
         saved = getattr(module, attribute)
         setattr(module, attribute, fake)
