@@ -214,7 +214,7 @@ class _CustomInsightFormState extends State<_CustomInsightForm> with SaveGuard {
               rangeChip('thisYear', l.customRangeThisYear, CustomQuickRange.thisYear),
               ChoiceChip(
                 key: const Key('custom-range-pick'),
-                avatar: Icon(Icons.date_range_rounded, size: 18, color: _quick == null ? null : AppTheme.accentFor(context)),
+                avatar: Icon(Icons.date_range_rounded, size: 18, color: _quick == null ? scheme.onPrimary : AppTheme.accentFor(context)),
                 label: Text(l.customRangePick),
                 selected: _quick == null,
                 onSelected: isSaving ? null : (_) => _pickRange(),

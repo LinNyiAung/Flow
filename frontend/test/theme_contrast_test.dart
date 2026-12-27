@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/theme/app_theme.dart';
 
-double _contrast(Color a, Color b) {
+double contrast(Color a, Color b) {
   final la = a.computeLuminance();
   final lb = b.computeLuminance();
   final hi = la > lb ? la : lb;
@@ -16,13 +16,13 @@ void main() {
     final scheme = entry.value;
     group('${entry.key} scheme pairs', () {
       test('onSecondaryContainer on secondaryContainer is readable text', () {
-        expect(_contrast(scheme.onSecondaryContainer, scheme.secondaryContainer), greaterThanOrEqualTo(4.5));
+        expect(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer), greaterThanOrEqualTo(4.5));
       });
       test('onPrimaryContainer on primaryContainer is readable text', () {
-        expect(_contrast(scheme.onPrimaryContainer, scheme.primaryContainer), greaterThanOrEqualTo(4.5));
+        expect(contrast(scheme.onPrimaryContainer, scheme.primaryContainer), greaterThanOrEqualTo(4.5));
       });
       test('onTertiary on tertiary is readable text', () {
-        expect(_contrast(scheme.onTertiary, scheme.tertiary), greaterThanOrEqualTo(4.5));
+        expect(contrast(scheme.onTertiary, scheme.tertiary), greaterThanOrEqualTo(4.5));
       });
     });
   }
@@ -37,8 +37,8 @@ void main() {
           return const SizedBox();
         }),
       ));
-      expect(_contrast(accent, scheme.surface), greaterThanOrEqualTo(4.5));
-      expect(_contrast(accent, scheme.outlineVariant), greaterThanOrEqualTo(4.5));
+      expect(contrast(accent, scheme.surface), greaterThanOrEqualTo(4.5));
+      expect(contrast(accent, scheme.outlineVariant), greaterThanOrEqualTo(4.5));
     }
   });
 }

@@ -136,6 +136,10 @@ class AppTheme {
     fontFeatures: fontFeatures,
   ).copyWith(fontFamilyFallback: myanmarFallback);
 
+  /// A chip's label: white on the green fill once chosen, [ink] before.
+  static Color _chipInk(Color ink) =>
+      WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : ink);
+
   /// Amounts only — keeps digits in vertical columns.
   static TextStyle money(
     double size, {
@@ -286,7 +290,7 @@ class AppTheme {
         backgroundColor: surface,
         selectedColor: jade,
         side: const BorderSide(color: outline),
-        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: ink),
+        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: _chipInk(ink)),
         secondarySelectedColor: jade,
         showCheckmark: false,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -447,7 +451,7 @@ class AppTheme {
         selectedColor: darkPrimary,
         secondarySelectedColor: darkPrimary,
         side: const BorderSide(color: darkOutline),
-        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: darkInk),
+        labelStyle: _manrope(fontSize: 13, fontWeight: FontWeight.w600, color: _chipInk(darkInk)),
       ),
       inputDecorationTheme: base.inputDecorationTheme.copyWith(
         fillColor: darkCard,

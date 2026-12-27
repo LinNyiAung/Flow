@@ -29,12 +29,13 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screen_reader_labels_test.dart' show answer, pumpScreen, screens;
+import 'theme_contrast_test.dart' show contrast;
 
 /// Dark's `primary` is a button fill: white goes on it, and as a text, icon,
 /// spinner or line colour it is only 2 to 3:1 on the dark surfaces. Nothing is
 /// drawn in it here, and nothing white is drawn on the accent.
 
-late ThemeData _dark;
+late ThemeData _light, _dark;
 
 const _at = '2026-12-10T12:00:00Z';
 
@@ -222,6 +223,7 @@ void main() {
   setUpAll(() async {
     GoogleFonts.config.allowRuntimeFetching = false;
     runZonedGuarded(() {
+      _light = AppTheme.light;
       _dark = AppTheme.dark;
       for (final weight in FontWeight.values) {
         AppTheme.money(28, weight: weight);
@@ -328,6 +330,26 @@ void main() {
     expect(Theme.of(picker).colorScheme, AppTheme.darkScheme);
     expect(_wrong(tester), isEmpty);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets('a chosen chip is readable on its fill, ${dark ? 'dark' : 'light'}', (tester) async {
+      final theme = dark ? _dark : _light;
+      await pumpScreen(
+        tester,
+        Scaffold(
+          body: Column(children: [
+            for (final chosen in [true, false])
+              ChoiceChip(label: Text('$chosen'), selected: chosen, onSelected: (_) {}),
+          ]),
+        ),
+        'en',
+        theme: theme,
+      );
+      Color ink(String text) => tester.renderObject<RenderParagraph>(find.text(text)).text.style!.color!;
+      expect(contrast(ink('true'), theme.chipTheme.selectedColor!), greaterThanOrEqualTo(4.5));
+      expect(contrast(ink('false'), theme.chipTheme.backgroundColor!), greaterThanOrEqualTo(4.5));
+    });
+  }
 
   test('light keeps its jade', () {
     expect(AppTheme.lightScheme.primary, AppTheme.jade);
