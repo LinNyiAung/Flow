@@ -232,6 +232,19 @@ void main() {
   });
 
   group('the setting', () {
+    testWidgets('on the web it says where the reminder shows, once it is on; on a phone it does not', (tester) async {
+      await _pump(tester, NotificationSettingsScreen());
+      expect(find.text(_en.dailyReminderOnWeb), findsNothing);
+      await tester.tap(_switch);
+      await tester.pumpAndSettle();
+      expect(find.text(_en.dailyReminderOnWeb), findsOneWidget);
+
+      _onPhone(tester, allowed: 1);
+      await _pump(tester, NotificationSettingsScreen());
+      expect(_isOn(tester), isTrue);
+      expect(find.text(_en.dailyReminderOnWeb), findsNothing);
+    });
+
     testWidgets('is off at first; turning it on sends 20:00 and nothing else', (tester) async {
       await _pump(tester, NotificationSettingsScreen());
       expect(find.text(_en.dailyReminder), findsOneWidget);

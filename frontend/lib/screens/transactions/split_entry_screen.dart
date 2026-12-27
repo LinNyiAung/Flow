@@ -9,6 +9,7 @@ import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
@@ -258,7 +259,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
                     : left > 0
                         ? l.splitLeft(rowMoney(left, _start.currency))
                         : l.splitOver(rowMoney(-left, _start.currency)),
-                style: TextStyle(color: left < 0 ? scheme.error : scheme.primary),
+                style: TextStyle(color: left < 0 ? scheme.error : AppTheme.accentFor(context)),
               ),
             ),
           ],

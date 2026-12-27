@@ -1570,6 +1570,7 @@ class AppLocalizations {
       'dailyReminderResetNote': 'Your daily reminder will be turned off.',
       'dailyReminderUnavailable': 'The daily reminder is not available yet.',
       'dailyReminderBlocked': 'Notifications are off for this app on your phone, so the reminder will not come.',
+      'dailyReminderOnWeb': 'Here on the web, it shows in your notifications list. It pops up only in the phone app.',
       // Welcome guide
       'welcomeGuide': 'Welcome guide',
       'welcomeGuideHint': 'Go through the first steps again',
@@ -3077,6 +3078,7 @@ class AppLocalizations {
       'dailyReminderResetNote': 'သင်၏ နေ့စဉ် သတိပေးချက်ကို ပိတ်ပါမည်။', // needs native review
       'dailyReminderUnavailable': 'နေ့စဉ် သတိပေးချက်ကို ယခု အသုံးပြု၍ မရသေးပါ။', // needs native review
       'dailyReminderBlocked': 'သင့်ဖုန်းတွင် ဤအက်ပ်၏ အကြောင်းကြားချက်များကို ပိတ်ထားသဖြင့် သတိပေးချက် ရောက်လာမည် မဟုတ်ပါ။', // needs native review
+      'dailyReminderOnWeb': 'ဝဘ်တွင် အကြောင်းကြားချက် စာရင်းထဲ၌သာ မြင်ရပါမည်။ ဖုန်းအက်ပ်တွင်သာ အသိပေးချက် ပေါ်လာပါမည်။', // needs native review
       // Welcome guide
       'welcomeGuide': 'ကြိုဆိုလမ်းညွှန်', // needs native review
       'welcomeGuideHint': 'ပထမအဆင့်များကို ပြန်ကြည့်ရန်', // needs native review
@@ -4757,6 +4759,7 @@ class AppLocalizations {
   String get dailyReminderResetNote => translate('dailyReminderResetNote');
   String get dailyReminderUnavailable => translate('dailyReminderUnavailable');
   String get dailyReminderBlocked => translate('dailyReminderBlocked');
+  String get dailyReminderOnWeb => translate('dailyReminderOnWeb');
 
   // Welcome guide
   String get welcomeGuide => translate('welcomeGuide');
