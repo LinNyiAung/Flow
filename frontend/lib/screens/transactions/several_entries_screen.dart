@@ -141,7 +141,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
       firstDate: bounds.firstDate,
       lastDate: bounds.lastDate,
     );
-    if (picked != null && mounted) setState(() => _date = picked);
+    if (picked != null && mounted) setState(() => _date = pickedDay(picked, _date));
   }
 
   /// The rows as entries; null when the person did not add the account that
@@ -186,7 +186,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
 
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
     final provider = Provider.of<TransactionProvider>(context, listen: false);
-    final typed = asTyped([_book.name, _type.name, _currency.code, _date.toIso8601String(), _forWhom]);
+    final typed = asTyped([_book.name, _type.name, _currency.code, DateUtils.dateOnly(_date).toString(), _forWhom]);
     final entries = await _entries();
     if (entries == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);

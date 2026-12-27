@@ -329,7 +329,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
     // If a date was picked and it's different from the current selection, update the state
     if (picked != null && picked != _selectedDate) {
       setState(() {
-        _selectedDate = picked;
+        _selectedDate = pickedDay(picked, _selectedDate);
       });
     }
   }

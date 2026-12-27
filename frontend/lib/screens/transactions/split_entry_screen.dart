@@ -140,7 +140,7 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       widget.book.name,
       _start.type.name,
       _start.currency.code,
-      _start.date.toIso8601String(),
+      DateUtils.dateOnly(_start.date).toString(),
       _start.forWhom,
     ]);
     final bool saved;

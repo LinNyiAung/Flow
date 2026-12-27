@@ -181,7 +181,7 @@ class _MoveMoneyScreenState extends State<MoveMoneyScreen> with SaveGuard {
       firstDate: bounds.firstDate,
       lastDate: bounds.lastDate,
     );
-    if (picked != null && mounted) setState(() => _date = picked);
+    if (picked != null && mounted) setState(() => _date = pickedDay(picked, _date));
   }
 
   /// The name and the balance of the side the money leaves, when [amount] is

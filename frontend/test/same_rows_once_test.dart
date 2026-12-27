@@ -11,6 +11,7 @@ import 'package:frontend/screens/transactions/image_input_screen.dart';
 import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/entry_form_parts.dart';
@@ -282,6 +283,67 @@ void main() {
     _sentTheSame();
     expect(closedWith, isTrue);
     expect(stored, [100]);
+  });
+
+  group('the date', () {
+    Future<void> pickDay(WidgetTester tester, Finder field, [String? day]) async {
+      await _tap(tester, field);
+      if (day != null) await _tap(tester, find.text(day));
+      await _tap(tester, find.text('OK'));
+    }
+
+    testWidgets('Several: the same day picked again is no change', (tester) async {
+      await openScreen(tester, const SeveralEntriesScreen());
+      await fill(tester, 0, amount: '100', sub: 'Lunch');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await pickDay(tester, find.byKey(SeveralEntriesScreen.dateKey));
+      await tapSave(tester);
+      _sentTheSame();
+      expect(_dialog, findsNothing);
+      expect(closedWith, isTrue);
+      expect(stored, [100]);
+    });
+
+    testWidgets('Several: another day and back is no change either', (tester) async {
+      final start = EntryStart(
+        type: TransactionType.outflow,
+        date: DateTime(2026, 11, 10, 14, 33),
+        currency: Currency.mmk,
+        amount: '100',
+        category: const CategoryPick(main: 'Food', sub: 'Lunch', id: 'c-lunch'),
+      );
+      await openScreen(tester, SeveralEntriesScreen(start: start));
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await pickDay(tester, find.byKey(SeveralEntriesScreen.dateKey), '12');
+      await pickDay(tester, find.byKey(SeveralEntriesScreen.dateKey), '10');
+      await tapSave(tester);
+      expect(_dialog, findsNothing);
+      expect(closedWith, isTrue);
+      expect(stored, [100]);
+    });
+
+    testWidgets('the new entry form: the same day picked again is no change', (tester) async {
+      await openScreen(tester, const AddTransactionScreen());
+      await _typeEntry(tester, '5');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await pickDay(tester, find.byIcon(Icons.event_rounded).first);
+      await tapSave(tester);
+      _sentTheSame();
+      expect(find.text(en.saveAlreadyStored), findsNothing);
+      expect(closedWith, isTrue);
+    });
+
+    test('the day that is there already keeps its time', () {
+      final held = DateTime(2026, 11, 10, 14, 33);
+      expect(pickedDay(DateTime(2026, 11, 10), held), held);
+      expect(pickedDay(DateTime(2026, 11, 12), held), DateTime(2026, 11, 12));
+    });
   });
 
   testWidgets('two tries without an answer, then one with', (tester) async {
