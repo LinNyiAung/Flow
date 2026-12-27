@@ -6,6 +6,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/split_entry_screen.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 
 import 'support/entry_rows_support.dart';
@@ -141,6 +142,16 @@ void main() {
       expect(find.text(en.amountTooManyDecimals('MMK')), findsNWidgets(2));
       expect(saveIsOn(tester), isFalse);
     });
+  });
+
+  testWidgets('what is left to divide can be read on the dark page', (tester) async {
+    await openScreen(tester, const AddTransactionScreen(), theme: ThemeData(colorScheme: AppTheme.darkScheme));
+    await _press(tester, '10000');
+    await _tap(tester, find.widgetWithText(ActionChip, 'Lunch'));
+    await _tap(tester, _splitChip);
+    final ink = tester.widget<Text>(find.text(en.splitLeft('Ks10,000'))).style!.color!.computeLuminance();
+    final paper = AppTheme.darkScheme.surface.computeLuminance();
+    expect((ink + 0.05) / (paper + 0.05), greaterThanOrEqualTo(4.5));
   });
 
   group('a new entry', () {

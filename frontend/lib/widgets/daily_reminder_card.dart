@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/platform/platform_info.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 
@@ -117,13 +118,13 @@ class DailyReminderCard extends StatelessWidget {
                                 const SizedBox(height: 2),
                                 Text(
                                   at.format(context),
-                                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: scheme.primary),
+                                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
                                 ),
                               ],
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Icon(Icons.schedule_rounded, color: scheme.primary),
+                          Icon(Icons.schedule_rounded, color: AppTheme.accentFor(context)),
                         ],
                       ),
                     ),
@@ -131,6 +132,15 @@ class DailyReminderCard extends StatelessWidget {
                 ),
               ),
             ],
+            // The web app gets no pop-ups: the reminder is only in its list.
+            if (at != null && PlatformInfo.isWeb)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  l.dailyReminderOnWeb,
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4),
+                ),
+              ),
             if (onAllow != null) ...[
               const Divider(),
               Padding(

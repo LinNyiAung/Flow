@@ -247,6 +247,7 @@ Future<void> openScreen(
   double text = 1,
   FamilyProvider? family,
   BookMode mode = BookMode.personal,
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
@@ -274,6 +275,7 @@ Future<void> openScreen(
       if (family != null) ChangeNotifierProvider<FamilyProvider>.value(value: family),
     ],
     child: MaterialApp(
+      theme: theme,
       locale: locale,
       localizationsDelegates: const [
         AppLocalizations.delegate,

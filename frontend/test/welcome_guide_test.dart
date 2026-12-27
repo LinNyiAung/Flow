@@ -161,7 +161,8 @@ class _Notifications extends NotificationProvider {
   Future<void> fetchUnreadCount() async {}
 }
 
-Future<AuthProvider> _pump(WidgetTester tester, Widget home, {AppControlProvider? control, AuthProvider? auth}) async {
+Future<AuthProvider> _pump(WidgetTester tester, Widget home,
+    {AppControlProvider? control, AuthProvider? auth, ThemeData? theme}) async {
   tester.view.physicalSize = const Size(390, 844) * 3;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -184,6 +185,7 @@ Future<AuthProvider> _pump(WidgetTester tester, Widget home, {AppControlProvider
       ChangeNotifierProvider<PlanProvider>(create: (_) => PlanProvider()),
     ],
     child: MaterialApp(
+      theme: theme,
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -294,6 +296,24 @@ void main() {
       expect(find.byType(SuspendedScreen), findsOneWidget);
       expect(_guide, findsNothing);
     });
+  });
+
+  testWidgets('Next stays where it is from page to page, with Back beside it', (tester) async {
+    // The app's own buttons are as wide as they can be.
+    await _pump(
+      tester,
+      const AuthWrapper(),
+      theme: ThemeData(
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+        ),
+      ),
+    );
+    final at = tester.getRect(_next);
+    await _tap(tester, _next);
+    expect(tester.getRect(_next), at);
+    expect(tester.getCenter(_back).dy, moreOrLessEquals(at.center.dy, epsilon: 1));
+    expect(tester.getRect(_back).right, lessThan(at.left));
   });
 
   group('leaving it', () {

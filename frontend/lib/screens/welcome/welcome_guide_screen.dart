@@ -519,6 +519,9 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
                           ),
                         FilledButton(
                           key: WelcomeGuideScreen.nextKey,
+                          // The theme's is as wide as the screen, which always put
+                          // Back under it and moved this up from the second page on.
+                          style: FilledButton.styleFrom(minimumSize: const Size(140, 52)),
                           onPressed: _busy ? null : _next,
                           child: _busy
                               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
