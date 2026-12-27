@@ -22,6 +22,7 @@ from budget_service import get_running_budgets
 from families.breakdown import family_breakdown
 import currency_list
 from sql import accounts as accounts_db
+from sql import budgets as budgets_db
 from sql import families as families_db
 from sql import transactions as transactions_db
 from sql import goals as goals_db
@@ -1527,9 +1528,11 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
                     budgets_by_currency[curr]['budgets'].append(budget)
                     budgets_by_currency[curr]['active_count'] += 1
                     budgets_by_currency[curr]['total_allocated'] += budget['total_budget']
-                    budgets_by_currency[curr]['total_spent'] += budget['total_spent']
 
+                # As the app's Budget Summary: an entry that two budgets cover is spent once.
+                spent = await budgets_db.spent_once(book_id, [b.get("_id") or b["id"] for b in budgets])
                 for curr, data in budgets_by_currency.items():
+                    data['total_spent'] = spent.get(curr, 0.0)
                     data['remaining'] = data['total_allocated'] - data['total_spent']
                     data['percentage_used'] = (data['total_spent'] / data['total_allocated'] * 100) if data['total_allocated'] > 0 else 0
 
