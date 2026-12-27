@@ -20,13 +20,6 @@ import '../../providers/transaction_provider.dart';
 import '../../services/api_service.dart';
 import 'package:frontend/utils/book_currency.dart';
 
-/// Mockup's `--accent`: identical to `--primary` in light, but a distinct,
-/// brighter teal in dark. See goals_screen.dart for the full rationale.
-Color _accentColor(BuildContext context) {
-  final theme = Theme.of(context);
-  return theme.brightness == Brightness.dark ? theme.colorScheme.secondary : theme.colorScheme.primary;
-}
-
 class AddGoalScreen extends StatefulWidget {
   @override
   _AddGoalScreenState createState() => _AddGoalScreenState();
@@ -422,11 +415,11 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
         decoration: BoxDecoration(
           color: selected ? scheme.secondaryContainer : Theme.of(context).cardTheme.color,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? scheme.primary : scheme.outline),
+          border: Border.all(color: selected ? AppTheme.accentFor(context) : scheme.outline),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 22, color: _accentColor(context)),
+            Icon(icon, size: 22, color: AppTheme.accentFor(context)),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -438,7 +431,7 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
                 ],
               ),
             ),
-            if (selected) Icon(Icons.check_circle_rounded, color: scheme.primary, size: 20),
+            if (selected) Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(context), size: 20),
           ],
         ),
       ),

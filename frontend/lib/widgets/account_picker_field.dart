@@ -3,6 +3,7 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/accounts/account_edit_sheet.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:provider/provider.dart';
 
 /// What the app sends in place of an account id for the family's wallet: the
@@ -193,7 +194,6 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) {
-        final scheme = Theme.of(sheetContext).colorScheme;
         return SafeArea(
           child: ListView(
             shrinkWrap: true,
@@ -203,7 +203,7 @@ class _AccountPickerFieldState extends State<AccountPickerField> {
                   key: AccountPickerField.choiceKey(c.id),
                   leading: Icon(c.isFamilyWallet ? Icons.family_restroom_rounded : accountKindIcon(c.kind ?? 'other')),
                   title: Text(c.name),
-                  trailing: c.id == current ? Icon(Icons.check_rounded, color: scheme.primary) : null,
+                  trailing: c.id == current ? Icon(Icons.check_rounded, color: AppTheme.accentFor(sheetContext)) : null,
                   onTap: () => Navigator.pop(sheetContext, c.id),
                 ),
             ],

@@ -559,7 +559,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
         body: Center(
           child: CircularProgressIndicator(
             valueColor: AlwaysStoppedAnimation<Color>(
-              Theme.of(context).colorScheme.primary,
+              AppTheme.accentFor(context),
             ),
           ),
         ),
@@ -713,7 +713,7 @@ class _StartupSpinnerState extends State<_StartupSpinner> {
               const AppLogo(size: 96),
               const SizedBox(height: 32),
               CircularProgressIndicator(
-                valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
+                valueColor: AlwaysStoppedAnimation<Color>(AppTheme.accentFor(context)),
               ),
               if (_showSlowHint) ...[
                 const SizedBox(height: 20),

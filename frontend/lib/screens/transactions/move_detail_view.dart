@@ -168,7 +168,7 @@ class _MoveDetailViewState extends State<MoveDetailView> with SaveGuard {
                           formatMoney(isInflow ? t.amount : -t.amount, t.currency, showPlus: true),
                           maxLines: 1,
                           style: AppTheme.money(34,
-                              weight: FontWeight.w800, color: isInflow ? scheme.primary : scheme.onSurface),
+                              weight: FontWeight.w800, color: isInflow ? AppTheme.accentFor(context) : scheme.onSurface),
                         ),
                       ),
                       const SizedBox(height: 6),

@@ -4,6 +4,7 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/family/family_deletion_sheet.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/family_entries.dart';
@@ -145,7 +146,7 @@ class _FamilyDeletionsScreenState extends State<FamilyDeletionsScreen> {
     final l = AppLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(l.familyDeletedItems)),
-      body: RefreshIndicator(onRefresh: _first, child: _body(context, l)),
+      body: RefreshIndicator(onRefresh: _first, color: AppTheme.accentFor(context), child: _body(context, l)),
     );
   }
 

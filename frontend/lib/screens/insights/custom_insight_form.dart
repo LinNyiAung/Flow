@@ -8,6 +8,7 @@ import 'package:frontend/providers/custom_insight_provider.dart';
 import 'package:frontend/screens/insights/custom_insight_report_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/custom_insight_ranges.dart';
 import 'package:frontend/utils/custom_insight_text.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
@@ -213,7 +214,7 @@ class _CustomInsightFormState extends State<_CustomInsightForm> with SaveGuard {
               rangeChip('thisYear', l.customRangeThisYear, CustomQuickRange.thisYear),
               ChoiceChip(
                 key: const Key('custom-range-pick'),
-                avatar: const Icon(Icons.date_range_rounded, size: 18),
+                avatar: Icon(Icons.date_range_rounded, size: 18, color: _quick == null ? null : AppTheme.accentFor(context)),
                 label: Text(l.customRangePick),
                 selected: _quick == null,
                 onSelected: isSaving ? null : (_) => _pickRange(),

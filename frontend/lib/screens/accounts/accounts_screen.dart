@@ -150,6 +150,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
           ? Center(child: _emptyState(l, provider))
           : RefreshIndicator(
               onRefresh: provider.load,
+              color: AppTheme.accentFor(context),
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                 children: [

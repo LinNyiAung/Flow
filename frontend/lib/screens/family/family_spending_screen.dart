@@ -142,7 +142,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
               key: Key('family-spending-currency-${c.code}'),
               contentPadding: EdgeInsets.zero,
               title: Text('${c.symbol} ${c.displayCode} · ${c.labelFor(Localizations.localeOf(context).languageCode)}'),
-              trailing: c == _currency ? Icon(Icons.check_circle_rounded, color: Theme.of(context).colorScheme.primary) : null,
+              trailing: c == _currency ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(context)) : null,
               onTap: () {
                 Navigator.pop(sheet);
                 if (c != _currency) {
@@ -163,6 +163,7 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
       appBar: AppBar(title: Text(l.familySpending)),
       body: RefreshIndicator(
         onRefresh: _load,
+        color: AppTheme.accentFor(context),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [

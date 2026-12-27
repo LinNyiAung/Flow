@@ -1,4 +1,5 @@
 import 'package:frontend/services/currency_directory.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/user.dart';
@@ -56,7 +57,7 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
             padding: const EdgeInsets.only(left: 4, bottom: 10),
             child: Text(
               localizations.selectDefaultCurrency,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
             ),
           ),
           Card(
@@ -138,7 +139,7 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    color: isSelected ? scheme.onPrimaryContainer : scheme.primary,
+                    color: isSelected ? scheme.onPrimaryContainer : AppTheme.accentFor(context),
                   ),
                 ),
               ),
@@ -164,7 +165,7 @@ class _CurrencySettingsScreenState extends State<CurrencySettingsScreen> {
                 ],
               ),
             ),
-            if (isSelected) Icon(Icons.check_circle_rounded, color: scheme.primary, size: 22),
+            if (isSelected) Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(context), size: 22),
           ],
         ),
       ),

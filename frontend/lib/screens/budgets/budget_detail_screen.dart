@@ -329,7 +329,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
       ),
       body: Column(
         children: [
-          if (_isRefreshing) LinearProgressIndicator(minHeight: 2, color: scheme.primary),
+          if (_isRefreshing) LinearProgressIndicator(minHeight: 2, color: AppTheme.accentFor(context)),
           Expanded(child: _buildBody(context, scheme, statusColor, localizations)),
         ],
       ),
@@ -344,7 +344,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
   ) {
     return RefreshIndicator(
         onRefresh: _refreshBudget,
-        color: scheme.primary,
+        color: AppTheme.accentFor(context),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
           children: [
@@ -688,7 +688,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
       ),
       child: Row(
         children: [
-          Icon(Icons.autorenew_rounded, color: scheme.primary, size: 22),
+          Icon(Icons.autorenew_rounded, color: AppTheme.accentFor(context), size: 22),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

@@ -50,7 +50,7 @@ class FamilyDeletionSheet extends StatelessWidget {
         children: [
           Text(
             _typeTitle(l),
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.primary),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
           ),
           const SizedBox(height: 6),
           Text(deletionDisplayTitle(context, record), style: Theme.of(context).textTheme.titleLarge),

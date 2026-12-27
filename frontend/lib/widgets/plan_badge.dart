@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/status_pill.dart';
 
 /// The display name of [plan] in the app language ("Free", "Plus", "Pro").
@@ -40,7 +41,7 @@ class PlanBadge extends StatelessWidget {
     return StatusPill(
       label: isTrial ? '$name · ${l.planTrialBadge}' : name,
       background: isPro ? scheme.primaryContainer : scheme.tertiaryContainer,
-      foreground: isPro ? scheme.primary : scheme.tertiary,
+      foreground: isPro ? AppTheme.accentFor(context) : scheme.tertiary,
       dense: dense,
     );
   }

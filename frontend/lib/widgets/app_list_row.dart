@@ -57,7 +57,7 @@ class AppListRow extends StatelessWidget {
                 color: iconBg ?? scheme.secondaryContainer,
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 22, color: iconColor ?? scheme.primary),
+              child: Icon(icon, size: 22, color: iconColor ?? AppTheme.accentFor(context)),
             ),
             const SizedBox(width: 14),
             Expanded(

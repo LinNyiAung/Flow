@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/models/custom_insight.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 
 /// The most top-spending categories a card lists.
@@ -97,7 +98,7 @@ class _CurrencyCard extends StatelessWidget {
             const SizedBox(height: 6),
             row(l.customReportIncome, data.income, changePct: data.incomeChangePct),
             row(l.customReportSpending, data.spending, changePct: data.spendingChangePct),
-            row(l.customReportNet, data.net, showChange: false, color: data.net < 0 ? scheme.error : scheme.primary),
+            row(l.customReportNet, data.net, showChange: false, color: data.net < 0 ? scheme.error : AppTheme.accentFor(context)),
             if (top.isNotEmpty) ...[
               const SizedBox(height: 8),
               Divider(height: 1, color: scheme.outlineVariant),

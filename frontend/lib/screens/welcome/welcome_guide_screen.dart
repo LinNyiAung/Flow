@@ -14,6 +14,7 @@ import 'package:frontend/services/currency_directory.dart';
 import 'package:frontend/services/fcm_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/refresh_home.dart';
 import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
@@ -551,7 +552,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
               height: 8,
               margin: const EdgeInsets.only(right: 6),
               decoration: BoxDecoration(
-                color: page == _page ? scheme.primary : scheme.outlineVariant,
+                color: page == _page ? AppTheme.accentFor(context) : scheme.outlineVariant,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),

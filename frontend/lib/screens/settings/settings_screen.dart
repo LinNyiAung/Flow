@@ -142,7 +142,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               Icon(
                                 authProvider.isPaid ? Icons.star_rounded : Icons.lock_rounded,
                                 size: 12,
-                                color: authProvider.isPaid ? scheme.onTertiaryContainer : scheme.primary,
+                                color: authProvider.isPaid ? scheme.onTertiaryContainer : AppTheme.accentFor(context),
                               ),
                               const SizedBox(width: 5),
                               // Wraps in the pill when the phone is narrow or the text large.
@@ -154,7 +154,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
-                                    color: authProvider.isPaid ? scheme.onTertiaryContainer : scheme.primary,
+                                    color: authProvider.isPaid ? scheme.onTertiaryContainer : AppTheme.accentFor(context),
                                   ),
                                 ),
                               ),
@@ -425,7 +425,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.only(left: 4),
       child: Text(
         title,
-        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
       ),
     );
   }

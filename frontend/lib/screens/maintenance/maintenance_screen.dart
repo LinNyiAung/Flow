@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/utils/date_locale.dart';
 import 'package:provider/provider.dart';
@@ -41,7 +42,7 @@ class MaintenanceScreen extends StatelessWidget {
                       color: scheme.primaryContainer,
                       borderRadius: BorderRadius.circular(28),
                     ),
-                    child: Icon(Icons.build_circle_outlined, size: 48, color: scheme.primary),
+                    child: Icon(Icons.build_circle_outlined, size: 48, color: AppTheme.accentFor(context)),
                   ),
                   const SizedBox(height: 24),
                   Text(

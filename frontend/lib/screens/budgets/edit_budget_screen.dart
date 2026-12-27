@@ -532,7 +532,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
         children: [
           Row(
             children: [
-              Icon(Icons.autorenew_rounded, color: scheme.primary),
+              Icon(Icons.autorenew_rounded, color: AppTheme.accentFor(context)),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -598,7 +598,7 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
         decoration: BoxDecoration(
           color: selected ? scheme.secondaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? scheme.primary : scheme.outline),
+          border: Border.all(color: selected ? AppTheme.accentFor(context) : scheme.outline),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -662,14 +662,14 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
                   const SizedBox(height: 2),
                   Text(
                     formatMoney(catBudget.allocatedAmount, widget.budget.currency),
-                    style: AppTheme.money(14, weight: FontWeight.w700, color: scheme.primary),
+                    style: AppTheme.money(14, weight: FontWeight.w700, color: AppTheme.accentFor(context)),
                   ),
                 ],
               ),
             ),
             IconButton(
               tooltip: localizations.editNamed(name),
-              icon: Icon(Icons.edit_rounded, size: 18, color: scheme.primary),
+              icon: Icon(Icons.edit_rounded, size: 18, color: AppTheme.accentFor(context)),
               onPressed: () => _editCategoryBudget(index),
             ),
             IconButton(

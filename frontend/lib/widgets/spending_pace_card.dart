@@ -1,3 +1,4 @@
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -199,7 +200,7 @@ class _SpendingPaceCardState extends State<SpendingPaceCard> {
                                   duration: const Duration(milliseconds: 150),
                                   height: barHeight,
                                   decoration: BoxDecoration(
-                                    color: isSelected ? scheme.primary : scheme.secondaryContainer,
+                                    color: isSelected ? AppTheme.accentFor(context) : scheme.secondaryContainer,
                                     borderRadius: const BorderRadius.vertical(
                                       top: Radius.circular(4),
                                     ),

@@ -49,7 +49,7 @@ class GoalEntryTile extends StatelessWidget {
             children: [
               Text(
                 '${added ? '+' : '−'}${formatMoney(entry.amount.abs(), currency)}',
-                style: AppTheme.money(15, weight: FontWeight.w700, color: added ? scheme.primary : scheme.onSurface),
+                style: AppTheme.money(15, weight: FontWeight.w700, color: added ? AppTheme.accentFor(context) : scheme.onSurface),
               ),
               if (label != null) ...[
                 const SizedBox(height: 2),

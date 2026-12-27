@@ -461,8 +461,32 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: darkPrimary, width: 1.5),
+          borderSide: const BorderSide(color: darkAccent, width: 1.5),
         ),
+        // Only the focused label; every other state keeps Material's colour.
+        floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+          (s) => s.contains(WidgetState.focused) && !s.contains(WidgetState.error)
+              ? const TextStyle(color: darkAccent)
+              : const TextStyle(),
+        ),
+      ),
+      // Material draws all of these in `primary` too, a button fill in dark.
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: darkAccent,
+        selectionHandleColor: darkAccent,
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) && !s.contains(WidgetState.disabled) ? darkAccent : null,
+        ),
+      ),
+      expansionTileTheme: const ExpansionTileThemeData(iconColor: darkAccent),
+      // Today's number and ring; the chosen day stays white on the button fill.
+      datePickerTheme: DatePickerThemeData(
+        todayForegroundColor: WidgetStateProperty.resolveWith((s) {
+          if (s.contains(WidgetState.selected)) return Colors.white;
+          return s.contains(WidgetState.disabled) ? darkAccent.withValues(alpha: 0.38) : darkAccent;
+        }),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: darkAccent,
@@ -488,6 +512,7 @@ class AppTheme {
         contentTextStyle: darkText.bodyMedium,
       ),
       listTileTheme: const ListTileThemeData(
+        selectedColor: darkAccent,
         iconColor: darkInkMuted,
         textColor: darkInk,
       ),

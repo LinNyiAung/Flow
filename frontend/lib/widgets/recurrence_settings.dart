@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import '../models/recurring_transaction.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -155,13 +156,13 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
                   decoration: BoxDecoration(
                     color: selected ? scheme.primaryContainer : scheme.surface,
                     borderRadius: BorderRadius.circular(responsive.borderRadius(12)),
-                    border: Border.all(color: selected ? scheme.primary : scheme.outline, width: selected ? 2 : 1),
+                    border: Border.all(color: selected ? AppTheme.accentFor(context) : scheme.outline, width: selected ? 2 : 1),
                   ),
                   child: Row(
                     children: [
                       Icon(
                         selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
-                        color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                        color: selected ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
                       ),
                       SizedBox(width: responsive.sp12),
                       Expanded(
@@ -248,7 +249,7 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.calendar_today_rounded, color: scheme.primary),
+                  Icon(Icons.calendar_today_rounded, color: AppTheme.accentFor(context)),
                   SizedBox(width: responsive.sp12),
                   Expanded(
                     child: Text(
@@ -309,7 +310,7 @@ class _RecurrenceSettingsState extends State<RecurrenceSettings> {
                 ),
                 SizedBox(height: responsive.sp12),
                 if (_isLoadingPreview)
-                  Center(child: CircularProgressIndicator(color: scheme.primary))
+                  Center(child: CircularProgressIndicator(color: AppTheme.accentFor(context)))
                 else if (_previewDates.isEmpty)
                   Text(
                     localizations.noUpcomingOccurrences,

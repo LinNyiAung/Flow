@@ -4,6 +4,7 @@ import 'package:frontend/providers/app_control_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/family/family_ui.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -181,7 +182,7 @@ class _LinkOption extends StatelessWidget {
             children: [
               Icon(
                 selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
-                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                color: selected ? AppTheme.accentFor(context) : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 14),
               Expanded(

@@ -113,13 +113,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case NotificationType.goal_achieved:
         return scheme.tertiary;
       case NotificationType.goal_progress:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.goal_milestone:
         return AppTheme.starFor(context);
       case NotificationType.goal_approaching_date:
         return AppTheme.infoFor(context);
       case NotificationType.budget_started:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.budget_ending_soon:
         return scheme.tertiary;
       case NotificationType.budget_threshold:
@@ -127,9 +127,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case NotificationType.budget_exceeded:
         return scheme.error;
       case NotificationType.budget_auto_created:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.budget_now_active:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.large_transaction:
         return scheme.tertiary;
       case NotificationType.unusual_spending:
@@ -138,17 +138,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case NotificationType.daily_reminder:
         return AppTheme.infoFor(context);
       case NotificationType.recurring_transaction_created: // ADD
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.recurring_transaction_ended: // ADD
         return scheme.onSurfaceVariant;
       case NotificationType.recurring_transaction_disabled: // ADD
         return scheme.tertiary;
       case NotificationType.weekly_insights_generated:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.monthly_insights_generated: // NEW
         return AppTheme.infoFor(context);
       case NotificationType.system_broadcast: // NEW
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.admin_announcement: // NEW
         return scheme.tertiary;
       case NotificationType.subscription_expired:
@@ -160,12 +160,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       case NotificationType.upgrade_request_declined:
         return scheme.tertiary;
       case NotificationType.custom_insight_ready:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.custom_insight_failed:
         return scheme.onSurfaceVariant;
       case NotificationType.family_invite:
       case NotificationType.family_invite_accepted:
-        return scheme.primary;
+        return AppTheme.accentFor(context);
       case NotificationType.family_removed:
         return scheme.onSurfaceVariant;
       case NotificationType.family_owner:
@@ -239,6 +239,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _refreshNotifications,
+        color: AppTheme.accentFor(context),
         child: notificationProvider.isLoading
             ? const Center(child: CircularProgressIndicator())
             : notificationProvider.notifications.isEmpty
@@ -333,7 +334,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       width: 8,
                       height: 8,
                       margin: const EdgeInsets.only(right: 6),
-                      decoration: BoxDecoration(color: scheme.primary, shape: BoxShape.circle),
+                      decoration: BoxDecoration(color: AppTheme.accentFor(context), shape: BoxShape.circle),
                     ),
                   Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context), size: 20),
                 ],

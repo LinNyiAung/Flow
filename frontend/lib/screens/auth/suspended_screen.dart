@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/contact_details.dart';
 import 'package:frontend/widgets/owner_contact_block.dart';
 import 'package:provider/provider.dart';
@@ -96,7 +97,7 @@ class _SuspendedScreenState extends State<SuspendedScreen> {
                       color: scheme.primaryContainer,
                       borderRadius: BorderRadius.circular(28),
                     ),
-                    child: Icon(Icons.lock_outline_rounded, size: 48, color: scheme.primary),
+                    child: Icon(Icons.lock_outline_rounded, size: 48, color: AppTheme.accentFor(context)),
                   ),
                   const SizedBox(height: 24),
                   Text(

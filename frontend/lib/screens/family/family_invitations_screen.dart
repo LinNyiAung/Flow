@@ -5,6 +5,7 @@ import 'package:frontend/models/family.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/screens/family/family_ui.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -90,6 +91,7 @@ class _FamilyInvitationsScreenState extends State<FamilyInvitationsScreen> with 
       appBar: AppBar(title: AppBarTitle(l.familyInvitationsTitle)),
       body: RefreshIndicator(
         onRefresh: family.loadMyInvites,
+        color: AppTheme.accentFor(context),
         child: invites.isEmpty
             ? ListView(
                 padding: const EdgeInsets.all(32),
@@ -158,7 +160,7 @@ class _InvitationCard extends StatelessWidget {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-                  child: Icon(Icons.family_restroom_rounded, size: 24, color: scheme.primary),
+                  child: Icon(Icons.family_restroom_rounded, size: 24, color: AppTheme.accentFor(context)),
                 ),
                 const SizedBox(width: 14),
                 Expanded(

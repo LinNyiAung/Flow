@@ -389,6 +389,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _generateReport,
+        color: AppTheme.accentFor(context),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
@@ -480,13 +481,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   // ── Export sheet ─────────────────────────────────────────────────
 
-  /// Maps to the mockup's `var(--accent)` token — a lighter mint in dark
-  /// mode, distinct from `--primary` (used for filled buttons). Neither
-  /// light nor dark [ColorScheme] exposes this role directly, so it's
-  /// derived from the theme's own accent constants.
-  Color _accentColor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? AppTheme.darkAccent : AppTheme.jade;
-
   Future<void> _showExportSheet() async {
     final scheme = Theme.of(context).colorScheme;
     final localizations = AppLocalizations.of(context);
@@ -566,12 +560,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         localizations.chartsCategoryTablesDailyAverages, () => _downloadReport(report)),
                     if (report != null) ...[
                       line,
-                      row(Icons.table_chart_rounded, scheme.primary, scheme.primaryContainer, 'Excel',
+                      row(Icons.table_chart_rounded, AppTheme.accentFor(sheetContext), scheme.primaryContainer, 'Excel',
                           localizations.excelOneRowEach, () => _downloadExcel(report),
                           key: ReportsScreen.excelRowKey),
                     ],
                     line,
-                    row(Icons.share_rounded, _accentColor(context), scheme.secondaryContainer, localizations.sendItOn,
+                    row(Icons.share_rounded, AppTheme.accentFor(sheetContext), scheme.secondaryContainer, localizations.sendItOn,
                         localizations.samePdfToViberOrEmail, () => _downloadReport(report),
                         end: Icons.chevron_right_rounded),
                   ],
@@ -672,7 +666,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   void _pickCurrencyFilter() {
     final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final options = <Currency?>[null, ...CurrencyDirectory.all];
 
     showAppBottomSheet<void>(
@@ -692,7 +685,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     : '${currency.symbol} ${currency.displayCode} · ${currency.labelFor(Localizations.localeOf(context).languageCode)}',
               ),
               trailing: _selectedCurrency == currency
-                  ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                  ? Icon(Icons.check_circle_rounded, color: AppTheme.accentFor(sheetContext))
                   : null,
               onTap: () {
                 setState(() => _selectedCurrency = currency);
@@ -821,7 +814,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: _smallSummaryCard(localizations.income, report.totalInflow, scheme.primary, Icons.arrow_upward_rounded, report.currency),
+              child: _smallSummaryCard(localizations.income, report.totalInflow, AppTheme.accentFor(context), Icons.arrow_upward_rounded, report.currency),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -850,7 +843,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
-                _averageRow(localizations.averageDailyIncome, report.averageDailyInflow, scheme.primary, report.currency),
+                _averageRow(localizations.averageDailyIncome, report.averageDailyInflow, AppTheme.accentFor(context), report.currency),
                 const Divider(height: 24),
                 _averageRow(localizations.averageDailyExpenses, report.averageDailyOutflow, scheme.error, report.currency),
               ],
@@ -867,7 +860,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: Column(
                 children: report.inflowByCategory
                     .take(5)
-                    .map((cat) => _categoryRow(cat, scheme.primary, report.currency))
+                    .map((cat) => _categoryRow(cat, AppTheme.accentFor(context), report.currency))
                     .toList(),
               ),
             ),
@@ -1028,7 +1021,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: scheme.primary, size: 22),
+            Icon(icon, color: AppTheme.accentFor(context), size: 22),
             const SizedBox(height: 8),
             Text(
               label,
@@ -1138,7 +1131,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final scheme = Theme.of(context).colorScheme;
     final currency = currencyReport.currency;
     final netBalance = currencyReport.netBalance;
-    final balanceColor = netBalance >= 0 ? scheme.primary : scheme.error;
+    final balanceColor = netBalance >= 0 ? AppTheme.accentFor(context) : scheme.error;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -1160,7 +1153,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       ),
                       child: Text(
                         currency.labelFor(Localizations.localeOf(context).languageCode),
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.primary),
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.accentFor(context)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1196,7 +1189,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: _miniStat(localizations.income, currencyReport.totalInflow, currencyReport.inflowCount, scheme.primary, currency),
+                    child: _miniStat(localizations.income, currencyReport.totalInflow, currencyReport.inflowCount, AppTheme.accentFor(context), currency),
                   ),
                   Container(width: 1, height: 40, color: scheme.outlineVariant),
                   const SizedBox(width: 16),
@@ -1211,7 +1204,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 decoration: BoxDecoration(color: scheme.surface, borderRadius: BorderRadius.circular(8)),
                 child: Column(
                   children: [
-                    _multiAverageRow(localizations.avgDailyIncome, currencyReport.averageDailyInflow, scheme.primary, currency),
+                    _multiAverageRow(localizations.avgDailyIncome, currencyReport.averageDailyInflow, AppTheme.accentFor(context), currency),
                     const SizedBox(height: 6),
                     _multiAverageRow(localizations.avgDailyExpenses, currencyReport.averageDailyOutflow, scheme.error, currency),
                   ],
@@ -1223,7 +1216,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   tilePadding: EdgeInsets.zero,
                   title: Text(
                     localizations.viewCategories,
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.primary),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.accentFor(context)),
                   ),
                   children: [
                     if (currencyReport.inflowByCategory.isNotEmpty) ...[
@@ -1235,7 +1228,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ),
                       ),
                       ...currencyReport.inflowByCategory.take(3).map(
-                            (cat) => _miniCategoryRow(cat, scheme.primary, currency),
+                            (cat) => _miniCategoryRow(cat, AppTheme.accentFor(context), currency),
                           ),
                     ],
                     if (currencyReport.outflowByCategory.isNotEmpty) ...[

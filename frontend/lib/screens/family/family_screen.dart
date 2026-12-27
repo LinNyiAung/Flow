@@ -104,6 +104,7 @@ class _FamilyScreenState extends State<FamilyScreen> with SaveGuard {
     } else {
       body = RefreshIndicator(
         onRefresh: _reload,
+        color: AppTheme.accentFor(context),
         child: family.inFamily ? _inFamily(context, l, family) : _noFamily(context, l, family),
       );
     }
@@ -590,7 +591,7 @@ class _IconCircle extends StatelessWidget {
       width: 44,
       height: 44,
       decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-      child: Icon(icon, size: 24, color: scheme.primary),
+      child: Icon(icon, size: 24, color: AppTheme.accentFor(context)),
     );
   }
 }
@@ -646,7 +647,7 @@ class _InviteRow extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(color: scheme.secondaryContainer, shape: BoxShape.circle),
-            child: Icon(Icons.schedule_send_rounded, size: 22, color: scheme.primary),
+            child: Icon(Icons.schedule_send_rounded, size: 22, color: AppTheme.accentFor(context)),
           ),
           const SizedBox(width: 14),
           Expanded(

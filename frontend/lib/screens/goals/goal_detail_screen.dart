@@ -26,13 +26,6 @@ import '../../providers/transaction_provider.dart';
 import '../../services/api_service.dart';
 import 'goal_history_section.dart';
 
-/// Mockup's `--accent`: identical to `--primary` in light, but a distinct,
-/// brighter teal in dark. See goals_screen.dart for the full rationale.
-Color _accentColor(BuildContext context) {
-  final theme = Theme.of(context);
-  return theme.brightness == Brightness.dark ? theme.colorScheme.secondary : theme.colorScheme.primary;
-}
-
 class GoalDetailScreen extends StatefulWidget {
   final Goal goal;
 
@@ -517,7 +510,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     final scheme = Theme.of(context).colorScheme;
     final localizations = AppLocalizations.of(context);
     final achieved = _currentGoal.status == GoalStatus.achieved;
-    final accent = _accentColor(context);
+    final accent = AppTheme.accentFor(context);
     final onHeroMuted = AppTheme.jadeLabelFor(context);
 
     return Container(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
@@ -61,7 +62,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> with SaveGu
     final s = _strength;
     if (s < 0.4) return scheme.error;
     if (s < 0.7) return scheme.tertiary;
-    return scheme.primary;
+    return AppTheme.accentFor(context);
   }
 
   Future<void> _changePassword() async {
