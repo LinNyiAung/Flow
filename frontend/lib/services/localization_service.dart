@@ -796,6 +796,10 @@ class AppLocalizations {
       'repeatStopTitle': 'Stop this repeat?',
       'repeatStopBody': 'No more entries will be made. The ones already made stay, and a stopped repeat cannot be started again.',
       'repeatNowStopped': 'Repeat stopped',
+      'repeatDeleteButton': 'Delete repeat',
+      'repeatDeleteTitle': 'Delete this repeat?',
+      'repeatDeleteBody': 'It leaves this list for good. The entries it made stay.',
+      'repeatDeleted': 'Repeat deleted',
       'repeatUpdated': 'Repeat updated',
       'repeatSeeEntries': 'Entries it made',
       'repeatCopiesOf': 'Copies of {name}',
@@ -2304,6 +2308,10 @@ class AppLocalizations {
       'repeatStopTitle': 'ဤထပ်တလဲလဲကို ရပ်မလား။',
       'repeatStopBody': 'နောက်ထပ် စာရင်းများ မဖြစ်တော့ပါ။ ဖြစ်ပြီးသားများ ရှိနေမည်ဖြစ်ပြီး ရပ်ထားသော ထပ်တလဲလဲကို ပြန်စ၍ မရပါ။',
       'repeatNowStopped': 'ထပ်တလဲလဲကို ရပ်လိုက်ပါပြီ',
+      'repeatDeleteButton': 'ထပ်တလဲလဲကို ဖျက်မည်', // needs native review
+      'repeatDeleteTitle': 'ဤထပ်တလဲလဲကို ဖျက်မလား။', // needs native review
+      'repeatDeleteBody': 'ဤစာရင်းမှ အပြီးဖျက်မည်။ ၎င်းမှ ဖြစ်ပေါ်ခဲ့သော စာရင်းများ ရှိနေမည်။', // needs native review
+      'repeatDeleted': 'ထပ်တလဲလဲကို ဖျက်လိုက်ပါပြီ', // needs native review
       'repeatUpdated': 'ထပ်တလဲလဲကို ပြင်ပြီးပါပြီ',
       'repeatSeeEntries': 'ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
       'repeatCopiesOf': '"{name}" မှ ဖြစ်ပေါ်ခဲ့သော စာရင်းများ',
@@ -3933,6 +3941,10 @@ class AppLocalizations {
   String get repeatStopTitle => translate('repeatStopTitle');
   String get repeatStopBody => translate('repeatStopBody');
   String get repeatNowStopped => translate('repeatNowStopped');
+  String get repeatDeleteButton => translate('repeatDeleteButton');
+  String get repeatDeleteTitle => translate('repeatDeleteTitle');
+  String get repeatDeleteBody => translate('repeatDeleteBody');
+  String get repeatDeleted => translate('repeatDeleted');
   String get repeatUpdated => translate('repeatUpdated');
   String get repeatSeeEntries => translate('repeatSeeEntries');
   String repeatCopiesOf(String name) => translate('repeatCopiesOf').replaceAll('{name}', name);

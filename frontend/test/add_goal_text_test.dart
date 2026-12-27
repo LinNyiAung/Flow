@@ -74,6 +74,14 @@ void main() {
     expect(find.text(my.leftAfterThisGoal('-Ks5')), findsOneWidget);
   });
 
+  testWidgets("a goal's name stops at 100 letters", (tester) async {
+    await _pump(tester, const Locale('en'));
+    final name = find.byType(TextFormField).first;
+    await tester.enterText(name, 'n' * 130);
+    await tester.pump();
+    expect(tester.widget<TextFormField>(name).controller!.text, 'n' * 100);
+  });
+
   testWidgets('English keeps its wording', (tester) async {
     await _pump(tester, const Locale('en'));
     expect(find.text('-Ks5 left after this goal'), findsOneWidget);

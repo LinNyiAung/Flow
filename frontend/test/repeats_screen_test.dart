@@ -59,6 +59,7 @@ Map<String, dynamic> repeat(
   String? nextDate = '2027-01-01',
   bool canChange = true,
   bool canStop = true,
+  bool? canDelete,
   Map<String, dynamic>? addedBy,
   Map<String, dynamic>? schedule,
   String? accountId,
@@ -92,6 +93,8 @@ Map<String, dynamic> repeat(
       'next_date': status == 'active' ? nextDate : null,
       'can_change': canChange,
       'can_stop': canStop,
+      // Left out unless given, as an older server leaves it out.
+      if (canDelete != null) 'can_delete': canDelete,
     };
 
 void _installApi() {
@@ -108,8 +111,17 @@ void _installApi() {
           'detail': {'code': 'not_found', 'message': 'Repeat not found.'}
         }, 404);
       }
+      if (request.method == 'DELETE') {
+        if (_repeats[index]['status'] == 'active') {
+          return _json({
+            'detail': {'code': 'still_active', 'message': 'Stop it first.'}
+          }, 409);
+        }
+        _repeats.removeAt(index);
+        return _json({'deleted': true});
+      }
       if (match.group(2) != null) {
-        _repeats[index] = {..._repeats[index], 'status': 'stopped', 'stopped_on': '2026-12-14', 'next_date': null, 'can_stop': false};
+        _repeats[index] = {..._repeats[index], 'status': 'stopped', 'stopped_on': '2026-12-14', 'next_date': null, 'can_stop': false, 'can_delete': true};
       } else if (request.method == 'PATCH') {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         _repeats[index] = {
@@ -300,6 +312,83 @@ void main() {
       expect(find.byKey(const ValueKey('repeat-stop')), findsNothing);
       expect(find.textContaining(en.repeatStoppedOn(AppDates.fullIn(DateTime(2026, 12, 14), locale: 'en'))),
           findsOneWidget);
+    });
+
+    for (final status in ['stopped', 'ended']) {
+      testWidgets('Delete then confirm deletes one that is $status, says so and goes back to the list', (tester) async {
+        _repeats = [repeat('r1', status: status, canStop: false, canDelete: true), repeat('r2', sub: 'Utilities')];
+        await _openFromList(tester, 'Rent');
+        await tester.tap(find.byKey(const ValueKey('repeat-delete')));
+        await tester.pumpAndSettle();
+        expect(find.text(en.repeatDeleteTitle), findsOneWidget);
+        expect(find.text(en.repeatDeleteBody), findsOneWidget);
+        expect(requests.where((r) => r.method == 'DELETE'), isEmpty, reason: 'nothing before the confirm');
+        await tester.tap(find.byKey(const ValueKey('repeat-delete-confirm')));
+        await tester.pumpAndSettle();
+        expect(requests.where((r) => r.method == 'DELETE').map((r) => r.url.path), ['/api/repeats/r1']);
+        expect(find.byType(RepeatScreen), findsNothing);
+        expect(find.text(en.repeatDeleted), findsOneWidget);
+        expect(find.text('Rent'), findsNothing);
+        expect(find.text('Utilities'), findsOneWidget);
+      });
+    }
+
+    testWidgets('Delete then Cancel deletes nothing', (tester) async {
+      _repeats = [repeat('r1', status: 'stopped', canStop: false, canDelete: true)];
+      await _openFromList(tester, 'Rent');
+      await tester.tap(find.byKey(const ValueKey('repeat-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.dialogCancel));
+      await tester.pumpAndSettle();
+      expect(requests.where((r) => r.method == 'DELETE'), isEmpty);
+      expect(find.byType(RepeatScreen), findsOneWidget);
+    });
+
+    testWidgets('an active one has no Delete; right after Stop it has', (tester) async {
+      _repeats = [repeat('r1', canDelete: false)];
+      await _openFromList(tester, 'Rent');
+      expect(find.byKey(const ValueKey('repeat-delete')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('repeat-stop')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('repeat-stop-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('repeat-delete')), findsOneWidget);
+    });
+
+    testWidgets('who may not delete it, and an older server, show no Delete', (tester) async {
+      _repeats = [repeat('r1', status: 'stopped', canDelete: false), repeat('r2', sub: 'Utilities', status: 'stopped')];
+      await _openFromList(tester, 'Rent');
+      expect(find.byKey(const ValueKey('repeat-delete')), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Utilities'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('repeat-delete')), findsNothing);
+    });
+
+    testWidgets('one deleted meanwhile on another phone counts as deleted', (tester) async {
+      _repeats = [repeat('r1', status: 'stopped', canDelete: true)];
+      await _openFromList(tester, 'Rent');
+      _repeats = [];
+      await tester.tap(find.byKey(const ValueKey('repeat-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('repeat-delete-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RepeatScreen), findsNothing);
+      expect(find.text(en.repeatsEmpty), findsOneWidget);
+    });
+
+    testWidgets('one that runs again meanwhile is not deleted, and says why', (tester) async {
+      _repeats = [repeat('r1', status: 'ended', canDelete: true)];
+      await _openFromList(tester, 'Rent');
+      _repeats = [repeat('r1')];
+      await tester.tap(find.byKey(const ValueKey('repeat-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('repeat-delete-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RepeatScreen), findsOneWidget);
+      expect(find.text('Stop it first.'), findsOneWidget);
+      expect(_repeats, hasLength(1));
     });
 
     testWidgets('changing the amount and saving sends the amount only', (tester) async {

@@ -19,6 +19,7 @@ import '../../providers/goal_provider.dart';
 import '../../providers/transaction_provider.dart';
 import '../../services/api_service.dart';
 import 'package:frontend/utils/book_currency.dart';
+import 'package:frontend/utils/text_limits.dart';
 
 class AddGoalScreen extends StatefulWidget {
   @override
@@ -215,6 +216,8 @@ class _AddGoalScreenState extends State<AddGoalScreen> with SaveGuard {
               const SizedBox(height: 8),
               TextFormField(
                 controller: _nameController,
+                maxLength: lengthLimit(nameMaxLength),
+                buildCounter: counterNearLimit,
                 decoration: InputDecoration(
                   hintText: localizations.egEmergencyFund,
                 ),

@@ -29,6 +29,7 @@ import '../../models/budget.dart';
 import '../../providers/budget_provider.dart';
 import 'ai_budget_suggestion_screen.dart';
 import 'package:frontend/utils/book_currency.dart';
+import 'package:frontend/utils/text_limits.dart';
 
 /// The last day (included) of a weekly, monthly or yearly budget starting on
 /// [start], a local calendar date; null for custom (the user picks it).
@@ -538,13 +539,15 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             // Name Field
             TextFormField(
               controller: _nameController,
+              maxLength: lengthLimit(nameMaxLength),
+              buildCounter: counterNearLimit,
               decoration: InputDecoration(
                 labelText: localizations.budgetName,
                 hintText: localizations.egMonthlyExpenses,
                 prefixIcon: const Icon(Icons.label_outline_rounded),
               ),
               validator: (value) {
-                if (value == null || value.isEmpty) {
+                if (value == null || value.trim().isEmpty) {
                   return localizations.enterBudgetName;
                 }
                 return null;
@@ -619,6 +622,8 @@ class _CreateBudgetScreenState extends State<CreateBudgetScreen> with CategoryIc
             // Description Field
             TextFormField(
               controller: _descriptionController,
+              maxLength: lengthLimit(noteMaxLength),
+              buildCounter: counterNearLimit,
               decoration: InputDecoration(
                 labelText: localizations.descriptionLabel,
                 hintText: localizations.notesThisBudget,

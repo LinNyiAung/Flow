@@ -23,6 +23,7 @@ import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
+import 'package:frontend/widgets/note_dialog.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/utils/repeat_text.dart';
 import 'package:provider/provider.dart';
@@ -568,29 +569,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
       _revealAtBottom(_headerPinned ? _keypadAnchorKey : _keypadFirstRowKey);
 
   Future<void> _editNote() async {
-    final localizations = AppLocalizations.of(context);
-    final controller = TextEditingController(text: _descriptionController.text);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(localizations.descriptionLabel),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          autofocus: true,
-          decoration: InputDecoration(hintText: localizations.descriptionHint),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(localizations.dialogCancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text), child: Text(localizations.save)),
-        ],
-      ),
-    );
-    if (result != null) {
-      setState(() {
-        _descriptionController.text = result.trim();
-      });
-    }
+    final note = await showNoteDialog(context, _descriptionController.text);
+    if (note != null && mounted) setState(() => _descriptionController.text = note);
   }
 
   Future<void> _openCategorySheet() async {

@@ -124,6 +124,14 @@ void main() {
     });
 
     testWidgets('the row keeps the plain label when the repeat cannot be read', (tester) async {
+      ApiService.httpClientOverride = MockClient((request) async => http.Response('no', 500));
+      addTearDown(() => ApiService.httpClientOverride = null);
+      await _openEdit(tester, _entry(repeatId: 'r1'));
+      expect(find.text(en.partOfRepeat), findsOneWidget);
+      expect(find.textContaining('${en.partOfRepeat} ·'), findsNothing);
+    });
+
+    testWidgets('an entry whose repeat was deleted meanwhile is a plain entry', (tester) async {
       ApiService.httpClientOverride = MockClient((request) async => http.Response(
           jsonEncode({
             'detail': {'code': 'not_found', 'message': 'Repeat not found.'}
@@ -132,8 +140,8 @@ void main() {
           headers: {'content-type': 'application/json; charset=utf-8'}));
       addTearDown(() => ApiService.httpClientOverride = null);
       await _openEdit(tester, _entry(repeatId: 'r1'));
-      expect(find.text(en.partOfRepeat), findsOneWidget);
-      expect(find.textContaining('${en.partOfRepeat} ·'), findsNothing);
+      expect(find.byKey(const ValueKey('entry-part-of-repeat')), findsNothing);
+      expect(find.text('Repeat not found.'), findsNothing);
     });
 
     testWidgets('an entry without a repeat shows neither', (tester) async {

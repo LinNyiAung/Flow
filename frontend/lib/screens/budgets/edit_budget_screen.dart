@@ -14,6 +14,7 @@ import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsForm
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/save_guard.dart';
+import 'package:frontend/utils/text_limits.dart';
 import 'package:provider/provider.dart';
 import '../../models/budget.dart';
 import '../../providers/budget_provider.dart';
@@ -310,12 +311,14 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
             // Name Field
             TextFormField(
               controller: _nameController,
+              maxLength: lengthLimit(nameMaxLength, widget.budget.name),
+              buildCounter: counterNearLimit,
               decoration: InputDecoration(
                 labelText: localizations.budgetName,
                 prefixIcon: const Icon(Icons.label_outline_rounded),
               ),
               validator: (value) {
-                if (value == null || value.isEmpty) {
+                if (value == null || value.trim().isEmpty) {
                   return localizations.enterBudgetName;
                 }
                 return null;
@@ -327,6 +330,8 @@ class _EditBudgetScreenState extends State<EditBudgetScreen> with CategoryIconsR
             // Description Field
             TextFormField(
               controller: _descriptionController,
+              maxLength: lengthLimit(noteMaxLength, widget.budget.description ?? ''),
+              buildCounter: counterNearLimit,
               decoration: InputDecoration(
                 labelText: localizations.descriptionLabel,
                 prefixIcon: const Icon(Icons.notes_rounded),

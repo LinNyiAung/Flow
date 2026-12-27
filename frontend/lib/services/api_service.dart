@@ -2015,6 +2015,13 @@ class ApiService {
   static Future<Repeat> stopRepeat(String id) async => Repeat.fromJson(await _accountCall(
       (h) => _client.post(Uri.parse('$baseUrl/api/repeats/$id/stop'), headers: h), 'Failed to stop the repeat'));
 
+  /// Deletes a repeat that makes no more copies (else `still_active`); the
+  /// entries it made stay.
+  static Future<void> deleteRepeat(String id) async {
+    await _accountCall(
+        (h) => _client.delete(Uri.parse('$baseUrl/api/repeats/$id'), headers: h), 'Failed to delete the repeat');
+  }
+
   /// One page of the account's entries, newest first, with the running balance;
   /// pass the previous page's `next` as [before] for the following page.
   static Future<AccountHistoryPage> getAccountHistory(String id, {String? before, int limit = 50}) async =>
