@@ -15,7 +15,7 @@ Sections:
     second copy of today's is made (Review Focus 1; needs the migration section first). Runs the job in-process, with
     the stub's tick held for its people and books.
 
-  routes -- Task 3: the repeats API (list, get, change, stop) in a personal book and a family book: order, next date,
+  routes -- Task 3: the repeats API (list, get, change, stop, delete) in a personal book and a family book: order, next date,
     who may change or stop (Review Focus 4), the payer rule (Review Focus 2), who is said to pay, no back-fill, ended repeats brought back,
     the deleted-account and placeholder edge cases. Runs the job in-process, like job_and_writes.
 
@@ -798,6 +798,9 @@ def section_routes():
         def stop(rid, headers=None):
             return c.post(f"/api/repeats/{rid}/stop", headers=headers or u["h"])
 
+        def delete(rid, headers=None):
+            return c.delete(f"/api/repeats/{rid}", headers=headers or u["h"])
+
         def row(rid):
             return _repeat_row(rid)
 
@@ -1024,6 +1027,34 @@ def section_routes():
         check(same is True and refused and row(S)["book_id"] == book,
               "routes: update_repeat accepts a re-read doc (name keys and its own book_id ignored) and refuses another "
               "book_id", (same, refused))
+
+        # ---- delete: only one that makes no more copies; its entries stay as plain entries, its notice opens nothing
+        r = delete(B)
+        check(r.status_code == 409 and _code(r) == "still_active" and _msg(r) and row(B)["status"] == "active"
+              and get(B).json().get("can_delete") is False,
+              "routes: DELETE of an active repeat is 409 still_active, it stays, can_delete false", (r.status_code, r.text[:200]))
+        r = delete(D, other["h"])
+        check(r.status_code == 404 and _code(r) == "not_found" and row(D),
+              "routes: DELETE of another person's repeat is 404 not_found", (r.status_code, r.text[:200]))
+        mine, money = _entries_of(D), c.get("/api/dashboard/balance?currency=usd", headers=u["h"]).json()
+        ready = get(D).json().get("can_delete")
+        r = delete(D)
+        after = [_tx(x["id"]) for x in mine]
+        check(ready is True and r.status_code == 200 and row(D) is None and get(D).status_code == 404
+              and D not in [i["id"] for i in c.get("/api/repeats", headers=u["h"]).json()["items"]],
+              "routes: DELETE of a stopped repeat is 200 (can_delete was true): it is gone from the list",
+              (ready, r.status_code, r.text[:200]))
+        check(mine and all(x and x["repeat_id"] is None for x in after) and [x["amount"] for x in after] == [x["amount"] for x in mine]
+              and c.get("/api/dashboard/balance?currency=usd", headers=u["h"]).json() == money,
+              "routes: ... its entries stay, no longer part of a repeat, and the balance is the same", after)
+        check(db.sql("SELECT repeat_id FROM notifications WHERE user_id = %s AND "
+                     "type = 'recurring_transaction_disabled'", u["id"]) == [{"repeat_id": None}],
+              "routes: ... its notice stays and links nothing")
+        r = delete(D)
+        check(r.status_code == 404 and _code(r) == "not_found", "routes: a second DELETE is 404 not_found", (r.status_code, r.text[:200]))
+        db.sql("UPDATE repeats SET status = 'ended', stopped_on = %s WHERE id = %s", today, G)
+        r = delete(G)
+        check(r.status_code == 200 and row(G) is None, "routes: an ended repeat can be deleted too", (r.status_code, r.text[:200]))
 
         # ================================================================ family book
         owner, member = _person(c, tag, made, "Owner"), _person(c, tag, made, "Member")
@@ -1307,6 +1338,23 @@ def section_routes():
         told = db.sql("SELECT user_id FROM notifications WHERE type = 'recurring_transaction_disabled' AND repeat_id = %s", RP)
         check([t_["user_id"] for t_ in told] == [member["id"]],
               "routes: the stop notice goes to the member who set the repeat up, not to the admin who stopped it", told)
+        # ---- delete: as for changing, only the member who set it up; not in a read-only family
+        RD = start({"frequency": "daily"}, 9, when=_noon(ftoday), headers=mh, for_whom=[om, mm])
+        stop(RD, mh)
+        r = delete(RD, oh)
+        check(r.status_code == 403 and _code(r) == "not_allowed" and row(RD) and get(RD, oh).json()["can_delete"] is False
+              and get(RD, mh).json()["can_delete"] is True,
+              "routes: the owner deleting an active member's stopped repeat is 403 not_allowed; the member may",
+              (r.status_code, r.text[:200]))
+        set_plan_sql(owner["id"], "free")
+        r, seen_ro = delete(RD, mh), get(RD, mh).json()
+        set_plan_sql(owner["id"], "plus", in_days(30))
+        check(r.status_code == 403 and _code(r) == "family_read_only" and row(RD) and seen_ro.get("can_delete") is False,
+              "routes: in a read-only family nobody deletes a repeat (403 family_read_only)", (r.status_code, r.text[:200], seen_ro))
+        r = delete(RD, mh)
+        check(r.status_code == 200 and row(RD) is None and _tx(RD) and _tx(RD)["repeat_id"] is None
+              and len(db.sql("SELECT 1 FROM transaction_beneficiaries WHERE transaction_id = %s", RD)) == 2,
+              "routes: the member deletes it: 200, its entry stays and keeps who it was for", (r.status_code, r.text[:200]))
 
         # ---- the payer_only lock lasts only while the payment can still happen (moves.repeat_payer's rule)
         leaver = _person(c, tag, made, "Leaver")

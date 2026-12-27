@@ -3,7 +3,7 @@ from typing import Any, Optional, List, Dict
 from datetime import date, datetime
 from enum import Enum
 
-from models import CurrencyCode, NonNegativeAmount
+from models import CurrencyCode, NameText, NonNegativeAmount, NoteText
 from tz_utils import CalendarDate
 
 
@@ -61,13 +61,13 @@ class CategoryBudgetIn(CategoryBudget):
         return v.strip() if v and v.strip() else None
 
 class BudgetCreate(BaseModel):
-    name: str
+    name: NameText
     period: BudgetPeriod
     start_date: CalendarDate
     end_date: Optional[CalendarDate] = None  # the inclusive last day
     category_budgets: List[CategoryBudgetIn]
     total_budget: NonNegativeAmount
-    description: Optional[str] = None
+    description: Optional[NoteText] = None
     auto_create_enabled: bool = False
     auto_create_with_ai: bool = False
     currency: CurrencyCode  # NEW
@@ -78,13 +78,13 @@ class BudgetCreate(BaseModel):
         return self
 
 class BudgetUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[NameText] = None
     category_budgets: Optional[List[CategoryBudgetIn]] = None
     # Rule: total_budget is the user's value. If omitted while category_budgets
     # is sent, it is recomputed from the category allocations (sub-categories
     # under a budgeted main category are not double counted).
     total_budget: Optional[NonNegativeAmount] = None
-    description: Optional[str] = None
+    description: Optional[NoteText] = None
     auto_create_enabled: Optional[bool] = None
     auto_create_with_ai: Optional[bool] = None
     # Note: currency cannot be changed after creation
@@ -130,7 +130,7 @@ class AIBudgetRequest(BaseModel):
     description: Optional[str] = None
     include_categories: Optional[List[str]] = None
     analysis_months: Optional[int] = Field(default=3, ge=1, le=24)
-    user_context: Optional[str] = None
+    user_context: Optional[NoteText] = None
     currency: CurrencyCode  # NEW
 
     @field_validator("analysis_months", mode="after")

@@ -5,8 +5,8 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/utils/date_parsing.dart';
 
 /// A repeat: the template and schedule that make an entry on its own every
-/// so often (`RepeatResponse`). [canChange] and [canStop] are the server's
-/// answer for the signed-in person.
+/// so often (`RepeatResponse`). [canChange], [canStop] and [canDelete] are the
+/// server's answer for the signed-in person.
 class Repeat {
   static const statusActive = 'active';
   static const statusStopped = 'stopped';
@@ -54,6 +54,9 @@ class Repeat {
   final bool canChange;
   final bool canStop;
 
+  /// Only one that makes no more copies; false from an older server.
+  final bool canDelete;
+
   const Repeat({
     required this.id,
     required this.bookId,
@@ -79,6 +82,7 @@ class Repeat {
     this.nextDate,
     this.canChange = false,
     this.canStop = false,
+    this.canDelete = false,
   });
 
   bool get isActive => status == statusActive;
@@ -112,5 +116,6 @@ class Repeat {
         nextDate: parseCalendarDateOrNull(json['next_date']),
         canChange: json['can_change'] == true,
         canStop: json['can_stop'] == true,
+        canDelete: json['can_delete'] == true,
       );
 }

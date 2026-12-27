@@ -25,13 +25,15 @@ import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
 import 'package:frontend/widgets/recurrence_settings.dart';
+import 'package:frontend/widgets/note_dialog.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:provider/provider.dart';
 
 /// One repeat: its template (amount, category, account, note, who it is for)
 /// and its schedule. Those who may change it edit them with the same pickers
 /// as adding an entry; changes apply from the next copy. Those who may stop it
-/// get Stop (with a confirm). A link lists the entries it made.
+/// get Stop (with a confirm); one that makes no more copies can be deleted
+/// instead. A link lists the entries it made.
 class RepeatScreen extends StatefulWidget {
   const RepeatScreen({super.key, required this.repeat});
 
@@ -211,32 +213,46 @@ class _RepeatScreenState extends State<RepeatScreen> with SaveGuard {
     });
   }
 
+  Future<void> _delete() async {
+    final l = AppLocalizations.of(context);
+    final provider = context.read<RepeatProvider>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.repeatDeleteTitle),
+        content: Text(l.repeatDeleteBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.dialogCancel)),
+          TextButton(
+            key: const ValueKey('repeat-delete-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
+            child: Text(l.repeatDeleteButton),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await guardSave(() async {
+      try {
+        await provider.delete(_repeat.id);
+        if (!mounted) return;
+        _say(l.repeatDeleted);
+        closeForm();
+      } catch (e) {
+        if (mounted) _say(_message(e));
+      }
+    });
+  }
+
   Future<void> _editAmount() async {
     final value = await showAmountEntryDialog(context, currency: _currency, initialAmount: _amount);
     if (value != null && mounted) setState(() => _amount = value);
   }
 
   Future<void> _editNote() async {
-    final l = AppLocalizations.of(context);
-    final controller = TextEditingController(text: _note);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l.descriptionLabel),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          autofocus: true,
-          decoration: InputDecoration(hintText: l.descriptionHint),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.dialogCancel)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: Text(l.save)),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (result != null && mounted) setState(() => _note = result.trim());
+    final note = await showNoteDialog(context, _note);
+    if (note != null && mounted) setState(() => _note = note);
   }
 
   Future<void> _pickCurrency() async {
@@ -563,6 +579,16 @@ class _RepeatScreenState extends State<RepeatScreen> with SaveGuard {
               onPressed: _stop,
               icon: const Icon(Icons.stop_circle_outlined),
               label: Text(l.repeatStopButton),
+              style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
+            ),
+          ],
+          if (_repeat.canDelete && !_repeat.isActive) ...[
+            const SizedBox(height: 24),
+            OutlinedButton.icon(
+              key: const ValueKey('repeat-delete'),
+              onPressed: _delete,
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: Text(l.repeatDeleteButton),
               style: OutlinedButton.styleFrom(foregroundColor: scheme.error),
             ),
           ],

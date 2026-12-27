@@ -134,6 +134,17 @@ def _create(c, u, lines, total, name="Figures", currency="usd"):
     return c.post("/api/budgets", headers=u["h"], json=body)
 
 
+def _create_repeating(c, u, category_id, amounts, total, name):
+    """A budget with one category on several lines. The API refuses that now (test_input_limits); one saved before it
+    did is still in the database, so the further lines are written there."""
+    r = _create(c, u, [{"category_id": category_id, "allocated_amount": amounts[0]}], total, name=name)
+    if r.status_code == 200:
+        for position, amount in enumerate(amounts[1:], 1):
+            db.sql("INSERT INTO budget_allocations (budget_id, position, category_id, allocated_amount) "
+                   "VALUES (%s, %s, %s, %s)", r.json()["id"], position, category_id, Decimal(str(amount)))
+    return r
+
+
 # ----------------------------------------------------------------------------------------------------- read_figures
 def section_read_figures():
     c, made = httpx.Client(base_url=BASE, timeout=60), []
@@ -254,8 +265,7 @@ def section_read_figures():
         d = _person(c, made, "Dup")
         _hold_jobs(d["id"], d["book"])
         dacc = _account(c, d, "usd", "D1")
-        r = _create(c, d, [{"category_id": groc, "allocated_amount": 100}, {"category_id": groc, "allocated_amount": 50}],
-                    500, name="Dup lines")
+        r = _create_repeating(c, d, groc, [100, 50], 500, name="Dup lines")
         check(r.status_code == 200, "read_figures: a budget with two Groceries lines is created", f"{r.status_code} {r.text[:200]}")
         did = r.json()["id"]
         r2 = _create(c, d, [{"category_id": food, "allocated_amount": 40}], 80, name="Other budget")
@@ -435,8 +445,7 @@ async def _alerts_async():
 
         # ---- two K100 Groceries lines, K85 spent: each is at 85%, they share one alert key, so one threshold notice
         u = _alert_person(c, made, "Dup")
-        r = _create(c, u, [{"category_id": groc, "allocated_amount": 100}, {"category_id": groc, "allocated_amount": 100}],
-                    1000, name="Dup")
+        r = _create_repeating(c, u, groc, [100, 100], 1000, name="Dup")
         bid, start = r.json()["id"], date.fromisoformat(r.json()["start_date"][:10])
         _entry(u["book"], u["acc"], GROC, 85, _noon(start))
         n = await budget_alerts.check_book(u["book"])

@@ -19,6 +19,7 @@ import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
 import 'package:frontend/widgets/entry_form_parts.dart';
 import 'package:frontend/widgets/entry_rows.dart';
+import 'package:frontend/widgets/note_dialog.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -127,6 +128,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
 
   /// The repeat the entry is part of, once read (see [_loadRepeat]).
   Repeat? _repeat;
+
+  /// The repeat was deleted since the entry was read: it is a plain entry now.
+  bool _repeatGone = false;
+
+  /// The repeat the entry is part of, as far as is known.
+  String? get _repeatId => _repeatGone ? null : widget.transaction.repeatId;
 
   @override
   void initState() {
@@ -406,29 +413,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   }
 
   Future<void> _editNote() async {
-    final localizations = AppLocalizations.of(context);
-    final controller = TextEditingController(text: _descriptionController.text);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(localizations.descriptionLabel),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          autofocus: true,
-          decoration: InputDecoration(hintText: localizations.descriptionHint),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(localizations.dialogCancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text), child: Text(localizations.save)),
-        ],
-      ),
-    );
-    if (result != null) {
-      setState(() {
-        _descriptionController.text = result.trim();
-      });
-    }
+    final note = await showNoteDialog(context, _descriptionController.text);
+    if (note != null && mounted) setState(() => _descriptionController.text = note);
   }
 
   /// Whether the server would split it: not a bill paid from a member's own
@@ -488,13 +474,19 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
   /// the "Part of a repeat" row. A failed read leaves the row with just the
   /// label (tapping it tries again, and says why it failed; [quiet] does not).
   Future<Repeat?> _loadRepeat({bool quiet = false}) async {
-    final repeatId = widget.transaction.repeatId;
+    final repeatId = _repeatId;
     if (repeatId == null) return null;
     try {
       final repeat = await ApiService.getRepeat(repeatId, bookOverride: widget.book);
       if (mounted) setState(() => _repeat = repeat);
       return repeat;
     } catch (e) {
+      if (mounted && e is ApiException && e.code == 'not_found') {
+        setState(() {
+          _repeatGone = true;
+          _repeat = null;
+        });
+      }
       if (mounted && !quiet) _showError(e.toString().replaceAll('Exception: ', ''));
       return null;
     }
@@ -505,7 +497,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final repeat = _repeat ?? await _loadRepeat();
     if (repeat == null || !mounted || isSaving) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
-    // It may have been changed or stopped there.
+    // It may have been changed, stopped or deleted there.
     if (mounted && await _loadRepeat(quiet: true) == null && mounted) setState(() => _repeat = null);
   }
 
@@ -902,7 +894,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                 ),
               ),
 
-              if (widget.transaction.repeatId != null)
+              if (_repeatId != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
                   child: Container(
@@ -1149,7 +1141,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                       style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
                 ],
                 // Nothing to say about one that was stopped or has ended.
-                if (widget.transaction.repeatId != null && (_repeat?.isActive ?? true)) ...[
+                if (_repeatId != null && (_repeat?.isActive ?? true)) ...[
                   SizedBox(height: 8),
                   Text(_repeat == null ? localizations.repeatStaysAsItIs : localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
                 ],

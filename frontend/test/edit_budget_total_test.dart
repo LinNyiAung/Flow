@@ -166,6 +166,20 @@ void main() {
     expect(find.text(r'$860.00'), findsNothing);
   });
 
+  testWidgets('a name of only blanks is not saved; a name stops at 100 letters', (tester) async {
+    final provider = await _open(tester);
+    final l = AppLocalizations(const Locale('en'));
+    final name = find.widgetWithText(TextFormField, l.budgetName);
+    await tester.enterText(name, '   ');
+    await _saveScreen(tester);
+    expect(provider.calls, 0);
+    expect(find.text(l.enterBudgetName), findsOneWidget);
+    await tester.enterText(name, 'n' * 130);
+    await tester.pump();
+    expect(tester.widget<TextFormField>(name).controller!.text, 'n' * 100);
+    expect(find.text('100/100'), findsOneWidget);
+  });
+
   testWidgets('Save without category changes sends the original total', (tester) async {
     final provider = await _open(tester);
     await _saveScreen(tester);

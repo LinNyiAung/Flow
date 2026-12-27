@@ -3,7 +3,7 @@ from typing import List, Optional
 from datetime import date, datetime
 from enum import Enum
 
-from models import AddedBy, CurrencyCode, FiniteAmount, NonNegativeAmount, PositiveAmount
+from models import AddedBy, CurrencyCode, FiniteAmount, NameText, NonNegativeAmount, PositiveAmount
 from tz_utils import CalendarDate
 
 class GoalType(str, Enum):
@@ -16,7 +16,7 @@ class GoalStatus(str, Enum):
     ACHIEVED = "achieved"
 
 class GoalCreate(BaseModel):
-    name: str
+    name: NameText
     target_amount: PositiveAmount
     target_date: Optional[CalendarDate] = None
     goal_type: GoalType
@@ -29,7 +29,7 @@ class GoalCreate(BaseModel):
         return 0.0 if v is None else v
 
 class GoalUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[NameText] = None
     target_amount: Optional[PositiveAmount] = None
     target_date: Optional[CalendarDate] = None
     goal_type: Optional[GoalType] = None

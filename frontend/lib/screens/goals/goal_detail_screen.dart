@@ -19,6 +19,7 @@ import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/widgets/status_pill.dart';
+import 'package:frontend/utils/text_limits.dart';
 import 'package:provider/provider.dart';
 import '../../models/goal.dart';
 import '../../providers/goal_provider.dart';
@@ -156,6 +157,8 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
               const SizedBox(height: 16),
               TextField(
                   controller: nameController,
+                  maxLength: lengthLimit(nameMaxLength, _currentGoal.name),
+                  buildCounter: counterNearLimit,
                   decoration: InputDecoration(
                     labelText: localizations.goalName,
                     prefixIcon: const Icon(Icons.label_rounded),

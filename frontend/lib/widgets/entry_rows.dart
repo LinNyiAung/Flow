@@ -13,6 +13,7 @@ import 'package:frontend/widgets/amount_entry_dialog.dart';
 import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/save_guard.dart';
+import 'package:frontend/utils/text_limits.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 
 /// What an entry form holds, handed on to a screen that makes several entries
@@ -61,6 +62,9 @@ class EntryRow {
 
   final TextEditingController amount;
   final TextEditingController note;
+
+  /// The most letters its note can have.
+  late final int noteLimit = lengthLimit(noteMaxLength, _startNote);
   final FocusNode amountFocus = FocusNode();
   final FocusNode noteFocus = FocusNode();
 
@@ -423,6 +427,8 @@ class EntryRowCard extends StatelessWidget {
                   child: TextField(
                     key: noteKey(index),
                     controller: row.note,
+                    maxLength: row.noteLimit,
+                    buildCounter: counterNearLimit,
                     focusNode: row.noteFocus,
                     // A note from the entry forms can have more than one line.
                     minLines: 1,
