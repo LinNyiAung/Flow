@@ -388,10 +388,14 @@ class _AccountsScreenState extends State<AccountsScreen> {
       trailing: dragIndex != null
           ? ReorderableDragStartListener(
               index: dragIndex,
-              child: Tooltip(
-                message: l.accountDragToReorder,
-                child: const SizedBox.square(
-                    dimension: FigureRow.trailingWidth, child: Icon(Icons.drag_handle_rounded)),
+              // No Tooltip: one still open on the row as it lands is drawn before the row has its place, and fails.
+              child: Semantics(
+                label: l.accountDragToReorder,
+                child: const MouseRegion(
+                  cursor: SystemMouseCursors.grab,
+                  child: SizedBox.square(
+                      dimension: FigureRow.trailingWidth, child: Icon(Icons.drag_handle_rounded)),
+                ),
               ),
             )
           : PopupMenuButton<_Action>(

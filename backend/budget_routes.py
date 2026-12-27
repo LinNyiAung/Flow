@@ -1,7 +1,7 @@
 import logging
 import uuid
 from datetime import datetime, tzinfo, UTC
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, status, Depends, Query, Path
 from pydantic import ValidationError
@@ -51,6 +51,8 @@ _AI_BAD_REQUEST = "The AI service could not process this request. Please check i
 # Statuses that count as the "current" budget set for summary totals.
 _CURRENT_STATUSES = {BudgetStatus.ACTIVE.value, BudgetStatus.EXCEEDED.value}
 
+
+_COUNTS = ("total_budgets", "active_budgets", "completed_budgets", "exceeded_budgets", "upcoming_budgets")
 
 _CATEGORY_NUMBER_FIELDS = ("allocated_amount", "spent_amount", "percentage_used")
 
@@ -102,23 +104,36 @@ async def _category_lines(lines: List[CategoryBudgetIn], keep=()) -> List[dict]:
             for n, line in enumerate(lines, 1)]
 
 
-def _summarize(budgets: List[dict], tz: tzinfo) -> dict:
-    """Counts + totals for a list of budgets, using date/spend-derived status ("today" in the book's zone `tz`)."""
+def _currency(budget: dict) -> str:
+    return budget.get("currency", "usd")
+
+
+async def _summaries(book: Book, budgets: List[dict], tz: tzinfo) -> Dict[str, dict]:
+    """{currency: counts + totals} of the book's budgets, using date/spend-derived status ("today" in the book's zone
+    `tz`). The limits are added up; an entry that several current budgets cover is spent once."""
     now = datetime.now(UTC)
-    states = [derive_budget_state(b, tz, now)["status"] for b in budgets]
+    groups: Dict[str, List[tuple]] = {}
+    for budget in budgets:
+        groups.setdefault(_currency(budget), []).append((budget, derive_budget_state(budget, tz, now)["status"]))
     # Exceeded budgets are still "current": they count in the totals.
-    current = [b for b, s in zip(budgets, states) if s in _CURRENT_STATUSES]
-    total_allocated = sum(finite_or(b.get("total_budget", 0) or 0) for b in current)
-    total_spent = sum(finite_or(b.get("total_spent", 0) or 0) for b in current)
+    spent = await budgets_db.spent_once(
+        book.id, [b["_id"] for group in groups.values() for b, s in group if s in _CURRENT_STATUSES])
+    return {currency: _summarize(group, spent.get(currency, 0.0)) for currency, group in groups.items()}
+
+
+def _summarize(group: List[tuple], total_spent: float) -> dict:
+    """The counts and totals of (budget, status) pairs in one currency."""
+    states = [s for _, s in group]
+    total_allocated = sum(finite_or(b.get("total_budget", 0) or 0) for b, s in group if s in _CURRENT_STATUSES)
     return {
-        "total_budgets": len(budgets),
+        "total_budgets": len(group),
         "active_budgets": states.count(BudgetStatus.ACTIVE.value),
         "upcoming_budgets": states.count(BudgetStatus.UPCOMING.value),
         "completed_budgets": states.count(BudgetStatus.COMPLETED.value),
         "exceeded_budgets": states.count(BudgetStatus.EXCEEDED.value),
         "total_allocated": total_allocated,
         "total_spent": total_spent,
-        "overall_remaining": total_allocated - total_spent,
+        "overall_remaining": round(total_allocated - total_spent, 2),
     }
 
 # ==================== BUDGETS ====================
@@ -338,7 +353,8 @@ async def get_budgets_summary(
         tz = await book_zone(book.id)
         budgets = await budgets_db.list_budgets(book.id, currency=currency, tz=tz)
 
-        return BudgetSummary(**_summarize(budgets, tz), currency=currency)
+        summary = (await _summaries(book, budgets, tz)).get(getattr(currency, "value", currency))
+        return BudgetSummary(**(summary or _summarize([], 0.0)), currency=currency)
 
     except Exception as e:
         print(f"Error calculating budget summary: {str(e)}")
@@ -357,25 +373,11 @@ async def get_multi_currency_budgets_summary(
         tz = await book_zone(book.id)
         all_budgets = await budgets_db.list_budgets(book.id, tz=tz)
 
-        overall = _summarize(all_budgets, tz)
-
-        # Group budgets by currency
-        currency_groups = {}
-        for budget in all_budgets:
-            currency_groups.setdefault(budget.get("currency", "usd"), []).append(budget)
-
-        currency_summaries = [
-            CurrencyBudgetSummary(currency=currency, **_summarize(budgets, tz))
-            for currency, budgets in currency_groups.items()
-        ]
+        summaries = await _summaries(book, all_budgets, tz)
 
         return MultiCurrencyBudgetSummary(
-            total_budgets=overall["total_budgets"],
-            active_budgets=overall["active_budgets"],
-            completed_budgets=overall["completed_budgets"],
-            exceeded_budgets=overall["exceeded_budgets"],
-            upcoming_budgets=overall["upcoming_budgets"],
-            currency_summaries=currency_summaries
+            **{count: sum(s[count] for s in summaries.values()) for count in _COUNTS},
+            currency_summaries=[CurrencyBudgetSummary(currency=c, **s) for c, s in summaries.items()]
         )
 
     except Exception as e:

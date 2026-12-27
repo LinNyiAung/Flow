@@ -511,16 +511,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
       // Refresh transaction list and balance (of the current book, whichever
       // book the entries went to)
       final transactionProvider = Provider.of<TransactionProvider>(context, listen: false);
-      final localizations = AppLocalizations.of(context);
-      final messenger = ScaffoldMessenger.of(context);
       await transactionProvider.fetchTransactions();
       await transactionProvider.fetchBalance();
 
-      // Show success message
-      messenger.showSnackBar(
-        SnackBar(content: Text(localizations.savedTransactions(selected.length))),
-      );
-
+      // Whoever opened this page says that it was saved.
       closeForm(true);
     } catch (e) {
       if (!mounted) return;
