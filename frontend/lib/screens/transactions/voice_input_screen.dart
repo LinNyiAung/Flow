@@ -1,5 +1,4 @@
 import 'package:frontend/utils/money.dart';
-import 'dart:convert';
 import 'dart:typed_data';
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
@@ -97,9 +96,6 @@ class VoiceInputScreen extends StatefulWidget {
   @override
   _VoiceInputScreenState createState() => _VoiceInputScreenState();
 }
-
-/// What one save of the page sends.
-typedef _Batch = ({List<ExtractedTransactionData> entries, List<ExtractedTransactionData> moves});
 
 class _VoiceInputScreenState extends State<VoiceInputScreen>
     with TickerProviderStateMixin, SaveGuard {
@@ -455,13 +451,22 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
     });
   }
 
-  /// The accounts that [items] name, in order: what the app may fill in by itself.
-  String _accountsOf(List<ExtractedTransactionData> items) =>
-      jsonEncode([for (final t in items) [t.accountId, t.toAccountId]]);
+  Future<void> _saveAllTransactions() async {
+    if (_extractedData == null) return;
+    final selected = _selectedTransactions;
+    if (selected.isEmpty) return;
+    if (selected.any((t) => t.needsAmount)) {
+      setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
+      return;
+    }
+    final problem = _moveProblem(listen: false);
+    if (problem != null) {
+      setState(() => _error = voiceMoveMessage(AppLocalizations.of(context), problem));
+      return;
+    }
 
-  /// The ticked items as they are sent; null when the person did not add an
-  /// account that they need.
-  Future<_Batch?> _batch(List<ExtractedTransactionData> selected) async {
+    setState(() => _error = null);
+
     // Each entry's account: the one read or picked, else the default (a
     // currency with no account asks for one first). In the family book only
     // the wallet: batch-create makes no family payments (Ruling F-I1).
@@ -480,10 +485,10 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         isIncome: t.type == TransactionType.inflow,
         walletOnly: true,
       );
-      if (!mounted || !account.proceed) return null;
+      if (!mounted || !account.proceed) return;
       entries.add(named[i] = t.copyWith(accountId: account.id));
     }
-    // They stay the choice, and stay what the page shows.
+    // They stay the choice, so that trying again names the same accounts.
     if (identical(_extractedData, data)) {
       setState(() => _extractedData = data.copyWith(transactions: named));
     }
@@ -495,38 +500,11 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
           toAccountId: voiceMoveSides(accounts, t).to,
         ),
     ];
-    return (entries: entries, moves: moves);
-  }
-
-  Future<void> _saveAllTransactions() async {
-    if (_extractedData == null) return;
-    final selected = _selectedTransactions;
-    if (selected.isEmpty) return;
-    if (selected.any((t) => t.needsAmount)) {
-      setState(() => _error = AppLocalizations.of(context).amountNeededBeforeSaving);
-      return;
-    }
-    final problem = _moveProblem(listen: false);
-    if (problem != null) {
-      setState(() => _error = voiceMoveMessage(AppLocalizations.of(context), problem));
-      return;
-    }
-
-    setState(() => _error = null);
-
-    final typed = jsonEncode([
-      for (final t in selected)
-        [t.kind, t.copyWith(accountId: null).toJson()],
-    ]);
-    final picked = _accountsOf(selected);
-    final request = tries.sentFor<_Batch>(typed, picked) ?? await _batch(selected);
-    if (request == null || !mounted) return;
-    final accounts = Provider.of<AccountProvider?>(context, listen: false);
 
     try {
       // One call for the entries and the moves; all or nothing.
       await ApiService.batchCreateTransactions(
-          transactions: request.entries, moves: request.moves, bookOverride: _bookOverride, saveKey: saveKey);
+          transactions: entries, moves: moves, bookOverride: _bookOverride, saveKey: saveKey);
       if (!mounted) return;
       accounts?.load(); // the balances moved
 
@@ -554,12 +532,7 @@ class _VoiceInputScreenState extends State<VoiceInputScreen>
         closeAlreadySaved(true);
         return;
       }
-      if (e is ApiException && e.outcomeUnknown) {
-        tries.unanswered(typed, {picked, _accountsOf(_selectedTransactions)}, request);
-        noteMaybeStored();
-      } else {
-        tries.refused();
-      }
+      if (e is ApiException && e.outcomeUnknown) noteMaybeStored();
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     }
   }

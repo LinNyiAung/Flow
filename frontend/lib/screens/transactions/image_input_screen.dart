@@ -1,5 +1,4 @@
 import 'package:frontend/utils/money.dart';
-import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
@@ -231,25 +230,19 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
     var data = _extractedData!;
 
-    final typed = jsonEncode(data.copyWith(accountId: null).toJson());
-    final picked = data.accountId;
-    var request = tries.sentFor<({String? accountId})>(typed, picked);
-    if (request == null) {
-      // The account read from the receipt or picked, else the default (a
-      // currency with no account asks for one first).
-      final account = await AccountPickerField.idForSave(
-        context,
-        currency: data.currency,
-        isFamilyBook: _toFamilyBook,
-        selectedId: data.accountId,
-        isIncome: data.type == TransactionType.inflow,
-      );
-      if (!mounted || !account.proceed) return;
-      request = (accountId: account.id);
-      // Stays the choice, and stays what the page shows.
-      data = data.copyWith(accountId: account.id ?? data.accountId);
-      setState(() => _extractedData = data);
-    }
+    // The account read from the receipt or picked, else the default (a
+    // currency with no account asks for one first).
+    final account = await AccountPickerField.idForSave(
+      context,
+      currency: data.currency,
+      isFamilyBook: _toFamilyBook,
+      selectedId: data.accountId,
+      isIncome: data.type == TransactionType.inflow,
+    );
+    if (!mounted || !account.proceed) return;
+    // Stays the choice, so that trying again names the same account.
+    data = data.copyWith(accountId: account.id ?? data.accountId);
+    setState(() => _extractedData = data);
 
     final success = await transactionProvider.createTransaction(
       type: data.type,
@@ -266,7 +259,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       // New entry's flipped book; the provider sends it only when it differs
       // from the current book, and then leaves the current list alone.
       bookOverride: widget.book,
-      accountId: request.accountId,
+      accountId: account.id,
       saveKey: saveKey,
     );
 
@@ -278,12 +271,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard {
       accounts?.load();
       closeAlreadySaved(true);
     } else {
-      if (transactionProvider.writeOutcomeUnknown) {
-        tries.unanswered(typed, {picked, data.accountId}, request);
-        noteMaybeStored();
-      } else {
-        tries.refused();
-      }
+      if (transactionProvider.writeOutcomeUnknown) noteMaybeStored();
       final localizations = AppLocalizations.of(context);
       setState(() => _error = transactionProvider.writeError ?? localizations.failedToSaveTransactionFallback);
     }

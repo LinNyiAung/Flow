@@ -58,6 +58,9 @@ class SplitEntryScreen extends StatefulWidget {
 class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, EntryRowsForm {
   EntryStart get _start => widget.start;
 
+  /// The account the parts of a new entry are paid from; null is the default.
+  late String? _accountId = _start.accountId;
+
   @override
   TransactionType get rowsType => _start.type;
 
@@ -98,11 +101,13 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       context,
       currency: _start.currency,
       isFamilyBook: toFamily,
-      selectedId: _start.accountId,
+      selectedId: _accountId,
       isIncome: _start.type == TransactionType.inflow,
       walletOnly: true,
     );
     if (!account.proceed || !mounted) return null;
+    // Stays the choice, so that trying again names the same account.
+    if (!toFamily) _accountId = account.id ?? _accountId;
     return [
       for (final part in parts)
         ExtractedTransactionData(
@@ -138,13 +143,10 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       _start.date.toIso8601String(),
       _start.forWhom,
     ]);
-    final Object request;
     final bool saved;
     if (id == null) {
-      final entries =
-          tries.sentFor<List<ExtractedTransactionData>>(typed, _start.accountId) ?? await _entries(parts);
+      final entries = await _entries(parts);
       if (entries == null || !mounted) return;
-      request = entries;
       saved = await provider.createTransactions(
         entries,
         context: context,
@@ -152,14 +154,12 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
         saveKey: saveKey,
       );
     } else {
-      final divided = [
-        for (final part in parts)
-          (amount: amountOf(part).hundredths! / 100, categoryId: part.category!.id, description: _noteOf(part)),
-      ];
-      request = divided;
       saved = await provider.splitTransaction(
         id,
-        divided,
+        [
+          for (final part in parts)
+            (amount: amountOf(part).hundredths! / 100, categoryId: part.category!.id, description: _noteOf(part)),
+        ],
         context: context,
         bookOverride: widget.book,
         saveKey: saveKey,
@@ -192,10 +192,8 @@ class _SplitEntryScreenState extends State<SplitEntryScreen> with SaveGuard, Ent
       closeForm(EditTransactionScreen.changedResult);
     } else {
       if (provider.writeOutcomeUnknown) {
-        tries.unanswered(typed, {_start.accountId}, request, rows: true);
+        tries.unanswered(typed, rows: true);
         noteMaybeStored();
-      } else {
-        tries.refused();
       }
       _showError(provider.writeError ?? l.genericErrorOccurred);
     }

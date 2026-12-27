@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/models/family.dart';
 import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/models/voice_image_models.dart';
@@ -11,15 +12,20 @@ import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/category_sheet.dart';
+import 'package:frontend/widgets/entry_form_parts.dart';
+import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
 import 'support/entry_rows_support.dart';
 
 /// A save without an answer, tried again with nothing changed: it is stored
 /// once, also when the app knows something at the second try (the accounts)
-/// that it did not know at the first. The server here stores by the real rule.
+/// that it did not know at the first. What is sent is what the page shows. The
+/// server here stores by the real rule.
 
 final _dialog = find.byType(AlertDialog);
 
@@ -66,6 +72,30 @@ List<http.Request> get _posts => [
       for (final r in requests)
         if (r.method == 'POST' && r.url.path.startsWith('/api/transactions')) r
     ];
+
+/// The account that each save named.
+List<Object?> get _accountsSent => [
+      for (final r in _posts)
+        if (r.url.path.endsWith('/batch-create'))
+          ((bodyOf(r)['transactions'] as List).first as Map)['account_id']
+        else
+          bodyOf(r)['account_id'],
+    ];
+
+/// The next save does not arrive.
+void _saveNotArriving() {
+  final server = ApiService.httpClientOverride!;
+  ApiService.httpClientOverride = MockClient((request) async {
+    if (request.method == 'POST' && request.url.path.startsWith('/api/transactions')) {
+      requests.add(request);
+      ApiService.httpClientOverride = server;
+      return lost();
+    }
+    return http.Response.fromStream(await server.send(http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..bodyBytes = request.bodyBytes));
+  });
+}
 
 /// The last two saves were the very same request.
 void _sentTheSame() {
@@ -161,9 +191,25 @@ void main() {
 
       accountsFail = false;
       await save(tester);
+      // By now the page names an account, and so does the save.
+      expect(_accountsSent, [null, 'a1']);
+      expect(keyOf(_posts.last), keyOf(_posts.first));
       expect(_dialog, findsNothing);
-      expect(find.text(en.saveAlreadyStored), findsNothing);
-      _sentTheSame();
+      expect(find.text(en.saveAlreadyStored), findsOneWidget);
+      expect(closedWith, isTrue);
+      expect(stored, amounts);
+    });
+
+    testWidgets('$name: the same, and the first try never arrived', (tester) async {
+      accountsFail = true;
+      await open(tester);
+      _saveNotArriving();
+      await save(tester);
+      expect(stored, isEmpty);
+      await _wait(tester);
+      accountsFail = false;
+      await save(tester);
+      expect(_accountsSent, [null, 'a1'], reason: 'the one that the page shows');
       expect(closedWith, isTrue);
       expect(stored, amounts);
     });
@@ -183,17 +229,73 @@ void main() {
     });
   }
 
-  testWidgets('three tries without an answer, then one with', (tester) async {
+  for (final (name, page) in [
+    ('photo', (ExtractedTransactionData item) => ImageInputScreen(initialExtraction: item) as Widget),
+    (
+      'voice',
+      (item) => TickerMode(
+            enabled: false,
+            child: VoiceInputScreen(
+              initialExtraction:
+                  MultipleExtractedTransactions(transactions: [item], totalCount: 1, overallConfidence: 0.9),
+            ),
+          ),
+    ),
+  ]) {
+    testWidgets('the $name page: the account that was read is sent, also while the accounts can not be read',
+        (tester) async {
+      accountsFail = true;
+      await openScreen(tester, page(read.copyWith(accountId: 'a2')));
+      _saveNotArriving();
+      await _tap(tester, find.text(en.saveTransactionButton));
+      await _wait(tester);
+      accountsFail = false;
+      await _readAccounts(tester);
+      expect(find.textContaining('KBZPay'), findsWidgets);
+      expect(find.textContaining('Cash'), findsNothing);
+      await _tap(tester, find.text(en.saveTransactionButton));
+      expect(_accountsSent, ['a2', 'a2']);
+      expect(closedWith, isTrue);
+    });
+
+    testWidgets('the $name page: not one in the currency that was read, once that is corrected', (tester) async {
+      accountsFail = true;
+      await openScreen(tester, page(read.copyWith(accountId: 'a2')));
+      await _tap(tester, name == 'photo' ? find.byIcon(Icons.edit_note_rounded) : find.byKey(VoiceInputScreen.itemKey(0)));
+      await _tap(tester, find.byType(CurrencyPill).at(1));
+      await tapSave(tester);
+      await _tap(tester, find.text(en.saveTransactionButton));
+      expect(_accountsSent, [null]);
+    });
+  }
+
+  testWidgets('family: only the wallet, also while the accounts can not be read', (tester) async {
+    accountsFail = true;
+    await openScreen(tester, const SeveralEntriesScreen(), family: FakeFamily(), mode: BookMode.family);
+    await fill(tester, 0, amount: '100', sub: 'Lunch');
+    losesAnswers = 1;
+    await tapSave(tester);
+    await _wait(tester);
+    accountsFail = false;
+    await tapSave(tester);
+    expect(_accountsSent, [familyWalletId, familyWalletId]);
+    _sentTheSame();
+    expect(closedWith, isTrue);
+    expect(stored, [100]);
+  });
+
+  testWidgets('two tries without an answer, then one with', (tester) async {
     accountsFail = true;
     await openScreen(tester, const SeveralEntriesScreen());
     await fill(tester, 0, amount: '100', sub: 'Lunch');
-    losesAnswers = 3;
-    for (var i = 0; i < 4; i++) {
+    losesAnswers = 2;
+    for (var i = 0; i < 3; i++) {
+      accountsFail = i < 2;
       await tapSave(tester);
       await _wait(tester);
-      accountsFail = false;
     }
-    expect({for (final r in _posts) r.body}, hasLength(1));
+    expect(_accountsSent, [null, null, 'a1']);
+    expect({for (final r in _posts) keyOf(r)}, hasLength(1));
     expect(stored, [100]);
     expect(closedWith, isTrue);
   });
@@ -211,7 +313,7 @@ void main() {
       if (i == 0) await _discard(tester);
       accountsFail = false;
     }
-    _sentTheSame();
+    expect(_dialog, findsNothing);
     expect(closedWith, isTrue);
     expect(stored, [5, 200]);
   });
@@ -323,6 +425,32 @@ void main() {
       expect(said(en.severalLookFirst), findsOneWidget);
     });
 
+    testWidgets('Several, after rows that were sent under the key of another visit: the same', (tester) async {
+      await openScreen(tester, const AddTransactionScreen());
+      await _typeEntry(tester, '5');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
+      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await tapSave(tester);
+      expect(said(en.severalStillUnsaved), findsOneWidget);
+      await _tap(tester, find.descendant(of: _dialog, matching: find.byType(TextButton)));
+      // The rest has a new key, and its answer is lost too.
+      await _tap(tester, removeOf(0));
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      expect(stored, [5, 200]);
+      await _discard(tester);
+
+      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
+      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await tapSave(tester);
+      expect(said(en.severalLookFirst), findsOneWidget);
+      expect(stored, [5, 200]);
+    });
+
     testWidgets('Several, with every row marked that was sent: to remove those', (tester) async {
       await openScreen(tester, const SeveralEntriesScreen());
       await fill(tester, 0, amount: '100', sub: 'Lunch');
@@ -382,20 +510,17 @@ void main() {
     }
   });
 
-  testWidgets('a try that the server refused is made anew: the account that is gone is not named again', (tester) async {
+  testWidgets('the account is gone at the second try: the one that the page shows is sent', (tester) async {
     await openScreen(tester, const SeveralEntriesScreen());
     await fill(tester, 0, amount: '100', sub: 'Lunch');
-    // Neither arrived; the account was deleted elsewhere.
-    startServer();
-    saveAnswers.addAll([lost, () => refusal(404, 'account_not_found')]);
+    _saveNotArriving();
     await tapSave(tester);
     await _wait(tester);
     accounts.removeAt(0);
     await _readAccounts(tester);
     await tapSave(tester);
-    await _wait(tester);
-    await tapSave(tester);
-    expect([for (final s in saves) ((bodyOf(s)['transactions'] as List).single as Map)['account_id']], ['a1', 'a1', 'a2']);
+    expect(_accountsSent, ['a1', 'a2']);
     expect(closedWith, isTrue);
+    expect(stored, [100]);
   });
 }

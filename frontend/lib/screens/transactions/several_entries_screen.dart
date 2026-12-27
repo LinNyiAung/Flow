@@ -159,7 +159,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
       walletOnly: true,
     );
     if (!account.proceed || !mounted) return null;
-    // Stays the choice, and stays what the page shows.
+    // Stays the choice, so that trying again names the same account.
     if (!toFamily) _accountId = account.id ?? _accountId;
     return [
       for (final row in usedRows)
@@ -187,8 +187,7 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
     final accounts = Provider.of<AccountProvider?>(context, listen: false);
     final provider = Provider.of<TransactionProvider>(context, listen: false);
     final typed = asTyped([_book.name, _type.name, _currency.code, _date.toIso8601String(), _forWhom]);
-    final picked = _accountId;
-    final entries = tries.sentFor<List<ExtractedTransactionData>>(typed, picked) ?? await _entries();
+    final entries = await _entries();
     if (entries == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final saved = await provider.createTransactions(
@@ -216,10 +215,8 @@ class _SeveralEntriesScreenState extends State<SeveralEntriesScreen> with SaveGu
         for (final row in usedRows) {
           row.wasSent = true;
         }
-        tries.unanswered(typed, {picked, _accountId}, entries, rows: true);
+        tries.unanswered(typed, rows: true);
         noteMaybeStored();
-      } else {
-        tries.refused();
       }
       _showError(provider.writeError ?? l.genericErrorOccurred);
     }
