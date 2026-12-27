@@ -15,6 +15,7 @@ import 'package:frontend/screens/accounts/accounts_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:frontend/widgets/figure_row.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -160,12 +161,12 @@ void _serveAccounts(_Case accounts, {List<String> names = _names}) {
 }
 
 /// The width a name has when the balance is under it: the screen less the
-/// list's and the tile's gaps, the icon, the menu and the drag handle.
-double _roomUnder(double width) => width - 32 - 24 - 16 - 16 - 48 - 24;
+/// list's gaps, the row's, the icon and the menu.
+double _roomUnder(double width) => width - 32 - 16 - 40 - 14 - FigureRow.trailingWidth - 4;
 
 /// The paragraph that reads [text] in the list of accounts.
 RenderParagraph _inRow(WidgetTester tester, String text) =>
-    _drawn(tester, find.descendant(of: find.byType(ListTile), matching: find.text(text)));
+    _drawn(tester, find.descendant(of: find.byType(FigureRow), matching: find.text(text)));
 
 void main() {
   setUpAll(() async {
@@ -207,7 +208,7 @@ void main() {
               // The title keeps its whole width, or half of the row.
               final title = _drawn(tester, find.text(_title));
               final natural = title.getMaxIntrinsicWidth(double.infinity);
-              final half = (width - 40) / 2;
+              final half = (_roomUnder(width) + FigureRow.trailingWidth - 12) / 2;
               if (title.size.width + 0.5 < (natural < half ? natural : half)) {
                 problems.add('$at: the title is squeezed to ${title.size.width.round()}');
               }
@@ -298,7 +299,7 @@ void main() {
 
   testWidgets('every balance in the list is drawn alike, beside the name or under it', (tester) async {
     _serve(balances: [500, 1250000000000000]);
-    await _pump(tester, const AccountsScreen(), width: 400);
+    await _pump(tester, const AccountsScreen(), width: 320);
     final beside = find.text('Ks500');
     final under = find.text('Ks1,250,000,000,000,000').last;
     expect(tester.getRect(beside).left, greaterThan(tester.getRect(find.text('Acc 0')).right));

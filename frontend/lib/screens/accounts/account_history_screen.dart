@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/family.dart';
@@ -8,10 +6,11 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/screens/accounts/account_analysis_card.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/category_icon_directory.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
-import 'package:frontend/widgets/money_axis.dart';
+import 'package:frontend/widgets/figure_row.dart';
 
 /// One account's analysis, then its entries, newest first, each with the balance
 /// right after it. Tapping one opens it as the Transactions list does; what it
@@ -113,12 +112,9 @@ class _AccountHistoryScreenState extends State<AccountHistoryScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(l.accountHistoryTitle(widget.name))),
       body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: AccountAnalysisCard(accountId: widget.accountId, currency: widget.currency, revision: _revision),
-          ),
+          AccountAnalysisCard(accountId: widget.accountId, currency: widget.currency, revision: _revision),
           if (_items.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
@@ -133,7 +129,16 @@ class _AccountHistoryScreenState extends State<AccountHistoryScreen> {
               ),
             )
           else ...[
-            for (final item in _items) _entry(l, item, currency, my),
+            const SizedBox(height: 16),
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: [
+                for (final (i, item) in _items.indexed) ...[
+                  if (i > 0) const Divider(),
+                  _entry(l, item, currency, my),
+                ],
+              ]),
+            ),
             if (_loading)
               const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
             else if (_error != null)
@@ -146,57 +151,27 @@ class _AccountHistoryScreenState extends State<AccountHistoryScreen> {
     );
   }
 
+  /// Looks as the Transactions list draws it: only money in has a colour.
   Widget _entry(AppLocalizations l, AccountHistoryItem item, Currency currency, bool my) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final inflow = item.entry.type == TransactionType.inflow;
-    final amount = formatMoney(inflow ? item.entry.amount : -item.entry.amount, currency, showPlus: true);
-    final after = l.accountBalanceAfter(formatMoney(item.runningBalance, currency));
-    final title = _title(item.entry, my);
-    final date = l.formatPlanDate(item.entry.date);
-    // Spelled out in full, so they are measured as they are drawn.
-    final small = theme.textTheme.labelSmall!;
-    final amountStyle = small.copyWith(
-        fontWeight: FontWeight.w600, color: inflow ? AppTheme.accentFor(context) : scheme.error);
-    final afterStyle =
-        small.copyWith(fontSize: 12, color: item.runningBalance < 0 ? scheme.error : scheme.onSurfaceVariant);
-    final beside = _fitsBeside(
-      title,
-      date,
-      chartTextSize(context, amount, amountStyle),
-      chartTextSize(context, after, afterStyle),
+    final scheme = Theme.of(context).colorScheme;
+    final entry = item.entry;
+    final inflow = entry.type == TransactionType.inflow;
+    final accent = AppTheme.accentFor(context);
+    return FigureRow(
+      icon: entry.isMove
+          ? Icons.swap_horiz_rounded
+          : CategoryIconDirectory.iconFor(entry.mainCategoryId, entry.mainCategory),
+      iconBg: entry.isMove
+          ? scheme.secondaryContainer
+          : (inflow ? scheme.primaryContainer : scheme.errorContainer),
+      iconColor: entry.isMove ? scheme.onSecondaryContainer : (inflow ? accent : scheme.error),
+      title: _title(entry, my),
+      subtitle: l.formatPlanDate(entry.date),
+      figure: formatMoney(inflow ? entry.amount : -entry.amount, currency, showPlus: true),
+      figureColor: inflow ? accent : null,
+      note: l.accountBalanceAfter(formatMoney(item.runningBalance, currency)),
+      noteColor: item.runningBalance < 0 && !roundsToZero(item.runningBalance, currency) ? scheme.error : null,
+      onTap: () => _open(entry),
     );
-    final figures = [
-      FittedBox(fit: BoxFit.scaleDown, child: Text(amount, style: amountStyle)),
-      Text(after, style: afterStyle),
-    ];
-    return ListTile(
-      onTap: () => _open(item.entry),
-      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: beside
-          ? Text(date)
-          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(date), ...figures]),
-      trailing: beside
-          ? Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: figures,
-            )
-          : null,
-    );
-  }
-
-  /// Whether the two figures fit at the right of the tile, a slot of a fixed
-  /// height, and leave the date its line and the title its width (or half the
-  /// tile, for a long one).
-  bool _fitsBeside(String title, String date, Size amount, Size after) {
-    final theme = Theme.of(context);
-    final height = 56 + theme.visualDensity.baseSizeAdjustment.dy;
-    // Less a notch and the tile's padding.
-    final room = MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal - 40;
-    final titleWidth = chartTextSize(context, title, theme.textTheme.bodyLarge!).width;
-    final dateWidth = chartTextSize(context, date, theme.textTheme.bodyMedium!).width;
-    final needed = math.max(dateWidth, math.min(titleWidth, room / 2));
-    return amount.height + after.height <= height && needed + 16 + math.max(amount.width, after.width) <= room;
   }
 }

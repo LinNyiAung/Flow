@@ -1478,6 +1478,8 @@ class AppLocalizations {
       'accountBalanceAfter': 'Balance {amount}',
       'accountLoadMore': 'Load more',
       'accountDragToReorder': 'Drag to reorder',
+      'accountsYours': 'Your accounts',
+      'accountsChangeOrder': 'Change order',
       'accountMoneyIn': 'Money in',
       'accountSpent': 'Spent',
       'accountMovedIn': 'Moved in',
@@ -2987,6 +2989,8 @@ class AppLocalizations {
       'accountBalanceAfter': 'လက်ကျန် {amount}',
       'accountLoadMore': 'ထပ်ကြည့်ရန်',
       'accountDragToReorder': 'ဆွဲ၍ အစီအစဉ်ပြောင်းရန်',
+      'accountsYours': 'ကိုယ့်အကောင့်များ', // needs native review
+      'accountsChangeOrder': 'အစီအစဉ်ပြောင်းရန်', // needs native review
       'accountMoneyIn': 'ဝင်ငွေ',
       'accountSpent': 'သုံးငွေ',
       'accountMovedIn': 'ရွှေ့ဝင်ငွေ',
@@ -3529,6 +3533,8 @@ class AppLocalizations {
   String get accountHistoryEmpty => translate('accountHistoryEmpty');
   String get accountLoadMore => translate('accountLoadMore');
   String get accountDragToReorder => translate('accountDragToReorder');
+  String get accountsYours => translate('accountsYours');
+  String get accountsChangeOrder => translate('accountsChangeOrder');
   String get accountMoneyIn => translate('accountMoneyIn');
   String get accountSpent => translate('accountSpent');
   String get accountMovedIn => translate('accountMovedIn');

@@ -12,6 +12,8 @@ import 'package:frontend/screens/accounts/accounts_screen.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/hero_card.dart';
+import 'package:frontend/widgets/stat_tile.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
@@ -22,6 +24,7 @@ bool _deleteRefused = false;
 int _failGetsFrom = 0; // GETs of /api/accounts from this count on fail (0 = never)
 int _getCount = 0;
 bool _bArchived = false;
+List<Map<String, dynamic>>? _accounts; // in place of the usual three
 double _openingA = 1000.0;
 List<Map<String, dynamic>>? _wallets;
 
@@ -75,6 +78,7 @@ void main() {
     _failGetsFrom = 0;
     _getCount = 0;
     _bArchived = false;
+    _accounts = null;
     _openingA = 1000.0;
     ApiService.httpClientOverride = MockClient((request) async {
       requests.add(request);
@@ -82,7 +86,7 @@ void main() {
         _getCount++;
         if (_failGetsFrom != 0 && _getCount >= _failGetsFrom) return _json({'detail': 'down'}, 500);
         return _json({
-          'accounts': [
+          'accounts': _accounts ?? [
             {...acct('a', 'Cash', 'mmk', 1000), 'opening_balance': _openingA},
             acct('b', 'KBZPay', 'mmk', -250, position: 1, kind: 'mobile_wallet', archived: _bArchived),
             acct('c', 'Old bank', 'mmk', 70, position: 2, archived: true, kind: 'bank'),
@@ -265,6 +269,67 @@ void main() {
     expect(openingBalanceText(1234567, Currency.mmk), '1234567');
   });
 
+  testWidgets('one currency is the big total, the others are in tiles under it', (tester) async {
+    _accounts = [
+      acct('a', 'Cash', 'mmk', 1000),
+      acct('b', 'Dollars', 'usd', 5, position: 1),
+      acct('c', 'Baht', 'thb', 40, position: 2),
+      acct('d', 'More dollars', 'usd', 2.5, position: 3),
+    ];
+    await _pump(tester);
+    final hero = tester.widget<HeroCard>(find.byType(HeroCard));
+    expect((hero.label, hero.value), ('Total · MMK', 'Ks1,000'));
+    final tiles = tester.widgetList<StatTile>(find.byType(StatTile));
+    expect([for (final t in tiles) (t.label, t.value)], [('USD', r'$7.50'), ('THB', '฿40.00')]);
+  });
+
+  testWidgets('Change order shows handles in place of the menus; a drag saves the new order', (tester) async {
+    await _pump(tester);
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
+    await tester.tap(find.text('Change order'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.more_vert), findsNothing);
+
+    // A tap opens nothing now.
+    await tester.tap(find.text('Cash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountsScreen), findsOneWidget);
+
+    final drag = await tester.startGesture(tester.getCenter(find.byIcon(Icons.drag_handle_rounded).first));
+    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 10; i++) {
+      await drag.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+    final put = requests.singleWhere((r) => r.method == 'PUT');
+    expect(put.url.path, '/api/accounts/order');
+    expect(jsonDecode(put.body), {
+      'ids': ['b', 'a']
+    });
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
+    expect(find.byIcon(Icons.more_vert), findsNWidgets(2));
+  });
+
+  testWidgets('one account has no order to change', (tester) async {
+    _bArchived = true;
+    await _pump(tester);
+    expect(find.text('Your accounts'), findsOneWidget);
+    expect(find.text('Change order'), findsNothing);
+  });
+
+  testWidgets('pulling down reads the accounts again', (tester) async {
+    await _pump(tester);
+    await tester.drag(find.byType(HeroCard), const Offset(0, 500));
+    await tester.pumpAndSettle();
+    expect(_getCount, 2);
+  });
+
   testWidgets('the Move money button opens the move screen', (tester) async {
     await _pump(tester);
     await tester.tap(find.byKey(const ValueKey('accounts-move-money')));
@@ -276,7 +341,9 @@ void main() {
     await _pump(tester, lang: 'my');
     final l = AppLocalizations(const Locale('my'));
     expect(find.text(l.accountsTitle), findsOneWidget);
-    expect(find.text(l.accountTotal), findsOneWidget);
+    expect(find.text('${l.accountTotal} · MMK'), findsOneWidget);
+    expect(find.text(l.accountsYours), findsOneWidget);
+    expect(find.text(l.accountsChangeOrder), findsOneWidget);
     expect(find.text(l.accountArchivedSection(1)), findsOneWidget);
     expect(l.accountsTitle, isNot('Accounts'));
   });
@@ -290,7 +357,7 @@ void main() {
         {'id': 'w1', 'currency': 'mmk', 'balance': 400},
       ];
       await _pump(tester, family: family(readOnly: false));
-      expect(find.text('Family wallet (MMK)'), findsOneWidget);
+      expect(find.text('Family wallet'), findsOneWidget);
       await tester.tap(find.byKey(AccountsScreen.walletMenuKey('w1')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Set real balance'));
@@ -310,7 +377,7 @@ void main() {
         {'id': 'w1', 'currency': 'mmk', 'balance': 400},
       ];
       await _pump(tester, family: family(readOnly: true));
-      expect(find.text('Family wallet (MMK)'), findsOneWidget);
+      expect(find.text('Family wallet'), findsOneWidget);
       expect(find.byKey(AccountsScreen.walletMenuKey('w1')), findsNothing);
     });
   });
