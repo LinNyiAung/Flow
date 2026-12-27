@@ -179,6 +179,8 @@ void main() {
       expect(closedWith, isTrue);
       expect(requests.where((r) => r.method == 'POST' && r.url.path == '/api/transactions'), isEmpty,
           reason: 'the whole is not saved as well');
+      // Whoever opened the form says that it was added: two messages would follow each other.
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('needs an amount first', (tester) async {
