@@ -14,7 +14,7 @@ Conventions (see docs/postgres-migration-plan.md):
 import sqlalchemy
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, Date, DateTime, Double, ForeignKey, ForeignKeyConstraint, Index, Integer, MetaData,
-    Numeric, SmallInteger, Table, Text, UniqueConstraint, func, text,
+    Numeric, SmallInteger, Table, Text, Time, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
@@ -62,6 +62,11 @@ users = Table(
     Column("is_verified", Boolean, nullable=False, server_default=text("false")),
     Column("verified_at", TS),
     Column("last_sign_in_at", TS),  # the last successful app sign-in (email and password); NULL until one is recorded
+    Column("welcome_done_at", TS),  # when they saw or skipped the app's welcome guide; NULL: the app still shows it
+    # The daily reminder: from this time on their own clock (NULL: off), and when that was last set: a time that had
+    # passed already on the day it was set starts the next day (local_jobs.OwnTime).
+    Column("daily_reminder_time", Time),
+    Column("daily_reminder_set_at", TS),
     Column("suspended_at", TS),  # set while an admin has the account suspended; NULL otherwise
     Column("suspended_reason", Text),  # why (1-500 characters), shown to admins only
     Column("suspended_by", Text),  # the admin id who suspended (no foreign key: admins can be deleted)
@@ -77,6 +82,7 @@ users = Table(
     CheckConstraint("char_length(deleted_reason) <= 200", name="deleted_reason_len"),
     CheckConstraint("deleted_at IS NOT NULL OR (deleted_by IS NULL AND deleted_reason IS NULL)",
                     name="deleted_fields"),
+    CheckConstraint("(daily_reminder_time IS NULL) = (daily_reminder_set_at IS NULL)", name="daily_reminder"),
 )
 Index("uq_users_lower_email", func.lower(users.c.email), unique=True)
 Index("ix_users_created_at", users.c.created_at)

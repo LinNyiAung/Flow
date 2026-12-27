@@ -26,28 +26,59 @@ class FCMService {
   FCMService._internal();
 
   // Lazy: FirebaseMessaging.instance throws when no Firebase app exists (web).
-  FirebaseMessaging get _fcm => FirebaseMessaging.instance;
+  FirebaseMessaging get _fcm => _messagingForTest ?? FirebaseMessaging.instance;
+  FirebaseMessaging? _messagingForTest;
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
   bool _isInitialized = false;
+  bool _listening = false;
   String? _fcmToken;
+
+  /// The server didn't get this device's token when it was last sent.
+  bool _sendFailed = false;
 
   String? get fcmToken => _fcmToken;
 
   Future<void> initialize() async {
     if (PlatformInfo.isWeb) return;
     if (_isInitialized) return;
+    await _start(atAppStart: true);
+  }
 
+  /// The phone lets the app show notifications: registers this device for the
+  /// pushes if that was not done at the app's start, because they were refused
+  /// then or the token could not be had. Asks for nothing, and does nothing when
+  /// it is all done already.
+  Future<void> notificationsAllowed() {
+    if (PlatformInfo.isWeb) return Future.value();
+    // One at a time: a screen may say it twice (asked, and back in front).
+    return _registering ??= _registerNow().whenComplete(() => _registering = null);
+  }
+
+  Future<void>? _registering;
+
+  Future<void> _registerNow() async {
+    final hadToken = _fcmToken != null;
+    if (!_isInitialized || !hadToken) await _start(atAppStart: false);
+    // A token it had was sent at sign-in.
+    if (!hadToken || _sendFailed) await sendTokenToBackend();
+  }
+
+  /// [atAppStart]: asks for the permission, and opens the push that opened the
+  /// app. Later both would come out of nowhere.
+  Future<void> _start({required bool atAppStart}) async {
     try {
       await _initializeLocalNotifications();
 
-      NotificationSettings settings = await _fcm.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: false,
-      );
+      final settings = atAppStart
+          ? await _fcm.requestPermission(
+              alert: true,
+              badge: true,
+              sound: true,
+              provisional: false,
+            )
+          : await _fcm.getNotificationSettings();
 
       if (settings.authorizationStatus == AuthorizationStatus.authorized) {
         print('✅ FCM permission granted');
@@ -55,18 +86,24 @@ class FCMService {
         _fcmToken = await _fcm.getToken();
         print('📱 FCM Token: $_fcmToken');
 
-        _fcm.onTokenRefresh.listen(_onTokenRefresh);
+        // Once, however often this is tried.
+        if (!_listening) {
+          _listening = true;
+          _fcm.onTokenRefresh.listen(_onTokenRefresh);
 
-        // Handle foreground messages
-        FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
+          // Handle foreground messages
+          FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
 
-        // Handle background message clicks
-        FirebaseMessaging.onMessageOpenedApp.listen(_handleMessageOpenedApp);
+          // Handle background message clicks
+          FirebaseMessaging.onMessageOpenedApp.listen(_handleMessageOpenedApp);
+        }
 
         // Check if app was opened from a terminated state
-        RemoteMessage? initialMessage = await _fcm.getInitialMessage();
-        if (initialMessage != null) {
-          _handleMessageOpenedApp(initialMessage);
+        if (atAppStart) {
+          RemoteMessage? initialMessage = await _fcm.getInitialMessage();
+          if (initialMessage != null) {
+            _handleMessageOpenedApp(initialMessage);
+          }
         }
 
         // Set background message handler
@@ -99,9 +136,13 @@ class FCMService {
 
     await _localNotifications.initialize(
       initSettings,
-      onDidReceiveNotificationResponse: _onNotificationTapped,
+      onDidReceiveNotificationResponse: onLocalNotificationTapped,
     );
   }
+
+  /// Test seam: the part of [initialize] that needs no Firebase.
+  @visibleForTesting
+  Future<void> initializeLocalNotificationsForTest() => _initializeLocalNotifications();
 
   /// Call this after the user logs in so their FCM token is registered.
   Future<void> sendTokenToBackend() async {
@@ -135,8 +176,10 @@ class FCMService {
         previousToken: last != null && last != token ? last : null,
       );
       await prefs.setString(_lastRegisteredTokenKey, token);
+      _sendFailed = false;
       print('✅ FCM token sent to backend');
     } catch (e) {
+      _sendFailed = true;
       print('❌ Failed to send FCM token to backend: $e');
     }
   }
@@ -163,6 +206,16 @@ class FCMService {
   /// Test seam: this device's push token, as if Firebase had issued it.
   @visibleForTesting
   void setTokenForTest(String? token) => _fcmToken = token;
+
+  /// Test seam: used in place of Firebase (null: Firebase again), with this
+  /// service as it is before [initialize].
+  @visibleForTesting
+  void useMessagingForTest(FirebaseMessaging? messaging) {
+    _messagingForTest = messaging;
+    _isInitialized = _listening = _sendFailed = false;
+    _registering = null;
+    _fcmToken = null;
+  }
 
   /// Test seam: Firebase replaced this device's push token.
   @visibleForTesting
@@ -206,7 +259,8 @@ class FCMService {
     _handleNotificationNavigation(message.data);
   }
 
-  void _onNotificationTapped(NotificationResponse response) {
+  /// Also called by NotificationService, whose own start takes the handler over.
+  void onLocalNotificationTapped(NotificationResponse response) {
     // The local notification of a push received in the foreground carries
     // its type, id and book (see pushTapPayload).
     final tap = parsePushTapPayload(response.payload);
@@ -250,9 +304,27 @@ class FCMService {
   }
 
   /// Opens the screen for a tapped push: set by the app root, returns false
-  /// when it cannot yet (no navigator, nobody signed in, the family unknown).
+  /// when it cannot yet (no navigator, nobody signed in, the app shut for
+  /// maintenance or an update, the family unknown).
   bool Function(PushTap tap)? _openFromPush;
   PushTap? _pendingOpen;
+
+  /// Who was signed in last on this device: what is pushed to it is theirs.
+  static const String _lastPersonKey = 'push_last_person';
+
+  /// [userId] signed in: a tap still waiting is forgotten when the last one who
+  /// was signed in here was somebody else, or isn't known.
+  Future<void> personSignedIn(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_lastPersonKey) == userId) return;
+      _pendingOpen = null;
+      await prefs.setString(_lastPersonKey, userId);
+    } catch (e) {
+      _pendingOpen = null;
+      debugPrint('Could not read who was signed in last: $e');
+    }
+  }
 
   void setOpenFromPushHandler(bool Function(PushTap tap)? handler) {
     _openFromPush = handler;
@@ -332,6 +404,7 @@ class FCMService {
         return Color(0xFFFF5722);
       case 'goal_approaching_date':
       case 'payment_reminder':
+      case 'daily_reminder':
         return Color(0xFF2196F3);
       case 'monthly_insights_generated':
         return Color(0xFF764ba2);

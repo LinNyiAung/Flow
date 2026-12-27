@@ -211,7 +211,13 @@ void main() {
       final path = request.url.path;
       if (path == '/api/accounts') {
         return _json({
-          'accounts': [_acct('a', 'Cash', 'mmk'), _acct('d', 'Dollar jar', 'usd'), _acct('x', 'Test purse', 'xts')],
+          'accounts': [
+            _acct('a', 'Cash', 'mmk'),
+            _acct('d', 'Dollar jar', 'usd'),
+            _acct('x', 'Test purse', 'xts'),
+            _acct('b', 'Bank', 'mmk'),
+            _acct('e', 'Dollar safe', 'usd'),
+          ],
           'last_used': {},
           'family_wallet': null,
         });
@@ -370,19 +376,26 @@ void main() {
       return tester.widget<TextField>(find.byKey(MoveMoneyScreen.amountKey)).controller!.text;
     }
 
+    /// The amount is marked at its field when the move is sent.
+    Future<void> expectMarked(WidgetTester tester, String from, String to, String text, String problem) async {
+      await typeInto(tester, from, text);
+      await _tap(tester, find.byKey(MoveMoneyScreen.toKey));
+      await _tap(tester, find.byKey(AccountPickerField.choiceKey(to)));
+      expect(find.text(text), findsOneWidget, reason: 'nothing of it is dropped');
+      await _tap(tester, find.byKey(MoveMoneyScreen.submitKey));
+      expect(find.text(problem), findsOneWidget);
+    }
+
     testWidgets('kyat takes no decimal point', (tester) async {
       await _useList(_list());
       await openMove(tester);
-      expect(await typeInto(tester, 'a', '1.5'), isNot(contains('.')));
+      await expectMarked(tester, 'a', 'b', '1.5', _en.amountTooManyDecimals('MMK'));
     });
 
     testWidgets('dollars take 2 decimals and no more', (tester) async {
       await _useList(_list());
       await openMove(tester);
-      expect(await typeInto(tester, 'd', '1.55'), '1.55');
-      await tester.enterText(find.byKey(MoveMoneyScreen.amountKey), '1.555');
-      await tester.pump();
-      expect(tester.widget<TextField>(find.byKey(MoveMoneyScreen.amountKey)).controller!.text, '1.55');
+      await expectMarked(tester, 'd', 'e', '1.555', _en.pleaseEnterAValidAmount);
     });
 
     testWidgets('a 3-decimal currency takes 3', (tester) async {

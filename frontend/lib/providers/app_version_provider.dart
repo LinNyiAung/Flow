@@ -6,10 +6,21 @@ class AppVersionProvider with ChangeNotifier {
   VersionCheckResponse? _versionCheck;
   bool _isLoading = false;
   bool _isChecked = false; // prevent rechecking multiple times per session
+  bool _isDone = false;
 
   VersionCheckResponse? get versionCheck => _versionCheck;
   bool get isLoading => _isLoading;
   bool get isChecked => _isChecked;
+
+  /// The check for the person who is signed in is over, whatever came of it
+  /// (also when there is none to make, on the web).
+  bool get isDone => _isDone;
+
+  void markDone() {
+    if (_isDone) return;
+    _isDone = true;
+    notifyListeners();
+  }
 
   /// True if there's a forced update the user has not bypassed yet.
   bool get requiresForceUpdate =>
@@ -51,6 +62,7 @@ class AppVersionProvider with ChangeNotifier {
   void reset() {
     _versionCheck = null;
     _isChecked = false;
+    _isDone = false;
     notifyListeners();
   }
 }

@@ -5,8 +5,8 @@ local_date) before it runs the job, records done_at when the run finishes, and r
 so the next tick retries it. A claim never finished and older than STALE_AFTER was left by a process that died
 mid-run: a later tick that day claims it again (each job's own duplicate guards make a re-run safe).
 """
-from datetime import date, datetime, timedelta
-from typing import Dict, List, Optional, Set, Tuple
+from datetime import date, datetime, time, timedelta
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -44,6 +44,15 @@ async def finish(job: str, subject_id: str, local_date: date) -> None:
     await execute(update(r).where(_key(job, subject_id, local_date)).values(done_at=func.now()))
 
 
+async def finish_unrun(job: str, subjects: Sequence[Tuple[str, date]]) -> None:
+    """Record the job's day as done for these (subject_id, local_date), which had nothing to be done: claimed and
+    finished in one statement."""
+    if subjects:
+        await execute(pg_insert(r).values([dict(job=job, subject_id=s, local_date=d, done_at=func.now()) for s, d in subjects])
+                      .on_conflict_do_update(index_elements=[r.c.job, r.c.subject_id, r.c.local_date],
+                                             set_={"done_at": func.now()}, where=r.c.done_at.is_(None)))
+
+
 async def release(job: str, subject_id: str, local_date: date) -> None:
     """Drop a claim (its run failed): the next tick claims and runs it again."""
     await execute(delete(r).where(_key(job, subject_id, local_date)))
@@ -77,6 +86,15 @@ async def person_subjects() -> List[Tuple[str, Optional[str]]]:
                            .where(users_db.not_deleted())
                            .order_by(users.c.created_at, users.c.id))
     return [(row["id"], row["timezone"]) for row in rows]
+
+
+async def daily_reminder_times() -> Dict[str, Tuple[time, datetime]]:
+    """{person id: (the time of their daily reminder, when they set it)} of everybody who has it on; never a suspended or
+    held account."""
+    rows = await fetch_all(select(users.c.id, users.c.daily_reminder_time, users.c.daily_reminder_set_at)
+                           .where(users.c.daily_reminder_time.is_not(None), users.c.suspended_at.is_(None),
+                                  users_db.not_deleted()))
+    return {row["id"]: (row["daily_reminder_time"], row["daily_reminder_set_at"]) for row in rows}
 
 
 async def book_subjects() -> List[Tuple[str, Optional[str]]]:

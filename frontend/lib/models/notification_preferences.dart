@@ -142,10 +142,19 @@ class NotificationPreferencesResponse {
   final NotificationPreferences preferences;
   final DateTime updatedAt;
 
+  /// The daily reminder's time, "HH:MM" on the person's own clock; null when
+  /// it is off, or when the server doesn't know it ([knowsReminder]).
+  final String? dailyReminderTime;
+
+  /// False for an older server, whose answer has no daily reminder in it.
+  final bool knowsReminder;
+
   NotificationPreferencesResponse({
     required this.userId,
     required this.preferences,
     required this.updatedAt,
+    this.dailyReminderTime,
+    this.knowsReminder = false,
   });
 
   factory NotificationPreferencesResponse.fromJson(Map<String, dynamic> json) {
@@ -153,6 +162,8 @@ class NotificationPreferencesResponse {
       userId: json['user_id'],
       preferences: NotificationPreferences.fromJson(json['preferences']),
       updatedAt: parseInstant(json['updated_at']),
+      dailyReminderTime: json['daily_reminder_time'] as String?,
+      knowsReminder: json.containsKey('daily_reminder_time'),
     );
   }
 }

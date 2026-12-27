@@ -12,6 +12,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/fake_push.dart';
+
 const _userJson = {
   'id': 'u1',
   'name': 'Test',
@@ -304,6 +306,110 @@ void main() {
       'new_password': 'new-pass',
       'confirm_password': 'new-pass',
       'fcm_token': 'stored-1',
+    });
+  });
+
+  group('notifications allowed after the app started', () {
+    late FakePush push;
+
+    /// The app started, was refused, and somebody is signed in.
+    Future<void> startedRefused() async {
+      SharedPreferences.setMockInitialValues({'access_token': 'auth-1'});
+      push = FakePush()..install();
+      await FCMService().initialize();
+      await FCMService().sendTokenToBackend();
+      expect(push.asked, 1);
+      expect(seen, isEmpty);
+    }
+
+    List<Object?> registered() => [for (final r in requestsTo('/api/auth/update-fcm-token')) r.body];
+
+    test('this device is registered right then, without asking again', () async {
+      await startedRefused();
+      push.allowed = true;
+      await FCMService().notificationsAllowed();
+      expect(registered(), [
+        {'fcm_token': 'push-1'}
+      ]);
+      expect(push.asked, 1);
+      expect(push.listened, 1);
+    });
+
+    test('once only, also when it is said twice at the same time', () async {
+      await startedRefused();
+      push.allowed = true;
+      await Future.wait([FCMService().notificationsAllowed(), FCMService().notificationsAllowed()]);
+      await FCMService().notificationsAllowed();
+      await FCMService().initialize();
+      expect(registered(), hasLength(1));
+      expect(push.fetched, 1);
+      expect(push.listened, 1);
+      expect(push.asked, 1);
+    });
+
+    test('allowed from the start: nothing is sent a second time', () async {
+      SharedPreferences.setMockInitialValues({'access_token': 'auth-1'});
+      push = FakePush(allowed: true)..install();
+      await FCMService().initialize();
+      await FCMService().sendTokenToBackend();
+      await FCMService().notificationsAllowed();
+      expect(registered(), hasLength(1));
+      expect(push.fetched, 1);
+    });
+
+    test('still refused: nothing happens, and nobody is asked', () async {
+      await startedRefused();
+      await FCMService().notificationsAllowed();
+      expect(seen, isEmpty);
+      expect(push.fetched, 0);
+      expect(push.asked, 1);
+    });
+
+    test('no token (offline): harmless, and the next time gets it', () async {
+      await startedRefused();
+      push
+        ..allowed = true
+        ..tokenError = Exception('offline');
+      await FCMService().notificationsAllowed();
+      expect(seen, isEmpty);
+      push.token = null;
+      await FCMService().notificationsAllowed();
+      expect(seen, isEmpty);
+      push.token = 'push-1';
+      await FCMService().notificationsAllowed();
+      expect(registered(), hasLength(1));
+      expect(push.listened, 1);
+    });
+
+    test('the server could not be reached: the next time sends it again, and then no more', () async {
+      await startedRefused();
+      push.allowed = true;
+      final working = ApiService.httpClientOverride;
+      ApiService.httpClientOverride = MockClient((_) async => http.Response('{"detail": "down"}', 503));
+      await FCMService().notificationsAllowed();
+      ApiService.httpClientOverride = working;
+      expect(seen, isEmpty);
+      await FCMService().notificationsAllowed();
+      await FCMService().notificationsAllowed();
+      expect(registered(), hasLength(1));
+      expect(push.fetched, 1);
+    });
+
+    test('nobody signed in: kept for the sign-in', () async {
+      SharedPreferences.setMockInitialValues({});
+      push = FakePush(allowed: true)..install();
+      await FCMService().notificationsAllowed();
+      expect(seen, isEmpty);
+      expect(FCMService().fcmToken, 'push-1');
+    });
+
+    test('nothing in the browser', () async {
+      await startedRefused();
+      push.allowed = true;
+      PlatformInfo.isWeb = true;
+      await FCMService().notificationsAllowed();
+      expect(seen, isEmpty);
+      expect(push.fetched, 0);
     });
   });
 

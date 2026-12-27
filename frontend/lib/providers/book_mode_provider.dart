@@ -82,6 +82,13 @@ class BookModeProvider with ChangeNotifier {
     if (_mode == BookMode.family) unawaited(setMode(BookMode.personal));
   }
 
+  /// Family mode was remembered and is not applied yet.
+  bool get familyPending => _familyPending;
+
+  /// The person goes on in Personal with what they are doing: a remembered
+  /// Family mode is not applied any more, and waits for the next start.
+  void stayPersonal() => _familyPending = false;
+
   /// Switches the whole app to [mode] and remembers it for the signed-in user.
   Future<void> setMode(BookMode mode) async {
     _generation++;

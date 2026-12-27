@@ -978,7 +978,9 @@ def _jobs_list(c, sh):
     t = c.get("/api/admin/tunables", headers=sh).json().get("settings") or []
     setting = {s["key"]: s["value"] for s in t}
     reminders = setting.get("reminders_time")
-    check(len(local) == 9 and len(by_id) == 9, "jobs: local_jobs has 9 rows", str([row.get("id") for row in local]))
+    check(len(local) == 10 and len(by_id) == 10, "jobs: local_jobs has 10 rows", str([row.get("id") for row in local]))
+    check(by_id.get("daily_reminder", {"time": 0}).get("time") is None and "daily_reminder" in by_id,
+          "jobs: the daily reminder has no time of its own (each person's own)", str(by_id.get("daily_reminder")))
     check(all(by_id.get(i, {}).get("time") == reminders for i in
               ("goal_deadline_reminders", "budget_ending_reminders", "payment_reminders", "budget_now_active"))
           and isinstance(reminders, str) and len(reminders) == 5,

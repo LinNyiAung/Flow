@@ -8,9 +8,12 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/utils/family_permissions.dart';
+import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
 import 'package:frontend/widgets/read_only_banner.dart';
+import 'package:frontend/widgets/amount_placeholder.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/currency_sign.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
@@ -216,10 +219,12 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                 TextField(
                   controller: targetAmountController,
                   keyboardType: TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: const [AmountDigitsFormatter()],
                   decoration: InputDecoration(
                     labelText: localizations.targetAmount,
                     prefixIcon: CurrencySign(_currentGoal.currency),
                     errorText: amountError,
+                    errorMaxLines: 10,
                   ),
                   onChanged: (_) {
                     if (amountError != null) setDialogState(() => amountError = null);
@@ -283,12 +288,13 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                     onPressed: () async {
                       // A second tap while the sheet is closing.
                       if (!(ModalRoute.of(sheetContext)?.isCurrent ?? false)) return;
-                      final targetAmount = double.tryParse(targetAmountController.text.trim());
-                      final validAmount = targetAmount != null && targetAmount > 0;
-                      if (nameController.text.trim().isEmpty || !validAmount) {
+                      final (value: targetAmount, problem: amountProblem) = readTypedAmount(
+                          targetAmountController.text, _currentGoal.currency, localizations,
+                          stored: _currentGoal.targetAmount);
+                      if (nameController.text.trim().isEmpty || targetAmount == null) {
                         setDialogState(() {
                           nameError = nameController.text.trim().isEmpty ? localizations.enterAGoalName : null;
-                          amountError = validAmount ? null : localizations.pleaseEnterAValidAmount;
+                          amountError = amountProblem;
                         });
                         return;
                       }
@@ -805,10 +811,12 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
   Future<void> _submit() async {
     final localizations = AppLocalizations.of(context);
     final typed = _amount.text.trim();
-    final amount = double.tryParse(typed);
-    if (amount == null || amount <= 0) {
-      setState(() => _amountError =
-          typed.isEmpty ? localizations.validationAmountRequired : localizations.pleaseEnterAValidAmount);
+    // All of what the goal holds can be taken out, whatever its decimals.
+    final read = readTypedAmount(typed, widget.goal.currency, localizations,
+        stored: _isAdd ? null : widget.goal.currentAmount);
+    final amount = read.value;
+    if (amount == null) {
+      setState(() => _amountError = typed.isEmpty ? localizations.validationAmountRequired : read.problem);
       return;
     }
     _clearErrors();
@@ -821,9 +829,11 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
     final goal = widget.goal;
     final scheme = Theme.of(context).colorScheme;
     final balanceProvider = Provider.of<TransactionProvider>(context);
-    final availableBalance = balanceProvider.balance != null && balanceProvider.balance!.currency == goal.currency
-        ? balanceProvider.balance!.availableBalance
-        : 0.0;
+    // What can be moved: added from the money at hand, taken out of what the
+    // goal holds. Null: the balance is not known (that is not zero).
+    final available =
+        _isAdd ? balanceProvider.balanceIn(goal.currency)?.availableBalance : goal.currentAmount;
+    final availableStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant);
 
     // Mockup's segmented control tracks/thumbs use `--seg-track` /
     // `--seg-thumb`, which are NOT the generic `--track`/card tokens —
@@ -837,7 +847,8 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
 
     // Quick-amount presets, mirroring the mockup's `fundQuick` chips.
     // Add: shares of what the goal still needs, never more than what is
-    // available to move. Withdraw: of what the goal currently holds.
+    // available to move (when that is known; the server checks anyway).
+    // Withdraw: of what the goal currently holds.
     final stillNeeded = goal.targetAmount - goal.currentAmount;
 
     // Scrollable so the open keyboard can't push it into an overflow.
@@ -850,10 +861,19 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
           children: [
             Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 4),
-            Text(
-              '${localizations.available}: ${formatMoney(availableBalance, goal.currency)}',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
-            ),
+            if (available == null && !balanceProvider.balanceFailedIn(goal.currency))
+              Wrap(
+                children: [
+                  Text('${localizations.available}: ', style: availableStyle),
+                  AmountPlaceholder(style: availableStyle, spoken: true),
+                ],
+              )
+            else
+              Text(
+                '${localizations.available}: '
+                '${available == null ? unknownAmount : formatMoney(available, goal.currency)}',
+                style: availableStyle,
+              ),
             if (widget.canAdd && widget.canWithdraw) ...[
               const SizedBox(height: 18),
               Container(
@@ -916,6 +936,7 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
             TextField(
               controller: _amount,
               keyboardType: TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: const [AmountDigitsFormatter()],
               enabled: !isSaving,
               autofocus: true,
               textAlign: TextAlign.center,
@@ -927,7 +948,7 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
                 focusedBorder: InputBorder.none,
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
                 errorText: _amountError,
-                errorMaxLines: 2,
+                errorMaxLines: 10,
                 errorBorder: InputBorder.none,
                 focusedErrorBorder: InputBorder.none,
                 hintText: '0',
@@ -943,7 +964,7 @@ class _ManageFundsSheetState extends State<_ManageFundsSheet> with SaveGuard {
             Row(
               children: [0.25, 0.5, 1.0].map((frac) {
                 final amount = _isAdd
-                    ? math.min(stillNeeded * frac, availableBalance)
+                    ? math.min(stillNeeded * frac, available ?? double.infinity)
                     : goal.currentAmount * frac;
                 final text = formatAmountWithin(math.max(amount, 0), goal.currency);
                 final label = frac == 1.0 ? '100%' : '${(frac * 100).round()}%';

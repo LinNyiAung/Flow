@@ -4,15 +4,16 @@ Amounts are exact NUMERIC and always finite and positive (database CHECK), so th
 NaN/infinity filters the MongoDB code needed are gone. Sums are exact and returned as float.
 """
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import case, delete, distinct, exists, func, insert, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import Text, case, cast, delete, distinct, exists, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 
 from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
 from sql.docs import money, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
 from sql.accounts import default_account
-from sql.tables import books, categories, money_moves, transactions as t
+from sql.tables import TS, accounts, books, categories, family_members, money_moves, transactions as t
 from tz_utils import as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
@@ -172,19 +173,40 @@ def _filtered(stmt, book_id: Optional[str], type_: Optional[str], currency: Opti
     return stmt
 
 
+def _matches(text: str, amount: Optional[Decimal], accounts_of: Optional[str]):
+    """The condition of a search: `text` is in the description, a category name (English or Myanmar) or, among the
+    accounts of the book `accounts_of` (None: none), the name of the entry's account, ignoring case; or the entry's
+    amount is `amount`. strpos takes the text as it is, so % _ and \\ need no escaping."""
+    needle = func.lower(text)
+    conds = [func.strpos(func.lower(column), needle) > 0
+             for column in (t.c.description, _sub.c.name, _sub.c.name_my, _main.c.name, _main.c.name_my)]
+    if accounts_of is not None:
+        # The book is named so that only its few accounts are read, not everybody's.
+        conds.append(exists().where(accounts.c.id == t.c.account_id, accounts.c.book_id == accounts_of,
+                                    func.strpos(func.lower(accounts.c.name), needle) > 0))
+    if amount is not None:
+        conds.append(t.c.amount == amount)
+    return or_(*conds)
+
+
 async def find_transactions(book_id: str, *, type_: Optional[str] = None, currency: Optional[str] = None,
                             date_from: Optional[datetime] = None, date_to: Optional[datetime] = None,
                             date_before: Optional[datetime] = None, skip: int = 0,
                             limit: Optional[int] = None, include_transfers: bool = True,
-                            hide_payment_legs: bool = False, repeat_id: Optional[str] = None) -> List[Dict[str, Any]]:
+                            hide_payment_legs: bool = False, repeat_id: Optional[str] = None,
+                            search: Optional[str] = None, search_amount: Optional[Decimal] = None,
+                            search_accounts: bool = False) -> List[Dict[str, Any]]:
     """Newest first (date, then created_at, then id: a stable order for skip/limit paging).
     date_from / date_to are inclusive, date_before is exclusive. include_transfers=False leaves the legs of transfers
     out: every income or spending figure (reports, insights, budgets, the chat context) must. hide_payment_legs leaves
     out only the legs of family_payment moves: the family book's list, where the payment is shown as the bill itself.
-    repeat_id: only that repeat's entries (the copies it made and its first entry)."""
+    repeat_id: only that repeat's entries (the copies it made and its first entry). search: only the entries `_matches`
+    finds; search_accounts only for a personal book, since an account's name is private to its person."""
     stmt = _filtered(_select_tx(), book_id, type_, currency, date_from, date_to, date_before)
     if repeat_id is not None:
         stmt = stmt.where(t.c.repeat_id == repeat_id)
+    if search is not None:
+        stmt = stmt.where(_matches(search, search_amount, book_id if search_accounts else None))
     if not include_transfers:
         stmt = stmt.where(NOT_TRANSFER)
     if hide_payment_legs:
@@ -231,6 +253,24 @@ async def active_user_ids(since: datetime) -> List[str]:
     stmt = (select(distinct(books.c.person_id).label("user_id")).select_from(t.join(books, books.c.id == t.c.book_id))
             .where(t.c.created_at >= since, books.c.person_id.isnot(None)))
     return [r["user_id"] for r in await fetch_all(stmt)]
+
+
+async def added_since(people: Sequence[Tuple[str, datetime]]) -> Set[str]:
+    """Of these (person id, instant) pairs, the people who added anything themselves since their instant, whatever date
+    it is for: an entry or a move in their personal book, or an entry they recorded in a family's book. What a repeat
+    made is nobody's entry: a copy, its payment and a part it was split into have a ":" in their ids
+    (recurring_transaction_service.occurrence_id). Nor is the payment of a family bill, which is there as the bill.
+
+    One query for all of them. The two places are asked for apart, each on its own index (book and created_at; the
+    member): in one condition Postgres would read everybody's entries of the day for each person."""
+    who = (func.unnest(cast([p for p, _ in people], ARRAY(Text)), cast([s for _, s in people], ARRAY(TS)))
+           .table_valued("person_id", "since", name="who").render_derived())
+    theirs = (t.c.created_at >= who.c.since, func.strpos(t.c.id, ":") == 0,
+              func.coalesce(MOVE_KIND, "") != "family_payment")
+    personal = exists().where(books.c.person_id == who.c.person_id, t.c.book_id == books.c.id, *theirs)
+    family = exists().where(family_members.c.user_id == who.c.person_id, t.c.added_by_member_id == family_members.c.id,
+                            *theirs)
+    return {r["person_id"] for r in await fetch_all(select(who.c.person_id).where(or_(personal, family)))}
 
 
 # ------------------------------------------------------------------ aggregates

@@ -8,13 +8,17 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/transactions/move_detail_view.dart';
+import 'package:frontend/screens/transactions/split_entry_screen.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/category_icons.dart';
 import 'package:frontend/utils/category_names.dart';
 import 'package:frontend/utils/family_entries.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
+import 'package:frontend/widgets/category_sheet.dart';
 import 'package:frontend/widgets/convert_currency_dialog.dart';
+import 'package:frontend/widgets/entry_form_parts.dart';
+import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
@@ -45,6 +49,8 @@ class EditTransactionScreen extends StatefulWidget {
   /// (the entry was changed meanwhile): the screen closes and its caller
   /// reloads the list.
   static const String changedResult = 'entry_changed';
+
+  static const Key splitKey = ValueKey('entry-split');
 
   final Transaction transaction; // The transaction to be edited
 
@@ -284,11 +290,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     return (null, null);
   }
 
-  /// Whether [choice] under the main named [main] is the chosen category: by
-  /// id, or by the names when either side has no id.
-  bool _isChosen(String? main, (String, String?) choice) {
-    if (choice.$2 != null && _selectedCategoryId != null) return choice.$2 == _selectedCategoryId;
-    return main == _selectedMainCategory && choice.$1 == _selectedSubCategory;
+  /// The chosen category, with what it is shown with; null until a sub is
+  /// chosen.
+  CategoryPick? _chosenCategory() {
+    final main = _selectedMainCategory;
+    final sub = _selectedSubCategory;
+    if (main == null || sub == null) return null;
+    final (mainMy, subMy) = _chosenNamesMy();
+    final listed = _categories.firstWhereOrNull((c) => c.subById(_selectedCategoryId) != null) ??
+        _categories.firstWhereOrNull((c) => c.mainCategory == main);
+    return CategoryPick(main: main, sub: sub, id: _selectedCategoryId, mainMy: mainMy, subMy: subMy, icon: listed?.icon);
   }
 
   // Function to show the date picker dialog
@@ -420,148 +431,57 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     }
   }
 
-  void _openCategorySheet({String? initialMain}) {
-    final localizations = AppLocalizations.of(context);
-    String? viewingMain = initialMain;
-    showAppBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final scheme = Theme.of(context).colorScheme;
-            final currentMainData =
-                viewingMain == null ? null : _categories.firstWhereOrNull((c) => c.mainCategory == viewingMain);
-            return SizedBox(
-              height: MediaQuery.of(context).size.height * 0.7,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (viewingMain == null) ...[
-                    Text(localizations.pickCategoryTitle, style: Theme.of(context).textTheme.titleLarge),
-                    SizedBox(height: 4),
-                    Text(
-                      localizations.thenChooseSubCategoryHint,
-                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-                    ),
-                  ] else ...[
-                    Row(
-                      children: [
-                        Tooltip(
-                          message: localizations.goBack,
-                          child: InkWell(
-                            onTap: () => setSheetState(() => viewingMain = null),
-                            borderRadius: BorderRadius.circular(18),
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(color: AppTheme.trackFor(context), shape: BoxShape.circle),
-                              child: Icon(Icons.arrow_back_rounded, size: 20),
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                categoryLabel(context, viewingMain!, currentMainData?.nameMy),
-                                style: Theme.of(context).textTheme.titleMedium,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                localizations.chooseSubCategoryTitle,
-                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  SizedBox(height: 14),
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardTheme.color,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: viewingMain == null
-                          ? (_categories.isEmpty
-                              ? Center(
-                                  child: _isLoadingCategories
-                                      ? CircularProgressIndicator()
-                                      : Text(localizations.noCategoriesLabel, style: TextStyle(color: scheme.onSurfaceVariant)),
-                                )
-                              : ListView.separated(
-                                  itemCount: _categories.length,
-                                  separatorBuilder: (_, __) => Divider(height: 1, indent: 66),
-                                  itemBuilder: (context, index) {
-                                    final cat = _categories[index];
-                                    return ListTile(
-                                      leading: Container(
-                                        width: 36,
-                                        height: 36,
-                                        decoration: BoxDecoration(
-                                          color: scheme.secondaryContainer,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(iconForCategory(cat.icon, cat.mainCategory), size: 20, color: scheme.primary),
-                                      ),
-                                      title: Text(
-                                        categoryLabel(context, cat.mainCategory, cat.nameMy),
-                                        style: TextStyle(fontWeight: FontWeight.w600),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      subtitle: Text(
-                                        '${cat.subCategories.length} ${localizations.subCategoriesCountLabel}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
-                                      onTap: () => setSheetState(() => viewingMain = cat.mainCategory),
-                                    );
-                                  },
-                                ))
-                          : ListView.separated(
-                              itemCount: currentMainData == null ? 0 : currentMainData.subChoices.length,
-                              separatorBuilder: (_, __) => Divider(height: 1, indent: 16),
-                              itemBuilder: (context, index) {
-                                final choice = currentMainData!.subChoices[index];
-                                final sub = choice.$1;
-                                final isSelected = _isChosen(viewingMain, choice);
-                                return ListTile(
-                                  title: Text(
-                                    categoryLabel(context, sub,
-                                        currentMainData.subs.firstWhereOrNull((s) => s.name == sub)?.nameMy),
-                                    style: TextStyle(fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  trailing: isSelected ? Icon(Icons.check_circle_rounded, color: scheme.primary) : null,
-                                  onTap: () {
-                                    setState(() {
-                                      _selectedMainCategory = viewingMain;
-                                      _selectedSubCategory = sub;
-                                      _selectedCategoryId = choice.$2;
-                                    });
-                                    Navigator.pop(sheetContext);
-                                  },
-                                );
-                              },
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+  /// Whether the server would split it: not a bill paid from a member's own
+  /// account (that payment belongs to the whole of it). The caller sees to it
+  /// that the entry may be changed.
+  bool get _canSplit => widget.transaction.paidByMoveId == null && widget.transaction.paidFromAccountId == null;
+
+  /// Divides the entry as it is stored over several categories.
+  Future<void> _split() async {
+    if (isSaving) return;
+    if (_hasChanges) {
+      _showError(AppLocalizations.of(context).splitSaveFirst);
+      return;
+    }
+    final t = widget.transaction;
+    final category = _chosenCategory();
+    final result = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SplitEntryScreen(
+          transactionId: t.id,
+          start: EntryStart(
+            type: t.type,
+            date: t.date,
+            currency: t.currency,
+            // The parts are sent with their ids: one without is chosen again.
+            category: category?.id == null ? null : category,
+            note: t.description?.trim() ?? '',
+          ),
+          total: (t.amount * 100).round(),
+          book: _inFamilyBook(listen: false) ? BookMode.family : BookMode.personal,
+        ),
+      ),
     );
+    if (result == null) return;
+    // After a try without an answer it may be split already, and what this form
+    // shows may be the first part's by now.
+    closeForm(result == maybeStoredResult ? EditTransactionScreen.changedResult : result);
+  }
+
+  Future<void> _openCategorySheet() async {
+    final pick = await showCategorySheet(
+      context,
+      categories: _categories,
+      loading: _isLoadingCategories,
+      chosen: _chosenCategory(),
+    );
+    if (pick == null || !mounted) return;
+    setState(() {
+      _selectedMainCategory = pick.main;
+      _selectedSubCategory = pick.sub;
+      _selectedCategoryId = pick.id;
+    });
   }
 
   /// The repeat this entry belongs to, once it is read: its schedule goes on
@@ -585,6 +505,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
     final repeat = _repeat ?? await _loadRepeat();
     if (repeat == null || !mounted || isSaving) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RepeatScreen(repeat: repeat)));
+    // It may have been changed or stopped there.
+    if (mounted && await _loadRepeat(quiet: true) == null && mounted) setState(() => _repeat = null);
   }
 
   /// Whether the entry is the family book's.
@@ -752,15 +674,17 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                 _entryInfo(localizations, scheme, addedBy: addedBy, lockReason: lockReason),
 
               // Type segmented control
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(color: AppTheme.trackFor(context), borderRadius: BorderRadius.circular(12)),
-                child: Row(
-                  children: [
-                    Expanded(child: _typeSegment(localizations.outflow, TransactionType.outflow)),
-                    Expanded(child: _typeSegment(localizations.inflow, TransactionType.inflow)),
-                  ],
-                ),
+              EntryTypeToggle(
+                selected: _selectedType,
+                onChanged: (type) {
+                  setState(() {
+                    _selectedType = type;
+                    _selectedMainCategory = null;
+                    _selectedSubCategory = null;
+                    _selectedCategoryId = null;
+                  });
+                  _loadCategories();
+                },
               ),
 
               // Amount display
@@ -911,6 +835,41 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                         onChanged: (picked) => setState(() => _forWhom = picked),
                       ),
                     ],
+                    if (canChange && _canSplit) ...[
+                      Divider(height: 1, indent: 52),
+                      InkWell(
+                        key: EditTransactionScreen.splitKey,
+                        onTap: _split,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            children: [
+                              Icon(Icons.call_split_rounded, color: scheme.onSurface),
+                              SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      localizations.split,
+                                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                                    ),
+                                    SizedBox(height: 2),
+                                    Text(
+                                      localizations.splitHint,
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.chevron_right_rounded, color: AppTheme.hintFor(context)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                     Divider(height: 1, indent: 52),
                     InkWell(
                       onTap: () {
@@ -1016,41 +975,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
           ),
         ),
       ),
-      ),
-    );
-  }
-
-  Widget _typeSegment(String label, TransactionType type) {
-    final selected = _selectedType == type;
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: () {
-        if (_selectedType != type) {
-          setState(() {
-            _selectedType = type;
-            _selectedMainCategory = null;
-            _selectedSubCategory = null;
-            _selectedCategoryId = null;
-          });
-          _loadCategories();
-        }
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? Theme.of(context).cardTheme.color : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: selected ? [BoxShadow(color: const Color(0x14101815), blurRadius: 2)] : null,
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-          ),
-        ),
       ),
     );
   }
@@ -1224,9 +1148,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> with Save
                       key: const ValueKey('family-deleted-note'),
                       style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
                 ],
-                if (widget.transaction.repeatId != null) ...[
+                // Nothing to say about one that was stopped or has ended.
+                if (widget.transaction.repeatId != null && (_repeat?.isActive ?? true)) ...[
                   SizedBox(height: 8),
-                  Text(localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
+                  Text(_repeat == null ? localizations.repeatStaysAsItIs : localizations.repeatKeepsGoing, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.5)),
                 ],
                 SizedBox(height: 18),
                 SizedBox(

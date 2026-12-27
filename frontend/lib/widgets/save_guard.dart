@@ -5,23 +5,96 @@ import 'package:flutter/material.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 
+/// What a form answers that was left after a try to save it got no answer, or
+/// after the server said that an earlier one was stored: nothing was saved as
+/// far as the person knows, but whoever opened it must read its figures again.
+const String maybeStoredResult = 'maybe_stored';
+
+/// A save key, and what was sent with it without getting an answer. The server
+/// stores what the first try to arrive holds, and nothing else with this key.
+class SaveTries {
+  /// [before]: the tries that these follow, with another key.
+  SaveTries([this._before]);
+
+  final SaveTries? _before;
+
+  /// Random, sent with every try, so that the server stores it once however
+  /// often it is sent. Never written to a log or stored on the device.
+  final String key = newSaveKey();
+
+  final Set<String> _unanswered = {};
+  bool _hadRows = false;
+
+  /// Remembers a try without an answer by what the person [typed] for it. An
+  /// account is not part of that: the app may have chosen it. [rows]: it was
+  /// several entries, or the parts of one.
+  void unanswered(String typed, {bool rows = false}) {
+    _unanswered.add(typed);
+    if (!rows) return;
+    for (SaveTries? tries = this; tries != null; tries = tries._before) {
+      tries._hadRows = true;
+    }
+  }
+
+  /// Whether several entries, or the parts of one, were sent without an
+  /// answer, with this key or one that followed it.
+  bool get hadRows => _hadRows;
+
+  /// Whether nothing but [typed] was ever sent with this key, so that a stored
+  /// try is this one, whichever account it names.
+  bool wereAll(String typed) => _unanswered.length == 1 && _unanswered.contains(typed);
+}
+
 /// One save at a time for a form (a screen or the body of a sheet). The form
 /// sends through [guardSave], wraps itself in a [FormGuard] with [isSaving],
 /// and closes with [closeForm].
 mixin SaveGuard<T extends StatefulWidget> on State<T> {
   bool _saving = false;
   bool _closed = false;
-  String _saveKey = _newSaveKey();
+  bool _maybeStored = false;
+  SaveTries _tries = SaveTries();
 
-  /// This form's own random key, sent with every try to save what is in it, so
-  /// that the server stores it once however often it is sent. Never written to
-  /// a log or stored on the device.
-  String get saveKey => _saveKey;
+  /// The tries to save what is in this form, with its own [saveKey].
+  SaveTries get tries => _tries;
+  String get saveKey => _tries.key;
 
   /// What the form holds from here on is another thing to save: call it when
   /// new content comes in (another photo), or after a save that worked when the
   /// form stays open.
-  void renewSaveKey() => _saveKey = _newSaveKey();
+  void renewSaveKey() => _tries = SaveTries(_tries);
+
+  /// Goes on with the key of the form that this one was opened from, with what
+  /// was in it: a try from there that may have been stored is not stored again.
+  void useTries(SaveTries tries) => _tries = tries;
+
+  /// A try may have been stored (or was), and the form goes on: from here on it
+  /// answers [maybeStoredResult] when it is left. Give [leaveResult] to its
+  /// [FormGuard].
+  void noteMaybeStored() => setState(() => _maybeStored = true);
+
+  bool get mayBeStored => _maybeStored;
+  Object? get leaveResult => _maybeStored ? maybeStoredResult : null;
+
+  /// For a form that stays open with what is in it although the server says
+  /// that an earlier try was stored: the next try is a save of its own (a new
+  /// key), and [text] says plainly how things are.
+  Future<void> stayUnsaved(String text) {
+    renewSaveKey();
+    noteMaybeStored();
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(AppLocalizations.of(context).notSavedYet, style: const TextStyle(fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(child: Text(text)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(MaterialLocalizations.of(dialogContext).okButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// A save is running (or it ended and the form is closing).
   bool get isSaving => _saving;
@@ -72,8 +145,9 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   }
 }
 
-/// 24 characters of A-Z a-z 0-9 - _ from the system's secure random source.
-String _newSaveKey() {
+/// A fresh key for one thing to save: 24 characters of A-Z a-z 0-9 - _ from
+/// the system's secure random source.
+String newSaveKey() {
   final random = Random.secure();
   return base64UrlEncode([for (var i = 0; i < 18; i++) random.nextInt(256)]);
 }
@@ -100,10 +174,13 @@ bool closeRoute(ModalRoute<Object?>? route, [Object? result]) {
 /// A form in a bottom sheet also stays where it is while [saving]: the sheet
 /// can't be dragged away, by its handle either, so a refusal is always seen.
 class FormGuard extends StatelessWidget {
-  const FormGuard({super.key, required this.saving, this.hasChanges = false, required this.child});
+  const FormGuard({super.key, required this.saving, this.hasChanges = false, this.leaveResult, required this.child});
 
   final bool saving;
   final bool hasChanges;
+
+  /// What the form answers when it is left unsaved (see [SaveGuard.leaveResult]).
+  final Object? leaveResult;
   final Widget child;
 
   @override
@@ -113,11 +190,14 @@ class FormGuard extends StatelessWidget {
       child: ExcludeFocus(excluding: saving, child: child),
     );
     return PopScope<Object?>(
-      canPop: !saving && !hasChanges,
+      canPop: !saving && !hasChanges && leaveResult == null,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop || saving) return;
         final navigator = Navigator.of(context);
-        if (await confirmDiscardChanges(context) && context.mounted) navigator.pop();
+        // Nothing to discard: it only held on to give its answer.
+        final asks = hasChanges || leaveResult == null;
+        if (asks && !await confirmDiscardChanges(context)) return;
+        if (context.mounted) navigator.pop(leaveResult);
       },
       child: ModalRoute.of(context) is PopupRoute ? _TouchShield(on: saving, child: body) : body,
     );

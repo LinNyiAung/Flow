@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 from contextlib import aclosing
-from datetime import datetime, timedelta, tzinfo, UTC
+from datetime import datetime, time, timedelta, tzinfo, UTC
 from typing import Awaitable, Callable, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request, status, Depends, Query, Path
@@ -47,6 +47,7 @@ from sql.categories import get_categories_doc, load_index as load_category_index
 from sql import books as books_db
 from sql import devices as devices_db
 from sql import users as users_db
+from sql.db import transaction as db_transaction
 from sql import notification_prefs as prefs_db
 from sql import notifications as notifications_db
 from sql import chat as chat_db
@@ -1328,6 +1329,16 @@ async def delete_fcm_token(payload: FcmTokenRemove, current_user: dict = Depends
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to remove FCM token")
 
 
+def _preferences_response(prefs_doc: dict, user: dict) -> NotificationPreferencesResponse:
+    at = user.get("daily_reminder_time")
+    return NotificationPreferencesResponse(
+        user_id=prefs_doc["user_id"],
+        preferences=NotificationPreferences(**prefs_doc["preferences"]),
+        updated_at=prefs_doc["updated_at"],
+        daily_reminder_time=at.strftime("%H:%M") if at is not None else None
+    )
+
+
 @app.get("/api/notifications/preferences", response_model=NotificationPreferencesResponse)
 async def get_notification_preferences(current_user: dict = Depends(get_current_user)):
     """Get user's notification preferences"""
@@ -1336,11 +1347,7 @@ async def get_notification_preferences(current_user: dict = Depends(get_current_
             current_user["_id"], NotificationPreferences().dict(), datetime.now(UTC)
         )
 
-        return NotificationPreferencesResponse(
-            user_id=prefs_doc["user_id"],
-            preferences=NotificationPreferences(**prefs_doc["preferences"]),
-            updated_at=prefs_doc["updated_at"]
-        )
+        return _preferences_response(prefs_doc, current_user)
     except Exception as e:
         print(f"Error getting notification preferences: {str(e)}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to get notification preferences")
@@ -1351,19 +1358,20 @@ async def update_notification_preferences(
     update_data: NotificationPreferencesUpdate,
     current_user: dict = Depends(get_current_user)
 ):
-    """Update user's notification preferences"""
+    """Update user's notification preferences, and the time of their daily reminder when it is sent (null: off)"""
     try:
-        # One atomic upsert: the changes are merged into the stored map in the database,
-        # so two quick toggles can't overwrite each other.
-        updated_doc = await prefs_db.merge(
-            current_user["_id"], NotificationPreferences().dict(), dict(update_data.preferences), datetime.now(UTC)
-        )
+        now = datetime.now(UTC)
+        async with db_transaction():  # both or neither
+            # One atomic upsert: the changes are merged into the stored map in the database,
+            # so two quick toggles can't overwrite each other.
+            updated_doc = await prefs_db.merge(
+                current_user["_id"], NotificationPreferences().dict(), dict(update_data.preferences), now
+            )
+            if "daily_reminder_time" in update_data.model_fields_set:
+                at = update_data.daily_reminder_time
+                await users_db.set_daily_reminder(current_user["_id"], time.fromisoformat(at) if at else None, now)
 
-        return NotificationPreferencesResponse(
-            user_id=updated_doc["user_id"],
-            preferences=NotificationPreferences(**updated_doc["preferences"]),
-            updated_at=updated_doc["updated_at"]
-        )
+        return _preferences_response(updated_doc, await users_db.get_user(current_user["_id"]) or current_user)
     except Exception as e:
         print(f"Error updating notification preferences: {str(e)}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update notification preferences")
@@ -1371,14 +1379,17 @@ async def update_notification_preferences(
 
 @app.post("/api/notifications/preferences/reset")
 async def reset_notification_preferences(current_user: dict = Depends(get_current_user)):
-    """Reset notification preferences to default (all enabled)"""
+    """Reset notification preferences to default (all enabled, and no daily reminder)"""
     try:
         now = datetime.now(UTC)
         default_prefs = NotificationPreferences()
 
-        await prefs_db.reset(current_user["_id"], default_prefs.dict(), now)
+        async with db_transaction():
+            await prefs_db.reset(current_user["_id"], default_prefs.dict(), now)
+            await users_db.set_daily_reminder(current_user["_id"], None, now)
 
-        return {"message": "Notification preferences reset to default", "preferences": default_prefs.dict()}
+        return {"message": "Notification preferences reset to default", "preferences": default_prefs.dict(),
+                "daily_reminder_time": None}
     except Exception as e:
         print(f"Error resetting notification preferences: {str(e)}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to reset notification preferences")

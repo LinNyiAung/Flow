@@ -25,18 +25,33 @@ class AmountInput {
   const AmountInput.error(AmountInputError this.error) : value = null;
 }
 
-final RegExp _plainAmount = RegExp(r'^\d+(\.\d{1,2})?$');
+final RegExp _plainAmount = RegExp(r'^\d+(\.\d+)?$');
 final RegExp _decimalComma = RegExp(r'^(\d+),(\d{1,2})$');
-final RegExp _groupedAmount = RegExp(r'^\d{1,3}(,\d{3})+(\.\d{1,2})?$');
+final RegExp _groupedAmount = RegExp(r'^\d{1,3}(,\d{3})+(\.\d+)?$');
 
-/// Parses a user-entered amount (> 0, at most two decimals).
+/// Takes Myanmar digits as the digits they are, and leaves everything else as
+/// it was typed: a sign that was dropped would make another amount of it, so
+/// [parseAmountInput] refuses it instead.
+class AmountDigitsFormatter extends TextInputFormatter {
+  const AmountDigitsFormatter();
+
+  static final RegExp _myanmarDigit = RegExp('[\u1040-\u1049]');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) => newValue.copyWith(
+        // One character for one, so the cursor stays where it is.
+        text: newValue.text.replaceAllMapped(_myanmarDigit, (m) => '${m[0]!.codeUnitAt(0) - 0x1040}'),
+      );
+}
+
+/// Parses a user-entered amount (> 0, at most [decimals] after the dot).
 ///
 /// * A single comma followed by exactly 1–2 digits, with no dot, is a
 ///   decimal separator: "12,50" → 12.5, "12,5" → 12.5.
 /// * Otherwise commas must be valid thousands grouping: "1,500" → 1500,
 ///   "1,500.50" → 1500.5.
 /// * Anything else with commas ("1,5000", "1,50.5") is [AmountInputError.ambiguous].
-AmountInput parseAmountInput(String input) {
+AmountInput parseAmountInput(String input, {int decimals = 2}) {
   final text = input.trim();
   String normalized;
   if (_plainAmount.hasMatch(text)) {
@@ -50,6 +65,8 @@ AmountInput parseAmountInput(String input) {
         ? AmountInputError.ambiguous
         : AmountInputError.invalid);
   }
+  final dot = normalized.indexOf('.');
+  if (dot >= 0 && normalized.length - dot - 1 > decimals) return const AmountInput.error(AmountInputError.invalid);
   final value = double.tryParse(normalized);
   if (value == null) return const AmountInput.error(AmountInputError.invalid);
   if (value <= 0) return const AmountInput.error(AmountInputError.notPositive);
@@ -135,7 +152,7 @@ class _AmountEntryDialogState extends State<_AmountEntryDialog> {
         controller: _controller,
         autofocus: true,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+        inputFormatters: const [AmountDigitsFormatter()],
         decoration: InputDecoration(
           prefixText: '${widget.currency.symbol} ',
           errorText: _errorText,

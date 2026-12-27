@@ -8,6 +8,7 @@ import 'package:frontend/models/transaction.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/auth_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
+import 'package:frontend/screens/repeats/repeat_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -141,13 +142,74 @@ void main() {
       expect(find.byType(Switch), findsNothing);
     });
 
-    testWidgets('the delete sheet of a repeat entry says the repeat keeps going', (tester) async {
+    for (final (status, goesOn) in [('active', true), ('stopped', false), ('ended', false)]) {
+      testWidgets('the delete sheet of an entry whose repeat is $status', (tester) async {
+        ApiService.httpClientOverride = MockClient((request) async => request.url.path == '/api/repeats/r1'
+            ? http.Response(
+                jsonEncode({
+                  'id': 'r1',
+                  'book_id': 'u1',
+                  'type': 'outflow',
+                  'main_category': 'Housing',
+                  'sub_category': 'Rent',
+                  'amount': 300,
+                  'currency': 'usd',
+                  'schedule': {'frequency': 'monthly', 'day_of_month': 1},
+                  'status': status,
+                }),
+                200)
+            : http.Response('[]', 200));
+        addTearDown(() => ApiService.httpClientOverride = null);
+        await _openEdit(tester, _entry(repeatId: 'r1'));
+        await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+        await tester.pumpAndSettle();
+        // The spec's wording.
+        expect(find.text('The repeat keeps going. You can stop it in Repeats.'), goesOn ? findsOneWidget : findsNothing);
+        expect(find.text(en.repeatStaysAsItIs), findsNothing);
+      });
+    }
+
+    testWidgets('a repeat that was stopped from the entry is not said to keep going', (tester) async {
+      var status = 'active';
+      ApiService.httpClientOverride = MockClient((request) async => request.url.path == '/api/repeats/r1'
+          ? http.Response(
+              jsonEncode({
+                'id': 'r1',
+                'book_id': 'u1',
+                'type': 'outflow',
+                'main_category': 'Housing',
+                'sub_category': 'Rent',
+                'amount': 300,
+                'currency': 'usd',
+                'schedule': {'frequency': 'monthly', 'day_of_month': 1},
+                'status': status,
+              }),
+              200)
+          : http.Response('[]', 200));
+      addTearDown(() => ApiService.httpClientOverride = null);
+      await _openEdit(tester, _entry(repeatId: 'r1'));
+      await tester.ensureVisible(find.byKey(const ValueKey('entry-part-of-repeat')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('entry-part-of-repeat')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RepeatScreen), findsOneWidget);
+      status = 'stopped';
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text(en.deleteConfirmMessage), findsOneWidget);
+      expect(find.text(en.repeatKeepsGoing), findsNothing);
+    });
+
+    testWidgets('the delete sheet says what is true either way when the repeat could not be read', (tester) async {
+      ApiService.httpClientOverride = MockClient((_) async => http.Response('{"detail": "down"}', 500));
+      addTearDown(() => ApiService.httpClientOverride = null);
       await _openEdit(tester, _entry(repeatId: 'r1'));
       await tester.tap(find.byIcon(Icons.delete_outline_rounded));
       await tester.pumpAndSettle();
-      expect(find.text(en.repeatKeepsGoing), findsOneWidget);
-      // The spec's wording.
-      expect(find.text('The repeat keeps going. You can stop it in Repeats.'), findsOneWidget);
+      expect(find.text(en.repeatKeepsGoing), findsNothing);
+      expect(find.text(en.repeatStaysAsItIs), findsOneWidget);
     });
 
     testWidgets('the delete sheet of a plain entry does not', (tester) async {

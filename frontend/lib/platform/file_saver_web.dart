@@ -4,19 +4,19 @@ import 'dart:js_interop';
 import 'package:frontend/services/api_service.dart';
 import 'package:web/web.dart' as web;
 
-/// Starts a browser download of [pdf]. There is no file path on the web, so
+/// Starts a browser download of [report]. There is no file path on the web, so
 /// this returns null.
-Future<String?> saveReportPdf(ReportPdf pdf) async {
+Future<String?> saveReportFile(ReportFile report) async {
   final blob = web.Blob(
-    [pdf.bytes.toJS].toJS,
-    web.BlobPropertyBag(type: 'application/pdf'),
+    [report.bytes.toJS].toJS,
+    web.BlobPropertyBag(type: report.mimeType),
   );
   final url = web.URL.createObjectURL(blob);
   web.HTMLAnchorElement? anchor;
   try {
     anchor = web.document.createElement('a') as web.HTMLAnchorElement
       ..href = url
-      ..download = pdf.filename
+      ..download = report.filename
       ..style.display = 'none';
     // Older Firefox/Safari only honour click() on an anchor in the document.
     web.document.body!.append(anchor);

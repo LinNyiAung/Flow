@@ -162,6 +162,7 @@ def build_user_response(user: dict) -> UserResponse:
         is_verified=bool(user.get("is_verified", False)),
         has_claimed_free_trial=bool(user.get("has_claimed_free_trial", False)),
         language=user.get("language"),
+        welcome_done=user.get("welcome_done_at") is not None,
     )
 
 
@@ -546,6 +547,15 @@ async def renew_session(current_user: dict = Depends(get_current_user)):
 async def get_current_user_info(current_user: dict = Depends(get_current_user)):
     """Get current user info"""
     return build_user_response(current_user)
+
+
+@router.post("/welcome-done", response_model=UserResponse)
+async def mark_welcome_done(current_user: dict = Depends(get_current_user)):
+    """The person has seen (or skipped) the app's welcome guide: it isn't shown to them again. Safe to repeat: the first
+    time stays."""
+    await users_db.update_user(current_user["_id"], users_db.users.c.welcome_done_at.is_(None),
+                               welcome_done_at=datetime.now(UTC))
+    return build_user_response(await users_db.get_user(current_user["_id"]))
 
 
 async def apply_profile_name(user_id: str, raw_name: str) -> str:

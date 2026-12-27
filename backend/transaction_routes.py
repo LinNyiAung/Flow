@@ -8,13 +8,13 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Annotated, Any, Dict, List, Optional, Set, Tuple
 import logging
 
 # Added BackgroundTasks to imports
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status, Depends, Query, Path, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ai_providers import runner as _runner
 from ai_providers.errors import AllProvidersFailed, UnusableAnswer, redact
@@ -30,8 +30,10 @@ from recurring_transaction_service import complete_config, get_recurring_transac
 from recurrence_models import RecurrenceConfig, RecurrencePreviewRequest, TransactionRecurrence
 import budget_alerts
 import currency_list
+import entry_search
+from entry_search import SearchText
 from models import (
-    AddedBy, CurrencyCode, MultipleTransactionExtraction,TextExtractionRequest, TransactionExtraction,
+    AddedBy, CurrencyCode, MultipleTransactionExtraction, PositiveAmount, TextExtractionRequest, TransactionExtraction,
     TransactionCreate, TransactionResponse, TransactionType,
     TransactionUpdate
 )
@@ -121,6 +123,14 @@ def _extraction_currency(value, default: str) -> str:
     return "usd"
 
 
+def _is_zero(amount: Any) -> bool:
+    """True when the model gave the amount 0 itself (not a missing or unreadable one)."""
+    try:
+        return not isinstance(amount, bool) and float(amount) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 async def _build_extraction(
     data: dict, default_currency: str, keep_invalid_amount: bool, *, today: date,
     index: Optional[CategoryIndex] = None, accounts: Optional[List[dict]] = None,
@@ -132,7 +142,8 @@ async def _build_extraction(
     "Other" category), so the result can be sent to create/batch-create as-is.
 
     Amount <= 0 / missing: returns None (caller drops it) unless keep_invalid_amount, in
-    which case amount=0 and confidence=0 are returned with a note in `reasoning`.
+    which case amount=0 and confidence=0 are returned with a note in `reasoning` (a photo the
+    model gave 0 with a reason keeps that reason alone).
     today: the person's today, the date when the model gave none. index: the category list (loaded when not given).
     accounts: the person's usable (not archived) accounts in a personal book, [] when they have none; None in a family
     book, which lists no accounts: the result is then always an entry with no account, even when the model answered
@@ -168,7 +179,10 @@ async def _build_extraction(
             logger.info(f"AI extraction: dropping item without a valid amount: {data.get('amount')!r}")
             return None
         amount, confidence = 0.0, 0.0
-        notes.append("Amount could not be determined; please enter it.")
+        # A photo the model answered 0 for on purpose (a failed payment, no receipt) comes with its reason: the person
+        # must not be asked to enter money that never moved.
+        if allow_move or not _is_zero(data.get("amount")) or not str(data.get("reasoning") or "").strip():
+            notes.append("Amount could not be determined; please enter it.")
     elif flipped:
         notes.append("Amount was negative; using its absolute value.")
 
@@ -261,7 +275,9 @@ def _kind_rule(accounts: Optional[List[dict]], receipt: bool = False) -> str:
         return ("KIND: \"kind\" is always \"entry\", and \"account\" and \"to_account\" are always \"\" (empty).")
     if receipt:
         return ("KIND: \"kind\" is always \"entry\". Put in \"account\" the account the receipt was paid with (a card, "
-                "KBZPay...) as it is named in YOUR ACCOUNTS above, or \"\" when the receipt doesn't say. "
+                "KBZPay...) as it is named in YOUR ACCOUNTS above, or \"\" when the receipt doesn't say. For a payment "
+                "screenshot it is the account of the app or bank the screenshot is from, for money sent and money received "
+                "alike, never the other person's; \"\" when none in YOUR ACCOUNTS is that app's. "
                 "\"to_account\" is always \"\".")
     return ("""KIND AND ACCOUNTS:
    - "kind" is "entry" for money spent or received, and "move" for money the user moved between two of their own
@@ -413,7 +429,8 @@ Respond in JSON format:
 
 def _receipt_prompt(categories_text: str, today: date, default_currency: str,
                     accounts: Optional[List[dict]] = None) -> str:
-    return f"""You are a financial receipt analyzer. Extract the transaction from a photo of a receipt.
+    return f"""You are a financial receipt analyzer. Extract the transaction from a photo of a receipt, or from a screenshot of
+a finished payment or transfer in a payment app.
 
 {categories_text}{_accounts_text(accounts)}
 
@@ -422,15 +439,31 @@ RULES:
 2. Select the most appropriate category from the list above, from the merchant and the items.
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
    handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. If the photo
-   isn't a receipt, or the total can't be read, set "amount": 0 and "confidence": 0.
+   isn't a receipt or a finished payment, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
+   "reasoning".
 4. {_amount_rules()}
 5. {_date_rules(today)} Use the date printed on the receipt when there is one.
 6. Put the merchant name and a brief description in "description".
 7. {_currency_rules(default_currency)} Clues: Myanmar text or Ks prices suggest "mmk", Thai text suggests "thb".
 8. Give a confidence score (0.0-1.0) for how clearly you could read the total, the date and the merchant.
 9. In "reasoning", say what you saw on the receipt.
-10. {_ground_rule("receipt")}
+10. {_ground_rule("receipt or screenshot")}
 11. {_kind_rule(accounts, receipt=True)}
+12. PAYMENT SCREENSHOTS: a screen of KBZPay, WavePay (Wave Money), AYA Pay, CB Pay, UAB Pay or a bank's app, in English or
+   Myanmar, that shows one finished payment or transfer. For these:
+   - Money the user sent or paid is "outflow"; money the user received is "inflow". A minus or a plus before the amount
+     shows which; give the amount itself as a plain positive number.
+   - The amount is what left or reached the user's account: for money sent, the total with the fee ("Fee", "Charges",
+     "ဝန်ဆောင်ခ") when it is shown; for money received, what was received. It is never the balance ("Balance",
+     "လက်ကျန်ငွေ"). What rule 3 says about "Paid" is for receipts: in an app it is the payment itself.
+   - The date is the transaction's own date, never the clock at the top of the phone's screen.
+   - In "description", put the name of the other person or shop, and the note ("Note", "Remark", "မှတ်ချက်") when there
+     is one. Never put a phone number, an account number or a transaction id there or in "reasoning".
+   - Choose the category from the note and the shop; when they don't say what it was for, the closest "Other" one, with
+     a lower confidence.
+   - Only a finished payment has an amount. For one that failed ("မအောင်မြင်ပါ"), is pending, was cancelled or is only
+     requested, for the screen before paying, a balance screen or a list of past payments, set "amount": 0 and
+     "confidence": 0, and say which it is in "reasoning".
 
 Respond in JSON format:
 {{
@@ -876,10 +909,13 @@ async def get_transactions(
     end_date: Optional[WallClock] = None,
     currency: Optional[CurrencyCode] = None,
     repeat_id: Optional[str] = None,
+    search: Annotated[Optional[SearchText], Query()] = None,
 ):
     """Get user transactions with filters. start_date / end_date are local date-times or dates, compared directly with
     the transactions' dates (an offset sent with them is dropped, not applied). repeat_id: only that repeat's entries
-    (its first entry and the copies it made)."""
+    (its first entry and the copies it made). search: only the entries with this text in their description, category
+    (English or Myanmar) or, in a personal book, account name, or of this amount; blank is no search."""
+    wanted = entry_search.clean(search)
     if end_date:
         # Date-only semantics when the client sent a date or exactly midnight (e.g. "2025-01-31"): that whole day is
         # included. Precise timestamps are respected as-is.
@@ -897,6 +933,10 @@ async def get_transactions(
         limit=limit,
         hide_payment_legs=book.is_family,  # the family's list shows the bill, not the payment's leg into the wallet
         repeat_id=repeat_id,
+        search=wanted,
+        search_amount=entry_search.amount_in(wanted) if wanted else None,
+        # Never in a family book: finding a bill by an account's name would tell which account a member paid it from.
+        search_accounts=not book.is_family,
     )
 
     return _transaction_responses(transactions, await _entry_people(book, transactions))
@@ -1082,6 +1122,116 @@ async def update_transaction(
     background_tasks.add_task(budget_alerts.check_currencies, book.id, (new_currency, transaction.get("currency", "usd")))
 
     return await _respond(book, updated_transaction)
+
+
+MIN_PARTS, MAX_PARTS = 2, 10
+
+
+class SplitPart(BaseModel):
+    amount: PositiveAmount
+    category_id: str
+    description: Optional[str] = None
+
+
+class SplitBody(BaseModel):
+    """What an entry is split into. The date, account, currency, type and who it was for stay the entry's."""
+    parts: List[SplitPart] = Field(min_length=MIN_PARTS, max_length=MAX_PARTS)
+
+
+class SplitDone(BaseModel):
+    transactions: List[TransactionResponse]  # in the order of the parts; the first is the entry itself
+
+
+@router.post("/{transaction_id}/split", response_model=SplitDone)
+async def split_transaction(
+    split: SplitBody,
+    background_tasks: BackgroundTasks,
+    transaction_id: str = Path(...),
+    book: Book = Depends(get_book),
+    once: SaveOnce = Depends(save_once)
+):
+    """Split an entry into parts that add up to it exactly, in one write: the entry becomes the first part (it keeps its
+    id and its repeat), the others are added beside it as entries of their own. No figure changes: the parts are on the
+    entry's account and date, of its type, and belong to whoever added it. Afterwards nothing links them."""
+    async def stored(ids: dict) -> Optional[SplitDone]:
+        """All the parts, or None when one of them is gone."""
+        entries = [await transactions_db.get_transaction(i, book.id) for i in ids["entries"]]
+        if None in entries:
+            return None
+        people = await _entry_people(book, entries)
+        return SplitDone(transactions=[_transaction_response(t, people) for t in entries])
+
+    async def write() -> SplitDone:
+        ids = await _split_transaction(transaction_id, split.parts, background_tasks, book, once)
+        done = await stored({"entries": ids})
+        if done is None:  # deleted since the write
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+        return done
+
+    return await once.answer(split, book.id, write, stored)
+
+
+async def _split_transaction(transaction_id: str, parts: List[SplitPart], background_tasks: BackgroundTasks, book: Book,
+                             once: SaveOnce) -> List[str]:
+    """Do the split; the parts' ids, in order."""
+    require_writable(book)
+    transaction = await transactions_db.get_transaction(transaction_id, book.id)
+    if not transaction:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    await require_change_entry(book, transaction)
+    # A move is a pair of entries of one amount, and so is a bill with the payment from its payer's own account.
+    if transaction.get("move_id") or transaction.get("paid_by_move_id"):
+        refuse(book.person, 422, "split_not_possible")
+    amounts = [to_cents(part.amount) for part in parts]
+    if min(amounts) <= 0 or sum(amounts) != to_cents(transaction["amount"]):  # as stored, a part can round to nothing
+        refuse(book.person, 422, "split_total")
+    index = await load_index()
+    # The category the entry already has may stay, though it is hidden by now (as in an edit).
+    categories = [pick_category(index, transaction["type"], part.category_id, None, None,
+                                keep={transaction["category_id"]}) for part in parts]
+    notes = [part.description if (part.description or "").strip() else None for part in parts]
+    # What a repeat made keeps the ":" in the ids of its parts too: nobody added them (transactions_db.added_since).
+    mark = ":part" if ":" in transaction_id else ""
+    ids = [transaction_id] + [f"{uuid.uuid4()}{mark}" for _ in parts[1:]]
+
+    async with get_book_money_lock(book.id, once.claim(entries=ids)):
+        # The checks above ran before the lock: an entry whose money changed while this waited is left as it is.
+        fresh = await transactions_db.get_transaction(transaction_id, book.id)
+        if fresh is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+        if any(fresh[k] != transaction[k] for k in ("amount", "currency", "type", "account_id", "paid_by_move_id")):
+            refuse(book.person, 409, "entry_changed")
+        # The book's total stays, so what goals hold is still covered, and the account is the one the money is on
+        # already (archived or not): there is nothing more to check here than in an edit that changes neither.
+        for_whom = (await families_db.beneficiaries_for([transaction_id])).get(transaction_id, [])
+        now = datetime.now(UTC)
+        await transactions_db.update_transaction(transaction_id, book.id, {
+            "amount": amounts[0], "category_id": categories[0].id, "description": notes[0], "updated_at": now})
+        await transactions_db.insert_many([{
+            "_id": part_id,
+            "book_id": book.id,
+            "account_id": fresh["account_id"],
+            "type": fresh["type"],
+            **category_fields(index, category),
+            "date": fresh["date"],
+            "description": note,
+            "amount": amount,
+            "currency": fresh["currency"],
+            # Added when the entry was: a split adds nothing (the daily reminder still asks). A microsecond apart, so
+            # the list, newest first, has them in the order they were sent.
+            "created_at": fresh["created_at"] - timedelta(microseconds=n),
+            "updated_at": now,
+            "repeat_id": None,  # the repeat goes on from the entry itself; its copies are not split
+            "added_by_member_id": fresh.get("added_by_member_id"),
+        } for n, (part_id, amount, category, note) in enumerate(zip(ids, amounts, categories, notes)) if n > 0])
+        if for_whom:
+            for part_id in ids[1:]:
+                await families_db.set_beneficiaries(part_id, for_whom)
+        await books_db.mark_ai_data_stale(book.id)
+
+    # A part in another category can fill that category's budget.
+    background_tasks.add_task(_isolated, budget_alerts.check_book, book.id, fresh["currency"])
+    return ids
 
 
 @router.delete("/{transaction_id}")
@@ -1415,7 +1565,8 @@ async def _batch_create(batch: BatchCreate, background_tasks: BackgroundTasks, b
     repeats = []  # (entry, the repeat it starts)
 
     # 1. Prepare all documents in memory (Fast)
-    for transaction_data, item_for_whom, category, account_id in zip(transactions_data, for_whom, categories, accounts):
+    for n, (transaction_data, item_for_whom, category, account_id) in enumerate(
+            zip(transactions_data, for_whom, categories, accounts)):
         transaction_id = str(uuid.uuid4())
         if item_for_whom:
             tags.append((transaction_id, item_for_whom))
@@ -1431,7 +1582,9 @@ async def _batch_create(batch: BatchCreate, background_tasks: BackgroundTasks, b
             "description": transaction_data.description,
             "amount": transaction_data.amount,
             "currency": transaction_data.currency,
-            "created_at": now,
+            # A millisecond apart, so the list, newest first, has them in the order they were sent; the parts of one
+            # that is split later (a microsecond apart) stay beside it.
+            "created_at": now - timedelta(milliseconds=n),
             "updated_at": now,
             "repeat_id": None,  # every row of the batch insert has the same columns; _new_repeat sets it
             **_new_entry_fields(book),
@@ -1579,7 +1732,8 @@ async def _extract_transaction_from_image(image: UploadFile, current_user: dict,
         # 7. Ask the transaction_image provider chain (the resized receipt goes as one JPEG image)
         result = await _run_ai(
             "transaction_image", current_user["_id"],
-            call=_tx_call("transaction_image", system_prompt, "Analyze this receipt and extract transaction details:",
+            call=_tx_call("transaction_image", system_prompt,
+                          "Analyze this receipt or payment screenshot and extract transaction details:",
                           _TX_ITEM_SCHEMA, _IMAGE_MAX_TOKENS, image=jpeg_bytes, image_mime="image/jpeg"),
             parse=_parse_extraction_json,
         )

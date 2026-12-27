@@ -7,6 +7,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/services/notification_event_bus.dart';
 import 'package:frontend/services/pending_fcm_unregister.dart';
 import 'package:frontend/utils/jwt_claims.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/plan_status.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
@@ -286,13 +287,77 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
+  /// People whose welcome guide is known to be done with: it was left here, on
+  /// this phone, whatever an answer from the server still says.
+  final Set<String> _welcomeLeft = {};
+
+  /// Those of them the server has not been told of yet. Kept on the phone, so
+  /// a call that failed is made again at the next sign-in or resume.
+  final Set<String> _welcomeUnsent = {};
+  static const String _welcomeUnsentKey = 'pending_welcome_done';
+  bool _sendingWelcome = false;
+
+  /// Reads who left the guide in an earlier run: before a user is taken in, so
+  /// the guide never shows for a moment.
+  Future<void> _loadWelcomeLeft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ids = prefs.getStringList(_welcomeUnsentKey) ?? const [];
+      _welcomeUnsent.addAll(ids);
+      _welcomeLeft.addAll(ids);
+    } catch (e) {
+      debugPrint('AuthProvider: could not read who left the guide: $e');
+    }
+  }
+
+  Future<void> _storeWelcomeUnsent() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_welcomeUnsentKey, _welcomeUnsent.toList());
+  }
+
+  /// [user] as the server answered it, with the guide done when it was left here.
+  User _withWelcome(User user) =>
+      _welcomeLeft.contains(user.id) && !user.welcomeDone ? user.copyWith(welcomeDone: true) : user;
+
+  /// The welcome guide was finished or skipped: it is gone at once, and the
+  /// server is told now or later. Does nothing when it was done before.
+  void finishWelcome() {
+    final user = _user;
+    if (user == null || user.welcomeDone) return;
+    _welcomeLeft.add(user.id);
+    _welcomeUnsent.add(user.id);
+    _user = _withWelcome(user);
+    notifyListeners();
+    unawaited(sendWelcomeDoneIfPending());
+  }
+
+  /// Tells the server that this person left the guide, if it doesn't know yet.
+  /// Never throws.
+  Future<void> sendWelcomeDoneIfPending() async {
+    final id = _user?.id;
+    if (_sendingWelcome || id == null || !_welcomeUnsent.contains(id)) return;
+    _sendingWelcome = true;
+    try {
+      // First, for an app that is closed before the answer comes.
+      await _storeWelcomeUnsent();
+      if (_user?.id != id) return;
+      await ApiService.markWelcomeDone();
+      _welcomeUnsent.remove(id);
+      await _storeWelcomeUnsent();
+    } catch (e) {
+      debugPrint('AuthProvider: welcome-done failed, will retry: $e');
+    } finally {
+      _sendingWelcome = false;
+    }
+  }
+
   /// Silently re-fetches the user from /api/auth/me and updates state.
   /// Called when a subscription_updated FCM message arrives and (web) when the
   /// browser tab becomes visible again. Does nothing when signed out; never throws.
   Future<void> refreshUserSilently() async {
     if (_user == null) return;
     try {
-      final refreshed = await ApiService.getCurrentUser();
+      final refreshed = _withWelcome(await ApiService.getCurrentUser());
       final previous = _user;
       if (previous == null || refreshed.id != previous.id) return;
       // /api/auth/me carries no trial state: keep what /api/plan told us
@@ -306,6 +371,7 @@ class AuthProvider with ChangeNotifier {
             )
           : refreshed;
       notifyListeners();
+      await sendWelcomeDoneIfPending();
     } catch (e) {
       // Background refresh — don't clear the user or show an error.
       debugPrint('AuthProvider: silent refresh failed: $e');
@@ -357,7 +423,7 @@ class AuthProvider with ChangeNotifier {
     _setLoading(true);
     _setError(null);
     try {
-      _user = await ApiService.updateDefaultCurrency(currency: currency);
+      _user = _withWelcome(await ApiService.updateDefaultCurrency(currency: currency));
       _setLoading(false);
       return true;
     } catch (e) {
@@ -393,8 +459,10 @@ class AuthProvider with ChangeNotifier {
       }
 
       _pendingVerificationEmail = null;
+      await _loadWelcomeLeft();
       _onUserSignedIn(authResponse.user);
-      _user = authResponse.user;
+      _user = _withWelcome(authResponse.user);
+      unawaited(sendWelcomeDoneIfPending());
       unawaited(_registerFcmFor(authResponse.user.id));
       _setLoading(false);
       return true;
@@ -414,8 +482,10 @@ class AuthProvider with ChangeNotifier {
         email: email,
         password: password,
       );
+      await _loadWelcomeLeft();
       _onUserSignedIn(authResponse.user);
-      _user = authResponse.user;
+      _user = _withWelcome(authResponse.user);
+      unawaited(sendWelcomeDoneIfPending());
       // Re-register this device for pushes (it was unregistered on logout)
       // once any pending / in-flight logout unregister has settled.
       unawaited(_registerFcmFor(authResponse.user.id));
@@ -485,7 +555,7 @@ class AuthProvider with ChangeNotifier {
     _setLoading(true);
     _setError(null);
     try {
-      _user = await ApiService.updateProfile(name: name);
+      _user = _withWelcome(await ApiService.updateProfile(name: name));
       _setLoading(false);
       return true;
     } catch (e) {
@@ -715,6 +785,7 @@ class AuthProvider with ChangeNotifier {
       if (superseded()) return;
       if (token != null) {
         final user = await ApiService.getCurrentUser();
+        await _loadWelcomeLeft();
         // A login / logout may have happened while /me was in flight.
         if (!superseded() && await ApiService.getToken() == token) {
           _adoptRestoredUser(user, superseded);
@@ -757,7 +828,8 @@ class AuthProvider with ChangeNotifier {
   /// start up, renews the token and registers this device for pushes.
   void _adoptRestoredUser(User user, bool Function() superseded) {
     _onUserSignedIn(user);
-    _user = user;
+    _user = _withWelcome(user);
+    unawaited(sendWelcomeDoneIfPending());
     _suspended = null;
     _sessionRestoreFailed = false;
     _sessionRestoreError = null;
@@ -794,7 +866,8 @@ class AuthProvider with ChangeNotifier {
     final token = await ApiService.getToken();
     if (token == null) return SuspendedCheck.unreachable;
     try {
-      final user = await ApiService.getCurrentUser();
+      await _loadWelcomeLeft();
+      final user = _withWelcome(await ApiService.getCurrentUser());
       if (superseded() || await ApiService.getToken() != token) {
         return SuspendedCheck.unreachable;
       }
@@ -834,7 +907,7 @@ class AuthProvider with ChangeNotifier {
     _setLoading(true);
     _setError(null);
     try {
-      _user = await ApiService.claimFreeTrial();
+      _user = _withWelcome(await ApiService.claimFreeTrial());
       _setLoading(false);
       return true;
     } catch (e) {

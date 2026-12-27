@@ -16,8 +16,11 @@ import 'package:frontend/screens/budgets/budgets_screen.dart';
 import 'package:frontend/screens/goals/goals_screen.dart';
 import 'package:frontend/screens/notifications/notifications_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -128,6 +131,9 @@ Future<void> _pump(
   AuthProvider? auth,
 }) async {
   SharedPreferences.setMockInitialValues({});
+  // The server has no entries (a list that can't be read says something else).
+  ApiService.httpClientOverride = MockClient((_) async => http.Response('[]', 200));
+  addTearDown(() => ApiService.httpClientOverride = null);
   tester.view.physicalSize = Size(width * 3, height * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);

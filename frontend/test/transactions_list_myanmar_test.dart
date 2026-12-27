@@ -6,8 +6,11 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/notification_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
+import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,9 +19,11 @@ class _FakeNotifications extends NotificationProvider {
   Future<void> fetchUnreadCount() async {}
 }
 
-/// No server here: the list loads empty (the request fails), which is enough
-/// for the filter bar and the count line.
+/// The server has no entries, which is enough for the filter bar and the count
+/// line.
 Future<void> _pump(WidgetTester tester, Locale locale, {double width = 360, double height = 780}) async {
+  ApiService.httpClientOverride = MockClient((_) async => http.Response('[]', 200));
+  addTearDown(() => ApiService.httpClientOverride = null);
   tester.view.physicalSize = Size(width * 3, height * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);

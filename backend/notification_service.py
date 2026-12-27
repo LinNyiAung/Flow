@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, datetime, UTC, timedelta, tzinfo
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 import uuid
 from firebase_service import send_push
 from sql import budgets as budgets_db
@@ -16,7 +16,8 @@ import currency_list
 import tunables
 from plans.access import format_day
 from tz_utils import (
-    as_calendar_date, as_wall_clock, days_until, goal_reminder_threshold, is_budget_ending_soon, local_now,
+    as_calendar_date, as_wall_clock, days_until, goal_reminder_threshold, is_budget_ending_soon, local_midnight_utc,
+    local_now,
 )
 from user_zones import person_zone
 
@@ -62,6 +63,8 @@ NOTIFICATION_TRANSLATIONS = {
         "large_transaction_msg": "You had a large expense of {amount}{merchant} for {category}.",
         "unusual_spending_title": "Unusual Spending Detected 📊",
         "unusual_spending_msg": "Your spending on '{category}' is higher than usual this week ({this_week} vs usual {avg}). Would you like to review these transactions?",
+        "daily_reminder_title": "Did you spend anything today?",
+        "daily_reminder_msg": "Add it now, while you still remember.",
         "payment_reminder_title": "Upcoming Payment Reminder 📅",
         "payment_reminder_msg": "Your '{description}' payment of {amount} is due in {days} days.",
         "weekly_insights_title": "Weekly Insights Ready! 📊",
@@ -178,6 +181,26 @@ NOTIFICATION_TRANSLATIONS = {
         "family_move_invalid_msg": "Choose two different accounts. At least one must be your own.",
         "family_move_currency_mismatch_msg": "Both accounts must be in the same currency.",
         "family_entry_changed_msg": "This entry was changed meanwhile. Reload it and try again.",
+        "family_split_total_msg": "The parts must add up to the entry's amount.",
+        "family_split_not_possible_msg": "A money move, or a bill paid from a member's own account, can't be split.",
+        # The Excel file of the entries (excel_export): the sheet's name, the column titles and the words in the cells.
+        "export_sheet": "Entries",
+        "export_date": "Date",
+        "export_type": "Type",
+        "export_main_category": "Main category",
+        "export_category": "Category",
+        "export_description": "Description",
+        "export_amount": "Amount",
+        "export_currency": "Currency",
+        "export_account": "Account",
+        "export_added_by": "Added by",
+        "export_for": "For",
+        "export_inflow": "Inflow",
+        "export_outflow": "Outflow",
+        "export_move_in": "Move in",
+        "export_move_out": "Move out",
+        "export_whole_family": "Whole family",
+        "export_too_long_msg": "There are more than {limit} entries in this period. Choose a shorter period.",
         # Push-only (no in-app notification, so not in NOTIFICATION_LINKS): sent once to a device whose sign-in expired.
         "sign_in_reminder_title": "Sign in to Toe Pwar",
         "sign_in_reminder_msg": "You've been signed out. Sign in to keep getting your budget and goal alerts.",
@@ -251,6 +274,8 @@ NOTIFICATION_TRANSLATIONS = {
         "large_transaction_msg": "{category} အတွက် {merchant} တွင် {amount} ပမာဏရှိသော အသုံးစရိတ်တစ်ခု ရှိခဲ့ပါသည်။",
         "unusual_spending_title": "ပုံမှန်မဟုတ်သော အသုံးစရိတ် တွေ့ရှိရသည် 📊",
         "unusual_spending_msg": "ယခုအပတ်တွင် '{category}' အတွက် အသုံးစရိတ်သည် ပုံမှန်ထက် ပိုများနေပါသည် (ပုံမှန် {avg} ဖြစ်သော်လည်း ယခုအပတ်တွင် {this_week} ဖြစ်နေသည်)။ ဤအသုံးစရိတ်များကို ပြန်လည်စစ်ဆေးလိုပါသလား?",
+        "daily_reminder_title": "ယနေ့ ငွေသုံးဖြစ်ခဲ့ပါသလား?",  # needs native review
+        "daily_reminder_msg": "မမေ့မီ ယခုပင် စာရင်းထည့်လိုက်ပါ။",  # needs native review
         "payment_reminder_title": "ပေးချေရန်ရှိသည်များကို သတိပေးခြင်း 📅",
         "payment_reminder_msg": "'{description}' အတွက် ပေးချေရန် {amount} ရှိပြီး နောက်ထပ် {days} ရက်အတွင်း ပေးချေရပါမည်။",
         "weekly_insights_title": "အပတ်စဉ်သုံးသပ်ချက် အဆင်သင့်ဖြစ်ပါပြီ! 📊",
@@ -363,6 +388,26 @@ NOTIFICATION_TRANSLATIONS = {
         "family_move_invalid_msg": "မတူသောအကောင့်နှစ်ခုကို ရွေးပါ။ အနည်းဆုံးတစ်ခုသည် သင့်ကိုယ်ပိုင်ဖြစ်ရပါမည်။",
         "family_move_currency_mismatch_msg": "အကောင့်နှစ်ခုလုံး ငွေကြေးတူရပါမည်။",
         "family_entry_changed_msg": "ဤစာရင်းကို ဤအတောအတွင်း ပြောင်းလဲထားပါသည်။ ပြန်လည်ဖွင့်ပြီး ထပ်ကြိုးစားပါ။",  # needs native review
+        "family_split_total_msg": "ခွဲထားသော ပမာဏများ၏ စုစုပေါင်းသည် စာရင်း၏ ပမာဏနှင့် ညီရပါမည်။",  # needs native review
+        "family_split_not_possible_msg": "ငွေရွှေ့မှုကို သို့မဟုတ် အဖွဲ့ဝင်တစ်ဦး၏ ကိုယ်ပိုင်အကောင့်မှ ပေးထားသော စာရင်းကို ခွဲ၍ မရပါ။",  # needs native review
+        # needs native review: export_* (the app's own words where it has them)
+        "export_sheet": "စာရင်းများ",
+        "export_date": "ရက်စွဲ",
+        "export_type": "အမျိုးအစား",
+        "export_main_category": "ပင်မအမျိုးအစား",
+        "export_category": "အမျိုးအစားခွဲ",
+        "export_description": "ဖော်ပြချက်",
+        "export_amount": "ပမာဏ",
+        "export_currency": "ငွေကြေးအမျိုးအစား",
+        "export_account": "အကောင့်",
+        "export_added_by": "ထည့်သွင်းသူ",
+        "export_for": "ဘယ်သူ့အတွက်",
+        "export_inflow": "ဝင်ငွေ",
+        "export_outflow": "ထွက်ငွေ",
+        "export_move_in": "ငွေရွှေ့မှု (ဝင်)",
+        "export_move_out": "ငွေရွှေ့မှု (ထွက်)",
+        "export_whole_family": "မိသားစုတစ်ခုလုံး",
+        "export_too_long_msg": "ဤကာလအတွင်း စာရင်း {limit} ခုထက် ပိုများနေပါသည်။ ပိုတိုသော ကာလကို ရွေးပါ။",
         # needs native review
         "sign_in_reminder_title": "Toe Pwar သို့ ဝင်ရောက်ပါ",
         "sign_in_reminder_msg": "သင် ထွက်သွားပါပြီ။ ဘတ်ဂျက်နှင့် ရည်မှန်းချက် သတိပေးချက်များ ဆက်လက်ရရှိရန် ပြန်လည်ဝင်ရောက်ပါ။",
@@ -479,7 +524,7 @@ NOTIFICATION_LINKS: Dict[str, Optional[str]] = {
     **dict.fromkeys(("unusual_spending", "payment_reminder", "weekly_insights_generated", "monthly_insights_generated",
                      "subscription_expired", "trial_ending_soon", "trial_ends_today", "plan_ending_soon",
                      "plan_ends_today", "plan_activated", "upgrade_request_declined", "system_broadcast",
-                     "admin_announcement"), None),
+                     "admin_announcement", "daily_reminder"), None),
 }
 
 
@@ -1167,6 +1212,21 @@ async def payment_reminders_for_person(person_id: str, today: date, tz: tzinfo) 
     book_id = await books_db.personal_book_id(person_id)
     if book_id:
         await _detect_recurring_payments_for_book(book_id, datetime.now(UTC), today, tz)
+
+
+async def daily_reminder_for_person(person_id: str, today: date, tz: tzinfo) -> None:
+    """The person's daily reminder to write down what they spent (local_jobs, at the time they chose on their clock, for
+    those who are not in added_something_today). A run can be repeated, after an error or by a later tick when the
+    process died: one stored since their midnight is this day's."""
+    if await notifications_db.exists(person_id, "daily_reminder", since=local_midnight_utc(today, tz)):
+        return
+    await create_person_notification_from_key(person_id, "daily_reminder", "daily_reminder_title", "daily_reminder_msg")
+
+
+async def added_something_today(people: List[Tuple[str, date, tzinfo]]) -> Set[str]:
+    """Of these (person id, their today, their zone), who added anything to any book since their midnight: the daily
+    reminder has nothing to ask them."""
+    return await transactions_db.added_since([(person_id, local_midnight_utc(today, tz)) for person_id, today, tz in people])
 
 
 async def unusual_spending_for_person(person_id: str, today: date, tz: tzinfo) -> None:

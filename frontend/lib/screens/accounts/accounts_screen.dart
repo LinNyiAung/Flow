@@ -10,6 +10,8 @@ import 'package:frontend/screens/accounts/account_history_screen.dart';
 import 'package:frontend/screens/accounts/move_money_screen.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/utils/money.dart';
+import 'package:frontend/utils/typed_amount.dart';
+import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
 import 'package:frontend/widgets/money_axis.dart';
 import 'package:frontend/widgets/progress_meter.dart';
 import 'package:provider/provider.dart';
@@ -90,7 +92,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final provider = context.read<AccountProvider>();
     final value = await showDialog<double>(
       context: context,
-      builder: (_) => const _SetBalanceDialog(),
+      builder: (_) => _SetBalanceDialog(account.currencyEnum),
     );
     if (value == null || !mounted) return;
     if (await _try(() => provider.setBalance(account.id, value)) && mounted) _say(l.accountBalanceUpdated);
@@ -103,7 +105,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
     final provider = context.read<AccountProvider>();
     final value = await showDialog<double>(
       context: context,
-      builder: (_) => const _SetBalanceDialog(),
+      builder: (_) => _SetBalanceDialog(wallet.currencyEnum),
     );
     if (value == null || !mounted) return;
     if (await _try(() => provider.setBalance(wallet.id, value)) && mounted) _say(l.accountBalanceUpdated);
@@ -392,7 +394,9 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
 /// "Set real balance": one number field; pops the typed figure.
 class _SetBalanceDialog extends StatefulWidget {
-  const _SetBalanceDialog();
+  const _SetBalanceDialog(this.currency);
+
+  final Currency currency;
 
   @override
   State<_SetBalanceDialog> createState() => _SetBalanceDialogState();
@@ -400,7 +404,7 @@ class _SetBalanceDialog extends StatefulWidget {
 
 class _SetBalanceDialogState extends State<_SetBalanceDialog> {
   late final TextEditingController _controller = TextEditingController();
-  bool _invalid = false;
+  String? _problem;
 
   @override
   void dispose() {
@@ -409,12 +413,13 @@ class _SetBalanceDialogState extends State<_SetBalanceDialog> {
   }
 
   void _submit() {
-    final value = parseAccountAmount(_controller.text);
-    if (value == null) {
-      setState(() => _invalid = true);
+    final read = readTypedAmount(_controller.text, widget.currency, AppLocalizations.of(context),
+        zero: true, minus: true);
+    if (read.value == null) {
+      setState(() => _problem = read.problem);
       return;
     }
-    Navigator.pop(context, value);
+    Navigator.pop(context, read.value);
   }
 
   @override
@@ -422,6 +427,8 @@ class _SetBalanceDialogState extends State<_SetBalanceDialog> {
     final l = AppLocalizations.of(context);
     return AlertDialog(
       title: Text(l.accountSetBalance),
+      // Large text and the keyboard leave little room.
+      scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,10 +439,15 @@ class _SetBalanceDialogState extends State<_SetBalanceDialog> {
             controller: _controller,
             autofocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            inputFormatters: const [AmountDigitsFormatter()],
             decoration: InputDecoration(
               labelText: l.accountRealBalance,
-              errorText: _invalid ? l.pleaseEnterAValidAmount : null,
+              errorText: _problem,
+              errorMaxLines: 10,
             ),
+            onChanged: (_) {
+              if (_problem != null) setState(() => _problem = null);
+            },
             onSubmitted: (_) => _submit(),
           ),
         ],

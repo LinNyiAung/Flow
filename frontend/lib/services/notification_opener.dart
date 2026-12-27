@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:frontend/models/budget.dart';
 import 'package:frontend/models/goal.dart';
 import 'package:frontend/models/notification.dart';
+import 'package:frontend/navigation/close_screens.dart';
+import 'package:frontend/navigation/open_new_entry.dart';
 import 'package:frontend/providers/book_mode_provider.dart';
 import 'package:frontend/providers/budget_provider.dart';
 import 'package:frontend/providers/family_provider.dart';
@@ -15,6 +17,7 @@ import 'package:frontend/screens/goals/goal_detail_screen.dart';
 import 'package:frontend/screens/insights/custom_insight_report_screen.dart';
 import 'package:frontend/screens/insights/insights_screen.dart';
 import 'package:frontend/screens/repeats/repeat_screen.dart';
+import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/services/api_service.dart';
 
 /// Opens what a tapped notice is about, from the notifications list or from
@@ -23,11 +26,13 @@ import 'package:frontend/services/api_service.dart';
 /// A notice about one book's money ([notificationBelongsToBook]) is opened in
 /// its own book: [openInBookWith] first makes the mode match (the family's
 /// when the notice carries the family marker, the person's own otherwise),
-/// which closes every screen above Home, then the target is fetched in that
+/// which closes every screen above Home (asking first where something typed
+/// would be lost, see [closeScreensAboveHome]), then the target is fetched in that
 /// book and pushed with [navigatorKey] (never with the tapped screen's
 /// context, which may be closed by then). Notices about the family itself
 /// (an invitation, a new member, the ownership) open the family screens in
-/// whatever book is open.
+/// whatever book is open, and so does the daily reminder with a new entry (the
+/// form has its own choice of the book), unless the open one can only be read.
 class NotificationOpener {
   NotificationOpener({
     required this.navigatorKey,
@@ -37,8 +42,10 @@ class NotificationOpener {
     this.family,
     Widget Function(Budget budget)? budgetPage,
     Widget Function(Goal goal)? goalPage,
+    Widget Function()? entryPage,
   })  : budgetPage = budgetPage ?? ((budget) => BudgetDetailScreen(budget: budget)),
-        goalPage = goalPage ?? ((goal) => GoalDetailScreen(goal: goal));
+        goalPage = goalPage ?? ((goal) => GoalDetailScreen(goal: goal)),
+        entryPage = entryPage ?? (() => const AddTransactionScreen());
 
   final GlobalKey<NavigatorState> navigatorKey;
   final BudgetProvider budgets;
@@ -48,43 +55,63 @@ class NotificationOpener {
   /// as it is).
   final BookModeProvider? books;
 
-  /// For [openPush]: whether the family (and so the remembered mode) is known.
+  /// For [openPush]: whether the family (and so the remembered mode) is known;
+  /// and whether its book can be written to.
   final FamilyProvider? family;
 
   final Widget Function(Budget budget) budgetPage;
   final Widget Function(Goal goal) goalPage;
+  final Widget Function() entryPage;
+
+  /// Bumped by every notice: one that waits for a form to close is not opened
+  /// any more once another one was tapped.
+  int _opened = 0;
 
   /// Opens the screen for a notice of [type] ([subjectId]: the budget, goal,
   /// report or invitation it is about; [family]: it carries the family
   /// marker). [onClosed] runs when that screen is closed. Completes with
   /// false when there is nothing to open (an unknown type, a budget or goal
-  /// that no longer exists), or when the book was switched again while the
-  /// budget or goal was being fetched (it would open in the wrong book).
+  /// that no longer exists), when the book was switched again while the
+  /// budget or goal was being fetched (it would open in the wrong book), or
+  /// when the person stays with the form that is open.
   Future<bool> open(String type, {String? subjectId, bool family = false, VoidCallback? onClosed}) async {
+    _opened++;
     if (type == NotificationType.family_invite.name) {
       return _push(MaterialPageRoute<void>(builder: (_) => const FamilyInvitationsScreen()), onClosed);
     }
     if (type == NotificationType.family_invite_accepted.name || type == NotificationType.family_owner.name) {
       return _push(MaterialPageRoute<void>(builder: (_) => const FamilyScreen()), onClosed);
     }
+    if (type == NotificationType.daily_reminder.name) {
+      final readOnly = (books?.isFamily ?? false) && (this.family?.readOnly ?? false);
+      if (!readOnly) return _pushNewEntry(onClosed);
+      return _openIn(false, () async => _pushNewEntry(onClosed));
+    }
     final target = _bookTarget(type, subjectId);
     if (target == null) return false;
 
-    final books = this.books;
-    // The book the notice belongs to, which openInBookWith switches to.
-    final wanted = family ? BookMode.family : BookMode.personal;
-
-    Future<bool>? opening;
-    Future<bool> run() async {
+    return _openIn(family, () async {
       final route = await target();
       // The user may have flipped the switch while the fetch was in flight:
       // never open one book's budget or goal in the other book.
-      if (books != null && books.mode != wanted) return false;
+      if (books != null && books!.isFamily != family) return false;
       return route != null && _push(route, onClosed);
-    }
+    });
+  }
 
-    if (books == null) return run();
-    await openInBookWith(books, family: family, open: () => opening = run());
+  /// Runs [open] in the family's book ([family]) or the person's own, switching
+  /// to it first when the other one is open.
+  Future<bool> _openIn(bool family, Future<bool> Function() open) async {
+    final books = this.books;
+    if (books == null) return open();
+    final navigator = navigatorKey.currentState;
+    if (books.isFamily != family && navigator != null) {
+      final turn = _opened;
+      final person = books.userId;
+      if (!await closeScreensAboveHome(navigator, wanted: () => turn == _opened && books.userId == person)) return false;
+    }
+    Future<bool>? opening;
+    await openInBookWith(books, family: family, open: () => opening = open());
     return await (opening ?? Future.value(false));
   }
 
@@ -96,12 +123,13 @@ class NotificationOpener {
   ///
   /// A push about a book waits until the family is known (or failed to
   /// load): until then a remembered Family mode may still be applied, and
-  /// that switch would close the screen just opened.
+  /// that switch would close the screen just opened. The daily reminder waits
+  /// for the same reason.
   bool openPush(String type, {String? subjectId, required bool family, required bool signedIn}) {
     if (!notificationOpensSomething(type)) return true;
     if (!signedIn || navigatorKey.currentState == null) return false;
     final known = this.family;
-    if (known != null && notificationBelongsToBook(type)) {
+    if (known != null && (notificationBelongsToBook(type) || type == NotificationType.daily_reminder.name)) {
       if (family) {
         if (!known.loaded) return false;
         if (!known.inFamily) return true;
@@ -160,6 +188,13 @@ class NotificationOpener {
       return () async => _named('/transactions');
     }
     return null;
+  }
+
+  bool _pushNewEntry(VoidCallback? onClosed) {
+    final navigator = navigatorKey.currentState;
+    if (navigator == null) return false;
+    openNewEntry(navigator, page: entryPage).then((_) => onClosed?.call());
+    return true;
   }
 
   /// The app's named route [name], or null when it has none (tests).

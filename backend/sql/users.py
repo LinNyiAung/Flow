@@ -1,5 +1,5 @@
 """User accounts: lookups, updates and the atomic (conditional) updates the auth flows need."""
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import delete, exists, func, insert, or_, select, update
@@ -332,6 +332,13 @@ async def held_list(limit: int = 500) -> List[Dict[str, Any]]:
             .where(users.c.deleted_at.is_not(None))
             .order_by(users.c.deleted_at.desc(), users.c.id).limit(limit))
     return rows_to_docs(await fetch_all(stmt))
+
+
+async def set_daily_reminder(user_id: str, at: Optional[time], now: datetime) -> None:
+    """Set the time of the person's daily reminder (None: off). The same time again changes nothing: the reminder that is
+    due today still is."""
+    await update_user(user_id, users.c.daily_reminder_time.is_distinct_from(at), daily_reminder_time=at,
+                      daily_reminder_set_at=now if at is not None else None)
 
 
 async def due_for_removal(cutoff: datetime) -> List[str]:

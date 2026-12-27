@@ -132,6 +132,8 @@ for m, p in ROUTES:
     for k in params:
         path = path.replace("{" + k + "}", A_IDS[k])
     body = {"amount": 1} if "contribute" in p else {"name": "hijack", "amount": 1, "description": "hijack"}
+    if p.endswith("/split"):  # a whole one: a bad body is refused before anybody looks whose entry it is
+        body = {"parts": [{"amount": 1, "category_id": "x", "description": "hijack"}] * 2}
     r = call(m, path, token=B, json=body)
     ok = r.status_code in (403, 404)
     rec("IDOR: other user's id", f"{m} {p}", "PASS" if ok else "BUG", f"{r.status_code} {r.text[:120]}")

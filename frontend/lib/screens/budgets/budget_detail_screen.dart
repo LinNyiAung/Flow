@@ -620,7 +620,7 @@ class _BudgetDetailScreenState extends State<BudgetDetailScreen> with CategoryIc
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    '${_budget.categoryBudgets.length} ${localizations.categories}',
+                    localizations.categoriesCount(_budget.categoryBudgets.length),
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

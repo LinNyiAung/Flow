@@ -72,6 +72,7 @@ class UserResponse(BaseModel):
     is_verified: bool = False
     has_claimed_free_trial: bool = False  # <-- NEW FIELD
     language: Optional[str] = None
+    welcome_done: bool = False  # the app's welcome guide has been seen or skipped
     
     
 class ForgotPasswordRequest(BaseModel):
