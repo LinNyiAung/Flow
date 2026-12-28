@@ -227,6 +227,33 @@ extension CategoryOverState on CategoryBudget {
   bool isOverIn(Currency currency) => isOverCap(spentAmount, allocatedAmount, currency);
 }
 
+/// How well a budget is kept, 0 to 100: a part of the insights' Financial
+/// Health.
+extension BudgetHealth on Budget {
+  /// The lower of the whole budget's points and the average of its lines', so a
+  /// category over its limit shows although the budget as a whole is within.
+  /// A sub-category whose main category has a line too is left out: the main's
+  /// line already has that spending.
+  double get healthScore {
+    final whole = _points(percentageUsed);
+    final mains = categoryBudgets.where((c) => c.subCategory == null);
+    final lines = categoryBudgets.where((c) =>
+        c.subCategory == null ||
+        !mains.any((m) => m.mainCategory == c.mainCategory || (m.mainId != null && m.mainId == c.mainId)));
+    if (lines.isEmpty) return whole;
+    final average = lines.fold<double>(0, (sum, c) => sum + _linePoints(c)) / lines.length;
+    return average < whole ? average : whole;
+  }
+
+  /// The server says 0% for a line with a limit of 0, whatever was spent on it:
+  /// all of that spending is over.
+  double _linePoints(CategoryBudget line) =>
+      line.allocatedAmount > 0 ? _points(line.percentageUsed) : (line.isOverIn(currency) ? 0 : 100);
+
+  /// 100 up to the limit, then one less for every percent over it.
+  double _points(double percentUsed) => (200 - percentUsed).clamp(0, 100).toDouble();
+}
+
 class BudgetSummary {
   final int totalBudgets;
   final int activeBudgets;

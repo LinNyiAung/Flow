@@ -1079,6 +1079,7 @@ class AppLocalizations {
 
       // Insights health score
       'healthScoreTitle': 'Financial Health',
+      'healthScoreAsOfToday': 'As of today',
       'healthScoreExcellent': 'Excellent',
       'healthScoreGood': 'Good',
       'healthScoreNeedsAttention': 'Needs attention',
@@ -2592,6 +2593,7 @@ class AppLocalizations {
 
       // Insights health score
       'healthScoreTitle': 'ငွေကြေးကျန်းမာရေး',
+      'healthScoreAsOfToday': 'ယနေ့အထိ အခြေအနေ', // needs native review
       'healthScoreExcellent': 'အလွန်ကောင်း',
       'healthScoreGood': 'ကောင်း',
       'healthScoreNeedsAttention': 'အာရုံစိုက်ရန် လိုအပ်',
@@ -4248,6 +4250,7 @@ class AppLocalizations {
 
   // Insights health score
   String get healthScoreTitle => translate('healthScoreTitle');
+  String get healthScoreAsOfToday => translate('healthScoreAsOfToday');
   String get healthScoreExcellent => translate('healthScoreExcellent');
   String get healthScoreGood => translate('healthScoreGood');
   String get healthScoreNeedsAttention => translate('healthScoreNeedsAttention');

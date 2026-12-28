@@ -117,6 +117,73 @@ Future<void> _pumpDetail(WidgetTester tester, Budget budget) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  group('health score', () {
+    CategoryBudget line(double percent, {String main = 'Food', String? sub, String? mainId, double limit = 100}) =>
+        CategoryBudget(
+          mainCategoryId: mainId,
+          mainCategory: main,
+          subCategory: sub,
+          allocatedAmount: limit,
+          spentAmount: limit > 0 ? limit * percent / 100 : 50,
+          percentageUsed: percent,
+          isExceeded: percent > 100 || limit == 0,
+        );
+    double score(List<CategoryBudget> lines, {double whole = 60}) {
+      final b = _budget(1000, lines);
+      return Budget(
+        id: b.id,
+        bookId: b.bookId,
+        name: b.name,
+        period: b.period,
+        startDate: b.startDate,
+        endDate: b.endDate,
+        categoryBudgets: lines,
+        totalBudget: 1000,
+        totalSpent: whole * 10,
+        remainingBudget: 1000 - whole * 10,
+        percentageUsed: whole,
+        status: b.status,
+        isActive: true,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+        currency: b.currency,
+      ).healthScore;
+    }
+
+    test('the whole budget: 100 up to the limit, a point less per percent over it, never below 0', () {
+      expect(score([]), 100);
+      expect(score([], whole: 100), 100);
+      expect(score([], whole: 130), 70);
+      expect(score([], whole: 500), 0);
+    });
+
+    test('the lower of the whole budget and the average of its lines', () {
+      expect(score([line(150), line(90, main: 'Rent')]), 75);
+      expect(score([line(400), line(90, main: 'Rent')]), 50);
+      expect(score([line(110), line(90, main: 'Rent')], whole: 130), 70);
+    });
+
+    test('a sub line is not counted beside its main', () {
+      // By the id, and by the name from an older server.
+      for (final id in ['m1', null]) {
+        expect(score([line(100, mainId: id), line(200, sub: 'Lunch', mainId: id), line(150, main: 'Bus')]), 75);
+      }
+      // Without its main it counts.
+      expect(score([line(200, sub: 'Lunch'), line(100, main: 'Rent')]), 50);
+    });
+
+    test('money spent on a line with a limit of 0 is all over it, though the server says 0%', () {
+      expect(score([line(0, limit: 0), line(50, main: 'Rent')]), 50);
+    });
+
+    test('over by less than shows is within', () {
+      final b = _budget(1000, [
+        CategoryBudget(mainCategory: 'Tea', allocatedAmount: 0, spentAmount: 0.4, percentageUsed: 0, isExceeded: true),
+      ], currency: Currency.mmk);
+      expect(b.healthScore, 100);
+    });
+  });
+
   group('total over', () {
     testWidgets('list card keeps EXCEEDED and says how much over', (tester) async {
       await _pumpList(tester, _totalOver());
