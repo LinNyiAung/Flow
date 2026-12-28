@@ -367,7 +367,8 @@ def note_amounts(note: str) -> List[float]:
 
 # What makes a number no amount even when it equals one: a percentage, or a number word (the amount is another one).
 _NO_AMOUNT_AFTER = re.compile(
-    r"[ \xa0-]*(?:%|percent|(?:hundred|thousand|lakh|million|billion)s?\b|ရာခိုင်နှုန်း|ထောင်|သောင်း|သိန်း|သန်း)", re.IGNORECASE)
+    r"[ \xa0-]*(?:%|percent|(?:hundred|thousand|lakh|million|billion)s?\b|ရာခိုင်နှုန်း|ထောင်|သောင်း|သိန်း|သန်း)",
+    re.IGNORECASE)
 # ... and, when it has no sign or code of a currency, a count of something.
 _COUNT_AFTER = re.compile(
     r"[ \xa0-]*(?:(?:hour|day|week|month|year|time|transaction|purchase|payment|item|expense|bill|order|visit|trip|meal|"
@@ -426,8 +427,9 @@ def agreed_reasoning(reasoning: str, given: List[CategoryBudget], lines: List[Ca
         marked = _marked_currencies(before, after)
         if marked and currency.lower() not in marked:
             return written + rest
-        if not marked and (n < _REASONING_FIGURE_MIN or _COUNT_AFTER.match(after) or (
-                figure.isdigit() and int(figure) in years) or re.search(r"[A-Za-z0-9][-/.]?$", before) or re.match(r"[-/]\d|[A-Za-z]", after)):
+        if not marked and (n < _REASONING_FIGURE_MIN or _COUNT_AFTER.match(after)
+                           or (figure.isdigit() and int(figure) in years)
+                           or re.search(r"[A-Za-z0-9][-/.]?$", before) or re.match(r"[-/]\d|[A-Za-z]", after)):
             return written + rest
         now = {x for g, x in pairs if same(g)}
         in_data = any(same(k) for k in data_figures)
@@ -454,8 +456,7 @@ def _unknown_figures(reasoning: str, lines: List[CategoryBudget], context: Dict,
     """The amounts quoted in a budget suggestion's reasoning that are neither in the data the model was given, nor
     one of its lines, nor their sum (or the total the app shows), nor 80% of the income (the prompt's savings rule). An
     amount of the person's note (context["note"]) may be their monthly income: it, its 80% and both for the asked period
-    are known too.
-    Myanmar digits are read too; small numbers (percentages, days) and the years around this one are skipped. A figure
+    are known too. Myanmar digits are read too; small numbers (percentages, days) and the years around this one are skipped. A figure
     matches within 1% (the model rounds). The live test of 2026-11-25 found "The total budget is 100,512 MMK" for lines
     adding up to 86,512."""
     amounts = [float(x.allocated_amount) for x in lines]
@@ -617,7 +618,8 @@ def _asked_in_note(lines: List[CategoryBudget], index: CategoryIndex, note: str)
         sub = index.get(line.category_id)
         if sub is None or sub.parent_id is None:
             continue
-        if _named_in(note, sub.name) or _named_in(note, sub.name_my) or any(abs(line.allocated_amount - a) < 0.005 for a in amounts):
+        if (_named_in(note, sub.name) or _named_in(note, sub.name_my)
+                or any(abs(line.allocated_amount - a) < 0.005 for a in amounts)):
             asked.add(sub.id)
     return asked
 
