@@ -16,6 +16,8 @@ Sections:
     names (personal book: nobody; family: the adder, still after they leave; carried_over: nobody, last), a read-only
     family can read it but not add, and removing a placeholder that has goal entries keeps it as former (Task 2).
     Needs the stub server.
+  notices -- one payment sends one notice: the highest step it crossed, only "achieved" when it fills the goal; two
+    payments send two; a new target or a withdrawal none. Needs the stub server.
 """
 import os
 import sys
@@ -667,6 +669,55 @@ def section_money():
 
 
 # --------------------------------------------------------------------------------------------------------- history
+def section_notices():
+    """One payment into a goal sends one notice: only the highest step it crossed, and nothing beside "achieved"."""
+    import httpx
+
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tag = uuid.uuid4().hex[:8]
+    made = []
+    try:
+        A = _people(c, tag, made)("Nora")
+        if A is None:
+            return
+        _inflow(c, A["h"], 20_000_000, currency="mmk")
+
+        def notices(goal_id):
+            rows = db.sql("SELECT type, title FROM notifications WHERE goal_id = %s ORDER BY created_at, id", goal_id)
+            return [(r["type"], next((s for s in ("25%", "50%", "75%") if s in r["title"]), None)) for r in rows]
+
+        def pay(goal_id, *amounts):
+            for amount in amounts:
+                r = c.post(f"/api/goals/{goal_id}/contribute", headers=A["h"], json={"amount": amount})
+                check(r.status_code == 200, f"notices: a payment of {amount}", f"{r.status_code} {r.text[:200]}")
+            return notices(goal_id)
+
+        gid = _goal(c, A["h"], "At once", 1_000_000, currency="mmk").get("id")
+        got = pay(gid, 1_000_000)
+        check(got == [("goal_achieved", None)], "notices: one payment that fills a goal sends only 'achieved'", got)
+        r = c.put(f"/api/goals/{gid}", headers=A["h"], json={"target_amount": 4_000_000})
+        check(r.status_code == 200 and notices(gid) == got, "notices: a new target sends nothing", f"{r.status_code} {notices(gid)}")
+        got = pay(gid, -900_000)
+        check(got == [("goal_achieved", None)], "notices: taking money out sends nothing", got)
+        r = c.put(f"/api/goals/{gid}", headers=A["h"], json={"target_amount": 100_000})
+        check(r.json().get("status") == "achieved" and notices(gid) == got, "notices: a target met by lowering it sends nothing",
+              f"{r.status_code} {notices(gid)}")
+
+        gid = _goal(c, A["h"], "Two payments", 800_000, currency="mmk").get("id")
+        got = pay(gid, 480_000, 160_000)
+        check(got == [("goal_progress", "50%"), ("goal_progress", "75%")],
+              "notices: two payments send two, each its highest step (60%: 50%, not 25% too)", got)
+
+        gid = _goal(c, A["h"], "Long", 8_000_000, currency="mmk").get("id")
+        got = pay(gid, 1_000_000)
+        check(got == [("goal_milestone", None)], "notices: 1,000,000 saved below the first step still says so", got)
+        got = pay(gid, 100_000, 6_900_000)
+        check(got == [("goal_milestone", None), ("goal_achieved", None)], "notices: ... and the last payment only 'achieved'", got)
+    finally:
+        if made:
+            db.sql("DELETE FROM users WHERE id = ANY(%s)", made)
+
+
 def section_history():
     import httpx
 
@@ -816,7 +867,7 @@ def section_history():
 
 
 SECTIONS = {"schema": section_schema, "migration": section_migration, "money": section_money,
-            "history": section_history}
+            "notices": section_notices, "history": section_history}
 
 
 def main():

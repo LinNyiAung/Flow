@@ -398,13 +398,14 @@ async def _contribute(goal_id: str, contribution: GoalContribution, book: Book, 
             new_progress=new_progress,
             goal_label=goal["name"]
         )
-        await check_milestone_amount(
-            book_id=book.id,
-            goal_id=goal_id,
-            old_amount=original_amount,
-            new_amount=new_amount,
-            goal_label=goal["name"]
-        )
+        if new_status != GoalStatus.ACHIEVED.value:  # "achieved" says it all: no second notice for the same payment
+            await check_milestone_amount(
+                book_id=book.id,
+                goal_id=goal_id,
+                old_amount=original_amount,
+                new_amount=new_amount,
+                goal_label=goal["name"]
+            )
 
     updated_goal = await goals_db.get_goal(goal_id, book.id)
 

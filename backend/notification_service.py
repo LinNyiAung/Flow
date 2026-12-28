@@ -747,27 +747,26 @@ async def create_notification_from_key(
 
 
 async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float, goal_label: str):
-    """Check and create notifications based on goal progress"""
+    """The notice of one change to a goal's saved money: only the highest step it crossed (25%, 50%, 75%, or achieved),
+    so one payment over several steps sends one."""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
 
-    milestones = [25, 50, 75, 100]
+    milestone = max((m for m in (25, 50, 75, 100) if old_progress < m <= new_progress), default=None)
+    if milestone == 100:
+        await create_notification_from_key(
+            book_id, "goal_achieved", "goal_achieved_title", "goal_achieved_msg",
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
+        )
+    elif milestone is not None:
+        emoji = "💪" if milestone == 25 else "🎯" if milestone == 50 else "🎉"
+        await create_notification_from_key(
+            book_id, "goal_progress", "goal_progress_title", "goal_progress_msg",
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
+            emoji=emoji,
+        )
 
-    for milestone in milestones:
-        if old_progress < milestone <= new_progress:
-            if milestone == 100:
-                await create_notification_from_key(
-                    book_id, "goal_achieved", "goal_achieved_title", "goal_achieved_msg",
-                    subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
-                )
-            elif milestone in [25, 50, 75]:
-                emoji = "💪" if milestone == 25 else "🎯" if milestone == 50 else "🎉"
-                await create_notification_from_key(
-                    book_id, "goal_progress", "goal_progress_title", "goal_progress_msg",
-                    subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
-                    emoji=emoji,
-                )
 
 async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str):
     """Check for milestone amounts (every $1000 or 1M Ks)"""
