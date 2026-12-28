@@ -302,7 +302,9 @@ class Crowd:
         spent("no-limit", False, 80, limit=0)
         spent("last-day", True, 90, limit=100, first=-6, last=0)
         spent("finished", False, 90, limit=100, first=-6, last=-1)
-        spent("not-yet", False, 90, limit=100, first=1, last=5)
+        # In the last hour before midnight there the question looks past it (RUN_WITHIN): then either answer is right.
+        late = self.now.astimezone(ZoneInfo(zone)).hour == 23
+        spent("not-yet", None if late else False, 90, limit=100, first=1, last=5)
         spent("kyats", True, 90, limit=100, currency="mmk", spend_in="mmk")
         spent("other-currency", False, 90, limit=100, spend_in="mmk")
         spent("moved", False, 90, limit=100, move="own_accounts")
