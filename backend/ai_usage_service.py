@@ -53,11 +53,13 @@ PRICING = {
                                            {"input": 1.50, "output": 7.50, "cached_input": 0.15})]},
     },
     "claude": {
-        # cache reads 0.1x input (Opus 5.5: 0.05x), 5-minute cache writes 1.25x input
-        "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cached_input": 0.20, "cache_write": 2.50},
+        # cache reads 0.05x input (Haiku 5.5: 0.1x), 5-minute cache writes 1.25x input
+        "claude-sonnet-5-6": {"input": 2.00, "output": 10.00, "cached_input": 0.10, "cache_write": 2.50},
+        "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cached_input": 0.10, "cache_write": 2.50},
         "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cached_input": 0.01, "cache_write": 0.125,
                              "long_context": {"above": 100_000, "input": 0.50, "output": 2.50,
                                               "cached_input": 0.05, "cache_write": 0.625}},
+        "claude-opus-5-6": {"input": 4.00, "output": 20.00, "cached_input": 0.20, "cache_write": 5.00},
         "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cached_input": 0.20, "cache_write": 5.00},
     },
 }

@@ -124,7 +124,7 @@ the Alembic migration, revision `a3f1c7d92b64`
 section "Deploying on Render", "AI providers". In short, on the backend service:
 
 - Set `ANTHROPIC_API_KEY` to turn Claude on, and optionally `CLAUDE_MODEL`
-  (default `claude-sonnet-5-5`). `OPENAI_API_KEY` and `GOOGLE_API_KEY` work as before.
+  (default `claude-sonnet-5-6`). `OPENAI_API_KEY` and `GOOGLE_API_KEY` work as before.
 - Optionally pick a provider per feature with `AI_<FEATURE>_PROVIDER`, `AI_<FEATURE>_MODEL`
   and `AI_<FEATURE>_BACKUPS` (comma-separated `provider[:model]`, or `none`). Features:
   `CHAT`, `INSIGHT_WEEKLY`, `INSIGHT_MONTHLY`, `INSIGHT_TRANSLATION`, `BUDGET_SUGGESTION`,

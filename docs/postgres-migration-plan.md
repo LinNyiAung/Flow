@@ -179,7 +179,7 @@ Command above), which adds the tables `ai_feature_settings` and `ai_provider_sta
 - API keys: `OPENAI_API_KEY`, `GOOGLE_API_KEY` (Gemini) and the new `ANTHROPIC_API_KEY`
   (Claude). A provider without a key is skipped.
 - Default models: `OPENAI_MODEL`, `GEMINI_MODEL` and the new `CLAUDE_MODEL` (default
-  `claude-sonnet-5-5`) set the built-in model for chat and the weekly/monthly insights, and the
+  `claude-sonnet-5-6`) set the built-in model for chat and the weekly/monthly insights, and the
   model used when a provider is named without one; the other built-in models are fixed
   (photo `gpt-4o`, voice `whisper-1`, insight translation `gemini-2.5-pro`, budgets and text
   `gpt-4o-mini`).
@@ -277,7 +277,7 @@ Where the owner changes things in the admin panel:
   time. It deletes no `ai_usage` rows. There are no per-user custom limits; Reset usage is how
   to give someone more.
 - **AI Providers** page: the Advanced chat model for Pro is chosen for the **Advanced chat**
-  feature (stored as `chat_advanced`). Its built-in default is Claude (`claude-sonnet-5-5`), so
+  feature (stored as `chat_advanced`). Its built-in default is Claude (`claude-sonnet-5-6`), so
   `ANTHROPIC_API_KEY` must be set, or another provider chosen, for Advanced to work. A Pro user
   whose Advanced allowance is used up gets Standard answers, and a non-Pro user is never answered
   as Advanced.
@@ -296,7 +296,7 @@ cannot):
   the same end date.
 - On **AI Providers**, press **Test** on the card of the provider chosen for the **Advanced
   chat** feature (Claude by default). Test is a button on each provider's card and checks only
-  that provider's key and its default chat model (`CLAUDE_MODEL`, default `claude-sonnet-5-5`
+  that provider's key and its default chat model (`CLAUDE_MODEL`, default `claude-sonnet-5-6`
   for Claude), not the model chosen for a feature. Confirm the chosen model itself by sending one
   Advanced message in the Pro step below.
 - Claim the trial on a test account: it should become Plus with a 30-day end date.
@@ -330,7 +330,7 @@ locked with an Upgrade button. No new environment variables.
   seeds the `insight_custom` plan limits: Free and Plus **locked**, Pro **10 per month**
   (editable on the admin **Plans** page like any other limit).
 - The AI feature **Custom insight** (`insight_custom`) on the **AI Providers** page defaults to
-  Claude `claude-sonnet-5-5`, so `ANTHROPIC_API_KEY` must be set, or another provider chosen,
+  Claude `claude-sonnet-5-6`, so `ANTHROPIC_API_KEY` must be set, or another provider chosen,
   for it to work. The usage type `custom_insight` shows in **AI Usage & Costs**.
 - A sweeper runs every 5 minutes: a report still pending 20 minutes after it was created is
   marked failed, the user is notified once and the use is given back.

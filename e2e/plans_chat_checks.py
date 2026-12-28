@@ -119,9 +119,9 @@ async def run(t):
         r = c.get("/api/admin/ai/settings", headers=AD)
         row = {f["key"]: f for f in r.json().get("features", [])}.get("chat_advanced", {}) if r.status_code == 200 else {}
         check(row.get("label") == "Advanced chat" and row.get("allowed") == list(PROVIDERS)
-              and row.get("effective") == {"main": {"provider": "claude", "model": "claude-sonnet-5-5"}, "backups": None,
+              and row.get("effective") == {"main": {"provider": "claude", "model": "claude-sonnet-5-6"}, "backups": None,
                                            "source": "default"},
-              "advanced_chat_feature: the AI settings list 'Advanced chat', all providers allowed, default claude-sonnet-5-5",
+              "advanced_chat_feature: the AI settings list 'Advanced chat', all providers allowed, default claude-sonnet-5-6",
               row or f"{r.status_code} {r.text[:200]}")
 
         # ---- chat_counts_and_limits: a Free user gets 5 streamed chats a week, the sixth is refused
@@ -209,15 +209,15 @@ async def run(t):
         finally:
             reset_ai()
 
-        # ---- advanced_uses_advanced_chain: Pro + Advanced runs the chat_advanced chain (built-in claude-sonnet-5-5)
+        # ---- advanced_uses_advanced_chain: Pro + Advanced runs the chat_advanced chain (built-in claude-sonnet-5-6)
         pro, ph = register("pro")
         check(set_plan(pro, "pro"), "advanced: a Pro user is set through the admin API")
         before = counts(pro)
         r, fr, calls = chat(ph, "advanced")
         check(r.status_code == 200 and answered(fr) and is_meta(fr[0], "advanced", False),
               "advanced_uses_advanced_chain: the answer streams with mode_used advanced, advanced_exhausted false", fr[:1])
-        check(calls == [("claude", "claude-sonnet-5-5")],
-              "advanced_uses_advanced_chain: the chat_advanced main (claude-sonnet-5-5) answered, not the chat chain", calls)
+        check(calls == [("claude", "claude-sonnet-5-6")],
+              "advanced_uses_advanced_chain: the chat_advanced main (claude-sonnet-5-6) answered, not the chat chain", calls)
         check(plus_one(before, counts(pro), "chat/week", "chat/month", "chat_advanced/week", "chat_advanced/month"),
               "advanced_uses_advanced_chain: chat and chat_advanced each +1", (before, counts(pro)))
         r = c.put("/api/admin/ai/settings/chat_advanced", headers=AD,
