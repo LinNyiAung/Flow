@@ -48,8 +48,16 @@ MIN_COVERED_DAYS = 14
 # Fewer spending entries than this is "little data": the budget ideas are a first guess.
 ENOUGH_ENTRIES = 10
 
-# Entries on days at least this far apart are a bill (or a salary): paid about once a month, whatever the days covered.
+# The entries of one sub-category up to this many days after the first of them are one payment (a rent in two parts, a fee
+# the day after).
+ONE_PAYMENT_DAYS = 3
+
+# Payments at least this far apart are a bill (or a salary): paid about once a month, whatever the days covered.
 BILL_GAP_DAYS = 20
+
+# A payment made only once, with at most this many covered days before it and after it, may well be a monthly one: no
+# month without it has been seen.
+ONCE_A_MONTH_DAYS = 35
 
 # A budget keeps to this share of the income, leaving room for savings and goals.
 INCOME_SHARE = 0.8
@@ -67,27 +75,48 @@ _DEFAULT_MONTHLY_BUDGETS = {
 }
 
 
-def monthly_average(entries: List[Tuple[date, float]], covered_months: float) -> float:
-    """What one sub-category costs (or brings in) a month, from its entries as (day, amount):
+def _payments(days: Set[date]) -> List[Tuple[date, date]]:
+    """The days joined into payments, each as (its first day, its last day): one takes in the days up to
+    ONE_PAYMENT_DAYS after its first day. Not a chain, so groceries every second day stay many payments."""
+    payments: List[Tuple[date, date]] = []
+    for day in sorted(days):
+        if payments and (day - payments[-1][0]).days <= ONE_PAYMENT_DAYS:
+            payments[-1] = (payments[-1][0], day)
+        else:
+            payments.append((day, day))
+    return payments
 
-    - entries on one day, or on two days less than BILL_GAP_DAYS apart (one bill in two parts): their total over the
-      months covered, never less than one month (a rent paid once in a book of 27 days is that rent, not a ninth more);
-    - on two or more days, each at least BILL_GAP_DAYS after the one before (a bill): the mean amount of such a day,
-      less when the days are more than a month apart;
-    - otherwise the total over the months covered."""
+
+def monthly_average(entries: List[Tuple[date, float]], first_day: date, today: date, covered_months: float) -> float:
+    """What one sub-category costs (or brings in) a month, from its entries as (day, amount) in the days covered
+    (`first_day` to `today`, `covered_months` long). Its days are first joined into payments (_payments):
+
+    - one payment: its total is a month's (a rent paid once in a book of 27 or 45 days is that rent), unless more than
+      ONCE_A_MONTH_DAYS covered days lie before or after it: then the total over the months covered;
+    - each payment at least BILL_GAP_DAYS after the one before (a bill): their mean, less when they are more than a
+      month apart;
+    - two payments closer than that: the total over the months covered, never less than one month;
+    - otherwise (everyday spending) the total over the months covered."""
     if not entries:
         return 0.0
     total = sum(amount for _, amount in entries)
-    days = sorted({day for day, _ in entries})
-    gaps = [(later - earlier).days for earlier, later in zip(days, days[1:])]
-    if gaps and min(gaps) >= BILL_GAP_DAYS:
-        return total / len(days) * min(1, 30 / (sum(gaps) / len(gaps)))
-    return total / (max(1, covered_months) if len(days) <= 2 else covered_months)
+    payments = _payments({day for day, _ in entries})
+    if len(payments) == 1:
+        start, end = payments[0]
+        once_a_month = max((start - first_day).days, (today - end).days) <= ONCE_A_MONTH_DAYS
+        return total if once_a_month else total / max(1, covered_months)
+    gaps = [(later[0] - earlier[0]).days for earlier, later in zip(payments, payments[1:])]
+    if min(gaps) >= BILL_GAP_DAYS:
+        return total / len(payments) * min(1, 30 / (sum(gaps) / len(gaps)))
+    return total / (max(1, covered_months) if len(payments) == 2 else covered_months)
 
 
 def period_months(days_in_period: int) -> float:
-    """A budget's length in months: a whole calendar month (28 to 31 days) is exactly one, any other its days / 30."""
-    return 1.0 if 28 <= days_in_period <= 31 else days_in_period / 30
+    """A budget's length in months: a whole calendar month (28 to 31 days) is exactly one and a whole year 12, any
+    other its days / 30."""
+    if 28 <= days_in_period <= 31:
+        return 1.0
+    return 12.0 if days_in_period in (365, 366) else days_in_period / 30
 
 
 # The steps suggested amounts are rounded to, as (below this amount, step): the last one has no limit.
@@ -648,7 +677,7 @@ class BudgetAnalyzer:
         for cat, data in category_data.items():
             amounts = data["amounts"]
             subs = {sub: {"name": s["name"], "total_spent": sum(amount for _, amount in s["entries"]),
-                          "monthly_average": monthly_average(s["entries"], covered_months),
+                          "monthly_average": monthly_average(s["entries"], first_day, now.date(), covered_months),
                           "transaction_count": len(s["entries"])}
                     for sub, s in data["subs"].items()}
             category_stats[cat] = {
@@ -674,7 +703,8 @@ class BudgetAnalyzer:
         income_by_category = defaultdict(list)
         for t in income_transactions:
             income_by_category[t["category_id"]].append((as_calendar_date(t["date"]), t["amount"]))
-        monthly_income = sum(monthly_average(entries, covered_months) for entries in income_by_category.values())
+        monthly_income = sum(monthly_average(entries, first_day, now.date(), covered_months)
+                             for entries in income_by_category.values())
 
         # [FIX] Async find for goals
         goals = await goals_db.list_goals(self.book_id, status="active", currency=currency)

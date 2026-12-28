@@ -491,26 +491,34 @@ def section_budget_ideas():
     d = date(2026, 12, 1)
 
     # ---- one sub-category's monthly average
-    for name, entries, months, want in (
-            ("a rent paid once in 27 days", [(d, 300000)], 27 / 30, 300000),
-            ("paid once in 14 days, in two parts", [(d, 200000), (d, 100000)], 14 / 30, 300000),
-            ("paid once in 60 days", [(d, 300000)], 2, 150000),
-            ("a bill 30 days apart", [(d, 290000), (d + timedelta(days=30), 310000)], 45 / 30, 300000),
-            ("a bill 24 days apart (never more than one a month)", [(d, 300000), (d + timedelta(days=24), 300000)], 25 / 30,
-             300000),
-            ("a bill every 45 days", [(d, 300000), (d + timedelta(days=45), 300000)], 46 / 30, 200000),
-            ("a rent in two parts 4 days apart, in 27 days", [(d, 200000), (d + timedelta(days=4), 100000)], 27 / 30, 300000),
-            ("two days 19 days apart, in 20 days", [(d, 30000), (d + timedelta(days=19), 30000)], 20 / 30, 60000),
-            ("two days 4 days apart, in 60 days", [(d, 200000), (d + timedelta(days=4), 100000)], 2, 150000),
-            ("three days, in 20 days (everyday spending)", [(d + timedelta(days=n), 20000) for n in (0, 9, 19)], 20 / 30,
-             90000),
-            ("one short gap: no bill", [(d, 10000), (d + timedelta(days=30), 10000), (d + timedelta(days=33), 10000)],
-             34 / 30, 30000 / (34 / 30)),
-            ("nothing", [], 1, 0)):
-        got = bs.monthly_average(entries, months)
+    # (what, the days the book covers, [(how many days after its first day, amount)], the month's amount)
+    for name, covered, paid, want in (
+            *((f"a rent paid 10 days ago in a book of {n} days", n, [(n - 11, 300000)], 300000) for n in (27, 35, 40, 45)),
+            ("a rent paid once in the middle of 60 days", 60, [(30, 300000)], 300000),
+            ("a rent paid once at the start of 60 days", 60, [(0, 300000)], 150000),
+            ("a rent paid once at the end of 60 days", 60, [(59, 300000)], 150000),
+            ("a rent paid 35 days before today", 36, [(0, 300000)], 300000),
+            ("a rent paid 36 days before today", 37, [(0, 300000)], 300000 / (37 / 30)),
+            ("a rent paid twice on one day, in 14 days", 14, [(3, 200000), (3, 100000)], 300000),
+            ("a rent in two parts 3 days apart (one payment), in 40 days", 40, [(10, 200000), (13, 100000)], 300000),
+            ("a rent in two parts 4 days apart (two payments), in 27 days", 27, [(0, 200000), (4, 100000)], 300000),
+            ("two payments 4 days apart, in 60 days", 60, [(0, 200000), (4, 100000)], 150000),
+            ("two payments 19 days apart, in 20 days", 20, [(0, 30000), (19, 30000)], 60000),
+            ("a bill 30 days apart", 45, [(0, 290000), (30, 310000)], 300000),
+            ("a bill 24 days apart (never more than one a month)", 25, [(0, 300000), (24, 300000)], 300000),
+            ("a bill every 45 days", 46, [(0, 300000), (45, 300000)], 200000),
+            ("a rent paid twice, with a fee the day after the first", 45, [(0, 300000), (1, 10000), (30, 300000)], 305000),
+            ("three payments, in 20 days (everyday spending)", 20, [(0, 20000), (9, 20000), (19, 20000)], 90000),
+            ("groceries every second day of 27 days", 27, [(n, 9000) for n in range(0, 27, 2)], 140000),
+            ("three payments with one short gap: no bill", 38, [(0, 10000), (30, 10000), (37, 10000)], 30000 / (38 / 30)),
+            ("nothing", 30, [], 0)):
+        got = bs.monthly_average([(d + timedelta(days=n), amount) for n, amount in paid], d,
+                                 d + timedelta(days=covered - 1), max(covered, bs.MIN_COVERED_DAYS) / 30)
         check(abs(got - want) < 0.01, f"budget ideas: the month of {name} is {want:,.0f}", got)
-    check([bs.period_months(n) for n in (28, 30, 31, 7, 15, 60)] == [1, 1, 1, 7 / 30, 0.5, 2],
-          "budget ideas: a calendar month is exactly one month, other periods are days / 30")
+    check([bs.period_months(n) for n in (28, 30, 31, 7, 15, 60, 364, 365, 366)]
+          == [1, 1, 1, 7 / 30, 0.5, 2, 364 / 30, 12, 12],
+          "budget ideas: a calendar month is exactly one month and a year 12, other periods are days / 30",
+          [bs.period_months(n) for n in (364, 365, 366)])
 
     # ---- tidy amounts
     whole = {40: 100, 9960: 10000, 9949: 9900, 10250: 10500, 49884: 50000, 333333: 333000, 999600: 1000000,
@@ -621,6 +629,15 @@ def section_budget_ideas():
         a = _spending_analysis(parts["book"])
         got = _main_stats(a, HOUSING).get("monthly_average"), a.get("income", {}).get("monthly_average")
         check(got == (300000, 900000), "budget ideas: a rent or a salary paid in two parts isn't stretched either", got)
+
+        # ---- a book of 40 days: neither the month before its only rent nor the one after counts as a month without rent
+        older = _person(c, made, "Older")
+        _entry(c, older, now - timedelta(days=39), 1000)
+        _entry(c, older, now - timedelta(days=10), 300000, main=HOUSING, sub=RENT)
+        _entry(c, older, now - timedelta(days=12), 900000, type_="inflow", main="Employment Income", sub="Salary")
+        a = _spending_analysis(older["book"])
+        got = _main_stats(a, HOUSING).get("monthly_average"), a.get("income", {}).get("monthly_average")
+        check(got == (300000, 900000), "budget ideas: in 40 days one rent and one salary are still that a month", got)
 
         # ---- few entries
         q = _person(c, made, "Fewer")
