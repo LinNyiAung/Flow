@@ -117,7 +117,7 @@ class AddTransactionScreen extends StatefulWidget {
 
   /// Draft mode: an entry Ko Toe Pwar read (a voice list item or a receipt),
   /// to correct before its review screen saves it. Every field starts from
-  /// it; Save checks as usual, then pops the corrected
+  /// it; its button ("Update") checks as usual, then pops the corrected
   /// [ExtractedTransactionData] (nothing is created here). Close pops null.
   /// No repeat, no voice / scan, no other entries, and the book chip doesn't
   /// switch the book.
@@ -896,7 +896,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
           builder: (context, constraints) {
             if (constraints.maxWidth < AppBarTitle.minWidth) return const SizedBox.shrink();
             return AppBarTitle(
-              widget.draft != null ? localizations.editTransactionTitle : localizations.addTransactionTitle,
+              widget.draft != null ? localizations.editDetailsButton : localizations.addTransactionTitle,
               style: const TextStyle(fontSize: 18),
             );
           },
@@ -909,7 +909,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> with SaveGu
             const SizedBox(width: 6),
             _appBarTonalIcon(icon: Icons.document_scanner_rounded, tooltip: localizations.scanReceipt, onTap: _goScan, pausedKey: 'receipts'),
           ],
-          AppBarSaveButton(label: localizations.save, saving: showsSpinner, onPressed: _addTransaction),
+          AppBarSaveButton(
+            // A draft goes back to its review screen, and only that one saves.
+            label: widget.draft != null
+                ? localizations.updateReadEntry
+                : widget.forReview
+                    ? localizations.addToReadEntries
+                    : localizations.save,
+            saving: showsSpinner,
+            onPressed: _addTransaction,
+          ),
         ],
       ),
       // No inline text fields here (note / conversion use dialogs, which

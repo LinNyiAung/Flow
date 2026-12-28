@@ -241,6 +241,8 @@ class _AddedEntriesSheetState extends State<AddedEntriesSheet> {
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          Icon(Icons.edit_rounded, size: 18, color: scheme.onSurfaceVariant),
                         ],
                       ),
                       const SizedBox(height: 2),

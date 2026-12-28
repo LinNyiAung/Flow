@@ -1144,6 +1144,8 @@ class AppLocalizations {
       // Ko Toe Pwar's entries: correcting one in the full entry form
       'tapEntryToCorrectHint': 'Tap an entry to correct it.',
       'editDetailsButton': 'Edit details',
+      'updateReadEntry': 'Update',
+      'addToReadEntries': 'Add to list',
       'amountAmbiguousFormat': 'Unclear amount. Use a dot for decimals, e.g. 1,500.50',
       'insightsTemporarilyUnavailable': "Ko Toe Pwar can't do this right now. Please try again later.",
       'goalOverdue': 'Overdue',
@@ -2658,6 +2660,8 @@ class AppLocalizations {
       // Ko Toe Pwar's entries: correcting one in the full entry form
       'tapEntryToCorrectHint': 'ပြင်ချင်တဲ့ စာရင်းကို နှိပ်ပါ။',
       'editDetailsButton': 'အသေးစိတ် ပြင်ရန်',
+      'updateReadEntry': 'ပြင်မည်', // needs native review
+      'addToReadEntries': 'ထည့်မည်', // needs native review
       'amountAmbiguousFormat': 'ပမာဏ မရှင်းလင်းပါ။ ဒဿမအတွက် အစက် (.) ကို သုံးပါ၊ ဥပမာ 1,500.50',
       'insightsTemporarilyUnavailable': 'ကိုတိုးပွားက ယခု လုပ်ဆောင်ပေး၍ မရသေးပါ။ နောက်မှ ထပ်ကြိုးစားပါ။',
       'goalOverdue': 'ရက်လွန်',
@@ -4317,6 +4321,11 @@ class AppLocalizations {
 
   /// Receipt: opens the full form to correct what was read.
   String get editDetailsButton => translate('editDetailsButton');
+
+  /// The entry form's button when it was opened from a page that reads entries
+  /// (voice, photo): that page saves, so it doesn't say Save.
+  String get updateReadEntry => translate('updateReadEntry');
+  String get addToReadEntries => translate('addToReadEntries');
   String get amountAmbiguousFormat => translate('amountAmbiguousFormat');
   String get insightsTemporarilyUnavailable => translate('insightsTemporarilyUnavailable');
   String get goalOverdue => translate('goalOverdue');
