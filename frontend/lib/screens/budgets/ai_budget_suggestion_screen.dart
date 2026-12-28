@@ -520,7 +520,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
                     const SizedBox(width: 8),
                     Text(
                       formatMoney(catBudget.allocatedAmount, _suggestion!.currency),
-                      style: AppTheme.money(16, weight: FontWeight.w700),
+                      style: AppTheme.money(16, weight: FontWeight.w700, color: scheme.onSurface),
                     ),
                   ],
                 ),
@@ -528,7 +528,7 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
                 ProgressMeter(value: percentage / 100),
                 const SizedBox(height: 6),
                 Text(
-                  '${percentage.toStringAsFixed(1)}% of total budget',
+                  localizations.shareOfTotalBudget('${percentage.toStringAsFixed(1)}%'),
                   style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                 ),
               ],

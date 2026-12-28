@@ -311,6 +311,124 @@ void main() {
       expect(text.split('\n').length, greaterThan(2));
     });
 
+    test('readableMarkdown: "•" and its like at the start of a line become list items', () {
+      expect(readableMarkdown('Food:\n• Rice\n•Oil\n‣ Salt\n· Tea'), 'Food:\n- Rice\n- Oil\n- Salt\n- Tea');
+      expect(readableMarkdown('• **ထမင်း**: Ks5,000\n• ဆီ'), '- **ထမင်း**: Ks5,000\n- ဆီ');
+      // Between words it is no list sign.
+      expect(readableMarkdown('Rice • Oil · Salt'), 'Rice • Oil · Salt');
+      expect(readableMarkdown('One\nTwo'), 'One\nTwo');
+      expect(readableMarkdown(''), '');
+    });
+
+    test('readableMarkdown: nested items stay under their item, however far they were indented', () {
+      expect(readableMarkdown('• Food\n  • Rice\n  • Oil\n    • Palm\n• Bus'),
+          '- Food\n  - Rice\n  - Oil\n    - Palm\n- Bus');
+      expect(readableMarkdown('• Food\n\n    • Rice'), '- Food\n\n  - Rice');
+      // A number is wider than a bullet.
+      expect(readableMarkdown('1. Food\n  • Rice\n2. Bus'), '1. Food\n   - Rice\n2. Bus');
+      expect(readableMarkdown('1. Food\n   more\n\n   • Rice'), '1. Food\n   more\n\n   - Rice');
+      expect(readableMarkdown('- Food\n\t- Rice'), '- Food\n  - Rice');
+      // Every line indented alike is one flat list.
+      expect(readableMarkdown('  • Rice\n  • Oil'), '- Rice\n- Oil');
+    });
+
+    test('readableMarkdown: a dash is a list sign only in a list, and never a minus', () {
+      expect(readableMarkdown('**Food:**\n– Rice\n– Oil'), '**Food:**\n- Rice\n- Oil');
+      expect(readableMarkdown('• Food\n  – Rice'), '- Food\n  - Rice');
+      for (final same in [
+        'The rent\n– a big one – went up',
+        'Net:\n– Ks5,000',
+        'Net:\n– 5,000',
+        'Net:\n– ၅၀၀',
+        'Days:\n–5',
+        '- Rice\n\n– Ko Toe Pwar',
+      ]) {
+        expect(readableMarkdown(same), same);
+      }
+    });
+
+    test('readableMarkdown: a line right under a numbered item belongs to it', () {
+      expect(readableMarkdown('1. **Food**\nYou spent Ks5\n2. **Bus**\nYou spent Ks3\n3. **Rent**\nKs9'),
+          '1. **Food**\n   You spent Ks5\n2. **Bus**\n   You spent Ks3\n3. **Rent**\n   Ks9');
+      expect(readableMarkdown('1. Food\nOne\nTwo\n2. Bus'), '1. Food\n   One\n   Two\n2. Bus');
+      expect(readableMarkdown('1. Food\n– Ks5,000\n2. Bus'), '1. Food\n   – Ks5,000\n2. Bus');
+      // Not a heading, a rule, or what a blank line sets apart.
+      expect(readableMarkdown('1. Food\n## Next'), '1. Food\n\n## Next');
+      expect(readableMarkdown('1. Food\n---'), '1. Food\n\n---');
+      expect(readableMarkdown('1. Food\n\nIn all Ks5'), '1. Food\n\nIn all Ks5');
+    });
+
+    test('readableMarkdown: the next number starts an item again, another number in a sentence does not', () {
+      expect(readableMarkdown('1. Food\n• Rice\n• Oil\nSmall note\n2. Bus\n• Yangon'),
+          '1. Food\n- Rice\n- Oil\n\nSmall note\n\n2. Bus\n- Yangon');
+      expect(readableMarkdown('1. Food\n\nNote\n2. Bus'), '1. Food\n\nNote\n\n2. Bus');
+      expect(readableMarkdown('It began in\n2026. A good year.\nThe next too.'),
+          'It began in\n2026. A good year.\nThe next too.');
+      expect(readableMarkdown('1. It began in\n2026. A good year.\n2. Bus'),
+          '1. It began in\n   2026. A good year.\n2. Bus');
+    });
+
+    test('readableMarkdown: a minus before any amount stays, however the amount is written', () {
+      for (final amount in [
+        '**Ks5,000**', '**5,000**', '_(Ks 5,000)_', '~Ks5,000', '~ 5,000', 'US\$5,000', 'US\$ 5,000', '€50', 'S\$20', '\$5', '฿ 20',
+        'ကျပ် ၅၀၀၀', 'ကျပ်၅၀၀၀', 'မြန်မာကျပ် ၅၀၀၀', 'MMK 5,000', 'Kyat 5,000', 'US Dollar 5', '5,000 MMK', '500 kyats', '500 baht',
+        '၅၀၀ ကျပ်', '၅၀၀ကျပ်သုံးခဲ့', '၅ သိန်း', '5 lakh', '5k', '5,000 for the bus', '5000 for the bus', '500', '5%',
+      ]) {
+        final out = readableMarkdown('Net:\n– Rice\n– $amount\n– Oil');
+        expect(out, contains('– $amount'), reason: out);
+      }
+    });
+
+    test('readableMarkdown: a number of things between dash items is an item', () {
+      expect(readableMarkdown('Trips:\n– Rice\n– 3 trips by bus\n– Oil'), 'Trips:\n- Rice\n- 3 trips by bus\n- Oil');
+      expect(readableMarkdown('Trips:\n– 3 trips by bus\n– Oil'), 'Trips:\n- 3 trips by bus\n- Oil');
+      expect(readableMarkdown('ခရီး:\n– ဆန်\n– ၃ ကြိမ် သွားခဲ့'), 'ခရီး:\n- ဆန်\n- ၃ ကြိမ် သွားခဲ့');
+      // Nothing around it says so.
+      expect(readableMarkdown('Net:\n– 500 left'), 'Net:\n– 500 left');
+    });
+
+    test('readableMarkdown: while streaming, a dash with only a currency waits for the amount', () {
+      for (final start in ['Ks', 'Ks ', 'US', 'US\$', '€', '**', '**Ks', 'MMK', 'ကျပ်', 'ကျပ် ']) {
+        expect(readableMarkdown('Net:\n– $start', streaming: true), 'Net:', reason: start);
+        expect(readableMarkdown('Net:\n– $start'), contains(start.trim()), reason: start);
+      }
+      expect(readableMarkdown('Net:\n– Rice', streaming: true), 'Net:\n- Rice');
+    });
+
+    test('readableMarkdown: a bullet sign drawn as an emoji is one too', () {
+      expect(readableMarkdown('▪\uFE0F Rice\n▪\uFE0FOil'), '- Rice\n- Oil');
+      expect(readableMarkdown('Food:\n▪\uFE0F', streaming: true), 'Food:');
+    });
+
+    test('readableMarkdown: text after a list is a paragraph, a rule makes no heading', () {
+      expect(readableMarkdown('• Rice\n• Oil\nTotal: 5'), '- Rice\n- Oil\n\nTotal: 5');
+      expect(readableMarkdown('• Rice\n\nTotal: 5'), '- Rice\n\nTotal: 5');
+      expect(readableMarkdown('Total: 5\n---\nNext'), 'Total: 5\n\n---\nNext');
+      expect(readableMarkdown('* * *'), '* * *');
+    });
+
+    test('readableMarkdown leaves code alone', () {
+      for (final code in ['```\n• a\n– b\n```', 'Text\n\n    • a\n    • b', 'Use `• a` here']) {
+        expect(readableMarkdown(code), code);
+      }
+      expect(readableMarkdown('```\n• a\n```\n• b'), '```\n• a\n```\n- b');
+    });
+
+    test('readableMarkdown: while streaming a line that is only a sign waits for its text', () {
+      for (final sign in ['•', '• ', '  •', '-', '–', '*', '**', '1', '1.', '##', '--']) {
+        expect(readableMarkdown('Food:\n$sign', streaming: true), 'Food:', reason: sign);
+      }
+      expect(readableMarkdown('Food:\n• R', streaming: true), 'Food:\n- R');
+      expect(readableMarkdown('In all: 5', streaming: true), 'In all: 5');
+      // The answer is complete: nothing is left out.
+      expect(readableMarkdown('How many?\n5'), 'How many?\n5');
+    });
+
+    test('readableMarkdown changes nothing the second time', () {
+      const md = 'Food:\n• Rice\n  – Brown\n1. One\n  • Two\nEnd\n---\n• A';
+      expect(readableMarkdown(readableMarkdown(md)), readableMarkdown(md));
+    });
+
     test('short separator rows still make a table (flutter_markdown takes one dash)', () {
       for (final sep in ['|--|--|', '|-|-|', '| - | - |', '|:-|-:|', '--|--']) {
         final md = '| a | b |\n$sep\n| 1 | 2 |';

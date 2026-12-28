@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -26,9 +27,12 @@ import 'package:frontend/screens/insights/custom_insights_tab.dart';
 import 'package:frontend/screens/insights/insights_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/custom_insight_push.dart';
 import 'package:frontend/widgets/app_bar_title.dart';
 import 'package:frontend/widgets/mascot.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -211,8 +215,11 @@ Future<void> _pump(
   FamilyProvider? family,
   BookModeProvider? books,
   AppControlProvider? control,
+  ThemeData? theme,
+  Size? phone,
 }) async {
   await _bigScreen(tester);
+  if (phone != null) tester.view.physicalSize = phone;
   final planProvider = PlanProvider(loader: () async => plan ?? _plan());
   await planProvider.refresh();
   final custom = CustomInsightProvider(
@@ -239,6 +246,7 @@ Future<void> _pump(
       ],
       child: MaterialApp(
         locale: locale,
+        theme: theme,
         localizationsDelegates: const [
           AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
@@ -958,6 +966,15 @@ void main() {
     });
   });
 
+  testWidgets('a custom report: "•" lines are a list and a line break stays one', (tester) async {
+    final fake = FakeCustomInsightClient()
+      ..detail = _report(_json(content: 'Your spending:\n• Food\n• Transport\nTotal: Ks5\nLess than before.', figures: false));
+    await _pump(tester, const CustomInsightReportScreen(reportId: 'r1'), fake: fake);
+    for (final line in ['Your spending:', 'Food', 'Transport', 'Total: Ks5\nLess than before.']) {
+      expect(find.text(line, findRichText: true), findsWidgets, reason: line);
+    }
+  });
+
   group('Insights screen', () {
     InsightProvider recordingInsights(List<String> types) => InsightProvider(
           fetcher: ({required String language, required String insightType}) async {
@@ -1036,6 +1053,156 @@ void main() {
         expect(insights.insightType, expected);
       });
     }
+    InsightProvider reporting(String content, {String? myanmar}) => InsightProvider(
+          fetcher: ({required String language, required String insightType}) async => Insight(
+            id: 'i1',
+            bookId: 'u1',
+            content: content,
+            contentMm: myanmar,
+            generatedAt: DateTime.utc(2026, 12, 21),
+          ),
+        );
+    List<String> cardTitles(WidgetTester tester) =>
+        [for (final tile in tester.widgetList<ExpansionTile>(find.byType(ExpansionTile))) (tile.title as Text).data!];
+
+    testWidgets('a currency line inside a section makes no card, and the text before the first title is shown',
+        (tester) async {
+      await _pump(tester, InsightsScreen(),
+          fake: FakeCustomInsightClient(),
+          insights: reporting('A quiet week.\n\n**Summary**\n**MMK**\n• In: Ks5\n• Out: Ks3\n\n**Spending**\nMostly food.'));
+      expect(cardTitles(tester), ['Summary', 'Spending']);
+      expect(find.text('A quiet week.', findRichText: true), findsWidgets);
+      await tester.tap(find.text('Summary'));
+      await tester.pumpAndSettle();
+      for (final line in ['MMK', 'In: Ks5', 'Out: Ks3']) {
+        expect(find.text(line, findRichText: true), findsWidgets, reason: line);
+      }
+    });
+
+    testWidgets('headings make the cards, what is deeper stays inside; a title alone is shown too', (tester) async {
+      await _pump(tester, InsightsScreen(),
+          fake: FakeCustomInsightClient(),
+          insights: reporting('## Weekly report\n## Spending\n### Food\n**Rice**\nKs3\n## Goals\nNone.'));
+      expect(cardTitles(tester), ['Spending', 'Goals']);
+      expect(find.text('Weekly report'), findsOneWidget);
+      await tester.tap(find.text('Spending'));
+      await tester.pumpAndSettle();
+      expect(find.text('Food', findRichText: true), findsWidgets);
+    });
+
+    testWidgets('one heading above bold titles: the heading is shown, the bold lines are the cards', (tester) async {
+      await _pump(tester, InsightsScreen(),
+          fake: FakeCustomInsightClient(),
+          insights: reporting('# Weekly report\n\n**Summary**\n**MMK**\nKs5\n\n**Spending**\nMostly food.'));
+      expect(cardTitles(tester), ['Summary', 'Spending']);
+      expect(find.text('Weekly report'), findsOneWidget);
+    });
+
+    testWidgets('a report without titles is one card, named in the app\'s language', (tester) async {
+      await _pump(tester, InsightsScreen(),
+          fake: FakeCustomInsightClient(), insights: reporting('Just text.'), locale: const Locale('my'));
+      expect(cardTitles(tester), [AppLocalizations(const Locale('my')).customInsightFullInsight]);
+    });
+
+    group('Financial Health', () {
+      Map<String, dynamic> line(String main, String? sub, double percent, {double limit = 100, bool? over}) => {
+            'category_id': '$main/$sub',
+            'main_category_id': main,
+            'main_category': main,
+            'sub_category': sub,
+            'allocated_amount': limit,
+            'spent_amount': limit > 0 ? limit * percent / 100 : 50,
+            'percentage_used': percent,
+            'is_exceeded': over ?? percent > 100,
+          };
+      void serve(List<Map<String, dynamic>> lines, {double percent = 60}) {
+        final now = DateTime.now();
+        String day(int from) => now.add(Duration(days: from)).toIso8601String().substring(0, 10);
+        ApiService.httpClientOverride = MockClient((request) async => http.Response(
+              jsonEncode(request.url.path == '/api/budgets'
+                  ? [
+                      {
+                        'id': 'b1',
+                        'book_id': 'u1',
+                        'name': 'Month',
+                        'period': 'monthly',
+                        'start_date': day(-5),
+                        'end_date': day(20),
+                        'category_budgets': lines,
+                        'total_budget': 1000,
+                        'total_spent': percent * 10,
+                        'remaining_budget': 1000 - percent * 10,
+                        'percentage_used': percent,
+                        'status': 'active',
+                        'is_active': true,
+                        'created_at': now.toIso8601String(),
+                        'updated_at': now.toIso8601String(),
+                        'currency': 'usd',
+                      }
+                    ]
+                  : {'currency': 'usd', 'balance': 0}),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            ));
+        addTearDown(() => ApiService.httpClientOverride = null);
+      }
+
+      for (final locked in [false, true]) {
+        testWidgets('it stands above the Weekly / Monthly switch and says "As of today" (${locked ? 'locked' : 'open'})',
+            (tester) async {
+          serve([]);
+          await _pump(tester, InsightsScreen(),
+              fake: FakeCustomInsightClient(),
+              insights: reporting('## Summary\nText'),
+              plan: _plan(weekly: locked ? 'locked' : 'included'));
+          if (locked) {
+            await tester.tap(find.byKey(const Key('insight-type-weekly')));
+            await tester.pumpAndSettle();
+            expect(find.byIcon(Icons.lock_rounded), findsWidgets);
+          }
+          final today = find.text('As of today');
+          expect(today, findsOneWidget);
+          expect(find.ancestor(of: today, matching: find.byType(Card)), findsOneWidget);
+          expect(find.descendant(of: find.ancestor(of: today, matching: find.byType(Card)), matching: find.text('Financial Health')),
+              findsOneWidget);
+          expect(tester.getBottomLeft(today).dy,
+              lessThan(tester.getTopLeft(find.byKey(const Key('insight-type-weekly'))).dy));
+        });
+      }
+
+      testWidgets('a category over its limit lowers it', (tester) async {
+        // 150% of its limit: 50 points; the other one 100. The budget as a whole is within.
+        serve([line('Food', null, 150), line('Rent', null, 90)]);
+        await _pump(tester, InsightsScreen(), fake: FakeCustomInsightClient(), insights: reporting('## Summary\nText'));
+        expect(find.text('75'), findsOneWidget);
+      });
+
+      for (final (language, scale, dark) in [('en', 2.0, false), ('en', 1.3, true), ('my', 1.3, false), ('my', 2.0, true)]) {
+        testWidgets('it fits at 320 px ($language, x$scale, ${dark ? 'dark' : 'light'})', (tester) async {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          serve([]);
+          await _pump(tester, InsightsScreen(),
+              fake: FakeCustomInsightClient(),
+              insights: reporting('Intro.\n## Weekly report\n## Summary\n• Text'),
+              locale: Locale(language),
+              theme: ThemeData(colorScheme: dark ? AppTheme.darkScheme : AppTheme.lightScheme),
+              phone: const Size(320, 2400));
+          final l = AppLocalizations(Locale(language));
+          expect(find.text(l.healthScoreAsOfToday), findsOneWidget);
+          expect(find.text('100'), findsOneWidget);
+          for (final text in [l.healthScoreTitle, l.healthScoreAsOfToday, 'Weekly report']) {
+            final rect = tester.getRect(find.text(text));
+            expect(rect.left >= 0 && rect.right <= 320, isTrue, reason: '$text $rect');
+          }
+          final ring = tester.getRect(find.byType(CircularProgressIndicator));
+          final score = tester.getRect(find.text('100'));
+          expect(score.width, lessThanOrEqualTo(ring.width), reason: 'the score runs over its ring');
+          expect(tester.takeException(), isNull);
+        });
+      }
+    });
+
     testWidgets('the /insights route opens on the Custom tab for the custom argument', (tester) async {
       final types = <String>[];
       final fake = FakeCustomInsightClient();
