@@ -975,7 +975,8 @@ class BudgetAnalyzer:
         given = _subs_with_spending(result.value["categories"], analysis, asked)
         asked_amounts = note_amounts(note)
         lines = tidy_lines(given, currency, asked_amounts)
-        if little_data and has_income:
+        # Not when the note names more than the recorded income: a new book may hold a small income and the note the salary.
+        if little_data and has_income and max(asked_amounts, default=0) <= monthly_income:
             lines = fit_income(lines, monthly_income * period_months(days_in_period) * INCOME_SHARE, currency,
                                asked_amounts)
         # The reasoning is checked against the lines as they are suggested. Only the year matters of the date (a year

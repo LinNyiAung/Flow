@@ -726,6 +726,11 @@ def section_budget_ideas():
         s, _ = _idea(q["book"], {**high, "categories": [_line(FOOD, 100000), _line(HOUSING, 450000)]}, note="Rent is 450,000")
         check(_amounts(s) == {(FOOD, None): 100000, (HOUSING, None): 450000},
               "budget ideas: ... and nothing when the named amounts alone are over it", _amounts(s))
+        s, _ = _idea(q["book"], {**high, "categories": [_line(FOOD, 400000), _line(HOUSING, 300000)]},
+                     note="My salary is 900,000")
+        check(_amounts(s) == {(FOOD, None): 400000, (HOUSING, None): 300000},
+              "budget ideas: ... nor when the note names more than the recorded income (500,000): that may be the real one",
+              _amounts(s))
         nested = bs.fit_income(lines((FOOD, None, 500000, food), (FOOD, GROCERIES, 400000, groc)), 240000, "mmk")
         check([x.allocated_amount for x in nested] == [240000, 192000],
               "budget ideas: ... a main with its subs counts once and stays at least their sum", nested)
