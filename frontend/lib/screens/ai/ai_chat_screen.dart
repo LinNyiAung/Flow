@@ -16,6 +16,7 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/enter_to_send.dart';
+import 'package:frontend/utils/opens_at_end_scroll.dart';
 import 'package:frontend/utils/safe_markdown.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -38,7 +39,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     with TickerProviderStateMixin {
   final TextEditingController _messageController = TextEditingController();
   late final EnterToSend _enterToSend = EnterToSend(controller: _messageController, onSend: _sendFromInput);
-  final ScrollController _scrollController = ScrollController();
+  final OpensAtEndScrollController _scrollController = OpensAtEndScrollController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late AnimationController _typingAnimationController;
 
@@ -139,6 +140,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   void _scrollToBottom() {
+    _scrollController.letGo(); // the list glides to the question just sent
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
