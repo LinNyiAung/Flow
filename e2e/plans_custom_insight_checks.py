@@ -189,12 +189,12 @@ async def storage_checks(t, h):
 
     # ---- finish only from pending
     done = await ci.finish(a["_id"], status="ready", content="## Summary\nx", now=now, ai_provider="claude",
-                           ai_model="claude-sonnet-5-5", input_tokens=120, output_tokens=340)
+                           ai_model="claude-sonnet-5-6", input_tokens=120, output_tokens=340)
     check(done is not None and await ci.finish(a["_id"], status="failed", now=now) is None,
           "storage_finish_only_from_pending")
     after = await ci.get(a["_id"], None)
     check(done is not None and done["_id"] == a["_id"] and done["status"] == "ready" and done["completed_at"] == now
-          and done["content"] == "## Summary\nx" and done["ai_provider"] == "claude" and done["ai_model"] == "claude-sonnet-5-5"
+          and done["content"] == "## Summary\nx" and done["ai_provider"] == "claude" and done["ai_model"] == "claude-sonnet-5-6"
           and done["input_tokens"] == 120 and done["output_tokens"] == 340 and after["status"] == "ready"
           and after["content"] == "## Summary\nx" and after["completed_at"] == now,
           "storage_finish_sets_fields: status, content, completed_at, provider, model and tokens; the failed attempt changed nothing",
@@ -512,7 +512,7 @@ async def generation_checks(t, h):
     def answering(text, finish="stop"):
         """A stand-in for run_insight_model that answers `text` from Claude (finish: the completion's finish reason)."""
         async def fake(*a, **k):
-            return RunResult(text, Target(provider="claude", model="claude-sonnet-5-5"), None, Completion(text, 7, 3, finish))
+            return RunResult(text, Target(provider="claude", model="claude-sonnet-5-6"), None, Completion(text, 7, 3, finish))
         return fake
 
     today = local_today(default_zone())
@@ -660,7 +660,7 @@ async def generation_checks(t, h):
         rid = await pending(preset="where_to_save")
         row = await cis.run_report(rid)
         check(row and row["status"] == "ready" and row["content"] == stubenv.FAKE_REPLY and row["ai_provider"] == "claude"
-              and row["ai_model"] == "claude-sonnet-5-5" and row["input_tokens"] == 10 and row["output_tokens"] == 5
+              and row["ai_model"] == "claude-sonnet-5-6" and row["input_tokens"] == 10 and row["output_tokens"] == 5
               and row["completed_at"] and h.used(uid) == 1,
               "run_report_ready: stored with provider, model, tokens; the use stays counted", row)
         prompt = str(stubenv.LAST_KWARGS.get("claude"))

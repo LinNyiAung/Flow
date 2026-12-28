@@ -2,7 +2,7 @@
 
 SDK errors are deliberately not caught here: the runner classifies them.
 Never send temperature, top_p or top_k (they return a 400; Prompt.temperature is ignored here), and do not send `thinking` (adaptive is the default
-and Sonnet 5.5 / Opus 5.5 reject "disabled").
+and Sonnet and Opus 5.5 / 5.6 reject "disabled").
 """
 import base64
 import os
@@ -15,7 +15,7 @@ from .base import DEFAULT_TIMEOUT
 
 # Models whose safety classifiers can decline a request: ask the API to re-run a declined request on its default
 # fallback model instead of returning the refusal.
-FALLBACK_MODELS = frozenset({"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"})
+FALLBACK_MODELS = frozenset({"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"})
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 # Above this, a plain request can hit HTTP timeouts, so the SDK asks for a stream.

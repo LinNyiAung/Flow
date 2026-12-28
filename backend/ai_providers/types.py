@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Target:
-    """One provider and one model, e.g. Target("claude", "claude-sonnet-5-5")."""
+    """One provider and one model, e.g. Target("claude", "claude-sonnet-5-6")."""
     provider: str
     model: str
 

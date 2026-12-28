@@ -73,7 +73,7 @@ def outbox_lines():
 
 async def claude_hi():
     return await anthropic.AsyncAnthropic().beta.messages.create(
-        model="claude-sonnet-5-5", max_tokens=100, messages=[{"role": "user", "content": "hi"}])
+        model="claude-sonnet-5-6", max_tokens=100, messages=[{"role": "user", "content": "hi"}])
 
 
 async def fake_checks():
@@ -114,7 +114,7 @@ async def fake_checks():
     before = len(outbox_lines())
     await claude_hi()
     new = [x for x in outbox_lines()[before:] if x.get("kind") == "ai_call"]
-    check(new and new[-1].get("provider") == "claude" and new[-1].get("model") == "claude-sonnet-5-5",
+    check(new and new[-1].get("provider") == "claude" and new[-1].get("model") == "claude-sonnet-5-6",
           "fake_records_calls", repr(new))
 
 
@@ -139,9 +139,9 @@ async def call(provider, stream=False, json_mode=False):
     kw = {"output_config": {"format": {"type": "json_schema", "schema": {}}}} if json_mode else {}
     c = anthropic.AsyncAnthropic().beta.messages
     if not stream:
-        r = await c.create(model="claude-sonnet-5-5", max_tokens=100, messages=[{"role": "user", "content": "hi"}], **kw)
+        r = await c.create(model="claude-sonnet-5-6", max_tokens=100, messages=[{"role": "user", "content": "hi"}], **kw)
         return "".join(b.text for b in r.content if b.type == "text"), r
-    async with c.stream(model="claude-sonnet-5-5", max_tokens=100, messages=[{"role": "user", "content": "hi"}], **kw) as s:
+    async with c.stream(model="claude-sonnet-5-6", max_tokens=100, messages=[{"role": "user", "content": "hi"}], **kw) as s:
         text = "".join([t async for t in s.text_stream])
         return text, await s.get_final_message()
 
@@ -165,7 +165,7 @@ async def length_once_checks():
     raw = {"openai": lambda r: r.choices[0].finish_reason, "gemini": lambda r: r.candidates[0].finish_reason,
            "claude": lambda r: r.stop_reason}
     want = {"openai": "length", "gemini": "MAX_TOKENS", "claude": "max_tokens"}
-    models = {"openai": "gpt-4o-mini", "gemini": "gemini-2.5-flash", "claude": "claude-sonnet-5-5"}
+    models = {"openai": "gpt-4o-mini", "gemini": "gemini-2.5-flash", "claude": "claude-sonnet-5-6"}
     for p in ("openai", "gemini", "claude"):
         stubenv.set_fake_ai(**{p: "length_once"})
         text, r = await call(p)
@@ -350,16 +350,17 @@ def _resolution_checks():
         "catalogue: feature keys", sorted(features.FEATURES))
     cust = features.FEATURES["insight_custom"]
     check(cust.label == "Custom insight" and cust.allowed == features.PROVIDERS
-          and cust.default == T("claude", "claude-sonnet-5-5"),
-          "catalogue: insight_custom is 'Custom insight', all providers, built-in claude-sonnet-5-5", cust)
+          and cust.default == T("claude", "claude-sonnet-5-6"),
+          "catalogue: insight_custom is 'Custom insight', all providers, built-in claude-sonnet-5-6", cust)
     adv = features.FEATURES["chat_advanced"]
     check(adv.label == "Advanced chat" and adv.allowed == features.PROVIDERS
-          and adv.default == T("claude", "claude-sonnet-5-5"),
-          "catalogue: chat_advanced is 'Advanced chat', all providers, built-in claude-sonnet-5-5", adv)
+          and adv.default == T("claude", "claude-sonnet-5-6"),
+          "catalogue: chat_advanced is 'Advanced chat', all providers, built-in claude-sonnet-5-6", adv)
     check(features.KNOWN_MODELS == {
         "openai": ["gpt-4o-mini", "gpt-4o"],
         "gemini": ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
-        "claude": ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]}, "catalogue: known models",
+        "claude": ["claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-5",
+                   "claude-opus-5-5"]}, "catalogue: known models",
         features.KNOWN_MODELS)
     # the built-in defaults name the models Google serves for 2.5 flash / 2.5 pro from 2026-12-01 (owner, 2026-11-24)
     check(features._MODEL_FALLBACK["gemini"] == "gemini-3.5-flash-lite"
@@ -402,7 +403,7 @@ def _resolution_checks():
           and dm("transaction_audio", "gemini") == "gemini-3.5-flash-lite"
           and dm("chat", "openai") == "gpt-4o-mini"
           and dm("chat", "gemini") == "gemini-3.5-flash-lite"
-          and dm("chat", "claude") == "claude-sonnet-5-5",
+          and dm("chat", "claude") == "claude-sonnet-5-6",
           "catalogue: default_model per provider and exceptions")
     env = {"OPENAI_MODEL": "gpt-4o", "GEMINI_MODEL": "gemini-2.5-pro", "CLAUDE_MODEL": "claude-haiku-5-5"}
     check(dm("chat", "openai", env) == "gpt-4o" and dm("chat", "gemini", env) == "gemini-2.5-pro"
@@ -414,7 +415,7 @@ def _resolution_checks():
 
     # env parsing
     s = settings.parse_env("chat", {"AI_CHAT_PROVIDER": "claude"})
-    check(s == FeatureSetting(T("claude", "claude-sonnet-5-5"), None, "server"), "env_unit", s)
+    check(s == FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "server"), "env_unit", s)
     check(settings.parse_env("chat", {"AI_CHAT_MODEL": "claude-haiku-5-5"}) is None,
           "env_model_without_provider_ignored")
     s = settings.parse_env("chat", {"AI_CHAT_PROVIDER": "claude", "AI_CHAT_MODEL": "claude-haiku-5-5"})
@@ -422,7 +423,7 @@ def _resolution_checks():
     s = settings.parse_env("chat", {"AI_CHAT_PROVIDER": "openai", "AI_CHAT_BACKUPS": "none"})
     check(s is not None and s.backups == (), "env_backups_none", s)
     s = settings.parse_env("chat", {"AI_CHAT_PROVIDER": "openai", "AI_CHAT_BACKUPS": "gemini:gemini-2.5-pro,claude"})
-    check(s is not None and s.backups == (T("gemini", "gemini-2.5-pro"), T("claude", "claude-sonnet-5-5")),
+    check(s is not None and s.backups == (T("gemini", "gemini-2.5-pro"), T("claude", "claude-sonnet-5-6")),
           "env_backups_list", s)
 
     class Capture(logging.Handler):
@@ -461,7 +462,7 @@ def _resolution_checks():
     # built-in defaults through resolve (empty environment snapshot, no panel rows)
     settings.reload_env({})
     expected = {
-        "chat": ("gemini", "gemini-3.5-flash-lite"), "chat_advanced": ("claude", "claude-sonnet-5-5"),
+        "chat": ("gemini", "gemini-3.5-flash-lite"), "chat_advanced": ("claude", "claude-sonnet-5-6"),
         "insight_weekly": ("gemini", "gemini-3.5-flash-lite"),
         "insight_monthly": ("gemini", "gemini-3.5-flash-lite"), "insight_translation": ("gemini", "gemini-3.8-flash"),
         "budget_suggestion": ("openai", "gpt-4o-mini"), "budget_auto_create": ("openai", "gpt-4o-mini"),
@@ -473,7 +474,7 @@ def _resolution_checks():
     # resolution order: env beats built-in, panel beats env
     settings.reload_env({"AI_CHAT_PROVIDER": "claude"})
     r = settings.resolve("chat")
-    check(r.main == T("claude", "claude-sonnet-5-5") and r.source == "server", "resolve: env beats built-in", r)
+    check(r.main == T("claude", "claude-sonnet-5-6") and r.source == "server", "resolve: env beats built-in", r)
     panel = FeatureSetting(T("openai", "gpt-4o"), (), "panel")
     settings.set_panel_cache({"chat": panel})
     check(settings.resolve("chat") == panel and settings.resolve("insight_weekly").source == "default",
@@ -494,10 +495,10 @@ def _resolution_checks():
           and settings.resolve("insight_translation").main == T("gemini", "gemini-3.8-flash"),
           "builtin: other features keep literal models even with OPENAI_MODEL set")
     settings.reload_env({"CLAUDE_MODEL": "claude-haiku-5-5"})
-    check(settings.resolve("chat_advanced").main == T("claude", "claude-sonnet-5-5")
+    check(settings.resolve("chat_advanced").main == T("claude", "claude-sonnet-5-6")
           and settings.chain("chat_advanced", lambda p: True) == [
-              T("claude", "claude-sonnet-5-5"), T("openai", "gpt-4o-mini"), T("gemini", "gemini-3.5-flash-lite")],
-          "builtin: chat_advanced stays claude-sonnet-5-5 with CLAUDE_MODEL set; default backups are the other providers",
+              T("claude", "claude-sonnet-5-6"), T("openai", "gpt-4o-mini"), T("gemini", "gemini-3.5-flash-lite")],
+          "builtin: chat_advanced stays claude-sonnet-5-6 with CLAUDE_MODEL set; default backups are the other providers",
           settings.chain("chat_advanced", lambda p: True))
     settings.reload_env({"OPENAI_MODEL": "gpt-4o"})
     check(settings.resolve("budget_suggestion").main.model == "gpt-4o-mini"
@@ -556,7 +557,7 @@ def _resolution_checks():
     c = settings.chain("chat", lambda p: p != "claude")
     check(c == [T("gemini", "gemini-3.5-flash-lite"), T("openai", "gpt-4o-mini")], "chain_default_backups", c)
     c = settings.chain("chat", lambda p: True)
-    check(c == [T("gemini", "gemini-3.5-flash-lite"), T("openai", "gpt-4o-mini"), T("claude", "claude-sonnet-5-5")],
+    check(c == [T("gemini", "gemini-3.5-flash-lite"), T("openai", "gpt-4o-mini"), T("claude", "claude-sonnet-5-6")],
           "chain: every provider configured appends claude", c)
     c = settings.chain("transaction_audio", lambda p: True)
     check(c == [T("openai", "whisper-1"), T("gemini", "gemini-3.5-flash-lite")], "chain: audio never gets claude", c)
@@ -580,7 +581,7 @@ def _resolution_checks():
     check(len(e) == 1, "validate_duplicates: repeated backup", e)
     e = settings.validate("chat", FeatureSetting(T("nope", "x"), None, "panel"))
     check(len(e) == 1, "validate: unknown provider", e)
-    e = settings.validate("transaction_audio", FeatureSetting(T("claude", "claude-sonnet-5-5"), None, "panel"))
+    e = settings.validate("transaction_audio", FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "panel"))
     check(len(e) == 1, "validate: provider not allowed for the feature", e)
     e = settings.validate("chat", FeatureSetting(T("openai", ""), None, "panel"))
     check(len(e) == 1, "validate: empty model", e)
@@ -732,7 +733,7 @@ async def panel_checks():
               "panel: a rejected save keeps the previous setting")
 
         # load_panel skips (and logs) invalid rows
-        await ai_settings.upsert_feature_setting("transaction_audio", "claude", "claude-sonnet-5-5", None, "t@x")
+        await ai_settings.upsert_feature_setting("transaction_audio", "claude", "claude-sonnet-5-6", None, "t@x")
         await ai_settings.upsert_feature_setting("chat", "openai", "gpt-4o", [{"provider": "bogus", "model": "x"}], "t@x")
         settings.set_panel_cache({})
         await settings.load_panel()
@@ -743,7 +744,7 @@ async def panel_checks():
         await settings.clear_panel("chat")
 
         # warnings
-        s = FeatureSetting(T("claude", "claude-sonnet-5-5"), None, "panel")
+        s = FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "panel")
         w = settings.setting_warnings(s, lambda p: p != "claude")
         check(len(w) == 1 and "claude" in w[0].lower(), "setting_warnings: unconfigured main warns", w)
         check(settings.setting_warnings(s, lambda p: True) == [], "setting_warnings: configured main is clean")
@@ -1025,7 +1026,7 @@ async def health_checks():
 
     PF = ProviderFailure
     T = Target
-    haiku, sonnet = T("claude", "claude-haiku-5-5"), T("claude", "claude-sonnet-5-5")
+    haiku, sonnet = T("claude", "claude-haiku-5-5"), T("claude", "claude-sonnet-5-6")
     typo = T("claude", "claude-typo")
     t0 = 1_000_000.0
     health.reset()
@@ -1050,7 +1051,7 @@ async def health_checks():
         # billing/auth/not_configured cool the whole provider for 300 s
         for kind in ("billing", "auth", "not_configured"):
             health.reset()
-            health.mark_failure(PF("claude", "claude-sonnet-5-5", kind, ""), t0)
+            health.mark_failure(PF("claude", "claude-sonnet-5-6", kind, ""), t0)
             check(not health.is_available(sonnet, t0) and not health.is_available(haiku, t0)
                   and not health.is_available(typo, t0 + 299)
                   and health.is_available(T("openai", "gpt-4o"), t0),
@@ -1058,12 +1059,12 @@ async def health_checks():
             check(health.is_available(sonnet, t0 + 301) and health.is_available(haiku, t0 + 301),
                   f"cooloff_provider_scoped: {kind} clears after 300 s")
         health.reset()
-        health.mark_failure(PF("claude", "claude-sonnet-5-5", "billing", ""), t0)
+        health.mark_failure(PF("claude", "claude-sonnet-5-6", "billing", ""), t0)
         snap = health.snapshot(t0 + 5)
         check(abs(snap["claude"]["cooling_until"] - (t0 + 300)) < 1e-6, "health_snapshot: provider cooling_until", snap)
 
         # R2: a success proves the provider works again
-        health.mark_success(T("claude", "claude-sonnet-5-5"))
+        health.mark_success(T("claude", "claude-sonnet-5-6"))
         check(all(health.is_available(m, t0 + 1) for m in (sonnet, haiku, typo)),
               "mark_success_clears_provider_cooling: every claude model is available again")
         health.mark_failure(PF("claude", "claude-typo", "model_not_found", ""), t0)
@@ -1153,7 +1154,7 @@ async def health_checks():
         # persistence writes to ai_provider_status and swallows database errors
         from sql import ai_settings
         health.reset()
-        await health.persist_failure(PF("claude", "claude-sonnet-5-5", "auth", "Invalid key [redacted]"))
+        await health.persist_failure(PF("claude", "claude-sonnet-5-6", "auth", "Invalid key [redacted]"))
         await health.persist_success(T("gemini", "gemini-2.5-flash"))
         st = await ai_settings.get_provider_status()
         check(st["claude"]["last_error"] == "Invalid key [redacted]" and st["claude"]["last_error_at"] is not None
@@ -1189,7 +1190,7 @@ async def client_checks():
     from ai_providers.clients.base import get_client
     from ai_providers.types import Completion, Prompt
 
-    models = {"openai": "gpt-4o-mini", "gemini": "gemini-2.5-flash", "claude": "claude-sonnet-5-5"}
+    models = {"openai": "gpt-4o-mini", "gemini": "gemini-2.5-flash", "claude": "claude-sonnet-5-6"}
     stubenv.clear_fake_ai()
 
     check(all(get_client(p) is get_client(p) and get_client(p).name == p for p in models),
@@ -1237,15 +1238,15 @@ async def client_checks():
 
     # the SDK call shape: what each fake received
     prompt = Prompt("be brief", "hello", json_schema={"type": "object"}, max_tokens=321)
-    await get_client("claude").complete("claude-sonnet-5-5", prompt, effort="low")
+    await get_client("claude").complete("claude-sonnet-5-6", prompt, effort="low")
     k = stubenv.LAST_KWARGS["claude"]
     check(not ({"temperature", "top_p", "top_k", "thinking"} & set(k)) and k["fallbacks"] == "default"
           and k["betas"] == ["server-side-fallback-2026-07-01"], "claude_no_sampling_params: none sent, fallbacks default", sorted(k))
-    check(k["system"] == "be brief" and k["max_tokens"] == 321 and k["model"] == "claude-sonnet-5-5"
+    check(k["system"] == "be brief" and k["max_tokens"] == 321 and k["model"] == "claude-sonnet-5-6"
           and k["messages"] == [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]
           and k["output_config"] == {"format": {"type": "json_schema", "schema": {"type": "object", "additionalProperties": False}}, "effort": "low"},
           "claude: system, max_tokens, messages and output_config shape", k)
-    for model in ("claude-opus-5-5", "claude-fable-5-1"):
+    for model in ("claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1"):
         await get_client("claude").complete(model, Prompt("s", "hi"))
         k = stubenv.LAST_KWARGS["claude"]
         check(k.get("fallbacks") == "default" and "output_config" not in k and "temperature" not in k,
@@ -1253,9 +1254,9 @@ async def client_checks():
     await get_client("claude").complete("claude-haiku-5-5", Prompt("s", "hi"))
     k = stubenv.LAST_KWARGS["claude"]
     check("fallbacks" not in k and "betas" not in k, "claude: no fallbacks for other models", sorted(k))
-    await get_client("claude").complete("claude-sonnet-5-5", Prompt("", "hi"))
+    await get_client("claude").complete("claude-sonnet-5-6", Prompt("", "hi"))
     check("system" not in stubenv.LAST_KWARGS["claude"], "claude: empty system is omitted")
-    async for _ in get_client("claude").stream("claude-sonnet-5-5", Prompt("s", "hi"), effort="medium"):
+    async for _ in get_client("claude").stream("claude-sonnet-5-6", Prompt("s", "hi"), effort="medium"):
         pass
     k = stubenv.LAST_KWARGS["claude"]
     check(k["fallbacks"] == "default" and k["output_config"] == {"effort": "medium"}
@@ -1263,12 +1264,12 @@ async def client_checks():
 
     # a big max_tokens goes through stream() + get_final_message()
     before = len(outbox_lines())
-    r = await get_client("claude").complete("claude-sonnet-5-5", Prompt("s", "hi", max_tokens=20000))
+    r = await get_client("claude").complete("claude-sonnet-5-6", Prompt("s", "hi", max_tokens=20000))
     new = [x for x in outbox_lines()[before:] if x.get("kind") == "ai_call"]
     check(r.text and [x["target"] for x in new] == ["beta.messages.stream"],
           "claude: max_tokens > 16000 uses stream()", [x.get("target") for x in new])
     before = len(outbox_lines())
-    await get_client("claude").complete("claude-sonnet-5-5", Prompt("s", "hi", max_tokens=16000))
+    await get_client("claude").complete("claude-sonnet-5-6", Prompt("s", "hi", max_tokens=16000))
     new = [x for x in outbox_lines()[before:] if x.get("kind") == "ai_call"]
     check([x["target"] for x in new] == ["beta.messages.create"], "claude: max_tokens == 16000 uses create()")
 
@@ -1349,7 +1350,7 @@ async def client_checks():
         opts = stubenv._field(cfg, "http_options") if cfg is not None else None
         return stubenv._field(opts, "timeout") if opts is not None else None
 
-    tmodels = {"openai": "gpt-4o-mini", "claude": "claude-sonnet-5-5", "gemini": "gemini-2.5-flash"}
+    tmodels = {"openai": "gpt-4o-mini", "claude": "claude-sonnet-5-6", "gemini": "gemini-2.5-flash"}
 
     async def timeouts_via_default_call(feature, size):
         out = []
@@ -1366,21 +1367,21 @@ async def client_checks():
         check(got == (want, want, want * 1000),
               f"timeout_by_feature: {feature} with max_tokens {size} -> {want} s on openai, claude and gemini (ms)", got)
     await _runner.default_call(Prompt("s", "translate this", max_tokens=32000), "insight_translation")(
-        get_client("claude"), Target("claude", "claude-sonnet-5-5"))
+        get_client("claude"), Target("claude", "claude-sonnet-5-6"))
     check(stubenv.LAST_KWARGS["claude"].get("timeout") == 300,
           "timeout_by_feature: claude's streamed path for a 32000-token translation gets 300 s too",
           stubenv.LAST_KWARGS["claude"].get("timeout"))
     # complete() without a feature, and stream(): the 60 s default (OpenAI/Claude: the client's; Gemini: per request)
     big = Prompt("s", "hi", max_tokens=8000)
     await get_client("openai").complete("gpt-4o-mini", big)
-    await get_client("claude").complete("claude-sonnet-5-5", big)
+    await get_client("claude").complete("claude-sonnet-5-6", big)
     await get_client("gemini").complete("gemini-2.5-flash", big)
     check("timeout" not in stubenv.LAST_KWARGS["openai"] and "timeout" not in stubenv.LAST_KWARGS["claude"]
           and gemini_timeout() == 60_000, "timeout_by_feature: complete() with no timeout keeps 60 s",
           (stubenv.LAST_KWARGS["openai"].get("timeout"), stubenv.LAST_KWARGS["claude"].get("timeout"), gemini_timeout()))
     async for _ in get_client("openai").stream("gpt-4o-mini", big):
         pass
-    async for _ in get_client("claude").stream("claude-sonnet-5-5", big):
+    async for _ in get_client("claude").stream("claude-sonnet-5-6", big):
         pass
     async for _ in get_client("gemini").stream("gemini-2.5-flash", big):
         pass
@@ -1421,12 +1422,12 @@ async def client_checks():
     check(stubenv._field(stubenv.LAST_KWARGS["gemini"]["config"], "temperature") == 0.7, "temperature: gemini receives it")
     await get_client("gemini").complete("gemini-2.5-flash", Prompt("s", "hi"))
     check(stubenv._field(stubenv.LAST_KWARGS["gemini"]["config"], "temperature") is None, "temperature: gemini omits it when None")
-    await get_client("claude").complete("claude-sonnet-5-5", Prompt("s", "hi", temperature=0.5), effort="low")
-    async for _ in get_client("claude").stream("claude-sonnet-5-5", Prompt("s", "hi", temperature=0.5)):
+    await get_client("claude").complete("claude-sonnet-5-6", Prompt("s", "hi", temperature=0.5), effort="low")
+    async for _ in get_client("claude").stream("claude-sonnet-5-6", Prompt("s", "hi", temperature=0.5)):
         pass
     check("temperature" not in stubenv.LAST_KWARGS["claude"] and "temperature" not in str(stubenv.LAST_KWARGS["claude"]),
           "temperature: claude never sends it even when set (complete and stream)", stubenv.LAST_KWARGS["claude"])
-    await get_client("claude").complete("claude-sonnet-5-5", Prompt("s", "hi", temperature=0.5))
+    await get_client("claude").complete("claude-sonnet-5-6", Prompt("s", "hi", temperature=0.5))
     check("temperature" not in stubenv.LAST_KWARGS["claude"], "temperature: claude complete omits it")
 
     # R9: Claude gets a strict copy of the schema; the caller's dict is untouched
@@ -1437,7 +1438,7 @@ async def client_checks():
         "d": {"$ref": "#/$defs/D"}, "e": {"enum": ["object"]}},
         "required": ["a"], "$defs": {"D": {"type": "object", "properties": {"x": {"type": "string"}}}}}
     original = copy.deepcopy(schema)
-    await get_client("claude").complete("claude-sonnet-5-5", Prompt("s", "hi", json_schema=schema))
+    await get_client("claude").complete("claude-sonnet-5-6", Prompt("s", "hi", json_schema=schema))
     sent = stubenv.LAST_KWARGS["claude"]["output_config"]["format"]["schema"]
     check(schema == original, "claude_schema_strict: the caller's schema is not mutated")
     check(sent["additionalProperties"] is False
@@ -1532,16 +1533,16 @@ async def client_checks():
     await get_client("openai").transcribe("whisper-1", b"x", "a.wav", None)
     check("language" not in stubenv.LAST_KWARGS["openai"], "openai_transcribe: no language -> omitted")
     try:
-        await get_client("claude").transcribe("claude-sonnet-5-5", b"x", "a.wav", None)
+        await get_client("claude").transcribe("claude-sonnet-5-6", b"x", "a.wav", None)
         check(False, "claude_transcribe_not_supported", "no error")
     except NotImplementedError:
         check(True, "claude_transcribe_not_supported")
 
     # refusal and the other odd answers
     stubenv.set_fake_ai(claude="refusal")
-    r = await get_client("claude").complete("claude-sonnet-5-5", Prompt("s", "hi"))
+    r = await get_client("claude").complete("claude-sonnet-5-6", Prompt("s", "hi"))
     check(r.finish == "refusal" and r.text == "", "claude_refusal_finish: empty content tolerated", r)
-    items = [x async for x in get_client("claude").stream("claude-sonnet-5-5", Prompt("s", "hi"))]
+    items = [x async for x in get_client("claude").stream("claude-sonnet-5-6", Prompt("s", "hi"))]
     check(len(items) == 1 and items[0].finish == "refusal", "claude_refusal_finish: stream yields just the Completion", items)
     for p, m in models.items():
         stubenv.set_fake_ai(**{p: "empty"})
@@ -1591,7 +1592,7 @@ async def client_checks():
     check(stubenv.LAST_KWARGS["claude"]["max_tokens"] == 16 and "output_config" not in stubenv.LAST_KWARGS["claude"],
           "ping: claude max_tokens 16, no effort")
     stubenv.set_fake_ai(claude="auth", openai="auth")
-    for p, m in (("claude", "claude-sonnet-5-5"), ("openai", "whisper-1"), ("openai", "gpt-4o-mini")):
+    for p, m in (("claude", "claude-sonnet-5-6"), ("openai", "whisper-1"), ("openai", "gpt-4o-mini")):
         try:
             await get_client(p).ping(m)
             check(False, f"ping: {p}/{m} propagates SDK errors", "no error")
@@ -1670,7 +1671,7 @@ async def client_checks():
           and c.served_model == "claude-haiku-5-5",
           "claude usage: input_tokens + cache reads + cache writes, the cache parts apart, message.model served", c)
     c = claude_client._completion(NS(content=[NS(type="text", text="x" * 40)], stop_reason="refusal",
-                                     model="claude-sonnet-5-5"), Prompt("s" * 100, "u" * 100))
+                                     model="claude-sonnet-5-6"), Prompt("s" * 100, "u" * 100))
     check(c.input_tokens == 50 and c.output_tokens == 10 and c.estimated and c.finish == "refusal",
           "claude usage: no usage -> len // 4 of the prompt and the answer, marked estimated (review M8)", c)
 
@@ -1770,7 +1771,7 @@ def control_format_checks():
         got = e.status_code
     check(got == 404, "control_model_key: claude@claude-typo -> 404", got)
     try:
-        stubenv._begin("claude", "test", "claude-sonnet-5-5")
+        stubenv._begin("claude", "test", "claude-sonnet-5-6")
         got = "no error"
     except stubenv.FakeAPIError as e:
         got = e.status_code
@@ -1781,7 +1782,7 @@ def control_format_checks():
     got = []
     for _ in range(3):
         try:
-            got.append(stubenv._begin("claude", "test", "claude-sonnet-5-5"))
+            got.append(stubenv._begin("claude", "test", "claude-sonnet-5-6"))
         except stubenv.FakeAPIError as e:
             got.append(e.status_code)
     check(got == [429, 429, None], "control_times: two failures then success", got)
@@ -1847,7 +1848,7 @@ async def _runner_checks(uid):
     from sql.tables import ai_usage
 
     T = Target
-    claude_main = FeatureSetting(T("claude", "claude-sonnet-5-5"), None, "panel")
+    claude_main = FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "panel")
 
     async def usage_rows():
         return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(ai_usage.c.created_at))
@@ -1876,7 +1877,8 @@ async def _runner_checks(uid):
           "usage: AIProviderType.CLAUDE")
     # input/output unchanged; the cache rates and Haiku's long-prompt rate card were added with the AI cost fix
     check({m: (p["input"], p["output"]) for m, p in PRICING.get("claude", {}).items()}
-          == {"claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50), "claude-opus-5-5": (4.00, 20.00)},
+          == {"claude-sonnet-5-6": (2.00, 10.00), "claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50),
+              "claude-opus-5-6": (4.00, 20.00), "claude-opus-5-5": (4.00, 20.00)},
           "usage: PRICING['claude'] input/output", PRICING.get("claude"))
 
     # the happy path: the main provider answers, effort goes to claude, usage is tracked without fallback
@@ -1884,7 +1886,7 @@ async def _runner_checks(uid):
     n0 = len(await usage_rows())
     r, called = await go()
     ok = isinstance(r, runner.RunResult)
-    check(ok and r.target == T("claude", "claude-sonnet-5-5") and r.fallback_from is None and called == ["claude"]
+    check(ok and r.target == T("claude", "claude-sonnet-5-6") and r.fallback_from is None and called == ["claude"]
           and r.value.text == stubenv.FAKE_REPLY and r.completion.input_tokens == 10,
           "run: the main provider answers", (r, called))
     check(stubenv.LAST_KWARGS["claude"].get("output_config", {}).get("effort") == "low",
@@ -1916,25 +1918,25 @@ async def _runner_checks(uid):
 
     # a refusal is recorded as kind "refusal", an empty answer as "unusable"
     health.reset()
-    r, _ = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"), claude="refusal")
+    r, _ = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"), claude="refusal")
     check(isinstance(r, AllProvidersFailed) and [f.kind for f in r.failures] == ["refusal"],
           "run: refusal failure kind", r)
-    check(health.is_available(T("claude", "claude-sonnet-5-5")), "health_unchanged: refusal does not cool the target")
-    r, _ = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"), claude="empty")
+    check(health.is_available(T("claude", "claude-sonnet-5-6")), "health_unchanged: refusal does not cool the target")
+    r, _ = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"), claude="empty")
     check(isinstance(r, AllProvidersFailed) and [f.kind for f in r.failures] == ["unusable"],
           "run: empty answer failure kind unusable", r)
-    check(health.is_available(T("claude", "claude-sonnet-5-5")), "health_unchanged: unusable does not cool the target")
+    check(health.is_available(T("claude", "claude-sonnet-5-6")), "health_unchanged: unusable does not cool the target")
 
     # R11: a provider-wide failure skips the provider's later targets in the same request
     health.reset()
-    two_claudes = FeatureSetting(T("claude", "claude-sonnet-5-5"),
+    two_claudes = FeatureSetting(T("claude", "claude-sonnet-5-6"),
                                  (T("claude", "claude-haiku-5-5"), T("openai", "gpt-4o-mini")), "panel")
     r, called = await go(setting=two_claudes, claude="billing")
     check(isinstance(r, runner.RunResult) and r.target == T("openai", "gpt-4o-mini") and r.fallback_from == "claude"
           and called == ["claude", "openai"], "recheck_availability: billing skips claude-haiku in the same request",
           (r, called))
     health.reset()
-    r, called = await go(setting=two_claudes, **{"claude@claude-sonnet-5-5": "model_not_found"})
+    r, called = await go(setting=two_claudes, **{"claude@claude-sonnet-5-6": "model_not_found"})
     check(isinstance(r, runner.RunResult) and r.target == T("claude", "claude-haiku-5-5")
           and called == ["claude", "claude"], "recheck_availability: a model-scoped failure still tries the other model",
           (r, called))
@@ -1945,7 +1947,7 @@ async def _runner_checks(uid):
     r, called = await go(claude="bad_request")
     check(isinstance(r, stubenv.FakeAPIError) and r.status_code == 400 and called == ["claude"],
           "no_fallback_on_bad_request: the error propagates, no openai or gemini call", (r, called))
-    check(health.is_available(T("claude", "claude-sonnet-5-5")) and len(await usage_rows()) == n0,
+    check(health.is_available(T("claude", "claude-sonnet-5-6")) and len(await usage_rows()) == n0,
           "no_fallback_on_bad_request: no cool-off and no usage row")
 
     # a parse error that is not UnusableAnswer is a bug in our code: it propagates
@@ -1959,7 +1961,7 @@ async def _runner_checks(uid):
     # no_backups_fails
     health.reset()
     n0 = len(await usage_rows())
-    r, called = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"), claude="billing")
+    r, called = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"), claude="billing")
     check(isinstance(r, AllProvidersFailed) and len(r.failures) == 1 and r.failures[0].kind == "billing"
           and r.failures[0].provider == "claude" and called == ["claude"], "no_backups_fails: one billing failure", (r, called))
     check(len(await usage_rows()) == n0, "no_backups_fails: no usage row")
@@ -1988,18 +1990,18 @@ async def _runner_checks(uid):
     health.reset()
     old_key = os.environ.pop("ANTHROPIC_API_KEY", None)
     try:
-        r, called = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"))
+        r, called = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"))
     finally:
         if old_key is not None:
             os.environ["ANTHROPIC_API_KEY"] = old_key
     check(isinstance(r, AllProvidersFailed) and [f.kind for f in r.failures] == ["not_configured"] and called == [],
           "not_configured: with no backups the feature fails", r)
-    check(health.is_available(T("claude", "claude-sonnet-5-5")),
+    check(health.is_available(T("claude", "claude-sonnet-5-6")),
           "health_unchanged: not_configured does not cool the target")
 
     # F5: an unconfigured main never counts as "available", so a cooling backup is still tried (all unhealthy -> in order)
     health.reset()
-    one_backup = FeatureSetting(T("claude", "claude-sonnet-5-5"), (T("openai", "gpt-4o-mini"),), "panel")
+    one_backup = FeatureSetting(T("claude", "claude-sonnet-5-6"), (T("openai", "gpt-4o-mini"),), "panel")
     await settings.save_panel("chat", one_backup, "t6@x")
     health.mark_failure(runner.ProviderFailure("openai", "gpt-4o-mini", "rate_limit", "429"))
     old_key = os.environ.pop("ANTHROPIC_API_KEY", None)
@@ -2009,14 +2011,14 @@ async def _runner_checks(uid):
     finally:
         if old_key is not None:
             os.environ["ANTHROPIC_API_KEY"] = old_key
-    check(listed == [T("claude", "claude-sonnet-5-5"), T("openai", "gpt-4o-mini")],
+    check(listed == [T("claude", "claude-sonnet-5-6"), T("openai", "gpt-4o-mini")],
           "unconfigured_main_cooling_backup: _targets falls back to the whole chain in order", listed)
     check(isinstance(r, runner.RunResult) and r.target == T("openai", "gpt-4o-mini") and r.fallback_from == "claude"
           and called == ["openai"], "unconfigured_main_cooling_backup: the cooling backup still answers", (r, called))
     health.reset()
     health.mark_failure(runner.ProviderFailure("openai", "gpt-4o-mini", "rate_limit", "429"))
     listed = list(runner._targets("chat"))
-    check(listed == [T("claude", "claude-sonnet-5-5")],
+    check(listed == [T("claude", "claude-sonnet-5-6")],
           "unconfigured_main_cooling_backup: with a configured main the cooling backup is still skipped", listed)
 
     # F1: a model-level 400 (OpenAI "Invalid model" / unsupported max_tokens) falls back, cools only that pair and
@@ -2047,13 +2049,13 @@ async def _runner_checks(uid):
                          **{"claude@claude-typo": "model_not_found"})
     check(isinstance(r, runner.RunResult) and r.target.provider == "openai" and r.fallback_from == "claude"
           and called == ["claude", "openai"], "model_typo_scoped: chat falls back from the typo'd model", (r, called))
-    # the control file keeps the typo entry: it must not affect claude-sonnet-5-5
-    r, called = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-5"), None, "panel"), feature="insight_weekly",
+    # the control file keeps the typo entry: it must not affect claude-sonnet-5-6
+    r, called = await go(setting=FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "panel"), feature="insight_weekly",
                          **{"claude@claude-typo": "model_not_found"})
-    check(isinstance(r, runner.RunResult) and r.target == T("claude", "claude-sonnet-5-5") and r.fallback_from is None
-          and called == ["claude"], "model_typo_scoped: insight_weekly on claude-sonnet-5-5 still answers from claude",
+    check(isinstance(r, runner.RunResult) and r.target == T("claude", "claude-sonnet-5-6") and r.fallback_from is None
+          and called == ["claude"], "model_typo_scoped: insight_weekly on claude-sonnet-5-6 still answers from claude",
           (r, called))
-    check(not health.is_available(T("claude", "claude-typo")) and health.is_available(T("claude", "claude-sonnet-5-5")),
+    check(not health.is_available(T("claude", "claude-typo")) and health.is_available(T("claude", "claude-sonnet-5-6")),
           "model_typo_scoped: only the typo'd pair cools off")
     await settings.clear_panel("insight_weekly")
 
@@ -2073,7 +2075,7 @@ async def _runner_checks(uid):
     check(isinstance(r, runner.RunResult) and r.target.provider == "claude" and r.fallback_from is None
           and called == ["claude", "claude", "claude"] and sleeps == [5, 10],
           "background_retries_rate_limit: claude answers on the third try", (r, called, sleeps))
-    check(health.is_available(T("claude", "claude-sonnet-5-5")), "background_retries_rate_limit: no cool-off after success")
+    check(health.is_available(T("claude", "claude-sonnet-5-6")), "background_retries_rate_limit: no cool-off after success")
     health.reset()
     r, called = await go(claude={"kind": "rate_limit", "times": 1})
     check(isinstance(r, runner.RunResult) and r.target.provider == "openai" and called == ["claude", "openai"],
@@ -2150,11 +2152,11 @@ async def _runner_checks(uid):
     st = await ai_settings.get_provider_status()
     check(isinstance(err, stubenv.FakeAPIError) and (st.get("claude") or {}).get("last_error"),
           "stream_mid_failure_recorded: claude last_error is persisted", st.get("claude"))
-    check(health.is_available(T("claude", "claude-sonnet-5-5")),
+    check(health.is_available(T("claude", "claude-sonnet-5-6")),
           "stream_mid_failure_recorded: one server failure does not cool yet")
     items, err, called = await go_stream(claude="fail_mid_stream")
     check(isinstance(err, stubenv.FakeAPIError) and called == ["claude"]
-          and not health.is_available(T("claude", "claude-sonnet-5-5")),
+          and not health.is_available(T("claude", "claude-sonnet-5-6")),
           "stream_mid_failure_recorded: a second mid-stream 503 cools claude (server streak)", (err, called))
     items, err, called = await go_stream()
     check(isinstance(items[-1] if items else None, runner.RunResult) and items[-1].target.provider == "openai"
@@ -2246,13 +2248,13 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
     await gen.aclose()
     await gen.aclose()  # closing again changes nothing
     rows = await new_rows(n0)
-    check(len(rows) == 1 and rows[0]["provider"] == "claude" and rows[0]["model_name"] == "claude-sonnet-5-5"
+    check(len(rows) == 1 and rows[0]["provider"] == "claude" and rows[0]["model_name"] == "claude-sonnet-5-6"
           and rows[0]["outcome"] == "cancelled" and rows[0]["cost_estimated"] is True
           and rows[0]["input_tokens"] == 200 and rows[0]["output_tokens"] == len("".join(got)) // 4
           and rows[0]["fallback_from"] is None and float(rows[0]["estimated_cost_usd"]) > 0,
           "stream_closed_after_2_chunks: exactly one 'cancelled' row, tokens estimated from the prompt and the text sent",
           (got, rows))
-    check(health.is_available(T("claude", "claude-sonnet-5-5")), "stream_closed_after_2_chunks: no cool-off")
+    check(health.is_available(T("claude", "claude-sonnet-5-6")), "stream_closed_after_2_chunks: no cool-off")
 
     # the request task is cancelled mid-stream: the row is still written (scheduled, not awaited in the cancel path)
     n0 = await start(claude="slow")
@@ -2283,7 +2285,7 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
     rows = await new_rows(n0)
     check(isinstance(items[-1], runner.RunResult) and len(rows) == 1 and rows[0]["outcome"] == "used"
           and rows[0]["input_tokens"] == stubenv.FAKE_USAGE[0] and rows[0]["output_tokens"] == stubenv.FAKE_USAGE[1]
-          and rows[0]["cost_estimated"] is False and rows[0]["served_model"] == "claude-sonnet-5-5",
+          and rows[0]["cost_estimated"] is False and rows[0]["served_model"] == "claude-sonnet-5-6",
           "stream_completed: exactly one 'used' row with the provider's usage and the served model", rows)
     # closed right after the RunResult: still one row
     n0 = await start()
@@ -2299,7 +2301,7 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
     n0 = await start()
     gen = runner.run_stream("chat", user_id=uid, prompt=big)
     await gen.aclose()
-    await settings.save_panel("chat", FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"), "t6@x")
+    await settings.save_panel("chat", FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"), "t6@x")
     stubenv.set_fake_ai(claude="server")
     try:
         [x async for x in runner.run_stream("chat", user_id=uid, prompt=big)]
@@ -2338,11 +2340,11 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
           == [("claude", "rejected", None), ("openai", "used", "claude")],
           "rejected_answer_recorded: an empty streamed answer before any chunk is 'rejected', the backup 'used'",
           [(x["provider"], x["outcome"], x["fallback_from"]) for x in rows])
-    check(health.is_available(T("claude", "claude-sonnet-5-5")), "rejected_answer_recorded: no cool-off")
+    check(health.is_available(T("claude", "claude-sonnet-5-6")), "rejected_answer_recorded: no cool-off")
 
     # a `call` that gives up after billed requests passes them on its UnusableAnswer
     n0 = await start()
-    await settings.save_panel("chat", FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"), "t6@x")
+    await settings.save_panel("chat", FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"), "t6@x")
 
     async def gives_up(client, t):
         raise UnusableAnswer("cut off", completion=Completion("", 100, 50, "stop", cached_input_tokens=20))
@@ -2392,7 +2394,7 @@ async def _cost_runner_checks(uid, usage_rows, go, go_stream, parse_json, claude
               and rows[0]["input_tokens"] == stubenv.FAKE_USAGE[0],
               f"success_write_survives_cancel: {label} cancelled during the usage INSERT still writes exactly one "
               "'used' row (M4)", (cancelled, rows))
-        check(health.is_available(T("claude", "claude-sonnet-5-5")), f"success_write_survives_cancel: {label} no cool-off")
+        check(health.is_available(T("claude", "claude-sonnet-5-6")), f"success_write_survives_cancel: {label} no cool-off")
         st = await ai_settings.get_provider_status()
         check((st.get("claude") or {}).get("last_success_at") is not None,
               f"success_write_survives_cancel: {label} cancelled during the usage INSERT still saves the provider's "
@@ -2489,7 +2491,8 @@ def pricing_checks():
                                        ("gemini", "gemini-2.5-flash", M, 2.80), ("gemini", "gemini-2.5-flash-lite", M, 0.50),
                                        ("gemini", "gemini-2.5-pro", 100_000, 10.125),
                                        ("gemini", "gemini-3.5-flash-lite", M, 2.80),
-                                       ("claude", "claude-sonnet-5-5", M, 12.00), ("claude", "claude-haiku-5-5", 100_000, 0.51),
+                                       ("claude", "claude-sonnet-5-6", M, 12.00), ("claude", "claude-haiku-5-5", 100_000, 0.51),
+                                       ("claude", "claude-opus-5-6", M, 24.00), ("claude", "claude-sonnet-5-5", M, 12.00),
                                        ("claude", "claude-opus-5-5", M, 24.00)):
         got = cc(provider, model, tin, M, at=datetime(2026, 11, 7, tzinfo=UTC))
         check(near(got, want), f"pricing: {provider}/{model} {tin:,} in + 1M out = ${want}", got)
@@ -2549,7 +2552,7 @@ def pricing_checks():
     check(near(cc("gemini", "gemini-2.5-flash", M, M, served_model="models/gemini-3.5-flash-lite"), 2.80)
           and near(cc("openai", "gpt-4o-mini", M, M, served_model="gpt-4o-mini-2024-07-18"), 0.75)
           and near(cc("openai", "gpt-4o", M, M, served_model="gpt-4o-2024-08-06"), 12.5)
-          and near(cc("claude", "claude-sonnet-5-5", M, M, served_model="claude-sonnet-5-5-20261001"), 12.0)
+          and near(cc("claude", "claude-sonnet-5-6", M, M, served_model="claude-sonnet-5-6-20261221"), 12.0)
           and near(cc("gemini", "gemini-2.5-flash", M, M, served_model="gemini-2.5-flash-latest"), 2.80),
           "served_model: models/ prefix and -YYYY-MM-DD / -YYYYMMDD / -latest suffixes price as the base model")
     check(near(cc("gemini", "gemini-2.5-flash", M, M, served_model="gemini-2.5-flash-lite"), 0.50)
@@ -2577,15 +2580,15 @@ def pricing_checks():
           and near(cc("gemini", "gemini-2.5-flash", M, 0, audio_input_tokens=500_000, cached_input_tokens=600_000),
                    round(0.5 * 0.03 + 0.1 * 0.10 + 0.4 * 1.00, 6)),
           "cached_tokens: cached tokens count against the text input first, then the audio (cached audio 0.10)")
-    check(near(cc("claude", "claude-sonnet-5-5", M, 0, cached_input_tokens=M), 0.20)
-          and near(cc("claude", "claude-opus-5-5", M, 0, cached_input_tokens=M), 0.20)
+    check(all(near(cc("claude", m, M, 0, cached_input_tokens=M), 0.10) for m in ("claude-sonnet-5-6", "claude-sonnet-5-5"))
+          and all(near(cc("claude", m, M, 0, cached_input_tokens=M), 0.20) for m in ("claude-opus-5-6", "claude-opus-5-5"))
           and near(cc("claude", "claude-haiku-5-5", 100_000, 0, cached_input_tokens=100_000), 0.001)
-          and near(cc("claude", "claude-sonnet-5-5", M, 0, cache_write_tokens=M), 2.50)
-          and near(cc("claude", "claude-opus-5-5", M, 0, cache_write_tokens=M), 5.00)
+          and near(cc("claude", "claude-sonnet-5-6", M, 0, cache_write_tokens=M), 2.50)
+          and near(cc("claude", "claude-opus-5-6", M, 0, cache_write_tokens=M), 5.00)
           and near(cc("claude", "claude-haiku-5-5", 100_000, 0, cache_write_tokens=100_000), 0.0125)
-          and near(cc("claude", "claude-sonnet-5-5", 3000, 0, cached_input_tokens=1000, cache_write_tokens=1000),
-                   (1000 * 2.0 + 1000 * 0.2 + 1000 * 2.5) / M),
-          "cached_tokens: claude cache reads (sonnet 0.20 = 0.1x, opus 0.20 = 0.05x, haiku 0.01) and 5-minute "
+          and near(cc("claude", "claude-sonnet-5-6", 3000, 0, cached_input_tokens=1000, cache_write_tokens=1000),
+                   (1000 * 2.0 + 1000 * 0.1 + 1000 * 2.5) / M),
+          "cached_tokens: claude cache reads (sonnet 0.10 and opus 0.20 = 0.05x, haiku 0.01 = 0.1x) and 5-minute "
           "cache writes (1.25x)")
 
     # C: the audio/text split, and the long-prompt rate cards
@@ -2628,11 +2631,11 @@ def pricing_checks():
     # review M5: "answered by" only for another model, not a dated snapshot of the same one
     check(not aus.served_differs("openai", "gpt-4o-mini", "gpt-4o-mini-2024-07-18")
           and not aus.served_differs("gemini", "gemini-2.5-flash", "models/gemini-2.5-flash-001")
-          and not aus.served_differs("claude", "claude-sonnet-5-5", None)
-          and not aus.served_differs("claude", "claude-sonnet-5-5", "")
+          and not aus.served_differs("claude", "claude-sonnet-5-6", None)
+          and not aus.served_differs("claude", "claude-sonnet-5-6", "")
           and aus.served_differs("gemini", "gemini-2.5-flash", "gemini-3.5-flash-lite")
           and aus.served_differs("gemini", "gemini-2.5-flash", "gemini-2.5-flash-lite")
-          and aus.served_differs("claude", "claude-sonnet-5-5", "claude-opus-5-5")
+          and aus.served_differs("claude", "claude-sonnet-5-6", "claude-sonnet-5-5")
           and aus.served_differs("gemini", "gemini-2.5-flash", "gemini-x-preview")
           and not aus.served_differs("openai", "my-custom-model", "my-custom-model-2026-01-01"),
           "served_differs: snapshots/aliases are the same model; another model (or an unknown one) differs")
@@ -2686,7 +2689,7 @@ async def cost_tracking_checks():
         future = datetime(2031, 1, 1, tzinfo=UTC)  # alone in this window
         for n, outcome in enumerate(("rejected", "used", "cancelled", None, "rejected")):
             await execute(insert(ai_usage).values(id=f"{uid}-fb{n}", user_id=uid, feature_type="chat",
-                                                  provider="claude", model_name="claude-sonnet-5-5",
+                                                  provider="claude", model_name="claude-sonnet-5-6",
                                                   fallback_from="gemini", outcome=outcome,
                                                   created_at=future + timedelta(seconds=n)))
         counts = await ai_usage_db.backup_answer_counts(future - timedelta(seconds=1))
@@ -2700,7 +2703,7 @@ async def cost_tracking_checks():
             ("a", "chat", "gemini", "gemini-2.5-flash", 1_000_000, 100_000, 0.105, {}),
             ("b", "transaction_audio_transcription", "openai", "whisper-1", 55, 55, 0.0, {}),
             ("c", "transaction_audio_transcription", "gemini", "gemini-2.5-flash", 2000, 10, 0.000153, {}),
-            ("d", "chat", "claude", "claude-sonnet-5-5", 1000, 100, 0.003, {}),  # already right: unchanged
+            ("d", "chat", "claude", "claude-sonnet-5-6", 1000, 100, 0.003, {}),  # already right: unchanged
             ("e", "chat", "openai", "gpt-4o-mini", 1_000_000, 0, 0.15, {"cached_input_tokens": 400_000,
                                                                         "served_model": "gpt-4o-mini-2024-07-18"}),
             ("f", "transaction_audio_transcription", "openai", "whisper-1", 3, 3, 0.0,
@@ -2828,7 +2831,7 @@ async def refresh_race_checks():
         settings.set_panel_cache({})
         settings.reload_env({})
         x = FeatureSetting(T("openai", "gpt-4o"), (), "panel")
-        y = FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel")
+        y = FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel")
 
         # a load that started before a newer save finishes after it: the save wins
         await settings.save_panel("chat", x, "t7@x")
@@ -2956,23 +2959,24 @@ async def admin_api_checks():
               "settings_get_known_models_per_feature: audio offers only the speech-to-text models on openai",
               audio.get("known_models"))
         check(chat.get("known_models") == {"openai": ["gpt-4o-mini", "gpt-4o"], "gemini": gemini_models,
-                                           "claude": ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]}
+                                           "claude": ["claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-5",
+                   "claude-opus-5-5"]}
               and all(set(f["known_models"]) == set(f["allowed"]) for f in feats.values())
               and not any("whisper-1" in ms for k, f in feats.items() if k != "transaction_audio"
                           for ms in f["known_models"].values()),
               "settings_get_known_models_per_feature: other features never offer whisper-1",
               {k: f.get("known_models") for k, f in feats.items()})
         check(chat.get("default_chain") == [{"provider": "openai", "model": "gpt-4o-mini"},
-                                            {"provider": "claude", "model": "claude-sonnet-5-5"}],
+                                            {"provider": "claude", "model": "claude-sonnet-5-6"}],
               "settings_get: default_chain is what null backups expand to", chat.get("default_chain"))
         adv = feats.get("chat_advanced", {})
         check(adv.get("label") == "Advanced chat" and adv.get("allowed") == ["openai", "gemini", "claude"]
-              and adv.get("effective") == {"main": {"provider": "claude", "model": "claude-sonnet-5-5"},
+              and adv.get("effective") == {"main": {"provider": "claude", "model": "claude-sonnet-5-6"},
                                            "backups": None, "source": "default"}
               and adv.get("default_chain") == [{"provider": "openai", "model": "gpt-4o-mini"},
                                                {"provider": "gemini", "model": "gemini-3.5-flash-lite"}]
               and adv.get("known_models") == chat.get("known_models"),
-              "settings_get: the 'Advanced chat' row (built-in claude-sonnet-5-5, the other providers as backups)", adv)
+              "settings_get: the 'Advanced chat' row (built-in claude-sonnet-5-6, the other providers as backups)", adv)
         check(feats["transaction_audio"]["allowed"] == ["openai", "gemini"]
               and [t["provider"] for t in feats["transaction_audio"]["default_chain"]] == ["gemini"],
               "settings_get: audio never offers or chains claude", feats["transaction_audio"])
@@ -2982,7 +2986,7 @@ async def admin_api_checks():
 
         # --- PUT /settings/{feature}
         put = lambda feature, body, h=None: c.put(f"/api/admin/ai/settings/{feature}", headers=h or AD, json=body)  # noqa: E731
-        claude = {"provider": "claude", "model": "claude-sonnet-5-5"}
+        claude = {"provider": "claude", "model": "claude-sonnet-5-6"}
         r = put("chat", {"main": claude, "backups": []})
         j = r.json() if r.status_code == 200 else {}
         check(r.status_code == 200 and j.get("effective") == {"main": claude, "backups": [], "source": "panel"}
@@ -3073,7 +3077,7 @@ async def admin_api_checks():
               "settings_put: explicit backups are stored", r.text[:300])
 
         # --- unconfigured main: the handler's warnings come from setting_warnings (the server has every key)
-        w = settings.setting_warnings(FeatureSetting(T("claude", "claude-sonnet-5-5"), (), "panel"),
+        w = settings.setting_warnings(FeatureSetting(T("claude", "claude-sonnet-5-6"), (), "panel"),
                                       configured=lambda p: p != "claude")
         check(len(w) == 1 and "claude" in w[0].lower(), "unconfigured_warning", w)
 
@@ -3177,7 +3181,7 @@ async def admin_api_checks():
         saved = (settings._env, dict(settings._env_units), settings._panel)
         try:
             settings.reload_env({})
-            settings.set_panel_cache({"chat": FeatureSetting(T("claude", "claude-sonnet-5-5"), None, "panel")})
+            settings.set_panel_cache({"chat": FeatureSetting(T("claude", "claude-sonnet-5-6"), None, "panel")})
             stubenv.set_fake_ai(claude="billing")
             res = await runner.run("chat", user_id=uid, call=runner.default_call(Prompt("s", "u"), "chat"))
         finally:
@@ -3288,7 +3292,7 @@ async def chat_checks():
         async def usage():
             return await fetch_all(select(ai_usage).where(ai_usage.c.user_id == uid).order_by(ai_usage.c.created_at))
 
-        claude = {"provider": "claude", "model": "claude-sonnet-5-5"}
+        claude = {"provider": "claude", "model": "claude-sonnet-5-6"}
         put = lambda body: c.put("/api/admin/ai/settings/chat", headers=AD, json=body)  # noqa: E731
 
         # --- chat = claude from the panel
@@ -3300,7 +3304,7 @@ async def chat_checks():
               f"{r.status_code} {called} {fr[-2:]}")
         rows = await usage()
         check(len(rows) == u0 + 1 and rows[-1]["provider"] == "claude" and rows[-1]["feature_type"] == "chat"
-              and rows[-1]["model_name"] == "claude-sonnet-5-5" and rows[-1]["fallback_from"] is None,
+              and rows[-1]["model_name"] == "claude-sonnet-5-6" and rows[-1]["fallback_from"] is None,
               "chat: exactly one usage row per exchange, from the runner (no duplicate tracking)",
               [(x["provider"], x["model_name"], x["fallback_from"]) for x in rows[u0:]])
         check(await n_messages() == m0 + 2, "chat: a successful exchange is saved to history", (m0, await n_messages()))
@@ -3435,7 +3439,7 @@ async def _chat_inprocess_checks(uid):
 
         # The runner is replaced to drive the outcomes the fakes can't reach directly.
         orig = runner.run_stream
-        t = Target("claude", "claude-sonnet-5-5")
+        t = Target("claude", "claude-sonnet-5-6")
         closed = []
 
         def fake(*outcomes):
@@ -3547,7 +3551,7 @@ async def insight_checks():
         uid, U = premium_user("main")
 
         # --- regenerate ignores ai_provider: the insight_weekly setting decides, and the row names the answerer
-        r = put("insight_weekly", "claude", "claude-sonnet-5-5")
+        r = put("insight_weekly", "claude", "claude-sonnet-5-6")
         check(r.status_code == 200, "insights setup: PUT insight_weekly = claude", f"{r.status_code} {r.text[:200]}")
         before, rows0 = len(outbox_lines()), n_rows(uid)
         r = c.post("/api/insights/regenerate", headers=U, params={"ai_provider": "openai", "insight_type": "weekly"})
@@ -3576,7 +3580,7 @@ async def insight_checks():
         admin_reset(c, AD)
 
         # --- translation on claude
-        r = put("insight_translation", "claude", "claude-sonnet-5-5")
+        r = put("insight_translation", "claude", "claude-sonnet-5-6")
         check(r.status_code == 200, "insights setup: PUT insight_translation = claude", f"{r.status_code} {r.text[:200]}")
         before = len(outbox_lines())
         r = c.post("/api/insights/translate-myanmar", headers=U, params={"ai_provider": "openai", "insight_type": "weekly"})
@@ -3639,7 +3643,7 @@ async def insight_checks():
 
         # --- a user without data gets a placeholder stored under the feature's current main provider
         uid4, U4 = premium_user("empty", with_tx=False)
-        put("insight_monthly", "claude", "claude-sonnet-5-5")
+        put("insight_monthly", "claude", "claude-sonnet-5-6")
         before = len(outbox_lines())
         r = c.get("/api/insights", headers=U4, params={"insight_type": "monthly", "ai_provider": "openai"})
         row = newest(uid4, "monthly")
@@ -3730,7 +3734,7 @@ async def _insight_inprocess_checks(uid):
         # of the user's figures needs consistency; never sent to Claude)
         for feature, gen, limits in (("insight_weekly", ins.generate_weekly_insight, {"openai": 2500, "gemini": 8192, "claude": 12000}),
                                      ("insight_monthly", ins.generate_monthly_insight, {"openai": 3000, "gemini": 8192, "claude": 12000})):
-            for provider, model in (("openai", "gpt-4o-mini"), ("gemini", "gemini-2.5-flash"), ("claude", "claude-sonnet-5-5")):
+            for provider, model in (("openai", "gpt-4o-mini"), ("gemini", "gemini-2.5-flash"), ("claude", "claude-sonnet-5-6")):
                 use(feature, provider, model)
                 row = await gen(book, tz=default_zone())
                 kw = stubenv.LAST_KWARGS[provider]
@@ -3776,7 +3780,7 @@ async def _insight_inprocess_checks(uid):
         kw = stubenv.LAST_KWARGS["openai"]
         check(kw.get("max_completion_tokens") == 8000 and kw.get("temperature") == 0.3, "translation: openai 8000 tokens, temperature 0.3",
               (kw.get("max_completion_tokens"), kw.get("temperature")))
-        use("insight_translation", "claude", "claude-sonnet-5-5")
+        use("insight_translation", "claude", "claude-sonnet-5-6")
         await ins.translate_insight_to_myanmar("## Hi\nYou spent $5.", user_id=uid, is_placeholder=False)
         kw = stubenv.LAST_KWARGS["claude"]
         check(kw.get("max_tokens") == 32000 and "temperature" not in kw, "translation: claude 32000 tokens, no temperature",
@@ -3831,7 +3835,7 @@ async def _insight_inprocess_checks(uid):
                                              for r in rows])
 
         # ... and with no backups it still fails as InsightAIError (nothing cached, as before)
-        settings.set_panel_cache({"insight_translation": FeatureSetting(Target("claude", "claude-sonnet-5-5"), (), "panel")})
+        settings.set_panel_cache({"insight_translation": FeatureSetting(Target("claude", "claude-sonnet-5-6"), (), "panel")})
         health.reset()
         stubenv.set_fake_ai(claude={"kind": "length_once", "times": 10})
         try:
@@ -3845,7 +3849,7 @@ async def _insight_inprocess_checks(uid):
         stubenv.clear_fake_ai()
 
         # AllProvidersFailed -> InsightAIError(rate_limited=all_rate_limited, provider=<main provider>)
-        settings.set_panel_cache({"insight_weekly": FeatureSetting(Target("claude", "claude-sonnet-5-5"), (), "panel")})
+        settings.set_panel_cache({"insight_weekly": FeatureSetting(Target("claude", "claude-sonnet-5-6"), (), "panel")})
         for kind, rate_limited, billing in (("rate_limit", True, False), ("server", False, False), ("billing", False, True)):
             health.reset()
             stubenv.set_fake_ai(claude=kind)
@@ -3946,7 +3950,7 @@ async def budget_checks():
         uid, U = premium_user("main")
 
         # --- budget_suggest_on_claude
-        r = put("budget_suggestion", "claude", "claude-sonnet-5-5")
+        r = put("budget_suggestion", "claude", "claude-sonnet-5-6")
         check(r.status_code == 200, "budget setup: PUT budget_suggestion = claude", f"{r.status_code} {r.text[:200]}")
         before = len(outbox_lines())
         r = c.post("/api/budgets/ai-suggest", headers=U, json=suggest_body)
@@ -3957,13 +3961,13 @@ async def budget_checks():
               and cats[0]["allocated_amount"] == 450 and "Ko Toe Pwar can't answer" not in " ".join(body.get("warnings") or []),
               "budget_suggest_on_claude: 200, one claude call, the AI's categories are used",
               f"{r.status_code} {r.text[:300]} {calls(before)}")
-        check(len(rows) == 1 and rows[0]["provider"] == "claude" and rows[0]["model_name"] == "claude-sonnet-5-5"
+        check(len(rows) == 1 and rows[0]["provider"] == "claude" and rows[0]["model_name"] == "claude-sonnet-5-6"
               and rows[0]["fallback_from"] is None, "budget_suggest_on_claude: exactly one usage row, provider claude",
               [(x["provider"], x["model_name"], x["fallback_from"]) for x in rows])
         admin_reset(c, AD)
 
         # --- a bad answer falls back to the next provider; the usage row names the provider that failed
-        put("budget_suggestion", "claude", "claude-sonnet-5-5")
+        put("budget_suggestion", "claude", "claude-sonnet-5-6")
         stubenv.set_fake_ai(claude="bad_json")
         before = len(outbox_lines())
         n0 = len(await usage(uid, "budget_suggestion"))
@@ -3979,7 +3983,7 @@ async def budget_checks():
         admin_reset(c, AD)
 
         # --- every provider fails: never a 500, no provider text; today's non-AI suggestions with a warning
-        put("budget_suggestion", "claude", "claude-sonnet-5-5", backups=[])
+        put("budget_suggestion", "claude", "claude-sonnet-5-6", backups=[])
         stubenv.set_fake_ai(claude="server")
         before = len(outbox_lines())
         n0 = len(await usage(uid, "budget_suggestion"))
@@ -3997,7 +4001,7 @@ async def budget_checks():
 
         # --- F3: a request-level provider error is a 400 with a fixed message: no provider text, no fallback
         import transaction_routes as _tr
-        for provider, model in (("claude", "claude-sonnet-5-5"), ("openai", "gpt-4o-mini")):
+        for provider, model in (("claude", "claude-sonnet-5-6"), ("openai", "gpt-4o-mini")):
             put("budget_suggestion", provider, model)
             stubenv.set_fake_ai(**{provider: "bad_request"})
             before = len(outbox_lines())
@@ -4009,7 +4013,7 @@ async def budget_checks():
                   f"budget_bad_request_400: {provider} bad_request -> fixed 400, no provider text, no fallback",
                   f"{r.status_code} {r.text[:300]} {calls(before)}")
             admin_reset(c, AD)
-        put("budget_suggestion", "claude", "claude-sonnet-5-5")
+        put("budget_suggestion", "claude", "claude-sonnet-5-6")
         stubenv.set_fake_ai(claude="odd_error")
         r = c.post("/api/budgets/ai-suggest", headers=U, json=suggest_body)
         check(r.status_code == 400 and r.json().get("detail") == _tr._AI_BAD_REQUEST and "odd provider" not in r.text,
@@ -4105,7 +4109,7 @@ async def _budget_inprocess_checks(uid):
               "budget schema: explicit required lists and additionalProperties false (only what the model decides: "
               "no spend, percentage or exceeded flag to make up)", schema)
         for feature in ("budget_suggestion", "budget_auto_create"):
-            for provider, model in (("openai", "gpt-4o-mini"), ("gemini", "gemini-2.5-flash"), ("claude", "claude-sonnet-5-5")):
+            for provider, model in (("openai", "gpt-4o-mini"), ("gemini", "gemini-2.5-flash"), ("claude", "claude-sonnet-5-6")):
                 use(feature, provider, model)
                 if feature == "budget_auto_create":
                     out = await auto()
@@ -4153,7 +4157,7 @@ async def _budget_inprocess_checks(uid):
         for label, fakes, want_rows in (("every provider fails", {"claude": "server"}, []),
                                         ("bad json", {"claude": "bad_json"}, [("claude", "rejected")])):
             health.reset()
-            use("budget_auto_create", "claude", "claude-sonnet-5-5")
+            use("budget_auto_create", "claude", "claude-sonnet-5-6")
             n0 = len(await usage("budget_auto_create"))
             stubenv.set_fake_ai(**fakes)
             out = await auto()
@@ -4165,7 +4169,7 @@ async def _budget_inprocess_checks(uid):
         stubenv.clear_fake_ai()
         health.reset()
 
-        use("budget_suggestion", "claude", "claude-sonnet-5-5")
+        use("budget_suggestion", "claude", "claude-sonnet-5-6")
         stubenv.set_fake_ai(claude="server")
         s = await bs.BudgetAnalyzer(book, ai_user_id=uid).generate_ai_suggestions(bs.BudgetPeriod.MONTHLY, now, None, 3, None, None, "usd")
         check(s.category_budgets and s.category_budgets[0].allocated_amount != 450
@@ -4184,7 +4188,7 @@ async def _budget_inprocess_checks(uid):
         async def rejects(*a, **k):
             raise RuntimeError("Error code: 413 - request_too_large for key sk-proj-t10BUDGETkey1234567")
         bs._runner.run = rejects
-        use("budget_suggestion", "claude", "claude-sonnet-5-5")
+        use("budget_suggestion", "claude", "claude-sonnet-5-6")
         try:
             with LogCapture("budget_service") as cap:
                 req = AIBudgetRequest(period="monthly", start_date=now, currency="usd", analysis_months=3)
@@ -4314,7 +4318,7 @@ async def transaction_checks():
         admin_reset(c, AD)
 
         # --- a bad answer falls back; the usage row names the provider that failed
-        put("transaction_text", "claude", "claude-sonnet-5-5")
+        put("transaction_text", "claude", "claude-sonnet-5-6")
         stubenv.set_fake_ai(claude="bad_json")
         before = len(outbox_lines())
         n0 = len(await usage(uid, "transaction_text_extraction"))
@@ -4352,7 +4356,7 @@ async def transaction_checks():
         admin_reset(c, AD)
 
         # --- image_extract_on_claude
-        put("transaction_image", "claude", "claude-sonnet-5-5")
+        put("transaction_image", "claude", "claude-sonnet-5-6")
         before = len(outbox_lines())
         r = image_post(U)
         body = r.json() if r.status_code == 200 else {}
@@ -4361,12 +4365,12 @@ async def transaction_checks():
         check(r.status_code == 200 and [x.get("provider") for x in ai] == ["claude"] and ai and ai[0].get("has_image") is True
               and body.get("amount") == 2.5,
               "image_extract_on_claude: 200, the claude call carries an image block", f"{r.status_code} {r.text[:300]} {ai}")
-        check(len(rows) == 1 and rows[0]["provider"] == "claude" and rows[0]["model_name"] == "claude-sonnet-5-5",
+        check(len(rows) == 1 and rows[0]["provider"] == "claude" and rows[0]["model_name"] == "claude-sonnet-5-6",
               "image_extract_on_claude: one usage row, provider claude", [(x["provider"], x["model_name"]) for x in rows])
         admin_reset(c, AD)
 
         # --- image_bad_request_no_fallback: a request-level error is a 400 with a fixed message and no other provider is tried
-        put("transaction_image", "claude", "claude-sonnet-5-5")
+        put("transaction_image", "claude", "claude-sonnet-5-6")
         stubenv.set_fake_ai(claude="bad_request")
         before = len(outbox_lines())
         n0 = len(await usage(uid, "transaction_image_extraction"))
@@ -4384,7 +4388,7 @@ async def transaction_checks():
                               ("transaction_image", lambda: image_post(U)),
                               ("transaction_audio", lambda: audio_post(U))):
             main = "openai" if feature == "transaction_audio" else "claude"
-            put(feature, main, "whisper-1" if main == "openai" else "claude-sonnet-5-5")
+            put(feature, main, "whisper-1" if main == "openai" else "claude-sonnet-5-6")
             stubenv.set_fake_ai(**{main: "odd_error"})
             before = len(outbox_lines())
             r = post()
@@ -4407,7 +4411,7 @@ async def transaction_checks():
         for feature, post in (("transaction_text", lambda: c.post("/api/transactions/extract-from-text", headers=U, json={"text": "x 1"})),
                               ("transaction_image", lambda: image_post(U)),
                               ("transaction_audio", lambda: audio_post(U))):
-            main = ("openai", "whisper-1") if feature == "transaction_audio" else ("claude", "claude-sonnet-5-5")
+            main = ("openai", "whisper-1") if feature == "transaction_audio" else ("claude", "claude-sonnet-5-6")
             put(feature, main[0], main[1], backups=[])
             stubenv.set_fake_ai(**{main[0]: "server"})
             before = len(outbox_lines())
@@ -4442,7 +4446,7 @@ async def transaction_checks():
               "audio default: whisper-1 on openai, one usage row", f"{r.status_code} {r.text[:200]} {[x['model_name'] for x in rows]}")
         r = audio_post(U, language="fr")
         check(r.status_code == 400 and "Unsupported language" in r.text, "audio: an unsupported language is still a 400", f"{r.status_code} {r.text[:150]}")
-        r = put("transaction_audio", "claude", "claude-sonnet-5-5")
+        r = put("transaction_audio", "claude", "claude-sonnet-5-6")
         check(r.status_code == 422, "audio: claude cannot be chosen for transaction_audio", f"{r.status_code} {r.text[:150]}")
 
         await _transaction_inprocess_checks(uid)
@@ -4525,7 +4529,7 @@ async def _transaction_inprocess_checks(uid):
         from families.book import Book
         # The routes default an entry with no currency to the book's; here the person's own book.
         pbook = Book(id="tx-request-book", kind="personal", person=user, family=None, member=None, read_only=False)
-        for provider, model in (("openai", "gpt-4o-mini"), ("gemini", "gemini-2.5-flash"), ("claude", "claude-sonnet-5-5")):
+        for provider, model in (("openai", "gpt-4o-mini"), ("gemini", "gemini-2.5-flash"), ("claude", "claude-sonnet-5-6")):
             use("transaction_text", provider, model)
             out = await tr.extract_transaction_from_text(TextExtractionRequest(text="coffee 2.5"), current_user=user, book=pbook)
             check(kw_of(provider) == want["transaction_text"][provider] and out.amount == 2.5,
@@ -4719,7 +4723,7 @@ async def usage_stats_checks():
 
         # --- a claude-answered request
         put = c.put("/api/admin/ai/settings/chat", headers=AD,
-                    json={"main": {"provider": "claude", "model": "claude-sonnet-5-5"}, "backups": None})
+                    json={"main": {"provider": "claude", "model": "claude-sonnet-5-6"}, "backups": None})
         check(put.status_code == 200, "usage_stats_include_claude: PUT chat = claude", f"{put.status_code} {put.text[:200]}")
         r = chat()
         check(r.status_code == 200 and "Fake answer" in r.text, "usage_stats_include_claude: the claude chat answered",
@@ -4757,7 +4761,7 @@ async def usage_stats_checks():
               "usage_records_include_fallback_from: a first-choice answer has fallback_from null", recs)
         admin_reset(c, AD)
         c.put("/api/admin/ai/settings/chat", headers=AD,
-              json={"main": {"provider": "claude", "model": "claude-sonnet-5-5"}, "backups": None})
+              json={"main": {"provider": "claude", "model": "claude-sonnet-5-6"}, "backups": None})
         stubenv.set_fake_ai(claude="billing")
         r = chat()
         check(r.status_code == 200 and "Fake answer" in r.text, "usage_records_include_fallback_from: the backup answered",
