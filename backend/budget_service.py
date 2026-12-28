@@ -315,7 +315,8 @@ def note_amounts(note: str) -> List[float]:
 
 # What makes a number no amount even when it equals one: a percentage, a count of days or entries.
 _NO_AMOUNT_AFTER = re.compile(
-    r"[ \xa0-]*(?:%|percent|(?:day|week|month|year|time|transaction)s?\b|entr(?:y|ies)\b|ရာခိုင်နှုန်း|ရက်|ပတ်|ကြိမ်|ခု)", re.IGNORECASE)
+    r"[ \xa0-]*(?:%|percent|(?:day|week|month|year|time|transaction)s?\b|entr(?:y|ies)\b|"
+    r"ရာခိုင်နှုန်း|ရက်|ပတ်|ကြိမ်|ခု)", re.IGNORECASE)
 _THOUSANDS_AFTER = re.compile(r"(?:k|m)(?![a-z])", re.IGNORECASE)
 
 
@@ -479,10 +480,10 @@ RULES:
 7. Take the user's active goals into account, and put essential spending first.
 {income_rules}
 9. Write "reasoning" in {language}: a short explanation of the main choices, referring to the user's own spending.
-10. Give tidy amounts: {_tidy_text(code)}. Only an amount the user names in
-    their note stays exactly as they wrote it.
-11. In the reasoning write every amount like {currency_list.prompt_amount(30000, code)}: with the sign and thousands separators, never a bare number, and
-    exactly the amount of its line.{_little_data_rules(has_income) if little_data else ""}
+10. Give tidy amounts: {_tidy_text(code)}.
+    Only an amount the user names in their note stays exactly as they wrote it.
+11. In the reasoning write every amount like {currency_list.prompt_amount(30000, code)}: with the sign and thousands
+    separators, never a bare number, and exactly the amount of its line.{_little_data_rules(has_income) if little_data else ""}
 
 Return JSON format:
 {{

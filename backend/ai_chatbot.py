@@ -486,8 +486,9 @@ class FinancialDataProcessor:
             return {"message": "Error generating financial summary"}
 
     async def get_account_lines(self) -> List[str]:
-        """One line per account of the book, "<name>: <balance>" (archived ones say so: they count in the totals). A personal book lists the person's own accounts; a family book has only its wallet in each currency,
-        so no personal account (name, id or balance) can come through here."""
+        """One line per account of the book, "<name>: <balance>" (archived ones say so: they count in the totals). A
+        personal book lists the person's own accounts; a family book has only its wallet in each currency, so no
+        personal account (name, id or balance) can come through here."""
         balances = await accounts_db.account_balances(self.book_id)
         def balance(a: Dict[str, Any]) -> str:
             return _money(a["currency"], balances.get(a["_id"], 0))
