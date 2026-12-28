@@ -322,28 +322,33 @@ def _numbers_in(value) -> List[float]:
 # Number words of a note ("5 lakh", "၅ သိန်း", "သိန်း ၂၀", "30k"): what the number beside them is multiplied by.
 _NUMBER_WORDS = {"k": 1_000, "ထောင်": 1_000, "သောင်း": 10_000, "သိန်း": 100_000, "lakh": 100_000, "lakhs": 100_000,
                  "m": 1_000_000, "million": 1_000_000, "သန်း": 1_000_000}
-_WORD_AFTER = re.compile(r"\s*(ထောင်|သောင်း|သိန်း|သန်း|(?:k|lakhs?|m|million)(?![a-z]))", re.IGNORECASE)
+_WORD_AFTER = re.compile(r"\s*(ထောင်|သောင်း|သိန်း|သန်း|(?:k|lakhs?|m|million)(?![a-z]))(\s*ခွဲ)?", re.IGNORECASE)
 _WORD_BEFORE = re.compile(r"(ထောင်|သောင်း|သိန်း|သန်း)\s*$")
 
 
 def note_amounts(note: str) -> List[float]:
     """The numbers in the person's note, as written (12,345 or 12345, Myanmar digits too) and, beside a number word, as
-    the amount it means (5 lakh: 500,000)."""
+    the amount it means (5 lakh: 500,000; ၅ သိန်းခွဲ, five and a half: 550,000)."""
     text = note.translate(_MYANMAR_DIGITS)
     found = []
     for m in _FIGURE.finditer(text):
         n = float(m.group().replace(",", ""))
         found.append(n)
-        for word in (_WORD_AFTER.match(text, m.end()), _WORD_BEFORE.search(text[:m.start()])):
-            if word:
-                found.append(round(n * _NUMBER_WORDS[word.group(1).lower()], 2))
+        after, before = _WORD_AFTER.match(text, m.end()), _WORD_BEFORE.search(text[:m.start()])
+        if after:
+            found.append(round((n + (0.5 if after.group(2) else 0)) * _NUMBER_WORDS[after.group(1).lower()], 2))
+        if before:
+            found.append(round(n * _NUMBER_WORDS[before.group(1)], 2))
     return found
 
 
-# What makes a number no amount even when it equals one: a percentage, a count of days or entries.
+# What makes a number no amount even when it equals one: a percentage, or a number word (the amount is another one).
 _NO_AMOUNT_AFTER = re.compile(
-    r"[ \xa0-]*(?:%|percent|(?:day|week|month|year|time|transaction)s?\b|entr(?:y|ies)\b|"
-    r"ရာခိုင်နှုန်း|ရက်|ပတ်|ကြိမ်|ခု)", re.IGNORECASE)
+    r"[ \xa0-]*(?:%|percent|(?:hundred|thousand|lakh|million|billion)s?\b|ရာခိုင်နှုန်း|ထောင်|သောင်း|သိန်း|သန်း)", re.IGNORECASE)
+# ... and, when it has no sign or code of a currency, a count of something.
+_COUNT_AFTER = re.compile(
+    r"[ \xa0-]*(?:(?:hour|day|week|month|year|time|transaction|purchase|payment|item|expense|bill|order|visit|trip|meal|"
+    r"record|budget|goal|account|person)s?\b|(?:entr|categor)(?:y|ies)\b|people\b|ရက်|ပတ်|ကြိမ်|ခု)", re.IGNORECASE)
 _THOUSANDS_AFTER = re.compile(r"(?:k|m)(?![a-z])", re.IGNORECASE)
 
 
@@ -372,10 +377,12 @@ def agreed_reasoning(reasoning: str, given: List[CategoryBudget], lines: List[Ca
                      data_figures: List[float], today: date) -> Optional[str]:
     """The model's reasoning made to agree with the lines as suggested: an amount that equals a line's amount as the
     model gave it (`given`) becomes that line's amount now (`lines`, the same lines in the same order), and a bare
-    number that is such an amount gets the sign. Myanmar digits stay Myanmar.
+    number that is such an amount gets the sign. Myanmar digits stay Myanmar. An amount that is a figure of the data too
+    (`data_figures`: "You spent Ks1,234,567") stays that figure, only a missing sign is added.
 
     None when the text quotes an amount that can't be told apart: two lines had it and have different amounts now, or
-    it belongs to a main raised to its subs and is also a figure of the data (`data_figures`)."""
+    it is a figure of the data and belongs to a line changed by more than the rounding (a main raised to its subs, lines
+    made to fit the income), so "Food gets ..." would be wrong and "You spent ..." right."""
     text = reasoning.translate(_MYANMAR_DIGITS)  # one character for one: the positions are the same
     years = {today.year - 1, today.year, today.year + 1}
     pairs = [(_round_amount(g.allocated_amount, currency), x.allocated_amount) for g, x in zip(given, lines)]
@@ -396,15 +403,19 @@ def agreed_reasoning(reasoning: str, given: List[CategoryBudget], lines: List[Ca
         marked = _marked_currencies(before, after)
         if marked and currency.lower() not in marked:
             return written + rest
-        if not marked and (n < _REASONING_FIGURE_MIN or (figure.isdigit() and int(figure) in years)
-                           or re.search(r"[A-Za-z0-9][-/.]?$", before) or re.match(r"[-/]\d|[A-Za-z]", after)):
+        if not marked and (n < _REASONING_FIGURE_MIN or _COUNT_AFTER.match(after) or (
+                figure.isdigit() and int(figure) in years) or re.search(r"[A-Za-z0-9][-/.]?$", before) or re.match(r"[-/]\d|[A-Za-z]", after)):
             return written + rest
         now = {x for g, x in pairs if same(g)}
-        raised = any(same(g) and x not in (g, tidy_amount(g, currency)) for g, x in pairs)
-        if len(now) > 1 or (raised and any(same(k) for k in data_figures)):
+        in_data = any(same(k) for k in data_figures)
+        changed = any(same(g) and x not in (g, tidy_amount(g, currency)) for g, x in pairs)
+        if (in_data and changed) or (not in_data and len(now) > 1):
             unclear = True
             return written + rest
-        amount = now.pop() if now else next((x for _, x in pairs if same(x)), None)
+        if in_data and now:
+            amount = n
+        else:
+            amount = now.pop() if now else next((x for _, x in pairs if same(x)), None)
         if amount is None or (marked and same(amount)):
             return written + rest
         shown = (f"{amount:,.{currency_list.decimals(currency)}f}" if marked
@@ -418,7 +429,9 @@ def agreed_reasoning(reasoning: str, given: List[CategoryBudget], lines: List[Ca
 
 def _unknown_figures(reasoning: str, lines: List[CategoryBudget], context: Dict, today: date) -> List[float]:
     """The amounts quoted in a budget suggestion's reasoning that are neither in the data the model was given, nor
-    one of its lines, nor their sum (or the total the app shows), nor 80% of the income (the prompt's savings rule).
+    one of its lines, nor their sum (or the total the app shows), nor 80% of the income (the prompt's savings rule). An
+    amount of the person's note (context["note"]) may be their monthly income: it, its 80% and both for the asked period
+    are known too.
     Myanmar digits are read too; small numbers (percentages, days) and the years around this one are skipped. A figure
     matches within 1% (the model rounds). The live test of 2026-11-25 found "The total budget is 100,512 MMK" for lines
     adding up to 86,512."""
@@ -426,6 +439,9 @@ def _unknown_figures(reasoning: str, lines: List[CategoryBudget], context: Dict,
     known = _numbers_in(context) + amounts + [
         sum(amounts), calculate_total_budget_excluding_subcategories([x.model_dump() for x in lines])]
     known += [INCOME_SHARE * float(context.get(k) or 0) for k in ("monthly_income", "income_for_this_period")]
+    months = period_months(context.get("days_in_period") or 30)
+    known += [amount * share * length for amount in context.get("note") or ()
+              for share in (1, INCOME_SHARE) for length in (1, months)]
     years = {today.year - 1, today.year, today.year + 1}  # next year's: a budget made in December for January
     unknown = []
     for text in _FIGURE.findall(reasoning.translate(_MYANMAR_DIGITS)):
@@ -456,15 +472,19 @@ def checked_reasoning(reasoning: str, lines: List[CategoryBudget], context: Dict
 USER_CONTEXT_MAX = 300
 
 
-def _little_data_rules(has_income: bool) -> str:
+def _little_data_rules(has_income: bool, days_in_period: int) -> str:
     """The extra rules of a suggestion made from little data (a first guess)."""
-    income = ("Start from the income: income_for_this_period is the income for the asked period, and the total must stay "
-              "at or below 80% of it." if has_income else
-              "There is no income in the data; the user's note may name one: then keep the total at or below 80% of it.")
+    months = f"{period_months(days_in_period):.3g}"
+    income = ("Start from the income: income_for_this_period is the income for the asked period, and the total must\n"
+              "  stay at or below 80% of it." if has_income else
+              "There is no income in the data, but the user's note may name one. Then the total must stay at or below\n"
+              "  80% of that income for the asked period.")
     return f"""
 
 LITTLE DATA: there are only a few entries to go on, or none. These rules come before the ones above:
 - {income}
+- The asked period is {months} months long. An income in the user's note (a salary, a wage)
+  is for one month unless the note says otherwise: for the asked period it is that amount x {months}.
 - Then use what little spending there is and what the user says in their note.
 - "starting_amounts" has rough amounts for the asked period for somebody nothing is known about. Use them only as a
   starting point for the categories the data and the note say nothing about, and go lower when the income is low.
@@ -510,7 +530,7 @@ RULES:
 10. Give tidy amounts: {_tidy_text(code)}.
     Only an amount the user names in their note stays exactly as they wrote it.
 11. In the reasoning write every amount like {currency_list.prompt_amount(30000, code)}: with the sign and thousands
-    separators, never a bare number, and exactly the amount of its line.{_little_data_rules(has_income) if little_data else ""}
+    separators, never a bare number, and exactly the amount of its line.{_little_data_rules(has_income, days_in_period) if little_data else ""}
 
 Return JSON format:
 {{
@@ -559,17 +579,22 @@ def _subs_with_spending(lines: List[CategoryBudget], analysis: Dict, asked: Set[
     return kept or lines
 
 
+def _named_in(text: str, name: Optional[str]) -> bool:
+    """Whether the text names a category. A Latin name counts as whole words only ("parents" is no "Rent"); Myanmar text
+    has no spaces between words, so there it may stand anywhere."""
+    return bool(name) and re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text, re.IGNORECASE) is not None
+
+
 def _asked_in_note(lines: List[CategoryBudget], index: CategoryIndex, note: str) -> Set[str]:
     """The sub-categories (ids) of the model's lines that the person asked for in their note: it names the sub-category
     (in English or Myanmar) or the line's amount."""
-    amounts, text = note_amounts(note), note.casefold()
+    amounts = note_amounts(note)
     asked = set()
     for line in lines:
         sub = index.get(line.category_id)
         if sub is None or sub.parent_id is None:
             continue
-        named = any(name and name.casefold() in text for name in (sub.name, sub.name_my))
-        if named or any(abs(line.allocated_amount - a) < 0.005 for a in amounts):
+        if _named_in(note, sub.name) or _named_in(note, sub.name_my) or any(abs(line.allocated_amount - a) < 0.005 for a in amounts):
             asked.add(sub.id)
     return asked
 
@@ -926,11 +951,14 @@ class BudgetAnalyzer:
         today = datetime.now(timezone.utc).date()
         data = {**context, "note": asked_amounts}
         plain_key = "budget_first_guess_msg" if little_data else "budget_reasoning_plain_msg"
-        agreed = agreed_reasoning(result.value["reasoning"], given, lines, currency, _numbers_in(data), today)
+        # The starting amounts are no figures of the person's: a line that took one over is a line like any other.
+        figures = _numbers_in({k: v for k, v in data.items() if k != "starting_amounts"})
+        agreed = agreed_reasoning(result.value["reasoning"], given, lines, currency, figures, today)
         if agreed is None:
             logger.warning("Budget suggestion: the reasoning quoted an amount that two figures share; replaced with the "
                            "plain text")
-            reasoning = translate(plain_key, self.language)
+            excluded = result.value["reasoning"].endswith(EXCLUDED_CATEGORIES_NOTE)
+            reasoning = translate(plain_key, self.language) + (EXCLUDED_CATEGORIES_NOTE if excluded else "")
         else:
             reasoning = checked_reasoning(agreed, lines, data, self.language, today, plain_key)
         return {"reasoning": reasoning, "categories": lines}

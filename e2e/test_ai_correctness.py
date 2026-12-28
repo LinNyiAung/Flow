@@ -537,6 +537,9 @@ def section_budget_ideas():
     check(got[2] == 12500, "budget ideas: ... and is tidied without the note", got)
     check(all(500000 in bs.note_amounts(n) for n in ("salary 5 lakh", "လစာ ၅ သိန်း", "လစာ သိန်း ၅", "500k", "၅၀၀,၀၀၀", "500000")),
           "budget ideas: a note's amounts are read in digits, Myanmar digits and lakh")
+    got = [bs.note_amounts(n) for n in ("လစာ ၅ သိန်းခွဲ", "၂ သောင်း ခွဲ")]
+    check(550000 in got[0] and 500000 not in got[0] and 25000 in got[1],
+          "budget ideas: 'ခွဲ' after a number word is a half more (၅ သိန်းခွဲ: 550,000)", got)
 
     # ---- the explanation agrees with the lines
     today = date(2026, 12, 28)
@@ -552,6 +555,9 @@ def section_budget_ideas():
             ("Food gets 63,212 MMK, or **63,212** (rent: 300,000 kyat).", "Food gets 63,000 MMK, or **Ks63,000** (rent: 300,000 kyat)."),
             ("အစားအသောက် ၆၃,၂၁၂ ကျပ်၊ အိမ်လခ ၃၀၀၀၀၀ ထားပါသည်။ ၂၀၂၇", "အစားအသောက် ၆၃,၀၀၀ ကျပ်၊ အိမ်လခ Ks၃၀၀,၀၀၀ ထားပါသည်။ ၂၀၂၇"),
             ("A trip of 150 days, 150% more, $63,212, 300k and 411,111.", "A trip of 150 days, 150% more, $63,212, 300k and 411,111."),
+            ("150 purchases, 150 payments, 150 items, 150 thousand, 150 bills and 150 ခု.",
+             "150 purchases, 150 payments, 150 items, 150 thousand, 150 bills and 150 ခု."),
+            ("A Ks63,212 payment.", "A Ks63,000 payment."),
             ("Bus: 150, in 2026.", "Bus: Ks200, in 2026.")):
         got = agree(text)
         check(got == want, f"budget ideas: the explanation {text!r} agrees with the lines", got)
@@ -562,6 +568,18 @@ def section_budget_ideas():
         bad = bs.checked_reasoning(text + " Total Ks777,000. စုစုပေါင်း ၇၇၇,၀၀၀", tidy, data, lang, today)
         check(bad == translate("budget_reasoning_plain_msg", lang),
               f"budget ideas: ... and still catches an invented amount ({lang})", bad)
+    spent = lines((FOOD, None, 1234567, food))
+    got = agree("You spent Ks1,234,567 in total, 1234567 on food.", g=spent, x=bs.tidy_lines(spent, "mmk"),
+                figures=(1234567,))
+    check(got == "You spent Ks1,234,567 in total, Ks1,234,567 on food.",
+          "budget ideas: a figure of the data stays as it is, also when a line had it (only a missing sign is added)", got)
+    week = {"days_in_period": 7, "note": [500000.0]}
+    for lang, text in (("en", "Of Ks500,000 a month a week is Ks116,667. 80% is Ks400,000 a month, Ks93,333 a week."),
+                       ("my", "၅၀၀,၀၀၀ ၏ ၈၀% သည် ၄၀၀,၀၀၀၊ တစ်ပတ်လျှင် ၉၃,၃၃၃ ဖြစ်သည်။")):
+        got = bs.checked_reasoning(text, tidy, week, lang, today), bs.checked_reasoning(
+            text + " Ks350,000", tidy, week, lang, today)
+        check(got == (text, translate("budget_reasoning_plain_msg", lang)),
+              f"budget ideas: the note's income, its 80% and both for the period aren't invented; others are ({lang})", got)
     usd = lines((FOOD, None, 447.3, food), (TRANSPORT, None, 30, _ids(K_TRANSPORT)))
     got = agree("Food is $447.30 (447 a month) for 30 days; transport $30.", "usd", usd, bs.tidy_lines(usd, "usd"), ())
     check(got == "Food is $445.00 ($445.00 a month) for 30 days; transport $30.", "budget ideas: ... in dollars too", got)
@@ -620,6 +638,12 @@ def section_budget_ideas():
         check(_amounts(s) == {(HOUSING, None): 123456} and s.reasoning == "As you asked, Ks123,456.",
               "budget ideas: an amount in the person's own note is kept", (_amounts(s), getattr(s, "reasoning", s)))
 
+        s, _ = _idea(p["book"], {"categories": [_line(FOOD, 30000), _line(FOOD, 38600, GROCERIES), _line(TRANSPORT, 30000),
+                                                _line("Moon Travel", 5000)], "reasoning": "Each gets Ks30,000."})
+        check(getattr(s, "reasoning", s) == translate("budget_reasoning_plain_msg", "en") + bs.EXCLUDED_CATEGORIES_NOTE,
+              "budget ideas: the note about excluded categories stays when two lines can't be told apart",
+              getattr(s, "reasoning", s))
+
         # ---- a rent and a salary that each came in two parts
         parts = _person(c, made, "Parts")
         for ago, amount in ((26, 200000), (22, 100000)):
@@ -662,6 +686,18 @@ def section_budget_ideas():
         check((HOUSING, RENT) in _amounts(s) and s.reasoning == translate("budget_first_guess_msg", "my"),
               "budget ideas: a sub the note names stays; the plain text of a first guess says it is one",
               (_amounts(s), getattr(s, "reasoning", s)))
+        s, _ = _idea(q["book"], guess, note="A present for my parents")
+        check(_amounts(s) == {(FOOD, None): 100000}, "budget ideas: 'parents' in a note doesn't ask for Rent", _amounts(s))
+        salary = {"categories": [_line(HOUSING, 200000), _line(FOOD, 100000)],
+                  "reasoning": "I kept the total under Ks400,000 (80%). This is a first guess."}
+        s, _ = _idea(q["book"], salary, note="My salary is 500,000")
+        check(getattr(s, "reasoning", s) == salary["reasoning"],
+              "budget ideas: 80% of the salary in the note isn't an invented amount", getattr(s, "reasoning", s))
+        _, sent = _idea(q["book"], salary, note="My salary is 500,000", start=date(2027, 1, 4), end=date(2027, 1, 10))
+        system = sent[0][0] if sent else ""
+        check("0.233 months" in system and "for one month unless the note says otherwise" in system
+              and "80% of that income for the asked period" in system,
+              "budget ideas: the model is told how long the period is and that a salary in the note is monthly", system[-1900:])
         _entry(c, q, now, 500000, type_="inflow", main="Employment Income", sub="Salary")
         s, sent = _idea(q["book"], guess)
         data = _data(sent) if sent else {}
