@@ -748,9 +748,10 @@ async def create_notification_from_key(
     return sent
 
 
-async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float, goal_label: str):
+async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float,
+                                   goal_label: str) -> bool:
     """The notice of one change to a goal's saved money: only the highest step it crossed (25%, 50%, 75%, or achieved),
-    so one payment over several steps sends one."""
+    so one payment over several steps sends one. Returns whether it crossed a step."""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
@@ -768,6 +769,7 @@ async def check_goal_notifications(book_id: str, goal_id: str, old_progress: flo
             subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
             emoji=emoji,
         )
+    return milestone is not None
 
 
 async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str):

@@ -391,14 +391,14 @@ async def _contribute(goal_id: str, contribution: GoalContribution, book: Book, 
     new_progress = (new_amount / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0
 
     if amount > 0:
-        await check_goal_notifications(
+        crossed_step = await check_goal_notifications(
             book_id=book.id,
             goal_id=goal_id,
             old_progress=old_progress,
             new_progress=new_progress,
             goal_label=goal["name"]
         )
-        if new_status != GoalStatus.ACHIEVED.value:  # "achieved" says it all: no second notice for the same payment
+        if not crossed_step:  # one payment, one notice: the step (or "achieved") says enough
             await check_milestone_amount(
                 book_id=book.id,
                 goal_id=goal_id,

@@ -708,6 +708,14 @@ def section_notices():
         check(got == [("goal_progress", "50%"), ("goal_progress", "75%")],
               "notices: two payments send two, each its highest step (60%: 50%, not 25% too)", got)
 
+        gid = _goal(c, A["h"], "Both", 4_000_000, currency="mmk").get("id")
+        got = pay(gid, 1_000_000)
+        check(got == [("goal_progress", "25%")],
+              "notices: a payment that crosses a step and 1,000,000 saved at once sends only the step", got)
+        got = pay(gid, 900_000, 100_000)
+        check(got == [("goal_progress", "25%"), ("goal_progress", "50%")],
+              "notices: ... and so at 2,000,000 saved, which is 50% too", got)
+
         gid = _goal(c, A["h"], "Long", 8_000_000, currency="mmk").get("id")
         got = pay(gid, 1_000_000)
         check(got == [("goal_milestone", None)], "notices: 1,000,000 saved below the first step still says so", got)
