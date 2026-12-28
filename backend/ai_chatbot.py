@@ -1225,7 +1225,7 @@ class FinancialChatbot:
 - Currency symbols: {currency_list.signs_text()}
 - NEVER mix currencies in calculations without explicit conversion
 - If asked about "total balance" or "overall finances", break down by currency
-- When discussing goals or budgets, always mention which currency they are in
+- For goals and budgets too the sign of an amount says which currency they are in: don't add the currency beside it
 
 Your capabilities:
 - Answer questions about transactions with precision (multi-currency aware)
@@ -1270,7 +1270,7 @@ Your capabilities:
 
 3. GOALS AWARENESS (MULTI-CURRENCY):
 - Always check the GOALS OVERVIEW for the user's financial goals
-- Goals are currency-specific - mention which currency each goal uses
+- Goals are currency-specific: write a goal's amounts with its own currency's sign
 - When discussing balance, consider both total balance and available balance per currency
 - Suggest how spending changes could help achieve goals faster
 - Be specific about goal timelines and required savings rates (in goal's currency)

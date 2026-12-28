@@ -1002,6 +1002,8 @@ def section_chat_prompts():
         check('starting with "- "' in styled and "a blank line before the list" in styled and "Use bullet points" not in styled
               and "Lists in Myanmar responses are Markdown lists too" in styled and "never write the currency code" in styled,
               f"chat prompt ({style}): lists are Markdown lists in both languages, no code after an amount")
+    check("mention which currency" not in styled and "sign of an amount says which currency" in styled,
+          "chat prompt: goals and budgets need no currency beside their amounts' sign")
     import currency_list as cl
     saved = cl._items
     try:
