@@ -232,6 +232,156 @@ void main() {
     expect(_position(tester).pixels, before);
   });
 
+  /// Ten lines at once, a new one in every frame: a very fast answer.
+  String piece(int i) => [for (var n = 0; n < 10; n++) '- piece $i line $n\n'].join();
+
+  testWidgets('big pieces in quick succession keep the end in sight', (tester) async {
+    final answer = StreamController<String>();
+    await open(tester, await loaded(tester, () => answer.stream));
+    await firstFrame(tester);
+    await tester.enterText(find.byType(TextField), 'And now?');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    // The answer already runs while the list glides to the question.
+    for (var i = 0; i < 40; i++) {
+      answer.add(piece(i));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (i >= 25) {
+        _atEnd(tester);
+        _inSight(tester, 'piece $i line 9');
+      }
+    }
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 16));
+    _atEnd(tester);
+  });
+
+  testWidgets('scrolling up stops the following at once, back at the end it goes on', (tester) async {
+    final answer = StreamController<String>();
+    await open(tester, await loaded(tester, () => answer.stream));
+    await firstFrame(tester);
+    await tester.enterText(find.byType(TextField), 'And now?');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    var i = 0;
+    Future<void> more(int count) async {
+      for (var n = 0; n < count; n++) {
+        answer.add(piece(i++));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    await more(30);
+    _atEnd(tester);
+
+    // A finger that moves the list up only a little, while the pieces come.
+    final finger = await tester.startGesture(tester.getCenter(find.byType(ListView)));
+    await finger.moveBy(const Offset(0, 30));
+    await finger.moveBy(const Offset(0, 20));
+    await tester.pump(const Duration(milliseconds: 16));
+    final stopped = _position(tester).pixels;
+    await more(10);
+    expect(_position(tester).pixels, stopped);
+    await finger.up();
+    await more(10);
+    expect(_position(tester).pixels, stopped);
+
+    // A small move down that doesn't reach the end changes nothing.
+    await tester.drag(find.byType(ListView), const Offset(0, -60));
+    final further = _position(tester).pixels;
+    expect(further, greaterThan(stopped));
+    await more(5);
+    expect(_position(tester).pixels, further);
+
+    // Down to the end: it is followed again.
+    for (var n = 0; n < 40 && _position(tester).extentAfter > 1; n++) {
+      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (var n = 0; n < 10; n++) {
+      await more(1);
+      _atEnd(tester);
+    }
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('a very slow finger scrolls up too while an answer comes', (tester) async {
+    final answer = StreamController<String>();
+    await open(tester, await loaded(tester, () => answer.stream));
+    await firstFrame(tester);
+    await tester.enterText(find.byType(TextField), 'And now?');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    for (var i = 0; i < 30; i++) {
+      answer.add(piece(i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    _atEnd(tester);
+    // Down first, so that it is a drag already; then up by less than a pixel a frame.
+    final finger = await tester.startGesture(tester.getCenter(find.byType(ListView)));
+    await finger.moveBy(const Offset(0, -30));
+    await tester.pump(const Duration(milliseconds: 16));
+    final from = _position(tester).pixels;
+    for (var i = 30; i < 50; i++) {
+      await finger.moveBy(const Offset(0, 0.5));
+      answer.add(piece(i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(_position(tester).pixels, lessThan(from));
+    await finger.up();
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('scrolling up during the glide to a question just sent stops it too', (tester) async {
+    final answer = StreamController<String>();
+    await open(tester, await loaded(tester, () => answer.stream));
+    await firstFrame(tester);
+    await tester.enterText(find.byType(TextField), 'And now?');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pump(const Duration(milliseconds: 16));
+    final stopped = _position(tester).pixels;
+    for (var i = 0; i < 40; i++) {
+      answer.add(piece(i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(_position(tester).pixels, stopped);
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('a question sent from further up is glided to and its answer followed', (tester) async {
+    final answer = StreamController<String>();
+    await open(tester, await loaded(tester, () => answer.stream));
+    await firstFrame(tester);
+    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.pump(const Duration(milliseconds: 500));
+    final from = _position(tester).pixels;
+    await tester.enterText(find.byType(TextField), 'And now?');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_position(tester).pixels, from, reason: 'a glide, not a jump');
+    // Its goal is a guess, and a slow frame moves it far: it never runs past the
+    // last message, into nothing.
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(_position(tester).pixels, greaterThan(from));
+      expect(_position(tester).pixels, lessThanOrEqualTo(_position(tester).maxScrollExtent));
+    }
+    _atEnd(tester);
+    _inSight(tester, 'And now?');
+    for (var i = 0; i < 40; i++) {
+      answer.add(piece(i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    _atEnd(tester);
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
   testWidgets('clearing the chat: the empty page, and the next question starts at the top', (tester) async {
     final chat = await loaded(tester, () => Stream<String>.fromIterable(['Sure.']));
     await open(tester, chat);

@@ -39,6 +39,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     with TickerProviderStateMixin {
   final TextEditingController _messageController = TextEditingController();
   late final EnterToSend _enterToSend = EnterToSend(controller: _messageController, onSend: _sendFromInput);
+  /// Also keeps the answer being written in sight.
   final OpensAtEndScrollController _scrollController = OpensAtEndScrollController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late AnimationController _typingAnimationController;
@@ -135,34 +136,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     if (message.isNotEmpty) {
       _messageController.clear();
       Provider.of<ChatProvider>(context, listen: false).sendMessage(message);
-      _scrollToBottom();
-    }
-  }
-
-  void _scrollToBottom() {
-    _scrollController.letGo(); // the list glides to the question just sent
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  void _autoScrollDuringStreaming() {
-    if (_scrollController.hasClients) {
-      final maxScroll = _scrollController.position.maxScrollExtent;
-      final currentScroll = _scrollController.position.pixels;
-      if (maxScroll - currentScroll < 100) {
-        _scrollController.animateTo(
-          maxScroll,
-          duration: Duration(milliseconds: 100),
-          curve: Curves.easeOut,
-        );
-      }
+      _scrollController.glideToEnd();
     }
   }
 
@@ -289,12 +263,6 @@ class _AiChatScreenState extends State<AiChatScreen>
 
   Widget _buildChatBody(ChatProvider chatProvider) {
     final localizations = AppLocalizations.of(context);
-
-    if (chatProvider.isStreaming) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _autoScrollDuringStreaming();
-      });
-    }
 
     if (chatProvider.isLoading) {
       return Center(
