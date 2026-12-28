@@ -5,9 +5,10 @@ import 'package:flutter/widgets.dart';
 ///
 /// While the person is at the end the list keeps to it, however fast the last
 /// row grows and whatever takes room around it (the keyboard). Only their own
-/// scrolling up stops that, at once; back at the end it goes on. How far away
-/// the end is at some moment says nothing: a big piece of an answer moves it
-/// further than a person would scroll.
+/// scrolling up stops that, at once; back at the end, by their own scrolling or
+/// because the keyboard closed, it goes on. How far away the end is at some
+/// moment says nothing: a big piece of an answer moves it further than a person
+/// would scroll.
 ///
 /// The end is found while the list is laid out, before anything is drawn, so
 /// nobody sees the list run through its older rows when it opens. A single jump
@@ -82,11 +83,33 @@ class _OpensAtEndPosition extends ScrollPositionWithSingleContext {
   /// The rows were laid out up to the last one for the layout going on now.
   bool _measured = false;
 
+  /// Whether the last row is laid out now, so that the end is known.
+  bool get _lastRowLaidOut {
+    SliverMultiBoxAdaptorElement? rows;
+    void visit(Element element) {
+      if (rows != null) return;
+      if (element is SliverMultiBoxAdaptorElement) {
+        rows = element;
+      } else {
+        element.visitChildren(visit);
+      }
+    }
+
+    (context.storageContext as Element).visitChildren(visit);
+    final last = rows?.renderObject.lastChild;
+    return last != null && rows!.renderObject.indexOf(last) == rows!.childCount - 1;
+  }
+
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    // The layout itself brought the end back: the list got higher (the keyboard
+    // closed) or its rows less.
+    if (!controller._following && pixels >= maxScrollExtent - 0.01 && _lastRowLaidOut) controller._following = true;
     if (controller._following && controller._glide == null) {
       if ((pixels - maxScrollExtent).abs() > 0.01) {
-        correctPixels(_measured ? maxScrollExtent : _beyond);
+        // Straight to the end when it is known: from `_beyond` every row in sight
+        // but the last would be built anew, and a screen reader lose its place.
+        correctPixels(_measured || _lastRowLaidOut ? maxScrollExtent : _beyond);
         _measured = true;
         return false; // lay out again from there
       }
@@ -106,7 +129,9 @@ class _OpensAtEndPosition extends ScrollPositionWithSingleContext {
     // Up, however little. Springing back from beyond the end is not.
     if (to < pixels && to < maxScrollExtent - 0.1) {
       controller._following = false;
-    } else if (to >= maxScrollExtent - 1) {
+    } else if (to >= maxScrollExtent - 1 && _lastRowLaidOut) {
+      // Before the last row is laid out the end is a guess: one big step would
+      // take the person past the start of a long last answer.
       controller._following = true;
     }
   }

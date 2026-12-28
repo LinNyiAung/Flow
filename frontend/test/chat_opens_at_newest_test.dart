@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -380,6 +381,76 @@ void main() {
     _atEnd(tester);
     await answer.close();
     await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('the messages in sight stay the same widgets while an answer is followed', (tester) async {
+    final answer = StreamController<String>();
+    await open(tester, await loaded(tester, () => answer.stream));
+    await firstFrame(tester);
+    await tester.enterText(find.byType(TextField), 'And now?');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    answer.add('One\n');
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    _atEnd(tester);
+    // A screen reader stands on one of them; a new widget would throw it off.
+    final question = tester.element(find.text('And now?'));
+    for (var i = 0; i < 6; i++) {
+      answer.add('line $i\n');
+      await tester.pump(const Duration(milliseconds: 16));
+      _atEnd(tester);
+      expect(tester.element(find.text('And now?')), same(question), reason: 'token $i');
+    }
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('the keyboard closing brings the end back: the answer is followed again', (tester) async {
+    final answer = StreamController<String>();
+    final chat = await loaded(tester, () => answer.stream);
+    await open(tester, chat);
+    await firstFrame(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 250 * 3);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.drag(find.byType(ListView), const Offset(0, 120));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_position(tester).extentAfter, inExclusiveRange(20, 250));
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    _atEnd(tester);
+    unawaited(chat.sendMessage('And now?'));
+    for (var i = 0; i < 10; i++) {
+      answer.add(piece(i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    _atEnd(tester);
+    await answer.close();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('one big step of the mouse wheel does not skip a long last answer', (tester) async {
+    saved = _history(50);
+    saved.last['content'] = [for (var n = 0; n < 400; n++) '- line $n of the last answer'].join('\n');
+    await open(tester, await loaded(tester));
+    await firstFrame(tester);
+    _atEnd(tester);
+    _position(tester).jumpTo(0);
+    await tester.pump(const Duration(milliseconds: 16));
+    _inSight(tester, 'Question 0');
+    final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(tester.getCenter(find.byType(ListView)));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 1000000)));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_position(tester).pixels, greaterThan(1000));
+    expect(_position(tester).extentAfter, greaterThan(1000));
+    // On to the real end, step by step.
+    for (var n = 0; n < 20 && _position(tester).extentAfter > 1; n++) {
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 1000000)));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    _atEnd(tester);
+    _inSight(tester, 'line 399 of the last answer');
   });
 
   testWidgets('clearing the chat: the empty page, and the next question starts at the top', (tester) async {
