@@ -436,7 +436,8 @@ K_HOUSING, K_RENT = "outflow:housing_utilities", "outflow:housing_utilities/rent
 def _idea(book, answer=None, *, start=None, end=None, period="custom", note=None, include=None, language="en",
           currency="mmk"):
     """A budget idea of the book, in-process: (the suggestion, the prompts [(system, user)] the AI was sent). The AI
-    answers `answer` ({"categories", "reasoning"}) through the real parse, or can't answer when it is None."""
+    answers `answer` ({"categories", "reasoning"}) through the real parse, can't answer when it is None, or refuses the
+    request itself with `answer` when that is an exception."""
     import json as _json
     from types import SimpleNamespace
     sent = []
@@ -450,6 +451,8 @@ def _idea(book, answer=None, *, start=None, end=None, period="custom", note=None
         async def answer_run(feature, *, call=None, parse=None, **k):
             if answer is None:
                 raise AllProvidersFailed([])
+            if isinstance(answer, Exception):
+                raise answer
             return SimpleNamespace(value=parse(SimpleNamespace(text=_json.dumps(answer))), fallback_from=None,
                                    completion=SimpleNamespace(input_tokens=1, output_tokens=1),
                                    target=SimpleNamespace(provider="fake", model="fake"))
@@ -644,6 +647,12 @@ def section_budget_ideas():
               "budget ideas: the note about excluded categories stays when two lines can't be told apart",
               getattr(s, "reasoning", s))
 
+        s, _ = _idea(p["book"], {"categories": [_line(HOUSING, 800000)], "reasoning": "x"})
+        check(_amounts(s) == {(HOUSING, None): 800000}, "budget ideas: with enough entries the AI's total isn't changed",
+              _amounts(s))
+        s, _ = _idea(p["book"], RuntimeError("bad request"))
+        check("AIRequestRejected" in str(s), "budget ideas: with enough entries a refused request is an error, as before", s)
+
         # ---- a rent and a salary that each came in two parts
         parts = _person(c, made, "Parts")
         for ago, amount in ((26, 200000), (22, 100000)):
@@ -704,6 +713,26 @@ def section_budget_ideas():
         check(data.get("income_for_this_period") == 500000 and sum(data.get("starting_amounts", {}).values()) <= 400000
               and "at or below 80% of it" in sent[0][0] and s.analysis_summary["average_monthly_income"] == 500000,
               "budget ideas: with only income the AI is asked too, from starting amounts that fit it", data)
+        high = {"categories": [_line(FOOD, 600000), _line(HOUSING, 300000)],
+                "reasoning": "Food gets Ks600,000 and rent 300000. A first guess."}
+        s, _ = _idea(q["book"], high)
+        check(_amounts(s) == {(FOOD, None): 266000, (HOUSING, None): 133000}
+              and s.reasoning == "Food gets Ks266,000 and rent Ks133,000. A first guess.",
+              "budget ideas: a first guess over 80% of the income (400,000) is scaled down to fit, and so is its text",
+              (_amounts(s), getattr(s, "reasoning", s)))
+        s, _ = _idea(q["book"], high, note="Rent is 300,000")
+        check(_amounts(s) == {(FOOD, None): 100000, (HOUSING, None): 300000},
+              "budget ideas: ... but not the amount the person named", _amounts(s))
+        s, _ = _idea(q["book"], {**high, "categories": [_line(FOOD, 100000), _line(HOUSING, 450000)]}, note="Rent is 450,000")
+        check(_amounts(s) == {(FOOD, None): 100000, (HOUSING, None): 450000},
+              "budget ideas: ... and nothing when the named amounts alone are over it", _amounts(s))
+        nested = bs.fit_income(lines((FOOD, None, 500000, food), (FOOD, GROCERIES, 400000, groc)), 240000, "mmk")
+        check([x.allocated_amount for x in nested] == [240000, 192000],
+              "budget ideas: ... a main with its subs counts once and stays at least their sum", nested)
+        s, _ = _idea(q["book"], RuntimeError("bad request"))
+        check(getattr(s, "used_ai", None) is False and set(m for m, _ in _amounts(s)) == set(defaults)
+              and translate("budget_ai_rules_fallback_msg", "en") in s.warnings,
+              "budget ideas: with few entries a refused request gives the defaults (and uses nothing up)", s)
         s, sent = _idea(q["book"], None)
         got = {m: a for (m, _), a in _amounts(s).items()}
         check(sent and s.used_ai is False and set(got) == set(defaults) and 380000 <= sum(got.values()) <= 400000

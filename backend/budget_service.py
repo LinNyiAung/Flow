@@ -159,6 +159,29 @@ def tidy_lines(lines: List[CategoryBudget], currency: str, asked_amounts: List[f
     return [line.model_copy(update={"allocated_amount": amount}) for line, amount in zip(lines, amounts)]
 
 
+def fit_income(lines: List[CategoryBudget], limit: float, currency: str,
+               asked_amounts: List[float] = ()) -> List[CategoryBudget]:
+    """Tidy lines made to come to at most `limit` together: every amount is lowered by the same share and rounded down,
+    except one the person named in their note (`asked_amounts`). They stay as they are when they fit already, and when
+    the named amounts alone are over the limit (there is no room to fit the others into)."""
+    def total(some: List[CategoryBudget]) -> float:
+        return calculate_total_budget_excluding_subcategories([line.model_dump() for line in some])
+    asked = {_round_amount(a, currency) for a in asked_amounts}
+    now = total(lines)
+    named = total([line for line in lines if line.allocated_amount in asked])
+    if now <= limit or named >= limit:
+        return lines
+    share = (limit - named) / (now - named)
+    for _ in range(20):  # a main rounded down can be raised to its subs again, a step over the limit: a little less then
+        fitted = tidy_lines([line if line.allocated_amount in asked else line.model_copy(update={
+            "allocated_amount": tidy_amount(line.allocated_amount * share, currency, ROUND_FLOOR)}) for line in lines],
+            currency, asked_amounts)
+        if total(fitted) <= limit:
+            break
+        share *= 0.98
+    return fitted
+
+
 # What a line carries for the stored shape but the prompts leave out (ids and Myanmar names mean nothing to the AI).
 _LINE_ID_FIELDS = ("category_id", "main_category_id", "main_category_my", "sub_category_my")
 
@@ -836,6 +859,11 @@ class BudgetAnalyzer:
                 logger.warning(f"AI budget suggestion unavailable for book {self.book_id}: {e}")
                 if any(f.kind != "not_configured" for f in e.failures):
                     warnings.append(translate("budget_ai_rules_fallback_msg", self.language))
+            except AIRequestRejected:
+                # From little data the defaults are an answer too, so what the note says can't cost the person that.
+                if analysis["sufficient_data"]:
+                    raise
+                warnings.append(translate("budget_ai_rules_fallback_msg", self.language))
         if suggestions is None:
             suggestions = self._generate_basic_suggestions(
                 analysis, days_in_period, include_categories, currency, index
@@ -893,7 +921,8 @@ class BudgetAnalyzer:
     ) -> Dict:
         """Use the budget_suggestion provider chain to generate intelligent budget suggestions.
 
-        Raises AllProvidersFailed when no provider gives a usable answer."""
+        Raises AllProvidersFailed when no provider gives a usable answer, AIRequestRejected when one refuses the
+        request itself."""
         # The categories the AI is offered: what a person can pick (English names)
         categories_list = _categories_list(index)
 
@@ -946,6 +975,9 @@ class BudgetAnalyzer:
         given = _subs_with_spending(result.value["categories"], analysis, asked)
         asked_amounts = note_amounts(note)
         lines = tidy_lines(given, currency, asked_amounts)
+        if little_data and has_income:
+            lines = fit_income(lines, monthly_income * period_months(days_in_period) * INCOME_SHARE, currency,
+                               asked_amounts)
         # The reasoning is checked against the lines as they are suggested. Only the year matters of the date (a year
         # quoted in the reasoning isn't an amount), so UTC's will do.
         today = datetime.now(timezone.utc).date()
