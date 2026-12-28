@@ -4016,11 +4016,20 @@ async def budget_checks():
               "budget_bad_request_400: an exception without a status is the same fixed 400", f"{r.status_code} {r.text[:300]}")
         admin_reset(c, AD)
 
-        # --- not enough data: basic suggestions, no AI call at all
+        # --- few entries: the AI makes a first guess, recorded like any answer; nothing at all: basic, no AI call
         uid2, U2 = premium_user("few", n_tx=3)
         before = len(outbox_lines())
         r = c.post("/api/budgets/ai-suggest", headers=U2, json=suggest_body)
-        check(r.status_code == 200 and calls(before) == [], "budget_suggest: too little data uses basic suggestions, no AI call",
+        rows = await usage(uid2, "budget_suggestion")
+        check(r.status_code == 200 and len(calls(before)) == 1 and r.json()["used_ai"] is True
+              and [x["outcome"] for x in rows] == ["used"],
+              "budget_suggest: 3 entries are enough to ask the AI, with one usage row",
+              f"{r.status_code} {r.text[:200]} {calls(before)} {[x['outcome'] for x in rows]}")
+        uid3, U3 = premium_user("none", n_tx=0)
+        before = len(outbox_lines())
+        r = c.post("/api/budgets/ai-suggest", headers=U3, json=suggest_body)
+        check(r.status_code == 200 and calls(before) == [] and r.json()["used_ai"] is False,
+              "budget_suggest: nothing at all to go on uses basic suggestions, no AI call",
               f"{r.status_code} {r.text[:200]} {calls(before)}")
 
         await _budget_inprocess_checks(uid)

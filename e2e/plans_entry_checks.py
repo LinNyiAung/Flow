@@ -322,7 +322,7 @@ async def run(t):
         check(c.get("/api/plan", headers=bh).json()["features"]["budget_suggestion"]["remaining"] == 0,
               "budget_suggest_limit: GET /api/plan shows 0 left")
 
-        # a suggestion the AI did not answer (every provider down, or too little data to ask) uses nothing
+        # a suggestion the AI did not answer (every provider down, or nothing to ask it about) uses nothing
         gid, gh = register("budget-fail")
         add_transactions(gh, 12)
         fake_all("server")
@@ -346,10 +346,30 @@ async def run(t):
               "budget_suggest_limit: the next suggestion the AI answers uses the one", f"{r.status_code} {used(gid, 'budget_suggestion')}")
         eid, eh = register("budget-few")
         add_transactions(eh, 3)
-        r, calls = calls_of(lambda: c.post("/api/budgets/ai-suggest", headers=eh, json=SUGGEST))
-        check(r.status_code == 200 and not calls and used(eid, "budget_suggestion") == 0,
-              "budget_suggest_limit: too little data -> basic suggestions with no AI call, and nothing is used",
+        fake_all("server")
+        try:
+            r, calls = calls_of(lambda: c.post("/api/budgets/ai-suggest", headers=eh, json=SUGGEST))
+        finally:
+            reset_ai()
+        check(r.status_code == 200 and calls and r.json()["used_ai"] is False and used(eid, "budget_suggestion") == 0,
+              "budget_suggest_limit: few entries and every provider down -> the defaults, and nothing is used",
               f"{r.status_code} {len(calls)} calls, used {used(eid, 'budget_suggestion')}")
+        r, calls = calls_of(lambda: c.post("/api/budgets/ai-suggest", headers=eh, json=SUGGEST))
+        body = r.json() if r.status_code == 200 else {}
+        check(len(calls) == 1 and body.get("used_ai") is True and body.get("data_confidence") == 0.3
+              and any("Only 3 transactions" in w for w in body.get("warnings") or [])
+              and used(eid, "budget_suggestion") == 1,
+              "budget_suggest_limit: few entries -> the AI's first guess, still with the warning and confidence 0.3, "
+              "uses the one", f"{r.status_code} {r.text[:300]} {len(calls)} calls, used {used(eid, 'budget_suggestion')}")
+        r, calls = calls_of(lambda: c.post("/api/budgets/ai-suggest", headers=eh, json=SUGGEST))
+        check(plan_error(r, 429, "plan_limit_reached", "budget_suggestion") and not calls,
+              "budget_suggest_limit: ... so the next one is refused, as after any AI answer", f"{r.status_code} {r.text[:200]}")
+        nid, nh = register("budget-none")
+        r, calls = calls_of(lambda: c.post("/api/budgets/ai-suggest", headers=nh, json=SUGGEST))
+        check(r.status_code == 200 and not calls and r.json()["used_ai"] is False and r.json()["category_budgets"]
+              and used(nid, "budget_suggestion") == 0,
+              "budget_suggest_limit: nothing at all to go on -> the defaults with no AI call, and nothing is used",
+              f"{r.status_code} {len(calls)} calls, used {used(nid, 'budget_suggestion')}")
 
         # ---- auto_create_ai_only_paid: the AI-optimised auto-create is for Plus and Pro owners under their cost cap
         import budget_service as bs
