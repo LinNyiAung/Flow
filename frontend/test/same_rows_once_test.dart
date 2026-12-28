@@ -274,7 +274,7 @@ void main() {
     testWidgets('the $name page: not one in the currency that was read, once that is corrected', (tester) async {
       accountsFail = true;
       await openScreen(tester, page(read.copyWith(accountId: 'a2')));
-      await _tap(tester, name == 'photo' ? find.byIcon(Icons.edit_note_rounded) : find.byKey(VoiceInputScreen.itemKey(0)));
+      await _tap(tester, name == 'photo' ? find.byIcon(Icons.edit_note_rounded) : find.byKey(ReadEntryCard.editKey(0)));
       await _tap(tester, find.byType(CurrencyPill).at(1));
       await tapSave(tester);
       await _tap(tester, find.text(en.saveTransactionButton));
