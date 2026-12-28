@@ -5,13 +5,14 @@ Documents keep the shape the budget code was written for: a budget dict with a
 same transaction as the budget row.
 """
 from datetime import date, datetime, time, timezone, tzinfo
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import case, cast, delete, exists, func, insert, literal_column, null, or_, select, union_all, update
+from sqlalchemy import Date, Text, case, cast, delete, exists, func, insert, literal_column, null, or_, select, true, union_all, update
 
-from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction
+from sql.books import books_of
+from sql.db import execute, fetch_all, fetch_one, fetch_value, given_rows, transaction
 from sql.docs import allocation_rows, budget_doc, budget_row
-from sql.tables import budget_allocations as a, budgets as b, categories, transactions as t
+from sql.tables import budget_allocations as a, budgets as b, categories, notifications as n, transactions as t
 from tz_utils import as_calendar_date
 
 _ANY = object()
@@ -60,24 +61,33 @@ async def spend_by_budget(budgets: Sequence[Dict[str, Any]]) -> Dict[str, Tuple[
     """{budget id: ({line category_id: spent}, total spent)} worked out from the entries, in one query for all the
     budgets. A main-only line counts every sub of its main; a sub line only its own. The total counts an entry once, if
     it is on any line (a main line and its own sub line together do not count it twice). Lines and totals with no
-    spending are 0."""
+    spending are 0.
+
+    The entries are added up per category first, by a lateral subquery: that is worked out one budget at a time, so each
+    reads only its own book's entries of its own days. Joined straight to the budgets, Postgres reads everybody's entries
+    once some hundreds of budgets are asked for (running_figures)."""
     ids = [bd.get("_id") or bd.get("id") for bd in budgets]
     result: Dict[str, Tuple[Dict[str, float], float]] = {i: ({}, 0.0) for i in ids}
     if not ids:
         return result
     line_type = a.c.category_id.type
+    each = (select(t.c.category_id, func.sum(t.c.amount).label("amount")).where(_COUNTED).group_by(t.c.category_id)
+            .correlate(b).lateral("sp_each"))
+    spent = (select(b.c.id.label("budget_id"), each.c.category_id, _tx_cat.c.parent_id, each.c.amount)
+             .select_from(b.join(each, true()).join(_tx_cat, _tx_cat.c.id == each.c.category_id))
+             .where(b.c.id.in_(ids)).cte("sp_spent"))
     # Two lines of a budget may share a category: join each budget's distinct categories, not its line rows, or every
     # matching entry would count once per line.
     line_cats = (select(a.c.budget_id, a.c.category_id).where(a.c.budget_id.in_(ids)).distinct().subquery("sp_lines"))
-    on_line = or_(_tx_cat.c.id == line_cats.c.category_id, _tx_cat.c.parent_id == line_cats.c.category_id)
-    per_line = (select(b.c.id.label("budget_id"), line_cats.c.category_id.label("line"), func.sum(t.c.amount).label("spent"))
-                .select_from(b.join(line_cats, line_cats.c.budget_id == b.c.id).join(t, _COUNTED)
-                             .join(_tx_cat, _tx_cat.c.id == t.c.category_id))
-                .where(b.c.id.in_(ids), on_line).group_by(b.c.id, line_cats.c.category_id))
-    on_any_line = exists().where(a.c.budget_id == b.c.id, _ON_LINE)
-    total = (select(b.c.id.label("budget_id"), cast(null(), line_type).label("line"), func.sum(t.c.amount).label("spent"))
-             .select_from(b.join(t, _COUNTED).join(_tx_cat, _tx_cat.c.id == t.c.category_id))
-             .where(b.c.id.in_(ids), on_any_line).group_by(b.c.id))
+    per_line = (select(spent.c.budget_id, line_cats.c.category_id.label("line"), func.sum(spent.c.amount).label("spent"))
+                .select_from(spent.join(line_cats, (line_cats.c.budget_id == spent.c.budget_id)
+                                        & or_(spent.c.category_id == line_cats.c.category_id,
+                                              spent.c.parent_id == line_cats.c.category_id)))
+                .group_by(spent.c.budget_id, line_cats.c.category_id))
+    on_any_line = exists().where(a.c.budget_id == spent.c.budget_id, or_(spent.c.category_id == a.c.category_id,
+                                                                         spent.c.parent_id == a.c.category_id))
+    total = (select(spent.c.budget_id, cast(null(), line_type).label("line"), func.sum(spent.c.amount).label("spent"))
+             .where(on_any_line).group_by(spent.c.budget_id))
     for row in await fetch_all(union_all(per_line, total)):
         lines = result[row["budget_id"]][0]
         amount = round(float(row["spent"] or 0), 2)
@@ -227,14 +237,58 @@ async def find_existing_next(book_id: str, parent_id: str, name: str, period: st
     return {"_id": row["id"], "parent_budget_id": row["parent_budget_id"]} if row else None
 
 
+# Each daily job's question for one book and for many books at once ("who has anything to do?") share their conditions,
+# so the two can't drift apart. `today`: a date, or the column with each book's own today.
+def _to_roll_over(today) -> Tuple[Any, ...]:
+    child = b.alias("child")
+    has_child = exists().where(child.c.book_id == b.c.book_id, child.c.parent_budget_id == b.c.id)
+    return b.c.auto_create_enabled.is_(True), b.c.end_date < today, ~has_child
+
+
+def _to_announce(lookback_start, today) -> Tuple[Any, ...]:
+    return (b.c.started_notified.is_(False), b.c.start_date >= lookback_start, b.c.start_date <= today,
+            b.c.end_date >= today)
+
+
 async def rollover_candidates(book_id: str, today: date, *, tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
     """The book's auto-create budgets whose last day is before `today` and that have no next budget (one with this
     budget as its parent)."""
-    child = b.alias("child")
-    has_child = exists().where(child.c.book_id == b.c.book_id, child.c.parent_budget_id == b.c.id)
-    return await _list(select(b).where(b.c.book_id == book_id, b.c.auto_create_enabled.is_(True),
-                                       b.c.end_date < as_calendar_date(today),
-                                       ~has_child).order_by(b.c.end_date, b.c.id), tz, as_calendar_date(today))
+    today = as_calendar_date(today)
+    return await _list(select(b).where(b.c.book_id == book_id, *_to_roll_over(today))
+                       .order_by(b.c.end_date, b.c.id), tz, today)
+
+
+async def _books_where(books: Sequence[Tuple[str, date]], conditions) -> Set[str]:
+    """Of these (book id, its today), the books with a budget for which conditions(the today column) holds."""
+    who = given_rows("who", {"book_id": Text, "today": Date}, books)
+    stmt = select(who.c.book_id).where(exists().where(b.c.book_id == who.c.book_id, *conditions(who.c.today)))
+    return {r["book_id"] for r in await fetch_all(stmt)}
+
+
+async def books_to_roll_over(books: Sequence[Tuple[str, date]]) -> Set[str]:
+    """Of these (book id, its today), those with any of rollover_candidates."""
+    return await _books_where(books, _to_roll_over)
+
+
+async def books_to_roll_over_with_ai(books: Sequence[Tuple[str, date]]) -> Set[str]:
+    """Of these (book id, its today), those with any of rollover_candidates that asks for the AI's ideas."""
+    return await _books_where(books, lambda today: (*_to_roll_over(today), b.c.auto_create_with_ai.is_(True)))
+
+
+async def books_to_announce(books: Sequence[Tuple[str, date]], lookback_days: int) -> Set[str]:
+    """Of these (book id, its today), those with any of now_active_candidates (looking back this many days)."""
+    return await _books_where(books, lambda today: _to_announce(today - lookback_days, today))
+
+
+async def running_figures(books: Sequence[Tuple[str, date, date]]) -> List[Dict[str, Any]]:
+    """The budgets of these (book id, first day, last day) that run on any of the book's days, with their figures, in
+    three queries for all of them. Without a status: that needs each book's own clock."""
+    who = given_rows("who", {"book_id": Text, "first": Date, "last": Date}, books)
+    docs = await _list(select(b).select_from(b.join(who, b.c.book_id == who.c.book_id))
+                       .where(b.c.start_date <= who.c["last"], b.c.end_date >= who.c["first"]), timezone.utc)
+    for doc in docs:
+        del doc["status"], doc["is_active"]
+    return docs
 
 
 async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_start: date, window_end: date, *,
@@ -250,15 +304,25 @@ async def ending_soon_candidates(book_ids: Sequence[str], today: date, window_st
     ).order_by(b.c.end_date, b.c.id), tz)
 
 
+async def people_to_remind_of_end(people: Sequence[Tuple[str, date]], ending_days: int) -> Set[str]:
+    """Of these (person id, their today), who has a budget in one of their books that is running on their today, ends
+    at most `ending_days` days later and for which they have had no "ending soon": whom
+    notification_service.budget_ending_reminders_for_person has something to tell."""
+    mine = books_of(given_rows("who", {"subject_id": Text, "today": Date}, people))
+    told = exists().where(n.c.user_id == mine.c.person_id, n.c.type == "budget_ending_soon", n.c.budget_id == b.c.id)
+    stmt = (select(mine.c.person_id).distinct().select_from(mine.join(b, b.c.book_id == mine.c.book_id))
+            .where(b.c.start_date <= mine.c.today, b.c.end_date >= mine.c.today,
+                   b.c.end_date <= mine.c.today + ending_days, ~told))
+    return {r["person_id"] for r in await fetch_all(stmt)}
+
+
 async def now_active_candidates(book_id: str, lookback_start: date, today: date, *,
                                 tz: Optional[tzinfo] = None) -> List[Dict[str, Any]]:
     """The book's not yet announced budgets that started in [lookback_start, today] and are still running today (by
     their dates; read on `today`, so each one's status is active or exceeded)."""
     today = as_calendar_date(today)
-    return await _list(select(b).where(
-        b.c.book_id == book_id, b.c.started_notified.is_(False),
-        b.c.start_date >= as_calendar_date(lookback_start), b.c.start_date <= today, b.c.end_date >= today,
-    ).order_by(b.c.start_date, b.c.id), tz, today)
+    return await _list(select(b).where(b.c.book_id == book_id, *_to_announce(as_calendar_date(lookback_start), today))
+                       .order_by(b.c.start_date, b.c.id), tz, today)
 
 
 # ------------------------------------------------------------------ writes

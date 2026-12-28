@@ -20,6 +20,8 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/widgets/account_picker_field.dart';
+import 'package:frontend/widgets/added_entries.dart';
 import 'package:frontend/widgets/app_bar_save_button.dart';
 import 'package:frontend/widgets/entry_rows.dart';
 import 'package:http/http.dart' as http;
@@ -27,8 +29,8 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// A stub server and small helpers for the forms with several amounts
-/// (Several entries, Split).
+/// A stub server and small helpers for the pages that save several entries at
+/// once: the new entry form, voice, photo and Split.
 
 final en = AppLocalizations(const Locale('en'));
 final my = AppLocalizations(const Locale('my'));
@@ -215,9 +217,9 @@ class _Notifications extends NotificationProvider {
 }
 
 class FakeFamily extends FamilyProvider {
-  FakeFamily({bool readOnly = false}) {
+  FakeFamily({bool readOnly = false, Currency? currency}) {
     debugApply(FamilyOverview(
-      family: Family(id: 'f', name: 'Aung family', readOnly: readOnly),
+      family: Family(id: 'f', name: 'Aung family', readOnly: readOnly, currency: currency),
       myMemberId: 'm1',
       myRole: 'member',
       members: const [
@@ -335,6 +337,68 @@ Future<void> fill(WidgetTester tester, int row, {String? amount, String? sub, St
   if (amount != null) await typeIn(tester, amountOf(row), amount);
   if (sub != null) await pick(tester, row, 'Food', sub);
   if (note != null) await typeIn(tester, noteOf(row), note);
+}
+
+/// Scrolls to [what] and taps it.
+Future<void> tapOn(WidgetTester tester, Finder what) async {
+  await tester.ensureVisible(what);
+  await tester.pumpAndSettle();
+  await tester.tap(what);
+  await tester.pumpAndSettle();
+}
+
+/// Types [amount] on the keypad of the new entry form.
+Future<void> press(WidgetTester tester, String amount) async {
+  for (final d in amount.split('')) {
+    await tapOn(tester, find.byKey(ValueKey('keypad-$d')));
+  }
+}
+
+/// Picks a category in the new entry form, as it reads on the screen.
+Future<void> chooseCategory(WidgetTester tester, [String sub = 'Lunch', String main = 'Food']) async {
+  await tapOn(tester, find.byIcon(Icons.unfold_more_rounded));
+  await tapOn(tester, find.widgetWithText(ListTile, main));
+  await tapOn(tester, find.widgetWithText(ListTile, sub));
+}
+
+/// Picks an account in the new entry form. On a small phone its field may have
+/// scrolled away under the amount.
+Future<void> chooseAccount(WidgetTester tester, String id) async {
+  await tester.ensureVisible(find.byKey(AccountPickerField.fieldKey, skipOffstage: false));
+  await tester.pumpAndSettle();
+  await tapOn(tester, find.byKey(AccountPickerField.fieldKey));
+  await tapOn(tester, find.byKey(AccountPickerField.choiceKey(id)));
+}
+
+Future<void> typeNote(WidgetTester tester, String note) async {
+  await tapOn(tester, find.byIcon(Icons.notes_rounded));
+  await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), note);
+  await tapOn(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(en.save)));
+}
+
+/// Fills the new entry form.
+Future<void> typeEntry(WidgetTester tester, String amount, {String sub = 'Lunch', String? note}) async {
+  await press(tester, amount);
+  await chooseCategory(tester, sub);
+  if (note != null) await typeNote(tester, note);
+}
+
+/// "Add another entry" on the new entry form.
+Future<void> addToList(WidgetTester tester) => tapOn(tester, find.byKey(AddedEntriesBar.addKey));
+
+/// Opens the list of the entries that were added there.
+Future<void> openList(WidgetTester tester) => tapOn(tester, find.byKey(AddedEntriesBar.openKey));
+
+/// The amount that the new entry form shows.
+String amountShown(WidgetTester tester) => tester
+    .widgetList<Text>(find.descendant(of: find.byKey(const ValueKey('amount-display')), matching: find.byType(Text)))
+    .last
+    .data!;
+
+/// What was said at the bottom goes away.
+Future<void> waitForQuiet(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 6));
+  await tester.pumpAndSettle();
 }
 
 Future<void> tapSave(WidgetTester tester) async {

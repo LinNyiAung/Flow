@@ -187,7 +187,7 @@ sudo -u toepwar /opt/toepwar/venv/bin/pip install -r /opt/toepwar/app/backend/re
 | `TRUSTED_PROXY_IPS` | Leave unset. |
 | `FIREBASE_CREDENTIALS_JSON_STR` | Leave it out. Put the Firebase key in a file instead, as shown below the table. |
 | `SECRET_KEY` | Copy it as is, so existing sign-ins stay valid. |
-| everything else | Copy as is: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, the `*_MODEL` settings, `EMAIL_SENDER`, `EMAIL_PASSWORD`, `ADMIN_BOOTSTRAP_*`, any `AI_*` settings, and `SCHEDULER_TIMEZONE` and `DB_POOL_SIZE` if set. |
+| everything else | Copy as is: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, the `*_MODEL` settings, `EMAIL_SENDER`, `EMAIL_PASSWORD`, `ADMIN_BOOTSTRAP_*`, any `AI_*` settings, and `SCHEDULER_TIMEZONE` if set. |
 
 The Firebase key is a multi-line JSON value, which a settings file can't hold safely, so it goes in its own file. Paste the JSON from Render into `/etc/toepwar/firebase.json`, then add this line to `backend.env`:
 
@@ -527,7 +527,7 @@ After about a week with no problems:
 
 These are deliberately not part of the move. They must be done before launch.
 
-1. **Backups.** A nightly `pg_dump`, encrypted (for example with `age`), copied off the server with `rclone` (for example to Google Drive). Keep about 14 days, and **test a restore** on a throwaway database once. A copy that sits only on the VPS doesn't count, because it is lost with the VPS.
+1. **Backups.** Built 2026-12-27: a nightly encrypted copy on Google Drive. Set it up once with `docs/backups.md`, including the test restore. A copy that sits only on the VPS doesn't count, because it is lost with the VPS.
 2. **Uptime alert.** Use a free external check (for example UptimeRobot) on `https://api.toepwar.com/` and `https://app.toepwar.com/` that emails you when they're down.
 3. **Log size.** The system log trims itself, but check `journalctl --disk-usage` once; 25 GB of disk is small.
 4. ~~**Optional: automatic site builds again.**~~ Done 2026-12-16: see `docs/auto-deploy.md`.

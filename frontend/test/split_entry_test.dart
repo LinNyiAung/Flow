@@ -142,6 +142,52 @@ void main() {
       expect(find.text(en.amountTooManyDecimals('MMK')), findsNWidgets(2));
       expect(saveIsOn(tester), isFalse);
     });
+
+    for (final (typed, message) in [
+      ('1,5000', en.amountAmbiguousFormat),
+      ('0', en.validationAmountPositive),
+      ('1.2.3', en.validationAmountInvalid),
+      ('12.50', en.amountTooManyDecimals('MMK')),
+      ('1234567890123', en.validationAmountInvalid),
+      // What is no amount is not made one.
+      ('-500', en.validationAmountInvalid),
+      ('5oo', en.validationAmountInvalid),
+      ('1 500', en.validationAmountInvalid),
+    ]) {
+      testWidgets('an amount that is not one, or that kyat does not have, is pointed out: $typed', (tester) async {
+        await _splitNew(tester);
+        await fill(tester, 0, amount: typed);
+        // Leaves the field.
+        await fill(tester, 1, amount: '100', sub: 'Groceries');
+        expect(textIn(tester, amountOf(0)), typed);
+        expect(find.text(message), findsOneWidget);
+        expect(find.text(en.splitLeft('Ks9,900')), findsOneWidget, reason: 'it does not count');
+        expect(saveIsOn(tester), isFalse);
+      });
+    }
+
+    testWidgets('Myanmar digits are digits', (tester) async {
+      await _splitNew(tester, amount: '2750');
+      await fill(tester, 0, amount: '1၅၀0');
+      expect(textIn(tester, amountOf(0)), '1500');
+      await fill(tester, 1, amount: '၁,၂၅၀', sub: 'Groceries');
+      expect(find.text(en.splitDone), findsOneWidget);
+      await tapSave(tester);
+      expect([for (final p in _parts(0, 'transactions')) p['amount']], [1500.0, 1250.0]);
+    });
+
+    testWidgets('Next on the keyboard goes from the amount to the note', (tester) async {
+      await _splitNew(tester);
+      await tester.showKeyboard(amountOf(0));
+      await tester.enterText(amountOf(0), '100');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.enterText('bus');
+      await tester.pumpAndSettle();
+      expect(textIn(tester, noteOf(0)), 'bus');
+      expect(textIn(tester, amountOf(0)), '100');
+    });
   });
 
   testWidgets('what is left to divide can be read on the dark page', (tester) async {
@@ -248,7 +294,6 @@ void main() {
       await _tap(tester, find.text(en.doneLabel));
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
       expect(_splitChip, findsNothing);
-      expect(find.byKey(AddTransactionScreen.severalKey), findsNothing);
     });
 
     testWidgets('family book: from the wallet, for whom goes along; not when an own account pays', (tester) async {

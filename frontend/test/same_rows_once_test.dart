@@ -8,14 +8,13 @@ import 'package:frontend/models/voice_image_models.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/several_entries_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/utils/date_picker_bounds.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
-import 'package:frontend/widgets/category_sheet.dart';
+import 'package:frontend/widgets/added_entries.dart';
 import 'package:frontend/widgets/entry_form_parts.dart';
-import 'package:frontend/widgets/entry_rows.dart';
 import 'package:frontend/widgets/save_guard.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -30,23 +29,33 @@ import 'support/entry_rows_support.dart';
 
 final _dialog = find.byType(AlertDialog);
 
-Future<void> _tap(WidgetTester tester, Finder what) async {
-  await tester.ensureVisible(what);
-  await tester.pumpAndSettle();
-  await tester.tap(what);
+Future<void> _tap(WidgetTester tester, Finder what) => tapOn(tester, what);
+
+Future<void> _wait(WidgetTester tester) => waitForQuiet(tester);
+
+Finder _entryAt(int index) => find.byKey(AddedEntriesSheet.entryKey(index));
+Finder _removeAt(int index) => find.byKey(AddedEntriesSheet.removeKey(index));
+
+/// Opens the list of the added entries and removes one of them.
+Future<void> _remove(WidgetTester tester, int index) async {
+  if (find.byType(AddedEntriesSheet).evaluate().isEmpty) await openList(tester);
+  await _tap(tester, _removeAt(index));
+  await _closeList(tester);
+}
+
+Future<void> _closeList(WidgetTester tester) async {
+  final list = find.byType(AddedEntriesSheet);
+  if (list.evaluate().isEmpty) return;
+  Navigator.of(tester.element(list)).pop();
   await tester.pumpAndSettle();
 }
 
-/// What was said at the bottom goes away.
-Future<void> _wait(WidgetTester tester) async {
-  await tester.pump(const Duration(seconds: 6));
-  await tester.pumpAndSettle();
-}
-
-Future<void> _discard(WidgetTester tester) async {
-  await tester.tap(find.byTooltip(en.close).last);
-  await tester.pumpAndSettle();
-  await _tap(tester, find.text(en.discard));
+/// The new entry form with 100 (Lunch) in its list and 200 (Groceries) typed.
+Future<void> _openTwo(WidgetTester tester) async {
+  await openScreen(tester, const AddTransactionScreen());
+  await typeEntry(tester, '100');
+  await addToList(tester);
+  await typeEntry(tester, '200', sub: 'Groceries');
 }
 
 /// The app reads the accounts again, as other screens make it do.
@@ -130,14 +139,17 @@ void main() {
 
   /// Opens a page and fills it; what it then stores, and what saves it.
   final pages = <String, (Future<void> Function(WidgetTester), List<double>, Future<void> Function(WidgetTester))>{
-    'Several': (
+    'several in the new entry form': (_openTwo, [100, 200], tapSave),
+    'the photo page with one that was typed': (
       (tester) async {
-        await openScreen(tester, const SeveralEntriesScreen());
-        await fill(tester, 0, amount: '100', sub: 'Lunch');
-        await fill(tester, 1, amount: '200', sub: 'Groceries');
+        await openScreen(tester, ImageInputScreen(initialExtraction: read));
+        await _tap(tester, find.byKey(AddAnotherButton.buttonKey));
+        await _tap(tester, find.text(en.manualEntry));
+        await typeEntry(tester, '200', sub: 'Groceries');
+        await tapSave(tester);
       },
-      [100, 200],
-      tapSave,
+      [4500, 200],
+      (tester) => _tap(tester, find.text(en.saveTransactionButton)),
     ),
     'Split of a new entry': (
       (tester) async {
@@ -270,10 +282,12 @@ void main() {
     });
   }
 
-  testWidgets('family: only the wallet, also while the accounts can not be read', (tester) async {
+  testWidgets('family: several only from the wallet, also while the accounts can not be read', (tester) async {
     accountsFail = true;
-    await openScreen(tester, const SeveralEntriesScreen(), family: FakeFamily(), mode: BookMode.family);
-    await fill(tester, 0, amount: '100', sub: 'Lunch');
+    await openScreen(tester, const AddTransactionScreen(), family: FakeFamily(), mode: BookMode.family);
+    await typeEntry(tester, '100');
+    await addToList(tester);
+    await typeEntry(tester, '200');
     losesAnswers = 1;
     await tapSave(tester);
     await _wait(tester);
@@ -282,7 +296,7 @@ void main() {
     expect(_accountsSent, [familyWalletId, familyWalletId]);
     _sentTheSame();
     expect(closedWith, isTrue);
-    expect(stored, [100]);
+    expect(stored, [100, 200]);
   });
 
   group('the date', () {
@@ -292,38 +306,31 @@ void main() {
       await _tap(tester, find.text('OK'));
     }
 
-    testWidgets('Several: the same day picked again is no change', (tester) async {
-      await openScreen(tester, const SeveralEntriesScreen());
-      await fill(tester, 0, amount: '100', sub: 'Lunch');
+    testWidgets('several: the same day picked again is no change', (tester) async {
+      await _openTwo(tester);
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
-      await pickDay(tester, find.byKey(SeveralEntriesScreen.dateKey));
+      await pickDay(tester, find.byIcon(Icons.event_rounded).first);
       await tapSave(tester);
       _sentTheSame();
       expect(_dialog, findsNothing);
       expect(closedWith, isTrue);
-      expect(stored, [100]);
+      expect(stored, [100, 200]);
     });
 
-    testWidgets('Several: another day and back is no change either', (tester) async {
-      final start = EntryStart(
-        type: TransactionType.outflow,
-        date: DateTime(2026, 11, 10, 14, 33),
-        currency: Currency.mmk,
-        amount: '100',
-        category: const CategoryPick(main: 'Food', sub: 'Lunch', id: 'c-lunch'),
-      );
-      await openScreen(tester, SeveralEntriesScreen(start: start));
+    testWidgets('several: another day and back is no change either', (tester) async {
+      await _openTwo(tester);
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
-      await pickDay(tester, find.byKey(SeveralEntriesScreen.dateKey), '12');
-      await pickDay(tester, find.byKey(SeveralEntriesScreen.dateKey), '10');
+      final today = DateTime.now().day;
+      await pickDay(tester, find.byIcon(Icons.event_rounded).first, today == 12 ? '13' : '12');
+      await pickDay(tester, find.byIcon(Icons.event_rounded).first, '$today');
       await tapSave(tester);
       expect(_dialog, findsNothing);
       expect(closedWith, isTrue);
-      expect(stored, [100]);
+      expect(stored, [100, 200]);
     });
 
     testWidgets('the new entry form: the same day picked again is no change', (tester) async {
@@ -348,8 +355,7 @@ void main() {
 
   testWidgets('two tries without an answer, then one with', (tester) async {
     accountsFail = true;
-    await openScreen(tester, const SeveralEntriesScreen());
-    await fill(tester, 0, amount: '100', sub: 'Lunch');
+    await _openTwo(tester);
     losesAnswers = 2;
     for (var i = 0; i < 3; i++) {
       accountsFail = i < 2;
@@ -358,26 +364,26 @@ void main() {
     }
     expect(_accountsSent, [null, null, 'a1']);
     expect({for (final r in _posts) keyOf(r)}, hasLength(1));
-    expect(stored, [100]);
+    expect(stored, [100, 200]);
     expect(closedWith, isTrue);
   });
 
-  testWidgets('left and typed again from the same form: the same rows are stored once', (tester) async {
-    accountsFail = true;
-    await openScreen(tester, const AddTransactionScreen());
-    await _typeEntry(tester, '5');
-    for (var i = 0; i < 2; i++) {
-      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
-      if (i == 0) losesAnswers = 1;
-      await tapSave(tester);
-      await _wait(tester);
-      if (i == 0) await _discard(tester);
-      accountsFail = false;
-    }
+  testWidgets('corrected and put back, or removed and typed again: the same entries are stored once', (tester) async {
+    await _openTwo(tester);
+    losesAnswers = 1;
+    await tapSave(tester);
+    await _wait(tester);
+    // The two change places, and back they go.
+    await openList(tester);
+    await _tap(tester, _entryAt(0));
+    expect(amountShown(tester), '100');
+    await addToList(tester);
+    await _remove(tester, 0);
+    await typeEntry(tester, '200', sub: 'Groceries');
+    await tapSave(tester);
     expect(_dialog, findsNothing);
     expect(closedWith, isTrue);
-    expect(stored, [5, 200]);
+    expect(stored, [100, 200]);
   });
 
   group('the server says already saved', () {
@@ -387,8 +393,7 @@ void main() {
 
     testWidgets('and nothing was changed since: it is saved, and nothing is sent anew', (tester) async {
       startServer();
-      await openScreen(tester, const SeveralEntriesScreen());
-      await fill(tester, 0, amount: '100', sub: 'Lunch');
+      await _openTwo(tester);
       saveAnswers.addAll([lost, refused]);
       await tapSave(tester);
       await _wait(tester);
@@ -415,9 +420,8 @@ void main() {
       expect(saves, hasLength(2));
     });
 
-    testWidgets('and only the account was picked since: the rows are not stored in both', (tester) async {
-      await openScreen(tester, const SeveralEntriesScreen());
-      await fill(tester, 0, amount: '100', sub: 'Lunch');
+    testWidgets('and only the account was picked since: they are not stored in both', (tester) async {
+      await _openTwo(tester);
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
@@ -425,17 +429,16 @@ void main() {
       await tapSave(tester);
       expect(find.text(en.saveAlreadyStored), findsOneWidget);
       expect(closedWith, isTrue);
-      expect(stored, [100]);
+      expect(stored, [100, 200]);
     });
 
     testWidgets('and another of two tries is the stored one: this one stays, and can be saved', (tester) async {
-      await openScreen(tester, const SeveralEntriesScreen());
-      await fill(tester, 0, amount: '100', sub: 'Lunch');
+      await _openTwo(tester);
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
       // The second one's refusal is lost as well.
-      await fill(tester, 0, amount: '300');
+      await press(tester, '0');
       final serve = ApiService.httpClientOverride;
       startServer();
       saveAnswers.add(lost);
@@ -445,81 +448,77 @@ void main() {
       await tapSave(tester);
       expect(_dialog, findsOneWidget);
       expect(closedWith, notClosed);
-      expect(textIn(tester, amountOf(0)), '300');
-      expect(stored, [100]);
+      expect(amountShown(tester), '2,000');
+      expect(stored, [100, 200]);
     });
   });
 
   group('what is said when another try was stored', () {
-    Future<void> toSeveral(WidgetTester tester) async {
-      await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester, '5');
-      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
-    }
-
     Finder said(String text) => find.descendant(of: _dialog, matching: find.text(text));
 
-    testWidgets('Several, after rows of another visit that are not marked here: to look in the list', (tester) async {
-      await toSeveral(tester);
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
-      losesAnswers = 1;
-      await tapSave(tester);
-      await _wait(tester);
-      await _discard(tester);
-      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
-      await fill(tester, 2, amount: '300', sub: 'Groceries');
-      await tapSave(tester);
-      expect(said(en.severalLookFirst), findsOneWidget);
-      expect(stored, [5, 200]);
-    });
-
-    testWidgets('Several, after a row that was sent was removed and typed again: the same', (tester) async {
-      await openScreen(tester, const SeveralEntriesScreen());
-      await fill(tester, 0, amount: '100', sub: 'Lunch');
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
-      losesAnswers = 1;
-      await tapSave(tester);
-      await _wait(tester);
-      await _tap(tester, removeOf(1));
-      await fill(tester, 1, amount: '200', sub: 'Lunch');
-      await tapSave(tester);
-      expect(said(en.severalLookFirst), findsOneWidget);
-    });
-
-    testWidgets('Several, after rows that were sent under the key of another visit: the same', (tester) async {
+    testWidgets('several, after parts that were sent from Split and are not marked here: to look in the list',
+        (tester) async {
       await openScreen(tester, const AddTransactionScreen());
-      await _typeEntry(tester, '5');
+      await _typeEntry(tester, '250');
+      await _tap(tester, find.byKey(AddTransactionScreen.splitKey));
+      await fill(tester, 0, amount: '150');
+      await fill(tester, 1, amount: '100', sub: 'Groceries');
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
-      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await tester.tap(find.byTooltip(en.close).last);
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text(en.discard));
+      await addToList(tester);
+      await typeEntry(tester, '300');
+      await tapSave(tester);
+      expect(said(en.severalLookFirst), findsOneWidget);
+      expect(stored, [150, 100]);
+    });
+
+    testWidgets('several, after one that was sent was removed and typed again: the same', (tester) async {
+      await _openTwo(tester);
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await _tap(tester, find.byKey(AddTransactionScreen.clearKey));
+      await typeEntry(tester, '200');
+      await tapSave(tester);
+      expect(said(en.severalLookFirst), findsOneWidget);
+      expect(stored, [100, 200]);
+    });
+
+    testWidgets('several, after some that were sent under an earlier key: the same', (tester) async {
+      await openScreen(tester, const AddTransactionScreen());
+      await typeEntry(tester, '5');
+      losesAnswers = 1;
+      await tapSave(tester);
+      await _wait(tester);
+      await addToList(tester);
+      await typeEntry(tester, '200', sub: 'Groceries');
       await tapSave(tester);
       expect(said(en.severalStillUnsaved), findsOneWidget);
       await _tap(tester, find.descendant(of: _dialog, matching: find.byType(TextButton)));
       // The rest has a new key, and its answer is lost too.
-      await _tap(tester, removeOf(0));
+      await _remove(tester, 0);
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
       expect(stored, [5, 200]);
-      await _discard(tester);
-
-      await _tap(tester, find.byKey(AddTransactionScreen.severalKey));
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await addToList(tester);
+      await typeEntry(tester, '300');
       await tapSave(tester);
       expect(said(en.severalLookFirst), findsOneWidget);
       expect(stored, [5, 200]);
     });
 
-    testWidgets('Several, with every row marked that was sent: to remove those', (tester) async {
-      await openScreen(tester, const SeveralEntriesScreen());
-      await fill(tester, 0, amount: '100', sub: 'Lunch');
+    testWidgets('several, with every one marked that was sent: to leave those out', (tester) async {
+      await _openTwo(tester);
       losesAnswers = 1;
       await tapSave(tester);
       await _wait(tester);
-      await fill(tester, 1, amount: '200', sub: 'Groceries');
+      await addToList(tester);
+      await typeEntry(tester, '300');
       await tapSave(tester);
       expect(said(en.severalStillUnsaved), findsOneWidget);
     });
@@ -558,11 +557,11 @@ void main() {
       testWidgets('it fits: $language, 320 wide, text x$text', (tester) async {
         await loadMyanmarFont();
         final l = language == 'my' ? my : en;
-        await openScreen(tester, const SeveralEntriesScreen(),
+        await openScreen(tester, const AddTransactionScreen(),
             locale: Locale(language), size: const Size(320, 568), text: text);
-        final context = tester.element(find.byType(SeveralEntriesScreen));
-        for (final message in [l.severalLookFirst, l.splitLookFirst]) {
-          tester.state<SaveGuard>(find.byType(SeveralEntriesScreen)).stayUnsaved(message);
+        final context = tester.element(find.byType(AddTransactionScreen));
+        for (final message in [l.severalLookFirst, l.oneStillUnsaved, l.splitLookFirst]) {
+          tester.state<SaveGuard>(find.byType(AddTransactionScreen)).stayUnsaved(message);
           await tester.pumpAndSettle();
           expect(said(message), findsOneWidget);
           Navigator.of(context, rootNavigator: true).pop();
@@ -573,8 +572,7 @@ void main() {
   });
 
   testWidgets('the account is gone at the second try: the one that the page shows is sent', (tester) async {
-    await openScreen(tester, const SeveralEntriesScreen());
-    await fill(tester, 0, amount: '100', sub: 'Lunch');
+    await _openTwo(tester);
     _saveNotArriving();
     await tapSave(tester);
     await _wait(tester);
@@ -583,6 +581,6 @@ void main() {
     await tapSave(tester);
     expect(_accountsSent, ['a1', 'a2']);
     expect(closedWith, isTrue);
-    expect(stored, [100]);
+    expect(stored, [100, 200]);
   });
 }

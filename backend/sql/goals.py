@@ -3,14 +3,16 @@
 A goal's money is its rows in goal_entries: every read here returns current_amount, the sum of the goal's entries
 (0.0 with none), so callers see the same goal shape as when it was a stored column."""
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import delete, exists, func, insert, select, update
+from sqlalchemy import Date, Text, case, delete, exists, func, insert, select, update
 
-from sql.db import execute, fetch_all, fetch_one, fetch_value, write_returning
+from sql.books import books_of
+from sql.db import execute, fetch_all, fetch_one, fetch_value, given_rows, write_returning
 from sql.docs import money, row_to_doc, rows_to_docs
 from sql.tables import goal_entries as e
 from sql.tables import goals as g
+from sql.tables import notifications as n
 from tz_utils import as_calendar_date
 
 _MONEY_FIELDS = ("target_amount",)
@@ -56,6 +58,22 @@ async def list_goals(book_id: Optional[str], *, status: Optional[str] = None, cu
         first, last = (as_calendar_date(d) for d in target_between)
         stmt = stmt.where(g.c.target_date >= first, g.c.target_date <= last)
     return rows_to_docs(await fetch_all(stmt.order_by(g.c.created_at.desc(), g.c.id)))
+
+
+async def people_to_remind(people: Sequence[Tuple[str, date]], thresholds: Sequence[int]) -> Set[str]:
+    """Of these (person id, their today), who has an active goal in one of their books whose target date is within the
+    reminder days (tz_utils.goal_reminder_threshold) and whose reminder for that threshold and target date they have
+    not had: whom notification_service.goal_deadline_reminders_for_person may tell something. (Its other check, a
+    reminder of the last 20 hours, depends on the moment it runs, so it is left to it.)"""
+    mine = books_of(given_rows("who", {"subject_id": Text, "today": Date}, people))
+    days_left = g.c.target_date - mine.c.today
+    ordered = sorted(thresholds)
+    threshold = case(*((days_left <= t, t) for t in ordered))
+    had = exists().where(n.c.user_id == mine.c.person_id, n.c.goal_id == g.c.id, n.c.type == "goal_approaching_date",
+                         n.c.reminder_threshold == threshold, n.c.reminder_target_date == g.c.target_date)
+    stmt = (select(mine.c.person_id).distinct().select_from(mine.join(g, g.c.book_id == mine.c.book_id))
+            .where(g.c.status == "active", days_left >= 1, days_left <= ordered[-1], ~had))
+    return {r["person_id"] for r in await fetch_all(stmt)}
 
 
 async def changed_since(book_id: str, since: datetime) -> bool:

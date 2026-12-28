@@ -46,6 +46,9 @@ Sections:
     date, not the default zone's) (Task 3). Needs the stub.
   split -- the insight jobs have their own 15-minute tick: the scheduler's two ticks split LOCAL_JOBS, and the daily
     tick sends a 09:05 reminder while an insight tick is still waiting on its AI call. Needs the stub.
+  quiet -- the daily jobs ask who has nothing to do and run only the others (nothing_to_do_checks): the same notices,
+    budgets, entries, repeats and alerts as when every handler runs for everybody, on every edge day, on both sides of the
+    date line and with changed admin settings; a question that fails is asked again; how many run at once.
 """
 import asyncio
 import os
@@ -1456,9 +1459,19 @@ def section_split():
         _cleanup(made)
 
 
+def section_quiet():
+    """The jobs ask who has nothing to do, and nobody is missed (nothing_to_do_checks)."""
+    import nothing_to_do_checks
+    import test_tunables
+    if stubenv.BACKEND not in sys.path:
+        sys.path.insert(0, stubenv.BACKEND)
+    nothing_to_do_checks.run(db, check, _backend_async, test_tunables._with_values)
+
+
 SECTIONS = {"schema": section_schema, "migration": section_migration, "header": section_header,
             "today": section_today, "family": section_family, "ticks": section_ticks,
-            "family_jobs": section_family_jobs, "plan_dates": section_plan_dates, "split": section_split}
+            "family_jobs": section_family_jobs, "plan_dates": section_plan_dates, "split": section_split,
+            "quiet": section_quiet}
 
 
 def main():

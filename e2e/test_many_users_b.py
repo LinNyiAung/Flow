@@ -18,6 +18,13 @@ Sections (named on the command line, all by default):
                 (a person on two features, a family book, a deleted family's rows, a window).
   actions    -- sql.admins._distinct_actions against SELECT DISTINCT action ... ORDER BY action.
   claims     -- sql.local_job_runs.claimed_for: only this job's live claims on the asked dates (a stale one is left out).
+  shared     -- sql.db.shared_reads: one connection for the block's reads (gather too), a failed read, writes and a
+                transaction inside, a task that outlives the block, a cancelled read, a lost connection, more blocks at
+                once than the pool has connections; the pool's size, and that nothing is left taken.
+  opening    -- GET /api/opening: every part equals its own address's answer (a person with a bit of everything, in both
+                languages and in zones on two sides of the date line; a brand-new person), X-Book changes nothing, the
+                refusals are GET /api/auth/me's, a failing part is left out, how many connections it takes and that its
+                shared block never writes. (Maintenance: test_app_control.)
 Test people carry the prefix grw- (test_admin_growth's helpers); everything is deleted in finally.
 """
 import asyncio
@@ -484,9 +491,386 @@ def section_claims():
         db.sql("DELETE FROM local_job_runs WHERE job = ANY(%s)", [job, other])
 
 
+# --------------------------------------------------------------------------------------------------------- shared
+def section_shared():
+    from sqlalchemy import text, update
+    from sql import db as sqldb
+    from sql.tables import users
+    made = []
+    PID = text("SELECT pg_backend_pid()")
+
+    async def pid():
+        return await sqldb.fetch_value(PID)
+
+    async def slow_pid(seconds):
+        return await sqldb.fetch_value(text(f"SELECT pg_backend_pid() FROM pg_sleep({seconds})"))
+
+    def taken():
+        return sqldb.get_engine().sync_engine.pool.checkedout()
+
+    try:
+        import httpx
+        person = G._person(httpx.Client(base_url=BASE, timeout=60), made, "shared", verified=False)
+
+        async def pool_size():
+            pool = sqldb.get_engine().sync_engine.pool
+            return pool.size(), pool._max_overflow
+        check(_run(pool_size) == (20, 0), "shared: the pool keeps 20 connections and opens none on top", str(_run(pool_size)))
+
+        async def one_connection():
+            async with sqldb.shared_reads():
+                pids = [await pid(), *await asyncio.gather(*(pid() for _ in range(10)))]
+                rows = await sqldb.fetch_all(text("SELECT g FROM generate_series(1, 3) g"))
+                one = await sqldb.fetch_one(text("SELECT 1 AS a, 2 AS b"))
+                none = await sqldb.fetch_one(text("SELECT 1 WHERE false"))
+                first = await sqldb.fetch_value(text("SELECT now()"))
+                await asyncio.sleep(0.02)
+                second = await sqldb.fetch_value(text("SELECT now()"))
+                inside = (sqldb.in_transaction(), taken())
+            return pids, (rows, one, none), first < second, inside, taken()
+        pids, shapes, moves_on, inside, after = _run(one_connection)
+        check(len(set(pids)) == 1, "shared: every read of the block is on one connection, asyncio.gather's too", str(pids))
+        check(shapes == ([{"g": 1}, {"g": 2}, {"g": 3}], {"a": 1, "b": 2}, None),
+              "shared: the reads answer as outside a block", str(shapes))
+        check(moves_on, "shared: no transaction is open (now() moves on between two reads)")
+        check(inside == (False, 1) and after == 0,
+              "shared: in_transaction() is False, one connection is taken, and it is given back", f"{inside} {after}")
+
+        async def one_error():
+            async with sqldb.shared_reads():
+                before = await pid()
+                got = await asyncio.gather(pid(), sqldb.fetch_value(text("SELECT 1/0")), pid(), return_exceptions=True)
+                last = await pid()
+            return before, got, last, taken()
+        before, got, last, after = _run(one_error)
+        check(got[0] == got[2] == last == before and isinstance(got[1], Exception) and after == 0,
+              "shared: an error in one read doesn't spoil the others", f"{before} {got} {last} {after}")
+
+        async def writes():
+            out = {}
+
+            async def name():
+                return await sqldb.fetch_value(users.select().with_only_columns(users.c.name).where(users.c.id == person["id"]))
+
+            def rename(to):
+                return update(users).where(users.c.id == person["id"]).values(name=to)
+            async with sqldb.shared_reads():
+                shared = await pid()
+                out["rows"] = await sqldb.execute(rename("written"))
+                out["read back"] = await name()
+                row = await sqldb.write_returning(rename("returned").returning(users.c.name))
+                out["returning"] = (row, await name())
+                try:
+                    async with sqldb.transaction():
+                        await sqldb.execute(rename("undone"))
+                        out["in transaction"] = (await name(), await pid() != shared, sqldb.in_transaction())
+                        async with sqldb.shared_reads():
+                            out["block in transaction"] = await name()
+                        raise RuntimeError("undo")
+                except RuntimeError:
+                    pass
+                out["after"] = (await name(), await pid() == shared, sqldb.in_transaction())
+                async with sqldb.shared_reads():
+                    out["nested"] = (await pid() == shared, taken())
+                out["still open"] = await pid() == shared
+            out["taken"] = taken()
+            return out
+        out = _run(writes)
+        check(out == {"rows": 1, "read back": "written", "returning": ({"name": "returned"}, "returned"),
+                      "in transaction": ("undone", True, True), "block in transaction": "undone",
+                      "after": ("returned", True, False), "nested": (True, 1), "still open": True, "taken": 0},
+              "shared: writes and a transaction() inside keep their own connection; a transaction's reads see its writes",
+              str(out))
+
+        async def outliving():
+            go = asyncio.Event()
+
+            async def later():
+                await go.wait()
+                return await pid()
+            async with sqldb.shared_reads():
+                shared = await pid()
+                late = asyncio.create_task(later())
+                running = asyncio.create_task(slow_pid(0.3))
+                waiting = asyncio.create_task(pid())
+                await asyncio.sleep(0.1)  # running holds the connection, waiting waits for it, late has not asked
+            ended = running.done() and running.result() == shared
+            go.set()
+            others = [isinstance(p, int) for p in await asyncio.gather(late, waiting)]
+            return ended, others, taken()
+        got = _run(outliving)
+        check(got == (True, [True, True], 0),
+              "shared: the block waits for the read in progress; tasks that outlive it read the normal way", str(got))
+
+        async def cancelled():
+            async with sqldb.shared_reads():
+                await pid()
+                task = asyncio.create_task(slow_pid(5))
+                await asyncio.sleep(0.1)
+                task.cancel()
+                ended = (await asyncio.gather(task, return_exceptions=True))[0]
+                after = await asyncio.wait_for(asyncio.gather(pid(), pid()), 60)  # (a busy computer is slow)
+            return isinstance(ended, asyncio.CancelledError), all(isinstance(p, int) for p in after), taken()
+        got = _run(cancelled)
+        check(got == (True, True, 0), "shared: a cancelled read leaves the others working and nothing taken", str(got))
+
+        async def lost():
+            async with sqldb.shared_reads():
+                shared = await pid()
+                async with sqldb.transaction() as conn:
+                    await conn.execute(text(f"SELECT pg_terminate_backend({shared}, 10000)"))  # waits until it is gone
+                try:
+                    failed = await pid() is None
+                except Exception:  # noqa: BLE001 - the read that finds the connection gone fails, as in a transaction
+                    failed = True
+                other = await pid()
+            return failed, isinstance(other, int) and other != shared, taken()
+        got = _run(lost)
+        check(got == (True, True, 0), "shared: a lost connection costs one read; the next take their own", str(got))
+
+        async def many():
+            async def block():
+                async with sqldb.shared_reads():
+                    return len({await pid(), await pid(), await pid()})
+            got = await asyncio.wait_for(asyncio.gather(*(block() for _ in range(60))), 120)
+            async with sqldb.transaction():  # a connection that was AUTOCOMMIT is a normal one again
+                first = await sqldb.fetch_value(text("SELECT now()"))
+                await asyncio.sleep(0.02)
+                frozen = first == await sqldb.fetch_value(text("SELECT now()"))
+            async with sqldb.get_engine().connect() as conn:
+                level = await conn.get_isolation_level()
+            return set(got), frozen, level, taken()
+        got = _run(many)
+        check(got == ({1}, True, "READ COMMITTED", 0),
+              "shared: 60 blocks at once end, and the connections come back out of AUTOCOMMIT", str(got))
+    finally:
+        G._cleanup(made, [])
+
+
+# --------------------------------------------------------------------------------------------------------- opening
+def _opening_keys(zone, currency, lang="en"):
+    """The 15 addresses, with the week's dates as the phone in `zone` writes them now."""
+    from urllib.parse import quote
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo(zone)).date()
+    week = quote(f"{today - timedelta(days=6)}T00:00:00.000", safe="")
+    return {"/api/auth/me", f"/api/app/config?lang={lang}", "/api/plan", "/api/family", "/api/transactions?limit=30&skip=0",
+            f"/api/transactions?limit=10000&skip=0&transaction_type=outflow&start_date={week}&end_date={today}",
+            f"/api/dashboard/balance?currency={currency}", "/api/goals/summary", "/api/categories/inflow", "/api/categories/outflow",
+            "/api/goals?status_filter=active", "/api/notifications/unread-count", "/api/budgets?active_only=true",
+            "/api/chat/history?limit=50", "/api/accounts"}
+
+
+def _opening_person(c, made):
+    """A person with entries (one with Myanmar text, one on each of the last 9 days), a second account, a budget, two
+    goals (one achieved), a conversation, notifications, and a family with a pending and an expired invite."""
+    from plan_fixture import in_days, set_plan_sql
+    p = G._person(c, made, "opening")
+    set_plan_sql(p["id"], "plus", in_days(20))
+
+    def post(path, **body):
+        r = c.post(path, headers=p["h"], json=body)
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"POST {path}: {r.status_code} {r.text[:300]}")
+        return r.json()
+    now = datetime.now(G.YANGON).replace(tzinfo=None, microsecond=0)
+
+    def entry(type_, main, sub, amount, at, description, currency="mmk"):
+        return post("/api/transactions", type=type_, main_category=main, sub_category=sub, amount=amount,
+                    currency=currency, date=at.isoformat(), description=description)
+    db.sql("DELETE FROM notifications WHERE user_id = %s", p["id"])
+    entry("inflow", "Employment Income", "Salary", 900000.55, now - timedelta(days=9), "pay")
+    entry("inflow", "Employment Income", "Salary", 120, now, "dollars", currency="usd")
+    entry("outflow", "Food & Daily Living", "Groceries", 1500.4, now, "ဈေးဝယ် \"quoted\" \\ 🙂 & more")
+    for back in range(9):
+        entry("outflow", "Food & Daily Living", "Groceries", 1000 + back, now - timedelta(days=back), f"day {back}")
+    post("/api/accounts", name="KBZ ဘဏ်", kind="bank", currency="mmk", opening_balance=5000)
+    post("/api/goals", name="ခရီး", target_amount=100000, goal_type="savings", initial_contribution=2500, currency="mmk",
+         target_date=str(now.date() + timedelta(days=90)))
+    post("/api/goals", name="done", target_amount=10, goal_type="savings", initial_contribution=10, currency="usd")
+    post("/api/budgets", name="food", period="custom", start_date=str(now.date() - timedelta(days=3)),
+         end_date=str(now.date() + timedelta(days=20)), total_budget=50000, currency="mmk",
+         category_budgets=[{"main_category": "Food & Daily Living", "allocated_amount": 50000}])
+    G._chat(p["id"], datetime.now(UTC))
+    for read in (False, False, True):
+        db.sql("INSERT INTO notifications (id, user_id, type, title, message, is_read) VALUES (%s, %s, 'goal_progress', "
+               "'t', 'm', %s)", str(uuid.uuid4()), p["id"], read)
+    p["family"] = post("/api/family", name="Opening မိသားစု")["family"]["id"]
+    post("/api/family/placeholders", display_name="Grandma")
+    for label in ("waiting", "late"):
+        post("/api/family/invites", email=f"{G.PREFIX}{label}-{uuid.uuid4().hex[:8]}@example.com")
+    db.sql("UPDATE family_invites SET created_at = now() - interval '30 days', expires_at = now() - interval '1 day' "
+           "WHERE family_id = %s AND email LIKE %s", p["family"], G.PREFIX + "late-%")
+    return p
+
+
+def section_opening():
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    made, families = [], []
+
+    def opening(h, lang="en"):
+        r = c.get(f"/api/opening?lang={lang}", headers=h)
+        if r.status_code != 200:
+            raise RuntimeError(f"GET /api/opening: {r.status_code} {r.text[:300]}")
+        return r.json()["parts"]
+
+    def compare(who, h, zone, currency, lang="en"):
+        parts = opening(h, lang)
+        want = _opening_keys(zone, currency, lang)
+        check(set(parts) == want, f"opening: {who}: the 15 addresses", f"{set(parts) ^ want}")
+        for key, part in parts.items():
+            own = c.get(key, headers=h)
+            check(own.status_code == 200 and own.json() == part,
+                  f"opening: {who}: {key.split('&start')[0]} is what its own address answers",
+                  f"{own.status_code} {own.text[:300]} vs {str(part)[:300]}")
+        return parts
+
+    def week(parts):
+        return next(v for k, v in parts.items() if "transaction_type" in k)
+    try:
+        p = _opening_person(c, made)
+        families.append(p["family"])
+
+        def invites():
+            return sorted(x["status"] for x in db.sql("SELECT status FROM family_invites WHERE family_id = %s", p["family"]))
+        check(invites() == ["pending", "pending"], "opening: the late invite isn't marked yet", str(invites()))
+        first = opening(p["h"])
+        check(invites() == ["expired", "pending"] and len(first["/api/family"]["invites"]) == 1,
+              "opening: it lists the waiting invite and marks the late one, as GET /api/family does",
+              f"{invites()} {first['/api/family']}")
+
+        parts = compare("a person with everything", p["h"], "Asia/Yangon", "mmk")
+        check(len(parts["/api/transactions?limit=30&skip=0"]) == 12 and len(week(parts)) == 8
+              and len(parts["/api/accounts"]["accounts"]) >= 2 and len(parts["/api/budgets?active_only=true"]) == 1
+              and len(parts["/api/goals?status_filter=active"]) == 1
+              and parts["/api/goals/summary"]["total_goals"] == 2
+              and any(m["main_category"] == "Employment Income" for m in parts["/api/categories/inflow"])
+              and any(m["main_category"] == "Food & Daily Living" for m in parts["/api/categories/outflow"])
+              and len(parts["/api/chat/history?limit=50"]) == 1 and len(parts["/api/family"]["members"]) == 2
+              and parts["/api/notifications/unread-count"]["unread_count"] >= 2 and parts["/api/plan"]["plan"] == "plus",
+              "opening: the parts hold the person's things (the week: 7 days of spending)",
+              {k: (len(v) if isinstance(v, list) else v) for k, v in parts.items()})
+        check(any("ဈေးဝယ်" in (t["description"] or "") for t in week(parts)), "opening: Myanmar text comes through")
+
+        family = opening({**p["h"], "X-Book": "family"})
+        check(family == opening(p["h"]), "opening: X-Book: family changes nothing (always the personal book)")
+        check(opening({**p["h"], "X-Book": "nonsense"}) == family, "opening: nor does an invalid X-Book")
+
+        db.sql("UPDATE users SET language = 'my' WHERE id = %s", p["id"])
+        parts = compare("in Myanmar", p["h"], "Asia/Yangon", "mmk", "my")
+        check(parts["/api/auth/me"]["language"] == "my", "opening: the person's language", str(parts["/api/auth/me"]))
+
+        # Kiritimati (+14) and Pago Pago (-11) never have the same date. The first zone is saved as the person's; the
+        # second isn't (a day hasn't passed), and still picks the dates, as on the phone.
+        for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):
+            compare(zone, {**p["h"], "X-Timezone": zone}, zone, "mmk")
+        saved = db.sql("SELECT timezone FROM users WHERE id = %s", p["id"])[0]["timezone"]
+        check(saved == "Pacific/Kiritimati", "opening: the second zone was not saved", saved)
+        compare("a zone that doesn't exist", {**p["h"], "X-Timezone": "Mars/Base"}, "Pacific/Kiritimati", "mmk")
+
+        new = G._person(c, made, "new")
+        parts = compare("a brand-new person", new["h"], "Asia/Yangon", "mmk")
+        check(parts["/api/family"] == {"family": None} and parts["/api/transactions?limit=30&skip=0"] == []
+              and parts["/api/goals?status_filter=active"] == [], "opening: a brand-new person's parts are empty", str(parts))
+        db.sql("UPDATE users SET default_currency = 'usd' WHERE id = %s", new["id"])
+        compare("with dollars as the default", new["h"], "Asia/Yangon", "usd")
+        check(c.get("/api/opening", headers=new["h"]).json() == c.get("/api/opening?lang=en", headers=new["h"]).json(),
+              "opening: without a language it is English")
+        check(db.sql("SELECT count(*) AS n FROM ai_usage WHERE user_id = ANY(%s)", made)[0]["n"] == 0, "opening: no AI call")
+
+        # ---- refusals: the same status and body as GET /api/auth/me
+        def refused(name, h, status):
+            a, b = c.get("/api/opening?lang=en", headers=h), c.get("/api/auth/me", headers=h)
+            check(a.status_code == b.status_code == status and a.json() == b.json()
+                  and a.headers.get("www-authenticate") == b.headers.get("www-authenticate"),
+                  f"opening: {name}: refused as GET /api/auth/me does", f"{a.status_code} {a.text[:200]} vs {b.status_code} {b.text[:200]}")
+        refused("no token", {}, 401)
+        refused("a bad token", {"Authorization": "Bearer not.a.token"}, 401)
+        for name, column, status in (("suspended", "suspended_at", 423), ("held after a delete", "deleted_at", 401)):
+            db.sql(f"UPDATE users SET {column} = now() WHERE id = %s", new["id"])
+            refused(name, new["h"], status)
+            db.sql(f"UPDATE users SET {column} = NULL WHERE id = %s", new["id"])
+        db.sql("UPDATE users SET is_verified = false WHERE id = %s", new["id"])
+        refused("not verified", new["h"], 403)
+        db.sql("UPDATE users SET is_verified = true, password_version = password_version + 1 WHERE id = %s", new["id"])
+        refused("signed out by a new password", new["h"], 401)
+
+        # ---- in-process: what it costs, and a part that fails
+        _opening_inside(p, G._person(c, made, "plain"))
+    finally:
+        for f in families:
+            db.sql("DELETE FROM families WHERE id = %s", f)
+        G._cleanup(made, [])
+
+
+def _opening_inside(owner, plain):
+    import httpx
+    from sqlalchemy import event, text
+    import goal_routes
+    import main
+    from sql import db as sqldb
+
+    async def ask(h):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://e2e") as ac:
+            r = await ac.get("/api/opening?lang=en", headers=h)
+        return r.status_code, set(r.json().get("parts", {}))
+
+    async def cost(h):
+        engine = sqldb.get_engine().sync_engine
+        await sqldb.fetch_value(text("SELECT 1"))  # the first connection's own set-up queries
+        taken, writes = [], []
+
+        def checkout(*_):
+            taken.append(engine.pool.checkedout())
+
+        def statement(conn, cursor, sql, *_):
+            # WITH ... SELECT reads too, unless something in it writes
+            words = set(sql.upper().split())
+            if not sql.lstrip().upper().startswith(("SELECT", "WITH")) or words & {"INSERT", "UPDATE", "DELETE", "MERGE"}:
+                writes.append((sql.split()[0].upper(), engine.pool.checkedout()))
+        event.listen(engine, "checkout", checkout)
+        event.listen(engine, "before_cursor_execute", statement)
+        status, keys = await ask(h)
+        return status, len(keys), len(taken), writes, engine.pool.checkedout()
+    got = _run(lambda: cost(plain["h"]))
+    check(got == (200, 15, 2, [], 0), "opening: two connections in turn (the sign-in, the parts) and no write", str(got))
+    got = _run(lambda: cost(owner["h"]))
+    check(got == (200, 15, 3, [("UPDATE", 1)], 0),
+          "opening: a family adds one write (its expired invites), made when no other connection is held", str(got))
+
+    everything = _opening_keys("Pacific/Kiritimati", "mmk")  # the zone saved for the owner above
+    real = goal_routes.goals_db.list_goals
+
+    async def broken(book_id, *, status=None, **kw):
+        if status is not None:
+            return await sqldb.fetch_all(text("SELECT 1/0"))  # a real database error on the shared connection
+        return await real(book_id, status=status, **kw)
+
+    async def unreadable(book_id, **kw):
+        return [{"_id": None}]  # rows the route can't turn into its answer
+
+    async def no_count(user_id):
+        raise RuntimeError("no count")
+    for name, module, attribute, fake, missing in (
+            ("a database error", goal_routes.goals_db, "list_goals", broken, {"/api/goals?status_filter=active"}),
+            ("a broken row", goal_routes.goals_db, "list_goals", unreadable,
+             {"/api/goals?status_filter=active", "/api/goals/summary"}),
+            ("a route's own 500", main.notifications_db, "unread_count", no_count, {"/api/notifications/unread-count"})):
+        saved = getattr(module, attribute)
+        setattr(module, attribute, fake)
+        try:
+            status, keys = _run(lambda: ask(owner["h"]))
+        finally:
+            setattr(module, attribute, saved)
+        check(status == 200 and everything - keys == missing and keys <= everything,
+              f"opening: {name}: that part is left out, the rest come", f"{status} missing {everything - keys}")
+
+
 SECTIONS = {"plancounts": section_plancounts, "funnel": section_funnel, "weeks": section_weeks,
             "lapsed": section_lapsed, "paidtime": section_paidtime, "features": section_features,
-            "actions": section_actions, "claims": section_claims}
+            "actions": section_actions, "claims": section_claims,
+            "shared": section_shared, "opening": section_opening}
 
 
 def main():

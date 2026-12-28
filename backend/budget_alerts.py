@@ -7,14 +7,15 @@ Key: (budget, line, level). line is the line's category id, or '' for the whole 
 sent. A notice goes out only when its row was newly inserted, so two checks at the same moment send one.
 """
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from datetime import timedelta, tzinfo
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from budget_categories import allocation_key, allocation_label
 from notification_service import send_budget_alert
 from sql import budget_alerts as alerts_db
 from sql import budgets as budgets_db
 from sql.db import transaction
-from tz_utils import as_calendar_date, local_today
+from tz_utils import as_calendar_date, local_today, utc_now
 from user_zones import book_zone
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,24 @@ async def check_book(book_id: str, currency: Optional[str] = None) -> int:
         except Exception:
             logger.exception("Budget alert check of budget %s failed", budget.get("_id"))
     return sent
+
+
+async def books_to_check(books: Sequence[Tuple[str, tzinfo]], slack: timedelta) -> Set[str]:
+    """Of these (book id, its zone), the books for which check_book, run now or within `slack` from now, has an alert to
+    record or send: a line or a whole budget at a level (80 or 100) that is not recorded. The figures are the ones
+    check_book reads, for all the books at once."""
+    now = utc_now()
+    running = await budgets_db.running_figures([(book_id, local_today(tz, now), local_today(tz, now + slack))
+                                                for book_id, tz in books])
+    reached = {}  # (budget id, line, level) -> its book
+    for budget in running:
+        lines = [(allocation_key(x), x["percentage_used"]) for x in budget["category_budgets"]]
+        for line, percentage in lines + [(TOTAL, budget["percentage_used"])]:
+            for level in (80, 100):
+                if percentage >= level:
+                    reached[(budget["_id"], line, level)] = budget["book_id"]
+    recorded = await alerts_db.recorded(list({budget_id for budget_id, _, _ in reached}))
+    return {book_id for alert, book_id in reached.items() if alert not in recorded}
 
 
 async def check_currencies(book_id: str, currencies: Iterable[str]) -> None:

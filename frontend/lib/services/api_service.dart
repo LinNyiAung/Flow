@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/services/opening_answers.dart';
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/app_config.dart';
 import 'package:frontend/models/app_version.dart';
@@ -283,6 +284,7 @@ class _ApiClient extends http.BaseClient {
 
   static const List<String> _coldStartPrefixes = [
     '/api/auth/',
+    '/api/opening',
     '/api/app/check-version',
     // Fetched by the web login screen, often as the very first request.
     '/api/app/latest-android',
@@ -312,34 +314,25 @@ class _ApiClient extends http.BaseClient {
     return defaultTimeout;
   }
 
-  /// Sends [request] with ONE overall deadline covering the connection,
-  /// upload, headers AND the body download (previously only `send()` was
-  /// timed, so a server that stalled mid-body hung the caller forever).
-  ///
-  /// The body is buffered here; every caller of this client reads the whole
-  /// body anyway. The streaming chat uses its own client and is not
-  /// affected (it applies an idle timeout per chunk instead).
+  /// Sends [request] and reports a refusal of the sign-in, a suspended account
+  /// and the owner's switches to [ApiService]. Answered from the opening
+  /// instead of the network when that brought this very answer (see
+  /// [OpeningAnswers]).
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final timeout = timeoutFor(request.url);
-    final stopwatch = Stopwatch()..start();
-    http.StreamedResponse response;
-    Uint8List bytes;
-    try {
-      response = await _inner.send(request).timeout(timeout);
-      final remaining = timeout - stopwatch.elapsed;
-      bytes = await readBodyWithTimeout(
-        response.stream,
-        remaining > Duration.zero ? remaining : Duration.zero,
+    final brought = ApiService._opening.take(request);
+    if (brought != null) {
+      return http.StreamedResponse(
+        http.ByteStream.fromBytes(brought),
+        200,
+        contentLength: brought.length,
+        request: request,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
       );
-    } on TimeoutException {
-      throw ApiException(ApiService.timeoutMessage);
-    } on SocketException {
-      throw ApiException(ApiService.networkErrorMessage);
-    } on http.ClientException catch (e) {
-      throw ApiException('${ApiService.networkErrorMessage} (${e.message})');
     }
+    ApiService._opening.dropIfChanging(request);
 
+    final (response, bytes) = await exchange(request);
     if (response.statusCode == 401 ||
         response.statusCode == 403 ||
         response.statusCode == 423 ||
@@ -362,6 +355,35 @@ class _ApiClient extends http.BaseClient {
       persistentConnection: response.persistentConnection,
       reasonPhrase: response.reasonPhrase,
     );
+  }
+
+  /// Sends [request] with ONE overall deadline covering the connection,
+  /// upload, headers AND the body download (previously only `send()` was
+  /// timed, so a server that stalled mid-body hung the caller forever).
+  ///
+  /// The body is buffered here; every caller of this client reads the whole
+  /// body anyway. The streaming chat uses its own client and is not
+  /// affected (it applies an idle timeout per chunk instead).
+  ///
+  /// The answer comes as it is, whatever its status: nobody is told.
+  Future<(http.StreamedResponse, Uint8List)> exchange(http.BaseRequest request) async {
+    final timeout = timeoutFor(request.url);
+    final stopwatch = Stopwatch()..start();
+    try {
+      final response = await _inner.send(request).timeout(timeout);
+      final remaining = timeout - stopwatch.elapsed;
+      final bytes = await readBodyWithTimeout(
+        response.stream,
+        remaining > Duration.zero ? remaining : Duration.zero,
+      );
+      return (response, bytes);
+    } on TimeoutException {
+      throw ApiException(ApiService.timeoutMessage);
+    } on SocketException {
+      throw ApiException(ApiService.networkErrorMessage);
+    } on http.ClientException catch (e) {
+      throw ApiException('${ApiService.networkErrorMessage} (${e.message})');
+    }
   }
 }
 
@@ -414,6 +436,12 @@ class ApiService {
   );
 
   static final _ApiClient _client = _ApiClient();
+
+  static OpeningAnswers _opening = OpeningAnswers();
+
+  /// Test seam: starts with no opening answers, on the clock [now].
+  @visibleForTesting
+  static void resetOpening({DateTime Function()? now}) => _opening = OpeningAnswers(now: now);
 
   /// Test seam: when set, every call goes to this client (e.g. a
   /// `MockClient`) instead of the network, still through the app's
@@ -673,11 +701,13 @@ class ApiService {
 
   static Future<void> saveToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
+    _opening.drop();
     await prefs.setString('access_token', token);
   }
 
   static Future<void> removeToken() async {
     final prefs = await SharedPreferences.getInstance();
+    _opening.drop();
     await prefs.remove('access_token');
   }
 
@@ -686,11 +716,13 @@ class ApiService {
   static Future<void> removeTokenIfMatches(String token) async {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString('access_token') == token) {
+      _opening.drop();
       await prefs.remove('access_token');
     }
   }
 
-  /// Stores [replacement] only if the stored token is still [expected] and
+  /// Stores [replacement], the renewed token of the same person, only if the
+  /// stored token is still [expected] and
   /// [cancelled] (when given) is false. Both are checked in the same
   /// synchronous step as the write, so a logout or sign-in that starts
   /// before it always wins. Returns whether the token was stored.
@@ -702,6 +734,7 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString('access_token') != expected) return false;
     if (cancelled != null && cancelled()) return false;
+    _opening.renewed('Bearer $expected', 'Bearer $replacement');
     // setString updates the cache before it returns its future.
     await prefs.setString('access_token', replacement);
     return true;
@@ -825,14 +858,15 @@ class ApiService {
     }
   }
 
+  static String _serverLanguage(String lang) => (lang == 'my' || lang == 'mm') ? 'my' : 'en';
+
   /// What the owner has switched in the admin panel: maintenance, paused
   /// features, the announcement. Works signed in or out (the token is sent
   /// when there is one). [lang] is the app's language; Myanmar (`my`, or
   /// `mm` as the insights name it) is asked for as `my`, anything else `en`.
   static Future<AppConfig> getAppConfig({required String lang}) async {
-    final code = (lang == 'my' || lang == 'mm') ? 'my' : 'en';
     final response = await _client.get(
-      Uri.parse('$baseUrl/api/app/config?lang=$code'),
+      Uri.parse('$baseUrl/api/app/config?lang=${_serverLanguage(lang)}'),
       headers: await _getHeaders(),
     );
     if (response.statusCode != 200) {
@@ -1051,6 +1085,23 @@ class ApiService {
     } else {
       throw apiError(response, 'Failed to delete account');
     }
+  }
+
+  /// `GET /api/opening`: one request that brings what the app asks for while it
+  /// opens with a stored session; [_client] then answers those requests from it
+  /// (see [OpeningAnswers]).
+  ///
+  /// Throws only when no answer came (offline, time-out), as any call does. Any
+  /// other answer than the agreed one (an older server's 404, a refusal, an
+  /// error) is left alone and nobody is told: the app's own requests follow and
+  /// get the real one.
+  static Future<void> askOpening() async {
+    final opening = _opening.begin();
+    final language = _serverLanguage(currentLanguage);
+    final request = http.Request('GET', Uri.parse('$baseUrl/api/opening?lang=$language'))
+      ..headers.addAll(await _getHeaders(book: BookMode.personal));
+    final (response, body) = await _client.exchange(request);
+    if (response.statusCode == 200) _opening.keep(opening, request, body);
   }
 
   /// `POST /api/auth/renew-session` with the stored token: a fresh token
@@ -1607,6 +1658,9 @@ class ApiService {
     final request = http.Request('POST', Uri.parse('$baseUrl/api/chat/stream'));
     request.headers.addAll(await _getHeaders());
     request.body = jsonEncode(chatRequest.toJson());
+
+    // This goes past [_client], which does it for the others.
+    _opening.dropIfChanging(request);
 
     // A dedicated client per stream so that [cancelChatStream] can abort the
     // underlying connection (cancelling the Dart subscription alone does not).

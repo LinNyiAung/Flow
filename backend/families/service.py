@@ -172,16 +172,18 @@ def _invite_json(i: Mapping[str, Any]) -> Dict[str, Any]:
             "created_at": _iso(i["created_at"]), "expires_at": _iso(i["expires_at"])}
 
 
-async def overview(user: Mapping[str, Any]) -> Dict[str, Any]:
+async def overview(user: Mapping[str, Any], expire_invites: bool = True) -> Dict[str, Any]:
     """GET /api/family: {"family": null} outside a family; otherwise the family (with its currency, family_currency),
     the caller's member id and role, every member (active and former), the pending invites (admins only; [] for
-    members) and the owner's limits."""
+    members) and the owner's limits. expire_invites=False only reads: the answer is the same (an expired invite is never
+    listed), and the caller marks the expired ones itself (opening_routes)."""
     me = await fdb.active_membership(user["_id"])
     family = await fdb.get_family(me["family_id"]) if me else None
     if me is None or family is None:
         return {"family": None}
     now = _now()
-    await fdb.expire_due(now, family_id=family["id"])
+    if expire_invites:
+        await fdb.expire_due(now, family_id=family["id"])
     plan = await owner_plan(family["id"])
     max_members, max_placeholders = store.family_limits(plan)
     members = await fdb.list_members(family["id"])

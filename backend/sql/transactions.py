@@ -3,17 +3,20 @@
 Amounts are exact NUMERIC and always finite and positive (database CHECK), so the
 NaN/infinity filters the MongoDB code needed are gone. Sums are exact and returned as float.
 """
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import Text, case, cast, delete, distinct, exists, func, insert, or_, select, update
+from sqlalchemy import (
+    Date, Double, Integer, Text, and_, case, cast, delete, distinct, exists, extract, func, insert, literal, or_, select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 
-from sql.db import execute, fetch_all, fetch_one, fetch_value, transaction, write_returning
+from sql.db import execute, fetch_all, fetch_one, fetch_value, given_rows, transaction, write_returning
 from sql.docs import money, row_to_doc, transaction_doc, transaction_row, wall_bound as _wall
 from sql.accounts import default_account
-from sql.tables import TS, accounts, books, categories, family_members, money_moves, transactions as t
+from sql.tables import TS, WALL_CLOCK, accounts, books, categories, family_members, money_moves, transactions as t
 from tz_utils import as_wall_clock
 
 # An entry is stored with its category's id; the names (English and Myanmar) are read from the category, so a rename
@@ -271,6 +274,93 @@ async def added_since(people: Sequence[Tuple[str, datetime]]) -> Set[str]:
     family = exists().where(family_members.c.user_id == who.c.person_id, t.c.added_by_member_id == family_members.c.id,
                             *theirs)
     return {r["person_id"] for r in await fetch_all(select(who.c.person_id).where(or_(personal, family)))}
+
+
+# The two questions below stand in for a run of a daily job (notification_service), so each may only answer too many
+# people, never too few. The run reads its entries up to `slack` after the question, by a clock that has moved on: an entry
+# that could be on either side of one of the run's time bounds by then counts on the side that makes a notice likelier.
+def _spending_of(who):
+    """The FROM of the income and spending entries in the personal books of who.person_id, as find_transactions reads
+    them (an entry whose category has no main is in neither)."""
+    return (who.join(books, books.c.person_id == who.c.person_id).join(t, t.c.book_id == books.c.id)
+            .join(_sub, _sub.c.id == t.c.category_id).join(_main, _main.c.id == _sub.c.parent_id))
+
+
+async def people_with_unusual_week(people: Sequence[Tuple[str, datetime]], *, usual_weeks: int, min_entries: int,
+                                   multiple: float, min_diffs: Mapping[str, float], slack: timedelta) -> Set[str]:
+    """Of these (person id, their wall clock now), whom notification_service.analyze_unusual_spending may tell of an
+    unusual week: in one currency with a bar (`min_diffs`), at least min_entries expenses in the usual_weeks weeks before
+    the last 7 days, and a main category whose last 7 days are over `multiple` times its usual week and more than the
+    bar above it. A notice they had already is left to the run."""
+    if not min_diffs:
+        return set()
+    who = given_rows("who", {"person_id": Text, "at": WALL_CLOCK}, people)
+    week, before = who.c.at - timedelta(days=7), who.c.at - timedelta(days=7 * (usual_weeks + 1))
+    maybe_usual = t.c.date < week + slack
+    per_main = (
+        select(who.c.person_id, t.c.currency,
+               func.count().filter(maybe_usual).label("n"),
+               func.sum(func.count().filter(maybe_usual)).over(partition_by=[who.c.person_id, t.c.currency]).label("entries"),
+               # The most the week, and the least the weeks before it, can add up to.
+               cast(func.coalesce(func.sum(t.c.amount).filter(t.c.date >= week - slack), 0), Double).label("week"),
+               (cast(func.coalesce(func.sum(t.c.amount).filter(t.c.date >= before + slack, t.c.date < week - slack), 0),
+                     Double) / usual_weeks).label("usual"))
+        .select_from(_spending_of(who))
+        .where(t.c.type == "outflow", NOT_TRANSFER, t.c.date >= before - slack,
+               t.c.date < func.date_trunc("day", who.c.at + slack) + timedelta(days=1))
+        .group_by(who.c.person_id, t.c.currency, _main.c.id).subquery("per_main"))
+    m = per_main.c
+    bar = case({currency: float(amount) for currency, amount in min_diffs.items()}, value=func.lower(m.currency))
+    # The run adds up floats, this adds up exact amounts: a sum that is equal to a bar may come out above it there.
+    most = m.week * (1 + 1e-9) + 0.01
+    stmt = select(m.person_id).distinct().where(m.n > 0, m.entries >= min_entries, most > m.usual * float(multiple),
+                                                most - m.usual > bar)
+    return {r["person_id"] for r in await fetch_all(stmt)}
+
+
+# A description whose pattern key this SQL and Python (`description.lower().strip()`) surely agree on: ASCII, and
+# characters with no upper case that are no spaces (Thai, Myanmar, punctuation, signs, Chinese, Japanese, Korean, emoji).
+_PLAIN_TEXT = (r"^[\u0001-\u007F\u0E00-\u0E7F\u1000-\u109F\u200B-\u200D\u2010-\u2027\u2030-\u205E\u20A0-\u20C0"
+               r"\u2190-\u23FF\u2500-\u27BF\u3001-\u9FFF\uA9E0-\uA9FF\uAA60-\uAA7F\uAC00-\uD7A3\uFE00-\uFE0F"
+               r"\U0001F000-\U0001FAFF]*$")
+_ASCII_SPACES = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f "  # what str.strip() takes off, of ASCII
+
+
+async def people_with_payment_due(people: Sequence[Tuple[str, date, datetime]], *, days: int, min_entries: int,
+                                  every: Tuple[int, int], due_in: Tuple[int, int], slack: timedelta) -> Set[str]:
+    """Of these (person id, their today, their wall clock now), whom notification_service.payment_reminders_for_person
+    may remind of a payment: with at least min_entries expenses in one currency in the last `days` days, one of them
+    (the same description, else the same category) coming back every[0] to every[1] days apart on average and next
+    expected due_in[0] to due_in[1] days from today. A reminder they had already is left to the run, and so is a person
+    with a description that may not be read here as it is there (_PLAIN_TEXT)."""
+    who = given_rows("who", {"person_id": Text, "today": Date, "at": WALL_CLOCK}, people)
+    since = who.c.at - timedelta(days=days)
+    label = func.lower(func.btrim(func.coalesce(t.c.description, "").collate("C"), _ASCII_SPACES))
+    entries = (
+        select(who.c.person_id, who.c.today, t.c.currency, t.c.date, (t.c.date < since + slack).label("may_drop"),
+               label.label("label"), case((label == "", t.c.category_id), else_=None).label("category_id"))
+        .select_from(_spending_of(who))
+        .where(t.c.type == "outflow", NOT_TRANSFER, t.c.date >= since - slack).subquery("entries")).c
+    n, last = func.count(), func.max(entries.date)
+    each_currency = [entries.person_id, entries.currency]
+    patterns = (
+        select(entries.person_id, entries.today, n.label("n"), cast(last, Date).label("last_day"),
+               func.sum(n).over(partition_by=each_currency).label("entries"),
+               func.bool_or(entries.label.op("!~")(literal(_PLAIN_TEXT))).over(partition_by=each_currency).label("unsure"),
+               func.bool_or(entries.may_drop).label("may_drop"),
+               # The days between two of them on average. The run counts whole days between each two, so its figure is
+               # this one or up to a day less.
+               (extract("epoch", last - func.min(entries.date)) / 86400 / func.nullif(n - 1, 0)).label("every"))
+        .group_by(entries.person_id, entries.today, entries.currency, entries.label, entries.category_id)
+        .subquery("patterns")).c
+    due = patterns.last_day + cast(func.floor(patterns.every), Integer) - patterns.today
+    is_due = and_(patterns.every >= every[0], patterns.every <= every[1] + 1, due >= due_in[0], due <= due_in[1] + 1)
+    # The oldest may be out of the run's days by then, which changes the average: any interval could come out.
+    could_be_due = and_(patterns.may_drop, patterns.last_day >= patterns.today + due_in[0] - every[1],
+                        patterns.last_day <= patterns.today + due_in[1] - every[0])
+    stmt = select(patterns.person_id).distinct().where(
+        patterns.entries >= min_entries, or_(patterns.unsure, and_(patterns.n >= 2, or_(is_due, could_be_due))))
+    return {r["person_id"] for r in await fetch_all(stmt)}
 
 
 # ------------------------------------------------------------------ aggregates

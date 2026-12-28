@@ -40,6 +40,9 @@ class SaveTries {
   /// answer, with this key or one that followed it.
   bool get hadRows => _hadRows;
 
+  /// Whether every try with this key was answered (with a refusal).
+  bool get isEmpty => _unanswered.isEmpty;
+
   /// Whether nothing but [typed] was ever sent with this key, so that a stored
   /// try is this one, whichever account it names.
   bool wereAll(String typed) => _unanswered.length == 1 && _unanswered.contains(typed);
@@ -72,7 +75,6 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// [FormGuard].
   void noteMaybeStored() => setState(() => _maybeStored = true);
 
-  bool get mayBeStored => _maybeStored;
   Object? get leaveResult => _maybeStored ? maybeStoredResult : null;
 
   /// For a form that stays open with what is in it although the server says
@@ -131,9 +133,14 @@ mixin SaveGuard<T extends StatefulWidget> on State<T> {
   /// lists again, and with [message] (the common text when null) in place of
   /// what that one says about a save.
   void closeAlreadySaved([Object? result, String? message]) {
+    if (mounted) closeSaying(result, message ?? AppLocalizations.of(context).saveAlreadyStored);
+  }
+
+  /// Closes the form with [result], and says [text] in place of what whoever
+  /// opened it says about that result.
+  void closeSaying(Object? result, String text) {
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    final text = message ?? AppLocalizations.of(context).saveAlreadyStored;
     closeForm(result);
     // The opener goes on, and speaks, before the next frame is drawn.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -229,14 +236,15 @@ class _TouchShieldState extends State<_TouchShield> {
       );
 }
 
-/// "Discard changes?" (Keep editing / Discard): true to discard.
-Future<bool> confirmDiscardChanges(BuildContext context) async {
+/// "Discard changes?" (Keep editing / Discard): true to discard. [message] in
+/// place of the common text.
+Future<bool> confirmDiscardChanges(BuildContext context, {String? message}) async {
   final l = AppLocalizations.of(context);
   final discard = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(l.discardChanges, style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: Text(l.discardChangesAlert),
+      content: Text(message ?? l.discardChangesAlert),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),

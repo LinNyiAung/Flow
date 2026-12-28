@@ -12,7 +12,6 @@ import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
-import 'package:frontend/screens/transactions/several_entries_screen.dart';
 import 'package:frontend/providers/account_provider.dart';
 import 'package:frontend/utils/entry_account_note.dart';
 import 'package:frontend/utils/move_route.dart';
@@ -361,22 +360,6 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> with Ca
                     _showAddedSnackBar();
                   }
                   _readIfMaybeStored(result);
-                },
-              ),
-              AppListRow(
-                icon: Icons.playlist_add_rounded,
-                iconBg: scheme.secondaryContainer,
-                title: localizations.severalEntries,
-                subtitle: localizations.severalEntriesHint,
-                onTap: () async {
-                  Navigator.pop(sheetContext);
-                  final saved = await Navigator.push<Object?>(
-                    context,
-                    MaterialPageRoute(builder: (_) => const SeveralEntriesScreen()),
-                  );
-                  // It says itself how many were saved.
-                  if (saved == true && mounted) _refreshData();
-                  _readIfMaybeStored(saved);
                 },
               ),
               _buildAiOptionRow(

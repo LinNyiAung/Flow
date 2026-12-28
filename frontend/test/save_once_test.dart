@@ -791,7 +791,9 @@ void main() {
       final form = _cases['voice review']!;
       await form.open(tester);
       await _save(tester, form);
-      await tester.tap(find.text(_en.recordAgainButton));
+      await tester.tap(find.text(_en.startOver));
+      await _settle(tester);
+      await tester.tap(find.text(_en.discard));
       await _settle(tester);
       await tester.tap(find.byIcon(Icons.mic_rounded));
       await _settle(tester);

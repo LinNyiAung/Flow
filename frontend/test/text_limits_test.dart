@@ -81,7 +81,7 @@ void main() {
     expect(answers.single, isNull);
   });
 
-  test('a row in Several entries and Split has the same limit', () {
+  test('a part in Split has the same limit', () {
     expect(EntryRow().noteLimit, noteMaxLength);
     expect(EntryRow(note: 'c' * 700).noteLimit, 700);
   });

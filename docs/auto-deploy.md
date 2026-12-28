@@ -129,7 +129,7 @@ The first deploy puts every change on `main` live at once, including all the dat
 
 ## Backups and going back
 
-Each deploy saves `/var/backups/toepwar/pre-deploy-<time>-<commit>.dump`, and the newest 10 are kept. They live on the server only, so they don't replace the off-server backups planned in `docs/hosting-zcom-move.md`.
+Each deploy saves `/var/backups/toepwar/pre-deploy-<time>-<commit>.dump`, and the newest 10 are kept. They live on the server only, so they don't replace the nightly backups outside the server (`docs/backups.md`).
 
 If a deploy breaks the data, do this on the server as root. It replaces the whole database with the backup:
 
