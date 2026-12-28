@@ -25,6 +25,23 @@ void main() {
     expect(_cards('# Report\nHi\n## Summary\na'), ['Report | Hi/## Summary/a']);
   });
 
+  test('one heading above two or more bold titles: the bold lines make the cards, the heading is still shown', () {
+    expect(
+      _cards('# Weekly report\n\n**📊 Summary**\n**MMK**\n- In: Ks5\n\n**💰 Spending**\nFood.'),
+      ['Weekly report | ', '📊 Summary | **MMK**/- In: Ks5', '💰 Spending | Food.'],
+    );
+    expect(
+      _cards('Hello.\n# Weekly report\n14-20 Dec\n**Summary**\na\n**Spending**\nb'),
+      ['- | Hello./# Weekly report/14-20 Dec', 'Summary | a', 'Spending | b'],
+    );
+    // A heading further down is a title among them, so it is not hidden in the card above it.
+    expect(_cards('**Summary**\na\n## Spending\nb\n**Goals**\nc'), ['Summary | a', 'Spending | b', 'Goals | c']);
+    // Currencies are no titles, so there is only one bold title here.
+    expect(_cards('## Summary\n**MMK**\na\n**USD**\nb\n**Tip**\nc'), ['Summary | **MMK**/a/**USD**/b/**Tip**/c']);
+    // Several headings: they make the cards.
+    expect(_cards('# Report\n## Summary\n**A**\na\n**B**\nb'), ['Report | ## Summary/**A**/a/**B**/b']);
+  });
+
   test('without headings the bold lines are the titles, but not a currency', () {
     expect(
       _cards('**📊 Summary**\n**MMK**\n- In: Ks5\n**USD (\$):**\n- In: \$5\n2. **💰 Spending**\n**Food:** Ks3'),

@@ -1090,6 +1090,14 @@ void main() {
       expect(find.text('Food', findRichText: true), findsWidgets);
     });
 
+    testWidgets('one heading above bold titles: the heading is shown, the bold lines are the cards', (tester) async {
+      await _pump(tester, InsightsScreen(),
+          fake: FakeCustomInsightClient(),
+          insights: reporting('# Weekly report\n\n**Summary**\n**MMK**\nKs5\n\n**Spending**\nMostly food.'));
+      expect(cardTitles(tester), ['Summary', 'Spending']);
+      expect(find.text('Weekly report'), findsOneWidget);
+    });
+
     testWidgets('a report without titles is one card, named in the app\'s language', (tester) async {
       await _pump(tester, InsightsScreen(),
           fake: FakeCustomInsightClient(), insights: reporting('Just text.'), locale: const Locale('my'));

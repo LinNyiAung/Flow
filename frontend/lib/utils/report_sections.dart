@@ -42,8 +42,9 @@ bool isCurrencyOnly(String text) {
 /// level that occurs more than once are the titles (a single one above them is
 /// the report's own); deeper headings and bold lines are part of a card.
 /// Without headings, the lines that are all bold are, except one that only
-/// names a currency. A bold start of a longer line ("**Food:** aim for…") is
-/// never a title, nor is anything inside code.
+/// names a currency. The same with one heading in all and two or more such
+/// lines: that heading is the report's own title. A bold start of a longer line
+/// ("**Food:** aim for…") is never a title, nor is anything inside code.
 ///
 /// All text is in one of the cards, but for a last title with nothing below it.
 List<ReportSection> splitReport(String content) {
@@ -70,6 +71,17 @@ List<ReportSection> splitReport(String content) {
   final List<({int line, String title})> titles;
   if (headings.isEmpty) {
     titles = boldLines;
+  } else if (headings.length == 1 && boldLines.length > 1) {
+    // Alone above them it is a title too, and so it is further down; with text
+    // around it above them it is in the text before the first title.
+    final h = headings.single;
+    final first = boldLines.first.line;
+    final alone = [
+      for (var i = 0; i < first; i++)
+        if (i != h.line) lines[i]
+    ].every(_rulesOnly.hasMatch);
+    titles = [if (h.line > first || alone) (line: h.line, title: h.title), ...boldLines]
+      ..sort((a, b) => a.line.compareTo(b.line));
   } else {
     final levels = [for (final h in headings) h.level]..sort();
     final repeated = levels.where((level) => levels.where((other) => other == level).length > 1);
