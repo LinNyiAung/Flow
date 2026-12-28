@@ -158,9 +158,9 @@ async def get_ai_budget_suggestions(
     """Get AI-generated budget suggestions: one "budget_suggestion" use per request that the AI answered.
 
     The suggestions are from the request's book; the use is the person's. It is reserved before the AI call (a
-    PlanError passes through the handlers below) and kept only when the AI's answer is what comes back. An error, and
-    the simple rule-based suggestions that replace an AI that could not answer (or that had too little data to be
-    asked), give it back.
+    PlanError passes through the handlers below) and kept only when the AI's answer is what comes back (a first guess
+    from little data too). An error, and the simple rule-based suggestions that replace an AI that could not answer (or
+    was not asked: no entry, no income and no note to go on), give it back.
     """
     current_user = book.person
     app_control.require_on("budget_ideas", user_language(current_user))

@@ -194,7 +194,8 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
     }
 
     final showMm = _language == 'mm' && report.contentMm != null;
-    final text = showMm ? report.contentMm : report.content;
+    final content = showMm ? report.contentMm : report.content;
+    final text = content == null ? null : readableMarkdown(content);
     final figures = report.figures;
 
     return ListView(
@@ -260,6 +261,7 @@ class _CustomInsightReportScreenState extends State<CustomInsightReportScreen> {
                       )
                     : MarkdownBody(
                         data: text,
+                        softLineBreak: true,
                         styleSheet: insightMarkdownStyle(scheme.onSurface, scheme.onSurfaceVariant),
                       ),
               ),

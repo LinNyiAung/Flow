@@ -158,7 +158,8 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(children: [
             Expanded(child: Text(categoryLabel(context, c.mainCategory, c.mainCategoryMy), style: const TextStyle(fontWeight: FontWeight.w600))),
-            Text(formatMoney(c.amount, currency), style: AppTheme.money(13, weight: FontWeight.w700)),
+            Text(formatMoney(c.amount, currency),
+                style: AppTheme.money(13, weight: FontWeight.w700, color: scheme.onSurface)),
             if (c.subCategories.isNotEmpty)
               Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: scheme.onSurfaceVariant),
           ]),
@@ -241,7 +242,8 @@ class _FamilyPersonSpendingScreenState extends State<FamilyPersonSpendingScreen>
           ]),
         ),
         const SizedBox(width: 8),
-        Text(formatMoney(e.share, currency), style: AppTheme.money(13, weight: FontWeight.w700)),
+        Text(formatMoney(e.share, currency),
+            style: AppTheme.money(13, weight: FontWeight.w700, color: scheme.onSurface)),
       ]),
     );
   }

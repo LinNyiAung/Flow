@@ -117,8 +117,8 @@ async def try_chat(question: str, personality: str, myanmar: str) -> str:
             "                        USER QUESTION\n"
             "    ╚══════════════════════════════════════════════════╝\n\n"
             f"    {question}\n\n"
-            "    Please provide an accurate, helpful answer based on the financial data above. Remember to specify "
-            "currencies when discussing amounts, and consider budgets, goals, and spending together!")
+            "    Please provide an accurate, helpful answer based on the financial data above. Remember to write "
+            "amounts with their currency sign, and consider budgets, goals, and spending together!")
     prompt = Prompt(system=system, user=user, max_tokens=CHAT_MAX_TOKENS, temperature=CHAT_TEMPERATURES["normal"])
     result = await _runner.run("chat", user_id=None, unowned=True, call=_runner.default_call(prompt, "chat"),
                                parse=lambda c: c.text)

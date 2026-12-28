@@ -1034,6 +1034,7 @@ class AppLocalizations {
       'sendItOn': 'Send it on',
       'samePdfToViberOrEmail': 'Same PDF, straight to Viber or email',
       'ofTotal': 'of total',
+      'shareOfTotalBudget': '{percent} of total budget',
       'welcomeToPlusCelebration': '🎉 Welcome to Plus!',
       'oneMonthFreePlusAccess': 'You now have 1 month of free Plus access. Enjoy all features!',
       'letsGo': 'Let\'s go!',
@@ -1078,6 +1079,7 @@ class AppLocalizations {
 
       // Insights health score
       'healthScoreTitle': 'Financial Health',
+      'healthScoreAsOfToday': 'As of today',
       'healthScoreExcellent': 'Excellent',
       'healthScoreGood': 'Good',
       'healthScoreNeedsAttention': 'Needs attention',
@@ -2546,6 +2548,7 @@ class AppLocalizations {
       'sendItOn': 'ပို့ဆက်ရန်',
       'samePdfToViberOrEmail': 'PDF အတူတူပါပဲ၊ Viber သို့မဟုတ် အီးမေးလ်သို့ တိုက်ရိုက်ပို့ရန်',
       'ofTotal': 'စုစုပေါင်း၏',
+      'shareOfTotalBudget': 'စုစုပေါင်း ဘတ်ဂျက်၏ {percent}', // needs native review
       'welcomeToPlusCelebration': '🎉 Plus သို့ ကြိုဆိုပါတယ်!',
       'oneMonthFreePlusAccess': 'သင့်တွင် ယခု ၁ လ အခမဲ့ Plus အသုံးပြုခွင့် ရရှိပါပြီ။ လုပ်ဆောင်ချက်အားလုံးကို ခံစားလိုက်ပါ!',
       'letsGo': 'စလိုက်ကြရအောင်!',
@@ -2590,6 +2593,7 @@ class AppLocalizations {
 
       // Insights health score
       'healthScoreTitle': 'ငွေကြေးကျန်းမာရေး',
+      'healthScoreAsOfToday': 'ယနေ့အထိ အခြေအနေ', // needs native review
       'healthScoreExcellent': 'အလွန်ကောင်း',
       'healthScoreGood': 'ကောင်း',
       'healthScoreNeedsAttention': 'အာရုံစိုက်ရန် လိုအပ်',
@@ -4183,6 +4187,9 @@ class AppLocalizations {
   String get sendItOn => translate('sendItOn');
   String get samePdfToViberOrEmail => translate('samePdfToViberOrEmail');
   String get ofTotal => translate('ofTotal');
+
+  /// A category's part of a suggested budget: "75.0% of total budget".
+  String shareOfTotalBudget(String percent) => translate('shareOfTotalBudget').replaceAll('{percent}', percent);
   String get welcomeToPlusCelebration => translate('welcomeToPlusCelebration');
   String get oneMonthFreePlusAccess => translate('oneMonthFreePlusAccess');
   String get letsGo => translate('letsGo');
@@ -4243,6 +4250,7 @@ class AppLocalizations {
 
   // Insights health score
   String get healthScoreTitle => translate('healthScoreTitle');
+  String get healthScoreAsOfToday => translate('healthScoreAsOfToday');
   String get healthScoreExcellent => translate('healthScoreExcellent');
   String get healthScoreGood => translate('healthScoreGood');
   String get healthScoreNeedsAttention => translate('healthScoreNeedsAttention');

@@ -56,7 +56,8 @@ class FamilyDeletionSheet extends StatelessWidget {
           Text(deletionDisplayTitle(context, record), style: Theme.of(context).textTheme.titleLarge),
           if (amount != null && currency != null) ...[
             const SizedBox(height: 4),
-            Text(formatMoney(amount, currency), style: AppTheme.money(22, weight: FontWeight.w700)),
+            Text(formatMoney(amount, currency),
+                style: AppTheme.money(22, weight: FontWeight.w700, color: Theme.of(context).colorScheme.onSurface)),
           ],
           const SizedBox(height: 12),
           ..._details(context, l),

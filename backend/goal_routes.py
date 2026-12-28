@@ -391,7 +391,7 @@ async def _contribute(goal_id: str, contribution: GoalContribution, book: Book, 
     new_progress = (new_amount / goal["target_amount"] * 100) if goal["target_amount"] > 0 else 0
 
     if amount > 0:
-        await check_goal_notifications(
+        told = await check_goal_notifications(
             book_id=book.id,
             goal_id=goal_id,
             old_progress=old_progress,
@@ -403,7 +403,8 @@ async def _contribute(goal_id: str, contribution: GoalContribution, book: Book, 
             goal_id=goal_id,
             old_amount=original_amount,
             new_amount=new_amount,
-            goal_label=goal["name"]
+            goal_label=goal["name"],
+            told=told  # one payment, one notice: the step (or "achieved") says enough
         )
 
     updated_goal = await goals_db.get_goal(goal_id, book.id)

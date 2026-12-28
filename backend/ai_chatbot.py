@@ -244,8 +244,9 @@ class BookVectorStoreCache:
 
 
 def _money(currency: str, amount: float) -> str:
-    """e.g. "$250.00 (USD)", "Ks30,000 (MMK)" (the currency's own decimals)."""
-    return currency_list.format_amount(amount, currency, with_code=True)
+    """e.g. "$250.00", "Ks30,000" (the currency's own decimals), with the code only when the sign is another currency's
+    too (currency_list.prompt_amount)."""
+    return currency_list.prompt_amount(amount, currency)
 
 
 _LANGUAGE_NAMES = {"en": "English", "my": "Myanmar"}
@@ -271,8 +272,8 @@ def chat_context(core: List[Document], found: List[Document]) -> str:
 
 
 def _budget_line(currency: str, budget: Dict) -> str:
-    """One running budget for the chat's overview: "Food (Nov 01 to Nov 30, 2026): Ks120,000 (MMK) spent of
-    Ks150,000 (MMK), 80.0%, Ks30,000 (MMK) left" (+ "EXCEEDED" / "high usage")."""
+    """One running budget for the chat's overview: "Food (Nov 01 to Nov 30, 2026): Ks120,000 spent of
+    Ks150,000, 80.0%, Ks30,000 left" (+ "EXCEEDED" / "high usage")."""
     spent, total = budget.get("total_spent", 0) or 0, budget.get("total_budget", 0) or 0
     pct = spent / total * 100 if total > 0 else 0
     start, end = as_calendar_date(budget.get("start_date")), as_calendar_date(budget.get("end_date"))
@@ -485,14 +486,14 @@ class FinancialDataProcessor:
             return {"message": "Error generating financial summary"}
 
     async def get_account_lines(self) -> List[str]:
-        """One line per account of the book, "<name> (<CUR>): <balance>" (archived ones say so: they count in the
-        totals). A personal book lists the person's own accounts; a family book has only its wallet in each currency,
-        so no personal account (name, id or balance) can come through here."""
+        """One line per account of the book, "<name>: <balance>" (archived ones say so: they count in the totals). A
+        personal book lists the person's own accounts; a family book has only its wallet in each currency, so no
+        personal account (name, id or balance) can come through here."""
         balances = await accounts_db.account_balances(self.book_id)
         def balance(a: Dict[str, Any]) -> str:
-            return currency_list.format_amount(balances.get(a["_id"], 0), a["currency"])
+            return _money(a["currency"], balances.get(a["_id"], 0))
 
-        return [f"{a['name']} ({a['currency'].upper()}){' (archived)' if a['archived_at'] else ''}: {balance(a)}"
+        return [f"{a['name']}{' (archived)' if a['archived_at'] else ''}: {balance(a)}"
                 for a in await accounts_db.list_accounts(self.book_id)]
 
     async def get_family_context(self) -> str:
@@ -525,7 +526,7 @@ class FinancialDataProcessor:
             breakdown = await family_breakdown(family, currency, date_from, date_to)
             if not breakdown["rows"]:
                 continue
-            lines.append(f"Spending this month by who it was for ({currency.upper()}), total "
+            lines.append("Spending this month by who it was for, total "
                          f"{_money(currency, breakdown['total_spent'])}:")
             for row in breakdown["rows"]:
                 former = " (former member)" if row["status"] == "former" else ""
@@ -580,12 +581,12 @@ class FinancialDataProcessor:
                 total_target = sum(g["target_amount"] for g in curr_goals)
 
                 goals_text += f"💰 {currency_name} GOALS:\n"
-                goals_text += f"  • Total Goals: {len(curr_goals)}\n"
-                goals_text += f"  • Active Goals: {len(active_goals)}\n"
-                goals_text += f"  • Achieved Goals: {len(achieved_goals)}\n"
-                goals_text += f"  • Total Allocated: {currency_list.format_amount(total_allocated, currency)}\n"
-                goals_text += f"  • Total Target: {currency_list.format_amount(total_target, currency)}\n"
-                goals_text += f"  • Overall Progress: {(total_allocated / total_target * 100) if total_target > 0 else 0:.1f}%\n\n"
+                goals_text += f"  - Total Goals: {len(curr_goals)}\n"
+                goals_text += f"  - Active Goals: {len(active_goals)}\n"
+                goals_text += f"  - Achieved Goals: {len(achieved_goals)}\n"
+                goals_text += f"  - Total Allocated: {currency_list.format_amount(total_allocated, currency)}\n"
+                goals_text += f"  - Total Target: {currency_list.format_amount(total_target, currency)}\n"
+                goals_text += f"  - Overall Progress: {(total_allocated / total_target * 100) if total_target > 0 else 0:.1f}%\n\n"
 
                 if active_goals:
                     goals_text += f"🎯 ACTIVE {currency_name} GOALS:\n\n"
@@ -653,7 +654,7 @@ class FinancialDataProcessor:
                 # No totals across budgets: they can overlap (one entry counting toward two), so a sum would count
                 # spending twice. Each budget stands on its own below.
                 budgets_text += f"💰 {currency_name} BUDGETS:\n"
-                budgets_text += f"  • Running budgets: {len(curr_budgets)} (they can overlap: never add them up)\n\n"
+                budgets_text += f"  - Running budgets: {len(curr_budgets)} (they can overlap: never add them up)\n\n"
 
                 budgets_text += f"📊 ACTIVE {currency_name} BUDGETS:\n\n"
                 for idx, b in enumerate(curr_budgets, 1):
@@ -726,7 +727,7 @@ class FinancialDataProcessor:
             chronological_text += f"─── Transaction #{idx} ({recency_indicator}) ───\n"
             chronological_text += f"Date: {date_obj.strftime('%A, %B %d, %Y')} ({get_date_only(t['date'])})\n"
             chronological_text += f"Type: {t['type'].title()}\n"
-            chronological_text += f"Amount: {currency_list.format_amount(t['amount'], currency, with_code=True)}\n"
+            chronological_text += f"Amount: {_money(currency, t['amount'])}\n"
             chronological_text += f"Category: {t['main_category']} > {t['sub_category']}\n"
             if t.get("description"):
                 chronological_text += f"Description: {t['description']}\n"
@@ -785,18 +786,18 @@ class FinancialDataProcessor:
 
                 summary_text += f"Top Income Sources ({currency_name}):\n"
                 for cat, amount in list(data.get('top_inflow_categories', {}).items())[:5]:
-                    summary_text += f"  • {cat}: {currency_list.format_amount(amount, currency)}\n"
+                    summary_text += f"  - {cat}: {currency_list.format_amount(amount, currency)}\n"
 
                 summary_text += f"\nTop Expense Categories ({currency_name}):\n"
                 for cat, amount in list(data.get('top_outflow_categories', {}).items())[:5]:
-                    summary_text += f"  • {cat}: {currency_list.format_amount(amount, currency)}\n"
+                    summary_text += f"  - {cat}: {currency_list.format_amount(amount, currency)}\n"
 
                 summary_text += "\n"
 
         if summary.get("accounts"):
             summary_text += ("ACCOUNTS (where the money is; moving money between accounts is not income or "
                              "spending):\n")
-            summary_text += "".join(f"  • {line}\n" for line in summary["accounts"]) + "\n"
+            summary_text += "".join(f"  - {line}\n" for line in summary["accounts"]) + "\n"
 
         documents.append(Document(
             page_content=summary_text,
@@ -840,9 +841,9 @@ class FinancialDataProcessor:
                         monthly_needed = daily_needed * 30
 
                         goal_text += f"\nSavings Needed:\n"
-                        goal_text += f"  • Daily: {currency_list.format_amount(daily_needed, currency)}\n"
-                        goal_text += f"  • Weekly: {currency_list.format_amount(weekly_needed, currency)}\n"
-                        goal_text += f"  • Monthly: {currency_list.format_amount(monthly_needed, currency)}\n"
+                        goal_text += f"  - Daily: {currency_list.format_amount(daily_needed, currency)}\n"
+                        goal_text += f"  - Weekly: {currency_list.format_amount(weekly_needed, currency)}\n"
+                        goal_text += f"  - Monthly: {currency_list.format_amount(monthly_needed, currency)}\n"
 
             goal_text += f"\nCreated: {ensure_utc_datetime(goal['created_at']).strftime('%B %d, %Y')}\n"
 
@@ -994,7 +995,7 @@ class FinancialDataProcessor:
                 currency = t.get("currency", "usd")
                 currency_name = currency_list.display_code(currency)
 
-                daily_text += f"  • {t['type'].title()}: {currency_list.format_amount(t['amount'], currency, with_code=True)} - {t['main_category']} > {t['sub_category']}"
+                daily_text += f"  - {t['type'].title()}: {_money(currency, t['amount'])} - {t['main_category']} > {t['sub_category']}"
                 if t.get("description"):
                     daily_text += f" ({t['description']})"
                 daily_text += "\n"
@@ -1042,7 +1043,7 @@ class FinancialDataProcessor:
 
                 for t in data['transactions'][:5]:
                     date_obj = as_wall_clock(t["date"])
-                    category_text += f"  • {date_obj.strftime('%b %d, %Y')}: {currency_list.format_amount(t['amount'], currency)}"
+                    category_text += f"  - {date_obj.strftime('%b %d, %Y')}: {currency_list.format_amount(t['amount'], currency)}"
                     if t.get("description"):
                         category_text += f" - {t['description']}"
                     category_text += "\n"
@@ -1179,7 +1180,7 @@ class FinancialChatbot:
     - Use 1-2 sentences maximum
     - Focus only on the core answer
     - Eliminate all unnecessary words
-    - Use bullet points for lists
+    - Use a Markdown list ("- ") for lists
     - Example: "Balance: $1,234.56" instead of "Your current balance is $1,234.56"
     """,
             "explanatory": """
@@ -1219,12 +1220,12 @@ class FinancialChatbot:
 
 💱 MULTI-CURRENCY CAPABILITY:
 - The user can have transactions, goals, and budgets in multiple currencies ({currency_list.codes_text()})
-- ALWAYS specify the currency when discussing amounts (e.g., {", ".join(f'"{x}"' for x in currency_list.examples(50000))})
+- ALWAYS write amounts with their currency sign (e.g., {", ".join(f'"{x}"' for x in currency_list.examples(50000))}). {currency_list.code_rule_text()}
 - When comparing amounts across currencies, mention they are in different currencies
 - Currency symbols: {currency_list.signs_text()}
 - NEVER mix currencies in calculations without explicit conversion
 - If asked about "total balance" or "overall finances", break down by currency
-- When discussing goals or budgets, always mention which currency they are in
+- For goals and budgets too the sign of an amount says which currency they are in: don't add the currency beside it
 
 Your capabilities:
 - Answer questions about transactions with precision (multi-currency aware)
@@ -1261,7 +1262,7 @@ Your capabilities:
 - NEVER confuse older transactions with newer ones
 
 2. CURRENCY AWARENESS:
-- ALWAYS mention currency when discussing amounts
+- ALWAYS write an amount with its currency sign
 - Format: {", ".join(f'"{x}"' for x in currency_list.examples(30000))}{f" ({currency_list.no_decimals_text()})" if currency_list.no_decimals_text() else ""}
 - Never add amounts from different currencies without mentioning it
 - If comparing multi-currency data, present them separately
@@ -1269,7 +1270,7 @@ Your capabilities:
 
 3. GOALS AWARENESS (MULTI-CURRENCY):
 - Always check the GOALS OVERVIEW for the user's financial goals
-- Goals are currency-specific - mention which currency each goal uses
+- Goals are currency-specific: write a goal's amounts with its own currency's sign
 - When discussing balance, consider both total balance and available balance per currency
 - Suggest how spending changes could help achieve goals faster
 - Be specific about goal timelines and required savings rates (in goal's currency)
@@ -1296,11 +1297,12 @@ Your capabilities:
 7. FORMATTING:
 - Format money as {", ".join(currency_list.examples(30000))}{f" ({currency_list.no_decimals_text()})" if currency_list.no_decimals_text() else ""}
 - Include specific dates when relevant
+- Write every list as a Markdown list: each item on its own line starting with "- ", and a blank line before the list. Never start an item with "•"
 - If unsure about something, say so honestly
 - Never fabricate transaction, goal, or budget details
 
 8. MYANMAR LANGUAGE SPECIFICS:
-- Use bullet points (•) for lists in Myanmar responses too
+- Lists in Myanmar responses are Markdown lists too ("- " at the start of each line, a blank line before the list), never "•"
 - Keep amounts and currency signs as in the data: {", ".join(currency_list.examples(30000))}
 
 9. PRIORITIZATION:
@@ -1448,7 +1450,7 @@ Remember: Accuracy is more important than speed. Double-check dates, amounts, AN
 
     {message}
 
-    Please provide an accurate, helpful answer based on the financial data above. Remember to specify currencies when discussing amounts, and consider budgets, goals, and spending together!"""
+    Please provide an accurate, helpful answer based on the financial data above. Remember to write amounts with their currency sign, and consider budgets, goals, and spending together!"""
 
         return prompt
 

@@ -281,6 +281,11 @@ def _helpers():
         check(got == want, f"helpers: {amount} {code} shows as {want}", got)
     check(cl.format_amount(300, "thb", with_code=True) == "฿300.00 (THB)", "helpers: with the code",
           cl.format_amount(300, "thb", with_code=True))
+    check([cl.prompt_amount(300, x) for x in ("mmk", "usd", "thb")] == ["Ks300", "$300.00", "฿300.00"]
+          and cl.examples(500) == ["Ks500", "$500.00", "฿500.00"] and "never write the currency code" in cl.code_rule_text(),
+          "helpers: the AI is shown no code beside a sign only one currency has", (cl.examples(500), cl.code_rule_text()))
+    check(cl.prompt_amount(1000, "zzz") == "1,000.00 (ZZZ)", "helpers: ... an unknown code (no sign) is shown",
+          cl.prompt_amount(1000, "zzz"))
     check(cl.format_amount(1000, "zzz") == "1,000.00", "helpers: an unknown code has no symbol and 2 decimals",
           cl.format_amount(1000, "zzz"))
     check(cl.round_amount(1000.6, "mmk") == 1001.0, "helpers: kyat round to whole", cl.round_amount(1000.6, "mmk"))
@@ -296,6 +301,11 @@ def _helpers():
     try:
         cl._set([cl.CurrencyInfo("xts", "X", "Test Currency", None, 2, 9, True, ())])
         check(cl.get("thb") is None and cl.codes() == ("xts",), "helpers: a loaded list replaces the built-ins")
+        cl._set([*cl.BUILT_IN, cl.CurrencyInfo("sgd", "$", "Singapore Dollar", None, 2, 9, False, ())])
+        check(cl.examples(5) == ["Ks5", "$5.00 (USD)", "฿5.00", "$5.00 (SGD)"]
+              and "only for USD, SGD" in cl.code_rule_text() and cl.format_amount(5, "usd") == "$5.00",
+              "helpers: two currencies with one sign are shown to the AI with their codes, the others without",
+              (cl.examples(5), cl.code_rule_text()))
         cl._reset()
         check(cl.get("thb").symbol == "฿" and cl.codes() == ("mmk", "usd", "thb")
               and cl.format_amount(1000, "mmk") == "Ks1,000",

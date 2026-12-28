@@ -16,6 +16,7 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/enter_to_send.dart';
+import 'package:frontend/utils/opens_at_end_scroll.dart';
 import 'package:frontend/utils/safe_markdown.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/paused_feature.dart';
@@ -38,7 +39,8 @@ class _AiChatScreenState extends State<AiChatScreen>
     with TickerProviderStateMixin {
   final TextEditingController _messageController = TextEditingController();
   late final EnterToSend _enterToSend = EnterToSend(controller: _messageController, onSend: _sendFromInput);
-  final ScrollController _scrollController = ScrollController();
+  /// Also keeps the answer being written in sight.
+  final OpensAtEndScrollController _scrollController = OpensAtEndScrollController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late AnimationController _typingAnimationController;
 
@@ -134,33 +136,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     if (message.isNotEmpty) {
       _messageController.clear();
       Provider.of<ChatProvider>(context, listen: false).sendMessage(message);
-      _scrollToBottom();
-    }
-  }
-
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  void _autoScrollDuringStreaming() {
-    if (_scrollController.hasClients) {
-      final maxScroll = _scrollController.position.maxScrollExtent;
-      final currentScroll = _scrollController.position.pixels;
-      if (maxScroll - currentScroll < 100) {
-        _scrollController.animateTo(
-          maxScroll,
-          duration: Duration(milliseconds: 100),
-          curve: Curves.easeOut,
-        );
-      }
+      _scrollController.glideToEnd();
     }
   }
 
@@ -287,12 +263,6 @@ class _AiChatScreenState extends State<AiChatScreen>
 
   Widget _buildChatBody(ChatProvider chatProvider) {
     final localizations = AppLocalizations.of(context);
-
-    if (chatProvider.isStreaming) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _autoScrollDuringStreaming();
-      });
-    }
 
     if (chatProvider.isLoading) {
       return Center(
@@ -603,7 +573,10 @@ class _AiChatScreenState extends State<AiChatScreen>
   Widget _buildMessageBubble(ChatMessage message, {bool isStreamingMessage = false}) {
     final scheme = Theme.of(context).colorScheme;
     final isUser = message.role == MessageRole.user;
-    final showBusy = isStreamingMessage && message.content.isEmpty;
+    // The answer as it is drawn; while only its first sign ("•", "#") is there,
+    // there is nothing to read yet.
+    final text = isUser ? message.content : readableMarkdown(message.content, streaming: isStreamingMessage);
+    final showBusy = isStreamingMessage && text.trim().isEmpty;
 
     // Ko Toe Pwar's face sits beside each of his replies, level with the
     // bubble's bottom (its small-radius corner); the user's bubbles stand
@@ -643,7 +616,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Flexible(
-                              child: _messageText(message.content, isUser: isUser),
+                              child: _messageText(text, isUser: isUser),
                             ),
                             if (isStreamingMessage) ...[
                               const SizedBox(width: 3),
@@ -675,6 +648,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   /// anything bigger (a table, code, HTML, an image) falls back to plain text,
   /// the same safe setup as the insight reports. Partially streamed text
   /// renders the same way; an unclosed `**` simply shows until it closes.
+  /// An assistant's [content] has been through [readableMarkdown].
   Widget _messageText(String content, {required bool isUser}) {
     final scheme = Theme.of(context).colorScheme;
     final style = TextStyle(
@@ -689,6 +663,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     }
     return MarkdownBody(
       data: content,
+      softLineBreak: true,
       styleSheet: insightMarkdownStyle(scheme.onSurface, scheme.onSurface).copyWith(
         blockSpacing: 8,
         p: style,

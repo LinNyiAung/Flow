@@ -17,6 +17,8 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/insight_errors.dart';
 import 'package:frontend/utils/plan_limit_text.dart';
+import 'package:frontend/utils/report_sections.dart';
+import 'package:frontend/utils/safe_markdown.dart';
 import 'package:frontend/screens/insights/custom_insights_tab.dart';
 import 'package:frontend/widgets/book_chip.dart';
 import 'package:frontend/widgets/error_snack_bar.dart';
@@ -239,11 +241,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final periodLabel = insightProvider.insightType == 'monthly'
         ? localizations.monthly
         : localizations.weekly;
-    final healthScore = _computeHealthScore();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 130),
       children: [
+        ..._healthScoreAboveSwitch(scheme),
         _periodToggle(insightProvider),
         const SizedBox(height: 8),
         // A Free user's monthly insight is counted ("1 of 1 left this month");
@@ -257,10 +259,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
         const SizedBox(height: 4),
         _headerCard(insightProvider, periodLabel, scheme),
         const SizedBox(height: 12),
-        if (healthScore != null) ...[
-          _healthScoreCard(healthScore, scheme),
-          const SizedBox(height: 12),
-        ],
         ..._fullReportSectionCards(insightProvider, insight, scheme),
         const SizedBox(height: 14),
         Align(
@@ -298,24 +296,36 @@ class _InsightsScreenState extends State<InsightsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(Icons.lightbulb_rounded, size: 20, color: scheme.tertiary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    periodLabel,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.tertiary,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+            // Large text on a narrow phone: the languages on a line of their own.
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.lightbulb_rounded, size: 20, color: scheme.tertiary),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          periodLabel,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.tertiary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                _languageToggle(insightProvider, scheme),
-              ],
+                  FittedBox(fit: BoxFit.scaleDown, child: _languageToggle(insightProvider, scheme)),
+                ],
+              ),
             ),
             // The days the report covers, so an older one (a failed run, a quiet
             // period) never reads as the latest.
@@ -351,18 +361,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
   // Computed locally from real budget/transaction data rather than asked
   // of the AI — a "score" implies something stable and comparable, and an
   // AI-generated number would vary between regenerations of the same
-  // underlying data. Blends budget adherence (how far active budgets are
-  // under their caps) with savings rate (inflow kept rather than spent,
+  // underlying data. Blends budget adherence (whether active budgets and their
+  // categories are within their caps, BudgetHealth) with savings rate (inflow kept rather than spent,
   // scored against a 20%-of-income benchmark). Returns null when there's
   // no budget or balance data yet to score against.
   int? _computeHealthScore() {
     double? budgetScore;
     final activeBudgets = _activeBudgets;
     if (activeBudgets.isNotEmpty) {
-      final total = activeBudgets.fold<double>(
-        0,
-        (sum, b) => sum + (100 - (b.percentageUsed - 100).clamp(0, 100)).clamp(0, 100),
-      );
+      final total = activeBudgets.fold<double>(0, (sum, b) => sum + b.healthScore);
       budgetScore = total / activeBudgets.length;
     }
 
@@ -376,6 +383,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final scores = [if (budgetScore != null) budgetScore, if (savingsScore != null) savingsScore];
     if (scores.isEmpty) return null;
     return (scores.reduce((a, b) => a + b) / scores.length).round();
+  }
+
+  /// The score is about now, whatever period is chosen below it, so its card
+  /// stands above the Weekly / Monthly switch and not among that period's report.
+  List<Widget> _healthScoreAboveSwitch(ColorScheme scheme) {
+    final score = _computeHealthScore();
+    if (score == null) return const [];
+    return [_healthScoreCard(score, scheme), const SizedBox(height: 12)];
   }
 
   Widget _healthScoreCard(int score, ColorScheme scheme) {
@@ -414,9 +429,16 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     backgroundColor: scheme.surfaceContainerHighest,
                     valueColor: AlwaysStoppedAnimation<Color>(accent),
                   ),
-                  Text(
-                    '$score',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: accent),
+                  // Large text stays inside the ring.
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '$score',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: accent),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -435,6 +457,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     label,
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: accent),
                   ),
+                  const SizedBox(height: 2),
+                  Text(
+                    localizations.healthScoreAsOfToday,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant),
+                  ),
                 ],
               ),
             ),
@@ -444,33 +471,50 @@ class _InsightsScreenState extends State<InsightsScreen> {
     );
   }
 
-  // The full report comes back as one flat run of markdown, each of its
-  // own sections marked only by a stand-alone bold line ("**📊 Last Week's
-  // Summary**", the same weight as any other bold phrase in the body), so
-  // showing it as-is reads as one dense wall of text. Splitting it at
-  // those section titles and giving each its own collapsed card lets
-  // people open just the section they care about — "Budget Performance"
-  // or "Weekly Challenge" — instead of scrolling a single long report.
-  // This also means the full report is useful on its own even when the
-  // AI's separate structured-summary JSON fails to parse for a given run:
-  // there's no dependency between the two.
+  // The report comes back as one long run of Markdown. Each of its sections
+  // gets its own collapsed card (splitReport), so people open just the one they
+  // care about instead of scrolling a dense wall of text. This also means the
+  // full report is useful on its own even when the AI's separate
+  // structured-summary JSON fails to parse for a given run: there's no
+  // dependency between the two. A report without titles is one card.
   List<Widget> _fullReportSectionCards(InsightProvider insightProvider, Insight insight, ColorScheme scheme) {
     final content = _stripLeadingSummaryBlock(insightProvider.getContentForLanguage() ?? insight.content);
-    final sections = _splitReportSections(content);
-
-    final widgets = <Widget>[];
-    for (var i = 0; i < sections.length; i++) {
-      if (i > 0) widgets.add(const SizedBox(height: 12));
-      widgets.add(_reportSectionCard(sections[i].$1, sections[i].$2, scheme));
+    var sections = splitReport(content);
+    if (sections.isEmpty) {
+      sections = [(title: AppLocalizations.of(context).customInsightFullInsight, body: content)];
     }
-    return widgets;
+
+    return [
+      for (final (i, section) in sections.indexed) ...[
+        if (i > 0) const SizedBox(height: 12),
+        _reportSectionCard(section, scheme),
+      ],
+    ];
   }
 
-  Widget _reportSectionCard(String title, String body, ColorScheme scheme) {
+  Widget _reportSectionCard(ReportSection section, ColorScheme scheme) {
+    final title = section.title == null
+        ? null
+        : Text(section.title!, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onSurface));
+    final body = MarkdownBody(
+      data: readableMarkdown(section.body),
+      softLineBreak: true,
+      styleSheet: insightMarkdownStyle(scheme.onSurface, scheme.onSurfaceVariant),
+    );
+    // Nothing to open: the text before the first title, or a title that only
+    // stands above the next ones.
+    if (title == null || section.body.isEmpty) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          child: Align(alignment: Alignment.centerLeft, child: title ?? body),
+        ),
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
-        title: Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+        title: title,
         // Left-aligned like the rest of the screen (ExpansionTile centres
         // its children by default), and no border lines when expanded.
         expandedAlignment: Alignment.centerLeft,
@@ -478,44 +522,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
         shape: const Border(),
         collapsedShape: const Border(),
         childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-        children: [
-          MarkdownBody(
-            data: body,
-            styleSheet: insightMarkdownStyle(scheme.onSurface, scheme.onSurfaceVariant),
-          ),
-        ],
+        children: [body],
       ),
     );
-  }
-
-  // Splits the report on section-title lines. The model isn't perfectly
-  // consistent about how it marks those from one generation to the next —
-  // sometimes a real markdown heading ("## 📊 Last Week's Summary"),
-  // sometimes a stand-alone bold line ("**📊 Last Week's Summary**") — so
-  // both are recognized here. A stand-alone bold line means nothing else
-  // on that line: a detail bullet like "**Groceries:** Aim to..." has more
-  // text after the closing ** on the same line, so it's left inside
-  // whichever section it belongs to rather than being treated as a title.
-  // Falls back to one "Full report" section covering everything if no
-  // heading of either style is found, so an unexpected format still shows
-  // the content instead of nothing.
-  List<(String, String)> _splitReportSections(String content) {
-    final headingLine = RegExp(
-      r'^[ \t]*(?:#{1,6}[ \t]+(.+?)|(?:\d+\.[ \t]*)?\*\*(.{1,80}?)\*\*)[ \t]*$',
-      multiLine: true,
-    );
-    final matches = headingLine.allMatches(content).toList();
-    if (matches.isEmpty) return [('Full report', content)];
-
-    final sections = <(String, String)>[];
-    for (var i = 0; i < matches.length; i++) {
-      final title = (matches[i].group(1) ?? matches[i].group(2))!.trim();
-      final bodyStart = matches[i].end;
-      final bodyEnd = i + 1 < matches.length ? matches[i + 1].start : content.length;
-      final body = content.substring(bodyStart, bodyEnd).trim();
-      if (body.isNotEmpty) sections.add((title, body));
-    }
-    return sections.isEmpty ? [('Full report', content)] : sections;
   }
 
   // In the header, next to the period label, rather than below the full
@@ -794,7 +803,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
   Widget _buildLockedBody(InsightProvider insightProvider) {
     final scheme = Theme.of(context).colorScheme;
     final localizations = AppLocalizations.of(context);
-    final healthScore = _computeHealthScore();
 
     final lockedSections = <(String, String, String)>[
       ('📊', localizations.sectionLastWeekSummary, localizations.previewLastWeekSummary),
@@ -812,13 +820,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 130),
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
+        ..._healthScoreAboveSwitch(scheme),
         // Keeps the other insight type one tap away (Free has the monthly one).
         _periodToggle(insightProvider),
         const SizedBox(height: 12),
-        if (healthScore != null) ...[
-          _healthScoreCard(healthScore, scheme),
-          const SizedBox(height: 12),
-        ],
         Card(
           clipBehavior: Clip.antiAlias,
           child: Column(

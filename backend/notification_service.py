@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, datetime, UTC, timedelta, tzinfo
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Collection, Dict, List, Optional, Set, Tuple
 import uuid
 from firebase_service import send_push
 from sql import budgets as budgets_db
@@ -141,6 +141,7 @@ NOTIFICATION_TRANSLATIONS = {
         "budget_ai_rules_fallback_msg": "Ko Toe Pwar can't answer right now, so these suggestions use simple rules instead.",
         # The budget idea's explanation quoted an amount that isn't in the data or the idea: this replaces it.
         "budget_reasoning_plain_msg": "These amounts follow your own spending in each category, scaled to this budget's period.",
+        "budget_first_guess_msg": "This is a first guess, because there are still very few entries to go on. It gets closer to your own spending as you add more.",
         "insight_translation_failed_msg": "The Myanmar translation isn't available right now, so this report is in English. Try again later.",
         "chat_no_data_msg": "I don't have any of your financial data yet. Add some transactions, goals or budgets first, and I can help!",
         "chat_cut_off_note": "(This answer was cut short. Ask me to continue, or ask a narrower question.)",
@@ -353,6 +354,7 @@ NOTIFICATION_TRANSLATIONS = {
         "budget_ai_unavailable_msg": "ကိုတိုးပွား ယခု ဘတ်ဂျက် အကြံပြု၍ မရသေးပါ။ ခဏအကြာတွင် ထပ်ကြိုးစားပါ။",
         "budget_ai_rules_fallback_msg": "ကိုတိုးပွား ယခု မဖြေနိုင်သေးသဖြင့် ဤအကြံပြုချက်များကို ရိုးရှင်းသော စည်းမျဉ်းများဖြင့် တွက်ထားပါသည်။",
         "budget_reasoning_plain_msg": "ဤပမာဏများသည် အမျိုးအစားတစ်ခုချင်းစီတွင် သင်၏ သုံးစွဲမှုကို အခြေခံပြီး ဤဘတ်ဂျက်ကာလအတွက် တွက်ထားခြင်း ဖြစ်ပါသည်။",
+        "budget_first_guess_msg": "မှတ်တမ်း အနည်းငယ်သာ ရှိသေးသောကြောင့် ဤပမာဏများသည် ပထမဆုံး ခန့်မှန်းချက်သာ ဖြစ်ပါသည်။ မှတ်တမ်းများ ပိုထည့်လာသည်နှင့်အမျှ သင်၏ တကယ့်သုံးစွဲမှုနှင့် ပိုနီးစပ်လာပါမည်။",
         "insight_translation_failed_msg": "မြန်မာဘာသာပြန်ကို ယခု မရနိုင်သေးသဖြင့် ဤအစီရင်ခံစာကို အင်္ဂလိပ်ဘာသာဖြင့် ပြထားပါသည်။ နောက်မှ ထပ်ကြိုးစားပါ။",
         "chat_no_data_msg": "သင့်ငွေကြေးအချက်အလက် မရှိသေးပါ။ ငွေဝင်ငွေထွက်၊ ရည်မှန်းချက် သို့မဟုတ် ဘတ်ဂျက် အရင်ထည့်ပါ၊ ပြီးရင် ကူညီပေးနိုင်ပါတယ်။",
         "chat_cut_off_note": "(ဤအဖြေ တိုသွားပါသည်။ ဆက်ပြောရန် တောင်းဆိုပါ သို့မဟုတ် ပိုတိကျသော မေးခွန်း မေးပါ။)",
@@ -717,6 +719,7 @@ async def create_notification_from_key(
     notice_label: Any = None,
     currency: Optional[str] = None,
     extra: Optional[dict] = None,
+    leave_out: Collection[str] = (),
     **fmt: Any,
 ) -> List[dict]:
     """A book's notice, fanned out by the book's kind (notification_recipients), each one rendered in its reader's
@@ -725,12 +728,15 @@ async def create_notification_from_key(
 
     A personal book: exactly one notification, for its person. A family book: one notification per active account
     member, each subject to that member's preferences and device (its book_id is what marks it as the family's).
+    leave_out: the ids of people who get none.
     Returns the notifications stored (a member's failure is logged and skipped).
     """
     is_family, recipients = await notification_recipients(book_id)
     links = {**(subject or {}), "book_id": book_id}
     sent: List[dict] = []
     for recipient in recipients:
+        if recipient in leave_out:
+            continue
         try:
             notification = await create_person_notification_from_key(
                 recipient, notification_type, title_key, msg_key,
@@ -746,31 +752,36 @@ async def create_notification_from_key(
     return sent
 
 
-async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float, goal_label: str):
-    """Check and create notifications based on goal progress"""
+async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float,
+                                   goal_label: str) -> Set[str]:
+    """The notice of one change to a goal's saved money: only the highest step it crossed (25%, 50%, 75%, or achieved),
+    so one payment over several steps sends one. Returns the ids of the people who got one (nobody when no step was
+    crossed; not somebody who has that notice switched off)."""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
 
-    milestones = [25, 50, 75, 100]
+    milestone = max((m for m in (25, 50, 75, 100) if old_progress < m <= new_progress), default=None)
+    sent: List[dict] = []
+    if milestone == 100:
+        sent = await create_notification_from_key(
+            book_id, "goal_achieved", "goal_achieved_title", "goal_achieved_msg",
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
+        )
+    elif milestone is not None:
+        emoji = "💪" if milestone == 25 else "🎯" if milestone == 50 else "🎉"
+        sent = await create_notification_from_key(
+            book_id, "goal_progress", "goal_progress_title", "goal_progress_msg",
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
+            emoji=emoji,
+        )
+    return {notice["user_id"] for notice in sent}
 
-    for milestone in milestones:
-        if old_progress < milestone <= new_progress:
-            if milestone == 100:
-                await create_notification_from_key(
-                    book_id, "goal_achieved", "goal_achieved_title", "goal_achieved_msg",
-                    subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
-                )
-            elif milestone in [25, 50, 75]:
-                emoji = "💪" if milestone == 25 else "🎯" if milestone == 50 else "🎉"
-                await create_notification_from_key(
-                    book_id, "goal_progress", "goal_progress_title", "goal_progress_msg",
-                    subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
-                    emoji=emoji,
-                )
 
-async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str):
-    """Check for milestone amounts (every $1000 or 1M Ks)"""
+async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str,
+                                 told: Collection[str] = ()):
+    """Check for milestone amounts (every $1000 or 1M Ks). told: the people this same payment already sent a notice
+    (check_goal_notifications): one payment, one notice."""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
@@ -784,7 +795,7 @@ async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, 
         milestone_amount = new_milestone * milestone_interval
         await create_notification_from_key(
             book_id, "goal_milestone", "goal_milestone_title", "goal_milestone_msg",
-            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, leave_out=told,
             amount=currency_list.format_amount(milestone_amount, currency),
         )
 
