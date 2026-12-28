@@ -166,23 +166,34 @@ def tidy_lines(lines: List[CategoryBudget], currency: str, asked_amounts: List[f
     return [line.model_copy(update={"allocated_amount": amount}) for line, amount in zip(lines, amounts)]
 
 
-def fit_income(lines: List[CategoryBudget], limit: float, currency: str,
-               asked_amounts: List[float] = ()) -> List[CategoryBudget]:
-    """Tidy lines made to come to at most `limit` together: every amount is lowered by the same share and rounded down,
-    except one the person named in their note (`asked_amounts`). They stay as they are when they fit already, and when
-    the named amounts alone are over the limit (there is no room to fit the others into)."""
+def fit_income(lines: List[CategoryBudget], limit: float, currency: str, asked_amounts: List[float] = (),
+               recorded: Optional[Dict[str, float]] = None) -> List[CategoryBudget]:
+    """Tidy lines made to come to at most `limit` together: what each has above what the person really spends there
+    (`recorded`: the period's spending by category id) is lowered by the same share and rounded down. A rent they pay
+    isn't budgeted away, and an amount they named in their note (`asked_amounts`) stays whole. The lines stay as they are
+    when they fit already, and when the named and spent amounts alone reach the limit (there is no room for the rest)."""
     def total(some: List[CategoryBudget]) -> float:
         return calculate_total_budget_excluding_subcategories([line.model_dump() for line in some])
     asked = {_round_amount(a, currency) for a in asked_amounts}
-    now = total(lines)
-    named = total([line for line in lines if line.allocated_amount in asked])
-    if now <= limit or named >= limit:
+
+    def kept(line: CategoryBudget) -> float:
+        if line.allocated_amount in asked:
+            return line.allocated_amount
+        spent = (recorded or {}).get(line.category_id, 0)
+        return min(line.allocated_amount, tidy_amount(spent, currency)) if spent > 0 else 0
+
+    def with_share(line: CategoryBudget, share: float) -> CategoryBudget:
+        keep = kept(line)
+        amount = keep + (line.allocated_amount - keep) * share
+        if amount != keep:
+            amount = max(keep, tidy_amount(amount, currency, ROUND_FLOOR))
+        return line.model_copy(update={"allocated_amount": amount})
+    now, base = total(lines), total([with_share(line, 0) for line in lines])
+    if now <= limit or base >= limit:
         return lines
-    share = (limit - named) / (now - named)
+    share = (limit - base) / (now - base)
     for _ in range(20):  # a main rounded down can be raised to its subs again, a step over the limit: a little less then
-        fitted = tidy_lines([line if line.allocated_amount in asked else line.model_copy(update={
-            "allocated_amount": tidy_amount(line.allocated_amount * share, currency, ROUND_FLOOR)}) for line in lines],
-            currency, asked_amounts)
+        fitted = tidy_lines([with_share(line, share) for line in lines], currency, asked_amounts)
         if total(fitted) <= limit:
             break
         share *= 0.98
@@ -353,12 +364,15 @@ def _numbers_in(value) -> List[float]:
 _NUMBER_WORDS = {"k": 1_000, "ထောင်": 1_000, "သောင်း": 10_000, "သိန်း": 100_000, "lakh": 100_000, "lakhs": 100_000,
                  "m": 1_000_000, "million": 1_000_000, "သန်း": 1_000_000}
 _WORD_AFTER = re.compile(r"\s*(ထောင်|သောင်း|သိန်း|သန်း|(?:k|lakhs?|m|million)(?![a-z]))(\s*ခွဲ)?", re.IGNORECASE)
+# "ခွဲ" is "and a half" right after the number word, but it also begins "divide" (ခွဲဝေ, ခွဲပေး, ခွဲခြား ...).
+_HALF = re.compile(r"ခွဲ(?!\s*(?:ဝေ|ပေး|ခြား|ခြမ်း|ထား|သုံး|စု|ချ|တွက်|ရန်|ဖို့|ပြီး|ကာ|လို့|မယ်|ချင်|ရ))")
 _WORD_BEFORE = re.compile(r"(ထောင်|သောင်း|သိန်း|သန်း)\s*$")
 
 
-def note_amounts(note: str) -> List[float]:
+def note_amounts(note: str, sure: bool = False) -> List[float]:
     """The numbers in the person's note, as written (12,345 or 12345, Myanmar digits too) and, beside a number word, as
-    the amount it means (5 lakh: 500,000; ၅ သိန်းခွဲ, five and a half: 550,000)."""
+    the amount it means (5 lakh: 500,000; ၅ သိန်းခွဲ, five and a half: 550,000). Where "ခွဲ" may as well be "divide", both
+    amounts are given, or with `sure` only the lower one."""
     text = note.translate(_MYANMAR_DIGITS)
     found = []
     for m in _FIGURE.finditer(text):
@@ -366,7 +380,11 @@ def note_amounts(note: str) -> List[float]:
         found.append(n)
         after, before = _WORD_AFTER.match(text, m.end()), _WORD_BEFORE.search(text[:m.start()])
         if after:
-            found.append(round((n + (0.5 if after.group(2) else 0)) * _NUMBER_WORDS[after.group(1).lower()], 2))
+            unit, maybe_half = _NUMBER_WORDS[after.group(1).lower()], after.group(2)
+            half = bool(maybe_half) and _HALF.match(text, after.end(1)) is not None
+            found.append(round((n + (0.5 if half else 0)) * unit, 2))
+            if maybe_half and not half and not sure:
+                found.append(round((n + 0.5) * unit, 2))
         if before:
             found.append(round(n * _NUMBER_WORDS[before.group(1)], 2))
     return found
@@ -985,9 +1003,12 @@ class BudgetAnalyzer:
         asked_amounts = note_amounts(note)
         lines = tidy_lines(given, currency, asked_amounts)
         # Not when the note names more than the recorded income: a new book may hold a small income and the note the salary.
-        if little_data and has_income and max(asked_amounts, default=0) <= monthly_income:
-            lines = fit_income(lines, monthly_income * period_months(days_in_period) * INCOME_SHARE, currency,
-                               asked_amounts)
+        named_more = any(a > monthly_income for a in note_amounts(note, sure=True) if a not in range(2020, 2100))
+        if little_data and has_income and not named_more:
+            months = period_months(days_in_period)
+            recorded = {c: stats["monthly_average"] * months for main_id, main in analysis["categories"].items()
+                        for c, stats in ((main_id, main), *main["sub_categories"].items())}
+            lines = fit_income(lines, monthly_income * months * INCOME_SHARE, currency, asked_amounts, recorded)
         # The reasoning is checked against the lines as they are suggested. Only the year matters of the date (a year
         # quoted in the reasoning isn't an amount), so UTC's will do.
         today = datetime.now(timezone.utc).date()

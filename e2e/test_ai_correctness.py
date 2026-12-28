@@ -546,6 +546,9 @@ def section_budget_ideas():
     got = [bs.note_amounts(n) for n in ("လစာ ၅ သိန်းခွဲ", "၂ သောင်း ခွဲ")]
     check(550000 in got[0] and 500000 not in got[0] and 25000 in got[1],
           "budget ideas: 'ခွဲ' after a number word is a half more (၅ သိန်းခွဲ: 550,000)", got)
+    got = [bs.note_amounts("လစာ ၅ သိန်း ခွဲဝေပေးပါ", sure) for sure in (False, True)] + [bs.note_amounts("လစာ ၅ သိန်းခွဲဝေပေးပါ", True)]
+    check(got == [[5, 500000, 550000], [5, 500000], [5, 500000]],
+          "budget ideas: ... but 'ခွဲဝေ' is divide: 500,000 (the other one only as a maybe)", got)
 
     # ---- the explanation agrees with the lines
     today = date(2026, 12, 28)
@@ -734,6 +737,23 @@ def section_budget_ideas():
         check(_amounts(s) == {(FOOD, None): 400000, (HOUSING, None): 300000},
               "budget ideas: ... nor when the note names more than the recorded income (500,000): that may be the real one",
               _amounts(s))
+        s, _ = _idea(q["book"], {**high, "categories": [_line(FOOD, 400000), _line(HOUSING, 300000)]},
+                     note="From January 2027, salary ၅ သိန်း ခွဲဝေပေးပါ")
+        check(sum(_amounts(s).values()) <= 400000,
+              "budget ideas: ... but a year, or 'divide 5 lakh', names no more than that income", _amounts(s))
+        _entry(c, q, now, 300000, main=HOUSING, sub=RENT)
+        s, _ = _idea(q["book"], {"categories": [_line(HOUSING, 300000), _line(FOOD, 200000), _line(TRANSPORT, 100000)],
+                                 "reasoning": "Your rent of Ks300,000 comes first, food gets Ks200,000. A first guess."})
+        check(_amounts(s) == {(HOUSING, None): 300000, (FOOD, None): 66500, (TRANSPORT, None): 33000}
+              and s.reasoning == "Your rent of Ks300,000 comes first, food gets Ks66,500. A first guess.",
+              "budget ideas: a rent they pay isn't lowered to fit the income, only the rest", (_amounts(s), getattr(s, "reasoning", s)))
+        s, _ = _idea(q["book"], {**high, "categories": [_line(HOUSING, 450000), _line(FOOD, 200000)]})
+        check(_amounts(s)[(HOUSING, None)] >= 300000 and sum(_amounts(s).values()) <= 400000,
+              "budget ideas: ... and a line above it is lowered to no less than what is paid", _amounts(s))
+        got = bs.fit_income(lines((HOUSING, None, 300000, _ids(K_HOUSING)), (FOOD, None, 200000, food)), 40000, "mmk", (),
+                            {_ids(K_HOUSING)["category_id"]: 300000})
+        check([x.allocated_amount for x in got] == [300000, 200000],
+              "budget ideas: ... and nothing when what they pay alone is over the limit", got)
         nested = bs.fit_income(lines((FOOD, None, 500000, food), (FOOD, GROCERIES, 400000, groc)), 240000, "mmk")
         check([x.allocated_amount for x in nested] == [240000, 192000],
               "budget ideas: ... a main with its subs counts once and stays at least their sum", nested)
