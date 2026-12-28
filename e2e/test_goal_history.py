@@ -721,6 +721,32 @@ def section_notices():
         check(got == [("goal_milestone", None)], "notices: 1,000,000 saved below the first step still says so", got)
         got = pay(gid, 100_000, 6_900_000)
         check(got == [("goal_milestone", None), ("goal_achieved", None)], "notices: ... and the last payment only 'achieved'", got)
+
+        # ---- the switches: who gets no step notice of a payment still gets its amount notice
+        def switch(person, **prefs):
+            r = c.put("/api/notifications/preferences", headers=person["h"], json={"preferences": prefs})
+            check(r.status_code == 200, "notices: setup, the switches", f"{r.status_code} {r.text[:200]}")
+
+        switch(A, goal_progress=False, goal_achieved=False)
+        gid = _goal(c, A["h"], "Switched off", 4_000_000, currency="mmk").get("id")
+        got = pay(gid, 1_000_000)
+        check(got == [("goal_milestone", None)], "notices: with the step notices off, 1,000,000 saved is told", got)
+        got = pay(gid, 3_000_000)
+        check(got == [("goal_milestone", None)] * 2, "notices: ... and so with the achieved notice off", got)
+        O, M = _people(c, tag, made)("Olga", "plus"), _people(c, tag, made)("Max")
+        r = c.post("/api/family", json={"name": f"GN {tag}"}, headers=O["h"])
+        c.post("/api/family/invites", headers=O["h"], json={"email": M["email"]})
+        inv = next(iter(c.get("/api/family/invites/mine", headers=M["h"]).json().get("invites", [])), {})
+        r = c.post(f"/api/family/invites/{inv.get('id')}/accept", headers=M["h"])
+        check(r.status_code == 200, "notices: setup, a family of two", f"{r.status_code} {r.text[:200]}")
+        switch(O, goal_progress=False)
+        both = {**O["h"], **FAMILY}
+        _inflow(c, both, 5_000_000, currency="mmk")
+        gid = _goal(c, both, "Family trip", 4_000_000, currency="mmk").get("id")
+        c.post(f"/api/goals/{gid}/contribute", headers=both, json={"amount": 1_000_000})
+        got = {(r["user_id"], r["type"]) for r in db.sql("SELECT user_id, type FROM notifications WHERE goal_id = %s", gid)}
+        check(got == {(O["id"], "goal_milestone"), (M["id"], "goal_progress")},
+              "notices: in a family each member gets one, by their own switches", got)
     finally:
         if made:
             db.sql("DELETE FROM users WHERE id = ANY(%s)", made)

@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, datetime, UTC, timedelta, tzinfo
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Collection, Dict, List, Optional, Set, Tuple
 import uuid
 from firebase_service import send_push
 from sql import budgets as budgets_db
@@ -719,6 +719,7 @@ async def create_notification_from_key(
     notice_label: Any = None,
     currency: Optional[str] = None,
     extra: Optional[dict] = None,
+    leave_out: Collection[str] = (),
     **fmt: Any,
 ) -> List[dict]:
     """A book's notice, fanned out by the book's kind (notification_recipients), each one rendered in its reader's
@@ -727,12 +728,15 @@ async def create_notification_from_key(
 
     A personal book: exactly one notification, for its person. A family book: one notification per active account
     member, each subject to that member's preferences and device (its book_id is what marks it as the family's).
+    leave_out: the ids of people who get none.
     Returns the notifications stored (a member's failure is logged and skipped).
     """
     is_family, recipients = await notification_recipients(book_id)
     links = {**(subject or {}), "book_id": book_id}
     sent: List[dict] = []
     for recipient in recipients:
+        if recipient in leave_out:
+            continue
         try:
             notification = await create_person_notification_from_key(
                 recipient, notification_type, title_key, msg_key,
@@ -749,31 +753,35 @@ async def create_notification_from_key(
 
 
 async def check_goal_notifications(book_id: str, goal_id: str, old_progress: float, new_progress: float,
-                                   goal_label: str) -> bool:
+                                   goal_label: str) -> Set[str]:
     """The notice of one change to a goal's saved money: only the highest step it crossed (25%, 50%, 75%, or achieved),
-    so one payment over several steps sends one. Returns whether it crossed a step."""
+    so one payment over several steps sends one. Returns the ids of the people who got one (nobody when no step was
+    crossed; not somebody who has that notice switched off)."""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
 
     milestone = max((m for m in (25, 50, 75, 100) if old_progress < m <= new_progress), default=None)
+    sent: List[dict] = []
     if milestone == 100:
-        await create_notification_from_key(
+        sent = await create_notification_from_key(
             book_id, "goal_achieved", "goal_achieved_title", "goal_achieved_msg",
             subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
         )
     elif milestone is not None:
         emoji = "💪" if milestone == 25 else "🎯" if milestone == 50 else "🎉"
-        await create_notification_from_key(
+        sent = await create_notification_from_key(
             book_id, "goal_progress", "goal_progress_title", "goal_progress_msg",
             subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, milestone=milestone,
             emoji=emoji,
         )
-    return milestone is not None
+    return {notice["user_id"] for notice in sent}
 
 
-async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str):
-    """Check for milestone amounts (every $1000 or 1M Ks)"""
+async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, new_amount: float, goal_label: str,
+                                 told: Collection[str] = ()):
+    """Check for milestone amounts (every $1000 or 1M Ks). told: the people this same payment already sent a notice
+    (check_goal_notifications): one payment, one notice."""
     # [FIX] Added await
     goal = await goals_db.get_goal(goal_id, book_id)
     currency = goal.get("currency", "usd") if goal else "usd"
@@ -787,7 +795,7 @@ async def check_milestone_amount(book_id: str, goal_id: str, old_amount: float, 
         milestone_amount = new_milestone * milestone_interval
         await create_notification_from_key(
             book_id, "goal_milestone", "goal_milestone_title", "goal_milestone_msg",
-            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency,
+            subject={"goal_id": goal_id}, notice_label=goal_label, currency=currency, leave_out=told,
             amount=currency_list.format_amount(milestone_amount, currency),
         )
 
