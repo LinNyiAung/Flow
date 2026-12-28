@@ -154,6 +154,19 @@ def format_amount(amount: float, code: Optional[str], *, with_code: bool = False
     return f"{text} ({display_code(code)})" if with_code else text
 
 
+def sign_is_shared(code: Optional[str]) -> bool:
+    """True when the sign alone doesn't say which currency an amount is in: another currency of the list (switched off or
+    not: existing things keep it) has the same sign, or the code is unknown and has none."""
+    sign = symbol(code).strip().casefold()
+    return not sign or sum(i.symbol.strip().casefold() == sign for i in _items) > 1
+
+
+def prompt_amount(amount: float, code: Optional[str]) -> str:
+    """An amount as the AI is shown it, and asked to write it: Ks30,000, with the code (`$5.00 (USD)`) only when the
+    sign alone doesn't say the currency. A code beside a sign that says it already was copied into the answers."""
+    return format_amount(amount, code, with_code=sign_is_shared(code))
+
+
 def alias_map() -> Dict[str, str]:
     """Every alias and every code, lowercase, mapped to its code. Switched-off currencies are included."""
     out: Dict[str, str] = {}
@@ -185,8 +198,17 @@ def signs_and_codes_text() -> str:
 
 
 def examples(amount: float = 30000) -> List[str]:
-    """For prompts: one amount in each currency with its code, in the one format: ['Ks30,000 (MMK)', '$30,000.00 (USD)', ...]."""
-    return [format_amount(amount, i.code, with_code=True) for i in _items]
+    """For prompts: one amount in each currency as the AI writes it (prompt_amount): ['Ks30,000', '$30,000.00', ...]."""
+    return [prompt_amount(amount, i.code) for i in _items]
+
+
+def code_rule_text() -> str:
+    """For prompts: when an amount carries its currency's code after it (the same rule as prompt_amount)."""
+    shared = [display_code(i.code) for i in _items if sign_is_shared(i.code)]
+    if not shared:
+        return "The sign says the currency: never write the currency code after an amount"
+    return (f"Write the currency code after an amount only for {', '.join(shared)} (their signs are shared); for every "
+            f"other currency the sign says it: no code")
 
 
 def no_decimals_text() -> str:
