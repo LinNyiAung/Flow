@@ -11,6 +11,7 @@ import 'package:frontend/providers/chat_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/screens/ai/ai_chat_screen.dart';
 import 'package:frontend/services/localization_service.dart';
+import 'package:frontend/utils/safe_markdown.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -117,6 +118,62 @@ void main() {
     await _openChat(tester, firstReply: '1. Food\n• Rice\n2. Bus\n  • Yangon\n3. Rent');
     final texts = _visibleTexts(tester);
     expect(texts, containsAll(['1.', '2.', '3.', 'Food', 'Rice', 'Bus', 'Yangon', 'Rent']));
+  });
+
+  const details = '1. **Food**\nYou spent Ks5\n2. **Bus**\nYou spent Ks3\n3. **Rent**\nKs9';
+  const notes = '1. Food\n• Rice\n• Oil\nSmall note\n2. Bus\n• Yangon';
+  const detailsMy = '1. **အစားအသောက်**\nKs5 သုံးခဲ့တယ်\n2. **ဘတ်စ်ကား**\nKs3 သုံးခဲ့တယ်\n3. **အိမ်လခ**\n၉ ကျပ်';
+  const notesMy = '1. အစားအသောက်\n• ဆန်\n• ဆီ\nမှတ်ချက်\n2. ဘတ်စ်ကား\n• ရန်ကုန်';
+
+  testWidgets('a detail line under a numbered one stays with it', (tester) async {
+    await _openChat(tester, firstReply: details);
+    expect(_visibleTexts(tester),
+        containsAll(['1.', 'Food\nYou spent Ks5', '2.', 'Bus\nYou spent Ks3', '3.', 'Rent\nKs9']));
+  });
+
+  testWidgets('the same in Myanmar', (tester) async {
+    await _openChat(tester, firstReply: detailsMy);
+    expect(_visibleTexts(tester),
+        containsAll(['1.', 'အစားအသောက်\nKs5 သုံးခဲ့တယ်', '2.', 'ဘတ်စ်ကား\nKs3 သုံးခဲ့တယ်', '3.', 'အိမ်လခ\n၉ ကျပ်']));
+  });
+
+  testWidgets('a note after the bullets of a number: the next number is an item again', (tester) async {
+    await _openChat(tester, firstReply: notes);
+    expect(_visibleTexts(tester), containsAll(['1.', 'Food', 'Rice', 'Oil', 'Small note', '2.', 'Bus', 'Yangon']));
+    await tester.pumpWidget(const SizedBox());
+    await _openChat(tester, firstReply: notesMy);
+    expect(_visibleTexts(tester),
+        containsAll(['1.', 'အစားအသောက်', 'ဆန်', 'ဆီ', 'မှတ်ချက်', '2.', 'ဘတ်စ်ကား', 'ရန်ကုန်']));
+  });
+
+  testWidgets('a year at the start of a line makes no list', (tester) async {
+    await _openChat(tester, firstReply: 'It began in\n2026. A good year.');
+    expect(_visibleTexts(tester), contains('It began in\n2026. A good year.'));
+  });
+
+  testWidgets('no text is lost or moved at any step of the streaming', (tester) async {
+    String bare(String text) => text.replaceAll(RegExp(r'[\s*•–-]'), '');
+    for (final answer in [
+      details, notes, detailsMy, notesMy,
+      'It began in\n2026. A good year.', '1. It began in\n2026. A good year.\n2. Bus',
+      'Net:\n– Rice\n– 3 trips by bus\n– US\$5,000\nDone.',
+    ]) {
+      for (var i = 1; i <= answer.length; i++) {
+        final sofar = answer.substring(0, i);
+        await tester.pumpWidget(MaterialApp(
+          home: SingleChildScrollView(
+            child: MarkdownBody(data: readableMarkdown(sofar, streaming: true), softLineBreak: true),
+          ),
+        ));
+        final shown = bare(tester.widgetList<RichText>(find.byType(RichText)).map((t) => t.text.toPlainText()).join());
+        // All of it, but for a last line that waits (a sign, a dash with a currency).
+        final lines = sofar.split('\n');
+        final waits = RegExp(r'^(\d{1,3}\.?|\S)?\s*$|^–\s+(\d{1,3}|[A-Z]{1,3}\$?)?\s*$').hasMatch(lines.last);
+        final all = bare(sofar), before = bare(lines.sublist(0, lines.length - 1).join());
+        expect(shown, waits ? anyOf(all, before) : all, reason: sofar);
+      }
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('a "•" list keeps its form at every step of the streaming', (tester) async {
