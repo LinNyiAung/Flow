@@ -499,7 +499,11 @@ def section_budget_ideas():
             ("a bill 24 days apart (never more than one a month)", [(d, 300000), (d + timedelta(days=24), 300000)], 25 / 30,
              300000),
             ("a bill every 45 days", [(d, 300000), (d + timedelta(days=45), 300000)], 46 / 30, 200000),
-            ("two days 19 days apart: no bill", [(d, 30000), (d + timedelta(days=19), 30000)], 20 / 30, 90000),
+            ("a rent in two parts 4 days apart, in 27 days", [(d, 200000), (d + timedelta(days=4), 100000)], 27 / 30, 300000),
+            ("two days 19 days apart, in 20 days", [(d, 30000), (d + timedelta(days=19), 30000)], 20 / 30, 60000),
+            ("two days 4 days apart, in 60 days", [(d, 200000), (d + timedelta(days=4), 100000)], 2, 150000),
+            ("three days, in 20 days (everyday spending)", [(d + timedelta(days=n), 20000) for n in (0, 9, 19)], 20 / 30,
+             90000),
             ("one short gap: no bill", [(d, 10000), (d + timedelta(days=30), 10000), (d + timedelta(days=33), 10000)],
              34 / 30, 30000 / (34 / 30)),
             ("nothing", [], 1, 0)):
@@ -607,6 +611,16 @@ def section_budget_ideas():
                      note="keep the house at 123456")
         check(_amounts(s) == {(HOUSING, None): 123456} and s.reasoning == "As you asked, Ks123,456.",
               "budget ideas: an amount in the person's own note is kept", (_amounts(s), getattr(s, "reasoning", s)))
+
+        # ---- a rent and a salary that each came in two parts
+        parts = _person(c, made, "Parts")
+        for ago, amount in ((26, 200000), (22, 100000)):
+            _entry(c, parts, now - timedelta(days=ago), amount, main=HOUSING, sub=RENT)
+        for ago, amount in ((25, 500000), (20, 400000)):
+            _entry(c, parts, now - timedelta(days=ago), amount, type_="inflow", main="Employment Income", sub="Salary")
+        a = _spending_analysis(parts["book"])
+        got = _main_stats(a, HOUSING).get("monthly_average"), a.get("income", {}).get("monthly_average")
+        check(got == (300000, 900000), "budget ideas: a rent or a salary paid in two parts isn't stretched either", got)
 
         # ---- few entries
         q = _person(c, made, "Fewer")

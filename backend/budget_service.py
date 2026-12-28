@@ -70,8 +70,8 @@ _DEFAULT_MONTHLY_BUDGETS = {
 def monthly_average(entries: List[Tuple[date, float]], covered_months: float) -> float:
     """What one sub-category costs (or brings in) a month, from its entries as (day, amount):
 
-    - entries on one day only: their total over the months covered, never less than one month (a rent paid once in a
-      book of 27 days is that rent, not a ninth more);
+    - entries on one day, or on two days less than BILL_GAP_DAYS apart (one bill in two parts): their total over the
+      months covered, never less than one month (a rent paid once in a book of 27 days is that rent, not a ninth more);
     - on two or more days, each at least BILL_GAP_DAYS after the one before (a bill): the mean amount of such a day,
       less when the days are more than a month apart;
     - otherwise the total over the months covered."""
@@ -79,12 +79,10 @@ def monthly_average(entries: List[Tuple[date, float]], covered_months: float) ->
         return 0.0
     total = sum(amount for _, amount in entries)
     days = sorted({day for day, _ in entries})
-    if len(days) == 1:
-        return total / max(1, covered_months)
     gaps = [(later - earlier).days for earlier, later in zip(days, days[1:])]
-    if min(gaps) >= BILL_GAP_DAYS:
+    if gaps and min(gaps) >= BILL_GAP_DAYS:
         return total / len(days) * min(1, 30 / (sum(gaps) / len(gaps)))
-    return total / covered_months
+    return total / (max(1, covered_months) if len(days) <= 2 else covered_months)
 
 
 def period_months(days_in_period: int) -> float:
