@@ -250,7 +250,7 @@ async def translate_custom_insight(report_id: str, book: Book = Depends(get_book
     reservation = await quota.reserve(current_user, "insight_translation")
     try:
         content_mm = await translate_insight_to_myanmar(row["content"], user_id=current_user["_id"],
-                                                        is_placeholder=False)
+                                                        is_placeholder=False, names_from=book_id)
         wrote = await ci.set_translation(report_id, content_mm)
         row = await ci.get(report_id, book_id)
     except InsightAIError as e:

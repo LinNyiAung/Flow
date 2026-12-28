@@ -170,6 +170,11 @@ async def get_budget(budget_id: str, book_id: str, *, tz: Optional[tzinfo] = Non
     return docs[0] if docs else None
 
 
+async def budget_names(book_id: str) -> List[str]:
+    """The different names of the book's budgets."""
+    return [r["name"] for r in await fetch_all(select(b.c.name).where(b.c.book_id == book_id).distinct())]
+
+
 async def budget_currency(budget_id: str) -> Optional[str]:
     return await fetch_value(select(b.c.currency).where(b.c.id == budget_id))
 

@@ -858,6 +858,7 @@ async def _ensure_myanmar_translation(insight: dict, user: dict, *, counted: boo
             book_id=cost_book_id,
             # None (legacy docs without the flag) falls back to text detection
             is_placeholder=insight.get("is_placeholder"),
+            names_from=insight.get("book_id"),
         )
         await insights_db.set_translation(insight["_id"], myanmar_content)
     except BaseException:
