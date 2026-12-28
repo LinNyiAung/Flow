@@ -514,6 +514,9 @@ def section_budget_ideas():
             ("three payments, in 20 days (everyday spending)", 20, [(0, 20000), (9, 20000), (19, 20000)], 90000),
             ("groceries every second day of 27 days", 27, [(n, 9000) for n in range(0, 27, 2)], 140000),
             ("three payments with one short gap: no bill", 38, [(0, 10000), (30, 10000), (37, 10000)], 30000 / (38 / 30)),
+            ("daily groceries in a book of 4 days", 4, [(n, 8000) for n in range(4)], 32000 / (14 / 30)),
+            ("daily groceries in a book of 8 days", 8, [(n, 8000) for n in range(8)], 64000 / (14 / 30)),
+            ("a bill twice, each time on two days", 32, [(0, 200000), (1, 100000), (30, 200000), (31, 100000)], 300000),
             ("nothing", 30, [], 0)):
         got = bs.monthly_average([(d + timedelta(days=n), amount) for n, amount in paid], d,
                                  d + timedelta(days=covered - 1), max(covered, bs.MIN_COVERED_DAYS) / 30)

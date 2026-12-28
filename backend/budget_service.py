@@ -55,6 +55,9 @@ ONE_PAYMENT_DAYS = 3
 # Payments at least this far apart are a bill (or a salary): paid about once a month, whatever the days covered.
 BILL_GAP_DAYS = 20
 
+# Entries on this many different days are everyday spending, however close the days are, unless they are a bill.
+EVERYDAY_DAYS = 4
+
 # A payment made only once, with at most this many covered days before it and after it, may well be a monthly one: no
 # month without it has been seen.
 ONCE_A_MONTH_DAYS = 35
@@ -91,6 +94,8 @@ def monthly_average(entries: List[Tuple[date, float]], first_day: date, today: d
     """What one sub-category costs (or brings in) a month, from its entries as (day, amount) in the days covered
     (`first_day` to `today`, `covered_months` long). Its days are first joined into payments (_payments):
 
+    - entries on EVERYDAY_DAYS days or more that are no bill (see below): the total over the months covered (daily
+      groceries in a book of a week are no single payment);
     - one payment: its total is a month's (a rent paid once in a book of 27 or 45 days is that rent), unless more than
       ONCE_A_MONTH_DAYS covered days lie before or after it: then the total over the months covered;
     - each payment at least BILL_GAP_DAYS after the one before (a bill): their mean, less when they are more than a
@@ -100,15 +105,17 @@ def monthly_average(entries: List[Tuple[date, float]], first_day: date, today: d
     if not entries:
         return 0.0
     total = sum(amount for _, amount in entries)
-    payments = _payments({day for day, _ in entries})
-    if len(payments) == 1:
+    days = {day for day, _ in entries}
+    payments = _payments(days)
+    everyday = len(days) >= EVERYDAY_DAYS
+    if len(payments) == 1 and not everyday:
         start, end = payments[0]
         once_a_month = max((start - first_day).days, (today - end).days) <= ONCE_A_MONTH_DAYS
         return total if once_a_month else total / max(1, covered_months)
     gaps = [(later[0] - earlier[0]).days for earlier, later in zip(payments, payments[1:])]
-    if min(gaps) >= BILL_GAP_DAYS:
+    if gaps and min(gaps) >= BILL_GAP_DAYS:
         return total / len(payments) * min(1, 30 / (sum(gaps) / len(gaps)))
-    return total / (max(1, covered_months) if len(payments) == 2 else covered_months)
+    return total / (max(1, covered_months) if len(payments) == 2 and not everyday else covered_months)
 
 
 def period_months(days_in_period: int) -> float:
@@ -456,9 +463,9 @@ def _unknown_figures(reasoning: str, lines: List[CategoryBudget], context: Dict,
     """The amounts quoted in a budget suggestion's reasoning that are neither in the data the model was given, nor
     one of its lines, nor their sum (or the total the app shows), nor 80% of the income (the prompt's savings rule). An
     amount of the person's note (context["note"]) may be their monthly income: it, its 80% and both for the asked period
-    are known too. Myanmar digits are read too; small numbers (percentages, days) and the years around this one are skipped. A figure
-    matches within 1% (the model rounds). The live test of 2026-11-25 found "The total budget is 100,512 MMK" for lines
-    adding up to 86,512."""
+    are known too. Myanmar digits are read too; small numbers (percentages, days) and the years around this one are
+    skipped. A figure matches within 1% (the model rounds). The live test of 2026-11-25 found "The total budget is
+    100,512 MMK" for lines adding up to 86,512."""
     amounts = [float(x.allocated_amount) for x in lines]
     known = _numbers_in(context) + amounts + [
         sum(amounts), calculate_total_budget_excluding_subcategories([x.model_dump() for x in lines])]
