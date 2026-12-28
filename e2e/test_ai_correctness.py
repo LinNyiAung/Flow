@@ -618,7 +618,8 @@ def section_budget_ideas():
               "budget ideas: nothing at all to go on: the defaults, no AI call", (got, len(sent)))
         guess = {"categories": [_line(HOUSING, 199900, RENT), _line(FOOD, 100000)],
                  "reasoning": "A first guess: rent 199900 of your Ks500,000."}
-        s, sent = _idea(q["book"], guess, note="My pay is 5 lakh")
+        s, sent = _idea(q["book"], {**guess, "categories": [_line(HOUSING, 199900), _line(FOOD, 100000)]},
+                        note="My pay is 5 lakh")
         check(sent and "LITTLE DATA" in sent[0][0] and "first guess" in sent[0][0] and "My pay is 5 lakh" in sent[0][1]
               and _data(sent).get("starting_amounts", {}).get(FOOD) == 600000 and s.used_ai is True
               and s.data_confidence == 0.3 and len(s.warnings) == 2,
