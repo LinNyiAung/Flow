@@ -283,7 +283,8 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
               children: [
                 Expanded(child: Text(name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
                 const SizedBox(width: 8),
-                Text(formatMoney(row.amount, data.currency), style: AppTheme.money(14, weight: FontWeight.w700)),
+                Text(formatMoney(row.amount, data.currency),
+                    style: AppTheme.money(14, weight: FontWeight.w700, color: scheme.onSurface)),
               ],
             ),
             const SizedBox(height: 6),
