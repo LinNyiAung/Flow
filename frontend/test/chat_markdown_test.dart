@@ -96,6 +96,50 @@ void main() {
     expect(bold.first.style?.fontWeight, FontWeight.w800);
   });
 
+  testWidgets('"•" lines are a list, each on its own row, and a line break stays one', (tester) async {
+    await _openChat(
+      tester,
+      firstReply: 'Your spending:\n• **Food**: Ks120,000\n  • Rice\n• Transport\nTotal: Ks150,000\nThat is less than before.',
+    );
+
+    final texts = _visibleTexts(tester);
+    for (final line in ['Food: Ks120,000', 'Rice', 'Transport', 'Your spending:']) {
+      expect(texts, contains(line), reason: '$texts');
+    }
+    expect(texts, contains('Total: Ks150,000\nThat is less than before.'));
+    double left(String text) => tester.getTopLeft(find.text(text, findRichText: true).first).dx;
+    expect(left('Transport'), greaterThan(left('Your spending:')));
+    expect(left('Rice'), greaterThan(left('Transport')));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('"•" lines under numbered ones leave the numbers right', (tester) async {
+    await _openChat(tester, firstReply: '1. Food\n• Rice\n2. Bus\n  • Yangon\n3. Rent');
+    final texts = _visibleTexts(tester);
+    expect(texts, containsAll(['1.', '2.', '3.', 'Food', 'Rice', 'Bus', 'Yangon', 'Rent']));
+  });
+
+  testWidgets('a "•" list keeps its form at every step of the streaming', (tester) async {
+    final controller = StreamController<String>();
+    await _openChat(tester, firstReply: 'Hi.', later: () => controller.stream);
+    await tester.enterText(find.byType(TextField), 'list my top spending');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    const answer = 'Here:\n• Rice\n• Oil\nDone.';
+    for (var i = 0; i < answer.length; i++) {
+      controller.add(answer[i]);
+      await tester.pump(const Duration(milliseconds: 20));
+      final texts = _visibleTexts(tester);
+      // A sign that has no text yet is not shown, and never makes a heading of the line above it.
+      expect(texts.where((t) => t.contains('\n')), isEmpty, reason: 'after "${answer.substring(0, i + 1)}": $texts');
+      if (i > 5) expect(texts, contains('Here:'));
+    }
+    await controller.close();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_visibleTexts(tester), containsAll(['Here:', 'Rice', 'Oil', 'Done.']));
+  });
+
   testWidgets("a user's message with ** stays literal", (tester) async {
     await _openChat(tester, firstQuestion: 'is **this** bold?', firstReply: 'No.');
 

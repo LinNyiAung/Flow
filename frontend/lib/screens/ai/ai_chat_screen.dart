@@ -603,7 +603,10 @@ class _AiChatScreenState extends State<AiChatScreen>
   Widget _buildMessageBubble(ChatMessage message, {bool isStreamingMessage = false}) {
     final scheme = Theme.of(context).colorScheme;
     final isUser = message.role == MessageRole.user;
-    final showBusy = isStreamingMessage && message.content.isEmpty;
+    // The answer as it is drawn; while only its first sign ("•", "#") is there,
+    // there is nothing to read yet.
+    final text = isUser ? message.content : readableMarkdown(message.content, streaming: isStreamingMessage);
+    final showBusy = isStreamingMessage && text.trim().isEmpty;
 
     // Ko Toe Pwar's face sits beside each of his replies, level with the
     // bubble's bottom (its small-radius corner); the user's bubbles stand
@@ -643,7 +646,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Flexible(
-                              child: _messageText(message.content, isUser: isUser),
+                              child: _messageText(text, isUser: isUser),
                             ),
                             if (isStreamingMessage) ...[
                               const SizedBox(width: 3),
@@ -675,6 +678,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   /// anything bigger (a table, code, HTML, an image) falls back to plain text,
   /// the same safe setup as the insight reports. Partially streamed text
   /// renders the same way; an unclosed `**` simply shows until it closes.
+  /// An assistant's [content] has been through [readableMarkdown].
   Widget _messageText(String content, {required bool isUser}) {
     final scheme = Theme.of(context).colorScheme;
     final style = TextStyle(
@@ -689,6 +693,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     }
     return MarkdownBody(
       data: content,
+      softLineBreak: true,
       styleSheet: insightMarkdownStyle(scheme.onSurface, scheme.onSurface).copyWith(
         blockSpacing: 8,
         p: style,

@@ -958,6 +958,15 @@ void main() {
     });
   });
 
+  testWidgets('a custom report: "•" lines are a list and a line break stays one', (tester) async {
+    final fake = FakeCustomInsightClient()
+      ..detail = _report(_json(content: 'Your spending:\n• Food\n• Transport\nTotal: Ks5\nLess than before.', figures: false));
+    await _pump(tester, const CustomInsightReportScreen(reportId: 'r1'), fake: fake);
+    for (final line in ['Your spending:', 'Food', 'Transport', 'Total: Ks5\nLess than before.']) {
+      expect(find.text(line, findRichText: true), findsWidgets, reason: line);
+    }
+  });
+
   group('Insights screen', () {
     InsightProvider recordingInsights(List<String> types) => InsightProvider(
           fetcher: ({required String language, required String insightType}) async {
