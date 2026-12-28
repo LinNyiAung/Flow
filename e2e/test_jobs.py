@@ -143,6 +143,9 @@ async def main():
     PG.sql("DELETE FROM repeats WHERE id = ANY(%s)", [bad_id, good_id])
 
     # ---------------- goal target dates
+    # On a long run a tick of the stub server may have sent this goal's reminder before this test started (test_api makes
+    # it with this very target date), and a second one within 20 hours is held back: start from none.
+    PG.sql("DELETE FROM notifications WHERE type = 'goal_approaching_date' AND goal_id = %s", state["goal_id"])
     await G.update_one({"_id": state["goal_id"]}, {"$set": {"target_date": now + timedelta(days=7), "status": "active"}})
     n0 = await N.count_documents({"user_id": A})
     exc, out, na = await run_job("targets", stubenv.run_local_job, "goal_deadline_reminders", A)
