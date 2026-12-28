@@ -59,9 +59,33 @@ void main() {
         ['📊 အကျဉ်းချုပ် | **MMK**/- Ks5', '💰 အသုံးစရိတ် | - Ks3']);
   });
 
-  test('a title with nothing of its own is kept above what follows, not at the very end', () {
-    expect(_cards('**Weekly report**\n\n**Summary**\nText\n\n**Next**'), ['Weekly report | ', 'Summary | Text']);
-    expect(_cards('## Goals\n---\n## Wins\nText'), ['Goals | ', 'Wins | Text']);
+  test('a title with nothing of its own is kept, but for a last heading that nothing follows', () {
+    expect(_cards('**Weekly report**\n\n**Summary**\nText'), ['Weekly report | ', 'Summary | Text']);
+    expect(_cards('## Goals\n---\n## Wins\nText\n## Next'), ['Goals | ', 'Wins | Text']);
+  });
+
+  test('no text is lost: a bold closing line or a last smaller heading is shown', () {
+    expect(_cards('**Summary**\na\n**Spending**\nb\n\n**Keep it up!**'),
+        ['Summary | a', 'Spending | b', 'Keep it up! | ']);
+    expect(_cards('Well done.\n**Keep it up!**'), ['- | Well done.', 'Keep it up! | ']);
+    expect(_cards('**Summary**\na\n**Spending**\nb\n### See you next week'),
+        ['Summary | a', 'Spending | b', 'See you next week | ']);
+    expect(_cards('## A\na\n## B\nb\n### See you'), ['A | a', 'B | b/### See you']);
+    expect(_cards('**အကျဉ်းချုပ်**\na\n**ဆက်လုပ်ပါ။**'), ['အကျဉ်းချုပ် | a', 'ဆက်လုပ်ပါ။ | ']);
+  });
+
+  test('a colon outside the bold signs', () {
+    expect(_cards('**Summary**:\na\n**Spending** :\nb'), ['Summary | a', 'Spending | b']);
+    expect(_cards('**Summary**\n**MMK**:\na\n**USD**:\nb'), ['Summary | **MMK**:/a/**USD**:/b']);
+  });
+
+  test('a heading that only names a currency is never a card', () {
+    expect(_cards('## Summary\n### MMK\na\n### USD\nb'), ['Summary | ### MMK/a/### USD/b']);
+    expect(_cards('# Report\n## MMK\na\n## USD\nb\n### Food\nc\n### Bus\nd'),
+        ['- | # Report/## MMK/a/## USD/b', 'Food | c', 'Bus | d']);
+    expect(_cards('## Summary\na\n## MMK\nb\n## Spending\nc'), ['Summary | a/## MMK/b', 'Spending | c']);
+    expect(_cards('### MMK\na\n### USD\nb'), isEmpty);
+    expect(_cards('**Summary**\n### MMK\na\n**Spending**\n### ကျပ်\nb'), ['Summary | ### MMK/a', 'Spending | ### ကျပ်/b']);
   });
 
   test('a rule above the first title is no text; signs of a title are not shown', () {
@@ -75,7 +99,7 @@ void main() {
   });
 
   test('what only names a currency', () {
-    for (final text in ['MMK', 'mmk', 'Ks', 'MMK (Ks)', 'Ks (MMK):', 'USD', '\$', '฿ (THB)', '🇲🇲 MMK', 'MMK / USD', 'ကျပ်', 'မြန်မာကျပ် (MMK)', 'US Dollar', 'Myanmar Kyat (MMK)']) {
+    for (final text in ['MMK', 'mmk', 'Ks', 'MMK (Ks)', 'Ks (MMK):', 'USD', '\$', '฿ (THB)', '🇲🇲 MMK', 'MMK / USD', 'ကျပ်', 'မြန်မာကျပ် (MMK)', 'US Dollar', 'US Dollars', 'Kyats', 'Myanmar Kyat (MMK)']) {
       expect(isCurrencyOnly(text), isTrue, reason: text);
     }
     for (final text in ['', '📊', 'Summary', 'MMK summary', 'TIP', 'Myanmar', 'US', 'Ks5,000', 'MMK အကျဉ်းချုပ်']) {
