@@ -3,7 +3,8 @@
 Sections (named on the command line, all by default):
   hold -- a held (deleted) account is hidden everywhere: app sign-in, token, reset code, register, the admin lists,
     counts, CSV, bulk, stats, upgrade requests, broadcast reach and the jobs; its family stays; nothing of it is gone.
-    Also verify-otp, reset-password and resend-verification answer as for an unknown email (with positive controls).
+    Also verify-otp, reset-password, resend-verification and verify-email-code answer as for an unknown email (with
+    positive controls).
   restore -- a super admin's delete holds the account (reason, sessions ended, devices forgotten); Recently deleted;
     Restore (two at once: one wins); Remove for good now (typed email); a held owner's family passes to its admin at
     removal. Then the Task 1 review's gaps: a held member inherits a family only when nobody else can, is never
@@ -369,6 +370,16 @@ def section_hold():
         check(r_v.status_code == 200 and _mails_to(v["email"]) == v_mails + 1,
               "hold: (control) an unverified person not held gets the verification mail",
               f"{v_mails} -> {_mails_to(v['email'])}")
+        import test_api as tapi
+        code = tapi.current_verify_code(v["email"])
+        r_held = tapi.verify_with_code(u["email"], PW, (tapi.mailed_codes(u["email"], verify=True) or [""])[-1])
+        r_none = tapi.verify_with_code(ghost, PW, "123456")
+        attempts = db.sql("SELECT attempts FROM email_verifications WHERE user_id = %s", u["id"])[0]["attempts"]
+        check(r_held.status_code == r_none.status_code == 401 and r_held.json() == r_none.json() and attempts == 0,
+              "hold: held, the right verification code answers as for an unknown email and counts no attempt",
+              f"{r_held.status_code} / {r_none.status_code} attempts {attempts}")
+        r_v = tapi.verify_with_code(v["email"], PW, code)
+        check(r_v.status_code == 200, "hold: (control) an unverified person not held verifies with their code", r_v.status_code)
         db.sql("DELETE FROM users WHERE id = ANY(%s)", [u["id"], v["id"]])  # the totals below compare with before
 
         async def opt_in():

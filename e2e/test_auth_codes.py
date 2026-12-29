@@ -7,8 +7,12 @@ Print-only suite: every check prints [PASS] or [BUG]; the exit code is non-zero 
 Sections:
   schema -- the email_verifications and password_resets tables (columns, constraints, cascade) and the columns that
     moved off users and admins.
-  verification -- the link is stored hashed; wrong, right, expired, resent and double-clicked links answer as they
-    always did.
+  verification -- the links mailed before there were codes: nothing makes one any more; wrong, right, expired and
+    double-clicked links answer as they always did; a new code leaves a link alone, using either clears both.
+  codes -- the 6-digit code a new person confirms their email with: stored as an HMAC for 30 minutes; right, wrong,
+    spaced, expired, replaced and missing codes; the password, a suspended person, someone verified already; the
+    lockout after 5 wrong ones (also counted across a resend and at the same time); the same code twice at once; an
+    address that changed; only_if_needed.
   resets -- a person's password reset: the code (HMAC) and token (sha256) in password_resets, the attempt window, the
     lockout (8 wrong codes at once count 5), the single-use token (two at once), an unverified person's reset, and a
     person deleted mid-request (the upserts do nothing and the answers stay as they were).
@@ -16,6 +20,7 @@ Sections:
     (clears the codes, keeps the lockout), a correction for a person with no row.
   migration -- the a8c4e2f6d1b9 revision, downgrade and upgrade, with links, codes, tokens and lockouts issued before it
     (a real token verifies, no expiry gets 48 hours, a pending code verifies, a token resets, a lockout refuses).
+    Then the e4b9c2d7a6f1 revision (verification codes), down and up with rows of both kinds.
     Downgrades the SHARED e2e database, leaves it at head: run nothing else against the stub at the same time. Always
     runs last.
 
@@ -38,7 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_plans as t  # noqa: E402  (its alembic / connect helpers; it also runs stubenv)
 import test_family as tf  # noqa: E402  (_columns, _expect_cols, _violates, _backend_async, _registrar, BASE)
 import test_family_deletions as fd  # noqa: E402  (_race)
-import test_api as tapi  # noqa: E402  (latest_verify_token, latest_otp; its suite runs only under __main__)
+import test_api as tapi  # noqa: E402  (the readers of mailed codes, make_old_link; its suite runs only under __main__)
 import test_admin_accounts as taa  # noqa: E402  (_admin, _request, _reset, _admin_code, _wait_mails, _person)
 
 db = tf.db
@@ -46,6 +51,8 @@ failures = 0
 
 REVISION = "a8c4e2f6d1b9"
 BEFORE = "d4f8b2a6c9e1"
+CODES_REVISION = "e4b9c2d7a6f1"
+BEFORE_CODES = "d1f7b3e9a5c4"
 
 GENERIC_VERIFY_ERROR = "Invalid or expired verification link. Please request a new one."
 VERIFIED_OK = "Email verified successfully! Your account is now active."
@@ -57,6 +64,15 @@ RESET_OK = "Password reset successfully. You can now log in."
 OTP_URL = "/api/auth/forgot-password/request-otp"
 VERIFY_URL = "/api/auth/forgot-password/verify-otp"
 RESET_URL = "/api/auth/forgot-password/reset-password"
+CODE_URL = "/api/auth/verify-email-code"
+RESEND_URL = "/api/auth/resend-verification"
+GENERIC_RESEND = {"message": "If that email is registered and not yet verified, a new code has been sent."}
+CODE_ERRORS = {
+    "wrong_code": (400, "That code is not right."),
+    "code_expired": (400, "That code no longer works. Please ask for a new one."),
+    "code_locked": (429, "Too many wrong codes. Please try again in 30 minutes."),
+}
+PW = "secret123"
 
 
 def check(ok, name, detail=""):
@@ -75,35 +91,63 @@ def _row(user_id):
     return rows[0] if rows else None
 
 
-def _latest(email):
-    """tapi.latest_verify_token, tolerating an outbox that does not exist yet (a fresh database removes it)."""
-    for _ in range(40):
-        try:
-            return tapi.latest_verify_token(email)
-        except FileNotFoundError:
-            time.sleep(0.25)
-    return None
-
-
 def _register(c, name, tag, made):
-    """Register through the API (unverified) -> (id, email, link token from the outbox)."""
+    """Register through the API (unverified) -> (id, email, the code from the outbox)."""
     email = f"ac-{name}-{tag}@example.com"
-    r = c.post("/api/auth/register", json={"name": name, "email": email, "password": "secret123"})
+    r = c.post("/api/auth/register", json={"name": name, "email": email, "password": PW})
     uid = r.json()["user"]["id"] if r.status_code == 200 else None
     if uid:
         made.append(uid)
-    return uid, email, _latest(email)
+    return uid, email, tapi.current_verify_code(email) if uid else None
 
 
-def _next_token(email, old):
-    """The token of the verification mail sent to `email` after `old` (the mail is sent from a background task)."""
-    tok = old
-    for _ in range(40):
-        tok = _latest(email)
-        if tok != old:
-            return tok
-        time.sleep(0.25)
-    return tok
+def _register_link(c, name, tag, made):
+    """A person who registered before there were codes: unverified, a link out and no code -> (id, email, its token)."""
+    uid, email, _ = _register(c, name, tag, made)
+    if uid is None:
+        return None, email, None
+    db.sql("DELETE FROM email_verifications WHERE user_id = %s", uid)
+    return uid, email, tapi.make_old_link(email)
+
+
+def _code_in(c, email, code, pw=PW):
+    return c.post(CODE_URL, json={"email": email, "password": pw, "code": code})
+
+
+def _refused(r, code):
+    """Whether the answer is exactly the refusal `code`."""
+    status, message = CODE_ERRORS[code]
+    return r.status_code == status and r.json() == {"detail": {"code": code, "message": message}}
+
+
+def _said(r):
+    """The status and refusal code of an answer, for a failure's detail (never the token of a sign-in)."""
+    detail = r.json().get("detail") if r.status_code != 200 else None
+    return r.status_code, detail.get("code") if isinstance(detail, dict) else detail
+
+
+def _other(code):
+    return "000000" if code != "000000" else "111111"
+
+
+def _user(uid):
+    return db.sql("SELECT is_verified, verified_at, last_sign_in_at, email FROM users WHERE id = %s", uid)[0]
+
+
+def _resend_in_process(email, only_if_needed=False, again=True):
+    """auth_routes.resend_verification_email in this process (its own send limiter, forgotten first when `again`)
+    -> (the answer, the code of the mail it schedules or None)."""
+    async def go():
+        from fastapi import BackgroundTasks
+        import auth_routes
+        from models import ResendVerificationRequest
+        if again:
+            auth_routes._verification_email_limiter.forget(email)
+        tasks = BackgroundTasks()
+        answer = await auth_routes.resend_verification_email(
+            ResendVerificationRequest(email=email, only_if_needed=only_if_needed), tasks)
+        return answer, tasks.tasks[0].args[1] if tasks.tasks else None
+    return tf._backend_async(go)
 
 
 def _verify(c, email, token):
@@ -244,7 +288,14 @@ def _schema_verification():
     check(bool(cols), "schema: the email_verifications table exists")
     if not cols:
         return
-    tf._expect_cols("email_verifications", {"user_id": "NO", "token_hash": "NO", "expires_at": "NO", "created_at": "NO"})
+    tf._expect_cols("email_verifications", {
+        "user_id": "NO", "token_hash": "YES", "expires_at": "YES", "created_at": "NO", "code_hash": "YES",
+        "code_expires_at": "YES", "attempts": "NO", "attempts_since": "YES", "locked_until": "YES"})
+    check(len(cols) == 9, "schema: email_verifications has exactly 9 columns", sorted(cols))
+    check("0" in str(cols["attempts"]["column_default"]), "schema: the wrong tries default to 0", cols["attempts"])
+    want = {"ck_email_verifications_link", "ck_email_verifications_code"}
+    names = _constraint_names("email_verifications")
+    check(want <= names, "schema: email_verifications has both CHECKs", sorted(want - names))
     check(cols["created_at"]["column_default"] is not None, "schema: created_at has a default", cols["created_at"])
     ucols = tf._columns("users")
     check("verification_token" not in ucols and "verification_token_expires_at" not in ucols,
@@ -259,8 +310,16 @@ def _schema_verification():
         db.sql("INSERT INTO users (id, name, email, password) VALUES (%s, 'x', %s, 'x')", uid, f"ac-schema-{tag}@example.com")
         check(tf._violates(insert, "no-such-user", "h", datetime.now(UTC)) is not None,
               "schema: an unknown user_id is refused")
-        check(tf._violates(insert, uid, None, datetime.now(UTC)) is not None, "schema: a NULL token_hash is refused")
-        check(tf._violates(insert, uid, "h", None) is not None, "schema: a NULL expires_at is refused")
+        check(tf._violates(insert, uid, None, datetime.now(UTC)) is not None, "schema: a link's end without its hash is refused")
+        check(tf._violates(insert, uid, "h", None) is not None, "schema: a link's hash without its end is refused")
+        insert_code = "INSERT INTO email_verifications (user_id, code_hash, code_expires_at) VALUES (%s, %s, %s)"
+        check(tf._violates(insert_code, uid, None, datetime.now(UTC)) is not None, "schema: a code's end without its hash is refused")
+        check(tf._violates(insert_code, uid, "h", None) is not None, "schema: a code's hash without its end is refused")
+        check(tf._violates("INSERT INTO email_verifications (user_id, locked_until) VALUES (%s, now())", uid) is None,
+              "schema: a lockout with neither a link nor a code is accepted")
+        db.sql("DELETE FROM email_verifications WHERE user_id = %s", uid)
+        check(tf._violates(insert_code, uid, "h", datetime.now(UTC)) is None, "schema: a code with no link is accepted")
+        db.sql("DELETE FROM email_verifications WHERE user_id = %s", uid)
         check(tf._violates(insert, uid, "h1", datetime.now(UTC)) is None, "schema: a valid row is accepted")
         row = _row(uid)
         check(row is not None and row["created_at"] is not None, "schema: created_at defaults to now()")
@@ -277,27 +336,27 @@ def section_verification():
     tag = uuid.uuid4().hex[:6]
     made = []
     try:
-        # Register: the row holds the hash, the person's row holds nothing.
-        p, p_email, tok = _register(c, "p", tag, made)
-        check(bool(p and tok), "verification: P registers and the link is in the outbox", (p, tok))
-        if not (p and tok):
-            return
-        row = _row(p)
-        check(row is not None and row["token_hash"] == _sha(tok) and row["token_hash"] != tok,
-              "verification: the row's token_hash is the sha256 of the link token, not the token")
-        urow = db.sql("SELECT * FROM users WHERE id = %s", p)[0]
-        check(not any(tok in str(v) for v in urow.values()), "verification: the token is in no column of P's users row")
-        span = (row["expires_at"] - row["created_at"]).total_seconds() if row else None
-        check(span is not None and abs(span - 48 * 3600) <= 60, "verification: the link lasts 48 hours", span)
+        # Nothing makes links any more.
+        n, n_email, code = _register(c, "n", tag, made)
+        row = _row(n) or {}
+        check(code is not None and "token_hash" in row and row["token_hash"] is None and row["expires_at"] is None,
+              "verification: registering makes a code and no link")
+        r = _verify(c, n_email, "wrong")
+        check(r.status_code == 400 and r.json().get("detail") == GENERIC_VERIFY_ERROR and _user(n)["is_verified"] is False,
+              "verification: a made-up link for someone who only has a code gives the generic 400", r.status_code)
 
         # Wrong and right tokens.
+        p, p_email, tok = _register_link(c, "p", tag, made)
+        check(bool(p and tok), "verification: P registers and has an old link", bool(p and tok))
+        if not (p and tok):
+            return
         r = _verify(c, p_email, "wrong")
         check(r.status_code == 400 and r.json().get("detail") == GENERIC_VERIFY_ERROR,
               "verification: a wrong token gives 400 with the generic message", f"{r.status_code} {r.text[:200]}")
         r = _verify(c, p_email, tok)
         check(r.status_code == 200 and r.json() == {"message": VERIFIED_OK}, "verification: the right token verifies",
               f"{r.status_code} {r.text[:200]}")
-        urow = db.sql("SELECT is_verified, verified_at FROM users WHERE id = %s", p)[0]
+        urow = _user(p)
         check(_row(p) is None and urow["is_verified"] is True and urow["verified_at"] is not None
               and abs((datetime.now(UTC) - urow["verified_at"]).total_seconds()) < 10,
               "verification: the row is gone, P is verified, verified_at is now", urow)
@@ -306,44 +365,327 @@ def section_verification():
               f"{r.status_code} {r.text[:200]}")
 
         # Expired link.
-        q, q_email, qtok = _register(c, "q", tag, made)
+        q, q_email, qtok = _register_link(c, "q", tag, made)
         db.sql("UPDATE email_verifications SET expires_at = now() - interval '1 minute' WHERE user_id = %s", q)
         r = _verify(c, q_email, qtok)
-        still = db.sql("SELECT is_verified FROM users WHERE id = %s", q)[0]["is_verified"]
-        check(r.status_code == 400 and r.json().get("detail") == GENERIC_VERIFY_ERROR and still is False and _row(q) is not None,
+        check(r.status_code == 400 and r.json().get("detail") == GENERIC_VERIFY_ERROR and _user(q)["is_verified"] is False
+              and _row(q) is not None,
               "verification: an expired link gives 400, Q stays unverified, the row stays", f"{r.status_code} {r.text[:200]}")
 
-        # Resend.
-        r = c.post("/api/auth/resend-verification", json={"email": q_email})
-        generic = "If that email is registered and not yet verified, a new verification link has been sent."
-        check(r.status_code == 200 and r.json() == {"message": generic}, "verification: the resend gives the generic 200",
+        # A new code leaves the link alone; using the link clears the code.
+        s, s_email, stok = _register_link(c, "s", tag, made)
+        before = _row(s)
+        r = c.post(RESEND_URL, json={"email": s_email})
+        code, after = tapi.current_verify_code(s_email), _row(s)
+        check(r.status_code == 200 and r.json() == GENERIC_RESEND, "verification: the resend gives the generic 200",
               f"{r.status_code} {r.text[:200]}")
-        tok2 = _next_token(q_email, qtok)
-        check(tok2 != qtok and _row(q) is not None and _row(q)["token_hash"] == _sha(tok2),
-              "verification: the resend's new token replaces the old hash")
-        r = _verify(c, q_email, qtok)
-        check(r.status_code == 400 and r.json().get("detail") == GENERIC_VERIFY_ERROR, "verification: the old token gives 400",
+        check(code is not None and after["code_hash"] is not None and after["attempts_since"] is not None
+              and (after["token_hash"], after["expires_at"]) == (before["token_hash"], before["expires_at"]),
+              "verification: the resend makes a code and leaves the old link as it was")
+        r = _verify(c, s_email, stok)
+        check(r.status_code == 200 and r.json() == {"message": VERIFIED_OK} and _user(s)["is_verified"] is True and _row(s) is None,
+              "verification: the old link still verifies after a new code was made, and clears the code",
               f"{r.status_code} {r.text[:200]}")
-        r = _verify(c, q_email, tok2)
-        check(r.status_code == 200 and r.json() == {"message": VERIFIED_OK}, "verification: the new token verifies",
+
+        # The other way round: the code clears the link.
+        u, u_email, utok = _register_link(c, "u", tag, made)
+        c.post(RESEND_URL, json={"email": u_email})
+        r = _code_in(c, u_email, tapi.current_verify_code(u_email) or "")
+        check(r.status_code == 200 and _row(u) is None, "verification: the code verifies and clears the old link", _said(r))
+        r = _verify(c, u_email, utok)
+        check(r.status_code == 200 and r.json() == {"message": ALREADY}, "verification: that link then says already verified",
               f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/auth/resend-verification", json={"email": p_email})
-        check(r.status_code == 200 and r.json() == {"message": generic} and _row(p) is None,
+
+        r = c.post(RESEND_URL, json={"email": p_email})
+        check(r.status_code == 200 and r.json() == GENERIC_RESEND and _row(p) is None,
               "verification: a resend for a verified person makes no row", f"{r.status_code} {r.text[:200]}")
-        r = c.post("/api/auth/resend-verification", json={"email": f"ac-nobody-{tag}@example.com"})
-        check(r.status_code == 200 and r.json() == {"message": generic}, "verification: a resend for an unknown address gives the generic 200",
+        r = c.post(RESEND_URL, json={"email": f"ac-nobody-{tag}@example.com"})
+        check(r.status_code == 200 and r.json() == GENERIC_RESEND, "verification: a resend for an unknown address gives the generic 200",
               f"{r.status_code} {r.text[:200]}")
 
         # One link clicked twice at once.
-        rr, r_email, rtok = _register(c, "r", tag, made)
+        rr, r_email, rtok = _register_link(c, "r", tag, made)
         path = f"/api/auth/verify-email?email={quote(r_email)}&token={quote(rtok)}"
         a, b = fd._race(("GET", path, {}), ("GET", path, {}))
-        verified = db.sql("SELECT is_verified FROM users WHERE id = %s", rr)[0]["is_verified"]
-        check(a.status_code == 200 and b.status_code == 200 and verified is True and _row(rr) is None,
+        check(a.status_code == 200 and b.status_code == 200 and _user(rr)["is_verified"] is True and _row(rr) is None,
               "verification: one link clicked twice at once answers 200 twice, verifies, leaves no row",
               (a.status_code, a.text[:100], b.status_code, b.text[:100]))
     finally:
         tf._cleanup_people(made)
+
+
+def _signed_in(c, r, email):
+    """Whether the answer is a sign-in as `email`, verified, whose token works."""
+    if r.status_code != 200:
+        return False
+    body = r.json()
+    me = c.get("/api/auth/me", headers={"Authorization": f"Bearer {body.get('access_token')}"})
+    return (set(body) == {"access_token", "token_type", "user"} and body["user"]["email"] == email
+            and body["user"]["is_verified"] is True and me.status_code == 200 and me.json()["email"] == email)
+
+
+def section_codes():
+    c = httpx.Client(base_url=tf.BASE, timeout=60)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+    try:
+        # ---- what registering stores
+        p, p_email, code = _register(c, "cp", tag, made)
+        check(bool(p and code), "codes: P registers and the code is in the outbox", bool(p and code))
+        if not (p and code):
+            return
+        row = _row(p) or {}
+        check(row.get("code_hash") == tapi.verify_code_hash(p, p_email, code) and code not in str(row["code_hash"]),
+              "codes: the row holds the HMAC of the code, bound to the person and the address, not the code")
+        check(29 * 60 <= (_ahead(row.get("code_expires_at")) or 0) <= 30 * 60 + 1, "codes: the code lasts 30 minutes",
+              _ahead(row.get("code_expires_at")))
+        since = row.get("attempts_since")
+        check(row.get("attempts") == 0 and since is not None and abs(_ahead(since)) < 30 and row.get("locked_until") is None,
+              "codes: attempts 0, the window starts now, no lockout", {k: row.get(k) is None for k in row})
+
+        # ---- wrong password, wrong code, right code
+        r, none = _code_in(c, p_email, code, "not-the-password"), _code_in(c, f"ac-nobody-{tag}@example.com", code)
+        check(r.status_code == none.status_code == 401 and r.json() == none.json() and _row(p) == row,
+              "codes: the right code with a wrong password is 401, as for an unknown address, and uses up no try",
+              (r.status_code, none.status_code, (_row(p) or {}).get("attempts")))
+        r = _code_in(c, p_email, _other(code))
+        check(_refused(r, "wrong_code") and _row(p)["attempts"] == 1 and _user(p)["is_verified"] is False,
+              "codes: a wrong code is 400 wrong_code and counts one try", _said(r))
+        r = _code_in(c, p_email, "")
+        check(_refused(r, "wrong_code") and _user(p)["is_verified"] is False, "codes: an empty code is a wrong code", _said(r))
+        r = c.post("/api/auth/login", json={"email": p_email, "password": PW})
+        check(r.status_code == 403, "codes: signing in without the code is still 403", r.status_code)
+        r = _code_in(c, p_email.upper(), code)
+        urow = _user(p)
+        check(_signed_in(c, r, p_email), "codes: the right code verifies and signs in (the address in any case)", _said(r))
+        check(_row(p) is None and urow["is_verified"] is True
+              and all(urow[k] is not None and abs(_ahead(urow[k])) < 30 for k in ("verified_at", "last_sign_in_at")),
+              "codes: no row is left, and the times of the verification and the sign-in are now", urow)
+
+        # ---- someone verified already
+        r = _code_in(c, p_email, code)
+        r2 = _code_in(c, p_email, _other(code))
+        check(_signed_in(c, r, p_email) and _signed_in(c, r2, p_email) and _user(p)["verified_at"] == urow["verified_at"],
+              "codes: someone verified already is signed in, whatever the code", (_said(r), _said(r2)))
+        r = _code_in(c, p_email, code, "not-the-password")
+        check(r.status_code == 401, "codes: but not without their password", r.status_code)
+
+        # ---- spaces around it
+        s, s_email, code = _register(c, "cs", tag, made)
+        r = _code_in(c, s_email, f"  {code}\n")
+        check(_signed_in(c, r, s_email) and _row(s) is None, "codes: a code with spaces around it works", _said(r))
+
+        # ---- expired, and none out
+        e, e_email, code = _register(c, "ce", tag, made)
+        db.sql("UPDATE email_verifications SET code_expires_at = now() - interval '1 second' WHERE user_id = %s", e)
+        r = _code_in(c, e_email, code)
+        check(_refused(r, "code_expired") and _row(e)["attempts"] == 0 and _user(e)["is_verified"] is False,
+              "codes: an expired code is 400 code_expired, and verifies nobody", _said(r))
+        db.sql("DELETE FROM email_verifications WHERE user_id = %s", e)
+        r = _code_in(c, e_email, code)
+        check(_refused(r, "code_expired") and _user(e)["is_verified"] is False, "codes: with no code out it is code_expired too", _said(r))
+        tapi.make_old_link(e_email)
+        link_row = _row(e)
+        r = _code_in(c, e_email, code)
+        check(_refused(r, "code_expired") and _row(e) == link_row, "codes: also for someone with only an old link, which stays", _said(r))
+
+        # ---- suspended
+        x, x_email, code = _register(c, "cx", tag, made)
+        db.sql("UPDATE users SET suspended_at = now(), suspended_reason = 'e2e' WHERE id = %s", x)
+        before = _row(x)
+        r = _code_in(c, x_email, code)
+        check(_said(r) == (423, "account_suspended") and _row(x) == before and _user(x)["is_verified"] is False,
+              "codes: a suspended person gets 423 with the right code, and it uses up no try", _said(r))
+        db.sql("UPDATE users SET suspended_at = NULL, suspended_reason = NULL WHERE id = %s", x)
+        r = _code_in(c, x_email, code)
+        check(_signed_in(c, r, x_email), "codes: the same code works once the suspension is lifted", _said(r))
+
+        _codes_lockout(c, tag, made)
+        _codes_at_once(c, tag, made)
+        _codes_address(c, tag, made)
+        _codes_only_if_needed(c, tag, made)
+    finally:
+        tf._cleanup_people(made)
+
+
+def _codes_lockout(c, tag, made):
+    # ---- 5 wrong ones lock
+    q, q_email, code = _register(c, "cq", tag, made)
+    res = [_code_in(c, q_email, _other(code)) for _ in range(5)]
+    row = _row(q) or {}
+    lock_ahead = _ahead(row.get("locked_until"))
+    check(all(_refused(r, "wrong_code") for r in res[:4]) and _refused(res[4], "code_locked"),
+          "codes: 4 wrong codes are wrong_code, the 5th is 429 code_locked", [_said(r) for r in res])
+    check(row.get("attempts") == 5 and lock_ahead is not None and 29 * 60 <= lock_ahead <= 30 * 60 + 5
+          and row.get("code_hash") is None and row.get("code_expires_at") is None,
+          "codes: 5 tries counted, a 30-minute lockout, the code gone", (row.get("attempts"), lock_ahead))
+    r = _code_in(c, q_email, code)
+    check(_refused(r, "code_locked") and _user(q)["is_verified"] is False, "codes: the right code is then refused as locked", _said(r))
+    mails = len(tapi.mailed_codes(q_email, verify=True))
+    res = [c.post(RESEND_URL, json={"email": q_email, "only_if_needed": needed}) for needed in (True, False)]
+    time.sleep(1.5)
+    check(all(r.status_code == 200 and r.json() == GENERIC_RESEND for r in res)
+          and len(tapi.mailed_codes(q_email, verify=True)) == mails and _row(q) == row,
+          "codes: a resend during the lockout says the same, sends nothing and leaves the row", [r.status_code for r in res])
+    # Not the server's one-a-minute limit: in this process, with a budget of its own, nothing goes out either.
+    answer, sent = _resend_in_process(q_email)
+    check(answer == GENERIC_RESEND and sent is None and _row(q) == row, "codes: the lockout itself holds the resend back", sent is None)
+
+    db.sql("UPDATE email_verifications SET locked_until = locked_until - interval '31 minutes', "
+           "attempts_since = attempts_since - interval '31 minutes' WHERE user_id = %s", q)
+    r = _code_in(c, q_email, code)
+    check(_refused(r, "code_expired"), "codes: once the lockout has ended the old code is gone", _said(r))
+    _, new = _resend_in_process(q_email)
+    row = _row(q) or {}
+    check(new is not None and row.get("attempts") == 0 and row.get("locked_until") is None
+          and abs(_ahead(row.get("attempts_since")) or 99) < 30,
+          "codes: a resend then sends a new code and starts a new window", row.get("attempts"))
+    r = _code_in(c, q_email, new or "")
+    check(_signed_in(c, r, q_email) and _row(q) is None, "codes: that new code works", _said(r))
+
+    # ---- the wrong tries count across a resend, and a replaced code is a wrong one
+    w, w_email, code = _register(c, "cw", tag, made)
+    for _ in range(3):
+        _code_in(c, w_email, _other(code))
+    before = _row(w)
+    r = c.post(RESEND_URL, json={"email": w_email})
+    new, after = tapi.current_verify_code(w_email), _row(w)
+    check(r.status_code == 200 and new is not None and before["attempts"] == after["attempts"] == 3
+          and after["attempts_since"] == before["attempts_since"] and after["code_hash"] != before["code_hash"],
+          "codes: a resend replaces the code and keeps the count and the window", (before["attempts"], after["attempts"]))
+    r = _code_in(c, w_email, code if code != new else _other(new))
+    check(_refused(r, "wrong_code") and _row(w)["attempts"] == 4 and _user(w)["is_verified"] is False,
+          "codes: the replaced code is a wrong code", _said(r))
+    r = _code_in(c, w_email, _other(new))
+    check(_refused(r, "code_locked"), "codes: the 5th wrong try locks, with a new code in between", _said(r))
+    r = _code_in(c, w_email, new)
+    check(_refused(r, "code_locked") and _user(w)["is_verified"] is False, "codes: and the new code is refused as well", _said(r))
+
+    # ---- 4 wrong ones, then the right one; and a window that has passed
+    g, g_email, code = _register(c, "cg", tag, made)
+    for _ in range(4):
+        _code_in(c, g_email, _other(code))
+    r = _code_in(c, g_email, code)
+    check(_signed_in(c, r, g_email), "codes: the right code works on the 5th try", _said(r))
+    h, h_email, code = _register(c, "ch", tag, made)
+    for _ in range(4):
+        _code_in(c, h_email, _other(code))
+    db.sql("UPDATE email_verifications SET attempts_since = attempts_since - interval '31 minutes', "
+           "code_expires_at = code_expires_at - interval '31 minutes' WHERE user_id = %s", h)
+    _, new = _resend_in_process(h_email)
+    row = _row(h)
+    r = _code_in(c, h_email, _other(new or ""))
+    check(row["attempts"] == 0 and _refused(r, "wrong_code"),
+          "codes: a new code 30 minutes after the first one starts the count afresh", (row["attempts"], _said(r)))
+
+
+def _codes_at_once(c, tag, made):
+    # ---- 8 wrong ones at once count 5 and lock
+    q, q_email, code = _register(c, "cr", tag, made)
+    wrong = {"email": q_email, "password": PW, "code": _other(code)}
+    res = fd._race(*[("POST", CODE_URL, {}, wrong) for _ in range(8)])
+    row = _row(q) or {}
+    lock_ahead = _ahead(row.get("locked_until"))
+    # Those that find the count full before the lockout is written may hear code_expired instead of code_locked.
+    said = [_said(r) for r in res]
+    check(all(any(_refused(r, k) for k in CODE_ERRORS) for r in res) and said.count((400, "wrong_code")) == 4
+          and (429, "code_locked") in said, "codes: of 8 wrong codes at once 4 are wrong, the others find it locked", said)
+    check(row.get("attempts") == 5 and lock_ahead is not None and 29 * 60 <= lock_ahead <= 30 * 60 + 5
+          and row.get("code_hash") is None,
+          "codes: exactly 5 tries counted, a 30-minute lockout, the code gone", (row.get("attempts"), lock_ahead))
+    r = _code_in(c, q_email, code)
+    check(_refused(r, "code_locked") and _user(q)["is_verified"] is False, "codes: the right code afterwards is locked", _said(r))
+
+    # ---- the same right code twice at once
+    said, ok = [], True
+    for i in range(3):
+        t2, t_email, code = _register(c, f"ct{i}", tag, made)
+        right = {"email": t_email, "password": PW, "code": code}
+        a, b = fd._race(("POST", CODE_URL, {}, right), ("POST", CODE_URL, {}, right))
+        said += [_said(a), _said(b)]
+        ok = ok and _signed_in(c, a, t_email) and _signed_in(c, b, t_email) and _row(t2) is None and _user(t2)["is_verified"] is True
+    check(ok, "codes: the same right code twice at once signs both in, verifies, leaves no row (3 people)", said)
+
+
+def _codes_address(c, tag, made):
+    """A code proves the address it was mailed to, and nothing about another one."""
+    made_admins = []
+    try:
+        # ---- the super admin corrects an unverified person's address
+        sh, super_id, _ = taa._admin(c, "super_admin")
+        made_admins.append(super_id)
+        a, old, code = _register(c, "ca", tag, made)
+        new = f"ac-ca-new-{tag}@example.com"
+        r = c.put(f"/api/admin/users/{a}/email", headers=sh, json={"email": new})
+        check(r.status_code == 200 and _user(a)["email"] == new and _user(a)["is_verified"] is False,
+              "codes: the admin's correction leaves an unverified person unverified", r.status_code)
+        r_old, r_new = _code_in(c, old, code), _code_in(c, new, code)
+        check(r_old.status_code == 401, "codes: the old address no longer signs in with its code", _said(r_old))
+        check(r_new.status_code == 400 and _said(r_new)[1] in ("wrong_code", "code_expired") and _user(a)["is_verified"] is False,
+              "codes: the code mailed to the old address does not verify the new one", _said(r_new))
+        c.post(RESEND_URL, json={"email": new})
+        r = _code_in(c, new, tapi.current_verify_code(new) or "")
+        check(_signed_in(c, r, new), "codes: a code mailed to the new address does", _said(r))
+
+        # ---- the same however the address changes, also back again
+        b, b_email, code = _register(c, "cb", tag, made)
+        moved = f"ac-cb-new-{tag}@example.com"
+        db.sql("UPDATE users SET email = %s WHERE id = %s", moved, b)
+        r = _code_in(c, moved, code)
+        check(_refused(r, "wrong_code") and _user(b)["is_verified"] is False,
+              "codes: the stored code is bound to the address, not only to the person", _said(r))
+
+        # ---- the person cannot change it themselves: not before the code (no access yet), nor after (there is no such route)
+        d, d_email, code = _register(c, "cd", tag, made)
+        other = f"ac-cd-new-{tag}@example.com"
+        token = c.post("/api/auth/register", json={"name": "cd2", "email": f"ac-cd2-{tag}@example.com", "password": PW}).json()
+        made.append(token["user"]["id"])
+        r = c.put("/api/auth/profile", headers={"Authorization": f"Bearer {token['access_token']}"},
+                  json={"name": "cd2", "email": other})
+        check(r.status_code == 403 and _user(token["user"]["id"])["email"] == f"ac-cd2-{tag}@example.com",
+              "codes: an unverified person cannot change their profile, nor the address", r.status_code)
+        r = _code_in(c, d_email, code)
+        r = c.put("/api/auth/profile", headers={"Authorization": f"Bearer {r.json().get('access_token')}"},
+                  json={"name": "cd", "email": other})
+        check(r.status_code == 200 and _user(d)["email"] == d_email, "codes: a verified person's profile change leaves the address",
+              r.status_code)
+    finally:
+        taa._cleanup([], made_admins)
+
+
+def _codes_only_if_needed(c, tag, made):
+    def ask(email, **extra):
+        r = c.post(RESEND_URL, json={"email": email, **extra})
+        return r.status_code == 200 and r.json() == GENERIC_RESEND
+
+    # ---- a code that still works: nothing is sent, and the send budget (one a minute) is not touched
+    n, n_email, code = _register(c, "cn", tag, made)
+    before = _row(n)
+    same = [ask(n_email, only_if_needed=True) for _ in range(3)]
+    time.sleep(1.5)
+    check(all(same) and tapi.mailed_codes(n_email, verify=True) == [code] and _row(n) == before,
+          "codes: only_if_needed with a live code says the same, sends nothing and leaves the code", same)
+    said = ask(n_email)
+    new = tapi.current_verify_code(n_email)
+    check(said and _row(n)["code_hash"] != before["code_hash"] and len(tapi.mailed_codes(n_email, verify=True)) == 2,
+          "codes: and a plain resend right after it is sent (no send budget was used)", said)
+    said, held = ask(n_email), _row(n)
+    check(said and new is not None and held["code_hash"] == tapi.verify_code_hash(n, n_email, new),
+          "codes: a second plain resend within the minute says the same and changes nothing", said)
+
+    # ---- no code that works: one is sent
+    for name, sql in (("an expired code", "UPDATE email_verifications SET code_expires_at = now() - interval '1 second' WHERE user_id = %s"),
+                      ("no row", "DELETE FROM email_verifications WHERE user_id = %s")):
+        m, m_email, code = _register(c, "cm" + name[:2].strip(), tag, made)
+        db.sql(sql, m)
+        said = ask(m_email, only_if_needed=True)
+        new = tapi.current_verify_code(m_email)
+        r = _code_in(c, m_email, new or "")
+        check(said and new is not None and _signed_in(c, r, m_email), f"codes: only_if_needed with {name} sends a code that works", _said(r))
+    k, k_email, _ = _register_link(c, "ck", tag, made)
+    said = ask(k_email, only_if_needed=True)
+    r = _code_in(c, k_email, tapi.current_verify_code(k_email) or "")
+    check(said and _signed_in(c, r, k_email), "codes: only_if_needed for someone with only an old link sends a code that works", _said(r))
 
 
 def _issue_in_process(uid):
@@ -475,32 +817,35 @@ def section_resets():
 
         # ---- an unverified person's reset verifies them
         u, u_email, _ = _register(c, "u", tag, made)
-        had_link = _row(u) is not None
+        tapi.make_old_link(u_email)
+        had = _row(u) or {}
         r, code = _ask(c, u_email)
         r = _verify_otp(c, u_email, code)
         rt = r.json().get("reset_token") if r.status_code == 200 else None
         r = _reset_pw(c, u_email, rt)
         urow = db.sql("SELECT is_verified, verified_at FROM users WHERE id = %s", u)[0]
-        check(had_link and r.status_code == 200 and urow["is_verified"] is True and urow["verified_at"] is not None
+        check(had.get("code_hash") and had.get("token_hash") and r.status_code == 200 and urow["is_verified"] is True and urow["verified_at"] is not None
               and _row(u) is None and _prow(u) is None,
-              "resets: an unverified person's reset verifies them and leaves neither link nor reset row", r.status_code)
+              "resets: an unverified person's reset verifies them and leaves neither code, link nor reset row", r.status_code)
 
         _vanished(tag)
-        _hardening(tag, register("H")["id"], _register(c, "hv", tag, made))
+        _hardening(tag, register("H")["id"], _register_link(c, "hv", tag, made), _register(c, "hc", tag, made))
     finally:
         tf._cleanup_people(made)
 
 
-def _hardening(tag, uid, unverified):
+def _hardening(tag, uid, with_link, with_code):
     """Review-wave fixes, in-process: only a foreign-key error is swallowed; a lockout that lands after the read is not
-    cleared by a fresh code; a link replaced or used between the check and the use never answers "verified"."""
-    vid, v_email, v_tok = unverified
+    cleared by a fresh code; a link or code replaced or used between the check and the use never verifies."""
+    vid, v_email, v_tok = with_link
+    cid, c_email, c_code = with_code
 
     async def go():
         from fastapi import BackgroundTasks, HTTPException
         from sqlalchemy.exc import IntegrityError
         import admin_reset
         import auth_routes
+        from models import ResendVerificationRequest, VerifyEmailCodeRequest
         from sql import auth_codes as codes
         from sql import users as users_db
         out = {}
@@ -575,12 +920,12 @@ def _hardening(tag, uid, unverified):
         finally:
             db.sql("DELETE FROM admins WHERE id = %s", aid)
 
-        # verify_email: the link replaced between the check and the use, then verified by someone else
+        # verify_email: the link gone between the check and the use, then verified by someone else
         real_use = codes.use_verification
 
-        async def replaced(user_id, token_hash, now):
-            await codes.set_verification(user_id, auth_routes._hash_token("replacement"), soon)
-            return await real_use(user_id, token_hash, now)
+        async def replaced(user_id, now, **held):
+            db.sql("UPDATE email_verifications SET token_hash = %s WHERE user_id = %s", _sha("replacement"), user_id)
+            return await real_use(user_id, now, **held)
         codes.use_verification = replaced
         try:
             await auth_routes.verify_email(v_email, v_tok)
@@ -591,11 +936,11 @@ def _hardening(tag, uid, unverified):
             codes.use_verification = real_use
         out["still_unverified"] = (await users_db.get_user(vid)).get("is_verified") is not True
 
-        await codes.set_verification(vid, auth_routes._hash_token(v_tok), soon)  # put the original link back
+        db.sql("UPDATE email_verifications SET token_hash = %s WHERE user_id = %s", _sha(v_tok), vid)  # the original link back
 
-        async def used_elsewhere(user_id, token_hash, now):
-            await real_use(user_id, token_hash, now)  # another request uses the same link first and verifies them
-            return await real_use(user_id, token_hash, now)
+        async def used_elsewhere(user_id, now, **held):
+            await real_use(user_id, now, **held)  # another request uses the same link first and verifies them
+            return await real_use(user_id, now, **held)
         codes.use_verification = used_elsewhere
         try:
             out["verify_used"] = await auth_routes.verify_email(v_email, v_tok)
@@ -603,6 +948,40 @@ def _hardening(tag, uid, unverified):
             out["verify_used"] = (e.status_code, e.detail)
         finally:
             codes.use_verification = real_use
+
+        # resend: a lockout that lands after its read stands
+        real_verification = codes.get_verification
+
+        async def no_lock_yet(user_id):
+            return None
+        db.sql("UPDATE email_verifications SET attempts = 5, locked_until = now() + interval '20 minutes', code_hash = NULL, "
+               "code_expires_at = NULL WHERE user_id = %s", cid)
+        before = _row(cid)
+        bt = BackgroundTasks()
+        codes.get_verification = no_lock_yet
+        try:
+            answer = await auth_routes.resend_verification_email(ResendVerificationRequest(email=c_email), bt)
+        finally:
+            codes.get_verification = real_verification
+        out["resend_race"] = (answer, len(bt.tasks), _row(cid) == before)
+
+        # verify_email_code: the code replaced between the check and the use
+        db.sql("UPDATE email_verifications SET attempts = 0, locked_until = NULL, code_hash = %s, "
+               "code_expires_at = %s WHERE user_id = %s", tapi.verify_code_hash(cid, c_email, c_code), soon, cid)
+
+        async def code_replaced(user_id, now, **held):
+            await codes.store_verification_code(user_id, _sha("replacement"), soon, None)
+            return await real_use(user_id, now, **held)
+        codes.use_verification = code_replaced
+        try:
+            await auth_routes.verify_email_code(VerifyEmailCodeRequest(email=c_email, password=PW, code=c_code))
+            out["code_replaced"] = "answered"
+        except HTTPException as e:
+            out["code_replaced"] = (e.status_code, e.detail.get("code"))
+        finally:
+            codes.use_verification = real_use
+        out["code_still_unverified"] = (await users_db.get_user(cid)).get("is_verified") is not True
+        out["code_kept"] = (_row(cid) or {}).get("code_hash") == _sha("replacement")
         return out
     out = tf._backend_async(go)
     check(out["other_error"] == "raised" and out["fk_error"] == "swallowed",
@@ -621,6 +1000,11 @@ def _hardening(tag, uid, unverified):
           (out["verify_replaced"], out["still_unverified"]))
     check(out["verify_used"] == {"message": ALREADY},
           "hardening: a link used elsewhere between the check and the use answers already verified", out["verify_used"])
+    check(out["resend_race"] == (GENERIC_RESEND, 0, True),
+          "hardening: a lockout landing after the resend's read stands: the same answer, no mail, row unchanged", out["resend_race"])
+    check(out["code_replaced"] == (400, "code_expired") and out["code_still_unverified"] and out["code_kept"],
+          "hardening: a code replaced between the check and the use gives code_expired, verifies nobody, leaves the new one",
+          (out["code_replaced"], out["code_still_unverified"], out["code_kept"]))
 
 
 def _vanished(tag):
@@ -658,8 +1042,10 @@ def _vanished(tag):
         try:
             out["token"] = bool((await auth_routes.verify_password_reset_otp(
                 VerifyOTPRequest(email=f"ac-ghost-{tag}@example.com", otp="123456"))).get("reset_token"))
+            tasks = BackgroundTasks()
             out["resend"] = await auth_routes.resend_verification_email(
-                ResendVerificationRequest(email=f"ac-ghost-r-{tag}@example.com"), BackgroundTasks())
+                ResendVerificationRequest(email=f"ac-ghost-r-{tag}@example.com"), tasks)
+            out["resend_mails"] = len(tasks.tasks)
         finally:
             auth_routes.find_user_by_email, codes.consume_attempt = real_find, real_consume
         return out
@@ -668,8 +1054,9 @@ def _vanished(tag):
     check(out["person_code"] == (True, "sent") and out["admin_code"] == (True, "sent"),
           "vanished: issuing a code for a person or admin who no longer exists still answers as sent, with no error", out)
     check(out["token"] is True, "vanished: a right code for a person deleted meanwhile still answers with a reset token")
-    check(out["resend"] == {"message": "If that email is registered and not yet verified, a new verification link has been sent."},
-          "vanished: a resend for a person deleted meanwhile still gives the generic answer", out["resend"])
+    check(out["resend"] == GENERIC_RESEND and out["resend_mails"] == 0,
+          "vanished: a resend for a person deleted meanwhile still gives the generic answer, and mails nothing",
+          (out["resend"], out["resend_mails"]))
     left = db.sql("SELECT count(*) AS n FROM password_resets WHERE user_id LIKE %s OR admin_id LIKE %s",
                   f"t-{tag}-%", f"t-{tag}-%")[0]["n"]
     check(left == 0, "vanished: none of it left a row behind", left)
@@ -738,6 +1125,58 @@ def section_admin_tools():
         taa._cleanup(made, made_admins)
 
 
+def _migration_codes(c, conn, tag, made, at_head):
+    """The verification-codes revision, down and up, with links, codes, both and a lockout out."""
+    def state(uid):
+        return conn.execute("SELECT token_hash, expires_at, created_at FROM email_verifications WHERE user_id = %s", (uid,)).fetchone()
+
+    link, link_email, link_tok = _register_link(c, "m-link", tag, made)
+    code, code_email, code_old = _register(c, "m-code", tag, made)
+    both, both_email, both_code = _register(c, "m-both", tag, made)
+    both_tok = tapi.make_old_link(both_email)
+    lock, lock_email, _ = _register(c, "m-lock", tag, made)
+    conn.execute("UPDATE email_verifications SET attempts = 5, locked_until = now() + interval '20 minutes', code_hash = NULL, "
+                 "code_expires_at = NULL WHERE user_id = %s", (lock,))
+    was = {u: state(u) for u in (link, both)}
+    new_cols = {"code_hash", "code_expires_at", "attempts", "attempts_since", "locked_until"}
+
+    ok, out = t.alembic("downgrade", BEFORE_CODES)
+    cols = tf._columns("email_verifications")
+    check(ok and t.current_revision(conn) == BEFORE_CODES and set(cols) == {"user_id", "token_hash", "expires_at", "created_at"}
+          and cols["token_hash"]["is_nullable"] == cols["expires_at"]["is_nullable"] == "NO",
+          "migration: the codes downgrade drops their columns and makes the link required again", out)
+    check(not {"ck_email_verifications_link", "ck_email_verifications_code"} & _constraint_names("email_verifications"),
+          "migration: the codes downgrade drops both CHECKs")
+    check({u: state(u) for u in (link, both)} == was, "migration: the links stay as they were, also beside a code")
+    check(state(code) is None and state(lock) is None, "migration: the rows with only a code or a lockout are deleted")
+    # a link the server from before the codes makes
+    old_tok = secrets.token_urlsafe(32)
+    conn.execute("INSERT INTO email_verifications (user_id, token_hash, expires_at) VALUES (%s, %s, now() + interval '48 hours')",
+                 (lock, _sha(old_tok)))
+    was[lock] = state(lock)
+
+    ok, out = t.alembic("upgrade", "head")
+    rows = {u: _row(u) for u in (link, both, lock)}
+    check(ok and t.current_revision(conn) == at_head and new_cols <= set(tf._columns("email_verifications"))
+          and {"ck_email_verifications_link", "ck_email_verifications_code"} <= _constraint_names("email_verifications"),
+          "migration: the codes upgrade adds the columns and both CHECKs", out)
+    check({u: state(u) for u in was} == was and all(
+        r["code_hash"] is None and r["code_expires_at"] is None and r["attempts"] == 0 and r["attempts_since"] is None
+        and r["locked_until"] is None for r in rows.values()),
+          "migration: every link stays as it was, with no code, no wrong tries and no lockout")
+
+    for name, email, tok in (("link", link_email, link_tok), ("link beside a code", both_email, both_tok),
+                             ("link made before the upgrade", lock_email, old_tok)):
+        r = _verify(c, email, tok)
+        check(r.status_code == 200 and r.json() == {"message": VERIFIED_OK}, f"migration: the {name} still verifies",
+              f"{r.status_code} {r.text[:100]}")
+    r = _code_in(c, code_email, code_old or "")
+    _, new = _resend_in_process(code_email)
+    r2 = _code_in(c, code_email, new or "")
+    check(_refused(r, "code_expired") and _signed_in(c, r2, code_email),
+          "migration: a code the downgrade dropped is code_expired, and a new one works", (_said(r), _said(r2)))
+
+
 def section_migration():
     c = httpx.Client(base_url=tf.BASE, timeout=60)
     tag = uuid.uuid4().hex[:6]
@@ -747,6 +1186,7 @@ def section_migration():
     rids = {k: f"t-{tag}-{k}" for k in ("r1", "r2", "r3", "r4", "a1", "a2")}
     remails = {k: f"ac-{k}-{tag}@example.com" for k in rids}
     rt3 = secrets.token_urlsafe(32)
+    made = []
     with t.connect() as conn:
         at_head = t.current_revision(conn)
         try:
@@ -756,9 +1196,10 @@ def section_migration():
                 os.path.dirname(os.path.abspath(__file__)), "..", "backend", "alembic.ini")))
             script_head = script.get_current_head()
             applied = {s.revision for s in script.walk_revisions(base="base", head=script_head)}
-            check(at_head == script_head and REVISION in applied,
-                  "migration: the e2e database is at the script head, which includes the auth_codes revision",
+            check(at_head == script_head and {REVISION, CODES_REVISION} <= applied,
+                  "migration: the e2e database is at the script head, which includes both auth_codes revisions",
                   f"{at_head} vs {script_head}")
+            _migration_codes(c, conn, tag, made, at_head)
             ok, out = t.alembic("downgrade", BEFORE)
             check(ok and t.current_revision(conn) == BEFORE and "email_verifications" not in t.table_names(conn)
                   and {"verification_token", "verification_token_expires_at", "password_reset_otp",
@@ -881,12 +1322,14 @@ def section_migration():
             ok, out = t.alembic("upgrade", "head")  # whatever happened above, leave the database at head
             conn.execute("DELETE FROM users WHERE id = ANY(%s)", (list(ids.values()) + list(rids.values()),))
             conn.execute("DELETE FROM admins WHERE id = ANY(%s)", (list(rids.values()),))
+            tf._cleanup_people(made)
             check(ok and t.current_revision(conn) == at_head, "migration: the e2e database is left at head", out)
 
 
 SECTIONS = {
     "schema": section_schema,
     "verification": section_verification,
+    "codes": section_codes,
     "resets": section_resets,
     "admin_tools": section_admin_tools,
     "migration": section_migration,

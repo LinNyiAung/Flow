@@ -44,7 +44,8 @@ print(f"{len(ROUTES)} API method/route pairs")
 
 PUBLIC = {
     ("GET", "/api/categories/{transaction_type}"), ("POST", "/api/auth/register"), ("POST", "/api/auth/login"),
-    ("GET", "/api/auth/verify-email"), ("POST", "/api/auth/forgot-password/request-otp"),
+    ("GET", "/api/auth/verify-email"), ("POST", "/api/auth/verify-email-code"),
+    ("POST", "/api/auth/forgot-password/request-otp"),
     ("POST", "/api/auth/forgot-password/verify-otp"), ("POST", "/api/auth/forgot-password/reset-password"),
     ("POST", "/api/auth/resend-verification"), ("POST", "/api/admin/login"),
     # Intentionally public: an admin who forgot the password asks for a code and uses it (test_admin_accounts.py).

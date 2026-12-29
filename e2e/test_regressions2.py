@@ -51,13 +51,13 @@ rec("6 simultaneous registrations for one email", "BUG" if 500 in codes else "PA
 # 3. Resend verification right after register
 email2 = f"resend-{uuid.uuid4().hex[:6]}@example.com"
 c.post("/api/auth/register", json={"name": "R", "email": email2, "password": "secret123"})
-_VERIFY_HASH = "SELECT token_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)"
-before = (db.sql(_VERIFY_HASH, email2) or [{}])[0].get("token_hash")
+_VERIFY_HASH = "SELECT code_hash FROM email_verifications WHERE user_id = (SELECT id FROM users WHERE email = %s)"
+before = (db.sql(_VERIFY_HASH, email2) or [{}])[0].get("code_hash")
 r = c.post("/api/auth/resend-verification", json={"email": email2})
-after = (db.sql(_VERIFY_HASH, email2) or [{}])[0].get("token_hash")
-assert before, "no verification token stored"
+after = (db.sql(_VERIFY_HASH, email2) or [{}])[0].get("code_hash")
+assert before, "no verification code stored"
 rec("resend within 60s of register says sent but sends nothing", "BUG" if r.status_code == 200 and before == after else "PASS",
-    f"{r.status_code} {r.json().get('message', '')[:90]!r}; token changed={before != after}")
+    f"{r.status_code} {r.json().get('message', '')[:90]!r}; code changed={before != after}")
 
 out_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "regressions2.txt")
 open(out_file, "w").write("\n".join(f"{s}\t{n}\t{d}" for n, s, d in out))

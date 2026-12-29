@@ -1563,7 +1563,7 @@ def _mail_deliver_in_process():
               str((raised, st)))
         verify_raised = False
         try:
-            es.send_verification_email(to4, "tok")
+            es.send_verification_email(to4, "123456")
         except Exception:  # noqa: BLE001
             verify_raised = True
         reset_raised = None
@@ -1640,7 +1640,7 @@ def _mail_counters_in_process():
                 except smtplib.SMTPAuthenticationError:
                     reset_raised = True
                 try:
-                    es.send_verification_email(f"{PREFIX}count@example.com", "tok")
+                    es.send_verification_email(f"{PREFIX}count@example.com", "123456")
                 except Exception:  # noqa: BLE001
                     verify_raised = True
                 try:
