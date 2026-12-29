@@ -32,6 +32,13 @@ class _DrawerNavItem {
 }
 
 class AppDrawer extends StatelessWidget {
+  /// The route argument of every page opened from this menu.
+  static const _fromMenu = 'from-menu';
+
+  /// Whether the page at [context] was opened from this menu. A page that can
+  /// also be opened from elsewhere shows the menu then, and a back arrow otherwise.
+  static bool opened(BuildContext context) => ModalRoute.of(context)?.settings.arguments == _fromMenu;
+
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
@@ -46,7 +53,7 @@ class AppDrawer extends StatelessWidget {
 
     void go(String routeName) {
       Navigator.pop(context);
-      Navigator.pushNamed(context, routeName);
+      Navigator.pushNamed(context, routeName, arguments: _fromMenu);
     }
 
     // Order, icons and route keys mirror the mockup's `nav` list (lines
@@ -364,6 +371,18 @@ class AppDrawer extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opens the [AppDrawer] of the page it is on.
+class MenuButton extends StatelessWidget {
+  const MenuButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: AppLocalizations.of(context).openMenu,
+        icon: const Icon(Icons.menu_rounded),
+        onPressed: () => Scaffold.of(context).openDrawer(),
+      );
 }
 
 // Pill-shaped nav row — primaryContainer fill when [_DrawerNavItem.isActive],

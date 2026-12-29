@@ -10,6 +10,7 @@ import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/utils/contact_details.dart';
 import 'package:frontend/widgets/accepted_payments.dart';
+import 'package:frontend/widgets/app_drawer.dart';
 import 'package:frontend/widgets/owner_contact_block.dart';
 import 'package:frontend/widgets/paused_feature.dart';
 import 'package:frontend/widgets/plan_badge.dart';
@@ -167,8 +168,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     final localizations = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final fromMenu = AppDrawer.opened(context);
 
     return Scaffold(
+      drawer: fromMenu ? AppDrawer() : null,
+      drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
       body: SafeArea(
         child: Consumer2<AuthProvider, PlanProvider>(
           builder: (context, authProvider, planProvider, child) {
@@ -186,11 +190,14 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
                   child: Row(
                     children: [
-                      IconButton(
-                        tooltip: localizations.goBack,
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_rounded),
-                      ),
+                      if (fromMenu)
+                        const MenuButton()
+                      else
+                        IconButton(
+                          tooltip: localizations.goBack,
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        ),
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
