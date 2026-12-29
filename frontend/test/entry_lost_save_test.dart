@@ -9,6 +9,7 @@ import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/widgets/added_entries.dart';
@@ -314,7 +315,7 @@ void main() {
             (tester) async {
           await openScreen(tester, page);
           saveAnswers.add(lost);
-          await _tap(tester, find.text(en.saveTransactionButton));
+          await _tap(tester, find.byKey(saveTickedKey));
           expect(find.text(en.saveMaybeStored), findsOneWidget);
           await close(tester);
           expect(find.text(en.discardChanges), findsNothing);

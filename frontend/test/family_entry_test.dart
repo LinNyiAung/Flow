@@ -26,6 +26,7 @@ import 'package:frontend/screens/home/home_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/edit_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/move_detail_view.dart';
@@ -307,7 +308,7 @@ Future<void> openUnsettled(WidgetTester tester, Widget Function(BuildContext) sc
 
 /// The review screen's own Save (voice list or receipt).
 Future<void> tapSave(WidgetTester tester) async {
-  final save = find.widgetWithText(FilledButton, _en.saveTransactionButton);
+  final save = find.byKey(saveTickedKey);
   await tester.ensureVisible(save);
   await tester.pump();
   await tester.tap(save);
@@ -874,7 +875,7 @@ void main() {
       await _tapSome(tester, find.byIcon(Icons.check_circle_rounded));
       expect(find.byType(AddTransactionScreen), findsNothing);
       expect(find.byIcon(Icons.radio_button_unchecked_rounded), findsOneWidget);
-      final save = tester.widget<FilledButton>(find.widgetWithText(FilledButton, _en.saveTransactionButton));
+      final save = tester.widget<FilledButton>(find.byKey(saveTickedKey));
       expect(save.onPressed, isNull);
 
       await _tapSome(tester, find.byIcon(Icons.radio_button_unchecked_rounded));

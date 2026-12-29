@@ -270,6 +270,9 @@ class ConfidencePill extends StatelessWidget {
   }
 }
 
+/// The button that saves the ticked entries. It says how many they are.
+const saveTickedKey = ValueKey('save-ticked');
+
 /// "Selected total": [total] as [voiceSelectedTotal] writes it.
 class SelectedTotalBar extends StatelessWidget {
   const SelectedTotalBar(this.total, {super.key});

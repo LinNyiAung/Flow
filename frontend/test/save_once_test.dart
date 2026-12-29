@@ -33,6 +33,7 @@ import 'package:frontend/screens/goals/goals_screen.dart';
 import 'package:frontend/screens/settings/feedback_screen.dart';
 import 'package:frontend/screens/transactions/add_transaction_screen.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/localization_service.dart';
@@ -391,7 +392,7 @@ final Map<String, _Case> _cases = {
   'receipt review': _Case(
     '/api/transactions',
     open: (tester) => _openPage(tester, ImageInputScreen(initialExtraction: _read)),
-    save: () => find.widgetWithText(FilledButton, _en.saveTransactionButton),
+    save: () => find.byKey(saveTickedKey),
     change: (tester) async {
       await tester.tap(find.byKey(AccountPickerField.fieldKey));
       await _settle(tester);
@@ -407,7 +408,7 @@ final Map<String, _Case> _cases = {
         tester,
         VoiceInputScreen(
             initialExtraction: _readings([_read, _moveReading(DateTime.now().add(const Duration(days: 9)))]))),
-    save: () => find.widgetWithText(FilledButton, _en.saveTransactionButton),
+    save: () => find.byKey(saveTickedKey),
     change: (tester) async {
       await tester.tap(find.byKey(VoiceInputScreen.tickKey(0)));
       await tester.pump();

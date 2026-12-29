@@ -223,6 +223,7 @@ class AppLocalizations {
       'aiReasoningLabel': 'Ko Toe Pwar\'s reasoning:',
       'confidenceLabel': 'Confidence:',
       'saveTransactionButton': 'Save Transaction',
+      'saveEntriesButton': 'Save {n} entries',
       'errorCaptureImage': 'Failed to capture image:',
       'errorPickImage': 'Failed to pick image:',
       'chooseImageSourceModalTitle': 'Choose Image Source',
@@ -1760,6 +1761,7 @@ class AppLocalizations {
       'aiReasoningLabel': 'ကိုတိုးပွား၏ စဉ်းစားပုံ:',
       'confidenceLabel': 'ယုံကြည်စိတ်ချရမှု:',
       'saveTransactionButton': 'ငွေစာရင်းသွင်းမှု သိမ်းဆည်းရန်',
+      'saveEntriesButton': 'စာရင်း {n} ခု သိမ်းဆည်းရန်', // needs native review
       'errorCaptureImage': 'ပုံရိုက်ယူရန် မအောင်မြင်ပါ:',
       'errorPickImage': 'ပုံရွေးရန် မအောင်မြင်ပါ:',
       'chooseImageSourceModalTitle': 'ပုံအရင်းမြစ်ကို ရွေးချယ်ပါ',
@@ -3297,6 +3299,9 @@ class AppLocalizations {
   String get aiReasoningLabel => translate('aiReasoningLabel');
   String get confidenceLabel => translate('confidenceLabel');
   String get saveTransactionButton => translate('saveTransactionButton');
+  /// What Save says when [n] entries are ticked.
+  String saveTickedButton(int n) =>
+      n > 1 ? translate('saveEntriesButton').replaceAll('{n}', '$n') : saveTransactionButton;
   String get errorCaptureImage => translate('errorCaptureImage');
   String get errorPickImage => translate('errorPickImage');
   String get chooseImageSourceModalTitle => translate('chooseImageSourceModalTitle');
