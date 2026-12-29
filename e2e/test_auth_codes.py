@@ -614,20 +614,55 @@ def _codes_address(c, tag, made):
         # ---- the super admin corrects an unverified person's address
         sh, super_id, _ = taa._admin(c, "super_admin")
         made_admins.append(super_id)
+        def correct(uid, email):
+            r = c.put(f"/api/admin/users/{uid}/email", headers=sh, json={"email": email})
+            return r.status_code == 200 and _user(uid)["email"] == email and _user(uid)["is_verified"] is False
+
+        secrets_of = ("code_hash", "code_expires_at", "token_hash", "expires_at")
         a, old, code = _register(c, "ca", tag, made)
+        tok = tapi.make_old_link(old)
+        _code_in(c, old, _other(code))
+        before = _row(a)
         new = f"ac-ca-new-{tag}@example.com"
-        r = c.put(f"/api/admin/users/{a}/email", headers=sh, json={"email": new})
-        check(r.status_code == 200 and _user(a)["email"] == new and _user(a)["is_verified"] is False,
-              "codes: the admin's correction leaves an unverified person unverified", r.status_code)
+        check(correct(a, new), "codes: the admin's correction leaves an unverified person unverified")
+        row = _row(a) or {}
+        check(all(before[k] is not None for k in secrets_of) and all(row.get(k, "") is None for k in secrets_of)
+              and (row["attempts"], row["attempts_since"]) == (1, before["attempts_since"]),
+              "codes: the correction clears the code and the old link, and keeps the wrong tries", row.get("attempts"))
         r_old, r_new = _code_in(c, old, code), _code_in(c, new, code)
         check(r_old.status_code == 401, "codes: the old address no longer signs in with its code", _said(r_old))
-        check(r_new.status_code == 400 and _said(r_new)[1] in ("wrong_code", "code_expired") and _user(a)["is_verified"] is False,
-              "codes: the code mailed to the old address does not verify the new one", _said(r_new))
-        c.post(RESEND_URL, json={"email": new})
+        check(_refused(r_new, "code_expired") and _user(a)["is_verified"] is False,
+              "codes: the code mailed to the old address is code_expired with the new one", _said(r_new))
+        r_old, r_new = _verify(c, old, tok), _verify(c, new, tok)
+        check(all(r.status_code == 400 and r.json() == {"detail": GENERIC_VERIFY_ERROR} for r in (r_old, r_new))
+              and _user(a)["is_verified"] is False,
+              "codes: a link mailed to the old address gives 400 with either address", (r_old.status_code, r_new.status_code))
+        c.post(RESEND_URL, json={"email": new, "only_if_needed": True})
         r = _code_in(c, new, tapi.current_verify_code(new) or "")
-        check(_signed_in(c, r, new), "codes: a code mailed to the new address does", _said(r))
+        check(_signed_in(c, r, new), "codes: a code sent to the new address works (only_if_needed sends one)", _said(r))
 
-        # ---- the same however the address changes, also back again
+        # ---- a lockout survives the correction
+        k, k_email, code = _register(c, "cl", tag, made)
+        for _ in range(5):
+            _code_in(c, k_email, _other(code))
+        tok = tapi.make_old_link(k_email)
+        before = _row(k)
+        new = f"ac-cl-new-{tag}@example.com"
+        changed, row = correct(k, new), _row(k) or {}
+        check(changed and before["locked_until"] is not None and row.get("locked_until") == before["locked_until"]
+              and row["attempts"] == 5 and all(row[s] is None for s in secrets_of),
+              "codes: a running lockout survives the correction, the old link does not", row.get("attempts"))
+        r, link = _code_in(c, new, code), _verify(c, new, tok)
+        _, sent = _resend_in_process(new)
+        check(_refused(r, "code_locked") and link.status_code == 400 and sent is None and _row(k) == row,
+              "codes: the new address is locked as well: no code, no link, no resend", (_said(r), link.status_code, sent is None))
+        db.sql("UPDATE email_verifications SET locked_until = locked_until - interval '31 minutes', "
+               "attempts_since = attempts_since - interval '31 minutes' WHERE user_id = %s", k)
+        _, sent = _resend_in_process(new)
+        r = _code_in(c, new, sent or "")
+        check(_signed_in(c, r, new), "codes: once it has ended a new code verifies the new address", _said(r))
+
+        # ---- the stored code itself is bound to the address, however that changes
         b, b_email, code = _register(c, "cb", tag, made)
         moved = f"ac-cb-new-{tag}@example.com"
         db.sql("UPDATE users SET email = %s WHERE id = %s", moved, b)
