@@ -82,6 +82,13 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResendVerificationRequest(BaseModel):
     email: NormalizedEmail
+    only_if_needed: bool = False  # nothing is sent while a code that was sent still works
+
+
+class VerifyEmailCodeRequest(BaseModel):
+    email: NormalizedEmail
+    password: str
+    code: str
 
 
 class DeleteAccountRequest(BaseModel):

@@ -57,9 +57,9 @@ class AuthProvider with ChangeNotifier {
   /// Id of the last user whose data was loaded into the app's providers.
   String? _lastUserId;
 
-  /// E-mail of an account that tried to log in / register but is not
-  /// verified yet. The login screen offers "Resend verification email".
-  String? _pendingVerificationEmail;
+  /// The last sign-in was refused because the address is not verified yet:
+  /// the login screen asks for the code.
+  bool _needsVerification = false;
 
   /// Wipes every per-user provider (transactions, goals, insights, chat...).
   /// Wired up by the app root; called on logout, session expiry and when a
@@ -83,7 +83,7 @@ class AuthProvider with ChangeNotifier {
   String? get error => _error;
   bool get isAuthenticated => _user != null;
   bool get hasClaimedFreeTrial => _user?.hasClaimedFreeTrial ?? false;
-  String? get pendingVerificationEmail => _pendingVerificationEmail;
+  bool get needsVerification => _needsVerification;
 
   /// The plan the user has right now (an expired Plus / Pro plan is Free).
   Plan get plan => _user?.effectivePlan ?? Plan.free;
@@ -434,8 +434,8 @@ class AuthProvider with ChangeNotifier {
   }
 
   /// Registers a new account. Unverified accounts are NOT signed in: the
-  /// returned token is discarded and [pendingVerificationEmail] is set so
-  /// the UI can show the "check your e-mail" step.
+  /// returned token is discarded, and the register screen asks for the code
+  /// ([verifyEmail]).
   Future<bool> register({
     required String name,
     required String email,
@@ -451,19 +451,11 @@ class AuthProvider with ChangeNotifier {
       );
 
       if (!authResponse.user.isVerified) {
-        // The register screen shows its own "verify your e-mail" step; the
-        // login screen's notice is only for an actual unverified login.
-        _pendingVerificationEmail = null;
         _setLoading(false);
         return true;
       }
 
-      _pendingVerificationEmail = null;
-      await _loadWelcomeLeft();
-      _onUserSignedIn(authResponse.user);
-      _user = _withWelcome(authResponse.user);
-      unawaited(sendWelcomeDoneIfPending());
-      unawaited(_registerFcmFor(authResponse.user.id));
+      await _signedIn(authResponse.user);
       _setLoading(false);
       return true;
     } catch (e) {
@@ -476,24 +468,17 @@ class AuthProvider with ChangeNotifier {
   Future<bool> login({required String email, required String password}) async {
     _setLoading(true);
     _setError(null);
-    _pendingVerificationEmail = null;
+    _needsVerification = false;
     try {
       final authResponse = await ApiService.login(
         email: email,
         password: password,
       );
-      await _loadWelcomeLeft();
-      _onUserSignedIn(authResponse.user);
-      _user = _withWelcome(authResponse.user);
-      unawaited(sendWelcomeDoneIfPending());
-      // Re-register this device for pushes (it was unregistered on logout)
-      // once any pending / in-flight logout unregister has settled.
-      unawaited(_registerFcmFor(authResponse.user.id));
+      await _signedIn(authResponse.user);
       _setLoading(false);
       return true;
-    } on EmailNotVerifiedException catch (e) {
-      _pendingVerificationEmail = email;
-      _setError(e.message);
+    } on EmailNotVerifiedException {
+      _needsVerification = true;
       _setLoading(false);
       return false;
     } catch (e) {
@@ -509,24 +494,41 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
+  Future<void> _signedIn(User user) async {
+    await _loadWelcomeLeft();
+    _onUserSignedIn(user);
+    _user = _withWelcome(user);
+    unawaited(sendWelcomeDoneIfPending());
+    // Re-register this device for pushes (it was unregistered on logout)
+    // once any pending / in-flight logout unregister has settled.
+    unawaited(_registerFcmFor(user.id));
+  }
+
+  /// Verifies a new person's address with the [code] from the e-mail and
+  /// signs them in. Throws the [ApiException] when the code is refused; the
+  /// code screen says why. A suspended account ends as at [login].
+  Future<void> verifyEmail({required String email, required String password, required String code}) async {
+    try {
+      final authResponse = await ApiService.verifyEmailCode(email: email, password: password, code: code);
+      await _signedIn(authResponse.user);
+    } on ApiException catch (e) {
+      if (!e.isAccountSuspended) rethrow;
+      _suspended = AccountSuspension.atSignIn;
+    }
+    notifyListeners();
+  }
+
   /// POST /api/auth/resend-verification — always "succeeds" server-side.
   /// Returns null on success, otherwise a user-facing error message. The
-  /// message is NOT stored in [error] (the login screen hides [error] behind
-  /// the verify notice, and the register flow must not leave a stale error
-  /// on the login screen).
-  Future<String?> resendVerificationEmail(String email) async {
+  /// message is NOT stored in [error] (it must not stay on the login screen).
+  /// [onlyIfNeeded]: nothing is sent while the last code still works.
+  Future<String?> resendVerificationCode(String email, {bool onlyIfNeeded = false}) async {
     try {
-      await ApiService.resendVerificationEmail(email: email);
+      await ApiService.resendVerificationCode(email: email, onlyIfNeeded: onlyIfNeeded);
       return null;
     } catch (e) {
       return _cleanError(e);
     }
-  }
-
-  void clearPendingVerification() {
-    if (_pendingVerificationEmail == null) return;
-    _pendingVerificationEmail = null;
-    notifyListeners();
   }
 
   void clearError() {
@@ -592,7 +594,6 @@ class AuthProvider with ChangeNotifier {
     _user = null;
     _suspended = null;
     _error = null;
-    _pendingVerificationEmail = null;
     _sessionRestoreFailed = false;
     _sessionRestoreError = null;
     ApiService.cancelChatStream();

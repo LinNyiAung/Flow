@@ -854,13 +854,8 @@ class AppLocalizations {
       'neverSellDataSuffix': '. We never sell your data.',
       'createAccountButton': 'Create account',
       'alreadyHaveAccountPrefix': 'Already have one? ',
-      'oneTapLeft': 'One tap left',
-      'verificationLinkSentPrefix': 'We sent a verification link to\n',
       'whyExtraStepTitle': 'Why the extra step',
       'emailVerificationExplanation': 'Your email is the only way back into the account if you forget the password — so it has to be an address you really hold. Nothing is charged and no other email follows.',
-      'verifiedSignInButton': 'I\'ve verified — sign in',
-      'nothingArrivedPrefix': 'Nothing arrived? Check spam, or ',
-      'useDifferentAddressLink': 'use a different address',
       'termsAndConditionsTitle': 'Terms and Conditions',
       'welcomeToToePwarTagline': 'Welcome to Toe Pwar - Personal Finance AI',
       'termsAndConditionsBody': 'By using Toe Pwar, you agree to:\n\n1. Use the app for personal financial management only\n\n2. Provide accurate information when creating transactions\n\n3. Keep your account credentials secure\n\n4. Not misuse AI features or attempt to manipulate the system\n\n5. Understand that financial insights are suggestions, not professional advice\n\n6. Accept that Plus and Pro features require an active plan\n\n7. Allow us to process your financial data to provide personalized insights',
@@ -876,6 +871,13 @@ class AppLocalizations {
       'enterTheCodeTitle': 'Enter the code',
       'sentCodeToPrefix': 'Sent to',
       'expiresInTenMinutes': 'It expires in ten minutes.',
+      'emailNotVerifiedYet': 'Your email address is not verified yet.',
+      'expiresInThirtyMinutes': 'It expires in 30 minutes.',
+      'wrongCodeError': 'That code is not right. Check it and try again.',
+      'codeExpiredError': 'That code no longer works. Send a new one.',
+      'tooManyWrongCodesError': 'Too many wrong codes. Wait 30 minutes, then send a new one.',
+      'checkSpamHint': 'Nothing arrived? Check your spam folder.',
+      'useDifferentAddress': 'Use a different address',
       'verifyCodeButton': 'Verify code',
       'didntGetItPrefix': 'Didn\'t get it? ',
       'resendInPrefix': 'Resend in',
@@ -1129,9 +1131,6 @@ class AppLocalizations {
       'insightsServerError': 'Our insights service is having trouble right now. Please try again in a moment.',
       'insightsGenericError': 'We could not load your insights. Please try again.',
       'errorDetailsLabel': 'Details',
-      'checkEmailToVerify': 'Your email address is not verified yet. Check your inbox for the verification link, then sign in.',
-      'resendVerificationEmail': 'Resend verification email',
-      'verificationEmailResent': 'If your account still needs verification, a new link has been sent to your email.',
       'confirmWithPasswordLabel': 'Enter your password to confirm',
       'connectingToServer': 'Connecting to the server… this can take up to a minute.',
       'sessionRestoreFailedTitle': "Can't reach the server",
@@ -2377,13 +2376,8 @@ class AppLocalizations {
       'neverSellDataSuffix': ' ကို လက်ခံပါသည်။ သင့်ဒေတာကို ကျွန်ုပ်တို့ ဘယ်သောအခါမျှ ရောင်းချမည် မဟုတ်ပါ။',
       'createAccountButton': 'အကောင့်ဖန်တီးရန်',
       'alreadyHaveAccountPrefix': 'အကောင့်ရှိပြီးသားလား? ',
-      'oneTapLeft': 'နောက်တစ်ချက်ပဲ လိုပါတော့သည်',
-      'verificationLinkSentPrefix': 'အတည်ပြုလင့်ခ်ကို ဤသို့ ပေးပို့လိုက်ပါပြီ\n',
       'whyExtraStepTitle': 'ဘာကြောင့် ဒီအဆင့်ထပ်လိုအပ်တာလဲ',
       'emailVerificationExplanation': 'သင့်အီးမေးလ်သည် စကားဝှက်မေ့သွားပါက အကောင့်ထဲသို့ ပြန်ဝင်ရန် တစ်ခုတည်းသောနည်းလမ်းဖြစ်သောကြောင့် သင်တကယ်ပိုင်ဆိုင်သည့်လိပ်စာဖြစ်ရပါမည်။ ငွေကြေးမည်သည့်အရာမျှ ကောက်ခံမည်မဟုတ်ပြီး အခြားအီးမေးလ်များလည်း ဆက်လက်ပေးပို့မည် မဟုတ်ပါ။',
-      'verifiedSignInButton': 'အတည်ပြုပြီးပါပြီ — အကောင့်ဝင်ရန်',
-      'nothingArrivedPrefix': 'ဘာမှမရောက်သေးဘူးလား? Spam ဖိုင်တွဲကို စစ်ဆေးပါ၊ သို့မဟုတ် ',
-      'useDifferentAddressLink': 'အခြားလိပ်စာတစ်ခု သုံးပါ',
       'termsAndConditionsTitle': 'စည်းမျဉ်းများနှင့် သတ်မှတ်ချက်များ',
       'welcomeToToePwarTagline': 'တိုးပွား - ကိုယ်ပိုင်ငွေကြေး AI မှ ကြိုဆိုပါသည်',
       'termsAndConditionsBody': 'တိုးပွားကို အသုံးပြုခြင်းဖြင့် သင်သည် အောက်ပါတို့ကို သဘောတူပါသည်−\n\n၁။ အက်ပ်ကို ကိုယ်ပိုင်ငွေကြေးစီမံခန့်ခွဲမှုအတွက်သာ အသုံးပြုမည်\n\n၂။ ငွေစာရင်းသွင်းမှုများပြုလုပ်ရာတွင် မှန်ကန်သောအချက်အလက်များကို ပေးမည်\n\n၃။ သင့်အကောင့်အထောက်အထားများကို လုံခြုံစွာထိန်းသိမ်းမည်\n\n၄။ AI ဝန်ဆောင်မှုများကို အလွဲသုံးစားမပြုလုပ်ခြင်း သို့မဟုတ် စနစ်ကို လှည့်ဖြားရန် မကြိုးစားခြင်း\n\n၅။ ငွေကြေးဆိုင်ရာ သုံးသပ်ချက်များသည် အကြံပြုချက်များသာဖြစ်ပြီး ကျွမ်းကျင်သူအကြံဉာဏ်မဟုတ်ကြောင်း နားလည်ခြင်း\n\n၆။ Plus နှင့် Pro အင်္ဂါရပ်များအတွက် တက်ကြွသော အစီအစဉ် လိုအပ်ကြောင်း လက်ခံခြင်း\n\n၇။ ကိုယ်ပိုင်ဆိုင်ရာသုံးသပ်ချက်များ ပေးရန် သင့်ငွေကြေးဒေတာကို ကျွန်ုပ်တို့ လုပ်ဆောင်ခွင့်ပြုခြင်း',
@@ -2399,6 +2393,13 @@ class AppLocalizations {
       'enterTheCodeTitle': 'ကုဒ်ကို ထည့်ပါ',
       'sentCodeToPrefix': 'ပေးပို့ထားသည့်လိပ်စာ',
       'expiresInTenMinutes': '၎င်းသည် ဆယ်မိနစ်အတွင်း သက်တမ်းကုန်ဆုံးပါမည်။',
+      'emailNotVerifiedYet': 'သင့်အီးမေးလ်လိပ်စာကို အတည်မပြုရသေးပါ။',
+      'expiresInThirtyMinutes': '၎င်းသည် မိနစ် ၃၀ အတွင်း သက်တမ်းကုန်ဆုံးပါမည်။', // needs native review
+      'wrongCodeError': 'ကုဒ် မမှန်ပါ။ စစ်ဆေးပြီး ထပ်မံကြိုးစားပါ။', // needs native review
+      'codeExpiredError': 'ဤကုဒ်ကို အသုံးမပြုနိုင်တော့ပါ။ ကုဒ်အသစ် ပေးပို့ပါ။', // needs native review
+      'tooManyWrongCodesError': 'ကုဒ် အကြိမ်များစွာ မှားယွင်းခဲ့ပါသည်။ မိနစ် ၃၀ စောင့်ပြီး ကုဒ်အသစ် ပေးပို့ပါ။', // needs native review
+      'checkSpamHint': 'ဘာမှမရောက်သေးဘူးလား? Spam ဖိုင်တွဲကို စစ်ဆေးပါ။',
+      'useDifferentAddress': 'အခြားလိပ်စာတစ်ခု သုံးပါ',
       'verifyCodeButton': 'ကုဒ်ကို အတည်ပြုရန်',
       'didntGetItPrefix': 'မရောက်သေးဘူးလား? ',
       'resendInPrefix': 'ပြန်ပို့ရန်',
@@ -2652,9 +2653,6 @@ class AppLocalizations {
       'insightsServerError': 'သုံးသပ်ချက် ဝန်ဆောင်မှုတွင် ယခု အခက်အခဲရှိနေပါသည်။ ခဏအကြာတွင် ထပ်ကြိုးစားပါ။',
       'insightsGenericError': 'သင့်သုံးသပ်ချက်များကို ဖော်ပြ၍ မရပါ။ ထပ်ကြိုးစားပါ။',
       'errorDetailsLabel': 'အသေးစိတ်',
-      'checkEmailToVerify': 'သင့်အီးမေးလ်လိပ်စာကို အတည်မပြုရသေးပါ။ အတည်ပြုလင့်ခ်အတွက် သင့်စာဝင်ပုံးကို စစ်ဆေးပြီးမှ ဝင်ရောက်ပါ။',
-      'resendVerificationEmail': 'အတည်ပြုအီးမေးလ် ပြန်ပို့ရန်',
-      'verificationEmailResent': 'သင့်အကောင့်ကို အတည်ပြုရန် လိုအပ်နေသေးပါက လင့်ခ်အသစ်ကို သင့်အီးမေးလ်သို့ ပို့ပြီးပါပြီ။',
       'confirmWithPasswordLabel': 'အတည်ပြုရန် သင့်စကားဝှက်ကို ထည့်ပါ',
       'connectingToServer': 'ဆာဗာသို့ ချိတ်ဆက်နေပါသည်… တစ်မိနစ်ခန့် ကြာနိုင်ပါသည်။',
       'sessionRestoreFailedTitle': 'ဆာဗာသို့ ချိတ်ဆက်၍ မရပါ',
@@ -4023,13 +4021,8 @@ class AppLocalizations {
   String get neverSellDataSuffix => translate('neverSellDataSuffix');
   String get createAccountButton => translate('createAccountButton');
   String get alreadyHaveAccountPrefix => translate('alreadyHaveAccountPrefix');
-  String get oneTapLeft => translate('oneTapLeft');
-  String get verificationLinkSentPrefix => translate('verificationLinkSentPrefix');
   String get whyExtraStepTitle => translate('whyExtraStepTitle');
   String get emailVerificationExplanation => translate('emailVerificationExplanation');
-  String get verifiedSignInButton => translate('verifiedSignInButton');
-  String get nothingArrivedPrefix => translate('nothingArrivedPrefix');
-  String get useDifferentAddressLink => translate('useDifferentAddressLink');
   String get termsAndConditionsTitle => translate('termsAndConditionsTitle');
   String get welcomeToToePwarTagline => translate('welcomeToToePwarTagline');
   String get termsAndConditionsBody => translate('termsAndConditionsBody');
@@ -4045,6 +4038,13 @@ class AppLocalizations {
   String get enterTheCodeTitle => translate('enterTheCodeTitle');
   String get sentCodeToPrefix => translate('sentCodeToPrefix');
   String get expiresInTenMinutes => translate('expiresInTenMinutes');
+  String get emailNotVerifiedYet => translate('emailNotVerifiedYet');
+  String get expiresInThirtyMinutes => translate('expiresInThirtyMinutes');
+  String get wrongCodeError => translate('wrongCodeError');
+  String get codeExpiredError => translate('codeExpiredError');
+  String get tooManyWrongCodesError => translate('tooManyWrongCodesError');
+  String get checkSpamHint => translate('checkSpamHint');
+  String get useDifferentAddress => translate('useDifferentAddress');
   String get verifyCodeButton => translate('verifyCodeButton');
   String get didntGetItPrefix => translate('didntGetItPrefix');
   String get resendInPrefix => translate('resendInPrefix');
@@ -4315,9 +4315,6 @@ class AppLocalizations {
   String get insightsServerError => translate('insightsServerError');
   String get insightsGenericError => translate('insightsGenericError');
   String get errorDetailsLabel => translate('errorDetailsLabel');
-  String get checkEmailToVerify => translate('checkEmailToVerify');
-  String get resendVerificationEmail => translate('resendVerificationEmail');
-  String get verificationEmailResent => translate('verificationEmailResent');
   String get confirmWithPasswordLabel => translate('confirmWithPasswordLabel');
   String get connectingToServer => translate('connectingToServer');
   String get sessionRestoreFailedTitle => translate('sessionRestoreFailedTitle');

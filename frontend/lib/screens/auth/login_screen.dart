@@ -6,9 +6,9 @@ import '../../services/localization_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/android_download_link.dart';
 import '../../widgets/app_logo.dart';
-import '../../widgets/error_snack_bar.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
+import 'verify_email_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   /// True when rendered by AuthWrapper as the root route's body.
@@ -25,7 +25,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _isResending = false;
 
   @override
   Widget build(BuildContext context) {
@@ -65,16 +64,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,
-                    onChanged: (value) {
-                      // The "not verified" notice belongs to the address that
-                      // was rejected; drop it once the user edits the e-mail.
-                      final authProvider =
-                          Provider.of<AuthProvider>(context, listen: false);
-                      final pending = authProvider.pendingVerificationEmail;
-                      if (pending != null && value.trim() != pending) {
-                        authProvider.clearPendingVerification();
-                      }
-                    },
                     decoration: InputDecoration(
                       labelText: localizations.emailLabel,
                       prefixIcon: const Icon(Icons.mail_outline_rounded),
@@ -138,13 +127,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 4),
 
-                  // Error message (the unverified-account notice is shown
-                  // below the Sign in button instead, so it never pushes the
-                  // button off-screen).
+                  // Error message
                   Consumer<AuthProvider>(
                     builder: (context, authProvider, child) {
-                      if (authProvider.pendingVerificationEmail != null ||
-                          authProvider.error == null) {
+                      if (authProvider.error == null) {
                         return const SizedBox.shrink();
                       }
                       return Container(
@@ -197,19 +183,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     },
                   ),
 
-                  // Unverified-account notice (only after an actual
-                  // unverified login attempt).
-                  Consumer<AuthProvider>(
-                    builder: (context, authProvider, child) {
-                      if (authProvider.pendingVerificationEmail == null) {
-                        return const SizedBox.shrink();
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: _buildVerifyNotice(authProvider, scheme),
-                      );
-                    },
-                  ),
                   const SizedBox(height: 18),
 
                   // Register link
@@ -245,12 +218,15 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_formKey.currentState!.validate()) {
       final authProvider =
           Provider.of<AuthProvider>(context, listen: false);
-      final success = await authProvider.login(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+      final email = _emailController.text.trim();
+      final password = _passwordController.text;
+      final success = await authProvider.login(email: email, password: password);
 
       if (!mounted) return;
+      if (authProvider.needsVerification) {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => VerifyEmailScreen(email: email, password: password)));
+        return;
+      }
       // Refused as suspended: the suspended screen is showing underneath a
       // pushed login, so reset to the root to reveal it.
       if (!success && !widget.embedded && authProvider.suspended != null) {
@@ -268,8 +244,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  /// Opens registration; when the user comes back from its "verify your
-  /// e-mail" step, the registered address is prefilled here.
   Future<void> _openRegister() async {
     // The owner has closed sign-ups: show their message instead.
     final closed = AppControlProvider.maybeOf(context, listen: false)?.pausedMessage('signups');
@@ -281,81 +255,12 @@ class _LoginScreenState extends State<LoginScreen> {
     // leaving for Register and again when coming back, so neither screen
     // shows the other's error.
     Provider.of<AuthProvider>(context, listen: false).clearError();
-    final registeredEmail = await Navigator.push<String>(
+    await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => RegisterScreen()),
     );
     if (!mounted) return;
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    authProvider.clearError();
-    if (registeredEmail == null || registeredEmail.isEmpty) return;
-    authProvider.clearPendingVerification();
-    setState(() {
-      _emailController.text = registeredEmail;
-      _passwordController.clear();
-    });
-  }
-
-  Future<void> _resendVerification(String email) async {
-    setState(() => _isResending = true);
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final error = await authProvider.resendVerificationEmail(email);
-    if (!mounted) return;
-    setState(() => _isResending = false);
-    final localizations = AppLocalizations.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    ScaffoldMessenger.of(context).showSnackBar(
-      error == null
-          ? SnackBar(content: Text(localizations.verificationEmailResent))
-          : errorSnackBar(scheme, error),
-    );
-  }
-
-  Widget _buildVerifyNotice(AuthProvider authProvider, ColorScheme scheme) {
-    final email = authProvider.pendingVerificationEmail;
-    if (email == null) return const SizedBox.shrink();
-    final localizations = AppLocalizations.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.mark_email_unread_rounded, color: AppTheme.accentFor(context), size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  localizations.checkEmailToVerify,
-                  style: TextStyle(
-                    color: scheme.onPrimaryContainer,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: _isResending ? null : () => _resendVerification(email),
-              icon: _isResending
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.send_rounded, size: 18),
-              label: Text(localizations.resendVerificationEmail),
-            ),
-          ),
-        ],
-      ),
-    );
+    Provider.of<AuthProvider>(context, listen: false).clearError();
   }
 
   @override

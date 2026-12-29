@@ -240,8 +240,7 @@ NOTIFICATION_TRANSLATIONS = {
         # The two emails (email layout is fixed in email_service; only these texts are editable). No placeholders.
         "email_verify_subject": "Verify your Toe Pwar account",
         "email_verify_heading": "Welcome to Toe Pwar!",
-        "email_verify_intro": "Please verify your email address to activate your account. The link expires in 48 hours.",
-        "email_verify_button": "Verify my email",
+        "email_verify_code_intro": "Enter this code in the app to verify your email address. It expires in 30 minutes.",
         "email_verify_footer": "If you didn't create a Toe Pwar account, you can safely ignore this email.",
         "email_reset_subject": "Your Toe Pwar Password Reset Code",
         "email_reset_heading": "Password Reset",
@@ -258,7 +257,7 @@ NOTIFICATION_TRANSLATIONS = {
         "verify_page_already_heading": "This email is already verified",
         "verify_page_signin": "Go back to the Toe Pwar app and sign in.",
         "verify_page_invalid": "Invalid or expired verification link. Please request a new one.",
-        "verify_page_resend": "Open the Toe Pwar app and tap \"Resend verification email\" to get a new link.",
+        "verify_page_resend": "Open the Toe Pwar app and sign in to get a code instead.",
         "feedback_reply_title": "Reply to your feedback",
     },
     "my": {
@@ -449,8 +448,7 @@ NOTIFICATION_TRANSLATIONS = {
         "app_switch_family_new": "မိသားစုအသစ်နှင့် ဖိတ်ခေါ်ခြင်း",
         "email_verify_subject": "သင့် တိုးပွား အကောင့်ကို အတည်ပြုပါ",
         "email_verify_heading": "တိုးပွား မှ ကြိုဆိုပါတယ်!",
-        "email_verify_intro": "အကောင့်ကို အသက်ဝင်စေရန် သင့်အီးမေးလ်လိပ်စာကို အတည်ပြုပေးပါ။ လင့်ခ်သည် ၄၈ နာရီအတွင်း သက်တမ်းကုန်ပါမည်။",
-        "email_verify_button": "အီးမေးလ် အတည်ပြုမည်",
+        "email_verify_code_intro": "သင့်အီးမေးလ်လိပ်စာကို အတည်ပြုရန် ဤကုဒ်ကို အက်ပ်တွင် ထည့်ပါ။ ကုဒ်သည် မိနစ် ၃၀ အတွင်း သက်တမ်းကုန်ပါမည်။",  # needs native review
         "email_verify_footer": "တိုးပွား အကောင့် မဖွင့်ခဲ့ပါက ဤအီးမေးလ်ကို လျစ်လျူရှုနိုင်ပါတယ်။",
         "email_reset_subject": "တိုးပွား စကားဝှက် ပြန်လည်သတ်မှတ်ရန် ကုဒ်",
         "email_reset_heading": "စကားဝှက် ပြန်လည်သတ်မှတ်ခြင်း",
@@ -465,7 +463,7 @@ NOTIFICATION_TRANSLATIONS = {
         "verify_page_already_heading": "ဤအီးမေးလ်ကို အတည်ပြုပြီးသား ဖြစ်ပါတယ်",  # needs native review
         "verify_page_signin": "တိုးပွား အက်ပ်သို့ ပြန်သွားပြီး အကောင့်ဝင်ပါ။",  # needs native review
         "verify_page_invalid": "အတည်ပြုလင့်ခ် မမှန်ကန်ပါ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။ လင့်ခ်အသစ် ထပ်မံတောင်းဆိုပါ။",  # needs native review
-        "verify_page_resend": "တိုးပွား အက်ပ်ကို ဖွင့်ပြီး \"အတည်ပြုအီးမေးလ် ပြန်ပို့ရန်\" ကို နှိပ်ကာ လင့်ခ်အသစ် ရယူပါ။",  # needs native review
+        "verify_page_resend": "တိုးပွား အက်ပ်ကို ဖွင့်ပြီး အကောင့်ဝင်ကာ ကုဒ်ကို ရယူပါ။",  # needs native review
         "feedback_reply_title": "သင့်အကြံပြုချက်အတွက် ပြန်ကြားချက်",  # needs native review
     }
 }
