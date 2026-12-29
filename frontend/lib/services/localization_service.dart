@@ -1597,7 +1597,8 @@ class AppLocalizations {
       'welcomeCurrencyTitle': 'Your main currency',
       'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
       'welcomeAccountsTitle': 'Add your accounts',
-      'welcomeAccountsBody': 'How much do you have in each now?',
+      'welcomeAccountsBody':
+          'Enter the money you have in each account today, so the app can show your correct balance.',
       'welcomeAmountNow': 'Amount now',
       'welcomeAddAccount': 'Add another account',
       'welcomeAccountKind': 'What kind of account?',
@@ -3124,7 +3125,8 @@ class AppLocalizations {
       'welcomeCurrencyTitle': 'သင် အဓိကသုံးသော ငွေကြေး', // needs native review
       'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
       'welcomeAccountsTitle': 'သင့်အကောင့်များကို ထည့်ပါ', // needs native review
-      'welcomeAccountsBody': 'အခု တစ်ခုချင်းစီမှာ ဘယ်လောက် ရှိပါသလဲ။', // needs native review
+      'welcomeAccountsBody': // needs native review
+          'အက်ပ်က သင့်လက်ကျန်ငွေကို မှန်ကန်စွာ ပြနိုင်ရန် အကောင့်တစ်ခုချင်းစီမှာ ယနေ့ ရှိတဲ့ ငွေပမာဏကို ထည့်ပါ။',
       'welcomeAmountNow': 'ယခု ရှိငွေ', // needs native review
       'welcomeAddAccount': 'နောက်ထပ် အကောင့် ထည့်ရန်', // needs native review
       'welcomeAccountKind': 'ဘယ်လို အကောင့်လဲ', // needs native review
