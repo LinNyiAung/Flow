@@ -748,6 +748,12 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
                 icon: const Icon(Icons.add_rounded),
                 label: Text(l.welcomeAddAccount, textAlign: TextAlign.center),
               ),
+              const SizedBox(height: 12),
+              Text(
+                l.welcomeAccountsLater,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
             ] else
               ..._notRead(l, l.voiceMoveAccountsLoadFailed, _checkAccounts),
           ],

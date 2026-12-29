@@ -1597,8 +1597,8 @@ class AppLocalizations {
       'welcomeCurrencyTitle': 'Your main currency',
       'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
       'welcomeAccountsTitle': 'Add your accounts',
-      'welcomeAccountsBody':
-          'Enter the money you have in each account today, so the app can show your correct balance.',
+      'welcomeAccountsBody': 'Enter what you have now to see your balance.',
+      'welcomeAccountsLater': 'You can also do this later in Settings.',
       'welcomeAmountNow': 'Amount now',
       'welcomeAddAccount': 'Add another account',
       'welcomeAccountKind': 'What kind of account?',
@@ -3125,8 +3125,8 @@ class AppLocalizations {
       'welcomeCurrencyTitle': 'သင် အဓိကသုံးသော ငွေကြေး', // needs native review
       'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
       'welcomeAccountsTitle': 'သင့်အကောင့်များကို ထည့်ပါ', // needs native review
-      'welcomeAccountsBody': // needs native review
-          'အက်ပ်က သင့်လက်ကျန်ငွေကို မှန်ကန်စွာ ပြနိုင်ရန် အကောင့်တစ်ခုချင်းစီမှာ ယနေ့ ရှိတဲ့ ငွေပမာဏကို ထည့်ပါ။',
+      'welcomeAccountsBody': 'လက်ကျန်ငွေ မှန်ရန် ယခု ရှိတဲ့ ငွေ ထည့်ပါ။', // needs native review
+      'welcomeAccountsLater': 'နောက်မှလည်း ဆက်တင်များတွင် ထည့်နိုင်ပါတယ်။', // needs native review
       'welcomeAmountNow': 'ယခု ရှိငွေ', // needs native review
       'welcomeAddAccount': 'နောက်ထပ် အကောင့် ထည့်ရန်', // needs native review
       'welcomeAccountKind': 'ဘယ်လို အကောင့်လဲ', // needs native review
@@ -4831,6 +4831,7 @@ class AppLocalizations {
   String get welcomeCurrencyBody => translate('welcomeCurrencyBody');
   String get welcomeAccountsTitle => translate('welcomeAccountsTitle');
   String get welcomeAccountsBody => translate('welcomeAccountsBody');
+  String get welcomeAccountsLater => translate('welcomeAccountsLater');
   String get welcomeAmountNow => translate('welcomeAmountNow');
   String get welcomeAddAccount => translate('welcomeAddAccount');
   String get welcomeAccountKind => translate('welcomeAccountKind');
