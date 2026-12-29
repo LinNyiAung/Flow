@@ -77,10 +77,14 @@ class _Server {
   http.Response json(Object? body, [int status = 200]) =>
       http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
 
+  /// As the server: a name is there once in a currency, in capitals or not.
+  bool _taken(Object? name, Object? currency, [Object? but]) => accounts.any((a) =>
+      a['id'] != but && a['currency'] == currency && '${a['name']}'.toLowerCase() == '$name'.toLowerCase());
+
   /// Stores the account of [request], as the server does.
   http.Response create(http.Request request) {
     final body = jsonDecode(request.body) as Map<String, dynamic>;
-    if (accounts.any((a) => a['name'] == body['name'])) {
+    if (_taken(body['name'], body['currency'])) {
       return json({'detail': {'code': 'account_name_taken', 'message': 'Name taken'}}, 409);
     }
     final key = request.headers['Idempotency-Key']!;
@@ -128,7 +132,11 @@ class _Server {
     }
     if (request.method == 'PATCH' && path.startsWith('/api/accounts/')) {
       final account = accounts.firstWhere((a) => a['id'] == path.split('/').last);
-      account.addAll(jsonDecode(request.body) as Map<String, dynamic>);
+      final changed = {...account, ...jsonDecode(request.body) as Map<String, dynamic>};
+      if (_taken(changed['name'], changed['currency'], account['id'])) {
+        return json({'detail': {'code': 'account_name_taken', 'message': 'Name taken'}}, 409);
+      }
+      account.addAll(changed);
       return json(account);
     }
     return json({});
@@ -766,6 +774,24 @@ void main() {
       expect(find.byKey(WelcomeGuideScreen.removeKey('new4')), findsOneWidget);
     });
 
+    testWidgets('each box says which type of account it is, also under another name', (tester) async {
+      await _onAccounts(tester);
+      Finder type(String line, String kind) =>
+          find.descendant(of: _name(line), matching: find.text(_en.accountKindName(kind)));
+      await _rename(tester, 'bank', 'AYA savings');
+      await _addOne(tester, 'other');
+      for (final (line, kind) in [
+        ('bank', 'bank'),
+        ('kbz', 'mobile_wallet'),
+        ('wave', 'mobile_wallet'),
+        ('new1', 'other'),
+      ]) {
+        expect(type(line, kind), findsOneWidget, reason: line);
+      }
+      // Cash: its type, and the name it starts with.
+      expect(type('cash', 'cash'), findsNWidgets(2));
+    });
+
     testWidgets('a long name shows its start again once it is left', (tester) async {
       await _onAccounts(tester);
       ScrollPosition name() => tester
@@ -799,6 +825,97 @@ void main() {
       await _rename(tester, 'new1', 'Yoma');
       await _tap(tester, _next);
       expect(_stored, [(_en.accountKindName('cash'), 'cash', 5000), ('Yoma', 'bank', 100)]);
+    });
+
+    testWidgets('names of accounts that were added change over, and move on', (tester) async {
+      await _onAccounts(tester);
+      for (final (line, amount) in [('cash', '1'), ('bank', '2'), ('kbz', '3'), ('wave', '4')]) {
+        await _type(tester, line, amount);
+      }
+      await _tap(tester, _next);
+      await _tap(tester, _back);
+      // Two change over; one takes the name that a later one gives up, which a
+      // new one takes on.
+      await _rename(tester, 'kbz', 'WavePay');
+      await _rename(tester, 'wave', 'KBZPay');
+      await _rename(tester, 'cash', 'bank');
+      await _rename(tester, 'bank', 'Savings');
+      await _addOne(tester, 'cash');
+      await _rename(tester, 'new1', _en.accountKindName('cash'));
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_stored, [
+        ('bank', 'cash', 1),
+        ('Savings', 'bank', 2),
+        ('WavePay', 'mobile_wallet', 3),
+        ('KBZPay', 'mobile_wallet', 4),
+        (_en.accountKindName('cash'), 'cash', 0),
+      ]);
+    });
+
+    testWidgets('names that change over, cut off halfway: right after the next try', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'kbz', '3');
+      await _type(tester, 'wave', '4');
+      await _tap(tester, _next);
+      await _tap(tester, _back);
+      await _rename(tester, 'kbz', 'WavePay');
+      await _rename(tester, 'wave', 'KBZPay');
+      _server.next['PATCH /api/accounts/a1'] = [_lost];
+      await _tap(tester, _next);
+      expect(_goOn, findsOneWidget);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_stored, [('WavePay', 'mobile_wallet', 3), ('KBZPay', 'mobile_wallet', 4)]);
+    });
+
+    for (final reached in [true, false]) {
+      testWidgets('one added whose answer was lost ${reached ? 'after' : 'before'} it was stored, then emptied',
+          (tester) async {
+        await _onAccounts(tester);
+        await _addOne(tester, 'bank');
+        await _rename(tester, 'new1', 'AYA');
+        await _type(tester, 'new1', '5000');
+        _server.next['POST /api/accounts'] = [reached ? _storedButLost : _lost];
+        await _tap(tester, _next);
+        await _rename(tester, 'new1', '');
+        await _type(tester, 'new1', '');
+        await _tap(tester, _next);
+        if (reached) {
+          // It is an account, so it has a name.
+          expect(find.textContaining(_en.accountNameNeeded), findsOneWidget);
+          await _rename(tester, 'new1', 'AYA');
+          await _tap(tester, _next);
+          expect(_stored, [('AYA', 'bank', 0)]);
+        } else {
+          expect(_stored, isEmpty);
+        }
+        expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+        await _tap(tester, _back);
+        expect(find.byKey(WelcomeGuideScreen.removeKey('new1')), reached ? findsNothing : findsOneWidget);
+      });
+    }
+
+    testWidgets('after a name, the keyboard goes to its amount', (tester) async {
+      await _onAccounts(tester);
+      await _addOne(tester, 'bank');
+      await _rename(tester, 'new1', 'AYA');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_amount('new1')).focusNode!.hasFocus, isTrue);
+    });
+
+    testWidgets('a name that is too long for the server is said, and nothing is sent', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      // 21 letters with their signs, 42 as the server counts.
+      await _rename(tester, 'bank', '\u1000\u102d' * 21);
+      await _tap(tester, _next);
+      expect(find.textContaining(_en.accountNameTooLong), findsOneWidget);
+      expect(_server.calls('POST', '/api/accounts'), isEmpty);
+      await _rename(tester, 'bank', '\u1000\u102d' * 20);
+      await _tap(tester, _next);
+      expect(_server.accounts, hasLength(2));
     });
 
     testWidgets('a name of one that is left empty can be used for another', (tester) async {
@@ -835,7 +952,7 @@ void main() {
         () => _server.json({'detail': {'code': 'account_name_taken', 'message': 'Name taken'}}, 409)
       ];
       await _tap(tester, _next);
-      expect(find.text('Name taken'), findsOneWidget);
+      expect(find.text('${_en.accountKindName('cash')}: Name taken'), findsOneWidget);
       await _tap(tester, _next);
       expect(_server.accounts, hasLength(1));
     });

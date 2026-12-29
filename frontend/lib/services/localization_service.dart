@@ -1597,14 +1597,13 @@ class AppLocalizations {
       'welcomeCurrencyTitle': 'Your main currency',
       'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
       'welcomeAccountsTitle': 'Add your accounts',
-      'welcomeAccountsBody':
-          'Where is your money now? Type in how much you have in each, so that your balance is right from the start. '
-          'You can change the names, and leave out what you don\'t use.',
+      'welcomeAccountsBody': 'How much do you have in each now?',
       'welcomeAmountNow': 'Amount now',
       'welcomeAddAccount': 'Add another account',
       'welcomeAccountKind': 'What kind of account?',
       'welcomeTakeOut': 'Take this account out',
       'accountNameNeeded': 'Give this account a name.',
+      'accountNameTooLong': 'This name is too long. Give it a shorter one.',
       'accountNameTwice': 'Two accounts are called {name}. Give each its own name.',
       'welcomeReminderTitle': 'A reminder each day?',
       'welcomeReminderBody':
@@ -3125,14 +3124,13 @@ class AppLocalizations {
       'welcomeCurrencyTitle': 'သင် အဓိကသုံးသော ငွေကြေး', // needs native review
       'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
       'welcomeAccountsTitle': 'သင့်အကောင့်များကို ထည့်ပါ', // needs native review
-      'welcomeAccountsBody': // needs native review
-          'သင့်ငွေတွေ အခု ဘယ်မှာ ရှိပါသလဲ။ လက်ကျန်ငွေ အစကတည်းက မှန်စေရန် တစ်ခုချင်းစီမှာ ရှိတဲ့ ပမာဏကို ထည့်ပါ။ '
-          'အမည်များကို ပြင်နိုင်ပြီး မသုံးတာများကို ချန်ထားနိုင်ပါတယ်။',
+      'welcomeAccountsBody': 'အခု တစ်ခုချင်းစီမှာ ဘယ်လောက် ရှိပါသလဲ။', // needs native review
       'welcomeAmountNow': 'ယခု ရှိငွေ', // needs native review
       'welcomeAddAccount': 'နောက်ထပ် အကောင့် ထည့်ရန်', // needs native review
       'welcomeAccountKind': 'ဘယ်လို အကောင့်လဲ', // needs native review
       'welcomeTakeOut': 'ဤအကောင့်ကို ဖယ်ရန်', // needs native review
       'accountNameNeeded': 'ဤအကောင့်ကို အမည်ပေးပါ။', // needs native review
+      'accountNameTooLong': 'ဤအမည်သည် ရှည်လွန်းပါသည်။ ပိုတိုသော အမည် ပေးပါ။', // needs native review
       'accountNameTwice': 'အကောင့်နှစ်ခု၏ အမည်မှာ {name} ဖြစ်နေပါသည်။ အမည် မတူအောင် ပေးပါ။', // needs native review
       'welcomeReminderTitle': 'နေ့တိုင်း သတိပေးရမလား', // needs native review
       'welcomeReminderBody':
@@ -4836,6 +4834,7 @@ class AppLocalizations {
   String get welcomeAccountKind => translate('welcomeAccountKind');
   String get welcomeTakeOut => translate('welcomeTakeOut');
   String get accountNameNeeded => translate('accountNameNeeded');
+  String get accountNameTooLong => translate('accountNameTooLong');
   String accountNameTwice(String name) => translate('accountNameTwice').replaceAll('{name}', name);
   String get welcomeReminderTitle => translate('welcomeReminderTitle');
   String get welcomeReminderBody => translate('welcomeReminderBody');

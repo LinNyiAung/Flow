@@ -82,6 +82,7 @@ class _Line {
   final TextEditingController name = TextEditingController();
   final TextEditingController amount = TextEditingController();
   final FocusNode nameFocus = FocusNode();
+  final FocusNode amountFocus = FocusNode();
   final ScrollController nameScroll = ScrollController();
   final String saveKey = newSaveKey();
   Account? account;
@@ -90,7 +91,8 @@ class _Line {
   /// it was then.
   bool unsure = false;
 
-  /// The names that tries to add it went with, for finding what became of one.
+  /// The names that tries to add it went with (but for those that the server
+  /// refused), for finding what became of one.
   final Set<String> sentAs = {};
 
   /// What was in the fields when it was last saved (at first: when the page
@@ -103,6 +105,11 @@ class _Line {
 
   String get nameNow => name.text.trim();
 
+  /// The names it has, or may have, on the server.
+  Set<String> get heldNames => {
+        if (account != null) account!.name.toLowerCase() else if (unsure) ...sentAs.map((n) => n.toLowerCase()),
+      };
+
   /// To become an account: an amount was typed, or a name.
   bool get isWanted => amount.text.trim().isNotEmpty || (nameNow.isNotEmpty && nameNow != firstName);
 
@@ -112,6 +119,7 @@ class _Line {
     name.dispose();
     amount.dispose();
     nameFocus.dispose();
+    amountFocus.dispose();
     nameScroll.dispose();
   }
 }
@@ -287,8 +295,15 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     final names = <String>{};
     for (final line in _lines) {
       if (line.isWanted || line.account != null || line.unsure) {
-        if (line.nameNow.isEmpty) return '${l.accountKindName(line.kind)}: ${l.accountNameNeeded}';
-        if (!names.add(line.nameNow.toLowerCase())) return l.accountNameTwice(line.nameNow);
+        if (line.nameNow.isEmpty) {
+          if (line.isWanted || line.account != null) return _nameNeeded(l, line);
+        } else if (!names.add(line.nameNow.toLowerCase())) {
+          return l.accountNameTwice(line.nameNow);
+        }
+        // Counted as the server does: a Myanmar letter with its signs is several.
+        if (line.nameNow.runes.length > _longestName) {
+          return '${l.accountKindName(line.kind)}: ${l.accountNameTooLong}';
+        }
       }
       final text = line.amount.text;
       if (text.trim().isEmpty) {
@@ -299,7 +314,11 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
       if (read.problem != null) return '${line.nameNow}: ${read.problem}';
       amounts[line] = read.value;
     }
-    for (final MapEntry(key: line, value: amount) in amounts.entries) {
+    final waiting = [..._lines];
+    while (waiting.isNotEmpty) {
+      final line = await _nextToSend(provider, waiting, names);
+      waiting.remove(line);
+      final amount = amounts[line];
       if (line.account == null) {
         if (line.isWanted) {
           line.account = await _sent(provider, line, () => _create(provider, line, amount ?? 0));
@@ -309,6 +328,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
           if (!provider.loaded) return provider.error ?? l.voiceMoveAccountsLoadFailed;
           line.account = _find(provider, line);
           line.unsure = false;
+          if (line.account != null && line.nameNow.isEmpty) return _nameNeeded(l, line);
         }
         if (line.account == null) continue;
       }
@@ -339,9 +359,36 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     return null;
   }
 
+  static const int _longestName = 40; // the server's limit
+
+  String _nameNeeded(AppLocalizations l, _Line line) => '${l.accountKindName(line.kind)}: ${l.accountNameNeeded}';
+
+  /// The next of [waiting] to send: the first whose name no other of them still
+  /// has on the server, which refuses a name that is taken. Where each waits
+  /// for another (two names changed over), one is given a name in between.
+  Future<_Line> _nextToSend(AccountProvider provider, List<_Line> waiting, Set<String> names) async {
+    for (final line in waiting) {
+      final name = line.nameNow.toLowerCase();
+      if (!waiting.any((other) => other != line && other.heldNames.contains(name))) return line;
+    }
+    for (final line in waiting) {
+      final account = line.account;
+      if (account == null) continue;
+      final start = String.fromCharCodes(line.nameNow.runes.take(_longestName - 5));
+      var number = 2;
+      while (names.contains('$start ($number)'.toLowerCase()) ||
+          provider.accounts.any((a) => a.name.toLowerCase() == '$start ($number)'.toLowerCase())) {
+        number++;
+      }
+      line.account = await _sent(provider, line, () => provider.update(account.id, name: '$start ($number)'));
+      return _nextToSend(provider, waiting, names);
+    }
+    return waiting.first;
+  }
+
   Future<Account> _create(AccountProvider provider, _Line line, double amount) async {
     final name = line.nameNow;
-    line.sentAs.add(name);
+    final firstTry = line.sentAs.add(name);
     try {
       return await provider.create(
           name: name, kind: line.kind, currency: _currency, openingBalance: amount, saveKey: line.saveKey);
@@ -349,8 +396,10 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
       // An earlier try was stored with another amount or name; the list is read
       // again by now.
       final stored = e.isAlreadySaved ? _find(provider, line) : null;
-      if (stored == null) rethrow;
-      return stored;
+      if (stored != null) return stored;
+      final status = e.statusCode;
+      if (firstTry && status != null && status < 500) line.sentAs.remove(name);
+      rethrow;
     }
   }
 
@@ -359,7 +408,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   Account? _find(AccountProvider provider, _Line line) {
     final others = {for (final other in _lines) if (other != line) other.account?.id};
     for (final account in provider.accounts) {
-      if (line.sentAs.contains(account.name) && !others.contains(account.id)) return account;
+      if (account.kind == line.kind && line.sentAs.contains(account.name) && !others.contains(account.id)) return account;
     }
     return null;
   }
@@ -416,6 +465,10 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
       if (status == null || status >= 500) {
         line.unsure = true;
         unawaited(provider.readAgain());
+      }
+      // Which one it is, when there are several.
+      if (e is ApiException && e.code == 'account_name_taken') {
+        throw ApiException('${line.nameNow}: ${e.message}', statusCode: e.statusCode, code: e.code);
       }
       rethrow;
     }
@@ -746,11 +799,18 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
       controller: line.name,
       focusNode: line.nameFocus,
       scrollController: line.nameScroll,
-      inputFormatters: [LengthLimitingTextInputFormatter(40)], // the server's limit
+      inputFormatters: [LengthLimitingTextInputFormatter(_longestName)],
       textInputAction: TextInputAction.next,
+      // To its amount, not to what takes the line out.
+      onEditingComplete: line.amountFocus.requestFocus,
       decoration: InputDecoration(
-        labelText: l.accountName,
-        hintText: switch (line.kind) { 'bank' => 'AYA Bank', 'mobile_wallet' => 'AYA Pay', _ => null },
+        // The type stands on the box, whatever the name in it.
+        label: Text(
+          l.accountKindName(line.kind),
+          semanticsLabel: '${l.accountKindName(line.kind)}: ${l.accountName}',
+        ),
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        hintText: l.name,
         prefixIcon: Padding(
           padding: const EdgeInsets.only(left: 12, right: 8),
           child: Icon(accountKindIcon(line.kind)),
@@ -762,7 +822,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
                 key: WelcomeGuideScreen.removeKey(line.id),
                 tooltip: l.welcomeTakeOut,
                 icon: const Icon(Icons.close_rounded),
-                onPressed: () => _takeOut(line),
+                onPressed: _busy ? null : () => _takeOut(line),
               )
             : null,
       ),
@@ -770,19 +830,21 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     final amount = TextField(
       key: WelcomeGuideScreen.amountKey(line.id),
       controller: line.amount,
+      focusNode: line.amountFocus,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       inputFormatters: const [AmountDigitsFormatter()],
       textInputAction: line == _lines.last ? TextInputAction.done : TextInputAction.next,
       decoration: InputDecoration(
-        // A screen reader says whose amount it is: the name is another field.
+        // Only a screen reader needs to be told what this is, and whose.
         label: ListenableBuilder(
           listenable: line.name,
-          builder: (_, __) => Text(
-            l.welcomeAmountNow,
-            semanticsLabel:
-                '${line.nameNow.isEmpty ? l.accountKindName(line.kind) : line.nameNow}: ${l.welcomeAmountNow}',
+          builder: (_, __) => Semantics(
+            label: '${line.nameNow.isEmpty ? l.accountKindName(line.kind) : line.nameNow}: ${l.welcomeAmountNow}',
+            child: const SizedBox.shrink(),
           ),
         ),
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        hintText: '0',
         suffixText: _currency.symbol.isEmpty ? _currency.displayCode : _currency.symbol,
       ),
     );
