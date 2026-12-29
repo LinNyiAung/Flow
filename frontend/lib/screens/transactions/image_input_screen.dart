@@ -453,11 +453,12 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
   Widget _saveButton(AppLocalizations localizations, {required bool off}) => SizedBox(
         width: double.infinity,
         child: FilledButton(
+          key: saveTickedKey,
           // Not while a photo is being read: it belongs to what is saved.
           onPressed: (isSaving || _isProcessing || off) ? null : () => guardSave(saveTicked),
           child: showsSpinner
               ? SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : Text(localizations.saveTransactionButton),
+              : Text(localizations.saveTickedButton(ticked.length)),
         ),
       );
 

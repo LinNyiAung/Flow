@@ -161,7 +161,7 @@ void main() {
         await tapSave(tester);
       },
       [4500, 200],
-      (tester) => _tap(tester, find.text(en.saveTransactionButton)),
+      (tester) => _tap(tester, find.byKey(saveTickedKey)),
     ),
     'the new entry form': (
       (tester) async {
@@ -174,7 +174,7 @@ void main() {
     'the photo page': (
       (tester) => openScreen(tester, ImageInputScreen(initialExtraction: read)),
       [4500],
-      (tester) => _tap(tester, find.text(en.saveTransactionButton)),
+      (tester) => _tap(tester, find.byKey(saveTickedKey)),
     ),
     'the voice page': (
       (tester) => openScreen(
@@ -189,7 +189,7 @@ void main() {
             ),
           ),
       [4500, 4500],
-      (tester) => _tap(tester, find.text(en.saveTransactionButton)),
+      (tester) => _tap(tester, find.byKey(saveTickedKey)),
     ),
   };
 
@@ -261,13 +261,13 @@ void main() {
       accountsFail = true;
       await openScreen(tester, page(read.copyWith(accountId: 'a2')));
       _saveNotArriving();
-      await _tap(tester, find.text(en.saveTransactionButton));
+      await _tap(tester, find.byKey(saveTickedKey));
       await _wait(tester);
       accountsFail = false;
       await _readAccounts(tester);
       expect(find.textContaining('KBZPay'), findsWidgets);
       expect(find.textContaining('Cash'), findsNothing);
-      await _tap(tester, find.text(en.saveTransactionButton));
+      await _tap(tester, find.byKey(saveTickedKey));
       expect(_accountsSent, ['a2', 'a2']);
       expect(closedWith, isTrue);
     });
@@ -278,7 +278,7 @@ void main() {
       await _tap(tester, name == 'photo' ? find.byIcon(Icons.edit_note_rounded) : find.byKey(ReadEntryCard.editKey(0)));
       await _tap(tester, find.byType(CurrencyPill).at(1));
       await tapSave(tester);
-      await _tap(tester, find.text(en.saveTransactionButton));
+      await _tap(tester, find.byKey(saveTickedKey));
       expect(_accountsSent, [null]);
     });
   }

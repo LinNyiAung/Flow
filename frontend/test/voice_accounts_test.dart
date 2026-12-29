@@ -14,6 +14,7 @@ import 'package:frontend/providers/family_provider.dart';
 import 'package:frontend/providers/plan_provider.dart';
 import 'package:frontend/providers/transaction_provider.dart';
 import 'package:frontend/screens/transactions/image_input_screen.dart';
+import 'package:frontend/screens/transactions/read_entries.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/screens/transactions/voice_move_card.dart';
 import 'package:frontend/services/api_service.dart';
@@ -182,7 +183,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await _settle(tester);
 }
 
-Finder get _save => find.widgetWithText(FilledButton, _en.saveTransactionButton);
+Finder get _save => find.byKey(saveTickedKey);
 
 bool _saveEnabled(WidgetTester tester) => tester.widget<FilledButton>(_save).onPressed != null;
 
