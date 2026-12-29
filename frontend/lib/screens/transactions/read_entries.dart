@@ -86,7 +86,7 @@ mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSa
   }
 
   /// Correct [entry] in the full entry form (type, category, date, currency,
-  /// note, amount, for whom). Its Save brings the corrected one back, ticked;
+  /// note, amount, for whom). Its "Update" brings the corrected one back, ticked;
   /// closing it changes nothing. Only this page's Save creates it.
   Future<void> editEntry(HeldEntry entry) async {
     if (isSaving) return;
@@ -316,8 +316,9 @@ class SaveBlockedText extends StatelessWidget {
       );
 }
 
-/// One of the entries that were read or added. Tapping the card corrects it in
-/// the entry form; the amount and the tick keep their own taps.
+/// One of the entries that were read or added. "Edit details", or a tap on the
+/// card, corrects it in the entry form; the amount and the tick keep their own
+/// taps.
 class ReadEntryCard extends StatelessWidget {
   const ReadEntryCard({
     super.key,
@@ -336,6 +337,7 @@ class ReadEntryCard extends StatelessWidget {
 
   static Key cardKey(int index) => ValueKey('voice-item-$index');
   static Key tickKey(int index) => ValueKey('voice-item-tick-$index');
+  static Key editKey(int index) => ValueKey('voice-item-edit-$index');
 
   /// Its place in the list (the keys carry it).
   final int index;
@@ -526,6 +528,14 @@ class ReadEntryCard extends StatelessWidget {
                     ),
                   ),
               ],
+              // Says that it can be corrected: the card alone doesn't show it.
+              TextButton.icon(
+                key: editKey(index),
+                onPressed: busy ? null : onEdit,
+                style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                icon: const Icon(Icons.edit_note_rounded),
+                label: Text(localizations.editDetailsButton),
+              ),
               if (footer != null) footer!,
             ],
           ),

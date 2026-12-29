@@ -766,7 +766,7 @@ void main() {
     }
 
     Future<void> saveForm(WidgetTester tester) async {
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(_inBar(find.text(_en.updateReadEntry)));
       await _settleSome(tester);
     }
 
@@ -984,7 +984,7 @@ void main() {
       await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)),
           'Weekly groceries');
       await _tapAndSettle(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text(_en.save)));
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(_inBar(find.text(_en.updateReadEntry)));
       await tester.pumpAndSettle();
 
       expect(find.byType(AddTransactionScreen), findsNothing);
@@ -1009,7 +1009,7 @@ void main() {
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.rowKey));
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.memberKey('m3')));
       await _tapAndSettle(tester, find.byKey(ForWhomPicker.doneKey));
-      await tester.tap(_inBar(find.text(_en.save)));
+      await tester.tap(_inBar(find.text(_en.updateReadEntry)));
       await tester.pumpAndSettle();
 
       expect(find.text('Ko Ko'), findsOneWidget);

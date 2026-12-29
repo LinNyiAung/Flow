@@ -211,7 +211,7 @@ class VoiceMoveCard extends StatelessWidget {
                   child: Text(
                     l.moveBetweenMine,
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -225,7 +225,14 @@ class VoiceMoveCard extends StatelessWidget {
                           foreground: scheme.error,
                           dense: true,
                         )
-                      : Text(formatMoney(item.amount, item.currency), style: AppTheme.money(15, weight: FontWeight.w800, color: color)),
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(formatMoney(item.amount, item.currency), style: AppTheme.money(15, weight: FontWeight.w800, color: color)),
+                            const SizedBox(width: 4),
+                            Icon(Icons.edit_rounded, size: 14, color: scheme.onSurfaceVariant),
+                          ],
+                        ),
                 ),
                 const SizedBox(width: 2),
                 IconButton(
@@ -268,6 +275,8 @@ class VoiceMoveCard extends StatelessWidget {
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      Icon(Icons.edit_rounded, size: 14, color: scheme.onSurfaceVariant),
                     ],
                   ),
                 ),

@@ -129,6 +129,7 @@ Future<void> _type(WidgetTester tester, String amount, {String sub = 'Lunch'}) a
 
 Finder _card(int index) => find.byKey(ReadEntryCard.cardKey(index));
 Finder _tick(int index) => find.byKey(ReadEntryCard.tickKey(index));
+Finder _edit(int index) => find.byKey(ReadEntryCard.editKey(index));
 Finder _on(int index, Finder what) => find.descendant(of: _card(index), matching: what);
 bool _isOn(WidgetTester tester, int index) => tester.widget<IconButton>(_tick(index)).isSelected!;
 
@@ -199,7 +200,7 @@ void main() {
       await openScreen(tester, _voice([_item(100), _item(200, confidence: 0.3)]));
       expect(find.text(en.fromOneRecordingLabel), findsOneWidget);
       await tapOn(tester, _tick(0)); // not this one
-      await tapOn(tester, _card(1));
+      await tapOn(tester, _edit(1));
       await press(tester, '5');
       await tapSave(tester);
       _willHear('groceries three hundred', [_item(300, sub: 'Groceries'), _item(400, confidence: 0.2)]);
@@ -238,7 +239,7 @@ void main() {
     ]) {
       testWidgets('another recording that $name: nothing goes, and it can be tried again or left', (tester) async {
         await openScreen(tester, _voice([_item(100)]));
-        await tapOn(tester, _card(0));
+        await tapOn(tester, _edit(0));
         await press(tester, '5');
         await tapSave(tester);
         prepare();
@@ -628,7 +629,7 @@ void main() {
         await openScreen(tester, page());
         losesAnswers = 1;
         await _save(tester);
-        await tapOn(tester, name == 'voice' ? _card(0) : find.byKey(ImageInputScreen.editKey));
+        await tapOn(tester, name == 'voice' ? _edit(0) : find.byKey(ImageInputScreen.editKey));
         await press(tester, '0');
         await tapSave(tester);
         await _save(tester);
@@ -792,6 +793,57 @@ void main() {
       });
     }
   }
+
+  for (final (name, open) in [
+    ('voice', (WidgetTester tester) => openScreen(tester, _voice([_item(100), _item(200, confidence: 0.3)]))),
+    (
+      'photo',
+      (WidgetTester tester) async {
+        await openScreen(tester, _scan());
+        _willRead(() => jsonAnswer(_item(200)));
+        await _addPhoto(tester);
+        await tapOn(tester, _tick(1));
+      }
+    ),
+  ]) {
+    testWidgets('$name: every card has a button to correct it, ticked or not', (tester) async {
+      await open(tester);
+      expect([_isOn(tester, 0), _isOn(tester, 1)], [true, false]);
+      for (var i = 0; i < 2; i++) {
+        expect(find.descendant(of: _edit(i), matching: find.text(en.editDetailsButton)), findsOneWidget);
+      }
+      await tapOn(tester, _edit(1));
+      // It isn't stored there, so the form doesn't say Save.
+      final form = find.byType(AddTransactionScreen);
+      Finder inForm(String text) => find.descendant(of: form, matching: find.text(text));
+      expect(inForm(en.editDetailsButton), findsOneWidget);
+      expect(inForm(en.updateReadEntry), findsOneWidget);
+      expect(inForm(en.save), findsNothing);
+      await press(tester, '5');
+      await tapSave(tester);
+      expect(form, findsNothing);
+      expect(saves, isEmpty);
+      expect(_on(1, find.text('Ks2,005')), findsOneWidget);
+      expect(_on(0, find.text('Ks100')), findsOneWidget);
+      expect(_isOn(tester, 1), isTrue, reason: 'corrected: it is to be saved');
+
+      // The card itself does the same.
+      await tapOn(tester, _on(0, find.text('Lunch')));
+      expect(inForm(en.updateReadEntry), findsOneWidget);
+      await tapSave(tester);
+
+      await tapOn(tester, _addButton);
+      await tapOn(tester, find.text(en.manualEntry));
+      expect(inForm(en.addToReadEntries), findsOneWidget);
+      expect(inForm(en.save), findsNothing);
+    });
+  }
+
+  testWidgets('a move shows that its amount and date can be corrected', (tester) async {
+    await openScreen(tester, _voice([_item(100, kind: 'move')]));
+    final move = find.byKey(VoiceMoveCard.cardKey(0));
+    expect(find.descendant(of: move, matching: find.byIcon(Icons.edit_rounded)), findsNWidgets(2));
+  });
 
   testWidgets('voice: a marked move says so as well', (tester) async {
     await openScreen(tester, _voice([_item(50, kind: 'move')]));
