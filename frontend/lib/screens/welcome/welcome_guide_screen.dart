@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:frontend/models/account.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/navigation/close_screens.dart';
@@ -18,6 +19,7 @@ import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/refresh_home.dart';
 import 'package:frontend/utils/typed_amount.dart';
 import 'package:frontend/widgets/amount_entry_dialog.dart' show AmountDigitsFormatter;
+import 'package:frontend/widgets/app_bottom_sheet.dart';
 import 'package:frontend/widgets/currency_list_builder.dart';
 import 'package:frontend/widgets/daily_reminder_card.dart';
 import 'package:frontend/widgets/mascot.dart';
@@ -48,22 +50,40 @@ class WelcomeGuideScreen extends StatefulWidget {
   static const Key skipKey = ValueKey('welcome-skip');
   static const Key goOnKey = ValueKey('welcome-go-on');
 
-  /// The amount of `cash`, `bank`, `kbz` or `wave`.
+  /// The amount and the name of `cash`, `bank`, `kbz` or `wave`, or of one that
+  /// was added (`new1`, `new2`, ...), and what takes that one out again.
   static Key amountKey(String line) => ValueKey('welcome-amount-$line');
+  static Key nameKey(String line) => ValueKey('welcome-name-$line');
+  static Key removeKey(String line) => ValueKey('welcome-remove-$line');
+
+  /// "Add another account", and a kind in the list that it opens.
+  static const Key addAccountKey = ValueKey('welcome-add-account');
+  static Key kindKey(String kind) => ValueKey('welcome-kind-$kind');
 
   @override
   State<WelcomeGuideScreen> createState() => _WelcomeGuideScreenState();
 }
 
-/// One line of the accounts page. [saveKey] goes with every try to add it, so
-/// that it is added once; [account] is what it became.
+/// One line of the accounts page: one of the four that are always there, or one
+/// that the person [added]. [saveKey] goes with every try to add it, so that it
+/// is added once; [account] is what it became.
 class _Line {
-  _Line(this.id, this.kind, [this.brand]);
+  _Line(this.id, this.kind, {this.brand, this.added = false}) {
+    // A long name shows its start again once it is left, not its end.
+    nameFocus.addListener(() {
+      if (!nameFocus.hasFocus && nameScroll.hasClients) nameScroll.jumpTo(0);
+    });
+  }
 
   final String id;
   final String kind;
   final String? brand;
+  final bool added;
+  final TextEditingController name = TextEditingController();
   final TextEditingController amount = TextEditingController();
+  final FocusNode nameFocus = FocusNode();
+  final FocusNode amountFocus = FocusNode();
+  final ScrollController nameScroll = ScrollController();
   final String saveKey = newSaveKey();
   Account? account;
 
@@ -71,19 +91,51 @@ class _Line {
   /// it was then.
   bool unsure = false;
 
-  /// What was in the field when it was last saved.
-  String saved = '';
+  /// The names that tries to add it went with (but for those that the server
+  /// refused), for finding what became of one.
+  final Set<String> sentAs = {};
 
-  String name(AppLocalizations l) => brand ?? l.accountKindName(kind);
+  /// What was in the fields when it was last saved (at first: when the page
+  /// opened).
+  String saved = '';
+  String savedName = '';
+
+  /// The name it starts with.
+  String firstName = '';
+
+  String get nameNow => name.text.trim();
+
+  /// The names it has, or may have, on the server.
+  Set<String> get heldNames => {
+        if (account != null) account!.name.toLowerCase() else if (unsure) ...sentAs.map((n) => n.toLowerCase()),
+      };
+
+  /// To become an account: an amount was typed, or a name.
+  bool get isWanted => amount.text.trim().isNotEmpty || (nameNow.isNotEmpty && nameNow != firstName);
+
+  bool get isUnsaved => amount.text.trim() != saved.trim() || nameNow != savedName;
+
+  void dispose() {
+    name.dispose();
+    amount.dispose();
+    nameFocus.dispose();
+    amountFocus.dispose();
+    nameScroll.dispose();
+  }
 }
 
 class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   final List<_Line> _lines = [
     _Line('cash', 'cash'),
     _Line('bank', 'bank'),
-    _Line('kbz', 'mobile_wallet', 'KBZPay'),
-    _Line('wave', 'mobile_wallet', 'WavePay'),
+    _Line('kbz', 'mobile_wallet', brand: 'KBZPay'),
+    _Line('wave', 'mobile_wallet', brand: 'WavePay'),
   ];
+
+  /// Lines that were taken out: a field may still be on its way off the screen.
+  final List<_Line> _takenOut = [];
+  int _addedLines = 0;
+  bool _named = false;
 
   _Page _page = _Page.hello;
   bool _busy = false;
@@ -134,6 +186,13 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_named) {
+      _named = true;
+      final l = AppLocalizations.of(context);
+      for (final line in _lines) {
+        line.name.text = line.firstName = line.savedName = line.brand ?? l.accountKindName(line.kind);
+      }
+    }
     final route = ModalRoute.of(context);
     if (widget.reopened && route != null) screenCloser[route] = _closeForNotice;
   }
@@ -141,8 +200,8 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
   @override
   void dispose() {
     _lifecycleListener?.dispose();
-    for (final line in _lines) {
-      line.amount.dispose();
+    for (final line in [..._lines, ..._takenOut]) {
+      line.dispose();
     }
     super.dispose();
   }
@@ -233,73 +292,165 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     final provider = context.read<AccountProvider>();
     // All of them are checked before the first is sent.
     final amounts = <_Line, double?>{};
+    final names = <String>{};
     for (final line in _lines) {
+      if (line.isWanted || line.account != null || line.unsure) {
+        if (line.nameNow.isEmpty) {
+          if (line.isWanted || line.account != null) return _nameNeeded(l, line);
+        } else if (!names.add(line.nameNow.toLowerCase())) {
+          return l.accountNameTwice(line.nameNow);
+        }
+        // Counted as the server does: a Myanmar letter with its signs is several.
+        if (line.nameNow.runes.length > _longestName) {
+          return '${l.accountKindName(line.kind)}: ${l.accountNameTooLong}';
+        }
+      }
       final text = line.amount.text;
       if (text.trim().isEmpty) {
         amounts[line] = null;
         continue;
       }
       final read = readTypedAmount(text, _currency, l, zero: true);
-      if (read.problem != null) return '${line.name(l)}: ${read.problem}';
+      if (read.problem != null) return '${line.nameNow}: ${read.problem}';
       amounts[line] = read.value;
     }
-    for (final MapEntry(key: line, value: amount) in amounts.entries) {
+    final waiting = [..._lines];
+    while (waiting.isNotEmpty) {
+      final line = await _nextToSend(provider, waiting, names);
+      waiting.remove(line);
+      final amount = amounts[line];
       if (line.account == null) {
-        if (amount != null) {
-          line.account = await _sent(provider, line, () => _create(provider, line, line.name(l), amount));
+        if (line.isWanted) {
+          line.account = await _sent(provider, line, () => _create(provider, line, amount ?? 0));
         } else if (line.unsure) {
           // Taken out again, after a try that may have been stored.
           await provider.readAgain();
           if (!provider.loaded) return provider.error ?? l.voiceMoveAccountsLoadFailed;
-          line.account = _find(provider, line, line.name(l));
+          line.account = _find(provider, line);
           line.unsure = false;
+          if (line.account != null && line.nameNow.isEmpty) return _nameNeeded(l, line);
         }
         if (line.account == null) continue;
       }
       // Added before (the person came back to this page, or the answer to an
       // earlier try was lost): changed to what the page says now.
       final account = line.account!;
+      final name = line.nameNow;
+      final newName = line.unsure || account.name != name;
       final newAmount = line.unsure || account.openingBalance != (amount ?? 0);
       final newCurrency = line.unsure || account.currencyEnum != _currency;
-      if (newAmount || newCurrency) {
+      if (newName || newAmount || newCurrency) {
         line.account = await _sent(
           provider,
           line,
           () => provider.update(
             account.id,
+            name: newName ? name : null,
             openingBalance: newAmount ? amount ?? 0 : null,
             currency: newCurrency ? _currency : null,
           ),
         );
       }
       line.saved = line.amount.text;
+      line.savedName = name;
       // Skipped meanwhile: what was not sent yet stays unsent.
       if (!mounted) return null;
     }
     return null;
   }
 
-  Future<Account> _create(AccountProvider provider, _Line line, String name, double amount) async {
+  static const int _longestName = 40; // the server's limit
+
+  String _nameNeeded(AppLocalizations l, _Line line) => '${l.accountKindName(line.kind)}: ${l.accountNameNeeded}';
+
+  /// The next of [waiting] to send: the first whose name no other of them still
+  /// has on the server, which refuses a name that is taken. Where each waits
+  /// for another (two names changed over), one is given a name in between.
+  Future<_Line> _nextToSend(AccountProvider provider, List<_Line> waiting, Set<String> names) async {
+    for (final line in waiting) {
+      final name = line.nameNow.toLowerCase();
+      if (!waiting.any((other) => other != line && other.heldNames.contains(name))) return line;
+    }
+    for (final line in waiting) {
+      final account = line.account;
+      if (account == null) continue;
+      final start = String.fromCharCodes(line.nameNow.runes.take(_longestName - 5));
+      var number = 2;
+      while (names.contains('$start ($number)'.toLowerCase()) ||
+          provider.accounts.any((a) => a.name.toLowerCase() == '$start ($number)'.toLowerCase())) {
+        number++;
+      }
+      line.account = await _sent(provider, line, () => provider.update(account.id, name: '$start ($number)'));
+      return _nextToSend(provider, waiting, names);
+    }
+    return waiting.first;
+  }
+
+  Future<Account> _create(AccountProvider provider, _Line line, double amount) async {
+    final name = line.nameNow;
+    final firstTry = line.sentAs.add(name);
     try {
       return await provider.create(
           name: name, kind: line.kind, currency: _currency, openingBalance: amount, saveKey: line.saveKey);
     } on ApiException catch (e) {
-      // An earlier try was stored with another amount; the list is read again
-      // by now.
-      final stored = e.isAlreadySaved ? _find(provider, line, name) : null;
-      if (stored == null) rethrow;
-      return stored;
+      // An earlier try was stored with another amount or name; the list is read
+      // again by now.
+      final stored = e.isAlreadySaved ? _find(provider, line) : null;
+      if (stored != null) return stored;
+      final status = e.statusCode;
+      if (firstTry && status != null && status < 500) line.sentAs.remove(name);
+      rethrow;
     }
   }
 
   /// The account that a try to add [line] made. The person had none before, so
-  /// its name is enough.
-  Account? _find(AccountProvider provider, _Line line, String name) {
+  /// a name it was sent with is enough, unless it is another line's by now.
+  Account? _find(AccountProvider provider, _Line line) {
+    final others = {for (final other in _lines) if (other != line) other.account?.id};
     for (final account in provider.accounts) {
-      if (account.name == name && account.kind == line.kind) return account;
+      if (account.kind == line.kind && line.sentAs.contains(account.name) && !others.contains(account.id)) return account;
     }
     return null;
   }
+
+  /// "Add another account": its kind first, then a line for its name and amount.
+  Future<void> _addLine() async {
+    final l = AppLocalizations.of(context);
+    FocusManager.instance.primaryFocus?.unfocus();
+    final kind = await showAppBottomSheet<String>(
+      context: context,
+      builder: (sheet) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l.welcomeAccountKind, style: Theme.of(sheet).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            for (final kind in accountKinds)
+              ListTile(
+                key: WelcomeGuideScreen.kindKey(kind),
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(accountKindIcon(kind)),
+                title: Text(l.accountKindName(kind)),
+                onTap: () => Navigator.pop(sheet, kind),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (kind == null || !mounted || _busy || _page != _Page.accounts) return;
+    final line = _Line('new${++_addedLines}', kind, added: true);
+    setState(() => _lines.add(line));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _lines.contains(line)) line.nameFocus.requestFocus();
+    });
+  }
+
+  void _takeOut(_Line line) => setState(() {
+        _lines.remove(line);
+        _takenOut.add(line);
+        _problem = null;
+      });
 
   /// Sends a change to [line]'s account. After one that got no answer the app's
   /// own list may be an old one: it is read again before anything relies on it
@@ -314,6 +465,10 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
       if (status == null || status >= 500) {
         line.unsure = true;
         unawaited(provider.readAgain());
+      }
+      // Which one it is, when there are several.
+      if (e is ApiException && e.code == 'account_name_taken') {
+        throw ApiException('${line.nameNow}: ${e.message}', statusCode: e.statusCode, code: e.code);
       }
       rethrow;
     }
@@ -440,7 +595,7 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
     }
     if (!mounted) return true;
     if (!wanted()) return false;
-    final unsaved = _lines.any((line) => line.amount.text.trim() != line.saved.trim());
+    final unsaved = _lines.any((line) => line.isUnsaved);
     if (unsaved && !await confirmDiscardChanges(context)) return false;
     if (!mounted) return true;
     if (!wanted()) return false;
@@ -585,9 +740,21 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
         _Page.accounts => [
             ..._heading(l.welcomeAccountsTitle, l.welcomeAccountsBody),
             const SizedBox(height: 16),
-            if (_accountsKnown == _Known.yes)
-              for (final line in _lines) _amountField(l, line)
-            else
+            if (_accountsKnown == _Known.yes) ...[
+              for (final line in _lines) _accountFields(l, line),
+              OutlinedButton.icon(
+                key: WelcomeGuideScreen.addAccountKey,
+                onPressed: _busy ? null : _addLine,
+                icon: const Icon(Icons.add_rounded),
+                label: Text(l.welcomeAddAccount, textAlign: TextAlign.center),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l.welcomeAccountsLater,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, height: 1.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+            ] else
               ..._notRead(l, l.voiceMoveAccountsLoadFailed, _checkAccounts),
           ],
         _Page.reminder => [
@@ -630,21 +797,80 @@ class _WelcomeGuideScreenState extends State<WelcomeGuideScreen> {
         ),
       ];
 
-  Widget _amountField(AppLocalizations l, _Line line) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: TextField(
-          key: WelcomeGuideScreen.amountKey(line.id),
-          controller: line.amount,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: const [AmountDigitsFormatter()],
-          textInputAction: line == _lines.last ? TextInputAction.done : TextInputAction.next,
-          decoration: InputDecoration(
-            labelText: line.name(l),
-            prefixIcon: Icon(accountKindIcon(line.kind)),
-            suffixText: _currency.symbol.isEmpty ? _currency.displayCode : _currency.symbol,
+  /// An account's name and what is in it: beside each other, or under each
+  /// other where that is too narrow.
+  Widget _accountFields(AppLocalizations l, _Line line) {
+    final name = TextField(
+      key: WelcomeGuideScreen.nameKey(line.id),
+      controller: line.name,
+      focusNode: line.nameFocus,
+      scrollController: line.nameScroll,
+      inputFormatters: [LengthLimitingTextInputFormatter(_longestName)],
+      textInputAction: TextInputAction.next,
+      // To its amount, not to what takes the line out.
+      onEditingComplete: line.amountFocus.requestFocus,
+      decoration: InputDecoration(
+        // The type stands on the box, whatever the name in it.
+        label: Text(
+          l.accountKindName(line.kind),
+          semanticsLabel: '${l.accountKindName(line.kind)}: ${l.accountName}',
+        ),
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        hintText: l.name,
+        prefixIcon: Padding(
+          padding: const EdgeInsets.only(left: 12, right: 8),
+          child: Icon(accountKindIcon(line.kind)),
+        ),
+        prefixIconConstraints: const BoxConstraints(minHeight: 48),
+        // Not once it may be an account: that is deleted in Accounts.
+        suffixIcon: line.added && line.account == null && !line.unsure
+            ? IconButton(
+                key: WelcomeGuideScreen.removeKey(line.id),
+                tooltip: l.welcomeTakeOut,
+                icon: const Icon(Icons.close_rounded),
+                onPressed: _busy ? null : () => _takeOut(line),
+              )
+            : null,
+      ),
+    );
+    final amount = TextField(
+      key: WelcomeGuideScreen.amountKey(line.id),
+      controller: line.amount,
+      focusNode: line.amountFocus,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: const [AmountDigitsFormatter()],
+      textInputAction: line == _lines.last ? TextInputAction.done : TextInputAction.next,
+      decoration: InputDecoration(
+        // Only a screen reader needs to be told what this is, and whose.
+        label: ListenableBuilder(
+          listenable: line.name,
+          builder: (_, __) => Semantics(
+            label: '${line.nameNow.isEmpty ? l.accountKindName(line.kind) : line.nameNow}: ${l.welcomeAmountNow}',
+            child: const SizedBox.shrink(),
           ),
         ),
-      );
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        hintText: '0',
+        suffixText: _currency.symbol.isEmpty ? _currency.displayCode : _currency.symbol,
+      ),
+    );
+    return Padding(
+      key: ValueKey(line.id),
+      padding: const EdgeInsets.only(bottom: 14),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final narrow = box.maxWidth < MediaQuery.textScalerOf(context).scale(320);
+          return Flex(
+            direction: narrow ? Axis.vertical : Axis.horizontal,
+            mainAxisSize: MainAxisSize.min,
+            children: narrow
+                ? [name, const SizedBox(height: 8), amount]
+                : [Expanded(flex: 5, child: name), const SizedBox(width: 8), Expanded(flex: 4, child: amount)],
+          );
+        },
+      ),
+    );
+  }
 
   List<Widget> _notRead(AppLocalizations l, String text, Future<void> Function() check) => [
         Text(text, textAlign: TextAlign.center),

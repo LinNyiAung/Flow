@@ -513,6 +513,15 @@ void main() {
               await _lookThrough(tester);
               await _reach(tester, find.byKey(WelcomeGuideScreen.skipKey));
               if (title == l.welcomeAccountsTitle) {
+                // Another account, with a long name and a large amount.
+                await _tap(tester, find.byKey(WelcomeGuideScreen.addAccountKey));
+                await _reach(tester, find.byKey(WelcomeGuideScreen.kindKey('other')));
+                await _tap(tester, find.byKey(WelcomeGuideScreen.kindKey('mobile_wallet')));
+                await tester.enterText(
+                    find.byKey(WelcomeGuideScreen.nameKey('new1')), 'A wallet with quite a long name of forty');
+                await tester.enterText(find.byKey(WelcomeGuideScreen.amountKey('new1')), '123456789012');
+                await _lookThrough(tester);
+                await _tap(tester, find.byKey(WelcomeGuideScreen.removeKey('new1')));
                 // What can go wrong here is said under the last field.
                 await tester.enterText(find.byKey(WelcomeGuideScreen.amountKey('wave')), '1.234');
                 await _tap(tester, next);

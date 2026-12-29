@@ -483,7 +483,11 @@ void main() {
         expect(_unnamed(tester), isEmpty, reason: 'page $page');
         if (page == 3) {
           for (final name in [l.accountKindName('cash'), l.accountKindName('bank'), 'KBZPay', 'WavePay']) {
-            expect(find.bySemanticsLabel(name), findsOneWidget);
+            expect(find.bySemanticsLabel(RegExp('^${RegExp.escape('$name: ${l.welcomeAmountNow}')}')), findsOneWidget);
+          }
+          for (final (kind, boxes) in [('cash', 1), ('bank', 1), ('mobile_wallet', 2)]) {
+            expect(find.bySemanticsLabel(RegExp('^${RegExp.escape('${l.accountKindName(kind)}: ${l.accountName}')}')),
+                findsNWidgets(boxes));
           }
         }
         if (page == 5) break;
