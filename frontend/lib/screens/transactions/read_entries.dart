@@ -380,7 +380,7 @@ class ReadEntryCard extends StatelessWidget {
         child: Ink(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: isOn ? Theme.of(context).cardTheme.color : AppTheme.trackFor(context),
+            color: isOn ? Theme.of(context).cardTheme.color : AppTheme.offCardFor(context),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: isOn ? amountColor.withValues(alpha: 0.3) : scheme.outline),
           ),

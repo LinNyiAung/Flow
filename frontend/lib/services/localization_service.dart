@@ -1176,7 +1176,7 @@ class AppLocalizations {
       'planFeature_insight_custom': 'Custom insights',
       'planFeature_entry': 'Receipt, text and voice entry',
       'planFeature_budget_suggestion': 'Ko Toe Pwar budget ideas',
-      'planFeature_reports': 'PDF reports',
+      'planFeature_reports': 'PDF and Excel reports',
       'planFamilyRow': 'Family book',
       'planFamilyJoin': 'Join',
       'planFamilyPeople': 'people',
@@ -2699,7 +2699,7 @@ class AppLocalizations {
       'planFeature_insight_custom': 'စိတ်ကြိုက် သုံးသပ်ချက်',
       'planFeature_entry': 'ပြေစာ၊ စာသားနှင့် အသံဖြင့် စာရင်းသွင်းခြင်း',
       'planFeature_budget_suggestion': 'ကိုတိုးပွား၏ ဘတ်ဂျက် အကြံပြုချက်',
-      'planFeature_reports': 'PDF အစီရင်ခံစာ',
+      'planFeature_reports': 'PDF နှင့် Excel အစီရင်ခံစာ', // needs native review
       'planFamilyRow': 'မိသားစုစာရင်း',
       'planFamilyJoin': 'ဝင်နိုင်သည်',
       'planFamilyPeople': 'ဦး',

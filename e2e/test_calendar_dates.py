@@ -734,6 +734,41 @@ def section_today():
         check(got == _week_of(_today_in("Asia/Yangon")),
               "today: an old app's report timezone_offset is ignored (the person's zone decides)", got)
 
+        # ---- the daily averages of a period that is still running count the days so far
+        p, today = people["yangon"], _today_in("Asia/Yangon")
+
+        def averages(start, end):
+            """(days counted, spending a day) of the custom report and of the same one in every currency."""
+            window = {"period": "custom", "start_date": start.isoformat(), "end_date": end.isoformat()}
+            one = c.post("/api/reports/generate", headers=p["h"], json={**window, "currency": "usd"}).json()
+            many = c.post("/api/reports/generate-multi-currency", headers=p["h"], json=window).json()
+            return [(x.get("days_counted"), round(x.get("average_daily_outflow", -1), 6))
+                    for x in (one, *many.get("currency_reports", []))]
+
+        def spend(day, amount):
+            r = c.post("/api/transactions", headers=p["h"], json={
+                "type": "outflow", "main_category": "Food & Daily Living", "sub_category": "Groceries",
+                "amount": amount, "currency": "usd", "date": f"{day.isoformat()}T12:00:00"})
+            check(r.status_code == 200, f"averages: spent {amount} on {day}", r.text[:200])
+
+        def in_days_(n):
+            return today + timedelta(days=n)
+        got = averages(in_days_(-9), in_days_(20))
+        check(got == [(10, 0.0)], "averages: a running period without entries has 10 days so far", got)
+        spend(in_days_(-3), 120)
+        got = averages(in_days_(-9), in_days_(20))
+        check(got == [(10, 12.0)] * 2, "averages: a period running for 10 days (30 in all) divides by the 10 days so far", got)
+        got = averages(in_days_(-9), today)
+        check(got == [(10, 12.0)] * 2, "averages: a period that ends today divides by all its days", got)
+        got = averages(in_days_(-11), in_days_(-2))
+        check(got == [(10, 12.0)] * 2, "averages: a period that is over divides by all its days", got)
+        spend(in_days_(2), 120)
+        got = averages(in_days_(-9), in_days_(20))
+        check(got == [(12, 20.0)] * 2,
+              "averages: an entry dated the day after tomorrow is in the total, so its days count too", got)
+        got = averages(in_days_(1), in_days_(10))
+        check(got == [(10, 12.0)] * 2, "averages: a period that has not begun divides by all its days", got)
+
         # ---- the quota week resets at the person's local midnight
         for key, p in people.items():
             got = _weekly_resets_at(c, p)

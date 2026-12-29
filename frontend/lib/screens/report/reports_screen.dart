@@ -779,8 +779,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Widget _buildReportContent(FinancialReport report) {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    // Inclusive calendar days: the same divisor the backend uses for the
-    // daily averages below (and the "Per day" tile).
+    // The same divisor the backend uses for the daily averages below (and
+    // the "Per day" tile): the days so far while the period is running.
     final days = report.daysCovered;
     final savedPct = report.totalInflow > 0
         ? ((report.totalInflow - report.totalOutflow) / report.totalInflow * 100)

@@ -304,3 +304,12 @@ String markdownToPlainText(String md) {
   }
   return out.join('\n').trim();
 }
+
+/// [md] as the start of it reads in a small card: [markdownToPlainText]
+/// without blank lines, rules and the signs of its lists.
+String markdownPreview(String md) => markdownToPlainText(md)
+    .split('\n')
+    .where((line) => !_rule.hasMatch(line))
+    .map((line) => line.replaceFirst(RegExp(r'^\s*[-•]\s+'), '').trim())
+    .where((line) => line.isNotEmpty)
+    .join('\n');

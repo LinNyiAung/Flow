@@ -29,6 +29,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// What is in Recent, and how often the accounts were asked for.
 List<Map<String, dynamic>> _recent = [];
+
+/// The chat with Ko Toe Pwar so far: (who, what).
+List<(String, String)> _chat = [];
 int _accountReads = 0;
 
 /// The server answers once this is completed; false: with an error.
@@ -50,6 +53,10 @@ Future<http.Response> _serve(http.Request request) async {
         'total_outflow': 0,
       }),
     '/api/transactions' => _json(_recent),
+    '/api/chat/history' => _json([
+        for (final (role, content) in _chat)
+          {'role': role, 'content': content, 'timestamp': '2026-12-29T10:00:00Z'},
+      ]),
     '/api/goals' || '/api/budgets' => _json([]),
     '/api/accounts' => _json({
         'accounts': [
@@ -119,11 +126,27 @@ void main() {
     SharedPreferences.setMockInitialValues({'access_token': 't'});
     _held = 0;
     _recent = [];
+    _chat = [];
     _accountReads = 0;
     ApiService.httpClientOverride = MockClient(_serve);
     addTearDown(() => ApiService.httpClientOverride = null);
   });
   final en = AppLocalizations(const Locale('en'));
+
+  testWidgets("the chat card shows his last answer without Markdown signs, and the person's words as typed",
+      (tester) async {
+    _chat = [('user', 'food?'), ('assistant', 'You spent **Ks 5,000** on food.\n\n- **Rice**')];
+    await _openHome(tester);
+    await _answer(tester, true);
+    expect(find.text('You spent Ks 5,000 on food.\nRice'), findsOneWidget);
+    expect(find.textContaining('**'), findsNothing);
+
+    _chat = [('user', 'is 2 ** 3 = 8?')];
+    await tester.pumpWidget(const SizedBox());
+    await _openHome(tester);
+    await _answer(tester, true);
+    expect(find.text('is 2 ** 3 = 8?'), findsOneWidget);
+  });
 
   testWidgets('while the figures load it shows no zero and does not say that nothing was spent', (tester) async {
     _held = 5000;

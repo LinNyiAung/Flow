@@ -3,6 +3,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:frontend/utils/date_format.dart';
+import 'package:frontend/utils/safe_markdown.dart';
+import 'package:frontend/models/chat.dart';
 import 'package:frontend/models/plan_status.dart';
 import 'package:frontend/models/user.dart';
 import 'package:frontend/providers/chat_provider.dart';
@@ -1192,13 +1194,9 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     );
   }
 
-  // Strips the leading markdown noise (headings, bullets) off an AI report
-  // so a one-line "continue reading" preview doesn't start with a stray
-  // "##" or "*". Mirrors insights_screen.dart's own _firstLine helper.
+  // The first line of an AI report, without its Markdown signs.
   String _firstInsightLine(String content) {
-    final stripped = content.replaceAll(RegExp(r'^[#*\-\s]+', multiLine: true), '').trim();
-    final idx = stripped.indexOf('\n');
-    final firstBlock = idx == -1 ? stripped : stripped.substring(0, idx);
+    final firstBlock = markdownPreview(content).split('\n').first;
     return firstBlock.length > 120 ? '${firstBlock.substring(0, 120)}…' : firstBlock;
   }
 
@@ -1222,7 +1220,8 @@ class _HomeScreenState extends State<HomeScreen> with CategoryIconsRefresh {
     final String body;
     if (lastMessage != null) {
       headline = localizations.continueChatting;
-      body = lastMessage.content;
+      // His answers are Markdown; the person's own words stay as typed.
+      body = lastMessage.role == MessageRole.assistant ? markdownPreview(lastMessage.content) : lastMessage.content;
     } else {
       // No chat yet: he introduces himself.
       headline = localizations.helloAi;

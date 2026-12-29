@@ -932,11 +932,8 @@ class _AiChatScreenState extends State<AiChatScreen>
     );
   }
 
-  String _stripHeadings(String content) =>
-      content.replaceAll(RegExp(r'^#+\s*', multiLine: true), '').trim();
-
   String _firstLine(String content) {
-    final clean = _stripHeadings(content);
+    final clean = markdownToPlainText(content);
     final idx = clean.indexOf('\n');
     final firstBlock = idx == -1 ? clean : clean.substring(0, idx);
     final sentenceEnd = firstBlock.indexOf('. ');
@@ -947,9 +944,9 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   String _restOfContent(String content) {
-    final clean = _stripHeadings(content);
+    final clean = markdownToPlainText(content);
     final first = _firstLine(content);
     final rest = clean.startsWith(first) ? clean.substring(first.length).trim() : clean;
-    return rest.isEmpty ? content : rest;
+    return rest.isEmpty ? clean : rest;
   }
 }

@@ -102,6 +102,7 @@ class FinancialReport(BaseModel):
     # Daily averages
     average_daily_inflow: float
     average_daily_outflow: float
+    days_counted: int  # what the averages are divided by (report_routes.days_counted)
 
     currency: CurrencyCode  # NEW - which currency this report is for
     generated_at: datetime
@@ -121,6 +122,7 @@ class CurrencyReport(BaseModel):
     outflow_count: int
     average_daily_inflow: float
     average_daily_outflow: float
+    days_counted: int
     by_account: List[AccountBreakdown] = []
 
 class MultiCurrencyFinancialReport(BaseModel):

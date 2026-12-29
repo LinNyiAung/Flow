@@ -184,7 +184,10 @@ def generate_financial_report_pdf(report: FinancialReport, user_name: str, tz: t
     elements.append(Spacer(1, 0.3*inch))
     
     # Daily Averages
-    avg_heading = Paragraph("Daily Averages", subheading_style)
+    whole_period = (report.end_date - report.start_date).days + 1
+    so_far = "" if report.days_counted >= whole_period else \
+        f" ({report.days_counted} {'day' if report.days_counted == 1 else 'days'} so far)"
+    avg_heading = Paragraph(f"Daily Averages{so_far}", subheading_style)
     elements.append(avg_heading)
     
     avg_data = [
