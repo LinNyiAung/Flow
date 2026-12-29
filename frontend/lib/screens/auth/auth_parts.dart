@@ -208,27 +208,30 @@ class CodeBoxes extends StatelessWidget {
       ),
     );
 
-    return Pinput(
-      length: 6,
-      controller: controller,
-      focusNode: focusNode,
-      defaultPinTheme: defaultPinTheme,
-      focusedPinTheme: defaultPinTheme.copyWith(
-        decoration: defaultPinTheme.decoration!.copyWith(
-          border: Border.all(color: AppTheme.accentFor(context), width: 1.5),
+    return Semantics(
+      label: AppLocalizations.of(context).enterTheCodeTitle,
+      child: Pinput(
+        length: 6,
+        controller: controller,
+        focusNode: focusNode,
+        defaultPinTheme: defaultPinTheme,
+        focusedPinTheme: defaultPinTheme.copyWith(
+          decoration: defaultPinTheme.decoration!.copyWith(
+            border: Border.all(color: AppTheme.accentFor(context), width: 1.5),
+          ),
         ),
+        submittedPinTheme: submittedPinTheme,
+        followingPinTheme: defaultPinTheme,
+        errorPinTheme: errorPinTheme,
+        forceErrorState: hasError,
+        // Clear the error only when the user types: the code is wiped
+        // programmatically after a failed attempt, and that change must
+        // not hide the error it just showed.
+        onChanged: (value) {
+          if (value.isNotEmpty) onTyping();
+        },
+        onCompleted: (_) => onCompleted(),
       ),
-      submittedPinTheme: submittedPinTheme,
-      followingPinTheme: defaultPinTheme,
-      errorPinTheme: errorPinTheme,
-      forceErrorState: hasError,
-      // Clear the error only when the user types: the code is wiped
-      // programmatically after a failed attempt, and that change must
-      // not hide the error it just showed.
-      onChanged: (value) {
-        if (value.isNotEmpty) onTyping();
-      },
-      onCompleted: (_) => onCompleted(),
     );
   }
 }
@@ -248,8 +251,9 @@ class ResendCodeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           localizations.didntGetItPrefix,

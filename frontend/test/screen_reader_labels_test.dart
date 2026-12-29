@@ -34,6 +34,7 @@ import 'package:frontend/screens/ai/ai_chat_screen.dart';
 import 'package:frontend/screens/auth/forgot_password_screen.dart';
 import 'package:frontend/screens/auth/login_screen.dart';
 import 'package:frontend/screens/auth/register_screen.dart';
+import 'package:frontend/screens/auth/verify_email_screen.dart';
 import 'package:frontend/screens/budgets/ai_budget_suggestion_screen.dart';
 import 'package:frontend/screens/budgets/budget_detail_screen.dart';
 import 'package:frontend/screens/budgets/budgets_screen.dart';
@@ -246,6 +247,7 @@ final Map<String, Widget Function()> screens = {
   'login': () => const LoginScreen(),
   'register': () => RegisterScreen(),
   'forgot password': () => const ForgotPasswordScreen(),
+  'email code': () => const VerifyEmailScreen(email: 'aye@example.com', password: 'secret123', isNew: true),
   'home': () => const HomeScreen(),
   'entries': () => TransactionsListScreen(),
   'entries of a day': () => TransactionsListScreen(
