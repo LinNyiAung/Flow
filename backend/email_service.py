@@ -266,7 +266,6 @@ MONO = "'SF Mono', Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace"
 ICON_FILE = "toepwar-icon.png"
 MAIL_MASCOT_FILE = "ko-toe-pwar-mail-happy.png"
 MASCOT_ALT = "Ko Toe Pwar"
-# The inbox preview line of the verification email (hidden in the body). Not one of the editable texts.
 TAGLINE = "Toe Pwar – Personal Finance AI"
 
 

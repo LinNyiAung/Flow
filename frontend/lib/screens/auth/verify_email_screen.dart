@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
@@ -59,8 +60,9 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
     _timer?.cancel();
     _secondsLeft = time.inSeconds;
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() => _secondsLeft--);
-      if (_secondsLeft <= 0) timer.cancel();
+      // tick, as calls are left out while the person reads the email in another tab or app.
+      setState(() => _secondsLeft = max(0, time.inSeconds - timer.tick));
+      if (_secondsLeft == 0) timer.cancel();
     });
   }
 
@@ -104,11 +106,11 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
       _isVerifying = true;
       _error = null;
     });
+    final navigator = Navigator.of(context);
     try {
       await _auth.verifyEmail(email: widget.email, password: widget.password, code: _code.text);
-      if (!mounted) return;
-      // The root shows the app now, or that the account is suspended.
-      Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
+      // The root shows the app now, or that the account is suspended; also for who went back meanwhile.
+      if (navigator.mounted) navigator.pushNamedAndRemoveUntil('/', (route) => false);
     } catch (e) {
       if (!mounted) return;
       final code = e is ApiException ? e.code : null;
@@ -137,8 +139,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: AuthShell(
         child: Column(
@@ -152,7 +153,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
               subtitle: [
                 if (!widget.isNew) l.emailNotVerifiedYet,
                 '${l.sentCodeToPrefix} ${widget.email}.',
-                l.expiresInThirtyMinutes,
+                if (widget.isNew) l.expiresInThirtyMinutes, // an earlier one may still be the one to type
               ].join(' '),
             ),
             const SizedBox(height: 24),
@@ -171,30 +172,6 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
             AuthPrimaryButton(label: l.verifyCodeButton, isLoading: _isVerifying, onPressed: _verify),
             const SizedBox(height: 18),
             ResendCodeRow(secondsLeft: _secondsLeft, isResending: _isResending, onResend: _resend),
-            const SizedBox(height: 22),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: theme.cardTheme.color,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(color: theme.cardTheme.shadowColor ?? Colors.black12, blurRadius: 3, offset: const Offset(0, 1)),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l.whyExtraStepTitle,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSurface)),
-                  const SizedBox(height: 6),
-                  Text(
-                    l.emailVerificationExplanation,
-                    style: TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.6),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: 14),
             Text(
               l.checkSpamHint,

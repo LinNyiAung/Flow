@@ -63,6 +63,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # ==================== CONSTANTS ====================
 
 VERIFICATION_CODE_TTL = timedelta(minutes=30)
+CODE_NEARLY_OVER = timedelta(minutes=5)  # too little left to count as a code that still works
 OTP_TTL = timedelta(minutes=10)
 OTP_MAX_ATTEMPTS = 5
 OTP_LOCKOUT = timedelta(minutes=30)
@@ -363,10 +364,14 @@ async def verify_email_code(request: VerifyEmailCodeRequest):
         await auth_codes_db.use_verification(user["_id"], now, code_hash=row["code_hash"])
 
     # Also when this request verified nothing: the same code sent twice at once may have.
-    user = await users_db.get_user(user["_id"])
-    if not user or user.get("is_verified") is not True:
+    again = await users_db.get_user(user["_id"])
+    if not again or again.get("is_verified") is not True:
         raise _verify_code_error("code_expired")
-    return await _signed_in(user)
+    # Verified by a password reset meanwhile: the password checked above may be that of a stranger who signed up with
+    # this address.
+    if again.get("password_version") != user.get("password_version"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    return await _signed_in(again)
 
 
 @router.post("/resend-verification")
@@ -383,8 +388,12 @@ async def resend_verification_email(request: ResendVerificationRequest, backgrou
     user = await find_user_by_email(email)
     waiting = user and user.get("is_verified") is not True and not account_guard.is_suspended(user)
     row = await auth_codes_db.get_verification(user["_id"]) if waiting else None
-    if request.only_if_needed and row and row["code_expires_at"] and ensure_utc_datetime(row["code_expires_at"]) > now:
-        return generic
+    if row:
+        locked_until, code_until = (ensure_utc_datetime(row[k]) for k in ("locked_until", "code_expires_at"))
+        if locked_until and locked_until > now:
+            return generic  # before the limiter: asking during a lockout must not use up the codes for after it
+        if request.only_if_needed and code_until and code_until > now + CODE_NEARLY_OVER:
+            return generic
 
     if not _verification_email_limiter.allow(email) or not waiting:
         return generic

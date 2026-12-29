@@ -854,8 +854,6 @@ class AppLocalizations {
       'neverSellDataSuffix': '. We never sell your data.',
       'createAccountButton': 'Create account',
       'alreadyHaveAccountPrefix': 'Already have one? ',
-      'whyExtraStepTitle': 'Why the extra step',
-      'emailVerificationExplanation': 'Your email is the only way back into the account if you forget the password — so it has to be an address you really hold. Nothing is charged and no other email follows.',
       'termsAndConditionsTitle': 'Terms and Conditions',
       'welcomeToToePwarTagline': 'Welcome to Toe Pwar - Personal Finance AI',
       'termsAndConditionsBody': 'By using Toe Pwar, you agree to:\n\n1. Use the app for personal financial management only\n\n2. Provide accurate information when creating transactions\n\n3. Keep your account credentials secure\n\n4. Not misuse AI features or attempt to manipulate the system\n\n5. Understand that financial insights are suggestions, not professional advice\n\n6. Accept that Plus and Pro features require an active plan\n\n7. Allow us to process your financial data to provide personalized insights',
@@ -2376,8 +2374,6 @@ class AppLocalizations {
       'neverSellDataSuffix': ' ကို လက်ခံပါသည်။ သင့်ဒေတာကို ကျွန်ုပ်တို့ ဘယ်သောအခါမျှ ရောင်းချမည် မဟုတ်ပါ။',
       'createAccountButton': 'အကောင့်ဖန်တီးရန်',
       'alreadyHaveAccountPrefix': 'အကောင့်ရှိပြီးသားလား? ',
-      'whyExtraStepTitle': 'ဘာကြောင့် ဒီအဆင့်ထပ်လိုအပ်တာလဲ',
-      'emailVerificationExplanation': 'သင့်အီးမေးလ်သည် စကားဝှက်မေ့သွားပါက အကောင့်ထဲသို့ ပြန်ဝင်ရန် တစ်ခုတည်းသောနည်းလမ်းဖြစ်သောကြောင့် သင်တကယ်ပိုင်ဆိုင်သည့်လိပ်စာဖြစ်ရပါမည်။ ငွေကြေးမည်သည့်အရာမျှ ကောက်ခံမည်မဟုတ်ပြီး အခြားအီးမေးလ်များလည်း ဆက်လက်ပေးပို့မည် မဟုတ်ပါ။',
       'termsAndConditionsTitle': 'စည်းမျဉ်းများနှင့် သတ်မှတ်ချက်များ',
       'welcomeToToePwarTagline': 'တိုးပွား - ကိုယ်ပိုင်ငွေကြေး AI မှ ကြိုဆိုပါသည်',
       'termsAndConditionsBody': 'တိုးပွားကို အသုံးပြုခြင်းဖြင့် သင်သည် အောက်ပါတို့ကို သဘောတူပါသည်−\n\n၁။ အက်ပ်ကို ကိုယ်ပိုင်ငွေကြေးစီမံခန့်ခွဲမှုအတွက်သာ အသုံးပြုမည်\n\n၂။ ငွေစာရင်းသွင်းမှုများပြုလုပ်ရာတွင် မှန်ကန်သောအချက်အလက်များကို ပေးမည်\n\n၃။ သင့်အကောင့်အထောက်အထားများကို လုံခြုံစွာထိန်းသိမ်းမည်\n\n၄။ AI ဝန်ဆောင်မှုများကို အလွဲသုံးစားမပြုလုပ်ခြင်း သို့မဟုတ် စနစ်ကို လှည့်ဖြားရန် မကြိုးစားခြင်း\n\n၅။ ငွေကြေးဆိုင်ရာ သုံးသပ်ချက်များသည် အကြံပြုချက်များသာဖြစ်ပြီး ကျွမ်းကျင်သူအကြံဉာဏ်မဟုတ်ကြောင်း နားလည်ခြင်း\n\n၆။ Plus နှင့် Pro အင်္ဂါရပ်များအတွက် တက်ကြွသော အစီအစဉ် လိုအပ်ကြောင်း လက်ခံခြင်း\n\n၇။ ကိုယ်ပိုင်ဆိုင်ရာသုံးသပ်ချက်များ ပေးရန် သင့်ငွေကြေးဒေတာကို ကျွန်ုပ်တို့ လုပ်ဆောင်ခွင့်ပြုခြင်း',
@@ -4021,8 +4017,6 @@ class AppLocalizations {
   String get neverSellDataSuffix => translate('neverSellDataSuffix');
   String get createAccountButton => translate('createAccountButton');
   String get alreadyHaveAccountPrefix => translate('alreadyHaveAccountPrefix');
-  String get whyExtraStepTitle => translate('whyExtraStepTitle');
-  String get emailVerificationExplanation => translate('emailVerificationExplanation');
   String get termsAndConditionsTitle => translate('termsAndConditionsTitle');
   String get welcomeToToePwarTagline => translate('welcomeToToePwarTagline');
   String get termsAndConditionsBody => translate('termsAndConditionsBody');

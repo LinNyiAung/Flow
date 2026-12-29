@@ -180,6 +180,7 @@ void main() {
     await _signIn(tester);
     expect(_screen, findsOneWidget);
     expect(find.textContaining(en.emailNotVerifiedYet), findsOneWidget);
+    expect(find.textContaining(en.expiresInThirtyMinutes), findsNothing, reason: 'the code may be an earlier one');
     expect(find.byKey(VerifyEmailScreen.differentAddressKey), findsNothing);
     expect(_bodies(_resend), [
       {'email': _email, 'only_if_needed': true},
@@ -269,6 +270,20 @@ void main() {
     await _settle(tester);
     expect(_bodies(_verify), hasLength(1));
     expect(find.text('the app'), findsOneWidget);
+  });
+
+  testWidgets('back while the code is being checked: still in the app when it was right', (tester) async {
+    final wait = Completer<http.Response>();
+    _answers.add(() => wait.future);
+    await _open(tester);
+    await _signUp(tester);
+    await _type(tester, '123456');
+    await _tap(tester, find.byTooltip(en.goBack));
+    expect(find.byType(RegisterScreen), findsOneWidget);
+    wait.complete(_json(_signedIn(verified: true)));
+    await _settle(tester);
+    expect(find.text('the app'), findsOneWidget);
+    expect(find.byType(RegisterScreen), findsNothing);
   });
 
   testWidgets('fewer than six digits are not sent', (tester) async {
