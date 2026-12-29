@@ -273,8 +273,9 @@ async def follow_profile_name(user_id: str, name: str) -> None:
 async def update_member(user: Mapping[str, Any], member_id: str, display_name: Optional[str] = None,
                         role: Optional[str] = None) -> Dict[str, Any]:
     """Admins rename placeholders and former members only (an active account member's name is their own); only the
-    owner moves an active account member between admin and member, and never their own role."""
+    owner moves an active account member between admin and member, and never their own role. A new admin is told."""
     _, family = await _context(user)
+    new_admin = None
     async with transaction():
         me = await _lock_and_reread(user, family["id"])
         target = await fdb.get_member(member_id, family["id"])
@@ -291,15 +292,21 @@ async def update_member(user: Mapping[str, Any], member_id: str, display_name: O
             if target["role"] == "owner" or target["kind"] != "account" or target["status"] != "active":
                 _fail(user, "not_allowed")
             fields["role"] = role
+            if role == "admin" and target["role"] != "admin":
+                new_admin = target["user_id"]
         if fields:
             await fdb.update_member(target["id"], **fields)
+    if new_admin:
+        await _notify(new_admin, "family_admin", "family_admin", {"family_id": family["id"]}, family["name"],
+                      family_name=family["name"])
     return await overview(user)
 
 
 async def _notify(user_id: Optional[str], kind: str, key: str, subject: Dict[str, str], ref_name: str,
-                  **values: Any) -> None:
+                  message_key: Optional[str] = None, **values: Any) -> None:
     """One notification in the recipient's language, linked to `subject` (the invite or the family, e.g.
-    {"family_id": ...}); a failure is logged, never raised (the change is done)."""
+    {"family_id": ...}): the texts <key>_title and `message_key` (default <key>_msg). A failure is logged, never raised
+    (the change is done)."""
     if not user_id:
         return
     try:
@@ -308,7 +315,8 @@ async def _notify(user_id: Optional[str], kind: str, key: str, subject: Dict[str
             return
         lang = user_language(person)
         await notification_service.create_notification(
-            user_id, kind, translate(f"{key}_title", lang), translate(f"{key}_msg", lang, **values),
+            user_id, kind, translate(f"{key}_title", lang),
+            translate(message_key or f"{key}_msg", lang, **values),
             label=ref_name, links=subject)
     except Exception:  # noqa: BLE001
         logger.exception("Could not send the %s notification", kind)
@@ -349,17 +357,21 @@ async def remove_member(user: Mapping[str, Any], member_id: str) -> Dict[str, An
 
 
 async def leave(user: Mapping[str, Any]) -> Dict[str, Any]:
-    """Any member but the owner becomes former (role kept). Under the family lock, re-reading the caller's row."""
+    """Any member but the owner becomes former (role kept); the owner and the admins are told. Under the family lock,
+    re-reading the caller's row."""
     _, family = await _context(user)
     async with transaction():
         me = await _lock_and_reread(user, family["id"])
         if me["role"] == "owner" or not await fdb.set_former(me["id"], _now()):
             _fail(user, "owner_must_hand_over")
+    for admin_id in await fdb.admin_user_ids(family["id"]):  # active ones only: never the one who left
+        await _notify(admin_id, "family_member_left", "family_member_left", {"family_id": family["id"]}, family["name"],
+                      name=me["display_name"], family_name=family["name"])
     return {"family": None}
 
 
 async def transfer_ownership(user: Mapping[str, Any], member_id: str) -> Dict[str, Any]:
-    """Owner only, to another active account member; the old owner becomes an admin. Under the family lock with
+    """Owner only, to another active account member, who is told; the old owner becomes an admin. Under the family lock with
     fresh rows and guarded updates, so concurrent handovers, leaves and removals give a coded refusal, never two
     owners or none."""
     _, family = await _context(user)
@@ -379,6 +391,8 @@ async def transfer_ownership(user: Mapping[str, Any], member_id: str) -> Dict[st
                 _fail(user, "not_allowed")
     except IntegrityError:
         _fail(user, "not_allowed")
+    await _notify(target["user_id"], "family_owner", "family_owner", {"family_id": family["id"]}, family["name"],
+                  message_key="family_owner_given_msg", name=me["display_name"], family_name=family["name"])
     return await overview(user)
 
 

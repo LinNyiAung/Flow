@@ -742,6 +742,11 @@ class _HandOverSheetState extends State<_HandOverSheet> with SaveGuard {
             l.familyHandOverConfirm(to.displayName),
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.5),
           ),
+          const SizedBox(height: 8),
+          Text(
+            l.familyHandOverPlanNote(to.displayName),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: scheme.onSurfaceVariant, height: 1.5),
+          ),
           const SizedBox(height: 20),
           FilledButton(
             key: FamilyScreen.handOverConfirmKey,

@@ -532,6 +532,8 @@ void main() {
       expect(find.byKey(FamilyScreen.handOverToKey('p1')), findsNothing);
       expect(find.byKey(FamilyScreen.handOverToKey('f1')), findsNothing);
       await _tapAndSettle(tester, find.byKey(FamilyScreen.handOverToKey('m3')));
+      // What it means when the new owner is on Free is said before the button.
+      expect(find.text(_en.familyHandOverPlanNote('Ko Ko')), findsOneWidget);
       await _tapAndSettle(tester, find.byKey(FamilyScreen.handOverConfirmKey));
       expect(family.calls.last, 'owner:m3');
     });
@@ -554,6 +556,14 @@ void main() {
       expect(_enabled(tester, confirm), isTrue);
       await _tapAndSettle(tester, confirm);
       expect(family.calls, ['delete:Aung family']);
+    });
+
+    test('the members chip leaves out a limit of 0 (the owner is on Free)', () {
+      expect(_en.familyMembersCount(2, 6), '2 of 6 members');
+      expect(_en.familyMembersCount(2, 0), '2 members');
+      expect(_en.familyMembersCount(1, 0), '1 member');
+      expect(_my.familyMembersCount(2, 0), contains('2'));
+      expect(_my.familyMembersCount(2, 0), isNot(contains('0')));
     });
 
     testWidgets('a read-only family says so and offers no invites or new names', (tester) async {
@@ -773,8 +783,16 @@ void main() {
       expect(n.book, 'family');
       expect(n.isFamilyBook, isTrue);
       expect(_notice('budget_threshold').isFamilyBook, isFalse);
-      for (final type in ['family_invite', 'family_invite_accepted', 'family_removed', 'family_owner']) {
+      for (final type in [
+        'family_invite',
+        'family_invite_accepted',
+        'family_removed',
+        'family_owner',
+        'family_admin',
+        'family_member_left',
+      ]) {
         expect(_notice(type).type.name, type);
+        expect(_notice(type).type.isFamilyNotice, isTrue, reason: type);
       }
     });
 
@@ -786,13 +804,27 @@ void main() {
             _notice('family_invite_accepted', title: 'New family member'),
             _notice('family_removed', title: 'Removed from family'),
             _notice('family_owner', title: "You're the family owner now"),
+            _notice('family_admin', title: "You're a family admin now"),
+            _notice('family_member_left', title: 'Someone left the family'),
           ]));
       expect(find.byIcon(Icons.mail_rounded), findsOneWidget);
       expect(find.byIcon(Icons.group_add_rounded), findsOneWidget);
       expect(find.byIcon(Icons.person_remove_rounded), findsOneWidget);
       expect(find.byIcon(Icons.key_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.admin_panel_settings_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.group_remove_rounded), findsOneWidget);
       expect(find.byIcon(Icons.campaign_rounded), findsNothing, reason: 'no broadcast fallback');
     });
+
+    for (final type in ['family_owner', 'family_admin', 'family_member_left']) {
+      testWidgets('$type opens the family', (tester) async {
+        await _pump(tester, NotificationsScreen(),
+            family: _FakeFamily(overview: _overview()),
+            notifications: _FakeNotifications([_notice(type, subjectId: 'f', title: 'A family notice')]));
+        await _tapAndSettle(tester, find.text('A family notice'));
+        expect(find.byType(FamilyScreen), findsOneWidget);
+      });
+    }
 
     testWidgets('family_invite opens the invitations', (tester) async {
       await _pump(tester, NotificationsScreen(),

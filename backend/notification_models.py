@@ -37,7 +37,9 @@ class NotificationType(str, Enum):
     FAMILY_INVITE = "family_invite"  # subject_id: the invite id, label: the family name
     FAMILY_INVITE_ACCEPTED = "family_invite_accepted"  # subject_id: the family id
     FAMILY_REMOVED = "family_removed"  # subject_id: the family id
-    FAMILY_OWNER = "family_owner"  # subject_id: the family id (the owner's account was deleted; you own it now)
+    FAMILY_OWNER = "family_owner"  # subject_id: the family id (you own it now: handed over, or the owner's account went)
+    FAMILY_ADMIN = "family_admin"  # subject_id: the family id (the owner made you an admin)
+    FAMILY_MEMBER_LEFT = "family_member_left"  # subject_id: the family id (to its owner and admins)
 
 def parse_notification_type(value) -> NotificationType:
     """

@@ -186,8 +186,10 @@ Color _getNotificationColor(NotificationType type) {
       return Color(0xFFFF9800);
     case NotificationType.family_invite:
     case NotificationType.family_invite_accepted:
+    case NotificationType.family_admin:
       return Color(0xFF4CAF50);
     case NotificationType.family_removed:
+    case NotificationType.family_member_left:
       return Color(0xFF9E9E9E);
     case NotificationType.family_owner:
       return Color(0xFFFF9800);
