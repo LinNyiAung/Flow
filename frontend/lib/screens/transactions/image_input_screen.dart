@@ -38,6 +38,9 @@ class _Reading {
   String? error;
 }
 
+/// The most payments the server reads from one photo (its MAX_PHOTO_ITEMS).
+const int maxFromOnePhoto = 30;
+
 class ImageInputScreen extends StatefulWidget {
   const ImageInputScreen({super.key, this.book, this.initialExtraction, this.initialPhoto});
 
@@ -187,7 +190,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
           _photos.remove(entry);
         }
         noteNewReading();
-        if (entries.isNotEmpty) isChanged = true;
+        // Several that were read are not to be lost by a slip either.
+        if (entries.isNotEmpty || added.length > 1) isChanged = true;
         entries.insertAll(index >= 0 ? index : entries.length, added);
         for (final entry in added) {
           _photos[entry] = reading.bytes;
@@ -384,7 +388,20 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
           if (_photos[entry] != null && _fromSamePhoto(entry).length > 1 && identical(_fromSamePhoto(entry).first, entry))
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: _photoRow(localizations, index, _fromSamePhoto(entry)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _photoRow(localizations, index, _fromSamePhoto(entry)),
+                  if (_fromSamePhoto(entry).length >= maxFromOnePhoto)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        localizations.onePhotoFull(maxFromOnePhoto),
+                        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ReadEntryCard(
             index: index,

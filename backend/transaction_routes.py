@@ -433,18 +433,17 @@ def _several_rule() -> str:
      receipts in one photo are one item each.
    - A LIST OF PAST PAYMENTS (the "Transaction History", "Recent Transactions", "မှတ်တမ်း" of a payment app or a bank's
      app) is one item for each finished payment or transfer in it, from the top down, each of them, also when two look the
-     same. Rule 12 holds for each. If there are more than {MAX_PHOTO_ITEMS}, give the first {MAX_PHOTO_ITEMS}.
+     same. The rules above hold for each. If there are more than {MAX_PHOTO_ITEMS}, give the first {MAX_PHOTO_ITEMS}.
    - The date of an item in a list is the one on its row, or the date heading above it ("Today", "28 Dec", "ယနေ့"). Without
      a year it is the latest such date that isn't after today. If its date is cut off or not shown, use the closest date
      that is shown and a confidence of 0.4.
    - Leave out of a list what failed, is pending or was cancelled, balances, the totals of a day or a month, and a row that
-     is cut off so that its amount can't be read in full.
+     is cut off so that its amount can't be read in full: such rows are not given with the amount 0.
    - Money moved between the user's own accounts in a list (a top-up of their wallet, cash in, cash out, a transfer to
      themselves) is neither spending nor income: give it as an item with a confidence of 0.4, and say so in "reasoning".
      Phone credit bought ("MPT Top up") is spending.
    - Keep "reasoning" to one short sentence for each item.
-   - When there is nothing to record (a rule above asks for the amount 0), answer one item with "amount": 0, "confidence": 0
-     and why in "reasoning"."""
+   - When the whole photo has nothing to record, answer one item with "amount": 0, "confidence": 0 and why in "reasoning"."""
 
 
 def _receipt_prompt(categories_text: str, today: date, default_currency: str,
@@ -454,6 +453,7 @@ def _receipt_prompt(categories_text: str, today: date, default_currency: str,
     if several:
         intro = ("Extract the transactions from a photo of a receipt, from a screenshot of\n"
                  "a finished payment or transfer in a payment app, or from a screenshot of a list of past payments.")
+        readable = "a receipt, a finished payment or a list of past payments"
         no_amount, how_many = "or a balance screen", f"\n13. {_several_rule()}"
         answer = """{
     "transactions": [
@@ -479,6 +479,7 @@ def _receipt_prompt(categories_text: str, today: date, default_currency: str,
     else:
         intro = ("Extract the transaction from a photo of a receipt, or from a screenshot of\n"
                  "a finished payment or transfer in a payment app.")
+        readable = "a receipt or a finished payment"
         no_amount, how_many = "a balance screen or a list of past payments", ""
         answer = """{
     "kind": "entry",
@@ -503,7 +504,7 @@ RULES:
 2. Select the most appropriate category from the list above, from the merchant and the items.
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
    handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. If the photo
-   isn't a receipt or a finished payment, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
+   isn't {readable}, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
    "reasoning".
 4. {_amount_rules()}
 5. {_date_rules(today)} Use the date printed on the receipt when there is one.
@@ -1747,22 +1748,36 @@ async def extract_multiple_transactions_from_image(
                                                      await _extraction_accounts(book), several=True)
 
 
+def _plain_item(item: dict) -> dict:
+    """`item` with its words as text: one odd field in one row must not lose the whole photo."""
+    words = {k: v if isinstance(v, str) else str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+             for k, v in item.items() if k not in ("amount", "confidence")}
+    return {**item, **words}
+
+
 async def _photo_entries(answer: dict, default_currency: str, today: date,
                          accounts: Optional[List[dict]]) -> MultipleTransactionExtraction:
     """What was read from a photo that may hold several payments. Nothing is dropped without a word: an item with no
     usable amount stays, with amount 0 and confidence 0 (the app leaves it unticked beside others)."""
     items = answer.get("transactions")
-    items = [item for item in items if isinstance(item, dict)][:MAX_PHOTO_ITEMS] if isinstance(items, list) else []
-    analysis = answer.get("analysis")
+    if isinstance(items, dict):
+        items = [items]
+    elif not isinstance(items, list):  # one entry without a list around it
+        items = [answer] if "amount" in answer else []
+    items = [_plain_item(item) for item in items if isinstance(item, dict)][:MAX_PHOTO_ITEMS]
+    analysis = answer.get("analysis") if isinstance(answer.get("analysis"), str) else None
     if not items:
         items = [{"type": "outflow", "amount": 0, "reasoning": analysis}]
     index = await load_index()
     found = [await _build_extraction(item, default_currency, keep_invalid_amount=True, today=today, index=index,
                                      accounts=accounts, allow_move=False) for item in items]
+    for item, entry in zip(items, found):
+        if not is_known_type(item.get("type")):  # in or out isn't clear: the person ticks it after a look
+            entry.confidence = min(entry.confidence, 0.4)
     return MultipleTransactionExtraction(
         transactions=found, total_count=len(found),
         overall_confidence=_safe_confidence(answer.get("overall_confidence")),
-        analysis=analysis if isinstance(analysis, str) else None,
+        analysis=analysis,
     )
 
 

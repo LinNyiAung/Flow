@@ -1206,7 +1206,7 @@ def section_screens():
 
         rows = [{**base, "amount": 4500, "description": "Shwe Taxi"},
                 {**base, "amount": 9000, "account": "WavePay", "date": "2026-12-19"},
-                {**base, "type": "inflow", "main_category": "", "sub_category": "", "amount": "30,000"},
+                {**base, "type": "inflow", "main_category": "", "sub_category": "", "amount": "30000"},
                 {**base, "amount": 25, "currency": "sgd"},
                 {**base, "amount": 4500, "description": "Shwe Taxi"}]
         x = several({"transactions": rows, "total_count": 9, "overall_confidence": 0.8, "analysis": "a KBZPay history"})
@@ -1231,6 +1231,18 @@ def section_screens():
                   f"history: nothing read ({answer.get('transactions', 'no list')!r}): one entry without an amount that says why", x)
         x = several({"transactions": []})
         check(asks in x.transactions[0].reasoning, "history: nothing read and no reason: the person is asked for the amount", x)
+        for shape, answer in (("an object for the list", {"transactions": {**base, "amount": 4500}}),
+                              ("no list around it", {**base, "amount": 4500})):
+            x = several(answer)
+            check([t.amount for t in x.transactions] == [4500], f"history: one payment that came with {shape} is kept", x)
+        x = several({"transactions": [{**base, "amount": 4500},
+                                      {**base, "amount": 9000, "description": ["a"], "main_category": 5, "sub_category": {},
+                                       "reasoning": ["b"], "date": [], "currency": None, "account": 3, "type": 7}],
+                     "analysis": 5})
+        check([t.amount for t in x.transactions] == [4500, 9000] and x.analysis is None and x.transactions[1].confidence == 0.4,
+              "history: odd words in one row lose nothing; one that may be in or out is not sure", x)
+        x = several({"transactions": [], "analysis": 5})
+        check(len(x.transactions) == 1 and x.transactions[0].amount == 0, "history: an odd analysis is no error", x)
         x = several({"transactions": [base] * 40})
         check(len(x.transactions) == tr.MAX_PHOTO_ITEMS == 30, "history: at most 30 from one photo", len(x.transactions))
         prompt = " ".join(asked["system"].split())
@@ -1241,7 +1253,10 @@ def section_screens():
                 ("what is left out", ("what failed, is pending or was cancelled", "the totals of a day or a month")),
                 ("own money is unsure", ("between the user's own accounts", "confidence of 0.4", "is spending")),
                 ("the rules for one payment hold", ("Only a finished payment has an amount", "the total with the fee")),
-                ("a list is not refused", ("or a balance screen, set \"amount\": 0",))):
+                ("a list is not refused", ("or a balance screen, set \"amount\": 0",
+                                           "isn't a receipt, a finished payment or a list of past payments")),
+                ("a failed row is left out, not a zero", ("such rows are not given with the amount 0",
+                                                          "When the whole photo has nothing to record"))):
             check(all(x in prompt for x in words), f"history: the prompt has the words for: {why}",
                   [x for x in words if x not in prompt])
         check("or a list of past payments, set" not in prompt, "history: the prompt doesn't also refuse a list")

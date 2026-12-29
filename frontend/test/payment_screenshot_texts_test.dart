@@ -77,8 +77,8 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 /// Every text that names a payment screenshot is there in full.
-void _expectNotCut(WidgetTester tester) {
-  final texts = find.textContaining(_screenshot['en']!);
+void _expectNotCut(WidgetTester tester, [String language = 'en']) {
+  final texts = find.textContaining(_screenshot[language]!);
   expect(texts, findsWidgets);
   for (final element in texts.evaluate()) {
     final paragraph = tester.renderObject<RenderParagraph>(
@@ -152,6 +152,15 @@ void main() {
     await _settle(tester);
     _expectNotCut(tester);
   });
+
+  for (final language in ['en', 'my']) {
+    testWidgets('nor the ways to add a photo on a small phone with large text ($language)', (tester) async {
+      await _pump(tester, const ImageInputScreen(), language);
+      await tester.tap(find.text(AppLocalizations(Locale(language)).tapToAddImagePlaceholder));
+      await _settle(tester);
+      _expectNotCut(tester, language);
+    });
+  }
 
   testWidgets('while the photo is read nothing calls it a receipt', (tester) async {
     _reading = Completer();

@@ -16,6 +16,7 @@ import 'package:frontend/screens/transactions/transactions_list_screen.dart';
 import 'package:frontend/screens/transactions/voice_input_screen.dart';
 import 'package:frontend/screens/transactions/voice_move_card.dart';
 import 'package:frontend/services/api_service.dart';
+import 'package:frontend/utils/date_format.dart';
 import 'package:frontend/widgets/account_picker_field.dart';
 import 'package:frontend/widgets/entries_save.dart';
 import 'package:frontend/widgets/for_whom_picker.dart';
@@ -597,6 +598,80 @@ void main() {
         expect(_on(2, find.text('Ks700')), findsOneWidget);
         expect(_card(3), findsNothing);
       });
+
+      testWidgets('a card says who it was, when, and why it is unsure, ticked or not', (tester) async {
+        await openScreen(tester, _scan());
+        final day = AppDates.full(tester.element(find.byType(ImageInputScreen)), DateTime(2026, 11, 10));
+        _willRead(() => jsonAnswer(_heard([
+              {..._item(300), 'description': 'Ma Hla'},
+              {..._item(500, confidence: 0.4), 'description': 'Shwe Taxi', 'reasoning': 'The date is cut off.'},
+            ])));
+        await _addPhoto(tester);
+        expect(_isOn(tester, 2), isFalse);
+        expect(_on(1, find.text('Ma Hla')), findsOneWidget);
+        for (final text in ['Shwe Taxi', 'The date is cut off.', day]) {
+          expect(_on(2, find.text(text)), findsOneWidget, reason: text);
+        }
+        expect(_on(2, find.byType(AccountPickerField)), findsNothing);
+      });
+
+      testWidgets('leaving asks, also when nothing was corrected', (tester) async {
+        _willRead(() => jsonAnswer(_heard([_item(300), _item(500)])));
+        await openScreen(tester, ImageInputScreen(initialPhoto: XFile.fromData(_photo, path: 'one.png')));
+        await _load(tester);
+        await tester.tap(find.byTooltip(en.goBack));
+        await tester.pumpAndSettle();
+        expect(find.text(en.discardChanges), findsOneWidget);
+      });
+
+      testWidgets('as many as one photo can give: it says that there may be more', (tester) async {
+        for (final (count, says) in [(maxFromOnePhoto - 1, findsNothing), (maxFromOnePhoto, findsOneWidget)]) {
+          _willRead(() => jsonAnswer(_heard([for (var i = 0; i < count; i++) _item(300)])));
+          await openScreen(tester, ImageInputScreen(key: UniqueKey(), initialPhoto: XFile.fromData(_photo, path: 'one.png')));
+          await _load(tester);
+          expect(find.text(en.onePhotoFull(maxFromOnePhoto)), says, reason: '$count');
+        }
+      });
+
+      testWidgets('replacing all of them can be cancelled, and a used up plan leaves them', (tester) async {
+        await openScreen(tester, _scan());
+        _willRead(() => jsonAnswer(_heard([_item(300), _item(500)])));
+        await _addPhoto(tester);
+        final answer = Completer<http.Response>();
+        _willRead(() => answer.future);
+        await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+        await _pickPhoto(tester);
+        await tapOn(tester, find.byKey(ImageInputScreen.dropPhotoKey));
+        answer.complete(jsonAnswer(_heard([_item(900)])));
+        await tester.pumpAndSettle();
+        expect(find.text('Ks900'), findsNothing);
+        _willRead(_limit);
+        await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+        await _pickPhoto(tester);
+        Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+        await tester.pumpAndSettle();
+        await _save(tester);
+        expect(_amounts(), [100.0, 300.0, 500.0]);
+      });
+
+      // An overflow fails the test by itself.
+      for (final language in ['en', 'my']) {
+        testWidgets('fits a small phone with large text ($language)', (tester) async {
+          _willRead(() => jsonAnswer(_heard([
+                for (var i = 0; i < maxFromOnePhoto; i++)
+                  {
+                    ..._item(123456789012, confidence: i.isEven ? 0.9 : 0.4),
+                    'description': 'Daw Khin Myo Myint Aung (Shwe Pyi Thar)',
+                    'reasoning': 'It looks like money moved between your own accounts.',
+                  },
+              ])));
+          await openScreen(tester, ImageInputScreen(initialPhoto: XFile.fromData(_photo, path: 'one.png')),
+              locale: Locale(language), size: const Size(320, 568), text: 2);
+          await _load(tester);
+          expect(_card(maxFromOnePhoto - 1), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
+      }
 
       testWidgets('a photo of one is ticked, however unsure', (tester) async {
         await openScreen(tester, _scan());

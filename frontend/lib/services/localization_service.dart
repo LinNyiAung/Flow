@@ -1549,6 +1549,7 @@ class AppLocalizations {
       'finishEntryFirst': 'First finish or clear the entry in the form. {problem}',
       'startOver': 'Start over',
       'severalFull': 'You can add up to {n} entries at once.',
+      'onePhotoFull': 'Up to {n} payments are read from one photo. If there are more, add another photo for the rest.',
       'severalFromWallet': 'You chose {account}, but several entries at once can only use the Family wallet. To use {account}, save each entry on its own.',
       'notSavedYet': 'Not saved yet',
       'oneStillUnsaved': 'An earlier try had already been saved, so what you changed since then is not saved yet. If you save it now, it is added as another entry. To correct the saved one instead, close this page and open it in the list.',
@@ -3069,6 +3070,7 @@ class AppLocalizations {
       'finishEntryFirst': 'ဖြည့်လက်စ စာရင်းကို အရင် ပြီးအောင်ဖြည့်ပါ သို့မဟုတ် ရှင်းလင်းပါ။ {problem}', // needs native review
       'startOver': 'အစမှ ပြန်စရန်', // needs native review
       'severalFull': 'တစ်ကြိမ်လျှင် စာရင်း {n} ခုအထိ ထည့်နိုင်ပါသည်။', // needs native review
+      'onePhotoFull': 'ဓာတ်ပုံတစ်ပုံလျှင် ပေးချေမှု {n} ခုအထိ ဖတ်ပေးပါသည်။ ပိုရှိသေးပါက ကျန်သည်များအတွက် နောက်ထပ်ပုံတစ်ပုံ ထည့်ပါ။', // needs native review
       'severalFromWallet': '{account} ကို ရွေးထားသော်လည်း စာရင်းများစွာကို တစ်ခါတည်း ထည့်ရာတွင် မိသားစု ပိုက်ဆံအိတ်ကိုသာ သုံးနိုင်ပါသည်။ {account} ကို သုံးလိုပါက စာရင်းတစ်ခုချင်းစီ သိမ်းပါ။', // needs native review
       'notSavedYet': 'မသိမ်းရသေးပါ', // needs native review
       'oneStillUnsaved': 'အရင်တစ်ကြိမ်က သိမ်းပြီးသား ဖြစ်နေသဖြင့် ထို့နောက် ပြင်ထားသည်များကို မသိမ်းရသေးပါ။ ယခု သိမ်းပါက နောက်ထပ် စာရင်းတစ်ခုအဖြစ် ထည့်ပါမည်။ သိမ်းပြီးသား စာရင်းကို ပြင်လိုပါက ဤစာမျက်နှာကို ပိတ်ပြီး ထိုစာရင်းကို စာရင်းများထဲတွင် ဖွင့်ပါ။', // needs native review
@@ -4763,6 +4765,7 @@ class AppLocalizations {
   String finishEntryFirst(String problem) => translate('finishEntryFirst').replaceAll('{problem}', problem);
   String get startOver => translate('startOver');
   String severalFull(int n) => translate('severalFull').replaceAll('{n}', '$n');
+  String onePhotoFull(int n) => translate('onePhotoFull').replaceAll('{n}', '$n');
   String severalFromWallet(String account) => translate('severalFromWallet').replaceAll('{account}', account);
   String get notSavedYet => translate('notSavedYet');
   String get oneStillUnsaved => translate('oneStillUnsaved');
