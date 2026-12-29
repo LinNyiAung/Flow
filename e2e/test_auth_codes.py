@@ -12,7 +12,7 @@ Sections:
   codes -- the 6-digit code a new person confirms their email with: stored as an HMAC for 30 minutes; right, wrong,
     spaced, expired, replaced and missing codes; the password, a suspended person, someone verified already; the
     lockout after 5 wrong ones (also counted across a resend and at the same time); the same code twice at once; an
-    address that changed; only_if_needed.
+    address that changed; only_if_needed; a password reset landing during the check.
   resets -- a person's password reset: the code (HMAC) and token (sha256) in password_resets, the attempt window, the
     lockout (8 wrong codes at once count 5), the single-use token (two at once), an unverified person's reset, and a
     person deleted mid-request (the upserts do nothing and the answers stay as they were).
@@ -504,6 +504,7 @@ def section_codes():
         _codes_at_once(c, tag, made)
         _codes_address(c, tag, made)
         _codes_only_if_needed(c, tag, made)
+        _codes_takeover(c, tag, made)
     finally:
         tf._cleanup_people(made)
 
@@ -522,24 +523,21 @@ def _codes_lockout(c, tag, made):
     r = _code_in(c, q_email, code)
     check(_refused(r, "code_locked") and _user(q)["is_verified"] is False, "codes: the right code is then refused as locked", _said(r))
     mails = len(tapi.mailed_codes(q_email, verify=True))
-    res = [c.post(RESEND_URL, json={"email": q_email, "only_if_needed": needed}) for needed in (True, False)]
+    res = [c.post(RESEND_URL, json={"email": q_email, "only_if_needed": i == 0}) for i in range(7)]
     time.sleep(1.5)
     check(all(r.status_code == 200 and r.json() == GENERIC_RESEND for r in res)
           and len(tapi.mailed_codes(q_email, verify=True)) == mails and _row(q) == row,
           "codes: a resend during the lockout says the same, sends nothing and leaves the row", [r.status_code for r in res])
-    # Not the server's one-a-minute limit: in this process, with a budget of its own, nothing goes out either.
-    answer, sent = _resend_in_process(q_email)
-    check(answer == GENERIC_RESEND and sent is None and _row(q) == row, "codes: the lockout itself holds the resend back", sent is None)
 
     db.sql("UPDATE email_verifications SET locked_until = locked_until - interval '31 minutes', "
            "attempts_since = attempts_since - interval '31 minutes' WHERE user_id = %s", q)
     r = _code_in(c, q_email, code)
     check(_refused(r, "code_expired"), "codes: once the lockout has ended the old code is gone", _said(r))
-    _, new = _resend_in_process(q_email)
-    row = _row(q) or {}
-    check(new is not None and row.get("attempts") == 0 and row.get("locked_until") is None
+    r = c.post(RESEND_URL, json={"email": q_email})  # 7 were asked for during the lockout: none of them counts
+    new, row = tapi.current_verify_code(q_email), _row(q) or {}
+    check(r.json() == GENERIC_RESEND and new is not None and row.get("attempts") == 0 and row.get("locked_until") is None
           and abs(_ahead(row.get("attempts_since")) or 99) < 30,
-          "codes: a resend then sends a new code and starts a new window", row.get("attempts"))
+          "codes: the next resend sends a new code (the ones during the lockout used up no budget) and starts a new window", row.get("attempts"))
     r = _code_in(c, q_email, new or "")
     check(_signed_in(c, r, q_email) and _row(q) is None, "codes: that new code works", _said(r))
 
@@ -688,6 +686,42 @@ def _codes_address(c, tag, made):
         taa._cleanup([], made_admins)
 
 
+def _codes_takeover(c, tag, made):
+    """A stranger signed up with the victim's address and a password of their own. The victim's password reset (which
+    verifies the account) lands after the stranger's password was checked: the stranger must not be signed in."""
+    v, v_email, code = _register(c, "cv", tag, made)
+    victim_pw = "the-victims-own1"
+
+    async def go():
+        from fastapi import HTTPException
+        import auth_routes
+        import utils
+        from models import VerifyEmailCodeRequest
+        from sql import auth_codes as codes
+        real, done = codes.consume_verification_attempt, []
+
+        async def reset_first(user_id, now, max_attempts):
+            await codes.store_reset_token(v, _sha("victim"), datetime.now(UTC) + timedelta(minutes=5))
+            done.append(await codes.set_password_with_token(
+                v, _sha("victim"), utils.get_password_hash(victim_pw), utils.password_changed_now()))
+            return await real(user_id, now, max_attempts)
+        codes.consume_verification_attempt = reset_first
+        try:
+            await auth_routes.verify_email_code(VerifyEmailCodeRequest(email=v_email, password=PW, code=_other(code)))
+            return done, "signed in", None
+        except HTTPException as e:
+            return done, e.status_code, e.detail
+        finally:
+            codes.consume_verification_attempt = real
+    done, status, detail = tf._backend_async(go)
+    check(done == [True] and _user(v)["is_verified"] is True and _row(v) is None,
+          "codes: (set-up) the victim's reset landed during the stranger's request", done)
+    check((status, detail) == (401, "Incorrect email or password") and _user(v)["last_sign_in_at"] is None,
+          "codes: a password reset landing after the password check gives the stranger 401 and no token", status)
+    r, r2 = (c.post("/api/auth/login", json={"email": v_email, "password": pw}) for pw in (PW, victim_pw))
+    check(r.status_code == 401 and _signed_in(c, r2, v_email), "codes: the account is the victim's", (r.status_code, r2.status_code))
+
+
 def _codes_only_if_needed(c, tag, made):
     def ask(email, **extra):
         r = c.post(RESEND_URL, json={"email": email, **extra})
@@ -707,6 +741,23 @@ def _codes_only_if_needed(c, tag, made):
     said, held = ask(n_email), _row(n)
     check(said and new is not None and held["code_hash"] == tapi.verify_code_hash(n, n_email, new),
           "codes: a second plain resend within the minute says the same and changes nothing", said)
+
+    # ---- one with under 5 minutes left does not count as a code that still works
+    o, o_email, code = _register(c, "co", tag, made)
+    ends = "UPDATE email_verifications SET code_expires_at = now() + %s::interval WHERE user_id = %s"
+    db.sql(ends, "5 minutes 30 seconds", o)
+    before = _row(o)
+    said = ask(o_email, only_if_needed=True)
+    time.sleep(1.5)
+    check(said and _row(o) == before and tapi.mailed_codes(o_email, verify=True) == [code],
+          "codes: only_if_needed sends nothing while the code has over 5 minutes left", said)
+    db.sql(ends, "4 minutes 50 seconds", o)
+    said = ask(o_email, only_if_needed=True)
+    new, row = tapi.current_verify_code(o_email), _row(o)
+    check(said and new is not None and row["code_hash"] != before["code_hash"] and _ahead(row["code_expires_at"]) > 29 * 60,
+          "codes: only_if_needed sends a new code when the old one has under 5 minutes left", _ahead(row["code_expires_at"]))
+    r = _code_in(c, o_email, new or "")
+    check(_signed_in(c, r, o_email), "codes: and that one works", _said(r))
 
     # ---- no code that works: one is sent
     for name, sql in (("an expired code", "UPDATE email_verifications SET code_expires_at = now() - interval '1 second' WHERE user_id = %s"),
