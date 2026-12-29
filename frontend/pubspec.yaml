@@ -101,7 +101,8 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
-    - assets/icon/toepwar.png
+    # The app's own icon where the app shows it (AppLogo); the PNGs are for the launcher icons.
+    - assets/icon/toepwar.svg
     - assets/payments/
     # Ko Toe Pwar, the mascot (SVG, shown with flutter_svg).
     - assets/mascot/
