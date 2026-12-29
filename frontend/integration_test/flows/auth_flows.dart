@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/screens/auth/forgot_password_screen.dart';
 import 'package:frontend/screens/auth/login_screen.dart';
 import 'package:frontend/screens/auth/register_screen.dart';
+import 'package:frontend/screens/auth/verify_email_screen.dart';
 import 'package:frontend/screens/home/home_screen.dart';
-import 'package:http/http.dart' as http;
 
 import '../support/accounts.dart';
 import '../support/harness.dart';
@@ -13,6 +13,12 @@ import '../support/harness.dart';
 /// unverified-login test that runs right after it.
 final String _regEmail = 'e2e.${DateTime.now().millisecondsSinceEpoch}@example.com';
 const String _regPassword = 'RegPass123';
+
+/// The code in the last e-mail to the new account.
+Future<String?> _code() async {
+  final mail = await latestMailTo(_regEmail, contains: '');
+  return mail == null ? null : RegExp(r'\b(\d{6})\b').firstMatch(mail)?.group(1);
+}
 
 void authFlows() {
   group('01 Auth', () {
@@ -87,47 +93,39 @@ void authFlows() {
       await hideKeyboard();
 
       await tap(find.widgetWithText(FilledButton, L.createAccountButton));
-      await expectSoon(find.text(L.oneTapLeft), 'Register success did not show the "check your email" step',
+      final asked = await expectSoon(find.byType(VerifyEmailScreen), 'Register success did not ask for the code',
           timeout: const Duration(seconds: 30));
-      step('verification e-mail captured');
-      final mail = await latestMailTo(_regEmail, contains: 'verify-email');
-      check(mail != null, 'No verification e-mail was sent to $_regEmail');
-      step('back to sign in prefills email');
-      await tap(find.text(L.verifiedSignInButton));
+      if (!asked) return;
+      step('code e-mail captured');
+      check(await _code() != null, 'No e-mail with a code was sent to $_regEmail');
+      step('back to sign in without the code');
+      await tap(find.byKey(VerifyEmailScreen.differentAddressKey));
+      await waitFor(find.byType(RegisterScreen));
+      Navigator.of(t.element(find.byType(RegisterScreen))).pop();
       await waitFor(find.byType(LoginScreen));
-      final emailField = t.widget<TextFormField>(find.byType(TextFormField).at(0));
-      check(emailField.controller?.text == _regEmail,
-          'Login e-mail not prefilled with the registered address (got "${emailField.controller?.text}")');
     });
 
-    e2eTest('auth: unverified login shows verify notice + resend, then verify via link', (t) async {
+    e2eTest('auth: unverified login asks for the code, wrong code, then the right one signs in', (t) async {
       step('login unverified');
       final fields = find.byType(TextFormField);
       await enter(fields.at(0), _regEmail);
       await enter(fields.at(1), _regPassword);
       await hideKeyboard();
       await tap(find.widgetWithText(FilledButton, L.signIn));
-      final shown = await expectSoon(find.text(L.checkEmailToVerify),
-          'Unverified login did not show the verify-your-email notice');
-      if (shown) {
-        step('resend verification');
-        await tap(find.text(L.resendVerificationEmail));
-        await expectSoon(find.text(L.verificationEmailResent), 'Resend verification: no confirmation snackbar');
-      }
-      step('verify via e-mailed link (from the emulator)');
-      final mail = await latestMailTo(_regEmail, contains: 'verify-email');
-      if (mail == null) {
-        appBug('No verification mail for $_regEmail');
+      final asked = await expectSoon(find.byType(VerifyEmailScreen), 'Unverified login did not ask for the code');
+      if (!asked) return;
+      final code = await _code();
+      if (code == null) {
+        appBug('No e-mail with a code for $_regEmail');
         return;
       }
-      final link = RegExp(r'https?://\S+verify-email\?\S+').firstMatch(mail)!.group(0)!;
-      final uri = Uri.parse(link);
-      final local = Uri.parse(kApiBase).replace(path: uri.path, query: uri.query);
-      final r = await http.get(local);
-      check(r.statusCode < 400, 'Verify link returned ${r.statusCode}');
-      step('login after verification');
-      await tap(find.widgetWithText(FilledButton, L.signIn));
-      await expectSoon(find.byType(HomeScreen), 'Verified account could not log in',
+      final boxes = find.descendant(of: find.byType(VerifyEmailScreen), matching: find.byType(EditableText)).first;
+      step('wrong code');
+      await t.enterText(boxes, code == '000000' ? '111111' : '000000');
+      await expectSoon(find.text(L.wrongCodeError), 'A wrong code shows no message');
+      step('right code');
+      await t.enterText(boxes, code);
+      await expectSoon(find.byType(HomeScreen), 'The right code did not sign in',
           timeout: const Duration(seconds: 40));
     });
 

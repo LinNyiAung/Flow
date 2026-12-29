@@ -181,7 +181,7 @@ sudo -u toepwar /opt/toepwar/venv/bin/pip install -r /opt/toepwar/app/backend/re
 | Variable | Value on the VPS |
 |---|---|
 | `DATABASE_URL` | `postgresql://toepwar:<DB password>@127.0.0.1:5432/toepwar` |
-| `PUBLIC_BASE_URL` | `https://api.toepwar.com` (used in email verification links) |
+| `PUBLIC_BASE_URL` | `https://api.toepwar.com` (the pictures in emails come from it) |
 | `CORS_ALLOWED_ORIGINS` | `https://toepwar.com,https://www.toepwar.com,https://app.toepwar.com,https://admin.toepwar.com` |
 | `TRUST_FORWARDED_FOR` | **Delete this line.** It was for Render's proxy. See the note below. |
 | `TRUSTED_PROXY_IPS` | Leave unset. |
@@ -501,7 +501,7 @@ if ($Web) {
   - "Go to app" opens `app.toepwar.com`;
   - `www.toepwar.com` redirects to it.
 - `https://app.toepwar.com`:
-  - register a new account and receive the verification email, then click the link. The link must start with `https://api.toepwar.com`. This also proves the VPS can send mail through Gmail on port 587.
+  - register a new account, receive the email with the 6-digit code, and type the code. This also proves the VPS can send mail through Gmail on port 587.
   - Log in, add a transaction, and open the budgets, goals and insights.
   - Reload on an inner page and stay in the app.
   - AI chat: the reply streams in word by word, not all at once.
