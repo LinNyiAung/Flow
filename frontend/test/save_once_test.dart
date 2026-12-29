@@ -177,11 +177,9 @@ http.Response _answer(http.Request request) {
       return _json(get ? [_budgetJson] : _budgetJson);
     case '/api/family' || '/api/family/placeholders':
       return _json(_familyJson);
-    case '/api/transactions/extract-from-image':
-      return _json({..._read.toJson(), 'confidence': 0.9});
     case '/api/transactions/transcribe-audio':
       return _json({'transcription': 'Lunch 12 kyat'});
-    case '/api/transactions/extract-multiple-from-text':
+    case '/api/transactions/extract-multiple-from-image' || '/api/transactions/extract-multiple-from-text':
       return _json({
         'transactions': [
           {..._read.toJson(), 'confidence': 0.9}

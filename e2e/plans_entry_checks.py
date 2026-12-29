@@ -109,6 +109,9 @@ async def run(t):
     def image(h, data=PNG):
         return c.post("/api/transactions/extract-from-image", headers=h, files={"image": ("r.png", data, "image/png")})
 
+    def images(h, data=PNG):
+        return c.post("/api/transactions/extract-multiple-from-image", headers=h, files={"image": ("r.png", data, "image/png")})
+
     def audio(h):
         return c.post("/api/transactions/transcribe-audio", headers=h, files={"audio": ("voice.m4a", b"\x00\x01\x02\x03", "audio/mp4")})
 
@@ -136,10 +139,10 @@ async def run(t):
         check(all(r.status_code == 200 for r in rs) and used(fid, "entry") == 3,
               "entry_shared_count: a text, an image and a multiple-text extraction each count once, in one shared count (3)",
               ([r.status_code for r in rs], used(fid, "entry")))
-        rs = [post(fh) for post in (text, image, multi, text, image, multi, text)]
+        rs = [post(fh) for post in (text, images, multi, text, image, multi, text)]
         check(all(r.status_code == 200 for r in rs) and used(fid, "entry") == 10 and used(fid, "entry", "week") == 10,
               "entry_shared_count: ten uses of the three kinds in all, counted on the month and the week", used(fid, "entry"))
-        for label, post in (("text", text), ("image", image), ("multiple-text", multi), ("voice", audio)):
+        for label, post in (("text", text), ("image", image), ("multiple-image", images), ("multiple-text", multi), ("voice", audio)):
             r, calls = calls_of(lambda: post(fh))
             check(plan_error(r, 429, "plan_limit_reached", "entry") and r.json()["detail"]["resets_at"]
                   and r.json()["detail"]["upgrade_available"] is True and not calls,
@@ -165,7 +168,7 @@ async def run(t):
         failing = [("every provider fails (503)", "server", 503), ("an unusable answer from every provider (503)", "bad_json", 503),
                    ("a request-level error (400)", "odd_error", 400)]
         for label, kind, status in failing:
-            for name, post in (("text", text), ("multiple-text", multi), ("image", image)):
+            for name, post in (("text", text), ("multiple-text", multi), ("image", image), ("multiple-image", images)):
                 fake_all(kind)
                 try:
                     r, calls = calls_of(lambda: post(xh))
@@ -180,6 +183,9 @@ async def run(t):
             reset_ai()
         check(r.status_code == 503 and calls and used(xid, "entry") == 0,
               "entry_fail_releases: voice, every provider fails (503), uses nothing", f"{r.status_code} {len(calls)} calls, used {used(xid, 'entry')}")
+        r, calls = calls_of(lambda: images(xh, b"this is not an image"))
+        check(r.status_code == 400 and not calls and used(xid, "entry") == 0,
+              "entry_fail_releases: an invalid image for several (400, no AI call) uses nothing", f"{r.status_code} {r.text[:120]}")
         r, calls = calls_of(lambda: image(xh, b"this is not an image"))
         check(r.status_code == 400 and not calls and used(xid, "entry") == 0,
               "entry_fail_releases: an invalid image (400, no AI call) uses nothing", f"{r.status_code} {r.text[:120]}")

@@ -40,6 +40,12 @@ const _entry = {
   'confidence': 0.9,
 };
 
+final _read = {
+  'transactions': [_entry],
+  'total_count': 1,
+  'overall_confidence': 0.9,
+};
+
 late ThemeData _light;
 
 final List<http.Request> _requests = [];
@@ -132,14 +138,14 @@ void main() {
   tearDown(() => ApiService.httpClientOverride = null);
 
   testWidgets('a receipt that could not be read: Try again sends the same photo', (tester) async {
-    _answers['/extract-from-image'] = [_json({'detail': _down}, 503), _json(_entry)];
+    _answers['/extract-multiple-from-image'] = [_json({'detail': _down}, 503), _json(_read)];
     await _pump(tester, _receipt());
     expect(find.text(_down), findsOneWidget);
 
     await tester.tap(_tryAgain);
     await _settle(tester);
 
-    final sent = _sent('/extract-from-image');
+    final sent = _sent('/extract-multiple-from-image');
     expect(sent, hasLength(2));
     expect(_upload(sent[1]), _upload(sent[0]));
     expect(_upload(sent[1]), allOf(contains('receipt.png'), contains(latin1.decode(_photo))));
@@ -151,17 +157,17 @@ void main() {
 
   testWidgets('a receipt being read again has no second Try again', (tester) async {
     final second = Completer<http.Response>();
-    _answers['/extract-from-image'] = [_json({'detail': _down}, 503), second.future];
+    _answers['/extract-multiple-from-image'] = [_json({'detail': _down}, 503), second.future];
     await _pump(tester, _receipt());
 
     // Two taps before the screen is drawn again.
     await tester.tap(_tryAgain);
     await tester.tap(_tryAgain);
     await _settle(tester);
-    expect(_sent('/extract-from-image'), hasLength(2));
+    expect(_sent('/extract-multiple-from-image'), hasLength(2));
     expect(_tryAgain, findsNothing);
 
-    second.complete(_json(_entry));
+    second.complete(_json(_read));
     await _settle(tester);
     expect(find.byKey(ImageInputScreen.editKey), findsOneWidget);
   });
@@ -173,7 +179,7 @@ void main() {
     messenger.setMockMethodCallHandler(picker, (_) async => file.path);
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
-    _answers['/extract-from-image'] = [_json({'detail': _down}, 503), _json(_entry), _json(_entry)];
+    _answers['/extract-multiple-from-image'] = [_json({'detail': _down}, 503), _json(_read), _json(_read)];
     await _pump(tester, _receipt());
     await tester.tap(find.text(_en.chooseDifferentImageButton));
     await _settle(tester);
@@ -182,12 +188,12 @@ void main() {
     await _settle(tester);
     if (_tryAgain.evaluate().isNotEmpty) await tester.tap(_tryAgain);
     await _settle(tester);
-    expect(_sent('/extract-from-image'), hasLength(1));
+    expect(_sent('/extract-multiple-from-image'), hasLength(1));
     expect(_tryAgain, findsNothing);
     expect(find.text(_en.analyzingReceipt), findsOneWidget);
 
     await _loadFile(tester);
-    final sent = _sent('/extract-from-image');
+    final sent = _sent('/extract-multiple-from-image');
     expect(sent, hasLength(2));
     expect(_upload(sent[1]), contains('second.png'));
     file.parent.deleteSync(recursive: true);
@@ -200,7 +206,7 @@ void main() {
     messenger.setMockMethodCallHandler(picker, (_) async => '${Directory.systemTemp.path}/not-there/photo.png');
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
 
-    _answers['/extract-from-image'] = [_json({'detail': _down}, 503)];
+    _answers['/extract-multiple-from-image'] = [_json({'detail': _down}, 503)];
     await _pump(tester, _receipt());
     await tester.tap(find.text(_en.chooseDifferentImageButton));
     await _settle(tester);
@@ -216,7 +222,7 @@ void main() {
   });
 
   testWidgets('a receipt the plan refused has no Try again', (tester) async {
-    _answers['/extract-from-image'] = [
+    _answers['/extract-multiple-from-image'] = [
       _json({
         'detail': {'code': 'plan_limit_reached', 'feature': 'entry', 'message': 'Used up'}
       }, 429),

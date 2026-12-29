@@ -1107,8 +1107,9 @@ def section_screens():
                 "account": "KBZPay", "to_account": "", "confidence": 0.9, "reasoning": "a finished KBZPay transfer"}
         asked = {}
 
-        def reads(family=False, **answer):
-            """What the photo route makes of the model's `answer`; what the model was asked goes into `asked`."""
+        def reads(family=False, whole=None, **answer):
+            """What the photo route makes of the model's `answer`; what the model was asked goes into `asked`.
+            whole: the whole answer of a photo that may hold several."""
             async def go():
                 person = await users_db.get_user(mum["id"])
                 book = Book(id=w["fbook"] if family else mum["book"], kind="family" if family else "personal",
@@ -1119,13 +1120,13 @@ def section_screens():
                     asked.update(feature=feature, system=system, user=user)
 
                 async def run(feature, user_id, call, parse=lambda x: x, allow_empty=False):
-                    return SimpleNamespace(value={**base, **answer})
+                    return SimpleNamespace(value=whole if whole is not None else {**base, **answer})
                 tr._run_ai, tr._tx_call, log, tr._log_ai_usage = run, call, tr._log_ai_usage, lambda *a: None
                 try:
                     picture.seek(0)
                     return await tr._extract_transaction_from_image(
                         UploadFile(file=picture, filename="s.jpg", headers=Headers({"content-type": "image/jpeg"})),
-                        person, "mmk", await tr._extraction_accounts(book))
+                        person, "mmk", await tr._extraction_accounts(book), several=whole is not None)
                 finally:
                     tr._run_ai, tr._tx_call, tr._log_ai_usage = real_run, real_call, log
             return tf._backend_async(go)
@@ -1196,7 +1197,69 @@ def section_screens():
         rules = prompt[:prompt.index("Respond in JSON format")]
         check(rules.index("12. PAYMENT SCREENSHOTS") > rules.index("11. KIND") and "For these:" in rules,
               "screens: what is said about screenshots stands apart, after the receipt's rules")
-        check("multiple" not in prompt.lower(), "screens: one photo is still one entry")
+        check("multiple" not in prompt.lower() and "HOW MANY ITEMS" not in prompt,
+              "screens: for the older app one photo is still one entry")
+
+        # ---- a photo of a list of past payments: an entry for each
+        def several(answer, family=False):
+            return reads(family, whole=answer)
+
+        rows = [{**base, "amount": 4500, "description": "Shwe Taxi"},
+                {**base, "amount": 9000, "account": "WavePay", "date": "2026-12-19"},
+                {**base, "type": "inflow", "main_category": "", "sub_category": "", "amount": "30000"},
+                {**base, "amount": 25, "currency": "sgd"},
+                {**base, "amount": 4500, "description": "Shwe Taxi"}]
+        x = several({"transactions": rows, "total_count": 9, "overall_confidence": 0.8, "analysis": "a KBZPay history"})
+        check([t.amount for t in x.transactions] == [4500, 9000, 30000, 0, 4500] and x.total_count == 5
+              and [t.type for t in x.transactions] == ["outflow", "outflow", "inflow", "outflow", "outflow"]
+              and [t.account_id for t in x.transactions][:3] == [ids["KBZPay"], ids["Wave Money"], ids["KBZPay"]]
+              and x.transactions[1].date.date().isoformat() == "2026-12-19",
+              "history: an entry for each payment, in its order, two alike too, each with its own date and account", x)
+        check(x.transactions[3].confidence == 0 and "SGD" in x.transactions[3].reasoning,
+              "history: one in a currency the app doesn't have stays, without an amount, and says so", x.transactions[3])
+        x = several({"transactions": [{**base, "kind": "move", "to_account": "Purse"}]})
+        check(len(x.transactions) == 1 and x.transactions[0].kind == "entry" and x.transactions[0].to_account_id is None,
+              "history: never a move", x)
+        x = several({"transactions": rows}, family=True)
+        check(all(t.account_id is None for t in x.transactions) and "YOUR ACCOUNTS" not in asked["system"],
+              "history: a family's book names no account", x)
+        for answer in ({"transactions": [], "analysis": "A photo of a cat."}, {"analysis": "A photo of a cat."},
+                       {"transactions": "none", "analysis": "A photo of a cat."}, {"transactions": [None, 3], "analysis": "A photo of a cat."}):
+            x = several(answer)
+            check(len(x.transactions) == 1 and x.transactions[0].amount == 0 and x.transactions[0].confidence == 0
+                  and x.transactions[0].reasoning == "A photo of a cat.",
+                  f"history: nothing read ({answer.get('transactions', 'no list')!r}): one entry without an amount that says why", x)
+        x = several({"transactions": []})
+        check(asks in x.transactions[0].reasoning, "history: nothing read and no reason: the person is asked for the amount", x)
+        for shape, answer in (("an object for the list", {"transactions": {**base, "amount": 4500}}),
+                              ("no list around it", {**base, "amount": 4500})):
+            x = several(answer)
+            check([t.amount for t in x.transactions] == [4500], f"history: one payment that came with {shape} is kept", x)
+        x = several({"transactions": [{**base, "amount": 4500},
+                                      {**base, "amount": 9000, "description": ["a"], "main_category": 5, "sub_category": {},
+                                       "reasoning": ["b"], "date": [], "currency": None, "account": 3, "type": 7}],
+                     "analysis": 5})
+        check([t.amount for t in x.transactions] == [4500, 9000] and x.analysis is None and x.transactions[1].confidence == 0.4,
+              "history: odd words in one row lose nothing; one that may be in or out is not sure", x)
+        x = several({"transactions": [], "analysis": 5})
+        check(len(x.transactions) == 1 and x.transactions[0].amount == 0, "history: an odd analysis is no error", x)
+        x = several({"transactions": [base] * 40})
+        check(len(x.transactions) == tr.MAX_PHOTO_ITEMS == 30, "history: at most 30 from one photo", len(x.transactions))
+        prompt = " ".join(asked["system"].split())
+        for why, words in (
+                ("a receipt is one", ("is exactly one item", "Never split a receipt into its lines")),
+                ("one for each past payment", ("one item for each finished payment", "also when two look the same")),
+                ("its own date", ("the date heading above it", "isn't after today")),
+                ("what is left out", ("what failed, is pending or was cancelled", "the totals of a day or a month")),
+                ("own money is unsure", ("between the user's own accounts", "confidence of 0.4", "is spending")),
+                ("the rules for one payment hold", ("Only a finished payment has an amount", "the total with the fee")),
+                ("a list is not refused", ("or a balance screen, set \"amount\": 0",
+                                           "isn't a receipt, a finished payment or a list of past payments")),
+                ("a failed row is left out, not a zero", ("such rows are not given with the amount 0",
+                                                          "When the whole photo has nothing to record"))):
+            check(all(x in prompt for x in words), f"history: the prompt has the words for: {why}",
+                  [x for x in words if x not in prompt])
+        check("or a list of past payments, set" not in prompt, "history: the prompt doesn't also refuse a list")
     _run(body)
 
 

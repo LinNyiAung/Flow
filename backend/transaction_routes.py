@@ -169,7 +169,8 @@ async def _build_extraction(
         category = index.resolve(tx_type, main, sub)  # the snapped names are visible ones: they resolve to those
         if adjusted:
             logger.info(f"AI extraction: category '{raw_main} / {raw_sub}' snapped to '{main} / {sub}' ({tx_type})")
-            notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
+            if raw_main or raw_sub:  # none was given: nothing the person has to know
+                notes.append(f"Category '{raw_main} / {raw_sub}' was mapped to '{main} / {sub}'.")
 
     confidence = _safe_confidence(data.get("confidence"))
     amount, flipped = parse_positive_amount(data.get("amount"))
@@ -426,10 +427,76 @@ Respond in JSON format:
 }}"""
 
 
+def _several_rule() -> str:
+    """How many items a photo is, for the reading that takes a list of past payments apart."""
+    return f"""HOW MANY ITEMS:
+   - A receipt, or a screenshot of one payment, is exactly one item. Never split a receipt into its lines. Separate
+     receipts in one photo are one item each.
+   - A LIST OF PAST PAYMENTS (the "Transaction History", "Recent Transactions", "မှတ်တမ်း" of a payment app or a bank's
+     app) is one item for each finished payment or transfer in it, from the top down, each of them, also when two look the
+     same. The rules above hold for each. If there are more than {MAX_PHOTO_ITEMS}, give the first {MAX_PHOTO_ITEMS}.
+   - The date of an item in a list is the one on its row, or the date heading above it ("Today", "28 Dec", "ယနေ့"). Without
+     a year it is the latest such date that isn't after today. If its date is cut off or not shown, use the closest date
+     that is shown and a confidence of 0.4.
+   - Leave out of a list what failed, is pending or was cancelled, balances, the totals of a day or a month, and a row that
+     is cut off so that its amount can't be read in full: such rows are not given with the amount 0.
+   - Money moved between the user's own accounts in a list (a top-up of their wallet, cash in, cash out, a transfer to
+     themselves) is neither spending nor income: give it as an item with a confidence of 0.4, and say so in "reasoning".
+     Phone credit bought ("MPT Top up") is spending.
+   - Keep "reasoning" to one short sentence for each item.
+   - When the whole photo has nothing to record, answer one item with "amount": 0, "confidence": 0 and why in "reasoning"."""
+
+
 def _receipt_prompt(categories_text: str, today: date, default_currency: str,
-                    accounts: Optional[List[dict]] = None) -> str:
-    return f"""You are a financial receipt analyzer. Extract the transaction from a photo of a receipt, or from a screenshot of
-a finished payment or transfer in a payment app.
+                    accounts: Optional[List[dict]] = None, several: bool = False) -> str:
+    """The prompt for a photo. several: a list of past payments is read too, one item for each payment, and the answer is
+    a list; else (the older app) a photo is one entry, and a list has no amount."""
+    if several:
+        intro = ("Extract the transactions from a photo of a receipt, from a screenshot of\n"
+                 "a finished payment or transfer in a payment app, or from a screenshot of a list of past payments.")
+        readable = "a receipt, a finished payment or a list of past payments"
+        no_amount, how_many = "or a balance screen", f"\n13. {_several_rule()}"
+        answer = """{
+    "transactions": [
+        {
+            "kind": "entry",
+            "type": "inflow" or "outflow",
+            "main_category": "selected main category",
+            "sub_category": "selected sub category",
+            "date": "YYYY-MM-DD",
+            "description": "merchant name and brief description",
+            "amount": 12500,
+            "currency": "mmk",
+            "account": "account name, or empty",
+            "to_account": "",
+            "confidence": 0.95,
+            "reasoning": "what you saw"
+        }
+    ],
+    "total_count": 1,
+    "overall_confidence": 0.95,
+    "analysis": "what the photo is"
+}"""
+    else:
+        intro = ("Extract the transaction from a photo of a receipt, or from a screenshot of\n"
+                 "a finished payment or transfer in a payment app.")
+        readable = "a receipt or a finished payment"
+        no_amount, how_many = "a balance screen or a list of past payments", ""
+        answer = """{
+    "kind": "entry",
+    "type": "inflow" or "outflow",
+    "main_category": "selected main category",
+    "sub_category": "selected sub category",
+    "date": "YYYY-MM-DD",
+    "description": "merchant name and brief description",
+    "amount": 12500,
+    "currency": "mmk",
+    "account": "account name, or empty",
+    "to_account": "",
+    "confidence": 0.95,
+    "reasoning": "what you saw on the receipt"
+}"""
+    return f"""You are a financial receipt analyzer. {intro}
 
 {categories_text}{_accounts_text(accounts)}
 
@@ -438,7 +505,7 @@ RULES:
 2. Select the most appropriate category from the list above, from the merchant and the items.
 3. TOTAL: use the final amount payable, the grand total after tax, service charge and discounts. Never use the cash
    handed over ("Cash", "Paid", "Tendered"), the change given back, a subtotal, or a single line item. If the photo
-   isn't a receipt or a finished payment, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
+   isn't {readable}, or the total can't be read, set "amount": 0 and "confidence": 0, and say why in
    "reasoning".
 4. {_amount_rules()}
 5. {_date_rules(today)} Use the date printed on the receipt when there is one.
@@ -461,24 +528,11 @@ RULES:
    - Choose the category from the note and the shop; when they don't say what it was for, the closest "Other" one, with
      a lower confidence.
    - Only a finished payment has an amount. For one that failed ("မအောင်မြင်ပါ"), is pending, was cancelled or is only
-     requested, for the screen before paying, a balance screen or a list of past payments, set "amount": 0 and
-     "confidence": 0, and say which it is in "reasoning".
+     requested, for the screen before paying, {no_amount}, set "amount": 0 and
+     "confidence": 0, and say which it is in "reasoning".{how_many}
 
 Respond in JSON format:
-{{
-    "kind": "entry",
-    "type": "inflow" or "outflow",
-    "main_category": "selected main category",
-    "sub_category": "selected sub category",
-    "date": "YYYY-MM-DD",
-    "description": "merchant name and brief description",
-    "amount": 12500,
-    "currency": "mmk",
-    "account": "account name, or empty",
-    "to_account": "",
-    "confidence": 0.95,
-    "reasoning": "what you saw on the receipt"
-}}"""
+{answer}"""
 
 
 async def _extraction_accounts(book: Book) -> Optional[List[dict]]:
@@ -533,6 +587,7 @@ _MULTI_JSON_SCHEMA = {
 _TEXT_MAX_TOKENS = {"openai": 4000, "gemini": 8192, "claude": 8000}
 _MULTI_MAX_TOKENS = {"openai": 8000, "gemini": 8192, "claude": 8000}
 _IMAGE_MAX_TOKENS = {"openai": 1000, "gemini": 8192, "claude": 8000}
+MAX_PHOTO_ITEMS = 30  # of a list of past payments in one photo: their answer has to fit in _MULTI_MAX_TOKENS
 _TX_TEMPERATURE = 0.3  # as before; sent to OpenAI and Gemini, never to Claude
 
 
@@ -1679,8 +1734,56 @@ async def extract_transaction_from_image(
                                                      await _extraction_accounts(book))
 
 
+@router.post("/extract-multiple-from-image", response_model=MultipleTransactionExtraction)
+async def extract_multiple_transactions_from_image(
+    image: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+    book: Book = Depends(get_book)
+):
+    """As extract-from-image (one "entry" use for the photo, however many it holds), but a screenshot of a list of past
+    payments gives an entry for each of them. There is always at least one: with amount 0 and the reason when there is
+    nothing to record."""
+    app_control.require_on("receipts", user_language(current_user))
+    async with _entry_use(current_user):
+        return await _extract_transaction_from_image(image, current_user, await book_currency(book),
+                                                     await _extraction_accounts(book), several=True)
+
+
+def _plain_item(item: dict) -> dict:
+    """`item` with its words as text: one odd field in one row must not lose the whole photo."""
+    words = {k: v if isinstance(v, str) else str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+             for k, v in item.items() if k not in ("amount", "confidence")}
+    return {**item, **words}
+
+
+async def _photo_entries(answer: dict, default_currency: str, today: date,
+                         accounts: Optional[List[dict]]) -> MultipleTransactionExtraction:
+    """What was read from a photo that may hold several payments. Nothing is dropped without a word: an item with no
+    usable amount stays, with amount 0 and confidence 0 (the app leaves it unticked beside others)."""
+    items = answer.get("transactions")
+    if isinstance(items, dict):
+        items = [items]
+    elif not isinstance(items, list):  # one entry without a list around it
+        items = [answer] if "amount" in answer else []
+    items = [_plain_item(item) for item in items if isinstance(item, dict)][:MAX_PHOTO_ITEMS]
+    analysis = answer.get("analysis") if isinstance(answer.get("analysis"), str) else None
+    if not items:
+        items = [{"type": "outflow", "amount": 0, "reasoning": analysis}]
+    index = await load_index()
+    found = [await _build_extraction(item, default_currency, keep_invalid_amount=True, today=today, index=index,
+                                     accounts=accounts, allow_move=False) for item in items]
+    for item, entry in zip(items, found):
+        if not is_known_type(item.get("type")):  # in or out isn't clear: the person ticks it after a look
+            entry.confidence = min(entry.confidence, 0.4)
+    return MultipleTransactionExtraction(
+        transactions=found, total_count=len(found),
+        overall_confidence=_safe_confidence(answer.get("overall_confidence")),
+        analysis=analysis,
+    )
+
+
 async def _extract_transaction_from_image(image: UploadFile, current_user: dict, default_currency: str,
-                                          accounts: Optional[List[dict]] = None):
+                                          accounts: Optional[List[dict]] = None, several: bool = False):
     try:
         # 1. Validate File Size (Content-Length Header)
         # Fail fast if the client reports a file larger than our limit
@@ -1726,19 +1829,23 @@ async def _extract_transaction_from_image(image: UploadFile, current_user: dict,
 
         # 6. Construct System Prompt
         system_prompt = _receipt_prompt(_categories_text(inflow_cats, outflow_cats), today, user_default_currency,
-                                        accounts)
+                                        accounts, several=several)
 
         # 7. Ask the transaction_image provider chain (the resized receipt goes as one JPEG image)
         result = await _run_ai(
             "transaction_image", current_user["_id"],
             call=_tx_call("transaction_image", system_prompt,
                           "Analyze this receipt or payment screenshot and extract transaction details:",
-                          _TX_ITEM_SCHEMA, _IMAGE_MAX_TOKENS, image=jpeg_bytes, image_mime="image/jpeg"),
+                          _MULTI_JSON_SCHEMA if several else _TX_ITEM_SCHEMA,
+                          _MULTI_MAX_TOKENS if several else _IMAGE_MAX_TOKENS,
+                          image=jpeg_bytes, image_mime="image/jpeg"),
             parse=_parse_extraction_json,
         )
         _log_ai_usage("Image Extraction", current_user["_id"], result)
         result = result.value
 
+        if several:
+            return await _photo_entries(result, user_default_currency, today, accounts)
         extraction = await _build_extraction(result, user_default_currency, keep_invalid_amount=True, today=today,
                                              accounts=accounts, allow_move=False)
         if extraction is None:

@@ -24,19 +24,22 @@ import '../../models/transaction.dart';
 import '../../models/voice_image_models.dart';
 import 'read_entries.dart';
 
-/// A photo that is being read, or could not be: for the entry it [replaces],
-/// or for another one.
+/// A photo that is being read, or could not be: for the entries it [replaces],
+/// or for more of them (none).
 class _Reading {
-  _Reading(this.image, this.bytes, {this.replaces});
+  _Reading(this.image, this.bytes, {this.replaces = const []});
 
   final XFile image;
   final Uint8List bytes;
-  final HeldEntry? replaces;
+  final List<HeldEntry> replaces;
 
   /// Why it could not be read; null while it is being read, and after a plan
   /// limit (a sheet explained that).
   String? error;
 }
+
+/// The most payments the server reads from one photo (its MAX_PHOTO_ITEMS).
+const int maxFromOnePhoto = 30;
 
 class ImageInputScreen extends StatefulWidget {
   const ImageInputScreen({super.key, this.book, this.initialExtraction, this.initialPhoto});
@@ -57,7 +60,8 @@ class ImageInputScreen extends StatefulWidget {
   /// "Edit details": opens the entry form to correct what was read.
   static const Key editKey = ValueKey('receipt-edit');
 
-  /// In a list: another photo for entry [index]; and what drops a photo that is
+  /// In a list: another photo for entry [index], or for all that were read from
+  /// the same photo, the first of which it is; and what drops a photo that is
   /// being read or could not be.
   static Key otherPhotoKey(int index) => ValueKey('receipt-other-photo-$index');
   static const Key dropPhotoKey = ValueKey('receipt-drop-photo');
@@ -71,7 +75,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
   bool _isProcessing = false;
   bool _isOpening = false; // The file of a photo is being read, a moment
 
-  /// The photo that each of [entries] was read from; a typed one has none.
+  /// The photo that each of [entries] was read from; a typed one has none. The
+  /// payments of one history share theirs, and stand together in [entries].
   final Map<HeldEntry, Uint8List> _photos = {};
 
   /// What was read before it stays while another photo is read, and when that
@@ -108,8 +113,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     await Permission.photos.request();
   }
 
-  /// Reads [image] for the entry it [replaces], or for another one.
-  Future<void> _readPhoto(XFile image, {HeldEntry? replaces}) async {
+  /// Reads [image] for the entries it [replaces], or for more of them.
+  Future<void> _readPhoto(XFile image, {List<HeldEntry> replaces = const []}) async {
     if (!mounted) return;
     setState(() {
       _isProcessing = true;
@@ -128,7 +133,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
       _isOpening = false;
       // Alone on the page it makes room at once; one of several stays until
       // there is something to put in its place.
-      if (replaces != null && entries.length == 1) _remove(replaces);
+      if (replaces.length == 1 && entries.length == 1) _remove(replaces.single);
       _reading = _Reading(image, bytes, replaces: replaces);
     });
     await _processImage();
@@ -140,7 +145,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     if (entries.isEmpty) isChanged = false;
   }
 
-  Future<void> _pickImage(ImageSource source, {HeldEntry? replaces}) async {
+  Future<void> _pickImage(ImageSource source, {List<HeldEntry> replaces = const []}) async {
     final localizations = AppLocalizations.of(context);
     try {
       final XFile? image = await _imagePicker.pickImage(source: source, imageQuality: 85);
@@ -167,23 +172,30 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
 
     try {
       // Can take up to 90 s.
-      final data = await ApiService.extractTransactionFromImage(
+      final read = await ApiService.extractTransactionsFromImage(
         reading.bytes,
         filename: reading.image.name,
       );
       if (!mounted || !identical(_reading, reading)) return;
       setState(() {
-        final entry = HeldEntry(data);
+        final added = [
+          // One of several that the AI is unsure of starts unticked, as a spoken one does.
+          for (final data in read)
+            HeldEntry(data, isOn: read.length == 1 || data.confidence >= minPreselectedConfidence),
+        ];
         holdBook();
-        final index = reading.replaces == null ? -1 : entries.indexOf(reading.replaces!);
-        if (index >= 0) {
-          _photos.remove(entries[index]);
-          entries.removeAt(index);
+        final index = entries.indexWhere(reading.replaces.contains);
+        for (final entry in reading.replaces) {
+          entries.remove(entry);
+          _photos.remove(entry);
         }
         noteNewReading();
-        if (entries.isNotEmpty) isChanged = true;
-        entries.insert(index >= 0 ? index : entries.length, entry);
-        _photos[entry] = reading.bytes;
+        // Several that were read are not to be lost by a slip either.
+        if (entries.isNotEmpty || added.length > 1) isChanged = true;
+        entries.insertAll(index >= 0 ? index : entries.length, added);
+        for (final entry in added) {
+          _photos[entry] = reading.bytes;
+        }
         _reading = null;
         _isProcessing = false;
       });
@@ -202,7 +214,11 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
 
   /// Whether another photo is taking the place of [entry]; while its file is
   /// being read, that may be any.
-  bool _isReplaced(HeldEntry entry) => _isOpening || identical(_reading?.replaces, entry);
+  bool _isReplaced(HeldEntry entry) => _isOpening || (_reading?.replaces.contains(entry) ?? false);
+
+  /// [entry] and what else was read from its photo.
+  List<HeldEntry> _fromSamePhoto(HeldEntry entry) =>
+      [for (final other in entries) if (identical(_photos[other], _photos[entry])) other];
 
   /// Drops the photo that is being read or could not be; an answer that comes
   /// later finds that it is not [_reading] any more. What was read before stays.
@@ -216,8 +232,8 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     if (!_isProcessing) _processImage();
   }
 
-  /// The ways to add a photo, for the entry it [replaces] or for another one.
-  List<AddChoice> _photoChoices({HeldEntry? replaces}) {
+  /// The ways to add a photo, for the entries it [replaces] or for more of them.
+  List<AddChoice> _photoChoices({List<HeldEntry> replaces = const []}) {
     final localizations = AppLocalizations.of(context);
     return [
       (
@@ -235,7 +251,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     ];
   }
 
-  void _showImageSourceDialog({HeldEntry? replaces}) {
+  void _showImageSourceDialog({List<HeldEntry> replaces = const []}) {
     // Not while saving, nor while an extraction is running.
     if (isSaving || _isProcessing) return;
     showAddChoices(
@@ -367,7 +383,26 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
         SizedBox(height: 10),
         if (notUsed != null)
           Padding(padding: const EdgeInsets.only(bottom: 10), child: WalletOnlyNote(account: notUsed)),
-        for (final (index, entry) in entries.indexed)
+        for (final (index, entry) in entries.indexed) ...[
+          // The photo of a payment history, once, above what was read from it.
+          if (_photos[entry] != null && _fromSamePhoto(entry).length > 1 && identical(_fromSamePhoto(entry).first, entry))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _photoRow(localizations, index, _fromSamePhoto(entry)),
+                  if (_fromSamePhoto(entry).length >= maxFromOnePhoto)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        localizations.onePhotoFull(maxFromOnePhoto),
+                        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ReadEntryCard(
             index: index,
             entry: entry,
@@ -380,8 +415,14 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
             onAmount: () => enterAmount(entry),
             onTick: () => tickEntry(entry),
             onAccount: (id) => changeEntry(entry, (e) => e.copyWith(accountId: id)),
-            footer: _photos[entry] == null ? null : _photoRow(localizations, index, entry),
+            footer: _photos[entry] == null || _fromSamePhoto(entry).length > 1
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: _photoRow(localizations, index, [entry]),
+                  ),
           ),
+        ],
         _buildAddAnother(localizations),
         SizedBox(height: 10),
         SelectedTotalBar(voiceSelectedTotal([for (final entry in ticked) entry.data])),
@@ -393,22 +434,20 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
     );
   }
 
-  /// The photo that [entry] was read from, with "Use a different photo".
-  Widget _photoRow(AppLocalizations localizations, int index, HeldEntry entry) => Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Row(
-          children: [
-            _thumbnail(_photos[entry]!, width: 44, height: 44),
-            SizedBox(width: 8),
-            Flexible(
-              child: TextButton(
-                key: ImageInputScreen.otherPhotoKey(index),
-                onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: entry),
-                child: Text(localizations.useDifferentPhotoButton),
-              ),
+  /// The photo that [read] were read from, the first of which is entry [index],
+  /// with "Use a different photo".
+  Widget _photoRow(AppLocalizations localizations, int index, List<HeldEntry> read) => Row(
+        children: [
+          _thumbnail(_photos[read.first]!, width: 44, height: 44),
+          SizedBox(width: 8),
+          Flexible(
+            child: TextButton(
+              key: ImageInputScreen.otherPhotoKey(index),
+              onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: read),
+              child: Text(localizations.useDifferentPhotoButton),
             ),
-          ],
-        ),
+          ),
+        ],
       );
 
   Widget _saveButton(AppLocalizations localizations, {required bool off}) => SizedBox(
@@ -522,7 +561,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
         ),
         SizedBox(height: 14),
         OutlinedButton.icon(
-          onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: entry),
+          onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: [?entry]),
           icon: Icon(Icons.refresh_rounded),
           label: Text(localizations.chooseDifferentImageButton),
         ),
@@ -688,7 +727,7 @@ class _ImageInputScreenState extends State<ImageInputScreen> with SaveGuard, Ent
           _saveButton(localizations, off: data.needsAmount || !entry.isOn),
           SizedBox(height: 8),
           TextButton(
-            onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: entry),
+            onPressed: (isSaving || _isProcessing) ? null : () => _showImageSourceDialog(replaces: [entry]),
             child: Text(localizations.useDifferentPhotoButton),
           ),
         ],

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/main.dart' show AuthWrapper;
@@ -192,6 +193,21 @@ void main() {
       expect(find.text(en.aiAnalysis), findsOneWidget);
       expect(find.text(en.budgetRulesAnalysis), findsNothing);
     });
+
+    for (final width in [320.0, 700.0]) {
+      testWidgets('budget suggestion: its name is there in full, at the right like the others (${width.toInt()})',
+          (tester) async {
+        await _pump(tester, _suggestion(), width: width, budgets: _NoBudgets(suggestion: _suggestionResult(usedAi: true)));
+        final name = find.text('Monthly Budget - Nov 2026');
+        expect(tester.renderObject<RenderParagraph>(find.descendant(of: name, matching: find.byType(RichText))).didExceedMaxLines,
+            isFalse);
+        expect(tester.widget<Text>(name).overflow, isNull);
+        if (width == 700) {
+          expect(tester.getTopRight(name).dx, closeTo(tester.getTopRight(find.text('Ks300,000').first).dx, 0.5));
+          expect(tester.getTopLeft(name).dy, tester.getTopLeft(find.text('${en.name}:')).dy, reason: 'beside its label');
+        }
+      });
+    }
 
     testWidgets('budget suggestion, no connection: offline_sad', (tester) async {
       await _pump(tester, _suggestion(), budgets: _NoBudgets(suggestionError: en.errorNetworkUnreachable));

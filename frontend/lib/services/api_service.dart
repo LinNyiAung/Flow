@@ -2506,14 +2506,17 @@ class ApiService {
     }
   }
 
-  static Future<ExtractedTransactionData> extractTransactionFromImage(
+  /// What a photo holds: one entry for a receipt or a payment, one for each
+  /// payment of a payment history. Never none: a photo with nothing to record
+  /// is an entry without an amount that says why.
+  static Future<List<ExtractedTransactionData>> extractTransactionsFromImage(
     Uint8List bytes, {
     required String filename,
   }) async {
     try {
       var request = http.MultipartRequest(
         'POST',
-        Uri.parse('$baseUrl/api/transactions/extract-from-image'),
+        Uri.parse('$baseUrl/api/transactions/extract-multiple-from-image'),
       );
 
       final headers = await _getHeaders();
@@ -2533,7 +2536,7 @@ class ApiService {
 
       if (response.statusCode == 200) {
         _notifyPlanUsage();
-        return ExtractedTransactionData.fromJson(jsonDecode(response.body));
+        return MultipleExtractedTransactions.fromJson(jsonDecode(response.body)).transactions;
       } else {
         throw apiError(response, 'Failed to extract from image');
       }

@@ -20,6 +20,10 @@ import 'package:provider/provider.dart';
 
 import 'add_transaction_screen.dart';
 
+/// The AI's confidence an item needs to start ticked; below it the person ticks
+/// it after checking it.
+const double minPreselectedConfidence = 0.5;
+
 /// The entries on a page that reads them (voice, photo): checked, corrected and
 /// added to by the person, then the ticked ones are saved together.
 mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSave<T> {
@@ -176,7 +180,7 @@ Future<void> showAddChoices(BuildContext context, {required String title, requir
                       iconBg: Theme.of(sheetContext).colorScheme.secondaryContainer,
                       title: choice.title,
                       subtitle: choice.subtitle,
-                      subtitleLines: 2,
+                      subtitleLines: 12, // whole, with large text too
                       onTap: () {
                         Navigator.pop(sheetContext);
                         choice.onTap();
@@ -469,30 +473,41 @@ class ReadEntryCard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (isOn) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Container(height: 1, color: scheme.outlineVariant),
+              ),
+              if (isOn && t.needsAmount)
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
-                  child: Container(height: 1, color: scheme.outlineVariant),
-                ),
-                if (t.needsAmount)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: InkWell(
-                      onTap: busy ? null : onAmount,
-                      child: Text(
-                        localizations.amountNeededHint,
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
-                      ),
+                  child: InkWell(
+                    onTap: busy ? null : onAmount,
+                    child: Text(
+                      localizations.amountNeededHint,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.error),
                     ),
                   ),
-                // The date always (the AI may have resolved "yesterday" to the wrong day), its note under it.
+                ),
+              // Ticked or not, what tells it from the others and why it is unsure: the shop or the person, the date
+              // (the AI may have resolved "yesterday" to the wrong day), and the AI's note under them.
+              if ((t.description ?? '').trim().isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
                   child: Text(
-                    AppDates.full(context, t.date),
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                    t.description!.trim(),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  AppDates.full(context, t.date),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              if (isOn) ...[
                 // The account it is paid from / received into.
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
@@ -519,15 +534,15 @@ class ReadEntryCard extends StatelessWidget {
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant),
                     ),
                   ),
-                if ((t.reasoning ?? '').trim().isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      t.reasoning!,
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4),
-                    ),
-                  ),
               ],
+              if ((t.reasoning ?? '').trim().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    t.reasoning!,
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant, height: 1.4),
+                  ),
+                ),
               // Says that it can be corrected: the card alone doesn't show it.
               TextButton.icon(
                 key: editKey(index),
