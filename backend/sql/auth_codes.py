@@ -206,6 +206,9 @@ async def set_admin_password_with_code(admin_id: str, otp_hash: str, password_ha
 
 
 async def forget_codes(user_id: str) -> None:
-    """Drop the person's pending code, reset token, attempt count and window; a running lockout stays."""
+    """For a change of the address, in one transaction with it: drop the person's pending reset code and token with
+    their attempt count and window, and the verification code and link. A running lockout stays."""
     await execute(update(password_resets).where(password_resets.c.user_id == user_id).values(
         otp_hash=None, otp_expires_at=None, token_hash=None, token_expires_at=None, attempts=0, attempts_since=None))
+    await execute(update(email_verifications).where(email_verifications.c.user_id == user_id).values(
+        code_hash=None, code_expires_at=None, token_hash=None, expires_at=None))
