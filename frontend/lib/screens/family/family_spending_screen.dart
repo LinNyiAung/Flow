@@ -7,6 +7,7 @@ import 'package:frontend/services/localization_service.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/utils/money.dart';
 import 'package:frontend/widgets/app_bottom_sheet.dart';
+import 'package:frontend/widgets/app_drawer.dart';
 import 'package:frontend/widgets/hero_card.dart';
 import 'package:frontend/widgets/mascot.dart';
 import 'package:frontend/widgets/progress_meter.dart';
@@ -159,8 +160,14 @@ class _FamilySpendingScreenState extends State<FamilySpendingScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final fromMenu = AppDrawer.opened(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l.familySpending)),
+      drawer: fromMenu ? AppDrawer() : null,
+      drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.15,
+      appBar: AppBar(
+        leading: fromMenu ? const MenuButton() : null,
+        title: Text(l.familySpending),
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         color: AppTheme.accentFor(context),
