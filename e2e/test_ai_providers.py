@@ -4542,6 +4542,12 @@ async def _transaction_inprocess_checks(uid):
             out = await tr.extract_transaction_from_image(image=up, current_user=user, book=pbook)
             check(kw_of(provider) == want["transaction_image"][provider] and out.amount == 2.5,
                   f"tx request: image on {provider} sends {want['transaction_image'][provider]}", (kw_of(provider), out.amount))
+            out = await tr.extract_multiple_transactions_from_image(image=UploadFile(file=io.BytesIO(png), filename="r.png"),
+                                                                    current_user=user, book=pbook)
+            check(kw_of(provider) == want["transaction_text_multi"][provider] and [x.amount for x in out.transactions] == [4.5, 3, 0]
+                  and out.total_count == 3 and out.transactions[2].confidence == 0,
+                  f"tx request: an image of several on {provider} has room for all; one without an amount stays, unsure",
+                  (kw_of(provider), out))
 
         # --- the request sends the receipt as one JPEG image whichever provider answers
         import base64

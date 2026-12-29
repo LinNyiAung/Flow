@@ -24,9 +24,6 @@ import 'voice_extraction.dart';
 import 'voice_move_card.dart';
 import 'voice_retry_hint.dart';
 
-/// The AI's confidence an item needs to start ticked; below it the person ticks it after checking it.
-const double minPreselectedConfidence = 0.5;
-
 /// A reading as the screen takes it in: a move can't be dated after today (as
 /// in Move money), so one heard with a later date is today's. Entries keep theirs.
 MultipleExtractedTransactions _withoutFutureMoves(MultipleExtractedTransactions data) {

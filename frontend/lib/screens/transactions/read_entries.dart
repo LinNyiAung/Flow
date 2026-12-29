@@ -20,6 +20,10 @@ import 'package:provider/provider.dart';
 
 import 'add_transaction_screen.dart';
 
+/// The AI's confidence an item needs to start ticked; below it the person ticks
+/// it after checking it.
+const double minPreselectedConfidence = 0.5;
+
 /// The entries on a page that reads them (voice, photo): checked, corrected and
 /// added to by the person, then the ticked ones are saved together.
 mixin ReadEntries<T extends StatefulWidget> on State<T>, SaveGuard<T>, EntriesSave<T> {
@@ -176,7 +180,7 @@ Future<void> showAddChoices(BuildContext context, {required String title, requir
                       iconBg: Theme.of(sheetContext).colorScheme.secondaryContainer,
                       title: choice.title,
                       subtitle: choice.subtitle,
-                      subtitleLines: 2,
+                      subtitleLines: 3,
                       onTap: () {
                         Navigator.pop(sheetContext);
                         choice.onTap();

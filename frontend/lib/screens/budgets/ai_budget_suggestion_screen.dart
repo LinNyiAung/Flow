@@ -569,22 +569,15 @@ class _AIBudgetSuggestionScreenState extends State<AIBudgetSuggestionScreen> {
         children: [
           Icon(icon, color: scheme.onSurfaceVariant, size: 20),
           const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              '$label:',
-              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
+          // Under each other where they don't fit beside each other.
           Expanded(
-            child: Text(
-              value,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface),
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              children: [
+                Text('$label:', style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: scheme.onSurface)),
+              ],
             ),
           ),
         ],

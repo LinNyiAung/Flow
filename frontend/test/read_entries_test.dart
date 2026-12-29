@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,7 +50,7 @@ Map<String, dynamic> _heard(List<Map<String, dynamic>> items) =>
 
 const _transcribe = 'transcribe-audio';
 const _fromText = 'extract-multiple-from-text';
-const _fromPhoto = 'extract-from-image';
+const _fromPhoto = 'extract-multiple-from-image';
 
 /// The answers of the reading, by the end of its path, first to last.
 final Map<String, List<FutureOr<http.Response> Function()>> _readings = {};
@@ -397,7 +398,7 @@ void main() {
 
     testWidgets('another photo and a typed one: a list, saved together', (tester) async {
       await openScreen(tester, _scan());
-      _willRead(() => jsonAnswer(_item(300, sub: 'Groceries')));
+      _willRead(() => jsonAnswer(_heard([_item(300, sub: 'Groceries')])));
       await _addPhoto(tester);
       expect(find.byKey(ImageInputScreen.editKey), findsNothing);
       expect(_on(0, find.text('Ks100')), findsOneWidget);
@@ -433,7 +434,7 @@ void main() {
       await tapOn(tester, find.byKey(const ValueKey('receipt-retry')));
       expect(_canSave(tester), isFalse, reason: 'it is being read');
       expect(find.text('it is down'), findsNothing);
-      second.complete(jsonAnswer(_item(300)));
+      second.complete(jsonAnswer(_heard([_item(300)])));
       await tester.pumpAndSettle();
       expect(_on(1, find.text('Ks300')), findsOneWidget);
     });
@@ -462,7 +463,7 @@ void main() {
 
     testWidgets('a different photo replaces its own entry alone, once it is read', (tester) async {
       await openScreen(tester, _scan());
-      _willRead(() => jsonAnswer(_item(300)));
+      _willRead(() => jsonAnswer(_heard([_item(300)])));
       await _addPhoto(tester);
       await _type(tester, '700');
       expect(find.byKey(ImageInputScreen.otherPhotoKey(2)), findsNothing, reason: 'it was typed');
@@ -475,7 +476,7 @@ void main() {
 
       await another(() => jsonAnswer({'detail': 'it is down'}, 503));
       expect(_on(1, find.text('Ks300')), findsOneWidget, reason: 'nothing to put in its place');
-      await another(() => jsonAnswer(_item(500)));
+      await another(() => jsonAnswer(_heard([_item(500)])));
       expect(_on(0, find.text('Ks100')), findsOneWidget);
       expect(_on(1, find.text('Ks500')), findsOneWidget);
       expect(_on(2, find.text('Ks700')), findsOneWidget);
@@ -484,7 +485,7 @@ void main() {
 
     testWidgets('one that is being read can be cancelled; its late answer is ignored', (tester) async {
       await openScreen(tester, _scan());
-      for (final late in [() => jsonAnswer(_item(300)), _limit]) {
+      for (final late in [() => jsonAnswer(_heard([_item(300)])), _limit]) {
         final answer = Completer<http.Response>();
         _willRead(() => answer.future);
         await _addPhoto(tester);
@@ -507,7 +508,7 @@ void main() {
           .widget<ReadEntryCard>(find.ancestor(of: _card(index), matching: find.byType(ReadEntryCard)))
           .busy;
       await openScreen(tester, _scan());
-      _willRead(() => jsonAnswer(_item(300)));
+      _willRead(() => jsonAnswer(_heard([_item(300)])));
       await _addPhoto(tester);
       final answer = Completer<http.Response>();
       _willRead(() => answer.future);
@@ -527,10 +528,82 @@ void main() {
 
       // Cancelled: it is as it was, and can be corrected again.
       await tapOn(tester, find.byKey(ImageInputScreen.dropPhotoKey));
-      answer.complete(jsonAnswer(_item(500)));
+      answer.complete(jsonAnswer(_heard([_item(500)])));
       await tester.pumpAndSettle();
       expect(_on(1, find.text('Ks300')), findsOneWidget);
       expect(isBusy(1), isFalse);
+    });
+
+    group('a payment history', () {
+      final history = [_item(300), _item(500, confidence: 0.4), _item(0, confidence: 0), _item(300)];
+
+      testWidgets('is one card for each payment, under their one photo; what is unsure or has no amount is not ticked',
+          (tester) async {
+        await openScreen(tester, _scan());
+        _willRead(() => jsonAnswer(_heard(history)));
+        await _addPhoto(tester);
+        expect(find.text(en.entriesCount(5)), findsOneWidget);
+        expect([for (var i = 0; i < 5; i++) _isOn(tester, i)], [true, true, false, false, true]);
+        expect(_card(5), findsNothing);
+        expect(find.byType(Image), findsOneWidget);
+        expect(find.descendant(of: find.byType(ReadEntryCard), matching: find.byType(Image)), findsNothing);
+        expect(find.byKey(ImageInputScreen.otherPhotoKey(1)), findsOneWidget);
+        expect(tester.getTopLeft(find.byType(Image)).dy, lessThan(tester.getTopLeft(_card(1)).dy));
+        expect(tester.getTopLeft(find.byType(Image)).dy, greaterThan(tester.getTopLeft(_card(0)).dy));
+        // Two that look the same are two payments.
+        expect(_canSave(tester), isTrue);
+        await _save(tester);
+        expect(_amounts(), [100.0, 300.0, 300.0]);
+        expect(closedWith, isTrue);
+      });
+
+      testWidgets('alone on the page: it takes the place of the first photo, and is saved together', (tester) async {
+        _willRead(() => jsonAnswer(_heard([_item(100)])));
+        _willRead(() => jsonAnswer(_heard([_item(300), _item(500)])));
+        await openScreen(tester, ImageInputScreen(initialPhoto: XFile.fromData(_photo, path: 'one.png')));
+        await _load(tester);
+        await tapOn(tester, find.text(en.chooseDifferentImageButton));
+        await _pickPhoto(tester);
+        expect(find.byKey(ImageInputScreen.editKey), findsNothing);
+        expect(_on(0, find.text('Ks300')), findsOneWidget);
+        expect(_on(1, find.text('Ks500')), findsOneWidget);
+        expect(_card(2), findsNothing);
+        await _save(tester);
+        expect(_amounts(), [300.0, 500.0]);
+        expect(_singles, isEmpty);
+      });
+
+      testWidgets('a different photo replaces all of them, and nothing else, once it is read', (tester) async {
+        bool isBusy(int index) => tester
+            .widget<ReadEntryCard>(find.ancestor(of: _card(index), matching: find.byType(ReadEntryCard)))
+            .busy;
+        await openScreen(tester, _scan());
+        _willRead(() => jsonAnswer(_heard([_item(300), _item(500)])));
+        await _addPhoto(tester);
+        await _type(tester, '700');
+        final answer = Completer<http.Response>();
+        _willRead(() => jsonAnswer({'detail': 'it is down'}, 503));
+        _willRead(() => answer.future);
+        await tapOn(tester, find.byKey(ImageInputScreen.otherPhotoKey(1)));
+        await _pickPhoto(tester);
+        expect(find.text(en.entriesCount(4)), findsOneWidget, reason: 'nothing to put in their place');
+        await tapOn(tester, find.byKey(const ValueKey('receipt-retry')));
+        expect([for (var i = 0; i < 4; i++) isBusy(i)], [false, true, true, false]);
+        answer.complete(jsonAnswer(_heard([_item(900)])));
+        await tester.pumpAndSettle();
+        expect(_on(0, find.text('Ks100')), findsOneWidget);
+        expect(_on(1, find.text('Ks900')), findsOneWidget);
+        expect(_on(1, find.byType(Image)), findsOneWidget, reason: 'one from its photo has it on its card');
+        expect(_on(2, find.text('Ks700')), findsOneWidget);
+        expect(_card(3), findsNothing);
+      });
+
+      testWidgets('a photo of one is ticked, however unsure', (tester) async {
+        await openScreen(tester, _scan());
+        _willRead(() => jsonAnswer(_heard([_item(300, confidence: 0.2)])));
+        await _addPhoto(tester);
+        expect(_isOn(tester, 1), isTrue);
+      });
     });
 
     testWidgets('family: several only from the wallet, and it says that the own account is not used', (tester) async {
@@ -586,7 +659,7 @@ void main() {
           _willHear('three hundred', [_item(300)]);
           await _recordAnother(tester);
         } else {
-          _willRead(() => jsonAnswer(_item(300)));
+          _willRead(() => jsonAnswer(_heard([_item(300)])));
           await _addPhoto(tester);
         }
         await _save(tester);
@@ -800,7 +873,7 @@ void main() {
       'photo',
       (WidgetTester tester) async {
         await openScreen(tester, _scan());
-        _willRead(() => jsonAnswer(_item(200)));
+        _willRead(() => jsonAnswer(_heard([_item(200)])));
         await _addPhoto(tester);
         await tapOn(tester, _tick(1));
       }
@@ -862,7 +935,7 @@ void main() {
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
     await tapOn(tester, find.text(en.scanReceipt));
-    _willRead(() => jsonAnswer(_item(300)));
+    _willRead(() => jsonAnswer(_heard([_item(300)])));
     await tapOn(tester, find.text(en.tapToAddImagePlaceholder));
     // Its spinner turns until the photo is read.
     await tester.tap(find.text(en.galleryListTileTitle));

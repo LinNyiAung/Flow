@@ -29,6 +29,9 @@ final _photo = base64Decode(
 /// How a payment screenshot is called in each language.
 const _screenshot = {'en': 'payment screenshot', 'my': 'ငွေပေးချေမှု စခရင်ရှော့'};
 
+/// And a list of past payments.
+const _history = {'en': 'payment history', 'my': 'ငွေပေးချေမှု မှတ်တမ်း'};
+
 late ThemeData _light;
 
 /// Set by a test: the photo is being read until this answers.
@@ -97,7 +100,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'access_token': 'tok'});
     _reading = null;
     ApiService.httpClientOverride = MockClient((request) async {
-      if (request.url.path.endsWith('/extract-from-image')) return _reading!.future;
+      if (request.url.path.endsWith('/extract-multiple-from-image')) return _reading!.future;
       final list = request.url.path.endsWith('/transactions') || request.url.path.endsWith('/transactions/');
       return http.Response(list ? '[]' : '{}', list ? 200 : 404, headers: {'content-type': 'application/json'});
     });
@@ -121,6 +124,8 @@ void main() {
       expect(find.descendant(of: sheet, matching: find.textContaining(screenshot)), findsNWidgets(2));
       expect(l.galleryListTileSubtitle, contains(screenshot));
       expect(l.cameraListTileSubtitle, isNot(contains(screenshot)));
+      expect(l.galleryListTileSubtitle, contains(_history[language]!));
+      expect(l.whatWeReadDescription, contains(_history[language]!));
     });
 
     testWidgets('the + menu says a payment screenshot can be read ($language)', (tester) async {

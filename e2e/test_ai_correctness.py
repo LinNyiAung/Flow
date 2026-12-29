@@ -861,7 +861,8 @@ def section_extraction_prompts():
                                {"categories": []})
     today = date(2026, 11, 24)
     prompts = {"text": tr._text_prompt(cats, today, "mmk"), "voice": tr._multi_prompt(cats, today, "mmk"),
-               "receipt": tr._receipt_prompt(cats, today, "mmk")}
+               "receipt": tr._receipt_prompt(cats, today, "mmk"),
+               "photo of several": tr._receipt_prompt(cats, today, "mmk", several=True)}
     for name, p in prompts.items():
         check("Today is Tuesday, 2026-11-24" in p and "Yesterday was Monday, 2026-11-23" in p
               and 'For "last <weekday>"' in p and "Friday 2026-11-20" in p,
@@ -881,10 +882,11 @@ def section_extraction_prompts():
               f"extraction prompts ({name}): use only what the source says")
     check("two items" in prompts["voice"] and "don't add an item that wasn't said" in prompts["voice"],
           "extraction prompts (voice): one item per purchase, none invented")
-    r = prompts["receipt"]
-    check("grand total after tax" in r and "change given back" in r and "Tendered" in r and "subtotal" in r
-          and "isn't a receipt" in r,
-          "extraction prompts (receipt): the total is the amount payable, never cash handed over or change")
+    for name in ("receipt", "photo of several"):
+        r = prompts[name]
+        check("grand total after tax" in r and "change given back" in r and "Tendered" in r and "subtotal" in r
+              and "isn't a receipt" in r,
+              f"extraction prompts ({name}): the total is the amount payable, never cash handed over or change")
 
     async def no_type():
         x = await tr._build_extraction({"main_category": "Food & Daily Living", "sub_category": "Groceries",

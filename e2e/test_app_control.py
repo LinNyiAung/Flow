@@ -336,6 +336,7 @@ def section_switches():
             ("voice", "/api/transactions/extract-from-text", {"json": {"text": "coffee 3000 kyat"}}),
             ("voice", "/api/transactions/extract-multiple-from-text", {"json": {"text": "coffee 3000 kyat"}}),
             ("receipts", "/api/transactions/extract-from-image", {"files": image}),
+            ("receipts", "/api/transactions/extract-multiple-from-image", {"files": image}),
             ("budget_ideas", "/api/budgets/ai-suggest",
              {"json": {"period": "monthly", "start_date": today, "currency": "mmk"}}),
             ("reports", "/api/insights/regenerate", {}),

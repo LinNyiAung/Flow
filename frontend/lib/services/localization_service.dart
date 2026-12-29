@@ -229,7 +229,7 @@ class AppLocalizations {
       'cameraListTileTitle': 'Camera',
       'cameraListTileSubtitle': 'Take a photo of a receipt',
       'galleryListTileTitle': 'Gallery',
-      'galleryListTileSubtitle': 'Receipt photo or payment screenshot',
+      'galleryListTileSubtitle': 'Receipt, payment screenshot or payment history',
 
       // Additions for Voice Input Screen
       'voiceInputTitle': 'Voice Input',
@@ -813,7 +813,9 @@ class AppLocalizations {
       'currencyConvertedMessage': 'Currency converted! Amount updated to',
       'addAReceiptTitle': 'Add a receipt or payment screenshot',
       'whatWeReadLabel': 'WHAT WE READ',
-      'whatWeReadDescription': 'Merchant, date, amount and category — nothing is saved until you confirm.',
+      'whatWeReadDescription':
+          'Merchant, date, amount and category. A payment history becomes one entry for each payment. '
+          'Nothing is saved until you confirm.',
       'useDifferentPhotoButton': 'Use a different photo',
       'savedOneTransaction': 'Successfully saved 1 transaction',
       'savedTransactions': 'Successfully saved {n} transactions',
@@ -1759,7 +1761,7 @@ class AppLocalizations {
       'cameraListTileTitle': 'ကင်မရာ',
       'cameraListTileSubtitle': 'ဘောက်ချာ ဓာတ်ပုံရိုက်ပါ',
       'galleryListTileTitle': 'ဓာတ်ပုံပြခန်း',
-      'galleryListTileSubtitle': 'ဘောက်ချာပုံ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့', // needs native review
+      'galleryListTileSubtitle': 'ဘောက်ချာပုံ၊ ငွေပေးချေမှု စခရင်ရှော့ သို့မဟုတ် ငွေပေးချေမှု မှတ်တမ်း', // needs native review
 
       // Additions for Voice Input Screen
       'voiceInputTitle': 'အသံဖြင့် ထည့်ခြင်း',
@@ -2329,7 +2331,9 @@ class AppLocalizations {
       'currencyConvertedMessage': 'ငွေကြေး ပြောင်းလဲပြီးပါပြီ! ပမာဏကို ပြောင်းလဲထားသည်',
       'addAReceiptTitle': 'ဘောက်ချာ သို့မဟုတ် ငွေပေးချေမှု စခရင်ရှော့ ထည့်ရန်', // needs native review
       'whatWeReadLabel': 'ကျွန်ုပ်တို့ ဖတ်ရှုရရှိသည်များ',
-      'whatWeReadDescription': 'ဆိုင်အမည်၊ ရက်စွဲ၊ ပမာဏနှင့် အမျိုးအစား — သင်အတည်ပြုမှသာ မှတ်တမ်းတင်ပါမည်။',
+      'whatWeReadDescription': // needs native review
+          'ဆိုင်အမည်၊ ရက်စွဲ၊ ပမာဏနှင့် အမျိုးအစား။ ငွေပေးချေမှု မှတ်တမ်းဆိုလျှင် ပေးချေမှုတစ်ခုစီအတွက် စာရင်းတစ်ခုစီ ဖြစ်လာပါမည်။ '
+          'သင်အတည်ပြုမှသာ မှတ်တမ်းတင်ပါမည်။',
       'useDifferentPhotoButton': 'အခြားဓာတ်ပုံကို သုံးရန်',
       'savedOneTransaction': 'ငွေစာရင်း 1 ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
       'savedTransactions': 'ငွေစာရင်း {n} ခုကို အောင်မြင်စွာ သိမ်းဆည်းပြီးပါပြီ', // needs native review
