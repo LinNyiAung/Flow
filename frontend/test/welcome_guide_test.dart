@@ -114,7 +114,7 @@ class _Server {
         if (stored != null) {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final account = accounts.firstWhere((a) => a['id'] == stored);
-          if (body['opening_balance'] == account['opening_balance']) return json(account, 201);
+          if (body['opening_balance'] == account['opening_balance'] && body['name'] == account['name']) return json(account, 201);
           return json({'detail': {'code': 'already_saved', 'message': 'Already saved'}}, 409);
         }
         return create(request);
@@ -162,8 +162,14 @@ class _Notifications extends NotificationProvider {
 }
 
 Future<AuthProvider> _pump(WidgetTester tester, Widget home,
-    {AppControlProvider? control, AuthProvider? auth, ThemeData? theme}) async {
-  tester.view.physicalSize = const Size(390, 844) * 3;
+    {AppControlProvider? control,
+    AuthProvider? auth,
+    ThemeData? theme,
+    double width = 390,
+    double text = 1}) async {
+  tester.view.physicalSize = Size(width, 844) * 3;
+  tester.platformDispatcher.textScaleFactorTestValue = text;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   final signIn = auth ?? AuthProvider();
@@ -207,6 +213,22 @@ final _back = find.byKey(WelcomeGuideScreen.backKey);
 final _goOn = find.byKey(WelcomeGuideScreen.goOnKey);
 
 Finder _amount(String name) => find.byKey(WelcomeGuideScreen.amountKey(name));
+Finder _name(String line) => find.byKey(WelcomeGuideScreen.nameKey(line));
+
+Future<void> _rename(WidgetTester tester, String line, String name) async {
+  await tester.ensureVisible(_name(line));
+  await tester.enterText(_name(line), name);
+  await tester.pumpAndSettle();
+}
+
+/// "Add another account", of [kind].
+Future<void> _addOne(WidgetTester tester, String kind) async {
+  await _tap(tester, find.byKey(WelcomeGuideScreen.addAccountKey));
+  await _tap(tester, find.byKey(WelcomeGuideScreen.kindKey(kind)));
+}
+
+/// The accounts the server has: name, kind and opening balance.
+List<Object?> get _stored => [for (final a in _server.accounts) (a['name'], a['kind'], a['opening_balance'])];
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);
@@ -694,6 +716,141 @@ void main() {
       await _tap(tester, _next);
       expect(_server.accounts.single['opening_balance'], 0);
     });
+
+    testWidgets('each has its own name, which can be changed; a name alone is an account too', (tester) async {
+      await _onAccounts(tester);
+      expect(tester.widget<TextField>(_name('kbz')).controller!.text, 'KBZPay');
+      await _rename(tester, 'bank', ' AYA savings ');
+      await _type(tester, 'bank', '900000');
+      await _rename(tester, 'wave', 'Shop wallet');
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_stored, [('AYA savings', 'bank', 900000), ('Shop wallet', 'mobile_wallet', 0)]);
+
+      // Back and on again: nothing is sent. Another name: the same account gets it.
+      await _tap(tester, _back);
+      await _tap(tester, _next);
+      expect(_server.calls('POST', '/api/accounts'), hasLength(2));
+      expect(_server.calls('PATCH', '/api/accounts/a0'), isEmpty);
+      await _tap(tester, _back);
+      await _rename(tester, 'bank', 'CB Bank');
+      await _tap(tester, _next);
+      expect(_stored, [('CB Bank', 'bank', 900000), ('Shop wallet', 'mobile_wallet', 0)]);
+      expect(jsonDecode(_server.calls('PATCH', '/api/accounts/a0').single.body), {'name': 'CB Bank'});
+    });
+
+    testWidgets('as many more as wanted are added, of the kind chosen; one can be taken out', (tester) async {
+      await _onAccounts(tester);
+      await _addOne(tester, 'bank');
+      expect(tester.widget<TextField>(_name('new1')).focusNode!.hasFocus, isTrue);
+      await _rename(tester, 'new1', 'AYA Bank');
+      await _type(tester, 'new1', '700,000');
+      await _addOne(tester, 'mobile_wallet');
+      await _rename(tester, 'new2', 'CB Pay');
+      await _addOne(tester, 'other');
+      await _rename(tester, 'new3', 'Gold');
+      await _type(tester, 'new3', '5');
+      await _tap(tester, find.byKey(WelcomeGuideScreen.removeKey('new3')));
+      expect(_name('new3'), findsNothing);
+      // One that nothing was typed into is no account.
+      await _addOne(tester, 'cash');
+      // The four that are always there stay.
+      expect(find.byKey(WelcomeGuideScreen.removeKey('cash')), findsNothing);
+      await _tap(tester, _next);
+      expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+      expect(_stored, [('AYA Bank', 'bank', 700000), ('CB Pay', 'mobile_wallet', 0)]);
+      expect(_server.keys, hasLength(2));
+      // It is an account now: no longer taken out here.
+      await _tap(tester, _back);
+      expect(find.byKey(WelcomeGuideScreen.removeKey('new1')), findsNothing);
+      expect(find.byKey(WelcomeGuideScreen.removeKey('new4')), findsOneWidget);
+    });
+
+    testWidgets('a long name shows its start again once it is left', (tester) async {
+      await _onAccounts(tester);
+      ScrollPosition name() => tester
+          .state<ScrollableState>(find.descendant(of: _name('bank'), matching: find.byType(Scrollable)))
+          .position;
+      await _rename(tester, 'bank', 'A bank with quite a long name of forty..');
+      expect(name().pixels, greaterThan(0));
+      await _type(tester, 'bank', '5');
+      expect(name().pixels, 0);
+    });
+
+    testWidgets('the list of kinds closed: nothing is added', (tester) async {
+      await _onAccounts(tester);
+      await _tap(tester, find.byKey(WelcomeGuideScreen.addAccountKey));
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
+      expect(_name('new1'), findsNothing);
+    });
+
+    testWidgets('a name that is missing or there twice is said, and nothing is sent', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      await _addOne(tester, 'bank');
+      await _type(tester, 'new1', '100');
+      await _tap(tester, _next);
+      expect(find.textContaining(_en.accountNameNeeded), findsOneWidget);
+      await _rename(tester, 'new1', 'cash');
+      await _tap(tester, _next);
+      expect(find.text(_en.accountNameTwice('cash')), findsOneWidget);
+      expect(_server.calls('POST', '/api/accounts'), isEmpty);
+      await _rename(tester, 'new1', 'Yoma');
+      await _tap(tester, _next);
+      expect(_stored, [(_en.accountKindName('cash'), 'cash', 5000), ('Yoma', 'bank', 100)]);
+    });
+
+    testWidgets('a name of one that is left empty can be used for another', (tester) async {
+      await _onAccounts(tester);
+      await _rename(tester, 'cash', 'KBZPay');
+      await _type(tester, 'cash', '10');
+      await _tap(tester, _next);
+      expect(_stored, [('KBZPay', 'cash', 10)]);
+    });
+
+    for (final reached in [true, false]) {
+      testWidgets('an answer lost ${reached ? 'after' : 'before'} it was stored, then another name: one account',
+          (tester) async {
+        await _onAccounts(tester);
+        await _addOne(tester, 'bank');
+        await _rename(tester, 'new1', 'AYA');
+        await _type(tester, 'new1', '5000');
+        _server.next['POST /api/accounts'] = [reached ? _storedButLost : _lost];
+        await _tap(tester, _next);
+        expect(_goOn, findsOneWidget);
+        // It may be an account: not taken out here.
+        expect(find.byKey(WelcomeGuideScreen.removeKey('new1')), findsNothing);
+        await _rename(tester, 'new1', 'AYA Bank');
+        await _tap(tester, _next);
+        expect(find.text(_en.welcomeReminderTitle), findsOneWidget);
+        expect(_stored, [('AYA Bank', 'bank', 5000)]);
+      });
+    }
+
+    testWidgets('a name that the server refuses: its reason is shown', (tester) async {
+      await _onAccounts(tester);
+      await _type(tester, 'cash', '5000');
+      _server.next['POST /api/accounts'] = [
+        () => _server.json({'detail': {'code': 'account_name_taken', 'message': 'Name taken'}}, 409)
+      ];
+      await _tap(tester, _next);
+      expect(find.text('Name taken'), findsOneWidget);
+      await _tap(tester, _next);
+      expect(_server.accounts, hasLength(1));
+    });
+
+    // That everything fits is in small_screen_fit_test.dart.
+    for (final (width, text) in [(320.0, 1.0), (390.0, 1.0), (390.0, 2.0), (700.0, 1.0)]) {
+      testWidgets('name and amount beside each other where there is room: ${width.toInt()} wide, text x$text',
+          (tester) async {
+        await _pump(tester, const AuthWrapper(), width: width, text: text);
+        await _tap(tester, _next);
+        await _tap(tester, _next);
+        final beside = tester.getTopLeft(_name('cash')).dy == tester.getTopLeft(_amount('cash')).dy;
+        expect(beside, width > 320 && text == 1);
+      });
+    }
 
     testWidgets('an amount that is no amount is said, and nothing is sent', (tester) async {
       await _onAccounts(tester);

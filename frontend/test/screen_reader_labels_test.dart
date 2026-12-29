@@ -483,8 +483,9 @@ void main() {
         expect(_unnamed(tester), isEmpty, reason: 'page $page');
         if (page == 3) {
           for (final name in [l.accountKindName('cash'), l.accountKindName('bank'), 'KBZPay', 'WavePay']) {
-            expect(find.bySemanticsLabel(name), findsOneWidget);
+            expect(find.bySemanticsLabel('$name: ${l.welcomeAmountNow}'), findsOneWidget);
           }
+          expect(find.bySemanticsLabel(l.accountName), findsNWidgets(4));
         }
         if (page == 5) break;
         await tester.tap(find.byKey(WelcomeGuideScreen.nextKey));

@@ -1596,9 +1596,16 @@ class AppLocalizations {
           'I am Ko Toe Pwar. Write down the money that comes in and what you spend, and I will show you where it goes. Budgets, goals and a family book are here when you want them.',
       'welcomeCurrencyTitle': 'Your main currency',
       'welcomeCurrencyBody': 'Which money do you use most? You can still write down entries in the others.',
-      'welcomeAccountsTitle': 'What do you have now?',
+      'welcomeAccountsTitle': 'Add your accounts',
       'welcomeAccountsBody':
-          'Fill in only what you like. Each one becomes an account, and you can change it later.',
+          'Where is your money now? Type in how much you have in each, so that your balance is right from the start. '
+          'You can change the names, and leave out what you don\'t use.',
+      'welcomeAmountNow': 'Amount now',
+      'welcomeAddAccount': 'Add another account',
+      'welcomeAccountKind': 'What kind of account?',
+      'welcomeTakeOut': 'Take this account out',
+      'accountNameNeeded': 'Give this account a name.',
+      'accountNameTwice': 'Two accounts are called {name}. Give each its own name.',
       'welcomeReminderTitle': 'A reminder each day?',
       'welcomeReminderBody':
           'Spending is easiest to remember on the same day. I can ask you once a day, at the time you choose.',
@@ -3117,9 +3124,16 @@ class AppLocalizations {
           'ကျွန်တော် ကိုတိုးပွားပါ။ ဝင်ငွေနဲ့ သုံးငွေကို မှတ်ထားပါ၊ ငွေတွေ ဘယ်ရောက်သွားလဲ ကျွန်တော် ပြပေးပါမယ်။ ဘတ်ဂျက်၊ ရည်မှန်းချက်နဲ့ မိသားစုစာအုပ်ကိုလည်း လိုတဲ့အခါ သုံးနိုင်ပါတယ်။', // needs native review
       'welcomeCurrencyTitle': 'သင် အဓိကသုံးသော ငွေကြေး', // needs native review
       'welcomeCurrencyBody': 'ဘယ်ငွေကြေးကို အများဆုံး သုံးပါသလဲ။ အခြားငွေကြေးများဖြင့်လည်း စာရင်းမှတ်နိုင်ပါတယ်။', // needs native review
-      'welcomeAccountsTitle': 'အခု ဘယ်လောက် ရှိပါသလဲ', // needs native review
-      'welcomeAccountsBody':
-          'ဖြည့်ချင်တာကိုပဲ ဖြည့်ပါ။ တစ်ခုချင်းစီသည် အကောင့်တစ်ခု ဖြစ်လာမည်ဖြစ်ပြီး နောက်မှ ပြင်နိုင်ပါတယ်။', // needs native review
+      'welcomeAccountsTitle': 'သင့်အကောင့်များကို ထည့်ပါ', // needs native review
+      'welcomeAccountsBody': // needs native review
+          'သင့်ငွေတွေ အခု ဘယ်မှာ ရှိပါသလဲ။ လက်ကျန်ငွေ အစကတည်းက မှန်စေရန် တစ်ခုချင်းစီမှာ ရှိတဲ့ ပမာဏကို ထည့်ပါ။ '
+          'အမည်များကို ပြင်နိုင်ပြီး မသုံးတာများကို ချန်ထားနိုင်ပါတယ်။',
+      'welcomeAmountNow': 'ယခု ရှိငွေ', // needs native review
+      'welcomeAddAccount': 'နောက်ထပ် အကောင့် ထည့်ရန်', // needs native review
+      'welcomeAccountKind': 'ဘယ်လို အကောင့်လဲ', // needs native review
+      'welcomeTakeOut': 'ဤအကောင့်ကို ဖယ်ရန်', // needs native review
+      'accountNameNeeded': 'ဤအကောင့်ကို အမည်ပေးပါ။', // needs native review
+      'accountNameTwice': 'အကောင့်နှစ်ခု၏ အမည်မှာ {name} ဖြစ်နေပါသည်။ အမည် မတူအောင် ပေးပါ။', // needs native review
       'welcomeReminderTitle': 'နေ့တိုင်း သတိပေးရမလား', // needs native review
       'welcomeReminderBody':
           'သုံးငွေကို သုံးတဲ့နေ့မှာပဲ မှတ်ရင် အလွယ်ဆုံးပါ။ သင်ရွေးတဲ့ အချိန်မှာ တစ်နေ့တစ်ကြိမ် ကျွန်တော် မေးပေးနိုင်ပါတယ်။', // needs native review
@@ -4817,6 +4831,12 @@ class AppLocalizations {
   String get welcomeCurrencyBody => translate('welcomeCurrencyBody');
   String get welcomeAccountsTitle => translate('welcomeAccountsTitle');
   String get welcomeAccountsBody => translate('welcomeAccountsBody');
+  String get welcomeAmountNow => translate('welcomeAmountNow');
+  String get welcomeAddAccount => translate('welcomeAddAccount');
+  String get welcomeAccountKind => translate('welcomeAccountKind');
+  String get welcomeTakeOut => translate('welcomeTakeOut');
+  String get accountNameNeeded => translate('accountNameNeeded');
+  String accountNameTwice(String name) => translate('accountNameTwice').replaceAll('{name}', name);
   String get welcomeReminderTitle => translate('welcomeReminderTitle');
   String get welcomeReminderBody => translate('welcomeReminderBody');
   String get welcomeReminderNotRead => translate('welcomeReminderNotRead');
