@@ -424,8 +424,10 @@ class FCMService {
         return Color(0xFFFF9800);
       case 'family_invite':
       case 'family_invite_accepted':
+      case 'family_admin':
         return Color(0xFF4CAF50);
       case 'family_removed':
+      case 'family_member_left':
         return Color(0xFF9E9E9E);
       default:
         return Color(0xFF667eea);
